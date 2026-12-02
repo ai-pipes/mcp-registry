@@ -79,7 +79,7 @@ var securityHeaders = map[string]string{
 
 var requestID = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
-func assertSecurityHeaders(t *testing.T, what string, r harness.Response, wantRequestID bool) {
+func assertSecurityHeaders(t *testing.T, what string, r harness.Response) {
 	t.Helper()
 	for name, want := range securityHeaders {
 		if got := r.Header.Values(name); len(got) != 1 || got[0] != want {
@@ -96,7 +96,7 @@ func assertSecurityHeaders(t *testing.T, what string, r harness.Response, wantRe
 		}
 	}
 	id := r.Header.Get("X-Request-Id")
-	if wantRequestID && !requestID.MatchString(id) {
+	if !requestID.MatchString(id) {
 		t.Errorf("%s: X-Request-Id = %q", what, id)
 	}
 }
@@ -125,30 +125,27 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 		name   string
 		req    func() harness.Response
 		status int
-		// noRequestID: the response is not required to carry X-Request-Id (1.0.0: a foreign Host is
-		// refused by the MCP transport before the access-log middleware, and the image sends none
-		// there; neither its presence nor its absence is asserted). Decided (request-id-on-refusals):
-		// every response carries it, that refusal included.
-		noRequestID bool
 	}{
-		{"index", func() harness.Response { return index }, 200, false},
+		// Every response carries X-Request-Id, the foreign-Host refusal on /mcp included
+		// (request-id-on-refusals; 1.x sent none there).
+		{"index", func() harness.Response { return index }, 200},
 		// /healthz is asserted here again: the admin above is signed in before the table runs, so a
 		// stall right after the boot has ended (the same mitigation as TestPlatformHealthz).
-		{"healthz", func() harness.Response { return anon.Do(t, "GET", "/healthz", nil) }, 200, false},
-		{"api public 200", func() harness.Response { return anon.Do(t, "GET", "/api/auth/methods", nil) }, 200, false},
-		{"api 401", func() harness.Response { return anon.Do(t, "GET", "/api/auth/me", nil) }, 401, false},
-		{"api 200", func() harness.Response { return admin.Do(t, "GET", "/api/auth/me", nil) }, 200, false},
-		{"404 text", func() harness.Response { return anon.Do(t, "GET", "/no-such-page", nil) }, 404, false},
-		{"api 404", func() harness.Response { return anon.Do(t, "GET", "/api/no-such", nil) }, 404, false},
-		{"static asset", func() harness.Response { return anon.Do(t, "GET", asset, nil) }, 200, false},
-		{"static asset 404", func() harness.Response { return anon.Do(t, "GET", "/assets/no-such.js", nil) }, 404, false},
-		{"spa route", func() harness.Response { return anon.Do(t, "GET", "/catalog", nil, "Accept: text/html") }, 200, false},
-		{"csrf 403", func() harness.Response { return anon.Do(t, "POST", "/api/tokens", nil, "Origin:") }, 403, false},
-		{"mcp 401", func() harness.Response { return anon.Do(t, "GET", "/mcp", nil) }, 401, false},
+		{"healthz", func() harness.Response { return anon.Do(t, "GET", "/healthz", nil) }, 200},
+		{"api public 200", func() harness.Response { return anon.Do(t, "GET", "/api/auth/methods", nil) }, 200},
+		{"api 401", func() harness.Response { return anon.Do(t, "GET", "/api/auth/me", nil) }, 401},
+		{"api 200", func() harness.Response { return admin.Do(t, "GET", "/api/auth/me", nil) }, 200},
+		{"404 text", func() harness.Response { return anon.Do(t, "GET", "/no-such-page", nil) }, 404},
+		{"api 404", func() harness.Response { return anon.Do(t, "GET", "/api/no-such", nil) }, 404},
+		{"static asset", func() harness.Response { return anon.Do(t, "GET", asset, nil) }, 200},
+		{"static asset 404", func() harness.Response { return anon.Do(t, "GET", "/assets/no-such.js", nil) }, 404},
+		{"spa route", func() harness.Response { return anon.Do(t, "GET", "/catalog", nil, "Accept: text/html") }, 200},
+		{"csrf 403", func() harness.Response { return anon.Do(t, "POST", "/api/tokens", nil, "Origin:") }, 403},
+		{"mcp 401", func() harness.Response { return anon.Do(t, "GET", "/mcp", nil) }, 401},
 		{"413", func() harness.Response {
 			return anon.DoExpectingEarlyRefusal(t, "POST", "/api/tokens", make([]byte, restBodyLimit+1), "Content-Type: application/json")
-		}, 413, false},
-		{"foreign host on mcp", func() harness.Response { return anon.Do(t, "GET", "/mcp", nil, "Host: evil.example") }, 403, !s.Fixed(harness.DevRequestIDOnRefusals)},
+		}, 413},
+		{"foreign host on mcp", func() harness.Response { return anon.Do(t, "GET", "/mcp", nil, "Host: evil.example") }, 403},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -156,7 +153,7 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 			if r.Status != c.status {
 				t.Fatalf("status %d, want %d (body %.200q)", r.Status, c.status, r.Body)
 			}
-			assertSecurityHeaders(t, c.name, r, !c.noRequestID)
+			assertSecurityHeaders(t, c.name, r)
 		})
 	}
 

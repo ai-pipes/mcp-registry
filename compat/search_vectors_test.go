@@ -8,13 +8,14 @@ package compat_test
 // file compares the vectors themselves.
 //
 // The reference is produced at test time, on the same host: compat/golden/gen-embeddings.mjs runs
-// @huggingface/transformers directly (not the server's code) inside a container of the REFERENCE
-// image (harness.ReferenceImage: COMPAT_REFERENCE_IMAGE, else the published 1.0.1 pinned by digest), which holds
+// @huggingface/transformers directly (not the server's code) inside a container of the VECTOR REFERENCE
+// image (harness.VectorReferenceImage: COMPAT_VECTOR_REFERENCE_IMAGE, else the published TypeScript 1.0.1
+// pinned by digest; the Go reference 2.0.0 has no Node), which holds
 // Node, the library and the baked-in model; the container has no network. No vectors are committed:
 // the q8 model's vectors differ between CPUs of the same architecture by up to about 0.015 (found
 // when goldens recorded on an Apple Silicon Mac failed on the GitHub arm64 runner: 39 of 84 vectors
 // differed), so a reference is only meaningful when it comes from the machine that compares. When
-// the image under test is the reference image this is a determinism check of the generator against
+// the image under test is the vector reference image this is a determinism check of the generator against
 // the server; for another image (the Go server) it is the real comparison.
 //
 // The scenario registers the `gitea` and `youtrack` fixture servers with the name and description
@@ -67,7 +68,7 @@ func referenceEmbeddings(t *testing.T, texts []string) map[string][]float64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := harness.RunInReference(t, harness.ReferenceRun{
+	out := harness.RunInVectorReference(t, harness.ReferenceRun{
 		Mounts: []string{golden + ":/gen"},
 		Stdin:  in,
 		Args:   []string{"node", "/gen/gen-embeddings.mjs", referenceTransformers, referenceModelDir, "--stdin", "-"},

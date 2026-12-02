@@ -10,7 +10,8 @@ import (
 )
 
 // The upgrade scenario's source under make compat and make compat-reference-run (CI's jobs compat and
-// compat-reference) is the published 1.0.0
+// compat-reference) is the published 1.0.0 (an upgrade from 1.x stays supported through 2.x; make
+// compat-upgrade-from-reference starts from 2.0.0 instead),
 // pinned by the digest of its multi-arch index, named once in the Makefile (UPGRADE_FROM_IMAGE);
 // CI takes it from there (make compat-upgrade-from, make -s print-upgrade-from-image) and never
 // pulls or names the release by its tag alone, which a re-pushed tag could change. Docker-free.

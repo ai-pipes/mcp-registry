@@ -12,28 +12,55 @@ import (
 )
 
 // ReferenceImage is the reference implementation the suite compares the image under test with on
-// the same machine: COMPAT_REFERENCE_IMAGE when set, else the published 1.0.1 pinned by digest
+// the same machine: COMPAT_REFERENCE_IMAGE when set, else the published 2.0.0 pinned by digest
 // (defaultReferenceImage; the same notion the -update guard uses). It may be the image under test
 // itself.
 func ReferenceImage() string { return envOr(referenceImageVar, defaultReferenceImage) }
 
-// ReferenceCLI is the invocation prefix of the reference image's CLI. The reference is always the
-// TypeScript image, whatever COMPAT_CLI says about the image under test.
-func ReferenceCLI() string { return referenceCLI }
+// ReferenceCLI is the invocation prefix of the reference image's CLI, whatever COMPAT_CLI says about
+// the image under test: COMPAT_REFERENCE_CLI when set (with a COMPAT_REFERENCE_IMAGE whose CLI is
+// another, e.g. the TypeScript 1.0.1 for the rollback hand-over, make compat-handover-1x), else
+// the built-in default.
+func ReferenceCLI() string { return envOr(referenceCLIVar, referenceCLI) }
+
+// referenceCLIVar names the CLI of a reference named in COMPAT_REFERENCE_IMAGE.
+const referenceCLIVar = "COMPAT_REFERENCE_CLI"
+
+// vectorReferenceImageVar names another vector reference than the built-in default.
+const vectorReferenceImageVar = "COMPAT_VECTOR_REFERENCE_IMAGE"
+
+// VectorReferenceImage is the image whose Node computes the reference embedding vectors
+// (RunInVectorReference): COMPAT_VECTOR_REFERENCE_IMAGE when set, else the published TypeScript
+// 1.0.1 pinned by digest (defaultVectorReferenceImage). Only the vector comparison uses it; every
+// other comparison is with ReferenceImage.
+func VectorReferenceImage() string {
+	return envOr(vectorReferenceImageVar, defaultVectorReferenceImage)
+}
 
 // RequireReferenceImage fails the test with a clear message when the reference image is not in the
 // local Docker image store. Nothing is pulled here: `make compat-reference` pulls the published
 // reference and checks its digest.
 func RequireReferenceImage(t *testing.T) string {
 	t.Helper()
-	image := ReferenceImage()
+	return requireLocalImage(t, ReferenceImage(), referenceImageVar, "rankings and handovers are compared with the reference image on the same machine")
+}
+
+// RequireVectorReferenceImage is RequireReferenceImage for the vector reference (`make
+// compat-reference` pulls it too).
+func RequireVectorReferenceImage(t *testing.T) string {
+	t.Helper()
+	return requireLocalImage(t, VectorReferenceImage(), vectorReferenceImageVar, "vectors are compared with the vector reference image on the same machine")
+}
+
+func requireLocalImage(t *testing.T, image, variable, why string) string {
+	t.Helper()
 	if _, err := dockerErr("image", "inspect", "-f", "{{.Id}}", image); err != nil {
-		t.Fatalf("the reference image %q is not present locally (%v): pull it with `make compat-reference`, or name another one in COMPAT_REFERENCE_IMAGE; vectors and rankings are compared with the reference image on the same machine", image, err)
+		t.Fatalf("the image %q is not present locally (%v): pull it with `make compat-reference`, or name another one in %s; %s", image, err, variable, why)
 	}
 	return image
 }
 
-// ReferenceRun is a one-off container of the reference image.
+// ReferenceRun is a one-off container of the vector reference image.
 type ReferenceRun struct {
 	Mounts []string // read-only bind mounts "host path:container path"
 	Stdin  []byte
@@ -50,14 +77,14 @@ func referenceRunArgv(image string, r ReferenceRun) []string {
 	return append(argv, "--entrypoint", r.Args[0], image) // the rest of Args follows below
 }
 
-// RunInReference runs r in a container of the reference image with no network access and returns
-// its stdout. A non-zero exit fails the test with the stderr text.
-func RunInReference(t *testing.T, r ReferenceRun) []byte {
+// RunInVectorReference runs r in a container of the vector reference image (VectorReferenceImage)
+// with no network access and returns its stdout. A non-zero exit fails the test with the stderr text.
+func RunInVectorReference(t *testing.T, r ReferenceRun) []byte {
 	t.Helper()
 	if len(r.Args) == 0 {
-		t.Fatal("RunInReference: no command")
+		t.Fatal("RunInVectorReference: no command")
 	}
-	image := RequireReferenceImage(t)
+	image := RequireVectorReferenceImage(t)
 	argv := append(referenceRunArgv(image, r), r.Args[1:]...)
 	cmd := exec.Command("docker", argv...)
 	var out, errb bytes.Buffer
@@ -66,7 +93,7 @@ func RunInReference(t *testing.T, r ReferenceRun) []byte {
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			t.Fatalf("%s in the reference image failed (exit %d): %s", r.Args[0], ee.ExitCode(), strings.TrimSpace(errb.String()))
+			t.Fatalf("%s in the vector reference image failed (exit %d): %s", r.Args[0], ee.ExitCode(), strings.TrimSpace(errb.String()))
 		}
 		t.Fatal(fmt.Errorf("docker run: %w", err))
 	}

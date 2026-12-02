@@ -9,7 +9,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-test-onnx-parity go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference print-reference-image compat-upgrade-from print-upgrade-from-image compat-image compat-reference-run load-compare e2e-flows go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build print-go-arch-lint print-golangci-lint
+.PHONY: native-libs native-model go-test-onnx go-test-onnx-parity go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference compat-vector-reference print-reference-image compat-upgrade-from print-upgrade-from-image compat-image compat-reference-run compat-upgrade-from-reference compat-handover-1x load-compare e2e-flows go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -58,8 +58,8 @@ go-verify: go-lint go-arch-lint go-cover
 	go test -tags "compat e2e" -count=1 -run '^(TestControl(Refuses|Echo)|TestPlaywrightArgs)' ./compat/e2e/
 	# Docker-free tests of the suite itself (none boots a stack; they pass with the Docker socket
 	# unreachable). A test that needs no Docker is added here by name.
-	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestDefaultImageAndCLIFollowTheEnvironment|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestFinishSavesTheLogOnlyForAFailedTest|TestFixedFollowsTheEnvironment|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
-	# The smoke tools of scripts/smoke.sh (compat/cmd): every test there is Docker-free.
+	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestDefaultImageAndCLIFollowTheEnvironment|TestDeviationProblemsRefusesAnUnusedOrUndescribedDeviation|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestFinishSavesTheLogOnlyForAFailedTest|TestFixedFollowsTheEnvironment|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
+	# The smoke tools of scripts/smoke.sh, the egress trap and the self-check proxy (compat/cmd): every test there is Docker-free.
 	go test -tags compat -count=1 ./compat/cmd/...
 	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestCreateServerSyncFailureProblem|TestMCPReaderIsLenient|TestReleaseManifestCheckExitCodes|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheImageIsLabelledWithTheMITLicence|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsThePublished100PinnedByDigest)$$' ./compat/
 	go test ./...
@@ -77,21 +77,36 @@ go-test-int:
 compat-schemas:
 	node --experimental-strip-types packages/contracts/scripts/export-json-schema.mjs compat/schemas
 
-# The reference implementation the suite compares with (vectors, rankings, the database hand-over,
-# the goldens, the embedder parity run, the self-check base): the published TypeScript image 1.0.1,
-# pinned by the digest of its multi-arch index (linux/amd64, linux/arm64). The harness's
-# defaultReferenceImage (compat/harness/stack.go) and compat/selfcheck/Dockerfile hold the same
-# value; a Docker-free test keeps the three equal. compat-reference pulls it anonymously and checks
-# that the local image carries that digest. The suite with the reference as the image under test:
-# make compat-reference-run.
-REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:1.0.1@sha256:42726e227e5c2522b35c28c41e1feb6ceb8471ba3447ec5399a6c0559a72baf9
+# The reference implementation the suite compares with (rankings, the database hand-over, the
+# goldens, the self-check base): the published Go image 2.0.0, pinned by the digest of its
+# multi-arch index (linux/amd64, linux/arm64). The harness's defaultReferenceImage
+# (compat/harness/stack.go) and compat/selfcheck/Dockerfile hold the same value; a Docker-free test
+# keeps the three equal. The suite with the reference as the image under test: make
+# compat-reference-run.
+#
+# The vector reference (TestSearchStoredVectors, go-test-onnx-parity): the published TypeScript
+# image 1.0.1, pinned by digest, whose Node and transformers.js compute the vectors the Go embedder
+# must equal (the Go image has no Node; vectors are a property of the model, not of the version).
+# The harness's defaultVectorReferenceImage holds the same value; the same test keeps them equal.
+#
+# compat-reference pulls both anonymously and checks that each local image carries its digest.
+REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:2.0.0@sha256:de4efe2c8df0f6b78b497ef13295d1207570db2940611ce1b21463fccffa709b
 REFERENCE_REPO := $(firstword $(subst :, ,$(REFERENCE_IMAGE)))
 REFERENCE_DIGEST := $(lastword $(subst @, ,$(REFERENCE_IMAGE)))
+REFERENCE_CLI := mcp-registry
+VECTOR_REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:1.0.1@sha256:42726e227e5c2522b35c28c41e1feb6ceb8471ba3447ec5399a6c0559a72baf9
+VECTOR_REFERENCE_REPO := $(firstword $(subst :, ,$(VECTOR_REFERENCE_IMAGE)))
+VECTOR_REFERENCE_DIGEST := $(lastword $(subst @, ,$(VECTOR_REFERENCE_IMAGE)))
 
-compat-reference:
+compat-reference: compat-vector-reference
 	docker pull -q $(REFERENCE_IMAGE)
 	@docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' $(REFERENCE_IMAGE) | grep -qx '$(REFERENCE_REPO)@$(REFERENCE_DIGEST)' || \
 		{ echo "compat-reference: the local image does not carry $(REFERENCE_REPO)@$(REFERENCE_DIGEST)"; exit 1; }
+
+compat-vector-reference:
+	docker pull -q $(VECTOR_REFERENCE_IMAGE)
+	@docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' $(VECTOR_REFERENCE_IMAGE) | grep -qx '$(VECTOR_REFERENCE_REPO)@$(VECTOR_REFERENCE_DIGEST)' || \
+		{ echo "compat-vector-reference: the local image does not carry $(VECTOR_REFERENCE_REPO)@$(VECTOR_REFERENCE_DIGEST)"; exit 1; }
 
 print-reference-image:
 	@echo $(REFERENCE_IMAGE)
@@ -147,28 +162,49 @@ COMPAT_PKGS := ./compat/...
 # stacks on one machine stall the apps, and a stalled app turns into flaky timeouts.
 compat:
 	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat: the reference image $(REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
+	@docker image inspect $(VECTOR_REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat: the vector reference image $(VECTOR_REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
 	@[ -n "$$COMPAT_IMAGE" ] || docker image inspect mcp-registry:compat >/dev/null 2>&1 || { echo "compat: the image mcp-registry:compat is missing: run make compat-image"; exit 1; }
 	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: run make compat-upgrade-from"; exit 1; },true)
 	$(if $(COMPAT_UPGRADE_FROM),COMPAT_UPGRADE_FROM='$(COMPAT_UPGRADE_FROM)' COMPAT_UPGRADE_FROM_CLI='$(UPGRADE_FROM_CLI)') \
 		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_ARGS) $(COMPAT_PKGS)
 
-# The reference leg: the same suite with the published 1.0.1 (REFERENCE_IMAGE) as the image under
-# test, so every reference branch of the decided deviations stays asserted and the vector and
-# ranking comparisons become determinism checks. Everything the harness would otherwise default to
-# the image built from this tree is set explicitly: the reference's CLI, no decided deviation
-# (COMPAT_FIXED set and empty) and the upgrade source with its CLI. Goldens are rewritten only here
+# The reference leg: the same suite with the published 2.0.0 (REFERENCE_IMAGE) as the image under
+# test, so every reference branch of a decided deviation (none while the registry is empty) stays
+# asserted and the ranking comparison becomes a determinism check (the vectors are still compared
+# with the vector reference, 1.0.1). Everything the harness would otherwise default to the image
+# built from this tree is set explicitly: the reference's CLI, no decided deviation (COMPAT_FIXED set
+# and empty) and the upgrade source with its CLI. Goldens are rewritten only here
 # (the harness refuses -update for any other image, and with a decided deviation selected):
 #   make compat-reference-run COMPAT_REFERENCE=1 COMPAT_PKGS=./compat/ COMPAT_ARGS='-run ^TestCLIVersion$$ -update'
 # (one package and the one scenario that owns the golden: -update is global, and only the packages
 # that import the harness know the flag).
-REFERENCE_CLI := node dist/cli.js
 compat-reference-run:
 	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat-reference-run: the reference image $(REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
+	@docker image inspect $(VECTOR_REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat-reference-run: the vector reference image $(VECTOR_REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
 	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat-reference-run: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: run make compat-upgrade-from"; exit 1; },true)
 	COMPAT_IMAGE='$(REFERENCE_IMAGE)' COMPAT_CLI='$(REFERENCE_CLI)' COMPAT_FIXED= \
 		$(if $(COMPAT_UPGRADE_FROM),COMPAT_UPGRADE_FROM='$(COMPAT_UPGRADE_FROM)' COMPAT_UPGRADE_FROM_CLI='$(UPGRADE_FROM_CLI)') \
 		$(if $(COMPAT_REFERENCE),COMPAT_REFERENCE='$(COMPAT_REFERENCE)') \
 		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_ARGS) $(COMPAT_PKGS)
+
+# The upgrade scenario from the reference (the published 2.0.0) instead of 1.0.0: an upgrade within
+# 2.x onto the image under test (make compat-reference first). make compat keeps 1.0.0 as the
+# upgrade source: an upgrade from 1.x stays supported through 2.x.
+compat-upgrade-from-reference:
+	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat-upgrade-from-reference: the reference image $(REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
+	@[ -n "$$COMPAT_IMAGE" ] || docker image inspect mcp-registry:compat >/dev/null 2>&1 || { echo "compat-upgrade-from-reference: the image mcp-registry:compat is missing: run make compat-image"; exit 1; }
+	COMPAT_UPGRADE_FROM='$(REFERENCE_IMAGE)' COMPAT_UPGRADE_FROM_CLI='$(REFERENCE_CLI)' \
+		go test -tags compat -count=1 -timeout 30m -v -run '^TestUpgradeKeepsEverything$$' ./compat/
+
+# The two hand-over scenarios with the TypeScript 1.0.1 (VECTOR_REFERENCE_IMAGE) in the place of the
+# reference: the image under test takes over a database 1.0.1 created, and 1.0.1 takes over (the
+# rollback the README promises while no migration of 2.x exists) one the image under test created.
+# make compat judges both directions with 2.0.0; this keeps the rollback to 1.x judged.
+compat-handover-1x:
+	@docker image inspect $(VECTOR_REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat-handover-1x: the image $(VECTOR_REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
+	@[ -n "$$COMPAT_IMAGE" ] || docker image inspect mcp-registry:compat >/dev/null 2>&1 || { echo "compat-handover-1x: the image mcp-registry:compat is missing: run make compat-image"; exit 1; }
+	COMPAT_REFERENCE_IMAGE='$(VECTOR_REFERENCE_IMAGE)' COMPAT_REFERENCE_CLI='node dist/cli.js' \
+		go test -tags compat -count=1 -timeout 30m -v -run '^TestPlatform(StartsOnReferenceDatabase|ReverseHandOver)$$' ./compat/
 
 # The browser flows (e2e/flows, Playwright with Chromium) against the image COMPAT_IMAGE (default
 # mcp-registry:compat, see compat-image, with every decided deviation), orchestrated from Go. Needs
@@ -207,8 +243,8 @@ load-compare:
 		$(if $(LOAD_OUT),LOAD_OUT='$(LOAD_OUT)') \
 		go test -tags "compat load" -count=1 -timeout 30m -run '^TestLoadCompare$$' -v ./compat/
 
-# Proves the suite can fail: runs named scenarios against the reference image (the published 1.0.1,
-# REFERENCE_IMAGE) behind a distorting proxy (compat/selfcheck). The base is SELFCHECK_BASE when the
+# Proves the suite can fail: runs named scenarios against the reference image (the published 2.0.0,
+# REFERENCE_IMAGE) behind a distorting proxy (compat/selfcheck, the Go proxy compat/cmd/selfcheck-proxy). The base is SELFCHECK_BASE when the
 # caller sets it (environment or make command line), else harness.ReferenceImage (COMPAT_REFERENCE_IMAGE,
 # else the published reference); the published reference is pulled either way. Slow; CI runs it
 # daily (compat-selfcheck.yml), not on pull requests.
@@ -261,8 +297,8 @@ go-test-onnx: native-libs native-model
 
 go-verify-onnx: go-vet-onnx go-lint-onnx go-test-onnx
 
-# Vector parity with the reference, linux containers only: the reference image (REFERENCE_IMAGE,
-# make compat-reference) makes the vectors of the committed texts with Node (--network none), then the tagged test runs in a
+# Vector parity with the vector reference, linux containers only: the vector reference image
+# (VECTOR_REFERENCE_IMAGE, the published 1.0.1, make compat-reference) makes the vectors of the committed texts with Node (--network none), then the tagged test runs in a
 # golang container of the same architecture with the linux native libraries, so both sides run the
 # same ONNX Runtime build on the same machine. Vectors depend on the CPU, so they are never committed.
 PARITY_DIR := $(abspath $(NATIVE_ROOT))/parity
@@ -279,12 +315,12 @@ ONNX_GEN := /repo/internal/modules/search/infra/onnx/testdata
 PARITY_GO_IMAGE := golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
 
 go-test-onnx-parity:
-	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "go-test-onnx-parity: the reference image $(REFERENCE_IMAGE) is missing; pull it with: make compat-reference"; exit 1; }
+	@docker image inspect $(VECTOR_REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "go-test-onnx-parity: the vector reference image $(VECTOR_REFERENCE_IMAGE) is missing; pull it with: make compat-reference"; exit 1; }
 	$(MAKE) native-libs NATIVE_PLATFORM=$(PARITY_LINUX)
 	$(MAKE) native-model
 	mkdir -p $(PARITY_DIR)
 	rm -f $(PARITY_DIR)/node-vectors.json $(PARITY_DIR)/go-test.log
-	docker run --rm --network none --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)":/repo:ro -v "$(PARITY_DIR)":/out $(REFERENCE_IMAGE) \
+	docker run --rm --network none --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)":/repo:ro -v "$(PARITY_DIR)":/out $(VECTOR_REFERENCE_IMAGE) \
 		node $(ONNX_GEN)/gen/vectors.mjs /app/apps/server/node_modules/@huggingface/transformers/dist/transformers.node.mjs \
 		/app/models $(ONNX_GEN)/reference.json /out/node-vectors.json
 	docker run --rm --network none -v "$(CURDIR)":/src:ro -v "$$(go env GOMODCACHE)":/gomod:ro -v "$(PARITY_DIR)":/out:ro \

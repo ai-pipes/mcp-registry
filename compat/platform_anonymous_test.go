@@ -49,7 +49,7 @@ func TestPlatformWithoutPeople(t *testing.T) {
 				if r.Status != c.status {
 					t.Fatalf("GET %s: %d, want %d (%.100q)", c.path, r.Status, c.status, r.Body)
 				}
-				assertSecurityHeaders(t, "GET "+c.path, r, true)
+				assertSecurityHeaders(t, "GET "+c.path, r)
 			})
 		}
 		// Last, so the others have run: the reference image can answer 503 for a moment right after
@@ -60,7 +60,7 @@ func TestPlatformWithoutPeople(t *testing.T) {
 			if r.Status != 200 && r.Status != 503 {
 				t.Fatalf("GET /healthz: %d", r.Status)
 			}
-			assertSecurityHeaders(t, "GET /healthz", r, true)
+			assertSecurityHeaders(t, "GET /healthz", r)
 		})
 	})
 
@@ -75,7 +75,7 @@ func TestPlatformWithoutPeople(t *testing.T) {
 			if r.Status != 403 || errorCode(t, r) != csrf {
 				t.Errorf("Origin %q: %d %s", origin, r.Status, r.Body)
 			}
-			assertSecurityHeaders(t, "refused POST", r, true)
+			assertSecurityHeaders(t, "refused POST", r)
 		}
 		own := anon.Do(t, "POST", "/api/no-such", nil)
 		if own.Status != 404 || errorCode(t, own) != "not_found|not found" {
@@ -99,14 +99,14 @@ func TestPlatformWithoutPeople(t *testing.T) {
 				if r.Status != 413 || errorCode(t, r) != want {
 					t.Fatalf("%d %.200s", r.Status, r.Body)
 				}
-				assertSecurityHeaders(t, "413", r, true)
+				assertSecurityHeaders(t, "413", r)
 			})
 			t.Run("no declared length, "+c.name, func(t *testing.T) {
 				r := anon.DoChunkedExpectingEarlyRefusal(t, "POST", "/api/no-such", big, c.hdr...)
 				if r.Status != 413 || errorCode(t, r) != want {
 					t.Fatalf("%d %.200s", r.Status, r.Body)
 				}
-				assertSecurityHeaders(t, "413", r, true)
+				assertSecurityHeaders(t, "413", r)
 			})
 		}
 	})
@@ -168,7 +168,7 @@ func TestPlatformWithoutPeople(t *testing.T) {
 		if r.Status != http.StatusOK || !strings.Contains(string(r.Body), `<div id="root">`) {
 			t.Fatalf("GET /: %d %.200s", r.Status, r.Body)
 		}
-		assertSecurityHeaders(t, "GET / with the secrets from files", r, true)
+		assertSecurityHeaders(t, "GET / with the secrets from files", r)
 	})
 }
 
