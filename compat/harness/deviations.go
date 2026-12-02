@@ -26,7 +26,7 @@ import (
 // create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
 // request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
 // vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog) are the reference behaviour,
-// which the scenarios judge strictly.
+// which the scenarios judge strictly. The registry holds what 2.1.0 decides against 2.0.1.
 type Deviation string
 
 // DevCSPBaseURIFormAction is the deviation where the reference's Content-Security-Policy has no base-uri and form-action and
@@ -52,6 +52,8 @@ const (
 	// credentials and the daily limit with "Too many calls in progress for you (limit N). Try
 	// again when one finishes." and logged denied:quota. The reference runs every call.
 	DevConcurrentCallLimit Deviation = "concurrent-call-limit"
+	// DevReservedHeaderNames: reserved upstream header names are refused in the server form.
+	DevReservedHeaderNames Deviation = "reserved-header-names"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario. The entries
@@ -60,6 +62,7 @@ var AllDeviations = []DeviationInfo{
 	{DevCSPBaseURIFormAction, "CSP without base-uri and form-action -> base-uri 'none'; form-action 'self' before frame-ancestors"},
 	{DevSchedulerSyncAudit, "a scheduled catalog sync writes no audit record and stores every listed tool -> it writes server.sync without an actor (meta via scheduler, the changed tool names) when it failed or changed something, an upstream listing more than SYNC_MAX_TOOLS tools fails the sync, and a tool whose description is over 8000 UTF-16 units is skipped (its stored version kept, its name in the record)"},
 	{DevConcurrentCallLimit, "a person may have any number of call_tool calls in flight -> at most MCP_MAX_CONCURRENT_PER_USER (default 8); the next is refused at once, logged denied:quota"},
+	{DevReservedHeaderNames, "any well-formed upstream header name is accepted -> a header name the HTTP layer, a proxy or request tracing owns (Host, Cookie, X-Forwarded-*, Proxy-*...) is refused with invalid_auth when a server is created or its header name is changed; a stored one keeps working"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

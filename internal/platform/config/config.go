@@ -64,6 +64,7 @@ type Config struct {
 	CallLogRetentionDays     int
 	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
+	UpstreamDenyPrivate      bool
 	MCPMaxBodyBytes          int
 	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
 	Embedder                 string // "local" | "openai-compatible"
@@ -116,6 +117,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.CallLogRetentionDays = intVar(set, "CALL_LOG_RETENTION_DAYS", 90, 1, 0, &c)
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
+	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
 

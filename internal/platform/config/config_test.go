@@ -625,3 +625,23 @@ func TestMCPMaxConcurrentPerUser(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadUpstreamDenyPrivate(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"false", false}, {"true", true}} {
+		c, err := config.Load(baseEnv(t).with("UPSTREAM_DENY_PRIVATE", tc.value), noFiles)
+		if err != nil || c.UpstreamDenyPrivate != tc.want {
+			t.Fatalf("%q: %v %v", tc.value, c.UpstreamDenyPrivate, err)
+		}
+	}
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.UpstreamDenyPrivate {
+		t.Fatalf("unset: %v %v", c.UpstreamDenyPrivate, err)
+	}
+	_, err = config.Load(baseEnv(t).with("UPSTREAM_DENY_PRIVATE", "yes"), noFiles)
+	if is := issueOf(err); len(is) != 1 || is[0].Name != "UPSTREAM_DENY_PRIVATE" || is[0].Message != "must be true or false" {
+		t.Fatalf("yes: %v", err)
+	}
+}

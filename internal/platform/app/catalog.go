@@ -40,7 +40,7 @@ type failedSync struct {
 func newCatalogWiring(rt Runtime, id identityWiring) catalogWiring {
 	// The one client of the process: it holds no state between operations, and the catalog (the
 	// scheduler, the REST sync, the CLI) and the gateway (call_tool) share it.
-	return catalogWiringOver(rt, id, catinfra.NewPg(rt.Pool), upstream.New(upstream.Options{}))
+	return catalogWiringOver(rt, id, catinfra.NewPg(rt.Pool), upstream.New(upstream.Options{DenyPrivate: rt.Config.UpstreamDenyPrivate}))
 }
 
 // catalogWiringOver builds the module over the given repositories and upstream client (tests hand

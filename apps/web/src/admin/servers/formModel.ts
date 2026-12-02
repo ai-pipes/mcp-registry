@@ -206,6 +206,8 @@ export function serverErrorField(
   const fromPath = prefix ? fieldOf(prefix[1]!.split('.')) : undefined;
   if (fromPath) return { field: fromPath, text: message.slice(prefix![0].length) };
   if (code === 'invalid_auth') {
+    // Before the word tests: a header name may itself contain "secret" or "template".
+    if (message.startsWith('header name ')) return { field: 'header', text: message };
     if (/scope/i.test(message)) return { field: 'scopes', text: message };
     if (/template|secret/i.test(message)) return { field: 'template', text: message };
     if (/header/i.test(message)) return { field: 'header', text: message };

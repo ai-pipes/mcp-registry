@@ -39,7 +39,7 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Connections: store,
 		Pending:     pending,
 		Servers:     coninfra.NewServerDirectory(cat.service),
-		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout),
+		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout, rt.Config.UpstreamDenyPrivate),
 		Pkce:        coninfra.NewPkce(),
 		Box:         rt.Box,
 		Clock:       rt.Clock,
