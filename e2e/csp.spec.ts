@@ -30,7 +30,7 @@ test('the UI loads without CSP violations', async ({ page }) => {
   const res = await page.goto('/');
   expect(res?.headers()['content-security-policy']).toBe(
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-      "frame-ancestors 'none'",
+      "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   );
   await expect(page.locator('#root')).not.toBeEmpty();
   expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);

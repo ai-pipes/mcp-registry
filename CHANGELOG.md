@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Security
+
+- The Content-Security-Policy adds `base-uri 'none'` and `form-action 'self'`: an injected `<base>` or `<form>` can no longer redirect relative URLs or form posts to another origin.
+
 ### Changed
 
 - Licensing: the copyright holder in `LICENSE` (and `/usr/share/licenses/mcp-registry/LICENSE` in the image) is Aleksandr Melnik; the licence stays MIT. Contributions now require signing the Contributor License Agreement (`CLA.md`) through CLA Assistant. The published image's `org.opencontainers.image.licenses` label is set to `MIT` explicitly.

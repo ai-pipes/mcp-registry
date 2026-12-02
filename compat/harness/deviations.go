@@ -22,12 +22,17 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided earlier (create-user-keeps-role,
-// create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
-// request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
-// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog) are the reference behaviour,
-// which the scenarios judge strictly.
+// The twelve deviations decided earlier (create-user-keeps-role, create-server-sync-exit,
+// ready-before-serving, oauth-state-kept, reindex-wording, request-id-on-refusals, config-errors,
+// audit-login-via, token-429-retry-after, oidc-binding-kept, vector-kept-on-failed-reembedding,
+// stale-removal-rechecks-catalog) are the reference behaviour, which the scenarios judge strictly.
 type Deviation string
+
+// DevCSPBaseURIFormAction is the deviation where the reference's Content-Security-Policy has no base-uri and form-action and
+// the decided policy adds base-uri 'none' and form-action 'self' (2.1.0).
+const (
+	DevCSPBaseURIFormAction Deviation = "csp-base-uri-form-action"
+)
 
 // DeviationInfo is one registry entry.
 type DeviationInfo struct {
@@ -37,8 +42,10 @@ type DeviationInfo struct {
 }
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// image under test is meant to behave exactly as the reference; 2.1.0 adds the entries below.
+var AllDeviations = []DeviationInfo{
+	{DevCSPBaseURIFormAction, "CSP without base-uri and form-action -> base-uri 'none'; form-action 'self' before frame-ancestors"},
+}
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"
