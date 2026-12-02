@@ -67,15 +67,60 @@ func TestFirstStartFailureIsOneErrorRecordWithoutTheErrorText(t *testing.T) {
 	}
 }
 
-// With OIDC configured nothing is created and nothing is printed: the store is not even asked.
-func TestFirstStartDoesNothingWithOIDC(t *testing.T) {
-	var buf bytes.Buffer
-	users := &failingUsers{}
+// localAdminUsers answers FindBySub for local-admin only; the other calls are not expected.
+type localAdminUsers struct {
+	idapp.UserRepository
+	user *domain.User
+	err  error
+}
+
+func (u localAdminUsers) FindBySub(_ context.Context, sub string) (*domain.User, error) {
+	if sub != idapp.LocalAdminSub {
+		return nil, nil
+	}
+	return u.user, u.err
+}
+
+const localAdminWarning = "local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in"
+
+func oidcWiring(buf *bytes.Buffer, users idapp.UserRepository) identityWiring {
 	cfg := config.Config{PublicURL: "http://localhost:3000", OIDC: &config.OIDCClient{Issuer: "https://idp.example"}}
-	w := identityWiring{rt: Runtime{Config: cfg, Logger: logging.New("info", &buf)}, deps: idapp.Deps{Users: users}}
+	return identityWiring{rt: Runtime{Config: cfg, Logger: logging.New("info", buf)}, deps: idapp.Deps{Users: users}}
+}
+
+// With OIDC configured nobody is created and no link is printed; an enabled local-admin gets
+// exactly one warning.
+func TestFirstStartWithOIDCWarnsWhileLocalAdminIsEnabled(t *testing.T) {
+	var buf bytes.Buffer
+	w := oidcWiring(&buf, localAdminUsers{user: &domain.User{OIDCSub: idapp.LocalAdminSub}})
 	w.firstStart(context.Background())
-	if users.called != 0 || buf.Len() != 0 {
-		t.Fatalf("store asked %d times, log %q", users.called, buf.String())
+	recs := records(t, &buf)
+	if len(recs) != 1 || recs[0]["msg"] != localAdminWarning || recs[0]["level"] != float64(40) {
+		t.Fatalf("records: %v", recs)
+	}
+}
+
+func TestFirstStartWithOIDCIsSilentWithoutAnEnabledLocalAdmin(t *testing.T) {
+	for name, user := range map[string]*domain.User{
+		"absent":   nil,
+		"disabled": {OIDCSub: idapp.LocalAdminSub, Disabled: true},
+	} {
+		var buf bytes.Buffer
+		w := oidcWiring(&buf, localAdminUsers{user: user})
+		w.firstStart(context.Background())
+		if buf.Len() != 0 {
+			t.Errorf("%s: log %q", name, buf.String())
+		}
+	}
+}
+
+func TestFirstStartWithOIDCStoreFailureIsOneErrorRecordWithoutTheText(t *testing.T) {
+	var buf bytes.Buffer
+	w := oidcWiring(&buf, localAdminUsers{err: errors.New(leakyError)})
+	w.firstStart(context.Background())
+	recs := records(t, &buf)
+	if len(recs) != 1 || recs[0]["level"] != float64(50) || strings.Contains(buf.String(), "secret-db-detail") {
+		t.Fatalf("records: %s", buf.String())
 	}
 }
 

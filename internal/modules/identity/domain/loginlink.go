@@ -42,6 +42,11 @@ type Person struct {
 	LastLoginAt *time.Time
 }
 
+// LocalAdminStillEnabled reports whether the person exists, is the local admin and is not disabled.
+func LocalAdminStillEnabled(p *Person, localAdminSub string) bool {
+	return p != nil && p.Sub == localAdminSub && !p.Disabled
+}
+
 // BootstrapAction is the decision of NeedsBootstrapLink.
 type BootstrapAction string
 

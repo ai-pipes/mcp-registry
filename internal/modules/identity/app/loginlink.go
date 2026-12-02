@@ -153,6 +153,18 @@ func rejectLink(ctx context.Context, deps Deps, ip, reason string, consumed *con
 	return domain.Err(domain.CodeInvalidLink, "the link is invalid or has expired")
 }
 
+// LocalAdminEnabled reports whether local-admin exists and is not disabled.
+func LocalAdminEnabled(ctx context.Context, deps Deps) (bool, error) {
+	u, err := deps.Users.FindBySub(ctx, LocalAdminSub)
+	if err != nil {
+		return false, err
+	}
+	if u == nil {
+		return false, nil
+	}
+	return domain.LocalAdminStillEnabled(&domain.Person{Sub: u.OIDCSub, Disabled: u.Disabled}, LocalAdminSub), nil
+}
+
 // BootstrapLocalAdmin is for a server without OIDC: it issues a link for local-admin, creating
 // that admin when there are no people at all (domain.NeedsBootstrapLink decides). It also issues a
 // new link while local-admin is the only person and has never signed in, so a failed first start

@@ -194,6 +194,8 @@ docker compose exec app mcp-registry login-link jane
 
 `login-link` also works with OIDC configured (emergency access). Links are valid for 15 minutes and a person has at most one live link. Anyone who can read the container log right after the first start can use the link, so see [SECURITY.md](SECURITY.md#running-without-oidc). Without OIDC there is no group management: admins see every active server, members see servers open to everyone or to the login group. To move to OIDC later, see [SECURITY.md](SECURITY.md#switching-to-oidc-later).
 
+**Moving from sign-in links to OIDC.** Set the three `OIDC_*` variables and restart, then sign in through OIDC as a member of the admin group. The server does not disable `local-admin` itself: while it stays enabled, every start logs a `warn` record (`local-admin is enabled while OIDC is configured: ...`). Once an OIDC admin can sign in, open **Admin > Users** (`/admin/users`) and disable `local-admin`.
+
 With OIDC you can also create a person with the CLI, for example when the provider is down. `<sub>` is the person's subject ID at the provider:
 
 ```sh
