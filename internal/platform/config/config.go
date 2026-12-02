@@ -98,7 +98,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.CookieSecure = boolVar(set, "COOKIE_SECURE", true, &c)
 
 	loadKeys(set, readFile, &cfg, &c)
-	loadOIDC(set, &cfg, &c)
+	loadOIDC(set, readFile, &cfg, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
 	cfg.CallLogRetentionDays = intVar(set, "CALL_LOG_RETENTION_DAYS", 90, 1, 0, &c)
@@ -194,27 +194,33 @@ func decodeKey(s string) ([]byte, bool) {
 	return b, true
 }
 
-// loadOIDC: all of OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET or none; the group policy and
+// loadOIDC: all of OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (OIDC_CLIENT_SECRET_FILE counts as
+// the secret) or none; the group policy and
 // the claim keep their defaults without a provider. OIDC_SCOPES must include openid only when at
 // least one OIDC_* client variable is set (so one pass reports everything for a half-set provider).
-func loadOIDC(set map[string]string, cfg *Config, c *issues) {
+func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
 	names := []string{"OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"}
+	secret, fileOK := fromFile(set, "OIDC_CLIENT_SECRET", readFile, c)
+	_, secretGiven := set["OIDC_CLIENT_SECRET_FILE"]
+	if !fileOK && !secretGiven {
+		secret = set["OIDC_CLIENT_SECRET"]
+	}
 	given := 0
 	for _, n := range names {
-		if _, ok := set[n]; ok {
+		if _, ok := set[n]; ok || (n == "OIDC_CLIENT_SECRET" && secretGiven) {
 			given++
 		}
 	}
 	issuer := urlVar(set, "OIDC_ISSUER", false, c)
 	if given > 0 && given < len(names) {
 		for _, n := range names {
-			if _, ok := set[n]; !ok {
+			if _, ok := set[n]; !ok && (n != "OIDC_CLIENT_SECRET" || !secretGiven) {
 				c.add(n, "required when another OIDC_* variable is set (all three or none)")
 			}
 		}
 	}
 	if given == len(names) && !hasIssue(c, "OIDC_ISSUER") {
-		cfg.OIDC = &OIDCClient{Issuer: issuer, ClientID: set["OIDC_CLIENT_ID"], ClientSecret: NewSecret(set["OIDC_CLIENT_SECRET"])}
+		cfg.OIDC = &OIDCClient{Issuer: issuer, ClientID: set["OIDC_CLIENT_ID"], ClientSecret: NewSecret(secret)}
 	}
 	cfg.OIDCLoginGroup = stringVar(set, "OIDC_LOGIN_GROUP", "mcp-users")
 	cfg.OIDCAdminGroup = stringVar(set, "OIDC_ADMIN_GROUP", "mcp-admins")

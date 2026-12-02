@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - With OIDC configured, a start logs one `warn` record while `local-admin` still exists and is enabled: `local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in`. Nothing else changes.
+- `OIDC_CLIENT_SECRET_FILE`: the OIDC client secret can be read from a file (for Docker secrets), with the same rules as `SECRETS_KEY_FILE` (not together with `OIDC_CLIENT_SECRET`, an unreadable or empty file is a startup error). It counts as `OIDC_CLIENT_SECRET` for the rule that the three OIDC client variables are set together or not at all.
 
 ### Changed
 

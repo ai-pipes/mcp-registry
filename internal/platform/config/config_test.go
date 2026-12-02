@@ -510,3 +510,60 @@ func TestPortReadsOnlyPORTWithTheRuleOfLoad(t *testing.T) {
 		}
 	}
 }
+
+func oidcFileEnv(t *testing.T, pairs ...string) env {
+	return baseEnv(t).without("OIDC_CLIENT_SECRET").with(pairs...)
+}
+
+func TestOIDCClientSecretFromFile(t *testing.T) {
+	c, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/run/secrets/oidc"),
+		files(map[string]string{"/run/secrets/oidc": "  s3cret\n"}))
+	if err != nil || c.OIDC == nil || c.OIDC.ClientSecret.Reveal() != "s3cret" {
+		t.Fatalf("secret from file: %v %+v", err, c.OIDC)
+	}
+}
+
+func TestOIDCClientSecretAndItsFileTogetherIsAnError(t *testing.T) {
+	fileText := "ZZ-oidc-file"
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET", "ZZ-oidc-both", "OIDC_CLIENT_SECRET_FILE", "/run/secrets/oidc"),
+		files(map[string]string{"/run/secrets/oidc": fileText}))
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(msg, "/run/secrets/oidc") ||
+		strings.Contains(msg, "ZZ-oidc-both") || strings.Contains(msg, fileText) {
+		t.Fatalf("message: %s", msg)
+	}
+}
+
+func TestOIDCClientSecretFileUnreadable(t *testing.T) {
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/run/ZZ-missing/oidc"), files(nil))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(err.Error(), "/run/ZZ-missing/oidc") {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(err.Error(), "all three or none") {
+		t.Fatalf("an unreadable file must not also be reported as missing: %v", err)
+	}
+}
+
+func TestOIDCClientSecretFileEmpty(t *testing.T) {
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/o"), files(map[string]string{"/o": " \n"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(err.Error(), "/o") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOIDCFileCountsForAllThreeOrNone(t *testing.T) {
+	_, err := config.Load(baseEnv(t).without("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_CLIENT_SECRET_FILE", "/o"),
+		files(map[string]string{"/o": "s"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_ID") {
+		t.Fatalf("%v", err)
+	}
+	// The file alone, with no issuer and no client ID, is a half-set provider too.
+	_, err = config.Load(baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_CLIENT_SECRET_FILE", "/o"),
+		files(map[string]string{"/o": "s"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") || !strings.Contains(err.Error(), "OIDC_CLIENT_ID") {
+		t.Fatalf("%v", err)
+	}
+}
