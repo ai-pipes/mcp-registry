@@ -1,8 +1,8 @@
 Third-party notices of the mcp-registry Go image
 ================================================
 
-mcp-registry itself is MIT licensed (LICENSE). This file names every third-party component the Go
-image redistributes and where its licence texts are. In the image this file is
+mcp-registry itself is MIT licensed, Copyright (c) 2026 Aleksandr Melnik (LICENSE). This file names
+every third-party component the Go image redistributes and where its licence texts are. In the image this file is
 /usr/share/licenses/mcp-registry/THIRD_PARTY_NOTICES; the project licence (LICENSE) and the
 third_party/ directory named below are next to it, at /usr/share/licenses/mcp-registry/. In the
 repository the same files are at the root and under third_party/. The generated files are made by

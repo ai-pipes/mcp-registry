@@ -551,4 +551,4 @@ Architecture, layer rules, the compatibility suite and conventions: [CONTRIBUTIN
 
 ## License
 
-[MIT](./LICENSE)
+mcp-registry is licensed under the [MIT License](./LICENSE), Copyright (c) 2026 Aleksandr Melnik. Contributions are accepted under the [Contributor License Agreement](./CLA.md) (see [CONTRIBUTING.md](./CONTRIBUTING.md)). The licence does not cover the name "mcp-registry" or its logo.

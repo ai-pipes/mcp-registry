@@ -25,7 +25,10 @@ import (
 //     image;
 //   - no emulation: no QEMU or binfmt, no --platform in a command, and every image build names its
 //     platform through the matrix of a job that pairs linux/amd64 with ubuntu-latest and linux/arm64
-//     with ubuntu-24.04-arm (each architecture built and run on its own runner).
+//     with ubuntu-24.04-arm (each architecture built and run on its own runner);
+//   - the pushed image is labelled org.opencontainers.image.licenses=MIT: the push-digest job's
+//     metadata-action step sets it explicitly (otherwise it takes GitHub's licence detection, which
+//     overrides the Dockerfile's LABEL) and its image build takes that step's labels.
 
 const releaseWorkflowPath = "../.github/workflows/release.yml"
 
@@ -169,7 +172,61 @@ func releaseWorkflowProblems(raw []byte) []string {
 			}
 		}
 	}
+	if digestJob, ok := jobs["push-digest"].(map[string]any); ok {
+		problems = append(problems, licenceLabelProblems(digestJob)...)
+	} else {
+		add("release.yml has no push-digest job")
+	}
 	return slices.Compact(problems)
+}
+
+// licenceLabel is the OCI label every published image carries.
+const licenceLabel = "org.opencontainers.image.licenses=MIT"
+
+// licenceLabelProblems checks that the push-digest job has a metadata-action step setting
+// licenceLabel and that each of its image builds takes that step's labels.
+func licenceLabelProblems(job map[string]any) []string {
+	var problems []string
+	steps, _ := job["steps"].([]any)
+	metaIDs := map[string]bool{}
+	for _, s := range steps {
+		step, _ := s.(map[string]any)
+		uses, _ := step["uses"].(string)
+		if !strings.HasPrefix(uses, "docker/metadata-action@") {
+			continue
+		}
+		with, _ := step["with"].(map[string]any)
+		labels, _ := with["labels"].(string)
+		id, _ := step["id"].(string)
+		if id != "" && slices.Contains(strings.Split(labels, "\n"), licenceLabel) {
+			metaIDs[id] = true
+		}
+	}
+	if len(metaIDs) == 0 {
+		problems = append(problems, fmt.Sprintf("job push-digest has no metadata-action step (with an id) whose labels set %s", licenceLabel))
+	}
+	builds := 0
+	for _, s := range steps {
+		step, _ := s.(map[string]any)
+		uses, _ := step["uses"].(string)
+		if !strings.HasPrefix(uses, "docker/build-push-action@") {
+			continue
+		}
+		builds++
+		with, _ := step["with"].(map[string]any)
+		labels, _ := with["labels"].(string)
+		found := false
+		for id := range metaIDs {
+			found = found || strings.TrimSpace(labels) == "${{ steps."+id+".outputs.labels }}"
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("job push-digest builds with labels %q, want the outputs of the metadata-action step that sets %s", labels, licenceLabel))
+		}
+	}
+	if builds == 0 {
+		problems = append(problems, "job push-digest builds no image")
+	}
+	return problems
 }
 
 // nativeMatrixProblems checks that a job building ${{ matrix.platform }} runs on ${{ matrix.runner }}
@@ -401,6 +458,24 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 			new:    "docker buildx imagetools create",
 			reason: "job assemble step \"Dry assembly of a manifest list from the reference image\" pushes to a registry",
 		},
+		{
+			name:   "the pushed image loses its licence label",
+			old:    "          labels: |\n            org.opencontainers.image.licenses=MIT\n",
+			new:    "",
+			reason: "whose labels set org.opencontainers.image.licenses=MIT",
+		},
+		{
+			name:   "the pushed image is labelled with another licence",
+			old:    "            org.opencontainers.image.licenses=MIT\n",
+			new:    "            org.opencontainers.image.licenses=NOASSERTION\n",
+			reason: "whose labels set org.opencontainers.image.licenses=MIT",
+		},
+		{
+			name:   "the push ignores the metadata labels",
+			old:    "          labels: ${{ steps.meta.outputs.labels }}\n",
+			new:    "",
+			reason: "job push-digest builds with labels \"\"",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -412,5 +487,17 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 				t.Errorf("the broken copy was not refused for %q; problems: %q", c.reason, problems)
 			}
 		})
+	}
+}
+
+// The Dockerfile labels the runtime image with the licence too, so a local build (make
+// compat-image, docker compose build) carries it as the published image does.
+func TestTheImageIsLabelledWithTheMITLicence(t *testing.T) {
+	raw, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `org.opencontainers.image.licenses="MIT"`) {
+		t.Error(`the Dockerfile does not set the label org.opencontainers.image.licenses="MIT"`)
 	}
 }
