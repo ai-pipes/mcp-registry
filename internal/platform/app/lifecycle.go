@@ -55,7 +55,10 @@ func Run(ctx context.Context, o Options) int {
 	}
 
 	openCtx, cancelOpen := context.WithTimeout(ctx, connectTimeout)
-	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg))
+	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), db.Options{
+		MaxConns:         cfg.DBPoolMax,
+		StatementTimeout: time.Duration(cfg.DBStatementTimeoutMS) * time.Millisecond,
+	})
 	cancelOpen()
 	if err != nil {
 		if ctx.Err() != nil {

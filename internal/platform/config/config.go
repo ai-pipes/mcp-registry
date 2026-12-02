@@ -45,6 +45,8 @@ type Config struct {
 	Port                     int
 	DatabaseURL              Secret // may carry a password
 	DatabasePassword         Secret // from PGPASSWORD_FILE; the zero value when unset
+	DBPoolMax                int32
+	DBStatementTimeoutMS     int // 0: no limit
 	PublicURL                string
 	AllowedHosts             []string
 	TrustProxy               bool
@@ -94,6 +96,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	if pw, ok := fromFile(set, "PGPASSWORD", readFile, &c); ok {
 		cfg.DatabasePassword = NewSecret(pw)
 	}
+	cfg.DBPoolMax = int32(intVar(set, "DB_POOL_MAX", 10, 2, 200, &c)) //nolint:gosec // G115: intVar holds the value to 2..200
+	cfg.DBStatementTimeoutMS = intVar(set, "DB_STATEMENT_TIMEOUT_MS", 30000, 0, 3600000, &c)
 	cfg.PublicURL = urlVar(set, "PUBLIC_URL", true, &c)
 	for _, h := range strings.Split(set["ALLOWED_HOSTS"], ",") {
 		if h = kernel.JSTrim(h); h != "" {

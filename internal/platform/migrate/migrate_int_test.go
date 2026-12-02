@@ -208,7 +208,7 @@ func TestConcurrentRunsApplyEachFileExactlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pool, err := db.Open(context.Background(), address, nil)
+			pool, err := db.Open(context.Background(), address, nil, db.Options{})
 			if err != nil {
 				errs[i] = err
 				return
@@ -278,7 +278,7 @@ func waitForQuery(t *testing.T, pool *pgxpool.Pool, needle string) {
 func TestRunStopsWaitingForTheLockWhenCancelled(t *testing.T) {
 	address := pgtest.StartURL(t)
 	release := holdLock(t, address)
-	pool, err := db.Open(context.Background(), address, nil)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestRunAlreadyCancelledAppliesNothing(t *testing.T) {
 
 func TestRunFinishesWhatItBeganWhenCancelledWhileApplying(t *testing.T) {
 	address := pgtest.StartURL(t)
-	pool, err := db.Open(context.Background(), address, nil)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,5 +351,24 @@ func TestRunFinishesWhatItBeganWhenCancelledWhileApplying(t *testing.T) {
 	r := <-done
 	if r.err != nil || !slices.Equal(r.applied, []string{"0001_slow.sql", "0002_next.sql"}) {
 		t.Fatalf("a run that began must finish: applied %v, err %v", r.applied, r.err)
+	}
+}
+
+// A pool's statement timeout (DB_STATEMENT_TIMEOUT_MS) must not cut a slow migration, and the
+// connection that ran it goes back to the pool with the timeout again.
+func TestRunIgnoresThePoolsStatementTimeoutAndRestoresIt(t *testing.T) {
+	pool, err := db.Open(context.Background(), pgtest.StartURL(t), nil, db.Options{MaxConns: 1, StatementTimeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	files := fstest.MapFS{"0001_slow.sql": {Data: []byte(`select pg_sleep(0.4); create table public.slow_done (id int);`)}}
+	applied, err := migrate.Run(context.Background(), pool, files)
+	if err != nil || len(applied) != 1 {
+		t.Fatalf("applied %v, err %v", applied, err)
+	}
+	var shown string
+	if err := pool.QueryRow(context.Background(), `show statement_timeout`).Scan(&shown); err != nil || shown != "100ms" {
+		t.Fatalf("statement_timeout after the run = %q, %v", shown, err)
 	}
 }

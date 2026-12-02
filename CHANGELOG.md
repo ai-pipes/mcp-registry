@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format foll
 - Delivered outbox events older than 7 days are deleted daily (job `outbox-retention`); pending events are never deleted. New optional `AUDIT_RETENTION_DAYS` (1-36500, not set by default): audit records older than that are deleted daily; unset keeps them for good.
 - `SYNC_MAX_TOOLS` (default 2000, 1-100000): an upstream that lists more tools fails its synchronisation with "Upstream lists more tools than SYNC_MAX_TOOLS allows" and its stored tools stay as they were.
 - `MCP_MAX_CONCURRENT_PER_USER` (default `8`, `0` = no cap, at most `1000`): how many `call_tool` calls one person may have in flight at once, per gateway process. A call over the cap is refused at once, before credentials and the daily limit (it spends no quota), with "Too many calls in progress for you (limit N). Try again when one finishes.", and logged as `denied:quota`. 2.0.x had no cap; set `0` to keep that.
+- `DB_POOL_MAX` (default 10, 2-200) sets the size of the database connection pool, and `DB_STATEMENT_TIMEOUT_MS` (default 30000, `0` = off, up to 3600000) makes Postgres cancel a statement of the server that runs longer. Migrations and the CLI are never subject to the timeout. The default pool size is unchanged; the new default timeout applies to the server's queries only.
 
 ### Changed
 

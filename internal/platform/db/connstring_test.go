@@ -18,7 +18,7 @@ var base = "postgres://" + testUser + ":" + testWord + "@db.example:5433/appdb"
 // tlsShape describes how pgx will try TLS for a parsed configuration.
 func tlsShape(t *testing.T, url string) string {
 	t.Helper()
-	cfg, err := parseConfig(url)
+	cfg, err := parseConfig(url, Options{})
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
@@ -80,7 +80,7 @@ func TestParseConfigTranslatesWhatTheNodeClientAccepts(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := parseConfig(base + tc.query)
+			cfg, err := parseConfig(base+tc.query, Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +91,7 @@ func TestParseConfigTranslatesWhatTheNodeClientAccepts(t *testing.T) {
 
 func TestParseConfigDropsEveryClientOnlyParameter(t *testing.T) {
 	for k := range droppedByName {
-		cfg, err := parseConfig(base + "?" + k + "=5&application_name=mine")
+		cfg, err := parseConfig(base+"?"+k+"=5&application_name=mine", Options{})
 		if err != nil {
 			t.Fatalf("%s: %v", k, err)
 		}
@@ -103,7 +103,7 @@ func TestParseConfigDropsEveryClientOnlyParameter(t *testing.T) {
 		}
 	}
 	// The usual combination from a PgBouncer setup, whole.
-	cfg, err := parseConfig(base + "?prepare=false&max=5&idle_timeout=20&max_lifetime=1800&fetch_types=false&keep_alive=30&backoff=1&connect_timeout=10&sslmode=disable")
+	cfg, err := parseConfig(base+"?prepare=false&max=5&idle_timeout=20&max_lifetime=1800&fetch_types=false&keep_alive=30&backoff=1&connect_timeout=10&sslmode=disable", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +137,33 @@ func TestParseConfigSSLValuesOfTheNodeClient(t *testing.T) {
 	}
 }
 
+func TestParseConfigAppliesOptions(t *testing.T) {
+	for _, q := range []string{"", "?max=3", "?pool_max_conns=3"} {
+		cfg, err := parseConfig(base+q, Options{MaxConns: 25, StatementTimeout: 30 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.MaxConns != 25 || cfg.ConnConfig.RuntimeParams["statement_timeout"] != "30000" {
+			t.Errorf("%q: pool size %d, statement_timeout %q", q, cfg.MaxConns, cfg.ConnConfig.RuntimeParams["statement_timeout"])
+		}
+	}
+	cfg, err := parseConfig(base, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; set || cfg.MaxConns != PoolMaxConns {
+		t.Errorf("zero options: pool size %d, params %v", cfg.MaxConns, cfg.ConnConfig.RuntimeParams)
+	}
+	// A timeout below one millisecond would round to 0 (no limit): it is at least 1 ms.
+	cfg, _ = parseConfig(base, Options{StatementTimeout: time.Microsecond})
+	if cfg.ConnConfig.RuntimeParams["statement_timeout"] != "1" {
+		t.Errorf("sub-millisecond timeout: %q", cfg.ConnConfig.RuntimeParams["statement_timeout"])
+	}
+}
+
 func TestParseConfigPoolSizeIsTheConstant(t *testing.T) {
 	for _, q := range []string{"", "?max=3", "?pool_max_conns=3", "?max=3&pool_max_conns=4"} {
-		cfg, err := parseConfig(base + q)
+		cfg, err := parseConfig(base+q, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

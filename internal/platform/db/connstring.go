@@ -34,9 +34,9 @@ var droppedByName = map[string]bool{
 // parseConfig is pgxpool.ParseConfig for a connection string written for the Node client: the
 // client-only parameters are removed or translated first, `prepare=false` selects pgx's
 // extended-protocol mode without prepared statements (what PgBouncer in transaction mode needs),
-// and the pool size is the constant PoolMaxConns. The error is pgx's and may quote the string:
+// and the pool size and statement timeout are the options (a `max` of the URL is dropped). The error is pgx's and may quote the string:
 // callers must not log it.
-func parseConfig(databaseURL string) (*pgxpool.Config, error) {
+func parseConfig(databaseURL string, opts Options) (*pgxpool.Config, error) {
 	translated, noPrepare := translateQuery(databaseURL)
 	cfg, err := pgxpool.ParseConfig(translated)
 	if err != nil {
@@ -46,6 +46,15 @@ func parseConfig(databaseURL string) (*pgxpool.Config, error) {
 		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
 	cfg.MaxConns = PoolMaxConns
+	if opts.MaxConns > 0 {
+		cfg.MaxConns = opts.MaxConns
+	}
+	if opts.StatementTimeout > 0 {
+		if cfg.ConnConfig.RuntimeParams == nil {
+			cfg.ConnConfig.RuntimeParams = map[string]string{}
+		}
+		cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(max(1, opts.StatementTimeout.Milliseconds()), 10)
+	}
 	return cfg, nil
 }
 

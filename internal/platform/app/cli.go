@@ -153,7 +153,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 
 	cfg := o.Config
 	openCtx, cancel := context.WithTimeout(ctx, connectTimeout)
-	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg))
+	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), db.Options{MaxConns: cfg.DBPoolMax}) // no statement timeout: reindex and rotate-secrets-key are long on purpose
 	cancel()
 	if err != nil {
 		return fail(err.Error()) // db.Open's text never quotes the address or a password
