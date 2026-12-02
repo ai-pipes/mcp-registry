@@ -161,7 +161,7 @@ func TestParseConfigAppliesOptions(t *testing.T) {
 	}
 }
 
-func TestParseConfigPoolSizeIsTheConstant(t *testing.T) {
+func TestParseConfigPoolSizeWithoutOptionsIsTheDefault(t *testing.T) {
 	for _, q := range []string{"", "?max=3", "?pool_max_conns=3", "?max=3&pool_max_conns=4"} {
 		cfg, err := parseConfig(base+q, Options{})
 		if err != nil {

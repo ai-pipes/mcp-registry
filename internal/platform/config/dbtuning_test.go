@@ -12,11 +12,11 @@ func TestLoadDatabaseTuning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DBPoolMax != 10 || c.DBStatementTimeoutMS != 30000 {
+	if c.DBPoolMax != 10 || c.DBStatementTimeoutMS != 0 {
 		t.Fatalf("defaults: %d, %v", c.DBPoolMax, c.DBStatementTimeoutMS)
 	}
-	c, err = config.Load(baseEnv(t).with("DB_POOL_MAX", "200", "DB_STATEMENT_TIMEOUT_MS", "0"), noFiles)
-	if err != nil || c.DBPoolMax != 200 || c.DBStatementTimeoutMS != 0 {
+	c, err = config.Load(baseEnv(t).with("DB_POOL_MAX", "200", "DB_STATEMENT_TIMEOUT_MS", "45000"), noFiles)
+	if err != nil || c.DBPoolMax != 200 || c.DBStatementTimeoutMS != 45000 {
 		t.Fatalf("%v: %d, %v", err, c.DBPoolMax, c.DBStatementTimeoutMS)
 	}
 	c, err = config.Load(baseEnv(t).with("DB_POOL_MAX", "2", "DB_STATEMENT_TIMEOUT_MS", "3600000"), noFiles)
@@ -24,7 +24,7 @@ func TestLoadDatabaseTuning(t *testing.T) {
 		t.Fatalf("%v: %d, %v", err, c.DBPoolMax, c.DBStatementTimeoutMS)
 	}
 	c, err = config.Load(baseEnv(t).with("DB_POOL_MAX", "", "DB_STATEMENT_TIMEOUT_MS", ""), noFiles)
-	if err != nil || c.DBPoolMax != 10 || c.DBStatementTimeoutMS != 30000 {
+	if err != nil || c.DBPoolMax != 10 || c.DBStatementTimeoutMS != 0 {
 		t.Fatalf("empty means unset: %v: %d, %v", err, c.DBPoolMax, c.DBStatementTimeoutMS)
 	}
 }

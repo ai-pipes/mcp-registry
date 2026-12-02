@@ -34,8 +34,8 @@ var droppedByName = map[string]bool{
 // parseConfig is pgxpool.ParseConfig for a connection string written for the Node client: the
 // client-only parameters are removed or translated first, `prepare=false` selects pgx's
 // extended-protocol mode without prepared statements (what PgBouncer in transaction mode needs),
-// and the pool size and statement timeout are the options (a `max` of the URL is dropped). The error is pgx's and may quote the string:
-// callers must not log it.
+// and the pool size and statement timeout are the options (a `max` of the URL is dropped).
+// The error is pgx's and may quote the string: callers must not log it.
 func parseConfig(databaseURL string, opts Options) (*pgxpool.Config, error) {
 	translated, noPrepare := translateQuery(databaseURL)
 	cfg, err := pgxpool.ParseConfig(translated)

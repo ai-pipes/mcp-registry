@@ -15,11 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PoolMaxConns is the default pool size (DB_POOL_MAX): what the background workers and a burst of
-// requests need, against the database's max_connections. The Node client's own default was the
-// same 10. Only Options.MaxConns changes it: neither a `max` nor a `pool_max_conns` in the
-// connection string does, since an unnoticed override from a URL written for another client has
-// already cost more than it gave.
+// PoolMaxConns is the default pool size (DB_POOL_MAX): what the background workers and a burst
+// of requests need, against the database's max_connections. The Node client's own default was
+// the same 10. Only Options.MaxConns changes it: neither a `max` nor a `pool_max_conns` in the
+// connection string does, since an unnoticed override from a URL written for another client
+// has already cost more than it gave.
 const PoolMaxConns = 10
 
 // Options are the settings a deployment may choose. The zero value is the default: PoolMaxConns
