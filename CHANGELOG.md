@@ -9,9 +9,12 @@ All notable changes to this project are documented in this file. The format foll
 - With OIDC configured, a start logs one `warn` record while `local-admin` still exists and is enabled: `local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in`. Nothing else changes.
 - `OIDC_CLIENT_SECRET_FILE`: the OIDC client secret can be read from a file (for Docker secrets), with the same rules as `SECRETS_KEY_FILE` (not together with `OIDC_CLIENT_SECRET`, an unreadable or empty file is a startup error). It counts as `OIDC_CLIENT_SECRET` for the rule that the three OIDC client variables are set together or not at all.
 - Delivered outbox events older than 7 days are deleted daily (job `outbox-retention`); pending events are never deleted. New optional `AUDIT_RETENTION_DAYS` (1-36500, not set by default): audit records older than that are deleted daily; unset keeps them for good.
+- `SYNC_MAX_TOOLS` (default 2000, 1-100000): an upstream that lists more tools fails its synchronisation with "Upstream lists more tools than SYNC_MAX_TOOLS allows" and its stored tools stay as they were.
 
 ### Changed
 
+- Scheduled catalog synchronisations (and `mcp-registry sync <slug>` without `--as`) leave an audit trail: a `server.sync` record without an actor, with `via: scheduler`, when the run failed (`error`) or changed tools (the counts and up to 50 names each of the added, changed and removed tools), and an info log record `catalog sync` per server that changed. A run that changed nothing writes nothing. An administrator's sync keeps its record as before.
+- A tool whose description is longer than 8000 UTF-16 code units is skipped by a synchronisation: a tool already in the catalog keeps its stored version (it is not removed), a new one is not added, the other tools are synchronised, and the record of the run names it under `skipped`.
 - Licensing: the copyright holder in `LICENSE` (and `/usr/share/licenses/mcp-registry/LICENSE` in the image) is Aleksandr Melnik; the licence stays MIT. Contributions now require signing the Contributor License Agreement (`CLA.md`) through CLA Assistant. The published image's `org.opencontainers.image.licenses` label is set to `MIT` explicitly.
 
 ### Fixed

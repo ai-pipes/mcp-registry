@@ -91,9 +91,11 @@ type SyncCredentials interface {
 	PersonalSecret(ctx context.Context, server ServerCallTarget, userID string) (PersonalCredential, error)
 }
 
-// Logger receives the unexpected errors the module absorbs instead of returning. Fields carry no
-// secrets and no error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
+// Logger receives the unexpected errors the module absorbs instead of returning, and one info
+// record per scheduled synchronisation that changed something. Fields carry no secrets and no
+// error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
+	Info(msg string, args ...any)
 	Error(msg string, args ...any)
 }
 
@@ -111,6 +113,9 @@ type Deps struct {
 	// MaxResponseBytes: upstream answers above this size fail a synchronisation
 	// (UPSTREAM_MAX_RESPONSE_BYTES).
 	MaxResponseBytes int64
+	// MaxTools: an upstream that lists more tools fails the synchronisation (SYNC_MAX_TOOLS). The
+	// composition always sets it; 0 refuses every non-empty list.
+	MaxTools int
 	// Logger may be nil.
 	Logger Logger
 }

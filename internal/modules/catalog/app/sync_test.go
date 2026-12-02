@@ -105,6 +105,13 @@ func (c *fakeCredentials) PersonalSecret(_ context.Context, _ app.ServerCallTarg
 type recordingLogger struct {
 	mu      sync.Mutex
 	records [][]any
+	infos   [][]any
+}
+
+func (l *recordingLogger) Info(msg string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infos = append(l.infos, append([]any{msg}, args...))
 }
 
 func (l *recordingLogger) Error(msg string, args ...any) {
@@ -221,8 +228,9 @@ func TestSyncServerSucceeds(t *testing.T) {
 		if b, _ := h.tools.row("gitea", "b"); b.Description != "new text" {
 			t.Fatalf("description = %q", b.Description)
 		}
-		if len(h.audit.entries) != 0 {
-			t.Fatal("the scheduler writes no audit record")
+		// The scheduler records the change without an actor (TestSchedulerSyncAuditsWhenToolsChanged).
+		if len(h.audit.entries) != 1 || h.audit.entries[0].ActorID != nil || h.audit.entries[0].Meta["via"] != "scheduler" {
+			t.Fatalf("audit = %+v", h.audit.entries)
 		}
 	})
 
@@ -495,18 +503,18 @@ func TestSyncServerCredentials(t *testing.T) {
 		}
 	})
 
-	t.Run("the scheduler on an oauth_user server nobody synchronised: needs_connection, no audit", func(t *testing.T) {
+	t.Run("the scheduler on an oauth_user server nobody synchronised: needs_connection, audited without an actor", func(t *testing.T) {
 		h := newSyncHarness()
 		h.seed(t, authOAuth, "gitea", nil)
 		_, err := h.sync(nil, "gitea")
 		wantCode(t, err, "needs_connection")
-		if len(h.creds.asked) != 0 || len(h.audit.entries) != 0 {
+		if len(h.creds.asked) != 0 || len(h.audit.entries) != 1 || h.audit.entries[0].ActorID != nil {
 			t.Fatalf("asked = %v, audit = %v", h.creds.asked, h.audit.entries)
 		}
 		if got := *h.server(t, "gitea").LastSyncError; got != "An administrator needs to connect this server" {
 			t.Fatalf("stored = %q", got)
 		}
-		equalStrings(t, h.journal.all(), []string{"servers.syncstate:gitea"})
+		equalStrings(t, h.journal.all(), []string{"servers.syncstate:gitea", "audit:server.sync"})
 	})
 
 	t.Run("the remembered admin, demoted or disabled since: their connection is not used", func(t *testing.T) {
@@ -775,10 +783,16 @@ func TestSyncAllServers(t *testing.T) {
 		if strings.Contains(strings.Join(flat(h.logger.records), " "), "s3cret") {
 			t.Fatal("secret in the log")
 		}
-		// The scheduler is not an admin: no audit records.
-		if len(h.audit.entries) != 0 {
-			t.Fatalf("audit = %+v", h.audit.entries)
+		// The scheduler records the two servers whose tools changed, without an actor; the
+		// unexpected failure is logged and recorded as the server's state, not audited.
+		var targets []string
+		for _, e := range h.audit.entries {
+			if e.ActorID != nil || e.Action != "server.sync" || e.Meta["via"] != "scheduler" {
+				t.Fatalf("audit = %+v", e)
+			}
+			targets = append(targets, *e.Target)
 		}
+		equalStrings(t, targets, []string{"alpha", "gamma"})
 	})
 
 	t.Run("a cancelled context stops the run and is returned", func(t *testing.T) {

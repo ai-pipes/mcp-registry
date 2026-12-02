@@ -57,6 +57,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		Upstream:         client,
 		Credentials:      creds,
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
+		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
 	}
 	return catalogWiring{

@@ -55,6 +55,7 @@ type Config struct {
 	OIDCScopes               string
 	OIDCGroupsClaim          string
 	SyncIntervalHours        int
+	SyncMaxTools             int
 	CallLogRetentionDays     int
 	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
@@ -103,6 +104,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadOIDC(set, readFile, &cfg, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
+	cfg.SyncMaxTools = intVar(set, "SYNC_MAX_TOOLS", 2000, 1, 100000, &c)
 	cfg.CallLogRetentionDays = intVar(set, "CALL_LOG_RETENTION_DAYS", 90, 1, 0, &c)
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)

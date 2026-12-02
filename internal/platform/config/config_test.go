@@ -86,7 +86,7 @@ func TestLoadDefaults(t *testing.T) {
 		c.SearchMinSimilarity != 0.83 || c.SyncIntervalHours != 6 || c.CallLogRetentionDays != 90 ||
 		c.UpstreamMaxResponseBytes != 20*1024*1024 || c.MCPMaxBodyBytes != 10*1024*1024 ||
 		c.OIDCLoginGroup != "mcp-users" || c.OIDCAdminGroup != "mcp-admins" ||
-		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" {
+		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" || c.SyncMaxTools != 2000 {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if c.OIDC == nil || c.OIDC.Issuer != "https://id.example.com" || c.OIDC.ClientID != "mcp-gateway" || c.OIDC.ClientSecret.Reveal() != "client-secret" {
@@ -283,6 +283,8 @@ func TestLoadRefused(t *testing.T) {
 		{name: "MCP_MAX_BODY_BYTES is 0", env: set("MCP_MAX_BODY_BYTES", "0"), vars: []string{"MCP_MAX_BODY_BYTES"}},
 		{name: "SYNC_INTERVAL_HOURS is 0", env: set("SYNC_INTERVAL_HOURS", "0"), vars: []string{"SYNC_INTERVAL_HOURS"}},
 		{name: "SYNC_INTERVAL_HOURS is 8761", env: set("SYNC_INTERVAL_HOURS", "8761"), vars: []string{"SYNC_INTERVAL_HOURS"}},
+		{name: "SYNC_MAX_TOOLS is 0", env: set("SYNC_MAX_TOOLS", "0"), vars: []string{"SYNC_MAX_TOOLS"}},
+		{name: "SYNC_MAX_TOOLS is 100001", env: set("SYNC_MAX_TOOLS", "100001"), vars: []string{"SYNC_MAX_TOOLS"}},
 		{name: "SYNC_INTERVAL_HOURS is not a number", env: set("SYNC_INTERVAL_HOURS", "ZZ6h"), vars: []string{"SYNC_INTERVAL_HOURS"}, values: []string{"ZZ6h"}},
 		{name: "several at once", env: set("PORT", "0", "TRUST_PROXY_HOPS", "9", "SEARCH_MIN_SIMILARITY", "2"), vars: []string{"PORT", "TRUST_PROXY_HOPS", "SEARCH_MIN_SIMILARITY"}},
 
@@ -590,5 +592,14 @@ func TestOIDCFileCountsForAllThreeOrNone(t *testing.T) {
 		files(map[string]string{"/o": "s"}))
 	if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") || !strings.Contains(err.Error(), "OIDC_CLIENT_ID") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestSyncMaxToolsRange(t *testing.T) {
+	for _, v := range []string{"1", "100000"} {
+		c, err := config.Load(baseEnv(t).with("SYNC_MAX_TOOLS", v), noFiles)
+		if err != nil || fmt.Sprint(c.SyncMaxTools) != v {
+			t.Fatalf("SYNC_MAX_TOOLS=%s: %d, %v", v, c.SyncMaxTools, err)
+		}
 	}
 }

@@ -101,7 +101,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 	au := &countingAudit{}
 	logs := &logBuf{}
 	rt := Runtime{
-		Config: config.Config{PublicURL: wiringOrigin, SyncIntervalHours: 6, UpstreamMaxResponseBytes: 12345},
+		Config: config.Config{PublicURL: wiringOrigin, SyncIntervalHours: 6, UpstreamMaxResponseBytes: 12345, SyncMaxTools: 777},
 		Logger: logging.New("info", logs),
 		Clock:  kernel.FixedClock{T: now}, Audit: au, Version: "9.9.9", Box: testBox(t),
 	}

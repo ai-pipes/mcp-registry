@@ -280,9 +280,9 @@ func TestCLISync(t *testing.T) {
 	s.up.setTools("echo", "second")
 	golden(t, "sync-added", s.run("sync", "fake", "--as", "owner"), "fake", "<SLUG>")
 	golden(t, "sync", s.run("sync", "fake"), "fake", "<SLUG>")
-	// Without --as nobody's audit and no sync owner change.
+	// Without --as and with nothing changed: no audit record (the scheduler records only a change or a failure) and no sync owner change.
 	if n := s.count(`select count(*) from platform.audit_log where action = 'server.sync'`); n != 2 {
-		t.Errorf("server.sync records: %d (create, the admin run; the scheduler-style run has none)", n)
+		t.Errorf("server.sync records: %d (create, the admin run; the scheduler-style run changed nothing)", n)
 	}
 
 	golden(t, "sync-unknown", s.run("sync", "ghost"), "ghost", "<SLUG>")

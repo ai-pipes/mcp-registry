@@ -121,7 +121,7 @@ func (w catalogWiring) createServer(ctx context.Context, cio CLIIO, args []strin
 }
 
 // syncServer is `sync <slug> [--as <sub>]`: without --as the principal is nil, as the scheduler
-// runs it (no audit record, no change of the sync owner).
+// runs it (an audit record without an actor only for a failure or a change, no change of the sync owner).
 func (w catalogWiring) syncServer(ctx context.Context, cio CLIIO, args []string) error {
 	p, err := argSpec{Strings: []string{"as"}}.parse(args)
 	if err != nil {

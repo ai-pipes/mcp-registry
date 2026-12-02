@@ -393,7 +393,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, servers: servers, tools: tools, audit: &fakeAudit{}, upstream: &fakeUpstream{}, logs: &bytes.Buffer{}}
 	e.deps = app.Deps{
 		Servers: servers, Tools: tools, Box: fakeBox{}, Clock: &fixedClock{t: t0}, Audit: e.audit,
-		Upstream: e.upstream, Credentials: noCredentials{}, MaxResponseBytes: 1 << 20,
+		Upstream: e.upstream, Credentials: noCredentials{}, MaxResponseBytes: 1 << 20, MaxTools: 2000,
 	}
 	e.rebuild()
 	return e

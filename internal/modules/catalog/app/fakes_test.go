@@ -404,7 +404,7 @@ func newHarness() *harness {
 	return &harness{
 		deps: app.Deps{
 			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk, Audit: audit,
-			MaxResponseBytes: 1234,
+			MaxResponseBytes: 1234, MaxTools: 2000,
 		},
 		servers: servers, tools: tools, audit: audit, clock: clk, journal: j, outbox: outbox,
 	}
