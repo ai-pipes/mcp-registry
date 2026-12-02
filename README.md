@@ -7,7 +7,7 @@ A self-hosted MCP gateway: one MCP endpoint for your AI agents (Claude Code and 
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.0.0/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.0.1/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -25,7 +25,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.0.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.0.1/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -464,7 +464,7 @@ Not covered: the rest of `/api/**` (the web client's internal interface), and th
 
 ### Image tags
 
-`ghcr.io/ai-pipes/mcp-registry` is published for tagged releases only, and only after the release workflow has tested the image. `2.0.0` is exactly that release; `2.0` and `2` point to the latest release of their line and `latest` to the latest release overall. The workflow sets them from the tag that was pushed last, not from the highest version. The 1.x line ends with 1.0.1: `1`, `1.0` and `1.0.1` stay on it and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2.0.0`.
+`ghcr.io/ai-pipes/mcp-registry` is published for tagged releases only, and only after the release workflow has tested the image. `2.0.1` is exactly that release; `2.0` and `2` point to the latest release of their line and `latest` to the latest release overall. The workflow sets them from the tag that was pushed last, not from the highest version. The 1.x line ends with 1.0.1: `1`, `1.0` and `1.0.1` stay on it and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2.0.1`.
 
 ### Upgrading
 
@@ -504,7 +504,7 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Upgrading from 1.x to 2.0
 
-**The tag `1` stays on 1.0.1.** An installation on `1` (the quick start's default before 2.0.0), `1.0` or `1.0.1` does not move to 2.x by itself: upgrading is a deliberate change of the image tag to `2` (quick start: the compose file of `v2.0.0`, whose default image is `:2`, or `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2`) together with the steps below. An installation on `latest` gets 2.0.0 with its next pull: do the steps below first, or pin `1.0.1` until you have.
+**The tag `1` stays on 1.0.1.** An installation on `1` (the quick start's default before 2.0.0), `1.0` or `1.0.1` does not move to 2.x by itself: upgrading is a deliberate change of the image tag to `2` (quick start: the compose file of `v2.0.1`, whose default image is `:2`, or `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2`) together with the steps below. An installation on `latest` gets 2.0.0 with its next pull: do the steps below first, or pin `1.0.1` until you have.
 
 2.0.0 is the same gateway rewritten in Go: the same environment variables, the same database (no migration is added, the tables 1.0.x wrote are read as they are), the same `/mcp` and web UI, the same tokens, sessions and connections. Upgrade as above (back up first), after checking what you run around the container:
 
@@ -519,7 +519,7 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Going back
 
-**From 2.0.0 to 1.0.1.** 2.0.0 adds no migration, so 1.0.1 starts on a database that 2.0.0 has used, with the same key, and keeps its people, tokens, sessions, connections and catalog (the compatibility suite proves this hand-over, including secrets that 2.0.0 sealed, which 1.0.1 opens and can rotate). It holds as long as no 2.x release with a migration has run on the database; take the backup anyway. Put the 1.x CLI form back into your scripts, then start the old image: source layout, check out `v1.0.1` and `docker compose up -d --build`; quick start, `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:1.0.1 docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d` with the compose file of `v1.0.1`. One thing 1.0.1 cannot read: an OAuth authorize, token or revoke URL saved under 2.0.0 that 1.0.1's stricter URL check refuses (an unusual international host name) makes 1.0.1's server list and that server's page answer an error; change such a URL under 2.0.0 before going back.
+**From 2.0.x to 1.0.1.** 2.0.x adds no migration, so 1.0.1 starts on a database that 2.0.0 has used, with the same key, and keeps its people, tokens, sessions, connections and catalog (the compatibility suite proves this hand-over, including secrets that 2.0.0 sealed, which 1.0.1 opens and can rotate). It holds as long as no 2.x release with a migration has run on the database; take the backup anyway. Put the 1.x CLI form back into your scripts, then start the old image: source layout, check out `v1.0.1` and `docker compose up -d --build`; quick start, `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:1.0.1 docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d` with the compose file of `v1.0.1`. One thing 1.0.1 cannot read: an OAuth authorize, token or revoke URL saved under 2.0.0 that 1.0.1's stricter URL check refuses (an unusual international host name) makes 1.0.1's server list and that server's page answer an error; change such a URL under 2.0.0 before going back.
 
 **After a migration.** A database that a newer version has migrated is refused by an older one, from 1.0.0 on (0.1.0 has no such check and starts on a database migrated by 1.x, so do not run it there without restoring): the server logs `the database was migrated by a newer version of mcp-registry (unknown migration: ...)` and exits with code 1 (Compose keeps restarting it; the CLI fails the same way). Going back means restoring the dump taken before the upgrade, which discards everything written since. Stop the app, recreate the database, restore, start the old version (use the `docker compose` of your layout as above):
 
