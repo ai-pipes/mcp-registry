@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
-## [Unreleased]
+## [2.1.0] - 2026-12-03
 
 ### Added
 
@@ -151,7 +151,7 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...HEAD
+[2.1.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.1...v2.0.0
 [1.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.0...v1.0.1
