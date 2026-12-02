@@ -28,12 +28,17 @@
 #   layer-self-dependency   every layer lists itself: an external test package (package domain_test)
 #                           imports the package it tests; this opens no other layer
 #
+#   netguard-leaf           platform-netguard (internal/platform/netguard, the address check of
+#                           UPSTREAM_DENY_PRIVATE) is a leaf the infra layers and the upstream client
+#                           may import; domain, app, http and module roots never; it imports nothing
+#                           of the project but itself (kernel, as a common component, is allowed)
+#
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
 #                           kernel.UpstreamClient interface. It imports kernel and the MCP SDK, which
 #                           the composition and this package are the only code to use today
 #
-# Platform components: the leaves (httpx, outbox, logging, db), migrate and pgtest (support),
+# Platform components: the leaves (httpx, outbox, logging, db, netguard), migrate and pgtest (support),
 # upstream (the client of upstream MCP servers) and `platform`, the composition (everything else in
 # internal/platform), which may depend on anything.
 # The components do not overlap; a package of internal/platform that no component lists is reported
@@ -110,6 +115,10 @@ components:
     in: platform/logging/**
   platform-db:
     in: platform/db/**
+  # The address check of UPSTREAM_DENY_PRIVATE (a net.Dialer Control): the infra layers' and the
+  # upstream client's, standard library only.
+  platform-netguard:
+    in: platform/netguard/**
   # The client of upstream MCP servers: not a leaf (no module layer imports it; the composition
   # hands it to modules as kernel.UpstreamClient). Imports kernel (common) and the MCP SDK only.
   platform-upstream:
@@ -208,9 +217,13 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
+  platform-netguard:
+    mayDependOn:
+      - platform-netguard
   platform-upstream:
     mayDependOn:
       - platform-upstream
+      - platform-netguard
     canUse:
       - mcp-sdk
   platform-migrate:
@@ -258,6 +271,7 @@ deps:
       - platform-outbox
       - platform-db
       - platform-logging
+      - platform-netguard
       - platform-pgtest
     canUse:
       - pgx
@@ -307,6 +321,7 @@ deps:
       - platform-outbox
       - platform-db
       - platform-logging
+      - platform-netguard
       - platform-pgtest
     canUse:
       - pgx
@@ -356,6 +371,7 @@ deps:
       - platform-outbox
       - platform-db
       - platform-logging
+      - platform-netguard
       - platform-pgtest
     canUse:
       - pgx
@@ -405,6 +421,7 @@ deps:
       - platform-outbox
       - platform-db
       - platform-logging
+      - platform-netguard
       - platform-pgtest
     canUse:
       - pgx
@@ -457,6 +474,7 @@ deps:
       - platform-outbox
       - platform-db
       - platform-logging
+      - platform-netguard
       - platform-pgtest
     canUse:
       - pgx

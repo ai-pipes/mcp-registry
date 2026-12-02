@@ -21,11 +21,15 @@ const (
 	defaultUpstreamMaxResponseSize = 20 * 1024 * 1024
 	// DefaultMCPMaxBodyBytes: `/mcp` request bodies can carry files (base64), well above the REST 1 MiB.
 	defaultMCPMaxBodyBytes = 10 * 1024 * 1024
+	// A person's call_tool calls in flight at once; 0 turns the cap off.
+	defaultMCPMaxConcurrentPerUser = 8
+	maxMCPMaxConcurrentPerUser     = 1000
 	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// A year: a longer synchronisation period is a typo.
-	maxSyncIntervalHours = 24 * 365
-	defaultOIDCScopes    = "openid profile email groups"
+	maxSyncIntervalHours  = 24 * 365
+	maxAuditRetentionDays = 36500
+	defaultOIDCScopes     = "openid profile email groups"
 	// maxSafeInteger is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
 )
@@ -41,6 +45,8 @@ type Config struct {
 	Port                     int
 	DatabaseURL              Secret // may carry a password
 	DatabasePassword         Secret // from PGPASSWORD_FILE; the zero value when unset
+	DBPoolMax                int32
+	DBStatementTimeoutMS     int // 0: no limit
 	PublicURL                string
 	AllowedHosts             []string
 	TrustProxy               bool
@@ -54,9 +60,13 @@ type Config struct {
 	OIDCScopes               string
 	OIDCGroupsClaim          string
 	SyncIntervalHours        int
+	SyncMaxTools             int
 	CallLogRetentionDays     int
+	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
+	UpstreamDenyPrivate      bool
 	MCPMaxBodyBytes          int
+	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
 	Embedder                 string // "local" | "openai-compatible"
 	EmbedderURL              string
 	EmbedderModel            string
@@ -87,6 +97,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	if pw, ok := fromFile(set, "PGPASSWORD", readFile, &c); ok {
 		cfg.DatabasePassword = NewSecret(pw)
 	}
+	cfg.DBPoolMax = int32(intVar(set, "DB_POOL_MAX", 10, 2, 200, &c)) //nolint:gosec // G115: intVar holds the value to 2..200
+	cfg.DBStatementTimeoutMS = intVar(set, "DB_STATEMENT_TIMEOUT_MS", 0, 0, 3600000, &c)
 	cfg.PublicURL = urlVar(set, "PUBLIC_URL", true, &c)
 	for _, h := range strings.Split(set["ALLOWED_HOSTS"], ",") {
 		if h = kernel.JSTrim(h); h != "" {
@@ -98,12 +110,16 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.CookieSecure = boolVar(set, "COOKIE_SECURE", true, &c)
 
 	loadKeys(set, readFile, &cfg, &c)
-	loadOIDC(set, &cfg, &c)
+	loadOIDC(set, readFile, &cfg, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
+	cfg.SyncMaxTools = intVar(set, "SYNC_MAX_TOOLS", 2000, 1, 100000, &c)
 	cfg.CallLogRetentionDays = intVar(set, "CALL_LOG_RETENTION_DAYS", 90, 1, 0, &c)
+	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
+	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
+	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
 
 	cfg.Embedder = enumVar(set, "EMBEDDER", "local", []string{"local", "openai-compatible"}, &c)
 	cfg.EmbedderURL = urlVar(set, "EMBEDDER_URL", false, &c)
@@ -194,27 +210,33 @@ func decodeKey(s string) ([]byte, bool) {
 	return b, true
 }
 
-// loadOIDC: all of OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET or none; the group policy and
+// loadOIDC: all of OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (OIDC_CLIENT_SECRET_FILE counts as
+// the secret) or none; the group policy and
 // the claim keep their defaults without a provider. OIDC_SCOPES must include openid only when at
 // least one OIDC_* client variable is set (so one pass reports everything for a half-set provider).
-func loadOIDC(set map[string]string, cfg *Config, c *issues) {
+func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
 	names := []string{"OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"}
+	secret, fileOK := fromFile(set, "OIDC_CLIENT_SECRET", readFile, c)
+	_, secretGiven := set["OIDC_CLIENT_SECRET_FILE"]
+	if !fileOK && !secretGiven {
+		secret = set["OIDC_CLIENT_SECRET"]
+	}
 	given := 0
 	for _, n := range names {
-		if _, ok := set[n]; ok {
+		if _, ok := set[n]; ok || (n == "OIDC_CLIENT_SECRET" && secretGiven) {
 			given++
 		}
 	}
 	issuer := urlVar(set, "OIDC_ISSUER", false, c)
 	if given > 0 && given < len(names) {
 		for _, n := range names {
-			if _, ok := set[n]; !ok {
+			if _, ok := set[n]; !ok && (n != "OIDC_CLIENT_SECRET" || !secretGiven) {
 				c.add(n, "required when another OIDC_* variable is set (all three or none)")
 			}
 		}
 	}
 	if given == len(names) && !hasIssue(c, "OIDC_ISSUER") {
-		cfg.OIDC = &OIDCClient{Issuer: issuer, ClientID: set["OIDC_CLIENT_ID"], ClientSecret: NewSecret(set["OIDC_CLIENT_SECRET"])}
+		cfg.OIDC = &OIDCClient{Issuer: issuer, ClientID: set["OIDC_CLIENT_ID"], ClientSecret: NewSecret(secret)}
 	}
 	cfg.OIDCLoginGroup = stringVar(set, "OIDC_LOGIN_GROUP", "mcp-users")
 	cfg.OIDCAdminGroup = stringVar(set, "OIDC_ADMIN_GROUP", "mcp-admins")

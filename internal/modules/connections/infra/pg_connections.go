@@ -132,8 +132,9 @@ var errWrongKey = errors.New("the connection to write is not the locked one")
 // fn gets the row as read under the lock and nothing else, so it cannot reach for a second pooled
 // connection while this one is held. Acquiring the connection and the select respect ctx. Once fn
 // has returned, the write and the commit run on a context detached from ctx's cancellation with
-// their own timeout: fn's provider call may have rotated a one-time refresh token, and a caller
-// that gave up in the meantime must not roll that token's storage back. An error from fn, a write
+// their own timeout: the write may store what a provider answered (asked before this lock), such
+// as a rotated one-time refresh token, and a caller that gave up in the meantime must not roll that
+// token's storage back. An error from fn, a write
 // for another key, or a panic rolls back (also detached).
 func (s *pgConnections) WithLock(ctx context.Context, userID, server string, fn app.LockedFunc) (err error) {
 	tx, err := s.pool.Begin(ctx)

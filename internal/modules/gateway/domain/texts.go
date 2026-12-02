@@ -64,6 +64,11 @@ func TextQuota(name string, resetAt time.Time) string {
 	return "Daily limit for " + name + " reached. Resets at " + resetAt.UTC().Format("2006-01-02T15:04:05.000Z") + "."
 }
 
+// TextTooManyCalls covers: the person already has limit calls in flight (MCP_MAX_CONCURRENT_PER_USER).
+func TextTooManyCalls(limit int) string {
+	return "Too many calls in progress for you (limit " + strconv.Itoa(limit) + "). Try again when one finishes."
+}
+
 // TextTimeout covers: the call did not finish in the server's timeout.
 func TextTimeout(name string, timeoutMs int) string {
 	return name + " did not respond in " + round2(float64(timeoutMs)/1000) + " s."

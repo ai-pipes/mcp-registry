@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -24,6 +25,9 @@ const (
 	FailureTooLarge     SyncFailure = "too_large"
 	FailureTransport    SyncFailure = "transport"
 	FailureRejected     SyncFailure = "rejected"
+	// FailureTooManyTools means upstream listed more tools than SYNC_MAX_TOOLS allows: nothing is
+	// stored, the tools stay as they were.
+	FailureTooManyTools SyncFailure = "too_many_tools"
 )
 
 // SyncFailureText is the text stored in last_sync_error and shown to admins: no upstream
@@ -46,6 +50,8 @@ func SyncFailureText(f SyncFailure) string {
 		return "Could not reach the upstream"
 	case FailureRejected:
 		return "Upstream answered tools/list with a JSON-RPC error"
+	case FailureTooManyTools:
+		return "Upstream lists more tools than SYNC_MAX_TOOLS allows"
 	default: // FailureInternal and anything unknown
 		return "Internal sync error"
 	}
@@ -66,6 +72,50 @@ func SyncFailureOfUpstream(k kernel.UpstreamErrorKind) SyncFailure {
 	default:
 		return FailureTransport
 	}
+}
+
+// MaxDescriptionUnits is the longest tool description a synchronisation stores, in UTF-16 code
+// units (as the catalog's other lengths). A longer one is skipped, not cut.
+const MaxDescriptionUnits = 8000
+
+// SyncAuditNameLimit is how many tool names one list of a server.sync audit record holds at most.
+const SyncAuditNameLimit = 50
+
+// LimitSnapshots applies the catalog's limits to an upstream tools/list. More than maxTools
+// entries refuse the whole synchronisation (FailureTooManyTools, nothing kept, nothing skipped).
+// Otherwise a tool whose description is longer than MaxDescriptionUnits is left out of kept and
+// its name is in skipped, in upstream order; every other tool is kept, in upstream order. One
+// oversized description never fails the synchronisation of the others.
+func LimitSnapshots(in []ToolSnapshot, maxTools int) (kept []ToolSnapshot, skipped []string, failure SyncFailure) {
+	if len(in) > maxTools {
+		return []ToolSnapshot{}, []string{}, FailureTooManyTools
+	}
+	kept, skipped = make([]ToolSnapshot, 0, len(in)), []string{}
+	for _, s := range in {
+		if utf16Len(s.Description) > MaxDescriptionUnits {
+			skipped = append(skipped, s.Name)
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept, skipped, ""
+}
+
+// SyncAuditNames is the tool names of refs ("<server>.<tool>", split at the first dot) for an
+// audit record: at most limit of them, in the given order; never nil.
+func SyncAuditNames(refs []string, limit int) []string {
+	out := []string{}
+	for _, ref := range refs {
+		if len(out) >= limit {
+			break
+		}
+		if _, name, ok := strings.Cut(ref, "."); ok {
+			out = append(out, name)
+		} else {
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 // PersonalCredentialFailure is why a person's own credential to a server could not be had (the

@@ -56,6 +56,17 @@ describe('ConnectionsPage', () => {
     await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 
+  it('?connected= with an unknown server shows no toast and cleans the query string', async () => {
+    useList();
+    const { router } = renderWithApp(<ConnectionsPage />, {
+      route: '/connections?connected=%3Cscript%3Eevil',
+    });
+    await screen.findByText('Gitea');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByText(/evil/)).toBeNull();
+    expect(document.querySelector('[data-type="success"]')).toBeNull();
+  });
+
   it('?error= shows an ErrorAlert with a Russian text and cleans the query string', async () => {
     useList();
     const { router } = renderWithApp(<ConnectionsPage />, { route: '/connections?error=denied' });

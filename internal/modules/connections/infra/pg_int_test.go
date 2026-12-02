@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
@@ -676,23 +677,99 @@ func (b keyBox) Open(sealed []byte) (string, error) {
 	return string(sealed[2:]), nil
 }
 
-// A token renewal and `rotate-secrets-key` meet on the connection row's lock: whichever comes
-// second waits and judges the row the first one left, so neither overwrites the other's tokens
-// with older ones. Both orders of sealing are covered: the renewal sealed with the new key (the
-// documented procedure: the app restarted on the new key first) and with the old one.
-func TestKeyRotationWaitsForATokenRenewalHoldingTheRowLock(t *testing.T) {
-	oldBox, newBox := keyBox(1), keyBox(2)
+// processBox is the server's box during a rotation: it opens with either key and seals with one
+// (the new key by the documented procedure: restart on the new key, then rotate).
+type processBox struct{ seal, other keyBox }
+
+func (b processBox) Seal(plain string) ([]byte, error) { return b.seal.Seal(plain) }
+
+func (b processBox) Open(sealed []byte) (string, error) {
+	if p, err := b.seal.Open(sealed); err == nil {
+		return p, nil
+	}
+	return b.other.Open(sealed)
+}
+
+// renewalDir is the directory of one oauth_user server whose configuration fingerprints to fpOAuth.
+type renewalDir struct{ cfg app.ServerConfig }
+
+func (d renewalDir) PersonalServersFor(context.Context, app.Principal) ([]app.PersonalServer, error) {
+	return nil, errors.New("not used")
+}
+
+func (d renewalDir) Config(context.Context, string) (*app.ServerConfig, error) {
+	c := d.cfg
+	return &c, nil
+}
+
+func (d renewalDir) ClientSecretFor(context.Context, app.ServerConfig) (app.ClientSecret, bool, error) {
+	return app.ClientSecret{}, false, nil
+}
+
+// heldProvider answers a refresh only once released, after telling the test it was asked.
+type heldProvider struct {
+	asked, release chan struct{}
+	answer         app.TokenSet
+}
+
+func (p *heldProvider) AuthorizeURL(catalog.OAuthClientConfig, app.AuthorizeInput) (string, error) {
+	return "", errors.New("not used")
+}
+
+func (p *heldProvider) ExchangeCode(context.Context, catalog.OAuthClientConfig, app.ClientSecret, app.ExchangeInput) (app.TokenSet, error) {
+	return app.TokenSet{}, errors.New("not used")
+}
+
+func (p *heldProvider) Refresh(ctx context.Context, _ catalog.OAuthClientConfig, _ app.ClientSecret, _ kernel.Secret) (app.TokenSet, error) {
+	close(p.asked)
+	select {
+	case <-p.release:
+		return p.answer, nil
+	case <-ctx.Done():
+		return app.TokenSet{}, ctx.Err()
+	}
+}
+
+func (p *heldProvider) Revoke(context.Context, catalog.OAuthClientConfig, app.ClientSecret, kernel.Secret) error {
+	return errors.New("not used")
+}
+
+type nopAudit struct{}
+
+func (nopAudit) Record(context.Context, kernel.AuditEntry) error { return nil }
+
+type fixedClock time.Time
+
+func (c fixedClock) Now() time.Time { return time.Time(c) }
+
+// A token renewal and `rotate-secrets-key` lose neither the re-seal nor the new token, in both
+// orders. The renewal holds no row lock while it waits on the provider, so a rotation runs to the
+// end in that window; the renewal then writes its answer over the row as it is now (a re-seal keeps
+// updated_at, so it is not a change), keeping the re-sealed refresh token when the provider sends
+// none. A rotation after the renewal finds the renewal's tokens and re-seals what is still under
+// the old key. The server seals with the new key (the documented procedure: it restarted on the
+// new key with SECRETS_KEY_OLD before the rotation).
+func TestKeyRotationAndATokenRenewalLoseNeitherTheResealNorTheNewToken(t *testing.T) {
+	oldKey, newKey := keyBox(1), keyBox(2)
+	cfg := app.ServerConfig{
+		Slug: "gitea", URL: "https://mcp.example.com/gitea", AuthKind: catalog.AuthOAuthUser,
+		OAuth: &catalog.OAuthClientConfig{AuthorizeURL: "https://git.example.com/a", TokenURL: "https://git.example.com/t", ClientID: "cid"}, //nolint:gosec // G101: test data, no real credential
+	}
 	for _, c := range []struct {
-		name        string
-		renewalWith keyBox
-		current     int
-		resealed    int
+		name            string
+		rotateMeanwhile bool // the rotation runs while the provider is asked; else after the renewal
+		rotates         bool // the provider sends a new refresh token
+		current         int
+		resealed        int
+		refresh         string
 	}{
-		{"renewal sealed with the new key: counted current, bytes are the renewal's", newBox, 1, 0},
-		{"renewal sealed with the old key: re-sealed to the new key, same tokens", oldBox, 0, 1},
+		{"rotation while the provider is asked, refresh token kept: the re-sealed one stays", true, false, 0, 1, "R-before"},
+		{"rotation while the provider is asked, refresh token rotated: the new one is stored", true, true, 0, 1, "R-renewed"},
+		{"rotation after the renewal, refresh token kept: the old-key refresh token is re-sealed", false, false, 0, 1, "R-before"},
+		{"rotation after the renewal, refresh token rotated: already current", false, true, 1, 0, "R-renewed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			pool, s := setup(t)
+			_, s := setup(t)
 			ctx := ctxT(t)
 			seal := func(b keyBox, plain string) domain.Sealed {
 				out, err := b.Seal(plain)
@@ -701,71 +778,69 @@ func TestKeyRotationWaitsForATokenRenewalHoldingTheRowLock(t *testing.T) {
 				}
 				return domain.NewSealed(out)
 			}
-			exp := t0.Add(time.Hour)
+			soon := t0.Add(90 * time.Second) // inside the refresh-ahead margin at the clock below
 			save(t, s, domain.ConnectOAuth(domain.OAuthConnect{
 				UserID: userA, Server: "gitea", IssuedFor: fpOAuth, Now: t0,
-				Tokens: domain.SealedTokens{Access: seal(oldBox, "A-before"), Refresh: seal(oldBox, "R-before"), ExpiresAt: &exp},
+				Tokens: domain.SealedTokens{Access: seal(oldKey, "A-before"), Refresh: seal(oldKey, "R-before"), ExpiresAt: &soon},
 			}))
-
-			inside := make(chan struct{})
-			release := make(chan struct{})
-			renewed := make(chan error, 1)
-			var written domain.SealedTokens
-			go func() {
-				renewed <- s.Connections.WithLock(ctx, userA, "gitea", func(lctx context.Context, cur *domain.Connection) (*domain.Connection, error) {
-					close(inside)
-					select { // the provider call of the renewal; a failed test must not leave it holding the connection
-					case <-release:
-					case <-lctx.Done():
-						return nil, lctx.Err()
-					}
-					next := t0.Add(2 * time.Hour)
-					written = domain.SealedTokens{Access: seal(c.renewalWith, "A-renewed"), Refresh: seal(c.renewalWith, "R-renewed"), ExpiresAt: &next}
-					cur.Refreshed(written, t0.Add(time.Minute))
-					return cur, nil
-				})
-			}()
-			<-inside
-
-			type result struct {
-				sum app.ResealSummary
+			next := t0.Add(2 * time.Hour)
+			prov := &heldProvider{asked: make(chan struct{}), release: make(chan struct{}), answer: app.TokenSet{AccessToken: kernel.NewSecret("A-renewed"), ExpiresAt: &next}}
+			if c.rotates {
+				prov.answer.RefreshToken = kernel.NewSecret("R-renewed")
+			}
+			d := app.Deps{
+				Connections: s.Connections, Pending: s.Pending, Servers: renewalDir{cfg}, OAuth: prov,
+				Box: processBox{seal: newKey, other: oldKey}, Flights: app.NewSingleFlight[app.CredentialResult](),
+				Clock: fixedClock(t0.Add(time.Minute)), Audit: nopAudit{}, Secrets: ConstantTimeSecrets{},
+			}
+			type resolved struct {
+				r   app.CredentialResult
 				err error
 			}
-			rotated := make(chan result, 1)
+			renewed := make(chan resolved, 1)
 			go func() {
-				sum, err := app.ResealConnections(ctx, s.Connections, oldBox, newBox)
-				rotated <- result{sum, err}
+				r, err := app.ResolveForSending(ctx, d, app.ResolveQuery{UserID: userA}, cfg)
+				renewed <- resolved{r, err}
 			}()
-			blockedBy(ctx, t, pool, 1)
 			select {
-			case r := <-rotated:
-				t.Fatalf("the rotation ran while the renewal held the lock: %+v", r)
-			default:
+			case <-prov.asked:
+			case <-ctx.Done():
+				t.Fatal("the provider was never asked")
 			}
-			close(release)
-			if err := <-renewed; err != nil {
-				t.Fatal(err)
+			rotate := func() app.ResealSummary {
+				sum, err := app.ResealConnections(ctx, s.Connections, oldKey, newKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sum
 			}
-			r := <-rotated
-			if r.err != nil || r.sum.Current != c.current || r.sum.Resealed != c.resealed || len(r.sum.Failed) != 0 {
-				t.Fatalf("summary %+v, err %v; want current %d resealed %d", r.sum, r.err, c.current, c.resealed)
+			var sum app.ResealSummary
+			if c.rotateMeanwhile {
+				sum = rotate() // returns while the provider is still asked: no row lock is held
 			}
-
-			var got *domain.Connection
-			if err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
-				got = cur
-				return nil, nil
-			}); err != nil || got == nil {
-				t.Fatalf("read back: %v %v", got, err)
+			close(prov.release)
+			got := <-renewed
+			if got.err != nil || got.r.Failure != "" || got.r.Secret.Reveal() != "A-renewed" {
+				t.Fatalf("renewal: failure %q err %v", got.r.Failure, got.err)
 			}
-			if c.renewalWith == newBox && (!bytes.Equal(got.AccessToken().Bytes(), written.Access.Bytes()) || !bytes.Equal(got.RefreshToken().Bytes(), written.Refresh.Bytes())) {
-				t.Fatal("the stored bytes are not the renewal's: the rotation overwrote them")
+			if !c.rotateMeanwhile {
+				sum = rotate()
 			}
-			if a, err := newBox.Open(got.AccessToken().Bytes()); err != nil || a != "A-renewed" {
+			if sum.Current != c.current || sum.Resealed != c.resealed || len(sum.Failed) != 0 {
+				t.Fatalf("summary %+v; want current %d resealed %d", sum, c.current, c.resealed)
+			}
+			row, err := s.Connections.Get(ctx, userA, "gitea")
+			if err != nil || row == nil {
+				t.Fatalf("read back: %v %v", row, err)
+			}
+			if a, err := newKey.Open(row.AccessToken().Bytes()); err != nil || a != "A-renewed" {
 				t.Fatalf("access under the new key: %q %v", a, err)
 			}
-			if r, err := newBox.Open(got.RefreshToken().Bytes()); err != nil || r != "R-renewed" {
-				t.Fatalf("refresh under the new key: %q %v", r, err)
+			if r, err := newKey.Open(row.RefreshToken().Bytes()); err != nil || r != c.refresh {
+				t.Fatalf("refresh under the new key: %q %v, want %q", r, err, c.refresh)
+			}
+			if row.Status() != domain.StatusReady || row.ExpiresAt() == nil || !row.ExpiresAt().Equal(next) {
+				t.Fatalf("status %s expiry %v", row.Status(), row.ExpiresAt())
 			}
 		})
 	}

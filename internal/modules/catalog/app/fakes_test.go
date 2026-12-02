@@ -328,11 +328,16 @@ type fakeAudit struct {
 	j       *journal
 	mu      sync.Mutex
 	entries []kernel.AuditEntry
+	// fail, if set, makes Record fail.
+	fail error
 }
 
 func (a *fakeAudit) Record(ctx context.Context, e kernel.AuditEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if a.fail != nil {
+		return a.fail
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -404,7 +409,7 @@ func newHarness() *harness {
 	return &harness{
 		deps: app.Deps{
 			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk, Audit: audit,
-			MaxResponseBytes: 1234,
+			MaxResponseBytes: 1234, MaxTools: 2000,
 		},
 		servers: servers, tools: tools, audit: audit, clock: clk, journal: j, outbox: outbox,
 	}

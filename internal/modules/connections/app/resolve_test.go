@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -92,17 +91,18 @@ func TestResolveRefreshesAheadAndStoresSealed(t *testing.T) {
 	}
 }
 
-func TestResolveSequenceConfigBeforeLockProviderInsideAuditAfter(t *testing.T) {
+func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditAfter(t *testing.T) {
 	h := newHarness(t)
 
-	// success: config read, then the secret (one read judges it and its destination), then the lock with the provider call and the write
+	// success: config read, then the secret (one read judges it and its destination), then the
+	// deciding lock, the provider call with no lock held, and the lock with the write
 	h.seedOAuth(tp(at(-1000)), "R1", "alice")
 	h.j.reset()
 	h.oauth.next = app.TokenSet{AccessToken: kernel.NewSecret("A2"), RefreshToken: kernel.NewSecret("R2"), ExpiresAt: tp(at(3_600_000))}
 	if r, err := h.resolve("alice", "gitea"); err != nil || r.Failure != "" {
 		t.Fatal(r.Failure, err)
 	}
-	want := []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "oauth.refresh", "lock.write", "lock.end"}
+	want := []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.end", "oauth.refresh", "lock.begin", "lock.write", "lock.end"}
 	if got := h.j.all(); !slices.Equal(got, want) {
 		t.Fatalf("success sequence:\n got %v\nwant %v", got, want)
 	}
@@ -116,7 +116,7 @@ func TestResolveSequenceConfigBeforeLockProviderInsideAuditAfter(t *testing.T) {
 	if r, err := h.resolve("alice", "gitea"); err != nil || r.Failure != app.FailureExpired {
 		t.Fatal(r.Failure, err)
 	}
-	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "oauth.refresh", "lock.write", "lock.end", "audit:connection.expired"}
+	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.end", "oauth.refresh", "lock.begin", "lock.write", "lock.end", "audit:connection.expired"}
 	if got := h.j.all(); !slices.Equal(got, want) {
 		t.Fatalf("rejected sequence:\n got %v\nwant %v", got, want)
 	}
@@ -138,7 +138,7 @@ func TestResolveSequenceConfigBeforeLockProviderInsideAuditAfter(t *testing.T) {
 	h.noLockViolations()
 }
 
-func TestResolveNothingButTheRowAndTheProviderUnderTheLock(t *testing.T) {
+func TestResolveNothingButTheRowUnderTheLock(t *testing.T) {
 	h := newHarness(t)
 	h.seedOAuth(tp(at(-1000)), "R1", "alice")
 	h.oauth.next = app.TokenSet{AccessToken: kernel.NewSecret("A2"), ExpiresAt: tp(at(3_600_000))}
@@ -231,15 +231,28 @@ func TestResolveParallelCallsOneOneTimeRefreshToken(t *testing.T) {
 	}
 }
 
-func TestResolveTwoProcessesTheRowLockLetsOneRefresh(t *testing.T) {
+// Two replicas may both ask the provider (no lock is held during the request); the first to store
+// its answer wins and the other takes the stored token instead of its own.
+func TestResolveTwoProcessesBothMayAskAndTheFirstStoredTokenWins(t *testing.T) {
 	h := newHarness(t)
 	h.v.setStrict(false) // calls overlap on purpose
 	h.seedOAuth(tp(at(-1000)), "R1", "alice")
-	h.oauth.next = app.TokenSet{AccessToken: kernel.NewSecret("A2"), RefreshToken: kernel.NewSecret("R2"), ExpiresAt: tp(at(3_600_000))}
+	var mu sync.Mutex
+	issued := 0
+	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		issued++
+		return app.TokenSet{
+			AccessToken:  kernel.NewSecret(fmt.Sprintf("A2-%d", issued)),
+			RefreshToken: kernel.NewSecret(fmt.Sprintf("R2-%d", issued)),
+			ExpiresAt:    tp(at(3_600_000)),
+		}, nil
+	}
 	gate := make(chan struct{})
 	h.oauth.gate = gate
 	h.oauth.entered = make(chan string, 4)
-	h.j.reset()
+	h.clock.set(at(1000))
 	replica := h.replica()
 
 	var wg sync.WaitGroup
@@ -252,21 +265,22 @@ func TestResolveTwoProcessesTheRowLockLetsOneRefresh(t *testing.T) {
 			results[i], errs[i] = h.resolveVia(ctx, d, app.ResolveQuery{UserID: "alice", Server: "gitea"})
 		}()
 	}
-	// Both read the stored row before the first one (held in the provider call) writes. A caller
-	// may read the configuration more than once, so wait on the row reads, not on those.
+	<-h.oauth.entered // both are asking at once: neither holds the row lock
 	<-h.oauth.entered
-	for deadline := time.Now().Add(10 * time.Second); countOf(h.j.all(), "store.get") < 2; {
-		if time.Now().After(deadline) {
-			t.Fatal("the second caller never read the row")
-		}
-		runtime.Gosched()
-	}
 	close(gate)
 	wg.Wait()
-	wantOK(t, results[0], errs[0], "A2")
-	wantOK(t, results[1], errs[1], "A2")
-	if got := h.oauth.refreshed(); !slices.Equal(got, []string{"R1"}) {
+	row, _ := h.store.snap("alice", "gitea")
+	stored, err := h.box.Open(row.Access.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOK(t, results[0], errs[0], stored)
+	wantOK(t, results[1], errs[1], stored)
+	if got := h.oauth.refreshed(); !slices.Equal(got, []string{"R1", "R1"}) {
 		t.Fatalf("provider calls: %v", got)
+	}
+	if h.status("alice", "gitea") != domain.StatusReady || len(h.audit.all()) != 0 {
+		t.Fatalf("expired or audited: %s", h.audit.text())
 	}
 }
 
@@ -281,16 +295,44 @@ func TestResolveForceRefresh(t *testing.T) {
 	}
 
 	h.v.setStrict(false) // the second half overlaps calls on purpose
-	// Another process read A2's row before, then waits on the lock while this one refreshes again:
-	// it finds the row changed after it read it and takes the new token instead of refreshing a
-	// third time.
+	// Another process read A2's row before, then reaches its first lock only after this one has
+	// refreshed again: it finds the row changed after it read it and takes the new token instead of
+	// refreshing a third time.
 	h.clock.set(at(1000))
 	h.oauth.next = app.TokenSet{AccessToken: kernel.NewSecret("A3"), ExpiresAt: tp(at(3_600_000))}
+	readIt, release := make(chan struct{}), make(chan struct{})
+	var taken atomic.Bool
+	h.dir.onConfig = func() { // the first configuration read (the replica's) waits for release
+		if taken.CompareAndSwap(false, true) {
+			close(readIt)
+			<-release
+		}
+	}
+	var late app.CredentialResult
+	var lateErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		late, lateErr = h.resolveVia(ctx, h.replica(), app.ResolveQuery{UserID: "alice", Server: "gitea", ForceRefresh: true})
+	}()
+	<-readIt // the replica has read the row
+	r, err = h.resolveForced("alice", "gitea")
+	wantOK(t, r, err, "A3")
+	close(release)
+	<-done
+	wantOK(t, late, lateErr, "A3")
+	if got := h.oauth.refreshed(); !slices.Equal(got, []string{"R1", "R1"}) {
+		t.Fatalf("provider calls: %v", got)
+	}
+
+	// Both forced at once: no lock is held while asking, so both ask; the second to store finds
+	// the row changed and takes the stored token.
+	h.clock.set(at(2000))
+	h.oauth.next = app.TokenSet{AccessToken: kernel.NewSecret("A4"), ExpiresAt: tp(at(3_600_000))}
 	gate := make(chan struct{})
 	h.oauth.gate = gate
 	h.oauth.entered = make(chan string, 4)
 	h.dir.onConfig = nil
-	h.j.reset()
 	replica := h.replica()
 	var wg sync.WaitGroup
 	results := make([]app.CredentialResult, 2)
@@ -302,22 +344,13 @@ func TestResolveForceRefresh(t *testing.T) {
 			results[i], errs[i] = h.resolveVia(ctx, d, app.ResolveQuery{UserID: "alice", Server: "gitea", ForceRefresh: true})
 		}()
 	}
-	// Both read the stored row before the first one (held in the provider call) writes A3. Each
-	// caller reads the configuration twice, so waiting on those reads would let one caller supply
-	// both; the row reads are one per caller (journalled once the snapshot is taken).
 	<-h.oauth.entered
-	for deadline := time.Now().Add(10 * time.Second); countOf(h.j.all(), "store.get") < 2; {
-		if time.Now().After(deadline) {
-			t.Fatal("the second caller never read the row")
-		}
-		runtime.Gosched()
-	}
+	<-h.oauth.entered
 	close(gate)
 	wg.Wait()
-	wantOK(t, results[0], errs[0], "A3")
-	wantOK(t, results[1], errs[1], "A3")
-	// The first forced refresh plus one more: the loser of the race did not refresh again.
-	if got := h.oauth.refreshed(); !slices.Equal(got, []string{"R1", "R1"}) {
+	wantOK(t, results[0], errs[0], "A4")
+	wantOK(t, results[1], errs[1], "A4")
+	if got := h.oauth.refreshed(); !slices.Equal(got, []string{"R1", "R1", "R1", "R1"}) {
 		t.Fatalf("provider calls: %v", got)
 	}
 }

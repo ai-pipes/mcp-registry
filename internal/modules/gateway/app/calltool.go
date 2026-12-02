@@ -35,7 +35,8 @@ func failed(outcome domain.CallOutcome, text string) ended {
 }
 
 // CallTool runs one tool of an upstream for a person. Order: the tool is usable by the person now
-// -> the arguments against the input schema -> credentials -> the daily limit -> the upstream call.
+// -> the arguments against the input schema -> the person's calls in flight (Deps.Concurrency) ->
+// credentials -> the daily limit -> the upstream call.
 // Nothing before the limit spends quota; everything after has spent one unit, never refunded; the
 // retry after a 401 does not spend a second one.
 //
@@ -139,6 +140,16 @@ func run(ctx context.Context, d Deps, c CallToolCommand) (ended, error) {
 	}
 	if check := d.Validator.Validate(c.Ref, tool.InputSchema, args); !check.OK {
 		return failed(domain.OutcomeDeniedInvalidArgs, domain.TextInvalidArguments(c.Ref, check.Path, check.Message)), nil
+	}
+	// The cap on calls in flight comes before credentials and the daily limit: a refused call
+	// touches no provider and spends no quota. The slot is given back however run ends (a panic
+	// included: this defer runs before guarded recovers).
+	if d.Concurrency != nil {
+		release, ok := d.Concurrency.Acquire(c.Principal.UserID)
+		if !ok {
+			return failed(domain.OutcomeDeniedQuota, domain.TextTooManyCalls(d.Concurrency.Limit())), nil
+		}
+		defer release()
 	}
 	secret, denied, err := secretFor(ctx, d, server, c.Principal.UserID, false)
 	if err != nil || denied != nil {

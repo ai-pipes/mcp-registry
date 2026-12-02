@@ -37,6 +37,8 @@ type (
 	ArgsCheck = app.ArgsCheck
 	// SecretComparer compares two secrets in constant time.
 	SecretComparer = app.SecretComparer
+	// ConcurrencyLimiter caps a person's calls in flight (nil in Deps: no cap).
+	ConcurrencyLimiter = app.ConcurrencyLimiter
 	// CallLog is the call log store.
 	CallLog = app.CallLog
 	// CallLogEntry is one row of the call log (never arguments or results).

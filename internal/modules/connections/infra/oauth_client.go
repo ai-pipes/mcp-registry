@@ -16,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/netguard"
 )
 
 const (
@@ -26,6 +27,10 @@ const (
 	// maxResponseBytes caps what is read from the provider. The reference has no cap; a token
 	// answer is a few hundred bytes.
 	maxResponseBytes = 1 << 20
+	// dialTimeout and dialKeepAlive are the guarded dialer's (UPSTREAM_DENY_PRIVATE): the values of
+	// http.DefaultTransport's own dialer.
+	dialTimeout   = 30 * time.Second
+	dialKeepAlive = 30 * time.Second
 	// maxExpiresIn keeps now + expires_in inside what time.Duration and Postgres can hold. A
 	// larger value (a provider's way of saying "never expires") is read as no expiry.
 	maxExpiresIn = 100 * 365 * 24 * 3600.0
@@ -47,17 +52,23 @@ const (
 // state, a verifier, the client secret or a URL (a transport error quotes the URL, query included).
 // Safe for concurrent use.
 type OAuthClient struct {
-	clock   kernel.Clock
-	timeout time.Duration
-	client  *http.Client
+	clock       kernel.Clock
+	timeout     time.Duration
+	client      *http.Client
+	denyPrivate bool
 }
 
 var _ app.OAuthClient = (*OAuthClient)(nil)
 
+// DeniesPrivate reports whether the client refuses private addresses (UPSTREAM_DENY_PRIVATE).
+func (c *OAuthClient) DeniesPrivate() bool { return c.denyPrivate }
+
 // NewOAuthClient builds the client. clock gives the receive time ExpiresAt is counted from (the
 // application clock, as in the reference; nil is the system clock); timeout is the limit of one
-// request (zero or negative: 10 s).
-func NewOAuthClient(clock kernel.Clock, timeout time.Duration) *OAuthClient {
+// request (zero or negative: 10 s). With denyPrivate (UPSTREAM_DENY_PRIVATE) the dialer refuses
+// loopback, private, link-local and the other addresses netguard denies, judged on the address
+// each connection is really opened to: such a request is a network failure, nothing is sent.
+func NewOAuthClient(clock kernel.Clock, timeout time.Duration, denyPrivate bool) *OAuthClient {
 	if clock == nil {
 		clock = kernel.SystemClock{}
 	}
@@ -67,9 +78,13 @@ func NewOAuthClient(clock kernel.Clock, timeout time.Duration) *OAuthClient {
 	tr := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // the default transport is an *http.Transport
 	tr.Proxy = nil                                        // the reference's fetch ignores HTTP_PROXY and HTTPS_PROXY too
 	tr.DisableCompression = true
+	if denyPrivate {
+		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
+	}
 	return &OAuthClient{
-		clock:   clock,
-		timeout: timeout,
+		denyPrivate: denyPrivate,
+		clock:       clock,
+		timeout:     timeout,
 		client: &http.Client{
 			Transport: tr,
 			// A redirect is the provider's answer; following it would send the client secret and

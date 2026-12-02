@@ -39,11 +39,12 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Connections: store,
 		Pending:     pending,
 		Servers:     coninfra.NewServerDirectory(cat.service),
-		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout),
+		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout, rt.Config.UpstreamDenyPrivate),
 		Pkce:        coninfra.NewPkce(),
 		Box:         rt.Box,
 		Clock:       rt.Clock,
 		Audit:       rt.Audit,
+		Secrets:     coninfra.ConstantTimeSecrets{},
 		// `new URL('/api/connections/callback', PUBLIC_URL).toString()`: the provider compares the
 		// redirect URI exactly.
 		RedirectURI: resolveURL(rt.Config.PublicURL, "/api/connections/callback"),

@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"sort"
 	"sync/atomic"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/platform/netguard"
 )
 
 // operation is the state of one upstream operation: its deadline, what the HTTP layer saw and the
@@ -23,6 +25,12 @@ type operation struct {
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
 }
+
+// The dialer of a guarded transport: http.DefaultTransport's own values.
+const (
+	dialTimeout   = 30 * time.Second
+	dialKeepAlive = 30 * time.Second
+)
 
 var (
 	errTooLarge = errors.New("response exceeds the size limit")
@@ -133,8 +141,9 @@ func (b *countingBody) Close() error { return b.rc.Close() }
 // newHTTPClient builds the operation's own client: a transport that is not shared with any other
 // operation (so no connection, and no header, can be reused for another target), no proxy from
 // the environment (credentials go to the target and nowhere else), the default TLS verification,
-// and no redirects.
-func newHTTPClient(op *operation) (*http.Client, func()) {
+// and no redirects. With denyPrivate its dialer refuses a denied address (netguard.Control), checked
+// on the address of each connection after name resolution.
+func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
@@ -143,6 +152,9 @@ func newHTTPClient(op *operation) (*http.Client, func()) {
 	tr.Proxy = nil
 	tr.MaxResponseHeaderBytes = 64 << 10
 	tr.MaxIdleConnsPerHost = 2
+	if denyPrivate {
+		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
+	}
 	return &http.Client{
 		Transport: &guard{op: op, inner: tr},
 		CheckRedirect: func(*http.Request, []*http.Request) error {

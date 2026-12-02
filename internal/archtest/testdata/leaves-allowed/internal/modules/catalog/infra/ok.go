@@ -8,4 +8,5 @@ import (
 	_ "github.com/ai-pipes/mcp-registry/internal/platform/db"
 	_ "github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	_ "github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	_ "github.com/ai-pipes/mcp-registry/internal/platform/netguard"
 )

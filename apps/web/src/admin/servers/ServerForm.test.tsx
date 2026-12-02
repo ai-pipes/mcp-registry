@@ -245,6 +245,30 @@ describe('ServerForm', () => {
     expect(alert.textContent).toContain('This server was changed by someone else');
   });
 
+  it('the server rejection of a reserved header name is shown under the header field', async () => {
+    server.use(
+      http.put('/api/servers/gitea', () =>
+        errorResponse(422, 'invalid_auth', 'header name X-Forwarded-For is reserved'),
+      ),
+    );
+    const { user } = renderWithApp(
+      <ServerForm
+        server={serverView({
+          auth: { kind: 'shared_secret', header: 'X-Forwarded-For', template: '{secret}' },
+          secretSet: true,
+        })}
+        onSaved={noop}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const header = screen.getByLabelText('Header');
+    await waitFor(() => expect(header.getAttribute('aria-invalid')).toBe('true'));
+    expect(
+      document.getElementById(header.getAttribute('aria-describedby')?.split(' ')[0] ?? '')
+        ?.textContent,
+    ).toBe('header name X-Forwarded-For is reserved');
+  });
+
   it('the server rejection of the openid scope is shown under the scopes field', async () => {
     server.use(
       http.post('/api/servers', () =>

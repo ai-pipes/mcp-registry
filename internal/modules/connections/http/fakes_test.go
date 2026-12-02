@@ -367,7 +367,7 @@ func newEnv(t testing.TB) *env {
 	}
 	e.deps = app.Deps{
 		Connections: e.store, Pending: e.pending, Servers: e.dir, OAuth: e.oauth, Pkce: &counterPkce{},
-		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, RedirectURI: redirectURI,
+		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, RedirectURI: redirectURI,
 	}
 	session := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -448,3 +448,8 @@ func (e *env) do(t testing.TB, user, method, target, body string, headers ...str
 func contextWithCancel() (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
+
+// plainSecrets is the SecretComparer of the tests (not constant time).
+type plainSecrets struct{}
+
+func (plainSecrets) Equal(a, b kernel.Secret) bool { return a.Reveal() == b.Reveal() }

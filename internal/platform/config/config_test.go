@@ -86,7 +86,7 @@ func TestLoadDefaults(t *testing.T) {
 		c.SearchMinSimilarity != 0.83 || c.SyncIntervalHours != 6 || c.CallLogRetentionDays != 90 ||
 		c.UpstreamMaxResponseBytes != 20*1024*1024 || c.MCPMaxBodyBytes != 10*1024*1024 ||
 		c.OIDCLoginGroup != "mcp-users" || c.OIDCAdminGroup != "mcp-admins" ||
-		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" {
+		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" || c.SyncMaxTools != 2000 {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if c.OIDC == nil || c.OIDC.Issuer != "https://id.example.com" || c.OIDC.ClientID != "mcp-gateway" || c.OIDC.ClientSecret.Reveal() != "client-secret" {
@@ -277,10 +277,14 @@ func TestLoadRefused(t *testing.T) {
 		{name: "SEARCH_MIN_SIMILARITY is negative", env: set("SEARCH_MIN_SIMILARITY", "-0.5"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "SEARCH_MIN_SIMILARITY is NaN", env: set("SEARCH_MIN_SIMILARITY", "NaN"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "CALL_LOG_RETENTION_DAYS is 0", env: set("CALL_LOG_RETENTION_DAYS", "0"), vars: []string{"CALL_LOG_RETENTION_DAYS"}},
+		{name: "AUDIT_RETENTION_DAYS is 0", env: set("AUDIT_RETENTION_DAYS", "0"), vars: []string{"AUDIT_RETENTION_DAYS"}},
+		{name: "AUDIT_RETENTION_DAYS is 36501", env: set("AUDIT_RETENTION_DAYS", "36501"), vars: []string{"AUDIT_RETENTION_DAYS"}},
 		{name: "UPSTREAM_MAX_RESPONSE_BYTES is 0", env: set("UPSTREAM_MAX_RESPONSE_BYTES", "0"), vars: []string{"UPSTREAM_MAX_RESPONSE_BYTES"}},
 		{name: "MCP_MAX_BODY_BYTES is 0", env: set("MCP_MAX_BODY_BYTES", "0"), vars: []string{"MCP_MAX_BODY_BYTES"}},
 		{name: "SYNC_INTERVAL_HOURS is 0", env: set("SYNC_INTERVAL_HOURS", "0"), vars: []string{"SYNC_INTERVAL_HOURS"}},
 		{name: "SYNC_INTERVAL_HOURS is 8761", env: set("SYNC_INTERVAL_HOURS", "8761"), vars: []string{"SYNC_INTERVAL_HOURS"}},
+		{name: "SYNC_MAX_TOOLS is 0", env: set("SYNC_MAX_TOOLS", "0"), vars: []string{"SYNC_MAX_TOOLS"}},
+		{name: "SYNC_MAX_TOOLS is 100001", env: set("SYNC_MAX_TOOLS", "100001"), vars: []string{"SYNC_MAX_TOOLS"}},
 		{name: "SYNC_INTERVAL_HOURS is not a number", env: set("SYNC_INTERVAL_HOURS", "ZZ6h"), vars: []string{"SYNC_INTERVAL_HOURS"}, values: []string{"ZZ6h"}},
 		{name: "several at once", env: set("PORT", "0", "TRUST_PROXY_HOPS", "9", "SEARCH_MIN_SIMILARITY", "2"), vars: []string{"PORT", "TRUST_PROXY_HOPS", "SEARCH_MIN_SIMILARITY"}},
 
@@ -479,6 +483,29 @@ func TestLoadAcceptsTheShippedEnvExample(t *testing.T) {
 	}
 }
 
+func TestAuditRetentionDaysIsOptional(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  env
+		want int
+	}{
+		{"unset keeps everything", baseEnv(t), 0},
+		{"empty counts as unset", baseEnv(t).with("AUDIT_RETENTION_DAYS", ""), 0},
+		{"one day", baseEnv(t).with("AUDIT_RETENTION_DAYS", "1"), 1},
+		{"the upper bound", baseEnv(t).with("AUDIT_RETENTION_DAYS", "36500"), 36500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Load(tc.env, noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.AuditRetentionDays != tc.want {
+				t.Fatalf("AuditRetentionDays = %d, want %d", c.AuditRetentionDays, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadIssueOrderIsDeclarationOrder(t *testing.T) {
 	_, err := config.Load(env{"PGPASSWORD_FILE": "/nope", "LOG_LEVEL": "x", "PORT": "x", "PUBLIC_URL": "x"}, files(nil))
 	var names []string
@@ -508,5 +535,113 @@ func TestPortReadsOnlyPORTWithTheRuleOfLoad(t *testing.T) {
 		if err != nil && (!strings.Contains(err.Error(), "  PORT: ") || strings.Contains(err.Error(), "SECRETS_KEY")) {
 			t.Errorf("PORT=%q: the error names more or less than PORT: %v", v, err)
 		}
+	}
+}
+
+func oidcFileEnv(t *testing.T, pairs ...string) env {
+	return baseEnv(t).without("OIDC_CLIENT_SECRET").with(pairs...)
+}
+
+func TestOIDCClientSecretFromFile(t *testing.T) {
+	c, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/run/secrets/oidc"),
+		files(map[string]string{"/run/secrets/oidc": "  s3cret\n"}))
+	if err != nil || c.OIDC == nil || c.OIDC.ClientSecret.Reveal() != "s3cret" {
+		t.Fatalf("secret from file: %v %+v", err, c.OIDC)
+	}
+}
+
+func TestOIDCClientSecretAndItsFileTogetherIsAnError(t *testing.T) {
+	fileText := "ZZ-oidc-file"
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET", "ZZ-oidc-both", "OIDC_CLIENT_SECRET_FILE", "/run/secrets/oidc"),
+		files(map[string]string{"/run/secrets/oidc": fileText}))
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(msg, "/run/secrets/oidc") ||
+		strings.Contains(msg, "ZZ-oidc-both") || strings.Contains(msg, fileText) {
+		t.Fatalf("message: %s", msg)
+	}
+}
+
+func TestOIDCClientSecretFileUnreadable(t *testing.T) {
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/run/ZZ-missing/oidc"), files(nil))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(err.Error(), "/run/ZZ-missing/oidc") {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(err.Error(), "all three or none") {
+		t.Fatalf("an unreadable file must not also be reported as missing: %v", err)
+	}
+}
+
+func TestOIDCClientSecretFileEmpty(t *testing.T) {
+	_, err := config.Load(oidcFileEnv(t, "OIDC_CLIENT_SECRET_FILE", "/o"), files(map[string]string{"/o": " \n"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_SECRET_FILE") || !strings.Contains(err.Error(), "/o") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOIDCFileCountsForAllThreeOrNone(t *testing.T) {
+	_, err := config.Load(baseEnv(t).without("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_CLIENT_SECRET_FILE", "/o"),
+		files(map[string]string{"/o": "s"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_CLIENT_ID") {
+		t.Fatalf("%v", err)
+	}
+	// The file alone, with no issuer and no client ID, is a half-set provider too.
+	_, err = config.Load(baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_CLIENT_SECRET_FILE", "/o"),
+		files(map[string]string{"/o": "s"}))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") || !strings.Contains(err.Error(), "OIDC_CLIENT_ID") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSyncMaxToolsRange(t *testing.T) {
+	for _, v := range []string{"1", "100000"} {
+		c, err := config.Load(baseEnv(t).with("SYNC_MAX_TOOLS", v), noFiles)
+		if err != nil || fmt.Sprint(c.SyncMaxTools) != v {
+			t.Fatalf("SYNC_MAX_TOOLS=%s: %d, %v", v, c.SyncMaxTools, err)
+		}
+	}
+}
+
+func TestMCPMaxConcurrentPerUser(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 8}, {"0", 0}, {"1", 1}, {"2", 2}, {"1000", 1000}} {
+		c, err := config.Load(baseEnv(t).with("MCP_MAX_CONCURRENT_PER_USER", tc.value), noFiles)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.value, err)
+		}
+		if c.MCPMaxConcurrentPerUser != tc.want {
+			t.Errorf("%q: got %d, want %d", tc.value, c.MCPMaxConcurrentPerUser, tc.want)
+		}
+	}
+	for _, bad := range []string{"-1", "1001", "1.5", "eight"} {
+		_, err := config.Load(baseEnv(t).with("MCP_MAX_CONCURRENT_PER_USER", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "MCP_MAX_CONCURRENT_PER_USER" || issues[0].Message != "must be an integer from 0 to 1000" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+func TestLoadUpstreamDenyPrivate(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"false", false}, {"true", true}} {
+		c, err := config.Load(baseEnv(t).with("UPSTREAM_DENY_PRIVATE", tc.value), noFiles)
+		if err != nil || c.UpstreamDenyPrivate != tc.want {
+			t.Fatalf("%q: %v %v", tc.value, c.UpstreamDenyPrivate, err)
+		}
+	}
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.UpstreamDenyPrivate {
+		t.Fatalf("unset: %v %v", c.UpstreamDenyPrivate, err)
+	}
+	_, err = config.Load(baseEnv(t).with("UPSTREAM_DENY_PRIVATE", "yes"), noFiles)
+	if is := issueOf(err); len(is) != 1 || is[0].Name != "UPSTREAM_DENY_PRIVATE" || is[0].Message != "must be true or false" {
+		t.Fatalf("yes: %v", err)
 	}
 }

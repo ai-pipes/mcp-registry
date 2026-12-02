@@ -70,8 +70,29 @@ func Run(ctx context.Context, pool *pgxpool.Pool, files fs.FS) (applied []string
 	if err != nil {
 		return nil, &MigrationError{File: "(connection)", Err: err}
 	}
+	// A migration, and the wait for another server's migration, may take longer than the pool's
+	// statement timeout (DB_STATEMENT_TIMEOUT_MS): when the pool carries one, this connection runs
+	// without it and gets the setting back before it is returned (a connection that cannot be
+	// reset is closed). Without one nothing is sent: a session SET must not reach a pooler.
+	limited := hasStatementTimeout(pool)
+	if limited {
+		if _, err := conn.Exec(ctx, `set statement_timeout = 0`); err != nil {
+			conn.Release()
+			return nil, &MigrationError{File: "(connection)", Err: err}
+		}
+	}
 	// A connection whose lock could not be released must not go back to the pool still holding it.
-	release := func() { conn.Release() }
+	release := func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if limited {
+			if _, err := conn.Exec(rctx, `reset statement_timeout`); err != nil {
+				_ = conn.Hijack().Close(rctx)
+				return
+			}
+		}
+		conn.Release()
+	}
 	defer func() { release() }()
 
 	if _, err := conn.Exec(ctx, `select pg_advisory_lock($1)`, int64(lockKey)); err != nil {
@@ -151,4 +172,11 @@ func apply(ctx context.Context, conn *pgxpool.Conn, name, text string) error {
 		return &MigrationError{File: name, Err: err}
 	}
 	return nil
+}
+
+// hasStatementTimeout reports whether the pool's connections start with a statement_timeout
+// (DB_STATEMENT_TIMEOUT_MS or the connection string's own parameter).
+func hasStatementTimeout(pool *pgxpool.Pool) bool {
+	_, ok := pool.Config().ConnConfig.RuntimeParams["statement_timeout"]
+	return ok
 }

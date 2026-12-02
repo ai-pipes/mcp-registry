@@ -208,11 +208,19 @@ type ConnectionKey struct {
 // error rolls back and is returned by WithLock.
 //
 // The callback receives only the row and the context: under the lock the use cases touch nothing
-// but that row and the provider's HTTP request (the lock holds a database connection, and asking
-// the pool for a second one under it can starve the pool). The callbacks in this package are built
-// from values read before the lock and report what they decided through their closure; the audit
-// record is written after WithLock returns.
+// but that row, and never wait on the network (the lock holds a database connection: asking the
+// pool for a second one under it, or holding it through an OAuth provider's request, can starve the
+// pool). A token renewal therefore takes the lock twice, to decide and to write, and asks the
+// provider in between with no lock held. The callbacks in this package are built from values read
+// before the lock and report what they decided through their closure; the audit record is written
+// after WithLock returns.
 type LockedFunc func(ctx context.Context, current *domain.Connection) (write *domain.Connection, err error)
+
+// SecretComparer compares two secrets in constant time (crypto/subtle in infra: crypto is not
+// allowed in this layer, and kernel.Secret is not comparable with ==).
+type SecretComparer interface {
+	Equal(a, b kernel.Secret) bool
+}
 
 // ConnectionStore persists connections. Tokens arrive and leave sealed (the aggregate holds no
 // plain text).
@@ -266,6 +274,9 @@ type Deps struct {
 	Flights *SingleFlight[CredentialResult]
 	Clock   kernel.Clock
 	Audit   kernel.AuditLog
+	// Secrets compares two plain secrets in constant time (a renewal reviving a row that a losing
+	// replica expired compares refresh tokens).
+	Secrets SecretComparer
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

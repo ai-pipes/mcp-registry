@@ -19,10 +19,12 @@ import (
 
 // Operator-facing texts of the reference v1.0.1:apps/server/src/platform/{bootstrap,scheduler}.ts.
 const (
-	msgFirstStartLink       = "first start: open this one-time link within 15 minutes to sign in as admin"
-	msgFirstStartFailed     = "first start: could not issue the sign-in link"
-	msgSessionRetentionDone = "session retention: done"
-	msgSessionRetentionFail = "session retention: run failed"
+	msgFirstStartLink        = "first start: open this one-time link within 15 minutes to sign in as admin"
+	msgFirstStartFailed      = "first start: could not issue the sign-in link"
+	msgLocalAdminEnabled     = "local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in"
+	msgLocalAdminCheckFailed = "first start: could not check whether local-admin is enabled"
+	msgSessionRetentionDone  = "session retention: done"
+	msgSessionRetentionFail  = "session retention: run failed"
 )
 
 // sessionRetentionEvery is the period of the pruning job (DAY_MS in v1.0.1:apps/server/src/platform/scheduler.ts).
@@ -110,13 +112,20 @@ func (w identityWiring) module() Module {
 	}
 }
 
-// firstStart is announceFirstStart (v1.0.1:apps/server/src/platform/bootstrap.ts): without OIDC, BootstrapLocalAdmin decides
-// whether a sign-in link is due and this only logs it. The one-time code appears in this single
-// record (field url), never in audit records, errors or other log lines. With OIDC configured
-// nobody is created and nothing is printed. A failure is logged without its text and the server
-// still starts; the next start tries again while local-admin has never signed in.
+// firstStart is announceFirstStart (v1.0.1:apps/server/src/platform/bootstrap.ts): without OIDC,
+// BootstrapLocalAdmin decides whether a sign-in link is due and this only logs it. The one-time
+// code appears in this single record (field url), never in audit records, errors or other log
+// lines. With OIDC configured nobody is created and no link is printed; an enabled local-admin
+// gets one warning. A failure is logged without its text and the server still starts; without
+// OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
 	if w.rt.Config.OIDC != nil {
+		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
+		if err != nil {
+			w.rt.Logger.Error(msgLocalAdminCheckFailed, logging.ErrAttr(err))
+		} else if on {
+			w.rt.Logger.Warn(msgLocalAdminEnabled)
+		}
 		return
 	}
 	code, issued, err := idapp.BootstrapLocalAdmin(ctx, w.deps)

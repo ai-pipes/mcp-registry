@@ -109,6 +109,36 @@ func checkHeader(header, template string) error {
 	return nil
 }
 
+// reservedHeaders are header names an admin may not choose: the HTTP layer, a proxy in front of
+// the upstream or the upstream's own request tracing decide them, and a value of the gateway's
+// there could smuggle a request or pass for something a proxy vouched for. Compared without case;
+// reservedHeaderPrefixes cover whole families (Proxy-Authorization, X-Forwarded-For...).
+var (
+	reservedHeaders = []string{
+		"host", "cookie", "content-length", "transfer-encoding", "connection", "upgrade", "te",
+		"trailer", "keep-alive", "x-request-id",
+	}
+	reservedHeaderPrefixes = []string{"proxy-", "x-forwarded-"}
+)
+
+// checkHeaderNotReserved refuses a reserved header name. It is applied only to a header name an
+// admin chooses now (a new server, or an edit that changes the name), never to a stored server:
+// one saved before the rule keeps loading, syncing and calling with its header.
+func checkHeaderNotReserved(m AuthMode) error {
+	if m.Kind == AuthNone {
+		return nil
+	}
+	name := asciiLower(m.Header)
+	reserved := slices.Contains(reservedHeaders, name)
+	for _, p := range reservedHeaderPrefixes {
+		reserved = reserved || strings.HasPrefix(name, p)
+	}
+	if reserved {
+		return invalidAuth("header name " + m.Header + " is reserved")
+	}
+	return nil
+}
+
 func checkOAuth(o *OAuthClientConfig) error {
 	if o == nil || !ValidHTTPURL(o.AuthorizeURL) || !ValidHTTPURL(o.TokenURL) {
 		return invalidAuth("authorize and token URLs must be http(s) URLs")

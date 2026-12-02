@@ -1,6 +1,6 @@
 # MCP gateway quick start: works with no settings at all (no OIDC, no files to prepare).
 #
-#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.0.1/quickstart.compose.yml | docker compose -f - up -d
+#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.1.0/quickstart.compose.yml | docker compose -f - up -d
 #
 # Run it from an empty directory: Compose also reads a `.env` file in the directory you run it
 # from, so settings such as PORT from an unrelated project would apply.
@@ -89,6 +89,7 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
       OIDC_LOGIN_GROUP: ${OIDC_LOGIN_GROUP:-}
       OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-}
@@ -98,9 +99,15 @@ services:
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       SYNC_INTERVAL_HOURS: ${SYNC_INTERVAL_HOURS:-}
+      SYNC_MAX_TOOLS: ${SYNC_MAX_TOOLS:-}
       CALL_LOG_RETENTION_DAYS: ${CALL_LOG_RETENTION_DAYS:-}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
       UPSTREAM_MAX_RESPONSE_BYTES: ${UPSTREAM_MAX_RESPONSE_BYTES:-}
       MCP_MAX_BODY_BYTES: ${MCP_MAX_BODY_BYTES:-}
+      MCP_MAX_CONCURRENT_PER_USER: ${MCP_MAX_CONCURRENT_PER_USER:-}
+      DB_POOL_MAX: ${DB_POOL_MAX:-}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-}
+      UPSTREAM_DENY_PRIVATE: ${UPSTREAM_DENY_PRIVATE:-}
       EMBEDDER: ${EMBEDDER:-}
       EMBEDDER_URL: ${EMBEDDER_URL:-}
       EMBEDDER_MODEL: ${EMBEDDER_MODEL:-}

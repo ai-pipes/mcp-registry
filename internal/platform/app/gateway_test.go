@@ -54,7 +54,24 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	if gw.deps.BaseContext != ctx {
 		t.Error("BaseContext is not Runtime.CallsContext")
 	}
+	if gw.deps.Concurrency != nil {
+		t.Errorf("MCP_MAX_CONCURRENT_PER_USER is 0 (bare runtime), yet the gateway has a limiter %T", gw.deps.Concurrency)
+	}
 	if gw.deps.Clock == nil || gw.deps.Secrets == nil || gw.deps.CallLog == nil || gw.deps.Quota == nil || gw.deps.Catalog == nil {
 		t.Errorf("deps: %+v", gw.deps)
+	}
+}
+
+// MCP_MAX_CONCURRENT_PER_USER above 0 gives the gateway one in-memory limiter with that limit.
+func TestTheGatewayCapsCallsInFlightPerPersonFromTheConfiguration(t *testing.T) {
+	rt := bareRuntime(t)
+	rt.Config.MCPMaxConcurrentPerUser = 3
+	id := newIdentityWiring(rt)
+	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 2})
+	con := newConnectionsWiring(rt, id, cat)
+	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
+	l, ok := gw.deps.Concurrency.(*gwinfra.ConcurrencyLimiter)
+	if !ok || l.Limit() != 3 {
+		t.Fatalf("limiter %T, want *infra.ConcurrencyLimiter with limit 3", gw.deps.Concurrency)
 	}
 }

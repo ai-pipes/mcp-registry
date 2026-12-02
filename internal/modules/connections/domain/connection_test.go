@@ -249,21 +249,62 @@ func TestRefreshed(t *testing.T) {
 	}
 }
 
-func TestIsNewerThan(t *testing.T) {
+func TestChangedSince(t *testing.T) {
 	seen := oauthDefault()
 	same := domain.Restore(seen.Snapshot())
-	if same.IsNewerThan(seen) {
+	if same.ChangedSince(seen) {
 		t.Fatal("same")
 	}
+	// A re-seal keeps UpdatedAt: no change.
+	if err := same.ReplaceSealed(sealed("A-resealed"), sealed("R-resealed")); err != nil {
+		t.Fatal(err)
+	}
+	if same.ChangedSince(seen) {
+		t.Fatal("a re-seal counted as a change")
+	}
 	same.Refreshed(domain.SealedTokens{Access: sealed("A2")}, at(1))
-	if !same.IsNewerThan(seen) {
+	if !same.ChangedSince(seen) {
 		t.Fatal("newer")
+	}
+	// Written by a replica whose clock is behind: an earlier UpdatedAt is a change too.
+	behind := domain.Restore(seen.Snapshot())
+	behind.Refreshed(domain.SealedTokens{Access: sealed("A3")}, seen.UpdatedAt().Add(-time.Second))
+	if !behind.ChangedSince(seen) {
+		t.Fatal("an older UpdatedAt is a change")
 	}
 	// milliseconds, like the reference: two writes inside one millisecond are not told apart
 	a := domain.Restore(domain.Snapshot{UpdatedAt: now.Add(100 * time.Microsecond)})
 	b := domain.Restore(domain.Snapshot{UpdatedAt: now.Add(900 * time.Microsecond)})
-	if b.IsNewerThan(a) {
+	if b.ChangedSince(a) {
 		t.Fatal("sub-millisecond differences do not count")
+	}
+}
+
+func TestRevivableFor(t *testing.T) {
+	cfg := oauthDefault().Snapshot().IssuedFor
+	expired := func() *domain.Connection {
+		c := oauthDefault()
+		c.Expire(at(1))
+		return c
+	}
+	if oauthDefault().RevivableFor(cfg) {
+		t.Fatal("a ready connection is not revived")
+	}
+	if !expired().RevivableFor(cfg) {
+		t.Fatal("an expired OAuth connection with a refresh token for this config is revivable")
+	}
+	if expired().RevivableFor("another") {
+		t.Fatal("issued for another configuration")
+	}
+	s := expired().Snapshot()
+	s.Refresh = domain.Sealed{}
+	if domain.Restore(s).RevivableFor(cfg) {
+		t.Fatal("without a refresh token")
+	}
+	s = expired().Snapshot()
+	s.Kind = domain.KindPAT
+	if domain.Restore(s).RevivableFor(cfg) {
+		t.Fatal("a PAT")
 	}
 }
 

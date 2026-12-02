@@ -348,8 +348,20 @@ func (c *Connection) Expire(now time.Time) {
 	c.s.UpdatedAt = now
 }
 
-// IsNewerThan reports whether the connection changed after seen was read, e.g. refreshed by another
-// process. Compared in milliseconds, like the reference's Date.
-func (c *Connection) IsNewerThan(seen *Connection) bool {
-	return c.s.UpdatedAt.UnixMilli() > seen.s.UpdatedAt.UnixMilli()
+// RevivableFor reports whether a renewal for this configuration that holds a fresh answer may make
+// this connection ready again: it is an expired OAuth connection issued for the configuration and
+// still holds a refresh token. The caller also requires that refresh token to be the one it
+// redeemed: then the expiry came from another replica whose redemption of that same token lost
+// the race (a provider with one-time refresh tokens refused it), and the fresh answer is the only
+// valid grant. The expiry reason is not stored on the row, so it cannot be checked here.
+func (c *Connection) RevivableFor(config string) bool {
+	return c.s.Status == StatusExpired && c.s.Kind == KindOAuth && c.IssuedFor(config) && !c.s.Refresh.IsEmpty()
+}
+
+// ChangedSince reports whether the connection was written after seen was read: renewed, expired or
+// reconnected by another process. Any other UpdatedAt counts, earlier included (a replica whose
+// clock is behind); a re-seal keeps UpdatedAt and is no change. Compared in milliseconds, like the
+// reference's Date.
+func (c *Connection) ChangedSince(seen *Connection) bool {
+	return c.s.UpdatedAt.UnixMilli() != seen.s.UpdatedAt.UnixMilli()
 }

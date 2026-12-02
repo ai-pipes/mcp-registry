@@ -1,8 +1,10 @@
 package domain_test
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -12,7 +14,7 @@ import (
 var allFailures = []domain.SyncFailure{
 	domain.FailureNeedsConnection, domain.FailureNoSecret, domain.FailureUnauthorized, domain.FailureTimeout,
 	domain.FailureTooLarge, domain.FailureTransport, domain.FailureCredentialsUnavailable, domain.FailureRejected,
-	domain.FailureInternal,
+	domain.FailureInternal, domain.FailureTooManyTools,
 }
 
 func TestSyncFailureTextExactAndDistinct(t *testing.T) {
@@ -26,6 +28,7 @@ func TestSyncFailureTextExactAndDistinct(t *testing.T) {
 		domain.FailureTooLarge:               "The upstream response exceeds the allowed size",
 		domain.FailureTransport:              "Could not reach the upstream",
 		domain.FailureRejected:               "Upstream answered tools/list with a JSON-RPC error",
+		domain.FailureTooManyTools:           "Upstream lists more tools than SYNC_MAX_TOOLS allows",
 	}
 	seen := map[string]bool{}
 	letters := regexp.MustCompile(`[A-Za-z]`)
@@ -49,7 +52,7 @@ func TestSyncFailureStrings(t *testing.T) {
 		domain.FailureNeedsConnection: "needs_connection", domain.FailureCredentialsUnavailable: "credentials_unavailable",
 		domain.FailureNoSecret: "no_secret", domain.FailureInternal: "internal", domain.FailureUnauthorized: "unauthorized",
 		domain.FailureTimeout: "timeout", domain.FailureTooLarge: "too_large", domain.FailureTransport: "transport",
-		domain.FailureRejected: "rejected",
+		domain.FailureRejected: "rejected", domain.FailureTooManyTools: "too_many_tools",
 	}
 	for f, s := range want {
 		if string(f) != s {
@@ -109,5 +112,88 @@ func TestFailureOfPersonalCredential(t *testing.T) {
 		if got := domain.FailureOfCredential(in); got != want {
 			t.Errorf("%s: %s", in, got)
 		}
+	}
+}
+
+func TestSyncFailureTextOfTooManyTools(t *testing.T) {
+	if got := domain.SyncFailureText(domain.FailureTooManyTools); got != "Upstream lists more tools than SYNC_MAX_TOOLS allows" {
+		t.Fatalf("text = %q", got)
+	}
+	if domain.MaxDescriptionUnits != 8000 {
+		t.Fatalf("MaxDescriptionUnits = %d", domain.MaxDescriptionUnits)
+	}
+}
+
+func described(name, description string) domain.ToolSnapshot {
+	return domain.ToolSnapshot{Name: name, Description: description, InputSchema: []byte(`{"type":"object"}`)}
+}
+
+func snapshotNames(in []domain.ToolSnapshot) []string {
+	out := []string{}
+	for _, s := range in {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+func TestLimitSnapshotsRefusesMoreThanTheMaximum(t *testing.T) {
+	in := []domain.ToolSnapshot{described("a", ""), described("b", ""), described("c", "")}
+	kept, skipped, failure := domain.LimitSnapshots(in, 2)
+	if failure != domain.FailureTooManyTools || len(kept) != 0 || len(skipped) != 0 {
+		t.Fatalf("kept %v, skipped %v, failure %q", snapshotNames(kept), skipped, failure)
+	}
+	// Exactly the maximum is allowed.
+	kept, skipped, failure = domain.LimitSnapshots(in, 3)
+	if failure != "" || len(kept) != 3 || len(skipped) != 0 {
+		t.Fatalf("at the maximum: kept %v, skipped %v, failure %q", snapshotNames(kept), skipped, failure)
+	}
+}
+
+func TestLimitSnapshotsSkipsOnlyTheLongDescription(t *testing.T) {
+	in := []domain.ToolSnapshot{
+		described("a", strings.Repeat("x", 8000)), described("b", strings.Repeat("x", 8001)), described("c", ""),
+	}
+	kept, skipped, failure := domain.LimitSnapshots(in, 10)
+	if failure != "" || !reflect.DeepEqual(snapshotNames(kept), []string{"a", "c"}) || !reflect.DeepEqual(skipped, []string{"b"}) {
+		t.Fatalf("kept %v, skipped %v, failure %q", snapshotNames(kept), skipped, failure)
+	}
+
+	t.Run("UTF-16 units: 4001 characters outside the BMP are 8002 units", func(t *testing.T) {
+		astral := []domain.ToolSnapshot{described("emoji", strings.Repeat("\U0001F600", 4001)), described("fits", strings.Repeat("\U0001F600", 4000))}
+		kept, skipped, failure := domain.LimitSnapshots(astral, 10)
+		if failure != "" || !reflect.DeepEqual(snapshotNames(kept), []string{"fits"}) || !reflect.DeepEqual(skipped, []string{"emoji"}) {
+			t.Fatalf("kept %v, skipped %v, failure %q", snapshotNames(kept), skipped, failure)
+		}
+	})
+
+	t.Run("skipped names keep the upstream order", func(t *testing.T) {
+		long := strings.Repeat("y", 9000)
+		kept, skipped, _ := domain.LimitSnapshots([]domain.ToolSnapshot{described("z", long), described("m", ""), described("a", long)}, 10)
+		if !reflect.DeepEqual(skipped, []string{"z", "a"}) || !reflect.DeepEqual(snapshotNames(kept), []string{"m"}) {
+			t.Fatalf("kept %v, skipped %v", snapshotNames(kept), skipped)
+		}
+	})
+}
+
+func TestSyncAuditNamesCutsAtFifty(t *testing.T) {
+	refs := make([]string, 60)
+	want := make([]string, 50)
+	for i := range refs {
+		refs[i] = fmt.Sprintf("srv.t%d", i)
+		if i < 50 {
+			want[i] = fmt.Sprintf("t%d", i)
+		}
+	}
+	if got := domain.SyncAuditNames(refs, 50); !reflect.DeepEqual(got, want) {
+		t.Fatalf("names = %v", got)
+	}
+	if got := domain.SyncAuditNames([]string{"srv.a.b"}, 50); !reflect.DeepEqual(got, []string{"a.b"}) {
+		t.Fatalf("a dotted tool name: %v", got)
+	}
+	if got := domain.SyncAuditNames(nil, 50); got == nil || len(got) != 0 {
+		t.Fatalf("no refs: %#v, want an empty list (a JSON array, not null)", got)
+	}
+	if domain.SyncAuditNameLimit != 50 {
+		t.Fatalf("SyncAuditNameLimit = %d", domain.SyncAuditNameLimit)
 	}
 }

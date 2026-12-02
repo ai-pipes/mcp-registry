@@ -31,6 +31,8 @@ type (
 	OAuthClient = app.OAuthClient
 	// Pkce makes the random tokens and the challenge of the flow.
 	Pkce = app.Pkce
+	// SecretComparer compares two secrets in constant time.
+	SecretComparer = app.SecretComparer
 	// ServerConfig is an active server's configuration as far as personal credentials care.
 	ServerConfig = app.ServerConfig
 	// PersonalServer is a server that takes a person's own credentials.
@@ -114,6 +116,7 @@ func New(d Deps) (*Service, error) {
 		{"Box", d.Box == nil},
 		{"Clock", d.Clock == nil},
 		{"Audit", d.Audit == nil},
+		{"Secrets", d.Secrets == nil},
 		{"RedirectURI", d.RedirectURI == ""},
 	} {
 		if c.nil {

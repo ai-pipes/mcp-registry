@@ -5,6 +5,7 @@ package audit_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/audit"
@@ -48,5 +49,28 @@ func TestRecord(t *testing.T) {
 	}
 	if gotActor != actor || gotTarget != target || meta != `{"n": 1, "s": "x"}` {
 		t.Fatalf("full entry: %q %q %q", gotActor, gotTarget, meta)
+	}
+}
+
+func TestAuditPruneDeletesOlderRecords(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	now := time.Now()
+	for action, age := range map[string]time.Duration{"old": 10 * 24 * time.Hour, "recent": 5 * 24 * time.Hour} {
+		if _, err := pool.Exec(ctx, `insert into platform.audit_log (at, action) values ($1, $2)`, now.Add(-age), action); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := audit.Prune(ctx, pool, now.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("deleted %d records, want 1", n)
+	}
+	var left string
+	if err := pool.QueryRow(ctx, `select string_agg(action, ',') from platform.audit_log`).Scan(&left); err != nil || left != "recent" {
+		t.Fatalf("left %q, err %v", left, err)
 	}
 }

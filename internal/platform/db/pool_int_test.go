@@ -54,7 +54,7 @@ func roleURL(t *testing.T, password string) string {
 }
 
 func TestOpenAndPing(t *testing.T) {
-	pool, err := db.Open(context.Background(), pgtest.StartURL(t), nil)
+	pool, err := db.Open(context.Background(), pgtest.StartURL(t), nil, db.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestOpenAndPing(t *testing.T) {
 }
 
 func TestOpenPasswordWithSpecialCharacters(t *testing.T) {
-	pool, err := db.Open(context.Background(), roleURL(t, oddChars), nil)
+	pool, err := db.Open(context.Background(), roleURL(t, oddChars), nil, db.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,14 +78,14 @@ func TestOpenPasswordWithSpecialCharacters(t *testing.T) {
 
 func TestOpenPasswordArgumentOverridesTheAddress(t *testing.T) {
 	right := oddChars
-	pool, err := db.Open(context.Background(), roleURL(t, "wrong"), &right)
+	pool, err := db.Open(context.Background(), roleURL(t, "wrong"), &right, db.Options{})
 	if err != nil {
 		t.Fatalf("the argument must win over the address: %v", err)
 	}
 	pool.Close()
 
 	wrong := "also-wrong"
-	if pool, err := db.Open(context.Background(), roleURL(t, oddChars), &wrong); err == nil {
+	if pool, err := db.Open(context.Background(), roleURL(t, oddChars), &wrong, db.Options{}); err == nil {
 		pool.Close()
 		t.Fatal("a wrong argument must not fall back to the address's password")
 	}
@@ -93,7 +93,7 @@ func TestOpenPasswordArgumentOverridesTheAddress(t *testing.T) {
 
 func TestOpenConnectionErrorHasNoAddressOrPassword(t *testing.T) {
 	address := roleURL(t, "wrong-"+oddChars)
-	_, err := db.Open(context.Background(), address, nil)
+	_, err := db.Open(context.Background(), address, nil, db.Options{})
 	if err == nil {
 		t.Fatal("want an authentication error")
 	}
@@ -116,7 +116,7 @@ func TestOpenClassifiesARefusedConnection(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close() // nothing listens there now
-	_, err = db.Open(context.Background(), fmt.Sprintf("postgres://hidden_user:hidden_pw@127.0.0.1:%d/hidden_db?sslmode=disable", port), nil)
+	_, err = db.Open(context.Background(), fmt.Sprintf("postgres://hidden_user:hidden_pw@127.0.0.1:%d/hidden_db?sslmode=disable", port), nil, db.Options{})
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("want a refused classification, got %v", err)
 	}
@@ -130,7 +130,7 @@ func TestOpenClassifiesARefusedConnection(t *testing.T) {
 func TestOpenClassifiesAnExceededDeadline(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	_, err := db.Open(ctx, pgtest.StartURL(t), nil)
+	_, err := db.Open(ctx, pgtest.StartURL(t), nil, db.Options{})
 	if err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("want a timeout classification, got %v", err)
 	}
@@ -140,7 +140,7 @@ func TestOpenClassifiesAnExceededDeadline(t *testing.T) {
 // an unknown parameter), and prepare=false must leave a pool that runs queries with arguments.
 func TestOpenAcceptsTheNodeClientsOptions(t *testing.T) {
 	address := pgtest.StartURL(t) + "&prepare=false&max=5&idle_timeout=20&max_lifetime=60&fetch_types=false&connect_timeout=10&application_name=node-url"
-	pool, err := db.Open(context.Background(), address, nil)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,5 +159,47 @@ func TestOpenAcceptsTheNodeClientsOptions(t *testing.T) {
 	// The same query twice: no prepared statement is left behind to collide or to be missing.
 	if _, err := pool.Exec(context.Background(), `select $1::bigint`, int64(1)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenAppliesPoolSizeAndStatementTimeout(t *testing.T) {
+	address := pgtest.StartURL(t)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{MaxConns: 25, StatementTimeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if got := pool.Config().MaxConns; got != 25 {
+		t.Fatalf("MaxConns = %d, want 25", got)
+	}
+	var shown string
+	if err := pool.QueryRow(context.Background(), `show statement_timeout`).Scan(&shown); err != nil || shown != "30s" {
+		t.Fatalf("statement_timeout = %q, %v", shown, err)
+	}
+	if _, err := pool.Exec(context.Background(), `select pg_sleep(0.05)`); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := db.Open(context.Background(), address, nil, db.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if got := plain.Config().MaxConns; got != 10 {
+		t.Fatalf("default MaxConns = %d, want 10", got)
+	}
+	if err := plain.QueryRow(context.Background(), `show statement_timeout`).Scan(&shown); err != nil || shown != "0" {
+		t.Fatalf("default statement_timeout = %q, %v", shown, err)
+	}
+}
+
+func TestStatementTimeoutCutsASlowStatement(t *testing.T) {
+	pool, err := db.Open(context.Background(), pgtest.StartURL(t), nil, db.Options{StatementTimeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(context.Background(), `select pg_sleep(5)`); err == nil {
+		t.Fatal("a 5 s statement ran under a 100 ms timeout")
 	}
 }

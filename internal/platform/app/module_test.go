@@ -322,6 +322,32 @@ func TestACloserErrorIsReportedAndTheOthersStillRun(t *testing.T) {
 	}
 }
 
+// The platform prunes delivered outbox rows every day; the audit log only when the operator set a
+// retention (AUDIT_RETENTION_DAYS), otherwise it is kept for good.
+func TestThePlatformModuleSchedulesTheOutboxPruneAndTheAuditPruneOnlyWhenConfigured(t *testing.T) {
+	names := func(days int) (out []string) {
+		rt := bareRuntime(t)
+		rt.Config.AuditRetentionDays = days
+		a, err := assemble(modules(rt))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, j := range a.jobs {
+			if j.Every != 24*time.Hour {
+				continue
+			}
+			out = append(out, j.Name)
+		}
+		return out
+	}
+	if got := names(0); !slices.Contains(got, "outbox-retention") || slices.Contains(got, "audit-retention") {
+		t.Errorf("no audit retention configured: %v", got)
+	}
+	if got := names(30); !slices.Contains(got, "outbox-retention") || !slices.Contains(got, "audit-retention") {
+		t.Errorf("audit retention 30 days: %v", got)
+	}
+}
+
 // The default list must assemble: the search module's handlers cover every event type the catalog
 // emits (an incomplete table is a start-up error), and the sweep and the command are registered.
 func TestTheDefaultModuleListAssembles(t *testing.T) {

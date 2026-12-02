@@ -16,7 +16,7 @@ func TestOpenParseErrorNeverQuotesTheAddress(t *testing.T) {
 		"postgres://user:" + secret + "@host/db?sslmode=bogus-mode",
 		"postgres://user:%zz" + secret + "@host/db",
 	} {
-		pool, err := db.Open(context.Background(), url, nil)
+		pool, err := db.Open(context.Background(), url, nil, db.Options{})
 		if err == nil {
 			pool.Close()
 			t.Fatalf("%q: want an error", url)

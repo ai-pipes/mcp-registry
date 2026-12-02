@@ -59,6 +59,6 @@ OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRE
 ### Out of scope
 
 - Multi-tenant isolation: all people share one installation and one admin group.
-- Hostile admins: an admin can point a server at any URL, read the call log and the audit log, and an operator with host access can read the database and the key.
+- Hostile admins: an admin can point a server at any URL (`UPSTREAM_DENY_PRIVATE=true` refuses upstream, token and revoke addresses in private and reserved ranges), read the call log and the audit log, and an operator with host access can read the database and the key.
 - Exposure to the public internet without TLS, or without a reverse proxy in front.
 - The security of upstream MCP servers and OAuth providers themselves.

@@ -173,6 +173,13 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"no-inward-infra (module root imports its http)", "root-imports-http", "catalog-root", modPath + "modules/catalog/http"},
 	{"modules-via-index (http imports another module's app)", "http-imports-other-module-internals", "catalog-http", modPath + "modules/identity/app"},
 	{"no-inward-infra (domain imports its own infra)", "domain-imports-own-infra", "catalog-domain", modPath + "modules/catalog/infra"},
+	// netguard-leaf: the address check of UPSTREAM_DENY_PRIVATE is for the infra layers and the
+	// upstream client only, and imports nothing of the project.
+	{"netguard-leaf (app imports netguard)", "app-imports-netguard", "catalog-app", modPath + "platform/netguard"},
+	{"netguard-leaf (domain imports netguard)", "domain-imports-netguard", "catalog-domain", modPath + "platform/netguard"},
+	{"netguard-leaf (http imports netguard)", "http-imports-netguard", "catalog-http", modPath + "platform/netguard"},
+	{"netguard-leaf (module root imports netguard)", "root-imports-netguard", "catalog-root", modPath + "platform/netguard"},
+	{"netguard-leaf (netguard imports a leaf)", "netguard-imports-leaf", "platform-netguard", modPath + "platform/logging"},
 	// upstream-client-injected: the upstream client is imported by no module layer (the composition
 	// injects it as kernel.UpstreamClient) and imports no module.
 	{"upstream-client-injected (infra imports the client)", "infra-imports-upstream", "catalog-infra", modPath + "platform/upstream"},
@@ -242,10 +249,11 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 	}
 }
 
-// TestLeavesAndSelfImportsAreAllowed is the positive side of platform-leaves and of
-// layer-self-dependency: http imports httpx and logging, infra imports db, outbox and logging, the
-// module root imports httpx, a leaf imports kernel and the leaf it needs, the composition imports
-// anything, and every layer's external test package (package domain_test) imports its own layer.
+// TestLeavesAndSelfImportsAreAllowed is the positive side of platform-leaves, netguard-leaf and of
+// layer-self-dependency: http imports httpx and logging, infra imports db, outbox, logging and
+// netguard, the upstream client imports netguard, the module root imports httpx, a leaf imports
+// kernel and the leaf it needs, the composition imports anything, and every layer's external test
+// package (package domain_test) imports its own layer.
 // It must raise nothing.
 func TestLeavesAndSelfImportsAreAllowed(t *testing.T) {
 	rep, code := archLint(t, fixtureProject(t, "leaves-allowed"))

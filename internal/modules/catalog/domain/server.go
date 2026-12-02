@@ -31,6 +31,13 @@ func invalidServer(message string) error { return newError(CodeInvalidServer, me
 // validate checks the fields in the order name, description, URL, timeout, daily limit, auth,
 // access and returns them normalised (name and description trimmed; the URL exactly as given).
 func validate(f editable) (editable, error) {
+	return validateFrom(f, "")
+}
+
+// validateFrom is validate for an edit of a server whose stored header name is storedHeader: the
+// reserved-name rule applies only when the edit chooses another name (compared without case), so
+// a server stored with a reserved name before the rule existed can still be edited.
+func validateFrom(f editable, storedHeader string) (editable, error) {
 	name, description := trim(f.name), trim(f.description)
 	if n := utf16Len(name); n < 1 || n > maxName {
 		return editable{}, invalidServer("server name must be 1-" + strconv.Itoa(maxName) + " characters")
@@ -50,6 +57,11 @@ func validate(f editable) (editable, error) {
 	auth, err := ParseAuthMode(f.auth)
 	if err != nil {
 		return editable{}, err
+	}
+	if storedHeader == "" || asciiLower(auth.Header) != asciiLower(storedHeader) {
+		if err := checkHeaderNotReserved(auth); err != nil {
+			return editable{}, err
+		}
 	}
 	access, err := ParseAccess(f.access)
 	if err != nil {
@@ -305,11 +317,11 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 		name: s.s.Name, description: s.s.Description, url: s.s.URL, auth: s.s.Auth, access: s.s.Access,
 		timeoutMs: s.s.TimeoutMs, dailyLimit: s.s.DailyLimit,
 	}
-	v, err := validate(editable{
+	v, err := validateFrom(editable{
 		name: c.Name.or(current.name), description: c.Description.or(current.description), url: c.URL.or(current.url),
 		auth: c.Auth.or(current.auth), access: c.Access.or(current.access),
 		timeoutMs: c.TimeoutMs.or(current.timeoutMs), dailyLimit: c.DailyLimit.or(current.dailyLimit),
-	})
+	}, current.auth.Header)
 	if err != nil {
 		return false, err
 	}

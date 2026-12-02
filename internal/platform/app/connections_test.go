@@ -36,7 +36,7 @@ func testBox(t *testing.T) kernel.SecretBox {
 func bareRuntime(t *testing.T) Runtime {
 	t.Helper()
 	return Runtime{
-		Config: config.Config{PublicURL: "http://localhost:3000", UpstreamMaxResponseBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20, CallLogRetentionDays: 90},
+		Config: config.Config{PublicURL: "http://localhost:3000", UpstreamMaxResponseBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20, CallLogRetentionDays: 90, SyncMaxTools: 2000},
 		Clock:  kernel.SystemClock{}, Logger: discardLogger(), Version: "1.2.3",
 		Box: testBox(t), Audit: &countingAudit{},
 	}

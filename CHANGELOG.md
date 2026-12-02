@@ -2,11 +2,34 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
-## [Unreleased]
+## [2.1.0] - 2026-12-03
+
+### Added
+
+- With OIDC configured, a start logs one `warn` record while `local-admin` still exists and is enabled: `local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in`. Nothing else changes.
+- `OIDC_CLIENT_SECRET_FILE`: the OIDC client secret can be read from a file (for Docker secrets), with the same rules as `SECRETS_KEY_FILE` (not together with `OIDC_CLIENT_SECRET`, an unreadable or empty file is a startup error). It counts as `OIDC_CLIENT_SECRET` for the rule that the three OIDC client variables are set together or not at all.
+- Delivered outbox events older than 7 days are deleted daily (job `outbox-retention`); pending events are never deleted. New optional `AUDIT_RETENTION_DAYS` (1-36500, not set by default): audit records older than that are deleted daily; unset keeps them for good.
+- `SYNC_MAX_TOOLS` (default 2000, 1-100000): an upstream that lists more tools fails its synchronisation with "Upstream lists more tools than SYNC_MAX_TOOLS allows" and its stored tools stay as they were.
+- `MCP_MAX_CONCURRENT_PER_USER` (default `8`, `0` = no cap, at most `1000`): how many `call_tool` calls one person may have in flight at once, per gateway process. A call over the cap is refused at once, before credentials and the daily limit (it spends no quota), with "Too many calls in progress for you (limit N). Try again when one finishes.", and logged as `denied:quota`. 2.0.x had no cap; set `0` to keep that.
+- `DB_POOL_MAX` (default 10, 2-200) sets the size of the database connection pool, and `DB_STATEMENT_TIMEOUT_MS` (default `0` = off, up to 3600000) makes Postgres cancel a statement of the server that runs longer. The defaults change nothing. When the timeout is set it is sent as a startup parameter (behind PgBouncer: `ignore_startup_parameters`); migrations and the CLI send no limit of their own.
 
 ### Changed
 
+- `call_tool` now caps each person's calls in flight at 8 by default (`MCP_MAX_CONCURRENT_PER_USER`); set `MCP_MAX_CONCURRENT_PER_USER=0` for the 2.0.x behaviour (no cap).
+- Scheduled catalog synchronisations (and `mcp-registry sync <slug>` without `--as`) leave an audit trail: a `server.sync` record without an actor, with `via: scheduler`, when the run failed (`error`) or changed tools (the counts and up to 50 names each of the added, changed and removed tools), and an info log record `catalog sync` per server that changed. A run that changed nothing and skipped no tool writes nothing. An administrator's sync keeps its record as before.
+- A tool whose description is longer than 8000 UTF-16 code units is skipped by a synchronisation: a tool already in the catalog keeps its stored version (it is not removed), a new one is not added, the other tools are synchronised, and the record of the run names it under `skipped`.
 - Licensing: the copyright holder in `LICENSE` (and `/usr/share/licenses/mcp-registry/LICENSE` in the image) is Aleksandr Melnik; the licence stays MIT. Contributions now require signing the Contributor License Agreement (`CLA.md`) through CLA Assistant. The published image's `org.opencontainers.image.licenses` label is set to `MIT` explicitly.
+
+### Fixed
+
+- The "connected" toast after an OAuth callback names only a server the connections list knows; an unknown `?connected=` value in the URL no longer shows a toast with that text.
+- A hung OAuth provider no longer stalls the server. A token renewal held a database connection for the whole request to the provider (up to its 10 s timeout), so more renewals at once than the pool has connections left sign-in, the web UI and `/mcp` without an answer. The renewal now holds a connection only briefly, before and after the request. Two replicas may now both renew the same person's token at once; with a provider whose refresh tokens are one-time, the replica the provider refused no longer costs the person the connection.
+
+### Security
+
+- An upstream auth header name that the HTTP layer, a proxy or request tracing owns is refused when a server is created or its header name is changed: `Host`, `Cookie`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Keep-Alive`, `X-Request-Id` and every `Proxy-*` and `X-Forwarded-*` name, in any case (422 `invalid_auth`, `header name <Name> is reserved`). A server already stored with such a name keeps working, and saving it with the name unchanged is accepted.
+- New setting `UPSTREAM_DENY_PRIVATE` (default `false`, no change): when `true`, the gateway refuses to connect to loopback, private, link-local, CGNAT, unspecified, multicast, reserved and broadcast addresses, and IPv6 addresses that embed an IPv4 one (NAT64, 6to4, IPv4-compatible, Teredo) or are site-local, whatever their zone, for upstream MCP servers and their OAuth endpoints. The check is made on the address each connection is really opened to, after name resolution, so a name that resolves to a private address is refused too. The OIDC sign-in provider and the embedder are not affected.
+- The Content-Security-Policy adds `base-uri 'none'` and `form-action 'self'`: an injected `<base>` or `<form>` can no longer redirect relative URLs or form posts to another origin.
 
 ### Removed
 
@@ -128,7 +151,7 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...HEAD
+[2.1.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.1...v2.0.0
 [1.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.0...v1.0.1

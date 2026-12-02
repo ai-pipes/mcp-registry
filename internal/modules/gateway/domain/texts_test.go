@@ -33,6 +33,7 @@ func TestFixedTexts(t *testing.T) {
 			"Daily limit for Gitea reached. Resets at 2026-10-31T00:00:00.000Z.",
 		},
 		{"transport", domain.TextTransport("Gitea"), "Gitea is unavailable."},
+		{"tooManyCalls", domain.TextTooManyCalls(8), "Too many calls in progress for you (limit 8). Try again when one finishes."},
 	}
 	for _, c := range cases {
 		if c.got != c.want {

@@ -18,7 +18,8 @@ type SyncCounts struct {
 }
 
 // SyncCommand synchronises one server. Principal is the admin who pressed the button; nil is the
-// scheduler (or a CLI run without --as): no admin check and no audit record.
+// scheduler (or a CLI run without --as): no admin check, and an audit record without an actor
+// (meta via "scheduler") only when the run failed, changed tools or skipped one.
 type SyncCommand struct {
 	Principal *Principal
 	Slug      string
@@ -81,8 +82,15 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		id := cmd.Principal.UserID
 		startedBy = &id
 	}
+	scheduler := cmd.Principal == nil
 	audit := func(meta map[string]any) error {
-		if cmd.Principal == nil {
+		if scheduler {
+			meta["via"] = viaScheduler
+			slug := server.Slug()
+			if err := deps.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{Action: "server.sync", Target: &slug, Meta: meta}); err != nil {
+				// Nobody is waiting for this run: the sync's result stands, the missing record is logged.
+				logError(deps, "scheduled sync audit not written", "server", slug, "err", kernel.ErrorLabel(err))
+			}
 			return nil
 		}
 		return record(ctx, deps, *cmd.Principal, "server.sync", server.Slug(), meta)
@@ -127,20 +135,90 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	for i, u := range listed {
 		snapshots[i] = domain.SnapshotFromUpstream(u)
 	}
-	applied, err := deps.Tools.ApplySnapshot(ctx, server.Slug(), snapshots, deps.Clock.Now())
+	kept, skipped, failure := domain.LimitSnapshots(snapshots, deps.MaxTools)
+	if failure != "" {
+		return fail(ctx, failure)
+	}
+	if len(skipped) > 0 {
+		if kept, err = keepStoredVersions(ctx, deps, server.Slug(), kept, skipped); err != nil {
+			return SyncCounts{}, nil, err
+		}
+	}
+	applied, err := deps.Tools.ApplySnapshot(ctx, server.Slug(), kept, deps.Clock.Now())
 	if err != nil {
 		return SyncCounts{}, nil, err
 	}
 	if err := deps.Servers.SaveSyncState(ctx, server.Slug(), domain.SyncSuccess(startedBy, startedAt)); err != nil {
 		return SyncCounts{}, nil, err
 	}
-	counts := SyncCounts{
-		Added: len(applied.AddedRefs), Changed: len(applied.ChangedRefs) - len(applied.AddedRefs), Removed: len(applied.RemovedRefs),
+	changedOnly := withoutRefs(applied.ChangedRefs, applied.AddedRefs)
+	counts := SyncCounts{Added: len(applied.AddedRefs), Changed: len(changedOnly), Removed: len(applied.RemovedRefs)}
+	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 {
+		return counts, nil, nil // nothing to tell: a scheduled run that changed nothing leaves no trace
 	}
-	if err := audit(map[string]any{"added": counts.Added, "changed": counts.Changed, "removed": counts.Removed}); err != nil {
+	meta := map[string]any{"added": counts.Added, "changed": counts.Changed, "removed": counts.Removed}
+	if scheduler {
+		meta["tools"] = map[string]any{
+			"added":   domain.SyncAuditNames(applied.AddedRefs, domain.SyncAuditNameLimit),
+			"changed": domain.SyncAuditNames(changedOnly, domain.SyncAuditNameLimit),
+			"removed": domain.SyncAuditNames(applied.RemovedRefs, domain.SyncAuditNameLimit),
+		}
+	}
+	if len(skipped) > 0 {
+		meta["skipped"] = skipped[:min(len(skipped), domain.SyncAuditNameLimit)]
+	}
+	if err := audit(meta); err != nil {
 		return SyncCounts{}, nil, err
 	}
+	if scheduler && deps.Logger != nil {
+		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
+		if len(skipped) > 0 {
+			args = append(args, "skipped", len(skipped))
+		}
+		deps.Logger.Info("catalog sync", args...)
+	}
 	return counts, nil, nil
+}
+
+// viaScheduler is the audit meta "via" of a synchronisation nobody started by hand.
+const viaScheduler = "scheduler"
+
+// keepStoredVersions adds to kept the stored snapshot of every skipped tool the catalog still
+// offers, so a description over the limit leaves the previous version in place instead of
+// removing it. A skipped tool that is new (or removed before) is simply not added.
+func keepStoredVersions(ctx context.Context, deps Deps, slug string, kept []domain.ToolSnapshot, skipped []string) ([]domain.ToolSnapshot, error) {
+	stored, err := deps.Tools.ListByServer(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]*domain.Tool, len(stored))
+	for _, t := range stored {
+		if !t.IsRemoved() {
+			live[t.Name()] = t
+		}
+	}
+	for _, name := range skipped {
+		if t, ok := live[name]; ok {
+			kept = append(kept, t.Snapshot())
+			delete(live, name) // a name listed twice is kept once
+		}
+	}
+	return kept, nil
+}
+
+// withoutRefs is refs without those in drop, in order.
+func withoutRefs(refs, drop []string) []string {
+	gone := make(map[string]bool, len(drop))
+	for _, r := range drop {
+		gone[r] = true
+	}
+	out := []string{}
+	for _, r := range refs {
+		if !gone[r] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func refused(err error) (SyncCounts, *kernel.DomainError, error) {
@@ -238,7 +316,8 @@ func logError(deps Deps, msg string, args ...any) {
 }
 
 // SyncAllServers is the scheduler's run: every active server in turn (sequential: a few
-// upstreams, and no burst against them every interval) as the scheduler (no admin, no audit).
+// upstreams, and no burst against them every interval) as the scheduler (no admin; audited
+// without an actor only when a run fails, changes tools or skips one).
 // One failure does not stop the others, not even an unexpected one (recorded as internal). The
 // outcomes are in slug order. A cancelled context ends the run early and is returned with the
 // outcomes so far.

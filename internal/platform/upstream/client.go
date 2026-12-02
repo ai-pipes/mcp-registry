@@ -64,16 +64,25 @@ type Options struct {
 	// Version is accepted for the composition's sake and not sent: clientInfo.version is the fixed
 	// string the TypeScript client sends.
 	Version string
+	// DenyPrivate (UPSTREAM_DENY_PRIVATE) refuses every address netguard.Denied denies, judged on
+	// the address each connection is really opened to (netguard.Dialer): a transport failure,
+	// nothing sent.
+	DenyPrivate bool
 }
 
 // Client implements kernel.UpstreamClient. It holds no state between operations and is safe for
 // concurrent use.
-type Client struct{}
+type Client struct {
+	denyPrivate bool
+}
 
 var _ kernel.UpstreamClient = (*Client)(nil)
 
 // New returns a Client.
-func New(Options) *Client { return &Client{} }
+func New(o Options) *Client { return &Client{denyPrivate: o.DenyPrivate} }
+
+// DeniesPrivate reports whether the client refuses private addresses (Options.DenyPrivate).
+func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 
 // ListTools returns every page of tools/list, walked as the TypeScript SDK walks them: the first
 // page without parameters, then each nextCursor ("" included) until there is none, a page that
@@ -168,7 +177,7 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*s
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
 	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
-	client, closeIdle := newHTTPClient(op)
+	client, closeIdle := newHTTPClient(op, c.denyPrivate)
 	defer closeIdle()
 
 	transport := &mcp.StreamableClientTransport{

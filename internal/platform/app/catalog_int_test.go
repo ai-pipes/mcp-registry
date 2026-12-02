@@ -230,6 +230,7 @@ func refsOf(v any) []string {
 
 func catalogConfig(c *config.Config) {
 	c.UpstreamMaxResponseBytes = 1 << 20
+	c.SyncMaxTools = 2000
 	c.SyncIntervalHours = 6
 }
 

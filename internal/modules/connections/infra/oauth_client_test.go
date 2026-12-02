@@ -73,7 +73,7 @@ func status(code int, contentType, body string) func(http.ResponseWriter, *http.
 }
 
 func testClient() *OAuthClient {
-	return NewOAuthClient(kernel.FixedClock{T: clientNow}, 10*time.Second)
+	return NewOAuthClient(kernel.FixedClock{T: clientNow}, 10*time.Second, false)
 }
 
 func cfgFor(base string) catalog.OAuthClientConfig {
@@ -423,7 +423,7 @@ func TestTimeoutCoversTheWholeExchangeIncludingTheBody(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { close(release) })
-	c := NewOAuthClient(kernel.FixedClock{T: clientNow}, 150*time.Millisecond)
+	c := NewOAuthClient(kernel.FixedClock{T: clientNow}, 150*time.Millisecond, false)
 	for name, p := range map[string]*provider{"no answer at all": hang, "body never finishes": stall} {
 		start := time.Now()
 		_, err := c.Refresh(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("r"))
@@ -437,7 +437,7 @@ func TestTimeoutCoversTheWholeExchangeIncludingTheBody(t *testing.T) {
 }
 
 func TestTheDefaultTimeoutIsTenSeconds(t *testing.T) {
-	if c := NewOAuthClient(nil, 0); c.timeout != 10*time.Second {
+	if c := NewOAuthClient(nil, 0, false); c.timeout != 10*time.Second {
 		t.Errorf("timeout %v", c.timeout)
 	}
 }

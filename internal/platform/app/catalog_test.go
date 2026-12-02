@@ -159,6 +159,9 @@ func TestCatalogWiringFacts(t *testing.T) {
 	if d.MaxResponseBytes != 12345 {
 		t.Errorf("MaxResponseBytes = %d, want UPSTREAM_MAX_RESPONSE_BYTES", d.MaxResponseBytes)
 	}
+	if d.MaxTools != 777 {
+		t.Errorf("MaxTools = %d, want SYNC_MAX_TOOLS", d.MaxTools)
+	}
 	if e.c.interval != 6*time.Hour {
 		t.Errorf("interval = %v, want SYNC_INTERVAL_HOURS", e.c.interval)
 	}

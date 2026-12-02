@@ -283,6 +283,21 @@ func (s *fakeStore) ListKeys(c context.Context) ([]app.ConnectionKey, error) {
 	return out, nil
 }
 
+// isLocked reports whether the row lock of userID/server is held now (by any caller).
+func (s *fakeStore) isLocked(userID, server string) bool {
+	s.mu.Lock()
+	m, ok := s.locks[key(userID, server)]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if m.TryLock() {
+		m.Unlock()
+		return false
+	}
+	return true
+}
+
 func (s *fakeStore) WithLock(c context.Context, userID, server string, fn app.LockedFunc) error {
 	if s.failLock != nil {
 		return s.failLock
@@ -540,7 +555,8 @@ func (o *fakeOAuth) ExchangeCode(c context.Context, _ catalog.OAuthClientConfig,
 
 func (o *fakeOAuth) Refresh(c context.Context, _ catalog.OAuthClientConfig, secret app.ClientSecret, refresh kernel.Secret) (app.TokenSet, error) {
 	refreshToken := refresh.Reveal()
-	// The provider call is the one thing allowed under the lock: not a violation.
+	// The provider is asked with no row lock held: under one it is a violation like any port.
+	o.v.check(c, "oauth.refresh")
 	o.j.add("oauth.refresh")
 	sv, set := secret.Value()
 	o.mu.Lock()
@@ -794,7 +810,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
-		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit,
+		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
 		RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h
@@ -910,3 +926,8 @@ func (h *harness) noLockViolations() {
 		h.t.Fatalf("ports used under the connection lock: %v", v)
 	}
 }
+
+// plainSecrets is the SecretComparer of the tests (not constant time).
+type plainSecrets struct{}
+
+func (plainSecrets) Equal(a, b kernel.Secret) bool { return a.Reveal() == b.Reveal() }
