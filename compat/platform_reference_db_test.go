@@ -5,8 +5,8 @@ package compat_test
 // A scenario of the platform that needs no person, no session, no token and no CLI, so it runs
 // against an image that has only the platform layer.
 //
-// TestPlatformStartsOnReferenceDatabase: the database is created by the REFERENCE image (the
-// TypeScript one, harness.ReferenceImage), then the app container is swapped for the image under
+// TestPlatformStartsOnReferenceDatabase: the database is created by the REFERENCE image
+// (harness.ReferenceImage: the published 2.0.1), then the app container is swapped for the image under
 // test (COMPAT_IMAGE) with the same key. That is the hand-over an operator makes when changing
 // images in place. The new image must:
 //   - start healthy, apply no migration (the ten names in platform.schema_migrations are the same
@@ -38,18 +38,18 @@ package compat_test
 //
 // TestPlatformReverseHandOver is the other direction: the database is created by the image under
 // test, then the app container is swapped for the REFERENCE image with the same key. What the new
-// image wrote (the migrations, the sealed key check) must be accepted by 1.0.x as it is: healthy,
+// image wrote (the migrations, the sealed key check) must be accepted by the reference as it is: healthy,
 // nothing applied, the key check untouched, the web shell served, and the people, sessions and
 // token that the image under test created are accepted the same way as in the forward direction.
 // This is the rollback an operator makes after trying the new image. The catalog server created
-// by the image under test (its sealed secret, its tools) is read and synchronised by 1.0.x the
-// same way, and so are the unusual connection rows (among them the Go server's NULL expires_at of a
-// token whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the key
-// the image under test sealed with, and 1.0.x runs on the new key alone with every credential.
+// by the image under test (its sealed secret, its tools) is read and synchronised by the reference
+// the same way, and so are the unusual connection rows (among them the NULL expires_at of a token
+// whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
+// key the image under test sealed with, and the reference runs on the new key alone with every
+// credential.
 //
-// The token's use on /mcp is not checked here: the Go server has no /mcp before milestone 6 (the
-// scenarios that use a token on /mcp are skipped for it until then), so the hand-over proves the
-// token row only (id, prefix, not revoked), not that the other image still accepts the value.
+// The token's use on /mcp is not checked here (the upgrade scenario does): the hand-over proves the
+// token row only (id, prefix, not revoked).
 
 import (
 	"reflect"

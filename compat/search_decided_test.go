@@ -2,10 +2,10 @@
 
 package compat_test
 
-// Two decided deviations of the search index (compat/harness/deviations.go). Neither needs /mcp:
-// the index is observed through SQL on search.documents, the registration and the change go through
-// REST, the recovery through the CLI. Both run the reference branch on the reference image and the
-// decided one on the Go server.
+// Two decided behaviours of the search index (vector-kept-on-failed-reembedding and
+// stale-removal-rechecks-catalog). Neither needs /mcp: the
+// index is observed through SQL on search.documents, the registration and the change go through
+// REST, the recovery through the CLI.
 
 import (
 	"encoding/json"
@@ -56,10 +56,9 @@ func startSearchStackWithFakeEmbedder(t *testing.T) (*harness.Stack, *fakes.Embe
 }
 
 // TestSearchFailedReembedding judges vector-kept-on-failed-reembedding: the embedder is down while
-// a change of the server re-indexes every document of it. Reference: the upsert writes NULL
-// vectors, so the documents lose vector search. Decided: the text is written, the vectors stay
-// byte for byte and the rows are marked (embed_failed_at). Then the embedder comes back and
-// `reindex` refreshes the vectors in both branches. That the sweep alone (every five minutes, the
+// a change of the server re-indexes every document of it. The text is written, the vectors stay
+// byte for byte and the rows are marked (embed_failed_at); 1.x wrote NULL vectors, so the
+// documents lost vector search. Then the embedder comes back and `reindex` refreshes the vectors. That the sweep alone (every five minutes, the
 // mark must be an hour old) refreshes a marked row is judged by the Go integration test
 // TestAFailedReembeddingKeepsTheVectorsAndTheSweepRefreshesThem, not here: a scenario does not
 // wait minutes.
@@ -102,17 +101,12 @@ func TestSearchFailedReembedding(t *testing.T) {
 	})
 	after := indexedDocs(t, s, slug)
 	for ref, d := range after {
-		if s.Fixed(harness.DevVectorKeptOnFailedReembedding) {
-			// Decided: the vector is the old one, byte for byte, and the row is marked for a new one.
-			if d.vector == nil || *d.vector != *before[ref].vector {
-				t.Errorf("%s: the stored vector did not survive the failed re-embedding", ref)
-			}
-			if !d.marked {
-				t.Errorf("%s: a row that kept a stale vector is not marked (embed_failed_at is NULL)", ref)
-			}
-		} else if d.vector != nil {
-			// Reference: the failed re-embedding nulls the vector.
-			t.Errorf("%s: the reference keeps a vector (%.30s...) after a failed re-embedding", ref, *d.vector)
+		// The vector is the old one, byte for byte, and the row is marked for a new one.
+		if d.vector == nil || *d.vector != *before[ref].vector {
+			t.Errorf("%s: the stored vector did not survive the failed re-embedding", ref)
+		}
+		if !d.marked {
+			t.Errorf("%s: a row that kept a stale vector is not marked (embed_failed_at is NULL)", ref)
 		}
 	}
 
@@ -137,8 +131,8 @@ func TestSearchFailedReembedding(t *testing.T) {
 // TestSearchStaleRemoval judges stale-removal-rechecks-catalog. A catalog.tools_removed event for
 // a tool the catalog offers is written by hand (the payload is what the catalog writes:
 // {server, refs}); it stands for a removal delivered late, after the tool was offered again.
-// Reference: the live row is deleted and only `reindex` restores it. Decided: it stays. A listed
-// ref the catalog does not offer is deleted in both. The hand-written outbox row is the only
+// The live row stays (1.x deleted it and only `reindex` restored it). A listed ref the catalog does
+// not offer is deleted. The hand-written outbox row is the only
 // way to replay a stale event from outside.
 func TestSearchStaleRemoval(t *testing.T) {
 	s, _ := startSearchStackWithFakeEmbedder(t)
@@ -161,22 +155,8 @@ func TestSearchStaleRemoval(t *testing.T) {
 		t.Errorf("a listed ref the catalog does not offer survived its removal event")
 	}
 	liveRows := countSQL(t, s, "select count(*) from search.documents where ref = $1", live)
-	if s.Fixed(harness.DevStaleRemovalRechecksCatalog) {
-		if liveRows != 1 {
-			t.Fatalf("the stale removal deleted the live row of %s although the catalog offers it", live)
-		}
-		catalogWaitDocs(t, s, slug, 3)
-		return
-	}
-	if liveRows != 0 {
-		t.Fatalf("the reference kept %s after a removal event that named it", live)
-	}
-	// Reference: nothing restores it but the next event for the server or a reindex.
-	if n := countSQL(t, s, "select count(*) from search.documents where server = $1", slug); n != 2 {
-		t.Fatalf("%d rows of the server after the stale removal, want 2", n)
-	}
-	if res := s.CLI(t, "", "reindex"); res.Code != 0 {
-		t.Fatalf("reindex: code %d stderr %q", res.Code, res.Stderr)
+	if liveRows != 1 {
+		t.Fatalf("the stale removal deleted the live row of %s although the catalog offers it", live)
 	}
 	catalogWaitDocs(t, s, slug, 3)
 }

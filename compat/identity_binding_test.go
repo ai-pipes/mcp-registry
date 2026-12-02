@@ -9,12 +9,10 @@ import (
 	"github.com/ai-pipes/mcp-registry/compat/harness"
 )
 
-// TestIdentityOIDCBindingKept: a sign-in in progress survives a foreign callback (decided deviation
-// oidc-binding-kept). Any site can make a browser navigate to /api/auth/callback?state=x&code=y.
-// Reference 1.0.x clears the mcp_login binding cookie before checking it, so the person's genuine
-// sign-in, still at the provider, then fails with invalid_state; the decided behaviour clears the
-// cookie only for a callback whose state matches it. Nobody is signed in by the foreign callback
-// either way.
+// TestIdentityOIDCBindingKept: a sign-in in progress survives a foreign callback (oidc-binding-kept).
+// Any site can make a browser navigate to /api/auth/callback?state=x&code=y. Clearing the mcp_login
+// binding cookie before checking it would make the person's genuine sign-in, still at the provider,
+// fail with invalid_state; the cookie is cleared only for a callback whose state matches it. Nobody is signed in by the foreign callback.
 func TestIdentityOIDCBindingKept(t *testing.T) {
 	idp := fakes.StartIdP(t)
 	s := harness.Start(t, harness.Options{OIDC: idp})
@@ -32,23 +30,11 @@ func TestIdentityOIDCBindingKept(t *testing.T) {
 
 	// The genuine callback, same browser, same jar (a cleared cookie is dropped by the jar as by a browser).
 	cb := a.callback(t)
-	if s.Fixed(harness.DevOIDCBindingKept) {
-		if cb.Status != 302 || cb.Header.Get("Location") != "/" || cookieNamed(cb, "mcp_session") == nil {
-			t.Fatalf("decided: the genuine callback after a foreign one must sign in, got %d Location %q session %v",
-				cb.Status, cb.Header.Get("Location"), cookieNamed(cb, "mcp_session") != nil)
-		}
-		if me := whoami(t, a.Client); me.Name != "Vera" {
-			t.Fatalf("me: %+v", me)
-		}
-		return
-	}
-	if cb.Status != 302 || cb.Header.Get("Location") != "/?loginError=invalid_state" || cookieNamed(cb, "mcp_session") != nil {
-		t.Fatalf("reference: the genuine callback after a foreign one must be refused with invalid_state, got %d Location %q session %v",
+	if cb.Status != 302 || cb.Header.Get("Location") != "/" || cookieNamed(cb, "mcp_session") == nil {
+		t.Fatalf("the genuine callback after a foreign one must sign in, got %d Location %q session %v",
 			cb.Status, cb.Header.Get("Location"), cookieNamed(cb, "mcp_session") != nil)
 	}
-	// The stack is not broken: a fresh sign-in works.
-	c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("again"), "Vera", "mcp-users"))
-	if me := whoami(t, c); me.Name != "Vera" {
-		t.Fatalf("me after a fresh sign-in: %+v", me)
+	if me := whoami(t, a.Client); me.Name != "Vera" {
+		t.Fatalf("me: %+v", me)
 	}
 }

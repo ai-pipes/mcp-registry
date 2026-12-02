@@ -6,8 +6,8 @@
 # ships): smoke (the docker compose box end to end), quickstart (quickstart.compose.yml from stdin),
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
 # e2e-browsers.yml), compat (the black-box suite with every decided deviation and the upgrade from
-# the published 1.0.0, both architectures), compat-reference (the same suite with the published
-# 1.0.1 under test, both architectures) and e2e-flows (the browser flows of the web UI, orchestrated
+# the reference, both architectures), compat-reference (the same suite with the reference under test,
+# both architectures) and e2e-flows (the browser flows of the web UI, orchestrated
 # by Go). The suite's self-check runs daily in compat-selfcheck.yml.
 #
 # Moving to another CI inside the perimeter: a runner with Go (version from go.mod), Node 22, pnpm
@@ -17,7 +17,7 @@
 #   bash scripts/smoke.sh
 #   bash scripts/quickstart-smoke.sh
 #   pnpm exec playwright install --with-deps chromium && bash scripts/e2e-image.sh
-#   make compat-reference compat-upgrade-from compat-image && make compat
+#   make compat-reference compat-image && make compat
 #   make compat-reference-run
 #   make e2e-flows
 name: ci
@@ -102,9 +102,9 @@ jobs:
 
   # The code behind the build tag onnx (the local embedder: cgo and the pinned ONNX Runtime library)
   # is not part of make go-verify, which needs no native library. It is vetted, linted and tested
-  # here on both architectures: the unit tests compare token ids with files recorded from the
-  # reference and check the arithmetic; no vector is recorded (vectors depend on the CPU), vector
-  # parity is judged by the compat job (make go-test-onnx-parity and TestSearchStoredVectors).
+  # here on both architectures: the unit tests compare token ids with committed expectations and
+  # check the arithmetic; no vector is recorded (vectors depend on the CPU), the stored vectors are
+  # judged against the reference image's by the compat job (TestSearchStoredVectors).
   # make native-libs downloads the pinned libraries and checks their SHA-256 (make go-verify-onnx needs them too; a separate step shows a failed download on its own).
   go-onnx:
     name: go-onnx (${{ matrix.arch }})
@@ -128,11 +128,11 @@ jobs:
 
   # The compatibility suite (compat/, tag compat) against the image built from this tree (make
   # compat-image: the image a release ships) with every decided deviation, on both architectures,
-  # each building the image natively on its own runner. The reference (the published 1.0.1, make
+  # each building the image natively on its own runner. The reference (the published 2.0.1, make
   # compat-reference) is pulled too: some scenarios compare with it on the same machine (the stored
-  # vectors and the recorded rankings must be equal on arm64 and on amd64) and the database hand-over
-  # scenarios start from it. So is the published 1.0.0 (UPGRADE_FROM_IMAGE in the Makefile): the upgrade
-  # scenario starts from it, hands its database to the image under test and rotates the key.
+  # vectors and the recorded rankings must be equal on arm64 and on amd64), and the database
+  # hand-over and upgrade scenarios start from it (the upgrade hands its database to the image under
+  # test and rotates the key).
   compat:
     needs: [go]
     name: compat (${{ matrix.arch }})
@@ -152,12 +152,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make compat-reference
-      - run: make compat-upgrade-from
       - run: make compat-image
-      # The embedder's vectors against the reference image's, in containers of this runner's architecture
-      # (the Go dependencies are fetched first: the container has no network).
-      - run: go mod download
-      - run: make go-test-onnx-parity
       - run: make compat
         env:
           COMPAT_LOG_DIR: ${{ runner.temp }}/compat-logs
@@ -170,11 +165,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The reference leg: the same suite with the published 1.0.1 (pinned by digest) as the image under
+  # The reference leg: the same suite with the published 2.0.1 (pinned by digest) as the image under
   # test (make compat-reference-run sets its CLI, an empty COMPAT_FIXED and the upgrade source with
-  # its CLI), so every reference branch of the decided deviations stays asserted, the upgrade from
-  # the published 1.0.0 runs too, and the vector and ranking comparisons are determinism checks. On
-  # both architectures.
+  # its CLI), so every reference branch of a decided deviation stays asserted, and the vector and
+  # ranking comparisons are determinism checks. On both architectures.
   compat-reference:
     needs: [go]
     name: compat-reference (${{ matrix.arch }})
@@ -194,7 +188,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make compat-reference
-      - run: make compat-upgrade-from
       - run: make compat-reference-run
         env:
           COMPAT_LOG_DIR: ${{ runner.temp }}/compat-logs

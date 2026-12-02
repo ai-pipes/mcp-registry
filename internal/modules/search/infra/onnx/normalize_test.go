@@ -7,10 +7,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// TestJSNormalizeMatchesTheReference compares the port with Precompiled.normalize of
-// @huggingface/tokenizers 0.2.0 (Node 22, Unicode 17) on the curated texts, the targeted Unicode
-// cases and a seeded fuzz sample: control characters dropped, space-like characters mapped to a
-// space, NFKC around U+FF5E. The expected strings are the reference's own output.
+// TestJSNormalizeMatchesTheReference compares the normaliser with the committed expectations of
+// testdata/reference.json (made once by Precompiled.normalize of @huggingface/tokenizers 0.2.0,
+// Unicode 17) on the curated texts, the targeted Unicode cases and a seeded fuzz sample: control
+// characters dropped, space-like characters mapped to a space, NFKC around U+FF5E.
 func TestJSNormalizeMatchesTheReference(t *testing.T) {
 	ref := loadReference(t)
 	if len(ref.Cases) < 1000 {
@@ -77,15 +77,15 @@ func TestPrepareTextReplacesNULByAPrivateUseCharacter(t *testing.T) {
 }
 
 // TestNormalisationTablesAreTheReferencesUnicodeVersion pins the Unicode version of golang.org/x/text
-// (NFKC) to the one of the Node that made testdata/reference.json: a newer or older table could
-// change the normalised text, and so the token ids and vectors, without any test noticing.
+// (NFKC) to the one testdata/reference.json was made with: a newer or older table could change the
+// normalised text, and so the token ids and vectors, without any test noticing.
 func TestNormalisationTablesAreTheReferencesUnicodeVersion(t *testing.T) {
 	ref := loadReference(t)
 	got := strings.TrimSuffix(norm.Version, ".0")
 	if got != ref.Unicode {
-		t.Fatalf("golang.org/x/text normalises with Unicode %s, the reference (Node %s) with Unicode %s. "+
-			"If x/text was upgraded, regenerate testdata/reference.json and pooling.json with the scripts under "+
-			"testdata/gen/ (see testdata/README.md) on a Node of Unicode %s, and review any difference in the normaliser pairs; "+
-			"if the reference changed, pin x/text to a release with matching tables", norm.Version, ref.Node, ref.Unicode, got)
+		t.Fatalf("golang.org/x/text normalises with Unicode %s, testdata/reference.json was made with Unicode %s. "+
+			"A new table changes the normalised text, the token ids and the stored vectors (a reindex): pin x/text to a "+
+			"release with Unicode %s, or take the new tables on purpose and update the file as testdata/README.md says",
+			norm.Version, ref.Unicode, ref.Unicode)
 	}
 }

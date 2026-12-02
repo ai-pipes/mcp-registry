@@ -16,7 +16,7 @@ package compat_test
 //     here use the real model and the default threshold, so their queries and expected values
 //     differ (stated at each case).
 //   - v1.0.1:apps/server/test/search/embedder.int.test.ts: the embedder itself; judged by TestSearchStoredVectors
-//     (the stored vectors against transformers.js on the same machine) and, later, by Go unit tests.
+//     (the stored vectors against the reference image's on the same machine) and the Go onnx tests.
 
 import (
 	"fmt"
@@ -96,8 +96,8 @@ func TestCatalogSearch(t *testing.T) {
 	// equal refs imply equal scores; the scores are compared anyway as the server's own number).
 	// q8 vectors differ between CPUs of the same architecture by up to about 0.015, which moves
 	// ranks, so no ranking is committed. When the image under test IS the reference image this is a
-	// determinism check between two instances; for another image (the Go server) it is the real
-	// comparison. Everything else here does not depend on the CPU.
+	// determinism check between two instances; for another image it is the real comparison.
+	// Everything else here does not depend on the CPU.
 	t.Run("the recorded queries", func(t *testing.T) {
 		c := s.MCP(t, token)
 		harness.RequireReferenceImage(t)
@@ -481,13 +481,9 @@ func TestCatalogSearch(t *testing.T) {
 		if r.Code != 0 || r.Stderr != "" {
 			t.Fatalf("reindex: code %d stderr %q", r.Code, r.Stderr)
 		}
-		// The count in the message is the number of documents written. 1.0.x words it "server(s)";
-		// decided (reindex-wording): "tool(s)".
-		unit := "server(s)"
-		if s.Fixed(harness.DevReindexWording) {
-			unit = "tool(s)"
-		}
-		if want := fmt.Sprintf("reindexed %d %s\n", total, unit); r.Stdout != want {
+		// The count in the message is the number of documents written, worded "tool(s)"
+		// (reindex-wording; 1.x said "server(s)").
+		if want := fmt.Sprintf("reindexed %d tool(s)\n", total); r.Stdout != want {
 			t.Fatalf("reindex stdout %q, want %q", r.Stdout, want)
 		}
 		catalogWaitDocs(t, s, slug, 2)
@@ -661,13 +657,10 @@ func searchReadyProblem(healthz []int, first, settled map[string][]string) strin
 	return ""
 }
 
-// TestSearchReadyBeforeServing: the app restarts with an indexed catalog. 1.0.0 loads its embedding
-// model after it first answers healthy: until then /healthz can answer 503 and a search silently
-// uses full text only, so an answer from the first instants can differ from the settled one. The
-// decided behaviour (deviation ready-before-serving): once the app is healthy, /healthz never
-// answers 503 while the database is up, and a search made at once returns the refs that the same
-// search returns 5 s of polling later. The 1.0.0 branch asserts nothing about the first instants
-// (the deviation), only that the settled search works.
+// TestSearchReadyBeforeServing: the app restarts with an indexed catalog (ready-before-serving: the
+// embedding model loads before the app answers, so no search silently uses full text only). Once the app is healthy,
+// /healthz never answers 503 while the database is up, and a search made at once returns the refs
+// that the same search returns 5 s of polling later.
 func TestSearchReadyBeforeServing(t *testing.T) {
 	s := harness.Start(t, harness.Options{})
 	admin := s.Admin(t)
@@ -687,14 +680,6 @@ func TestSearchReadyBeforeServing(t *testing.T) {
 
 	s.SwapImage(t, harness.DefaultImage(), "") // the restart; the catalog and its vectors are in the database
 	c := s.MCP(t, token)
-	if !s.Fixed(harness.DevReadyBeforeServing) {
-		// 1.0.0: nothing is asserted about the first instants. The settled search must work.
-		harness.Eventually(t, "the settled search to find youtrack.create_issue first", func() bool {
-			hits := catalogHitRefs(catalogSearch(t, c, queries[0], 10, []string{"youtrack"}))
-			return len(hits) > 0 && hits[0] == "youtrack.create_issue"
-		})
-		return
-	}
 	var healthz []int
 	probe := func() { healthz = append(healthz, s.Anonymous().Do(t, "GET", "/healthz", nil).Status) }
 	probe()

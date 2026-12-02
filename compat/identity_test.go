@@ -503,19 +503,15 @@ func TestIdentityOIDC(t *testing.T) {
 	// Reads data produced by the earlier subtests: it must run as part of this parent test.
 	t.Run("the audit log has the documented login records and no secret", func(t *testing.T) {
 		entries := auditAll(t, s)
-		// The admin of this test signed in with a link. 1.0.0: an OIDC login carries the actor only
-		// (empty meta). Decided (audit-login-via): its meta.via is "oidc" (other keys are not judged).
-		fixed := s.Fixed(harness.DevAuditLoginVia)
-		var wantVia any
-		if fixed {
-			wantVia = "oidc"
-		}
+		// The admin of this test signed in with a link. An OIDC login carries the actor and meta.via
+		// "oidc" (audit-login-via; 1.x wrote empty meta); other keys are not judged.
+		const wantVia = "oidc"
 		oidcLogins := auditWhere(entries, "auth.login", func(e auditEntry) bool { return e.Meta["via"] == wantVia })
 		if len(oidcLogins) == 0 {
 			t.Fatal("no auth.login record of an OIDC login")
 		}
 		for _, e := range oidcLogins {
-			if e.ActorID == nil || e.Target != nil || (!fixed && len(e.Meta) != 0) || e.Meta["via"] != wantVia {
+			if e.ActorID == nil || e.Target != nil || e.Meta["via"] != wantVia {
 				t.Errorf("an OIDC login is recorded with the actor and meta.via=%v: %+v", wantVia, e)
 			}
 		}
@@ -1580,7 +1576,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		if r.Status != 429 || errorCode(t, r) != "rate_limited|too many failed attempts" {
 			t.Fatalf("31st failure: %d %s", r.Status, r.Body)
 		}
-		identityExpectTokenRetryAfter(t, s, r)
+		identityExpectTokenRetryAfter(t, r)
 		if r := identityMCPInitialize(t, anon, good, identityForwarded(ip)); r.Status != 200 {
 			t.Fatalf("a valid token from the locked-out address: %d %s", r.Status, r.Body)
 		}
@@ -1666,13 +1662,9 @@ func TestIdentityNoOIDC(t *testing.T) {
 }
 
 // identityExpectTokenRetryAfter judges the Retry-After of the 429 for failed token checks on /mcp.
-// 1.0.0 sends none and nothing is asserted about it (the absence of a helpful header is not a
-// contract). Decided (token-429-retry-after): it carries Retry-After with a positive integer.
-func identityExpectTokenRetryAfter(t *testing.T, s *harness.Stack, r harness.Response) {
+// It carries Retry-After with a positive integer (token-429-retry-after; 1.x sent none).
+func identityExpectTokenRetryAfter(t *testing.T, r harness.Response) {
 	t.Helper()
-	if !s.Fixed(harness.DevRetryAfter429) {
-		return
-	}
 	if problem := retryAfterProblem(r.Header.Values("Retry-After")); problem != "" {
 		t.Errorf("the 429 for failed token checks: %s", problem)
 	}
@@ -1754,7 +1746,7 @@ func TestIdentityDefaultRateLimits(t *testing.T) {
 		if r.Status != 429 || errorCode(t, r) != "rate_limited|too many failed attempts" {
 			t.Fatalf("31st failure: %d %s", r.Status, r.Body)
 		}
-		identityExpectTokenRetryAfter(t, s, r)
+		identityExpectTokenRetryAfter(t, r)
 		// The code only counts failed checks: a genuine token still opens /mcp from the locked-out peer.
 		if r := identityMCPInitialize(t, anon, good, identityForwarded(identityNextIP())); r.Status != 200 {
 			t.Fatalf("a valid token from the locked-out peer: %d %s", r.Status, r.Body)

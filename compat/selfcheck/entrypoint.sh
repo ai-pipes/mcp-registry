@@ -1,7 +1,8 @@
 #!/bin/bash
 # Entrypoint of the self-check image. BREAK unset: the application runs as in the reference image
 # (no proxy). BREAK set (a distortion name, or "passthrough"): the application listens on
-# SELFCHECK_APP_PORT and the proxy (compat/selfcheck/proxy.mjs) on the port the harness publishes.
+# SELFCHECK_APP_PORT and the proxy (compat/cmd/selfcheck-proxy, /selfcheck/selfcheck-proxy) on the
+# port the harness publishes. Needs bash only (wait -n; kill is a builtin).
 #
 # The container lives exactly as long as BOTH children do: when either exits, the other is stopped
 # and the container exits non-zero if the proxy was the one that died (a dead proxy must show up as
@@ -21,7 +22,7 @@ trap 'kill -TERM $app $proxy 2>/dev/null' TERM INT
 
 PORT="$app_port" "$@" &
 app=$!
-SELFCHECK_LISTEN_PORT="$public_port" SELFCHECK_TARGET_PORT="$app_port" node /selfcheck/proxy.mjs &
+SELFCHECK_LISTEN_PORT="$public_port" SELFCHECK_TARGET_PORT="$app_port" /selfcheck/selfcheck-proxy &
 proxy=$!
 
 # Returns when one child has exited (or a trapped signal interrupted the wait).

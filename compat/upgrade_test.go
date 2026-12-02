@@ -11,9 +11,11 @@ package compat_test
 // of the old image's CLI) to the CLI of the image under test (COMPAT_CLI, see harness.DefaultCLI).
 // With the default (the same image on both sides) this is a RESTART test: the app is
 // stopped and started again on its database. It is the real upgrade test when COMPAT_UPGRADE_FROM
-// names the TypeScript 1.x image: make compat sets the published 1.0.0 (UPGRADE_FROM_IMAGE in the
-// Makefile) with the image built from this tree under test, and make compat-reference-run the same
-// 1.0.0 with the reference under test.
+// names an older release: make compat sets the reference (the published 2.0.1, REFERENCE_IMAGE in
+// the Makefile, CLI mcp-registry) with the image built from this tree under test, so every new
+// migration of 2.x is judged on the data the last release wrote; under make compat-reference-run
+// both sides are the reference and it is a restart test. The scenario assumes nothing about the old
+// image beyond its CLI invocation: what it creates goes through the CLI, REST, MCP and the fakes.
 //
 // What the old image creates: a shared_secret server with a secret, a pat_user server with a
 // member's personal token, an oauth_user server with the member's connection (so a sealed access

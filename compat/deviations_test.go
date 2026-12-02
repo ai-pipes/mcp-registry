@@ -2,10 +2,9 @@
 
 package compat_test
 
-// Docker-free tests of the helpers that judge the decided behaviours (deviations, see
-// compat/harness/deviations.go). The fixed branches cannot run against the reference image, so each
-// helper they depend on is tested here on synthetic data, with a case that must be refused next to
-// the case that must be accepted.
+// Docker-free tests of the helpers that judge the decided behaviours (former deviations, now the
+// reference behaviour; see compat/harness/deviations.go). Each helper is tested here on synthetic
+// data, with a case that must be refused next to the case that must be accepted.
 
 import (
 	"testing"

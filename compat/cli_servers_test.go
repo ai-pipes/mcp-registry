@@ -116,8 +116,7 @@ func TestCLIServers(t *testing.T) {
 		up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})
 		file := cliServerFile(t, s, up, slug, "shared_secret")
 		r := s.CLI(t, "", "create-server", "--json", file, "--as", ownerSub)
-		// 1.0.0: exit 0, the server exists and the failed sync is part of the report, not of the exit
-		// code. Decided (create-server-sync-exit): exit 1, the server still exists.
+		// Exit 1, the server still exists (create-server-sync-exit; 1.x exited 0).
 		cliFirstSyncFailed(t, s, owner, r, "create-server-no-secret", slug, false)
 		v := catalogGet(t, owner, slug)
 		if v.SecretSet || v.ToolCount != 0 || v.syncError() != "The server secret is not set" {
@@ -420,18 +419,10 @@ func TestCLIServers(t *testing.T) {
 		})
 
 		r := s.CLI(t, "", "reindex")
-		// The number is the count of indexed TOOLS (rows of search.documents). 1.0.0 words it
-		// "server(s)"; decided (reindex-wording): "tool(s)".
-		if s.Fixed(harness.DevReindexWording) {
-			if want := fmt.Sprintf("reindexed %d tool(s)\n", total); r.Code != 0 || r.Stdout != want {
-				t.Fatalf("reindex printed %q (exit %d), want %q (the number of rows of search.documents)", r.Stdout, r.Code, want)
-			}
-		} else {
-			if want := fmt.Sprintf("reindexed %d server(s)\n", total); r.Stdout != want {
-				t.Fatalf("reindex printed %q, want %q (the number of rows of search.documents)", r.Stdout, want)
-			}
-			// The count depends on what else is indexed on the stack: the golden holds a placeholder.
-			cliGolden(t, s, "reindex", r, 0, fmt.Sprintf("reindexed %d server(s)", total), "reindexed <DOCS> server(s)")
+		// The number is the count of indexed TOOLS (rows of search.documents), worded "tool(s)"
+		// (reindex-wording; 1.x said "server(s)").
+		if want := fmt.Sprintf("reindexed %d tool(s)\n", total); r.Code != 0 || r.Stdout != want {
+			t.Fatalf("reindex printed %q (exit %d), want %q (the number of rows of search.documents)", r.Stdout, r.Code, want)
 		}
 		after, _ := snapshot()
 		if len(after) != total {
@@ -462,38 +453,34 @@ func TestCLIReindexEmpty(t *testing.T) {
 		t.Fatalf("a fresh stack has %d servers", n)
 	}
 	r := s.CLI(t, "", "reindex")
-	if s.Fixed(harness.DevReindexWording) {
-		// Decided (reindex-wording): the unit is "tool(s)". No golden: it cannot be recorded from 1.0.0.
-		if r.Code != 0 || r.Stdout != "reindexed 0 tool(s)\n" {
-			t.Fatalf("reindex on an empty index: %v", r)
-		}
-		return
-	}
-	cliGolden(t, s, "reindex-empty", r, 0)
-	if r.Stdout != "reindexed 0 server(s)\n" {
+	// The unit is "tool(s)" (reindex-wording).
+	if r.Code != 0 || r.Stdout != "reindexed 0 tool(s)\n" {
 		t.Fatalf("reindex on an empty index: %v", r)
 	}
 }
 
-// cliFirstSyncFailed judges a create-server whose first sync failed. 1.0.0: exit 0 and the golden
-// (the failed sync is part of the report). Decided (create-server-sync-exit): exit 1, the server
-// still exists with secretSet as given, and the output says the sync failed; no golden (it cannot
-// be recorded from 1.0.0).
+// cliFirstSyncFailed judges a create-server whose first sync failed (create-server-sync-exit): exit 1
+// with the one stderr line, stdout byte for byte the golden, and the server still exists with
+// secretSet as given.
 func cliFirstSyncFailed(t *testing.T, s *harness.Stack, owner *harness.Client, r harness.CLIResult, golden, slug string, secretSet bool) {
 	t.Helper()
-	if !s.Fixed(harness.DevCreateServerSyncExit) {
-		cliGolden(t, s, golden, r, 0, slug, "<SLUG>")
-		return
-	}
 	if problem := createServerSyncFailureProblem(r); problem != "" {
 		t.Fatalf("create-server of %s: %s: %v", slug, problem, r)
 	}
+	if r.Stderr != cliFirstSyncFailedStderr {
+		t.Fatalf("create-server of %s: stderr %q, want %q", slug, r.Stderr, cliFirstSyncFailedStderr)
+	}
+	// The golden holds exit 0 and an empty stderr (as first recorded); its stdout is the part that is judged.
+	cliGolden(t, s, golden, harness.CLIResult{Code: 0, Stdout: r.Stdout}, 0, slug, "<SLUG>")
 	if v := catalogGet(t, owner, slug); v.SecretSet != secretSet {
 		t.Fatalf("the server after the failed first sync: secretSet %v, want %v", v.SecretSet, secretSet)
 	}
 }
 
-// createServerSyncFailureProblem is the decided create-server outcome of a failed first sync:
+// cliFirstSyncFailedStderr is what create-server writes to stderr when its first sync failed.
+const cliFirstSyncFailedStderr = "error: the server was created, but its first sync failed\n"
+
+// createServerSyncFailureProblem is the create-server outcome of a failed first sync:
 // exit 1 and "sync failed" on stdout or stderr. It returns "" when r is that.
 func createServerSyncFailureProblem(r harness.CLIResult) string {
 	if r.Code != 1 {

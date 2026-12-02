@@ -8,7 +8,7 @@ Include what you found, how to reproduce it, the affected version or commit, and
 
 ## Supported versions
 
-Only the latest 2.x release receives security fixes. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included: upgrade to 2.x (README, "Upgrading from 1.x to 2.0"). Upgrade before reporting if you can.
+Only the latest 2.x release receives security fixes. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
 
 | Version | Supported |
 | ------- | --------- |

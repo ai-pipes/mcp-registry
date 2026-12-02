@@ -8,7 +8,7 @@
 //   - two controls that must pass: the image without a proxy (BREAK unset: proves the derived image
 //     itself works; it is NOT a control for the distortion runs, which go through the proxy) and
 //     the proxy with no distortion (BREAK=passthrough), which must pass every scenario a distortion
-//     case relies on except one the proxy cannot relay (see proxy.mjs);
+//     case relies on;
 //   - one run per distortion (BREAK=<name>). Such a run passes only if the named subtests fail,
 //     their failure text contains the reason only that distortion produces, and a canary scenario
 //     that the distortion cannot affect passes in the same run. A failure for any other reason (the
@@ -17,7 +17,8 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 1.0.1 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 2.0.1 pinned by digest; make compat-selfcheck pulls it).
+// The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 
 import (
@@ -43,10 +44,6 @@ const (
 	// canary is a cheap scenario no distortion can affect; it runs next to the expected ones and
 	// must pass in the same run, so a proxy that broke something else cannot pass for a catch.
 	canary = "TestPlatformHealthz"
-
-	// bodyLimit is the one subtest an HTTP proxy in Node cannot relay reliably (the app answers
-	// 413 to a 10 MiB upload and closes; see proxy.mjs). The passthrough control skips it.
-	bodyLimitSkip = "TestMCPGuards/the_body_limit_of_"
 )
 
 // distortion is one BREAK value, the subtests that must fail and why.
@@ -123,8 +120,9 @@ func buildBrokenImage(t *testing.T, root string) {
 	if base == "" {
 		base = harness.ReferenceImage()
 	}
+	// The context is compat/: the Dockerfile builds compat/cmd/selfcheck-proxy and copies the entrypoint.
 	cmd := exec.CommandContext(t.Context(), "docker", "build", "-q", "--build-arg", "BASE="+base, //nolint:gosec // G702: SELFCHECK_BASE is the operator's own image name
-		"-t", brokenImage, "-f", "compat/selfcheck/Dockerfile", "compat/selfcheck")
+		"-t", brokenImage, "-f", "compat/selfcheck/Dockerfile", "compat")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker build %s: %v\n%s", brokenImage, err, out)
@@ -137,22 +135,19 @@ func topLevel(path string) string {
 	return top
 }
 
-// runSuite runs the named top-level tests of ./compat/ against the broken image, verbosely, with
-// skip (a go test -skip pattern, "" for none). breakValue "" leaves BREAK unset. The variables in
+// runSuite runs the named top-level tests of ./compat/ against the broken image, verbosely.
+// breakValue "" leaves BREAK unset. The variables in
 // ownedEnv are never inherited from the caller: COMPAT_REFERENCE so a distorted image can never
 // rewrite a golden file, the upgrade source so the upgrade scenario is a restart of the derived
 // image, and the image, its CLI, the deviations and the app environment, which this function sets.
 // ownedEnv are the suite variables runSuite sets or clears itself.
 var ownedEnv = []string{"COMPAT_REFERENCE", "COMPAT_IMAGE", "COMPAT_CLI", harness.FixedEnv, "COMPAT_APP_ENV", "COMPAT_UPGRADE_FROM", "COMPAT_UPGRADE_FROM_CLI"}
 
-func runSuite(t *testing.T, root string, tests []string, skip, breakValue string) (output string, exitCode int) {
+func runSuite(t *testing.T, root string, tests []string, breakValue string) (output string, exitCode int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	args := []string{"test", "-tags", "compat", "-count=1", "-v", "-timeout", "20m", "-run", "^(" + strings.Join(tests, "|") + ")$"}
-	if skip != "" {
-		args = append(args, "-skip", skip)
-	}
 	cmd := exec.CommandContext(ctx, "go", append(args, "./compat/")...)
 	cmd.Dir = root
 	env := make([]string, 0, len(os.Environ())+4)
@@ -163,7 +158,8 @@ func runSuite(t *testing.T, root string, tests []string, skip, breakValue string
 		}
 	}
 	// The derived image is the reference with a proxy: its CLI, and none of the decided behaviours
-	// (the harness defaults are those of the image built from this tree).
+	// (the harness defaults are those of the image built from this tree; while the registry of
+	// deviations is empty the two are the same).
 	env = append(env, "COMPAT_IMAGE="+brokenImage, "COMPAT_CLI="+harness.ReferenceCLI(), harness.FixedEnv+"=")
 	if breakValue != "" {
 		env = append(env, "COMPAT_APP_ENV=BREAK="+breakValue)
@@ -218,10 +214,10 @@ func TestSuiteFailsOnABrokenImage(t *testing.T) {
 		}
 	}
 
-	control := func(t *testing.T, skip, breakValue string) {
+	control := func(t *testing.T, breakValue string) {
 		t.Helper()
 		start := time.Now()
-		out, code := runSuite(t, root, tops, skip, breakValue)
+		out, code := runSuite(t, root, tops, breakValue)
 		t.Logf("took %s", time.Since(start).Round(time.Second))
 		if code != 0 {
 			t.Fatalf("the control fails the suite (exit %d), so a failure in the distortion runs would prove nothing:\n%s", code, out)
@@ -235,10 +231,8 @@ func TestSuiteFailsOnABrokenImage(t *testing.T) {
 		t.Logf("every named subtest and the canary printed --- PASS (%d subtests and the canary)", len(named))
 	}
 
-	t.Run("control: the image without a proxy (BREAK unset)", func(t *testing.T) { control(t, "", "") })
-	t.Run("control: the proxy without a distortion (BREAK=passthrough)", func(t *testing.T) {
-		control(t, bodyLimitSkip, "passthrough")
-	})
+	t.Run("control: the image without a proxy (BREAK unset)", func(t *testing.T) { control(t, "") })
+	t.Run("control: the proxy without a distortion (BREAK=passthrough)", func(t *testing.T) { control(t, "passthrough") })
 
 	for _, d := range distortions {
 		t.Run("BREAK="+d.name, func(t *testing.T) {
@@ -247,7 +241,7 @@ func TestSuiteFailsOnABrokenImage(t *testing.T) {
 			for _, p := range d.mustFail {
 				run = append(run, topLevel(p))
 			}
-			out, code := runSuite(t, root, append(run, canary), "", d.name)
+			out, code := runSuite(t, root, append(run, canary), d.name)
 			t.Logf("took %s", time.Since(start).Round(time.Second))
 			if code == 0 {
 				t.Fatalf("the suite passes with BREAK=%s: no scenario guards this property (expected %v to fail)\n%s", d.name, d.mustFail, out)

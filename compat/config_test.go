@@ -50,10 +50,6 @@ type configRefusal struct {
 	// values must not appear in the output: the offending values (recognisable markers) and any
 	// secret of the stack are always checked as well.
 	values []string
-	// unreported: the refusal is NOT a configuration error report (1.0.0 on EMBEDDER=openai-compatible
-	// without URL or model: an unhandled exception). The output names the variables and does not
-	// carry the `Invalid configuration:` report. Decided (config-errors): an ordinary report.
-	unreported bool
 }
 
 // cfgEnv builds an environment override from NAME, value pairs.
@@ -88,7 +84,6 @@ func TestConfigRefused(t *testing.T) {
 	image := harness.DefaultImage()
 	idpURL := "http://idp.compat.test"
 
-	fixedErrors := s.Fixed(harness.DevConfigErrors)
 	cases := []configRefusal{
 		// --- OIDC: all three or none; an empty value is unset ---
 		{
@@ -111,8 +106,8 @@ func TestConfigRefused(t *testing.T) {
 			name: "OIDC_ISSUER is not a URL", env: cfgEnv("OIDC_ISSUER", "ZZ-not-a-url", "OIDC_CLIENT_ID", "cid", "OIDC_CLIENT_SECRET", "ZZ-oidc-secret-3"),
 			vars: []string{"OIDC_ISSUER"}, values: []string{"ZZ-not-a-url", "ZZ-oidc-secret-3"},
 		},
-		// With OIDC configured, OIDC_SCOPES must include openid: refused by 1.0.0 and by the decided
-		// behaviour alike. Without OIDC see the 1.0.0 case below and the fixed branch after the loop.
+		// With OIDC configured, OIDC_SCOPES must include openid. Without OIDC it is not validated (see
+		// after the loop).
 		{
 			name: "OIDC_SCOPES without openid, OIDC configured",
 			env:  cfgEnv("OIDC_ISSUER", idpURL, "OIDC_CLIENT_ID", "cid", "OIDC_CLIENT_SECRET", "ZZ-oidc-secret-4", "OIDC_SCOPES", "profile,ZZ-scope"),
@@ -202,25 +197,16 @@ func TestConfigRefused(t *testing.T) {
 			vars: []string{"PORT", "TRUST_PROXY_HOPS", "SEARCH_MIN_SIMILARITY"},
 		},
 
-		// EMBEDDER=openai-compatible without URL or model. 1.0.0: not a configuration report, the image
-		// logs `starting` and dies on an unhandled exception (exit 1) that names the variables.
-		// Decided (config-errors): an ordinary `Invalid configuration:` report naming both variables.
+		// EMBEDDER=openai-compatible without URL or model: an ordinary `Invalid configuration:` report
+		// naming both variables (config-errors; 1.x died on an unhandled exception).
 		{
 			name: "EMBEDDER=openai-compatible without URL and model", env: cfgEnv("EMBEDDER", "openai-compatible"),
-			vars: []string{"EMBEDDER_URL", "EMBEDDER_MODEL"}, unreported: !fixedErrors,
+			vars: []string{"EMBEDDER_URL", "EMBEDDER_MODEL"},
 		},
 		{
 			name: "EMBEDDER=openai-compatible without a model", env: cfgEnv("EMBEDDER", "openai-compatible", "EMBEDDER_URL", "http://embedder.compat.test/v1"),
-			vars: []string{"EMBEDDER_MODEL"}, unreported: !fixedErrors,
+			vars: []string{"EMBEDDER_MODEL"},
 		},
-	}
-	if !fixedErrors {
-		// 1.0.0 validates OIDC_SCOPES even when OIDC is not configured. Decided (config-errors): only
-		// when OIDC is configured; without it the app starts (checked after the loop).
-		cases = append(cases, configRefusal{
-			name: "OIDC_SCOPES without openid, OIDC not configured", env: cfgEnv("OIDC_SCOPES", "profile,ZZ-scope"),
-			vars: []string{"OIDC_SCOPES"}, values: []string{"ZZ-scope"},
-		})
 	}
 
 	for _, c := range cases {
@@ -229,20 +215,13 @@ func TestConfigRefused(t *testing.T) {
 			if code != 1 {
 				t.Fatalf("exit code %d, want 1; output:\n%s", code, s.Scrub(logs))
 			}
-			hasReport := strings.Contains(logs, "Invalid configuration:\n")
-			if !c.unreported && !hasReport {
+			if !strings.Contains(logs, "Invalid configuration:\n") {
 				t.Errorf("the output has no `Invalid configuration:` line:\n%s", s.Scrub(logs))
-			}
-			if c.unreported && hasReport {
-				t.Errorf("1.0.0 reports this refusal as an unhandled exception, not as a configuration report:\n%s", s.Scrub(logs))
 			}
 			for _, name := range c.vars {
 				// A line that starts with the variable name, a colon and a reason; the reason's wording is
-				// the validator's and is not pinned. Without the report the name only has to appear.
+				// the validator's and is not pinned.
 				pattern := `(?m)^\s*` + regexp.QuoteMeta(name) + `: \S`
-				if c.unreported {
-					pattern = `\b` + regexp.QuoteMeta(name) + `\b`
-				}
 				if !regexp.MustCompile(pattern).MatchString(logs) {
 					t.Errorf("the output does not name %s with a reason:\n%s", name, s.Scrub(logs))
 				}
@@ -261,13 +240,11 @@ func TestConfigRefused(t *testing.T) {
 		})
 	}
 
-	if fixedErrors {
-		// Decided (config-errors): OIDC_SCOPES is validated only when OIDC is configured.
-		t.Run("OIDC_SCOPES without openid starts when OIDC is not configured", func(t *testing.T) {
-			s.SwapImage(t, image, "", cfgEnv("OIDC_SCOPES", "profile,ZZ-scope"))
-			s.Answers(t)
-		})
-	}
+	// OIDC_SCOPES is validated only when OIDC is configured (config-errors; 1.x validated it always).
+	t.Run("OIDC_SCOPES without openid starts when OIDC is not configured", func(t *testing.T) {
+		s.SwapImage(t, image, "", cfgEnv("OIDC_SCOPES", "profile,ZZ-scope"))
+		s.Answers(t)
+	})
 
 	// Control: the stack's own configuration is valid. Without it every refusal above could be a
 	// stack that never starts.
