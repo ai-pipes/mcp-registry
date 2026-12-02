@@ -24,8 +24,9 @@ const (
 	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// A year: a longer synchronisation period is a typo.
-	maxSyncIntervalHours = 24 * 365
-	defaultOIDCScopes    = "openid profile email groups"
+	maxSyncIntervalHours  = 24 * 365
+	maxAuditRetentionDays = 36500
+	defaultOIDCScopes     = "openid profile email groups"
 	// maxSafeInteger is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
 )
@@ -55,6 +56,7 @@ type Config struct {
 	OIDCGroupsClaim          string
 	SyncIntervalHours        int
 	CallLogRetentionDays     int
+	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
 	MCPMaxBodyBytes          int
 	Embedder                 string // "local" | "openai-compatible"
@@ -102,6 +104,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
 	cfg.CallLogRetentionDays = intVar(set, "CALL_LOG_RETENTION_DAYS", 90, 1, 0, &c)
+	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 

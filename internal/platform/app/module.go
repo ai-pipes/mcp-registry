@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -15,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -173,6 +175,50 @@ func platformModule(rt Runtime, id identityWiring) Module {
 			{Path: "/api/version", Middleware: []httpx.Middleware{session}},
 			{Path: "/api/audit", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		},
+		Jobs: platformJobs(rt),
+	}
+}
+
+const (
+	// outboxRetention is how long a delivered outbox event is kept (pending ones never expire).
+	outboxRetention = 7 * 24 * time.Hour
+	retentionEvery  = 24 * time.Hour
+)
+
+// platformJobs are the daily prunings of the platform's own tables: delivered outbox events
+// always, the audit log only when AUDIT_RETENTION_DAYS is set (otherwise it is kept for good).
+func platformJobs(rt Runtime) []scheduler.Job {
+	jobs := []scheduler.Job{{
+		Name: "outbox-retention", Every: retentionEvery,
+		Run: pruneJob(rt, "outbox retention", func(ctx context.Context, now time.Time) (int64, error) {
+			return outbox.Prune(ctx, rt.Pool, now.Add(-outboxRetention))
+		}),
+	}}
+	if days := rt.Config.AuditRetentionDays; days > 0 {
+		jobs = append(jobs, scheduler.Job{
+			Name: "audit-retention", Every: retentionEvery,
+			Run: pruneJob(rt, "audit retention", func(ctx context.Context, now time.Time) (int64, error) {
+				return audit.Prune(ctx, rt.Pool, now.AddDate(0, 0, -days))
+			}),
+		})
+	}
+	return jobs
+}
+
+// pruneJob logs the number of deleted rows, or the failure without its text; a failure does not
+// stop the schedule (one caused by the shutdown is left to the scheduler, which does not log it).
+func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.Time) (int64, error)) func(context.Context) error {
+	return func(ctx context.Context) error {
+		n, err := prune(ctx, rt.Clock.Now())
+		if err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			rt.Logger.Error(what+": run failed", logging.ErrAttr(err))
+			return nil
+		}
+		rt.Logger.Info(what+": done", "deleted", n)
+		return nil
 	}
 }
 

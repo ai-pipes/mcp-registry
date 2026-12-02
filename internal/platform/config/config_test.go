@@ -277,6 +277,8 @@ func TestLoadRefused(t *testing.T) {
 		{name: "SEARCH_MIN_SIMILARITY is negative", env: set("SEARCH_MIN_SIMILARITY", "-0.5"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "SEARCH_MIN_SIMILARITY is NaN", env: set("SEARCH_MIN_SIMILARITY", "NaN"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "CALL_LOG_RETENTION_DAYS is 0", env: set("CALL_LOG_RETENTION_DAYS", "0"), vars: []string{"CALL_LOG_RETENTION_DAYS"}},
+		{name: "AUDIT_RETENTION_DAYS is 0", env: set("AUDIT_RETENTION_DAYS", "0"), vars: []string{"AUDIT_RETENTION_DAYS"}},
+		{name: "AUDIT_RETENTION_DAYS is 36501", env: set("AUDIT_RETENTION_DAYS", "36501"), vars: []string{"AUDIT_RETENTION_DAYS"}},
 		{name: "UPSTREAM_MAX_RESPONSE_BYTES is 0", env: set("UPSTREAM_MAX_RESPONSE_BYTES", "0"), vars: []string{"UPSTREAM_MAX_RESPONSE_BYTES"}},
 		{name: "MCP_MAX_BODY_BYTES is 0", env: set("MCP_MAX_BODY_BYTES", "0"), vars: []string{"MCP_MAX_BODY_BYTES"}},
 		{name: "SYNC_INTERVAL_HOURS is 0", env: set("SYNC_INTERVAL_HOURS", "0"), vars: []string{"SYNC_INTERVAL_HOURS"}},
@@ -476,6 +478,29 @@ func TestLoadAcceptsTheShippedEnvExample(t *testing.T) {
 	}
 	if c.Port != 3000 || c.OIDCLoginGroup != "mcp-users" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func TestAuditRetentionDaysIsOptional(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  env
+		want int
+	}{
+		{"unset keeps everything", baseEnv(t), 0},
+		{"empty counts as unset", baseEnv(t).with("AUDIT_RETENTION_DAYS", ""), 0},
+		{"one day", baseEnv(t).with("AUDIT_RETENTION_DAYS", "1"), 1},
+		{"the upper bound", baseEnv(t).with("AUDIT_RETENTION_DAYS", "36500"), 36500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Load(tc.env, noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.AuditRetentionDays != tc.want {
+				t.Fatalf("AuditRetentionDays = %d, want %d", c.AuditRetentionDays, tc.want)
+			}
+		})
 	}
 }
 
