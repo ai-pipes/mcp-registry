@@ -64,9 +64,9 @@ type Options struct {
 	// Version is accepted for the composition's sake and not sent: clientInfo.version is the fixed
 	// string the TypeScript client sends.
 	Version string
-	// DenyPrivate refuses connections to loopback, private, link-local, CGNAT, unspecified,
-	// multicast and broadcast addresses (UPSTREAM_DENY_PRIVATE), judged on the address each
-	// connection is really opened to (netguard.Control): a transport failure, nothing sent.
+	// DenyPrivate (UPSTREAM_DENY_PRIVATE) refuses every address netguard.Denied denies, judged on
+	// the address each connection is really opened to (netguard.Dialer): a transport failure,
+	// nothing sent.
 	DenyPrivate bool
 }
 

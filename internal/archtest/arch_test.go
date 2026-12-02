@@ -178,6 +178,7 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"netguard-leaf (app imports netguard)", "app-imports-netguard", "catalog-app", modPath + "platform/netguard"},
 	{"netguard-leaf (domain imports netguard)", "domain-imports-netguard", "catalog-domain", modPath + "platform/netguard"},
 	{"netguard-leaf (http imports netguard)", "http-imports-netguard", "catalog-http", modPath + "platform/netguard"},
+	{"netguard-leaf (module root imports netguard)", "root-imports-netguard", "catalog-root", modPath + "platform/netguard"},
 	{"netguard-leaf (netguard imports a leaf)", "netguard-imports-leaf", "platform-netguard", modPath + "platform/logging"},
 	// upstream-client-injected: the upstream client is imported by no module layer (the composition
 	// injects it as kernel.UpstreamClient) and imports no module.

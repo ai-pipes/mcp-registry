@@ -3,7 +3,6 @@ package upstream
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"sort"
 	"sync/atomic"
@@ -154,7 +153,7 @@ func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
 	tr.MaxResponseHeaderBytes = 64 << 10
 	tr.MaxIdleConnsPerHost = 2
 	if denyPrivate {
-		tr.DialContext = (&net.Dialer{Control: netguard.Control, Timeout: dialTimeout, KeepAlive: dialKeepAlive}).DialContext
+		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}
 	return &http.Client{
 		Transport: &guard{op: op, inner: tr},

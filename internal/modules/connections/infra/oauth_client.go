@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	neturl "net/url"
 	"regexp"
@@ -28,6 +27,10 @@ const (
 	// maxResponseBytes caps what is read from the provider. The reference has no cap; a token
 	// answer is a few hundred bytes.
 	maxResponseBytes = 1 << 20
+	// dialTimeout and dialKeepAlive are the guarded dialer's (UPSTREAM_DENY_PRIVATE): the values of
+	// http.DefaultTransport's own dialer.
+	dialTimeout   = 30 * time.Second
+	dialKeepAlive = 30 * time.Second
 	// maxExpiresIn keeps now + expires_in inside what time.Duration and Postgres can hold. A
 	// larger value (a provider's way of saying "never expires") is read as no expiry.
 	maxExpiresIn = 100 * 365 * 24 * 3600.0
@@ -76,7 +79,7 @@ func NewOAuthClient(clock kernel.Clock, timeout time.Duration, denyPrivate bool)
 	tr.Proxy = nil                                        // the reference's fetch ignores HTTP_PROXY and HTTPS_PROXY too
 	tr.DisableCompression = true
 	if denyPrivate {
-		tr.DialContext = (&net.Dialer{Control: netguard.Control, Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}
 	return &OAuthClient{
 		denyPrivate: denyPrivate,

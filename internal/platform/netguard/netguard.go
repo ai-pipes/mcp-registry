@@ -1,7 +1,7 @@
 // Package netguard decides which network addresses the gateway may connect to when
 // UPSTREAM_DENY_PRIVATE is on: no loopback, private, link-local, CGNAT, unspecified, multicast,
 // reserved or broadcast address, nor an IPv6 prefix that embeds an IPv4 address (NAT64, 6to4,
-// IPv4-compatible). It judges the address a connection is really opened to (Control, for a
+// IPv4-compatible, Teredo) or is site-local. It judges the address a connection is really opened to (Control, for a
 // net.Dialer), after name resolution, so a name that resolves to a private address, or resolves
 // differently on the second lookup (DNS rebinding), is refused at connect time.
 //
@@ -11,8 +11,10 @@ package netguard
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"syscall"
+	"time"
 )
 
 // ErrDenied is the error of a connection to a denied address. Its text names no address.
@@ -31,14 +33,17 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
 	netip.MustParsePrefix("2002::/16"),      // 6to4
 	netip.MustParsePrefix("::/96"),          // IPv4-compatible (:: and ::1 included)
+	netip.MustParsePrefix("2001::/32"),      // Teredo (embeds an IPv4 address)
+	netip.MustParsePrefix("fec0::/10"),      // site-local (deprecated)
 }
 
 // Denied reports whether ip is an address the gateway must not connect to: loopback, private,
 // link-local, multicast, unspecified, and deniedPrefixes (0/8, CGNAT, 192.0.0/24, 198.18/15,
-// 240/4, NAT64, 6to4, IPv4-compatible). An IPv4-mapped IPv6 address is judged as its IPv4
-// address; the zero Addr is denied.
+// 240/4, NAT64, 6to4, IPv4-compatible, Teredo, site-local). An IPv4-mapped IPv6 address is
+// judged as its IPv4 address and an IPv6 zone is ignored; the zero Addr is denied.
 func Denied(ip netip.Addr) bool {
-	ip = ip.Unmap()
+	// Prefix.Contains and the predicates compare the zone too: without this, "::%lo0" would pass.
+	ip = ip.Unmap().WithZone("")
 	return !ip.IsValid() ||
 		ip.IsLoopback() ||
 		ip.IsPrivate() || // 10/8, 172.16/12, 192.168/16, fc00::/7
@@ -67,4 +72,10 @@ func Control(_, address string, _ syscall.RawConn) error {
 		return ErrDenied
 	}
 	return nil
+}
+
+// Dialer returns the guarded dialer of a transport: Control refuses every denied address, judged
+// on each connection after name resolution. Use its DialContext as http.Transport.DialContext.
+func Dialer(timeout, keepAlive time.Duration) *net.Dialer {
+	return &net.Dialer{Control: Control, Timeout: timeout, KeepAlive: keepAlive}
 }
