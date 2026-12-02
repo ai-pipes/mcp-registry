@@ -328,11 +328,16 @@ type fakeAudit struct {
 	j       *journal
 	mu      sync.Mutex
 	entries []kernel.AuditEntry
+	// fail, if set, makes Record fail.
+	fail error
 }
 
 func (a *fakeAudit) Record(ctx context.Context, e kernel.AuditEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if a.fail != nil {
+		return a.fail
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

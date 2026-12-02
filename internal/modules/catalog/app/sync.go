@@ -87,7 +87,11 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		if scheduler {
 			meta["via"] = viaScheduler
 			slug := server.Slug()
-			return deps.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{Action: "server.sync", Target: &slug, Meta: meta})
+			if err := deps.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{Action: "server.sync", Target: &slug, Meta: meta}); err != nil {
+				// Nobody is waiting for this run: the sync's result stands, the missing record is logged.
+				logError(deps, "scheduled sync audit not written", "server", slug, "err", kernel.ErrorLabel(err))
+			}
+			return nil
 		}
 		return record(ctx, deps, *cmd.Principal, "server.sync", server.Slug(), meta)
 	}

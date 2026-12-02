@@ -24,17 +24,18 @@ var ErrDenied = errors.New("destination address is not allowed")
 // an IPv4 address that Unmap does not unwrap (NAT64, 6to4, IPv4-compatible): they are denied
 // outright rather than unwrapped, so no embedded private address can pass.
 var deniedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),      // "this network"
-	netip.MustParsePrefix("100.64.0.0/10"),  // CGNAT
-	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
-	netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
-	netip.MustParsePrefix("240.0.0.0/4"),    // reserved, broadcast included
-	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64
-	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
-	netip.MustParsePrefix("2002::/16"),      // 6to4
-	netip.MustParsePrefix("::/96"),          // IPv4-compatible (:: and ::1 included)
-	netip.MustParsePrefix("2001::/32"),      // Teredo (embeds an IPv4 address)
-	netip.MustParsePrefix("fec0::/10"),      // site-local (deprecated)
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this network"
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, broadcast included
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // SIIT (IPv4-translated)
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible (:: and ::1 included)
+	netip.MustParsePrefix("2001::/32"),       // Teredo (embeds an IPv4 address)
+	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
 }
 
 // Denied reports whether ip is an address the gateway must not connect to: loopback, private,

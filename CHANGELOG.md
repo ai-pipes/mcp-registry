@@ -15,7 +15,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- Scheduled catalog synchronisations (and `mcp-registry sync <slug>` without `--as`) leave an audit trail: a `server.sync` record without an actor, with `via: scheduler`, when the run failed (`error`) or changed tools (the counts and up to 50 names each of the added, changed and removed tools), and an info log record `catalog sync` per server that changed. A run that changed nothing writes nothing. An administrator's sync keeps its record as before.
+- `call_tool` now caps each person's calls in flight at 8 by default (`MCP_MAX_CONCURRENT_PER_USER`); set `MCP_MAX_CONCURRENT_PER_USER=0` for the 2.0.x behaviour (no cap).
+- Scheduled catalog synchronisations (and `mcp-registry sync <slug>` without `--as`) leave an audit trail: a `server.sync` record without an actor, with `via: scheduler`, when the run failed (`error`) or changed tools (the counts and up to 50 names each of the added, changed and removed tools), and an info log record `catalog sync` per server that changed. A run that changed nothing and skipped no tool writes nothing. An administrator's sync keeps its record as before.
 - A tool whose description is longer than 8000 UTF-16 code units is skipped by a synchronisation: a tool already in the catalog keeps its stored version (it is not removed), a new one is not added, the other tools are synchronised, and the record of the run names it under `skipped`.
 - Licensing: the copyright holder in `LICENSE` (and `/usr/share/licenses/mcp-registry/LICENSE` in the image) is Aleksandr Melnik; the licence stays MIT. Contributions now require signing the Contributor License Agreement (`CLA.md`) through CLA Assistant. The published image's `org.opencontainers.image.licenses` label is set to `MIT` explicitly.
 

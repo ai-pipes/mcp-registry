@@ -87,3 +87,16 @@ func TestLimiterHoldsUnderConcurrentUse(t *testing.T) {
 		}
 	}
 }
+
+func TestLimiterRefusesALimitBelowOne(t *testing.T) {
+	for _, n := range []int{0, -1} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("NewConcurrencyLimiter(%d) did not panic", n)
+				}
+			}()
+			infra.NewConcurrencyLimiter(n)
+		}()
+	}
+}

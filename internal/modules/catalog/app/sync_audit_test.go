@@ -286,3 +286,33 @@ type listFails struct{ *fakeTools }
 func (listFails) ListByServer(context.Context, string) ([]*domain.Tool, error) {
 	return nil, errors.New("db down")
 }
+
+// A scheduled run cannot tell an administrator about a failed audit write, so the write failing
+// is logged (by label, never the error text) and the sync's result stands.
+func TestSchedulerSyncSurvivesAFailedAuditWrite(t *testing.T) {
+	h := newSyncHarness()
+	h.seed(t, authNone, "gitea", nil)
+	h.audit.fail = errors.New("audit down secret-xyz")
+
+	h.upstream.tools = []kernel.UpstreamTool{utool("new")}
+	counts, err := h.sync(nil, "gitea")
+	if err != nil || counts != (app.SyncCounts{Added: 1}) {
+		t.Fatalf("counts = %+v, err = %v", counts, err)
+	}
+	if len(h.logger.records) != 1 || h.logger.records[0][0] != "scheduled sync audit not written" {
+		t.Fatalf("error records = %v", h.logger.records)
+	}
+	if strings.Contains(fmt.Sprint(h.logger.records), "secret-xyz") {
+		t.Fatalf("the audit error text was logged: %v", h.logger.records)
+	}
+
+	t.Run("a failed run still answers its refusal", func(t *testing.T) {
+		h.logger.records = nil
+		h.upstream.failure = kernel.NewUpstreamError(kernel.UpstreamTransport)
+		_, err := h.sync(nil, "gitea")
+		wantError(t, err, "sync_failed", "Could not reach the upstream")
+		if len(h.logger.records) != 1 || h.logger.records[0][0] != "scheduled sync audit not written" {
+			t.Fatalf("error records = %v", h.logger.records)
+		}
+	})
+}

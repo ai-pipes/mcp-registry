@@ -20,6 +20,9 @@ var _ app.ConcurrencyLimiter = (*ConcurrencyLimiter)(nil)
 // NewConcurrencyLimiter allows perUser calls in flight per person (perUser >= 1; the composition
 // passes no limiter at all for "no cap").
 func NewConcurrencyLimiter(perUser int) *ConcurrencyLimiter {
+	if perUser < 1 {
+		panic("infra.NewConcurrencyLimiter: perUser must be at least 1 (pass no limiter for no cap)")
+	}
 	return &ConcurrencyLimiter{perUser: perUser, inFlight: map[string]int{}}
 }
 
