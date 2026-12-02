@@ -375,6 +375,21 @@ func TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine(t *te
 	}
 }
 
+func TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver(t *testing.T) {
+	s := &Stack{app: "compat-x-app", network: "compat-x", id: "x", port: 4321, cport: 3000, cli: "mcp-registry"}
+	if line := strings.Join(s.appArgs("run", "img", nil), " "); strings.Contains(line, "--dns") {
+		t.Fatalf("--dns without an egress trap: %q", line)
+	}
+	s.dns = "192.0.2.7"
+	if line := strings.Join(s.appArgs("run", "img", nil), " "); !strings.Contains(line, "--dns 192.0.2.7 ") {
+		t.Fatalf("the app lacks the trap as its resolver: %q", line)
+	}
+	create, _ := s.oneOffCreateArgs(nil, false, []string{"sync", "x"})
+	if line := strings.Join(create, " "); strings.Contains(line, "--dns") {
+		t.Fatalf("a one-off CLI container got the trap: %q", line)
+	}
+}
+
 func TestSecretValuesListTheBareDatabasePasswordToo(t *testing.T) {
 	const pass = "pg-secret-24"
 	url := "postgres://mcp:" + pass + "@db:5432/mcp"

@@ -7,6 +7,15 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - lucide-react@1.63.0
   - react-router@8.5.1
+# Patched versions forced on transitive development dependencies. Each entry needs a reason and a
+# removal condition.
+overrides:
+  # GHSA cross-spawn command injection (Windows batch files), via shadcn > execa. Remove when execa
+  # requires cross-spawn >= 7.1.0.
+  'cross-spawn@<7.1.0': ^7.1.0
+  # minimatch DoS and escape() advisories, via shadcn > ts-morph > @ts-morph/common (minimatch 10).
+  # Development CLI only. Remove when @ts-morph/common requires minimatch >= 11.0.8.
+  'minimatch@<11.0.8': ^11.0.8
 # Advisories `pnpm audit` skips. Each entry needs a reason and a removal condition.
 auditConfig:
   ignoreGhsas:

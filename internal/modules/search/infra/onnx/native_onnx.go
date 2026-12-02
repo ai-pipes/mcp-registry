@@ -175,13 +175,30 @@ func acquireRuntime(path string) error {
 		ortRuntime.refs++
 		return nil
 	}
+	// ONNX Runtime 1.30.0 on Linux and macOS carries Microsoft's 1DS telemetry, ON by default: it
+	// uploads session events to mobile.events.data.microsoft.com and keeps a device id under
+	// $XDG_CACHE_HOME or $HOME (onnxruntime/core/platform/posix/telemetry.cc). The variable, read
+	// when the environment is created, keeps the uploader from ever starting (the process's own
+	// environment: in a cgo binary os.Setenv reaches the C getenv the library calls); the API call
+	// after it is the library's run-time switch. Neither changes a vector.
+	if err := os.Setenv(ortDisableTelemetryVar, "1"); err != nil {
+		return fmt.Errorf("disabling ONNX Runtime telemetry: %w", err)
+	}
 	ort.SetSharedLibraryPath(path)
 	if err := ort.InitializeEnvironment(); err != nil {
 		return fmt.Errorf("initialising ONNX Runtime from %s: %w", path, err)
 	}
+	if err := ort.DisableTelemetry(); err != nil {
+		_ = ort.DestroyEnvironment()
+		return fmt.Errorf("disabling ONNX Runtime telemetry: %w", err)
+	}
 	ortRuntime.path, ortRuntime.refs = path, 1
 	return nil
 }
+
+// ortDisableTelemetryVar is ONNX Runtime's full telemetry opt-out on POSIX
+// (IsTelemetryDisabledByEnvironment in onnxruntime/core/platform/telemetry_environment.h).
+const ortDisableTelemetryVar = "ORT_DISABLE_TELEMETRY"
 
 func releaseRuntime() {
 	ortRuntime.mu.Lock()

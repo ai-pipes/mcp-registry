@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [2.0.1] - 2026-12-02
+
+### Security
+
+- The local embedder's ONNX Runtime no longer sends telemetry. ONNX Runtime 1.30.0 carries Microsoft's telemetry client, on by default on Linux: 2.0.0 sent its events to `mobile.events.data.microsoft.com` about ten seconds after the start (the image has CA certificates, so the upload could succeed). It is now switched off before the runtime starts; nothing else changes (the vectors are the same). 1.x made no such connection in the same test.
+
 ## [2.0.0] - 2026-11-27
 
 The gateway is rewritten in Go. Same environment variables, same database (no migration: 1.0.x tables are read as they are, and 1.0.1 can still start on the database afterwards), same `/mcp`, web UI, tokens, sessions and connections. Upgrading: back up the database and the key, change the CLI calls in your scripts (below), replace the image, start. The README section "Upgrading from 1.x to 2.0" walks through it, "Going back" covers 2.0.0 -> 1.0.1. The 1.x line receives no further releases.
@@ -112,6 +118,7 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
+[2.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.1...v2.0.0
 [1.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v0.1.0...v1.0.0

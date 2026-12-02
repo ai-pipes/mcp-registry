@@ -91,6 +91,9 @@ type Options struct {
 	// ExtraHosts are "name:host-gateway" entries (docker --add-host) of the app and one-off CLI
 	// containers, for names a fake advertises that the container must resolve to the host.
 	ExtraHosts []string
+	// Egress, when set, is started on the stack's network before the app, and the app container
+	// gets its address as --dns, so it records every outside name the app looks up (egress.go).
+	Egress *EgressTrap
 	// Files are placed inside the app container (and every one-off CLI container) BEFORE the app
 	// starts: absolute path -> content, mode 0644. The values of the *_FILE variables need this;
 	// content never goes on a command line.
@@ -124,6 +127,7 @@ type Stack struct {
 	cport   int      // the port the app listens on inside the container
 	host    string   // host part of BaseURL
 	hosts   []string // docker --add-host values given by Options.ExtraHosts
+	dns     string   // the app's docker --dns value (the address of Options.Egress), "" = none
 	env     map[string]string
 	files   map[string][]byte  // placed by PutFile: path inside the container -> content
 	fixed   map[Deviation]bool // the deviations COMPAT_FIXED selects (see deviations.go)
@@ -370,6 +374,12 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 		return s, err
 	}
 
+	if o.Egress != nil {
+		if err = o.Egress.start(s); err != nil {
+			return s, err
+		}
+		s.dns = o.Egress.Address()
+	}
 	if err = s.startAppOnAFreePort(); err != nil {
 		return s, err
 	}
@@ -426,6 +436,9 @@ func (s *Stack) appArgs(verb, image string, env map[string]string) []string {
 		"-p", fmt.Sprintf("127.0.0.1:%d:%d", s.port, s.cport))
 	for _, h := range s.hosts {
 		args = append(args, "--add-host", h)
+	}
+	if s.dns != "" {
+		args = append(args, "--dns", s.dns)
 	}
 	args = append(args, s.labels()...)
 	for _, k := range names {
