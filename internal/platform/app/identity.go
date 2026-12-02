@@ -112,11 +112,12 @@ func (w identityWiring) module() Module {
 	}
 }
 
-// firstStart is announceFirstStart (v1.0.1:apps/server/src/platform/bootstrap.ts): without OIDC, BootstrapLocalAdmin decides
-// whether a sign-in link is due and this only logs it. The one-time code appears in this single
-// record (field url), never in audit records, errors or other log lines. With OIDC configured
-// nobody is created and no link is printed; an enabled local-admin gets one warning. A failure is logged without its text and the server
-// still starts; the next start tries again while local-admin has never signed in.
+// firstStart is announceFirstStart (v1.0.1:apps/server/src/platform/bootstrap.ts): without OIDC,
+// BootstrapLocalAdmin decides whether a sign-in link is due and this only logs it. The one-time
+// code appears in this single record (field url), never in audit records, errors or other log
+// lines. With OIDC configured nobody is created and no link is printed; an enabled local-admin
+// gets one warning. A failure is logged without its text and the server still starts; without
+// OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
 	if w.rt.Config.OIDC != nil {
 		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
