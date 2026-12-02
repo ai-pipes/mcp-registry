@@ -47,13 +47,19 @@ const (
 	// DevSchedulerSyncAudit: scheduled syncs leave a server.sync audit record; tool count and
 	// description limits.
 	DevSchedulerSyncAudit Deviation = "scheduler-sync-audit"
+	// DevConcurrentCallLimit is concurrent-call-limit: call_tool caps a person's calls in flight
+	// (MCP_MAX_CONCURRENT_PER_USER, default 8, 0 = no cap). A call over the cap is refused before
+	// credentials and the daily limit with "Too many calls in progress for you (limit N). Try
+	// again when one finishes." and logged denied:quota. The reference runs every call.
+	DevConcurrentCallLimit Deviation = "concurrent-call-limit"
 )
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference; 2.1.0 adds the entries below.
+// AllDeviations lists every deviation; a test checks that each is used by a scenario. The entries
+// are the decisions of 2.1 against the reference 2.0.1.
 var AllDeviations = []DeviationInfo{
 	{DevCSPBaseURIFormAction, "CSP without base-uri and form-action -> base-uri 'none'; form-action 'self' before frame-ancestors"},
 	{DevSchedulerSyncAudit, "a scheduled catalog sync writes no audit record and stores every listed tool -> it writes server.sync without an actor (meta via scheduler, the changed tool names) when it failed or changed something, an upstream listing more than SYNC_MAX_TOOLS tools fails the sync, and a tool whose description is over 8000 UTF-16 units is skipped (its stored version kept, its name in the record)"},
+	{DevConcurrentCallLimit, "a person may have any number of call_tool calls in flight -> at most MCP_MAX_CONCURRENT_PER_USER (default 8); the next is refused at once, logged denied:quota"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

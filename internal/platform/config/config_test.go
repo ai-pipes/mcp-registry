@@ -603,3 +603,25 @@ func TestSyncMaxToolsRange(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPMaxConcurrentPerUser(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 8}, {"0", 0}, {"1", 1}, {"2", 2}, {"1000", 1000}} {
+		c, err := config.Load(baseEnv(t).with("MCP_MAX_CONCURRENT_PER_USER", tc.value), noFiles)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.value, err)
+		}
+		if c.MCPMaxConcurrentPerUser != tc.want {
+			t.Errorf("%q: got %d, want %d", tc.value, c.MCPMaxConcurrentPerUser, tc.want)
+		}
+	}
+	for _, bad := range []string{"-1", "1001", "1.5", "eight"} {
+		_, err := config.Load(baseEnv(t).with("MCP_MAX_CONCURRENT_PER_USER", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "MCP_MAX_CONCURRENT_PER_USER" || issues[0].Message != "must be an integer from 0 to 1000" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

@@ -405,3 +405,40 @@ func (c *fakeCatalog) ServerSecret(ctx context.Context, target catalog.ServerCal
 	}
 	return kernel.NewSecret(v), found, err
 }
+
+// fakeLimiter is app.ConcurrencyLimiter: it lets everything through unless refuse is set, and
+// counts the slots taken and given back (each release func counts once, however often called).
+type fakeLimiter struct {
+	mu       sync.Mutex
+	limit    int
+	refuse   bool
+	users    []string
+	acquired int
+	released int
+}
+
+func (l *fakeLimiter) Acquire(userID string) (func(), bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.users = append(l.users, userID)
+	if l.refuse {
+		return nil, false
+	}
+	l.acquired++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.released++
+		})
+	}, true
+}
+
+func (l *fakeLimiter) Limit() int { return l.limit }
+
+func (l *fakeLimiter) counts() (asked, acquired, released int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.users), l.acquired, l.released
+}

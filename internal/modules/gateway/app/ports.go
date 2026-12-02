@@ -118,6 +118,15 @@ type Quota interface {
 	DeleteDaysBefore(ctx context.Context, day string) (int64, error)
 }
 
+// ConcurrencyLimiter caps the calls one person has in flight at once (in this process).
+type ConcurrencyLimiter interface {
+	// Acquire takes one of the person's slots. ok is false when all of them are taken; otherwise
+	// release gives the slot back and may be called more than once (only the first call counts).
+	Acquire(userID string) (release func(), ok bool)
+	// Limit is the number of slots per person, for the refusal's text.
+	Limit() int
+}
+
 // Logger receives the failures the use cases absorb. Fields carry no secrets, no arguments and no
 // error messages (kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
@@ -135,6 +144,8 @@ type Deps struct {
 	Clock       kernel.Clock
 	Logger      Logger
 	Secrets     SecretComparer
+	// Concurrency caps a person's calls in flight (MCP_MAX_CONCURRENT_PER_USER). Nil means no cap.
+	Concurrency ConcurrencyLimiter
 
 	// PublicURL is PUBLIC_URL; trailing slashes are removed where it is put into a text.
 	PublicURL string

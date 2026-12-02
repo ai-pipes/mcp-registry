@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 - `OIDC_CLIENT_SECRET_FILE`: the OIDC client secret can be read from a file (for Docker secrets), with the same rules as `SECRETS_KEY_FILE` (not together with `OIDC_CLIENT_SECRET`, an unreadable or empty file is a startup error). It counts as `OIDC_CLIENT_SECRET` for the rule that the three OIDC client variables are set together or not at all.
 - Delivered outbox events older than 7 days are deleted daily (job `outbox-retention`); pending events are never deleted. New optional `AUDIT_RETENTION_DAYS` (1-36500, not set by default): audit records older than that are deleted daily; unset keeps them for good.
 - `SYNC_MAX_TOOLS` (default 2000, 1-100000): an upstream that lists more tools fails its synchronisation with "Upstream lists more tools than SYNC_MAX_TOOLS allows" and its stored tools stay as they were.
+- `MCP_MAX_CONCURRENT_PER_USER` (default `8`, `0` = no cap, at most `1000`): how many `call_tool` calls one person may have in flight at once, per gateway process. A call over the cap is refused at once, before credentials and the daily limit (it spends no quota), with "Too many calls in progress for you (limit N). Try again when one finishes.", and logged as `denied:quota`. 2.0.x had no cap; set `0` to keep that.
 
 ### Changed
 

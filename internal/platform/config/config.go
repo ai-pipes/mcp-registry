@@ -21,6 +21,9 @@ const (
 	defaultUpstreamMaxResponseSize = 20 * 1024 * 1024
 	// DefaultMCPMaxBodyBytes: `/mcp` request bodies can carry files (base64), well above the REST 1 MiB.
 	defaultMCPMaxBodyBytes = 10 * 1024 * 1024
+	// A person's call_tool calls in flight at once; 0 turns the cap off.
+	defaultMCPMaxConcurrentPerUser = 8
+	maxMCPMaxConcurrentPerUser     = 1000
 	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// A year: a longer synchronisation period is a typo.
@@ -60,6 +63,7 @@ type Config struct {
 	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
 	MCPMaxBodyBytes          int
+	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
 	Embedder                 string // "local" | "openai-compatible"
 	EmbedderURL              string
 	EmbedderModel            string
@@ -109,6 +113,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
+	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
 
 	cfg.Embedder = enumVar(set, "EMBEDDER", "local", []string{"local", "openai-compatible"}, &c)
 	cfg.EmbedderURL = urlVar(set, "EMBEDDER_URL", false, &c)

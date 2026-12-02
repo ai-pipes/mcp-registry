@@ -313,6 +313,11 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 		"COOKIE_SECURE": "false",
 		"SECRETS_KEY":   base64.StdEncoding.EncodeToString(key),
 		"LOG_LEVEL":     "debug",
+		// No cap on a person's calls in flight (the reference has none; 2.1 caps them at 8 by
+		// default): scenarios send 20 parallel calls with one token, and the load comparison 50.
+		// The cap itself, the default included, is judged by TestGatewayConcurrentCallLimit on
+		// stacks of its own (Options.Env and Options.Unset override this).
+		"MCP_MAX_CONCURRENT_PER_USER": "0",
 	}
 	if s.cport != defaultContainerPort {
 		s.env["PORT"] = strconv.Itoa(s.cport)
