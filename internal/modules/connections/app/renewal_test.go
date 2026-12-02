@@ -213,18 +213,21 @@ func TestAResealDuringTheRequestIsNotAChange(t *testing.T) {
 }
 
 func TestARowChangedMeanwhileIsJudgedAgain(t *testing.T) {
-	t.Run("issued for another configuration: expired as config_changed", func(t *testing.T) {
+	t.Run("issued for another configuration: unavailable, nothing written (this view may be the stale one)", func(t *testing.T) {
 		h := newHarness(t)
 		h.seedOAuth(tp(at(-1000)), "R1", "alice")
+		var stored domain.Snapshot
 		h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
 			h.storeElsewhere("A-other", "R-other", at(500), `["elsewhere"]`)
+			stored, _ = h.store.snap("alice", "gitea")
 			return app.TokenSet{AccessToken: kernel.NewSecret("A2"), ExpiresAt: tp(at(3_600_000))}, nil
 		}
 		h.clock.set(at(1000))
 		r, err := h.resolve("alice", "gitea")
-		wantFailure(t, r, err, app.FailureExpired)
-		if recs := h.audit.expired(); len(recs) != 1 || recs[0].Meta["reason"] != "config_changed" {
-			t.Fatalf("audit: %s", h.audit.text())
+		wantFailure(t, r, err, app.FailureUnavailable)
+		after, _ := h.store.snap("alice", "gitea")
+		if !snapshotsEqual(stored, after) || len(h.audit.all()) != 0 {
+			t.Fatalf("written or audited: %s", h.audit.text())
 		}
 	})
 	t.Run("renewed meanwhile but due again: no second request, the token serves while valid", func(t *testing.T) {
@@ -258,4 +261,85 @@ func TestARowChangedMeanwhileIsJudgedAgain(t *testing.T) {
 		r, err := h.resolve("alice", "gitea")
 		wantFailure(t, r, err, app.FailureUnavailable)
 	})
+}
+
+// expireElsewhere expires alice's gitea row as the losing replica of a one-time refresh token does
+// (its invalid_grant settled first), optionally after a reconnect that stored another refresh token.
+func (h *harness) expireElsewhere(reconnectedWith string, updated time.Time) {
+	h.t.Helper()
+	if reconnectedWith != "" {
+		h.storeElsewhere("A-reconnected", reconnectedWith, updated.Add(-100*time.Millisecond), "")
+	}
+	s, _ := h.store.snap("alice", "gitea")
+	c := domain.Restore(s)
+	c.Expire(updated)
+	h.store.put(c)
+}
+
+func TestASuccessfulRenewalRevivesARowTheLoserExpiredWithTheSameRefreshToken(t *testing.T) {
+	h := newHarness(t)
+	h.seedOAuth(tp(at(-1000)), "R1", "alice")
+	// Two replicas redeemed R1 at a provider with one-time refresh tokens: this one won, the other
+	// got invalid_grant, settled first and expired the row.
+	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+		h.expireElsewhere("", at(500))
+		return app.TokenSet{AccessToken: kernel.NewSecret("A-mine"), RefreshToken: kernel.NewSecret("R-mine"), ExpiresAt: tp(at(3_600_000))}, nil
+	}
+	h.clock.set(at(1000))
+	r, err := h.resolve("alice", "gitea")
+	wantOK(t, r, err, "A-mine")
+	row, _ := h.store.snap("alice", "gitea")
+	if row.Status != domain.StatusReady || h.storedPlain(row.Access) != "A-mine" || h.storedPlain(row.Refresh) != "R-mine" || !row.UpdatedAt.Equal(at(1000)) {
+		t.Fatalf("not revived with this answer: %s", row.Status)
+	}
+	// A revival writes what a normal renewal writes: no audit record (the loser's expiry record stays).
+	if len(h.audit.all()) != 0 {
+		t.Fatalf("audit: %s", h.audit.text())
+	}
+}
+
+func TestASuccessfulRenewalDoesNotReviveARowExpiredAfterAReconnect(t *testing.T) {
+	h := newHarness(t)
+	h.seedOAuth(tp(at(-1000)), "R1", "alice")
+	var stored domain.Snapshot
+	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+		h.expireElsewhere("R-reconnected", at(500)) // another grant, then expired: not this renewal's to revive
+		stored, _ = h.store.snap("alice", "gitea")
+		return app.TokenSet{AccessToken: kernel.NewSecret("A-mine"), RefreshToken: kernel.NewSecret("R-mine"), ExpiresAt: tp(at(3_600_000))}, nil
+	}
+	h.clock.set(at(1000))
+	r, err := h.resolve("alice", "gitea")
+	wantFailure(t, r, err, app.FailureExpired)
+	after, _ := h.store.snap("alice", "gitea")
+	if !snapshotsEqual(stored, after) || len(h.audit.all()) != 0 {
+		t.Fatalf("written or audited: %s", h.audit.text())
+	}
+}
+
+func TestARefusedRenewalDoesNotReviveAnExpiredRow(t *testing.T) {
+	h := newHarness(t)
+	h.seedOAuth(tp(at(-1000)), "R1", "alice")
+	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+		h.expireElsewhere("", at(500))
+		return app.TokenSet{}, errInvalidGrant
+	}
+	h.clock.set(at(1000))
+	r, err := h.resolve("alice", "gitea")
+	wantFailure(t, r, err, app.FailureExpired)
+	if h.status("alice", "gitea") != domain.StatusExpired || len(h.audit.all()) != 0 {
+		t.Fatalf("revived or audited: %s", h.audit.text())
+	}
+}
+
+func TestARevivalNeedsARefreshTokenThatOpens(t *testing.T) {
+	h := newHarness(t)
+	h.seedOAuth(tp(at(-1000)), "R1", "alice")
+	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+		h.expireElsewhere("", at(500))
+		h.box.failOpenOf("R1") // the stored refresh token can no longer be opened: no revival
+		return app.TokenSet{AccessToken: kernel.NewSecret("A-mine"), ExpiresAt: tp(at(3_600_000))}, nil
+	}
+	h.clock.set(at(1000))
+	r, err := h.resolve("alice", "gitea")
+	wantFailure(t, r, err, app.FailureExpired)
 }

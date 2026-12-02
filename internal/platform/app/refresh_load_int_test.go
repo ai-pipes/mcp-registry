@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,12 +83,20 @@ func TestRefreshUnderHungProviderKeepsThePoolUsable(t *testing.T) {
 	defer release()
 	before := prov.count("/token", "refresh_token")
 
+	// The calls run on their own goroutines: they record what they got and the test goroutine
+	// judges it after the release (no t.Fatal off the test goroutine).
+	type callResult struct {
+		status int
+		raw    []byte
+		err    error
+	}
+	results := make([]callResult, renewals)
 	var calls sync.WaitGroup
-	for _, tok := range tokens {
+	for i, tok := range tokens {
 		calls.Add(1)
 		go func() {
 			defer calls.Done()
-			mcpCallTool(t, g.rs.base, tok, "hung.echo", `{}`)
+			results[i].status, results[i].raw, results[i].err = rawCallTool(g.rs.base, tok, "hung.echo", `{}`)
 		}()
 	}
 	// Every renewal reaches the provider: none of them waits for a pooled connection.
@@ -137,4 +147,35 @@ func TestRefreshUnderHungProviderKeepsThePoolUsable(t *testing.T) {
 		}
 	}
 	t.Logf("pool %d, %d renewals held at the provider (%d requests), %d probes, slowest %v", db.PoolMaxConns, renewals, still, len(probes), slowest.Round(time.Millisecond))
+
+	// Released, every renewal is answered and every call reaches the upstream with its new token.
+	for i, r := range results {
+		if r.err != nil {
+			t.Errorf("call %d: %v", i, r.err)
+			continue
+		}
+		if got := parseAgentReply(t, r.status, r.raw); got.Status != 200 || got.IsError || got.Text != "RESULT-MARKER-hung" {
+			t.Errorf("call %d: %+v", i, got)
+		}
+	}
+}
+
+// rawCallTool sends one `tools/call` of call_tool over /mcp and returns the status and the body; it
+// never touches a *testing.T, so it can run off the test goroutine.
+func rawCallTool(base, tok, ref, args string) (int, []byte, error) {
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_tool","arguments":{"tool":%q,"arguments":%s}}}`, ref, args)
+	req, err := http.NewRequest("POST", base+"/mcp", strings.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	return res.StatusCode, raw, err
 }

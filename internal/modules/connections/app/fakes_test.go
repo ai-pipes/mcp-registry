@@ -810,7 +810,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
-		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit,
+		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
 		RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h
@@ -926,3 +926,8 @@ func (h *harness) noLockViolations() {
 		h.t.Fatalf("ports used under the connection lock: %v", v)
 	}
 }
+
+// plainSecrets is the SecretComparer of the tests (not constant time).
+type plainSecrets struct{}
+
+func (plainSecrets) Equal(a, b kernel.Secret) bool { return a.Reveal() == b.Reveal() }

@@ -22,7 +22,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - The "connected" toast after an OAuth callback names only a server the connections list knows; an unknown `?connected=` value in the URL no longer shows a toast with that text.
-- A hung OAuth provider no longer stalls the server. A token renewal held a database connection for the whole request to the provider (up to its 10 s timeout), so more renewals at once than the pool has connections left sign-in, the web UI and `/mcp` without an answer. The renewal now holds a connection only briefly, before and after the request. Two replicas may now both renew the same person's token at once; the first stored token wins.
+- A hung OAuth provider no longer stalls the server. A token renewal held a database connection for the whole request to the provider (up to its 10 s timeout), so more renewals at once than the pool has connections left sign-in, the web UI and `/mcp` without an answer. The renewal now holds a connection only briefly, before and after the request. Two replicas may now both renew the same person's token at once; with a provider whose refresh tokens are one-time, the replica the provider refused no longer costs the person the connection.
 
 ### Security
 

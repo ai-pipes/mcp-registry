@@ -791,7 +791,7 @@ func TestKeyRotationAndATokenRenewalLoseNeitherTheResealNorTheNewToken(t *testin
 			d := app.Deps{
 				Connections: s.Connections, Pending: s.Pending, Servers: renewalDir{cfg}, OAuth: prov,
 				Box: processBox{seal: newKey, other: oldKey}, Flights: app.NewSingleFlight[app.CredentialResult](),
-				Clock: fixedClock(t0.Add(time.Minute)), Audit: nopAudit{},
+				Clock: fixedClock(t0.Add(time.Minute)), Audit: nopAudit{}, Secrets: ConstantTimeSecrets{},
 			}
 			type resolved struct {
 				r   app.CredentialResult

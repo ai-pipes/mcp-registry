@@ -216,6 +216,12 @@ type ConnectionKey struct {
 // after WithLock returns.
 type LockedFunc func(ctx context.Context, current *domain.Connection) (write *domain.Connection, err error)
 
+// SecretComparer compares two secrets in constant time (crypto/subtle in infra: crypto is not
+// allowed in this layer, and kernel.Secret is not comparable with ==).
+type SecretComparer interface {
+	Equal(a, b kernel.Secret) bool
+}
+
 // ConnectionStore persists connections. Tokens arrive and leave sealed (the aggregate holds no
 // plain text).
 type ConnectionStore interface {
@@ -268,6 +274,9 @@ type Deps struct {
 	Flights *SingleFlight[CredentialResult]
 	Clock   kernel.Clock
 	Audit   kernel.AuditLog
+	// Secrets compares two plain secrets in constant time (a renewal reviving a row that a losing
+	// replica expired compares refresh tokens).
+	Secrets SecretComparer
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

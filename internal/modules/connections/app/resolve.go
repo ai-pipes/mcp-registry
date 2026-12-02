@@ -180,10 +180,11 @@ type locked struct {
 // secret box, the clock and the provider. It holds no catalog, audit or other store, so the
 // callbacks cannot reach them.
 type lockEnv struct {
-	box    kernel.SecretBox
-	clock  kernel.Clock
-	oauth  OAuthClient
-	secret ClientSecret
+	box     kernel.SecretBox
+	clock   kernel.Clock
+	oauth   OAuthClient
+	secret  ClientSecret
+	secrets SecretComparer
 }
 
 // settleBound limits the second lock of a renewal (taking the row again, the write and the
@@ -216,10 +217,13 @@ type answer struct {
 //  2. ask the provider with no lock held (in this process the single flight still makes it one
 //     request per person, server and configuration; two replicas may now both ask);
 //  3. settle under a second short lock: a row another process changed since step 1
-//     (IsNewerThan: a renewal, an expiry, a reconnect; a SECRETS_KEY re-seal keeps updatedAt and
+//     (ChangedSince: a renewal, an expiry, a reconnect; a SECRETS_KEY re-seal keeps updatedAt and
 //     is no change) wins over this answer, which is dropped, and is judged again (a refusal never
-//     expires it); a row that is gone stores nothing; otherwise the answer is written, a refusal
-//     expires the row, and no answer uses the row's token while it is valid.
+//     expires it), except that a changed row issued for another configuration is `unavailable`
+//     with nothing written, and an expired row still holding the refresh token this renewal
+//     redeemed is revived with a successful answer (the losing replica of a one-time token
+//     expired it first); a row that is gone stores nothing; otherwise the answer is written, a
+//     refusal expires the row, and no answer uses the row's token while it is valid.
 //
 // The client secret is read before step 1 and the audit record is written after step 3.
 func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, error) {
@@ -236,7 +240,7 @@ func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, 
 			return failed(FailureUnavailable), nil
 		}
 	}
-	env := lockEnv{box: d.Box, clock: d.Clock, oauth: d.OAuth, secret: secret}
+	env := lockEnv{box: d.Box, clock: d.Clock, oauth: d.OAuth, secret: secret, secrets: d.Secrets}
 	user, server := in.seen.UserID(), in.seen.Server()
 
 	// Step 1.
@@ -301,7 +305,7 @@ func decideRenewal(env lockEnv, in renewal, current *domain.Connection) (locked,
 		return locked{result: failed(FailureNeedsConnection)}, nil, nil, nil
 	}
 	// A forced caller that lost the race to another process takes the new token.
-	force := in.forceRefresh && !current.IsNewerThan(in.seen)
+	force := in.forceRefresh && !current.ChangedSince(in.seen)
 	plan := current.CredentialPlan(env.clock.Now(), domain.PlanOptions{ForceRefresh: force, Config: in.config})
 	switch plan.Action {
 	case domain.PlanUse:
@@ -358,7 +362,20 @@ func settleRenewal(env lockEnv, in renewal, ask asking, got answer, current *dom
 	if current == nil { // disconnected meanwhile: nothing is stored
 		return locked{result: failed(FailureNeedsConnection)}, nil, nil
 	}
-	if current.IsNewerThan(ask.seen) {
+	if current.ChangedSince(ask.seen) {
+		// Issued for another configuration than the one this renewal read: either view may be the
+		// stale one, so nothing is decided here; the next resolve does.
+		if !current.IssuedFor(in.config) {
+			return locked{result: failed(FailureUnavailable)}, nil, nil
+		}
+		// Two replicas redeemed one refresh token at a provider whose refresh tokens are one-time:
+		// this one won, the other got invalid_grant, settled first and expired the row. The row
+		// still holds the token this renewal redeemed, so this answer is the only valid grant: it
+		// revives the row (written as a normal renewal; the other's expiry record stays).
+		if got.err == nil && current.RevivableFor(in.config) && sameToken(env, current.RefreshToken(), ask.refresh) {
+			current.Refreshed(got.sealed, env.clock.Now())
+			return locked{result: ok(got.tokens.AccessToken)}, current, nil
+		}
 		// Another process renewed, expired or reconnected it meanwhile: its row wins and this answer
 		// (a token, a refusal of a refresh token it may have used first, or none) is dropped.
 		plan := current.CredentialPlan(env.clock.Now(), domain.PlanOptions{Config: in.config})
@@ -389,6 +406,20 @@ func settleRenewal(env lockEnv, in renewal, ask asking, got answer, current *dom
 	// token the provider did not replace keeps its current sealing.
 	current.Refreshed(got.sealed, env.clock.Now())
 	return locked{result: ok(got.tokens.AccessToken)}, current, nil
+}
+
+// sameToken reports whether two sealed tokens open to the same plain text, compared in constant
+// time; one that does not open is never the same. Neither value leaves this function.
+func sameToken(env lockEnv, a, b domain.Sealed) bool {
+	pa, err := openToken(env.box, a)
+	if err != nil {
+		return false
+	}
+	pb, err := openToken(env.box, b)
+	if err != nil {
+		return false
+	}
+	return env.secrets.Equal(pa, pb)
 }
 
 func providerDown(env lockEnv, current *domain.Connection, force bool) (locked, *domain.Connection, error) {
