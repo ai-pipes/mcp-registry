@@ -179,8 +179,9 @@ export function ConnectionsPage() {
     }
     if (connectedSlug !== null) {
       if (connections.isPending) return; // wait for the list to name the server
-      const name = connections.data?.find((c) => c.server === connectedSlug)?.name ?? connectedSlug;
-      notify.success(t.connected(name));
+      // The slug comes from the URL: name only a server the list knows, never the raw text.
+      const name = connections.data?.find((c) => c.server === connectedSlug)?.name;
+      if (name !== undefined) notify.success(t.connected(name));
     }
     setParams({}, { replace: true });
   }, [connectedSlug, errorCode, connections.data, connections.isPending, setParams]);
