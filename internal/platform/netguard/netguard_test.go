@@ -19,13 +19,17 @@ func TestDeniedAddresses(t *testing.T) {
 		"fd00::1", "fc00::1",
 		"224.0.0.1", "239.255.255.250", "ff02::1",
 		"255.255.255.255",
+		// IPv4 wrapped in IPv6 prefixes Unmap does not unwrap: denied outright
+		"64:ff9b::a00:1", "64:ff9b::101:101", "64:ff9b:1::a00:1", "2002:a00:1::1", "2002:101:101::1", "::a00:1", "::101:101",
+		// reserved IPv4 ranges
+		"0.0.0.1", "0.255.255.255", "192.0.0.1", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.254",
 	}
 	for _, a := range denied {
 		if !netguard.Denied(netip.MustParseAddr(a)) {
 			t.Errorf("%s allowed", a)
 		}
 	}
-	allowed := []string{"1.1.1.1", "8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"}
+	allowed := []string{"1.1.1.1", "8.8.8.8", "172.32.0.1", "100.128.0.1", "198.20.0.1", "192.0.1.1", "2606:4700::1111", "2001:4860:4860::8888", "64:ff9c::1", "2003::1", "::ffff:1.1.1.1"}
 	for _, a := range allowed {
 		if netguard.Denied(netip.MustParseAddr(a)) {
 			t.Errorf("%s denied", a)
