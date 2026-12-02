@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// flightBound limits the detached work of one flight: the provider's own 10 s timeout, the wait for
-// the row lock behind another process's refresh (up to the same again) and the database round trips.
+// flightBound limits the detached work of one flight: the provider's own 10 s timeout, the two short
+// row locks of a renewal and the database round trips (the second lock, once the provider has
+// answered, has its own detached bound: settleBound).
 const flightBound = 30 * time.Second
 
 // errFlightPanic is what the waiters get when the shared work panicked. The panic value is not
@@ -37,8 +38,8 @@ type flightCall[T any] struct {
 //
 // When the 30 s bound elapses the work's context ends and every waiter receives whatever fn returns
 // for an ended context: for a resolve the provider call fails as "no answer" (the unexpired
-// access token is used, else FailureUnavailable) or, when the bound ends while waiting for the row
-// lock, the store's error (an unexpected error, not a CredentialFailure). Waiters are not cut off
+// access token is used, else FailureUnavailable) or, when the bound ends while waiting for the first
+// row lock, the store's error (an unexpected error, not a CredentialFailure). Waiters are not cut off
 // separately: they return when fn does, or when their own context ends.
 type SingleFlight[T any] struct {
 	mu    sync.Mutex

@@ -187,7 +187,9 @@ func TestOneSingleFlightIsSharedByAllCallers(t *testing.T) {
 			t.Fatalf("got %v", got)
 		}
 	}
-	if _, locks := e.store.counts(); locks != locksBefore || e.oauth.refreshes != 1 {
+	// One renewal takes the row lock twice: to decide (counted before) and, once the provider has
+	// answered, to write. A second renewal would add two more and a second provider call.
+	if _, locks := e.store.counts(); locks != locksBefore+1 || e.oauth.refreshes != 1 {
 		t.Fatalf("renewals: %d row locks (was %d), %d provider calls; want one renewal for both callers", locks, locksBefore, e.oauth.refreshes)
 	}
 }

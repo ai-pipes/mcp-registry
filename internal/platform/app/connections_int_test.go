@@ -42,6 +42,7 @@ type oauthProvider struct {
 	expiresIn    int           // seconds an issued access token lives
 	mode         string        // "ok", "invalid_grant" or "down" (token endpoint)
 	refreshDelay time.Duration // held inside a refresh, so that concurrent callers overlap
+	hold         chan struct{} // when set, a refresh waits for it to close (or for the client to give up)
 	reqs         []providerRequest
 	issued       []string // every secret the provider made, for the scans
 	verifiers    []string
@@ -188,6 +189,16 @@ func (p *oauthProvider) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		if delay > 0 {
 			time.Sleep(delay) // inside the provider: the callers overlap, the test does not sleep
+		}
+		p.mu.Lock()
+		hold := p.hold
+		p.mu.Unlock()
+		if hold != nil {
+			select { // a hung provider: no answer until released or the caller's timeout cancels the request
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		p.mu.Lock()
 		old := r.PostForm.Get("refresh_token")
