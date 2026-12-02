@@ -22,7 +22,7 @@ import (
 
 // egressQuietWindow is how long the app is watched after its documents are embedded: the runtime
 // is up by then, and its first upload attempt came about 10 s after the first session, retried at
-// 5, 8, 15 and 30 s, when the telemetry was on (measured on the 2.0.0 image).
+// 5, 8, 15 and 30 s, when the telemetry was on (measured on the 2.0.0 image, the release that sent it).
 const egressQuietWindow = 30 * time.Second
 
 // egressCanary is a name only the scenario's own server registration looks up.

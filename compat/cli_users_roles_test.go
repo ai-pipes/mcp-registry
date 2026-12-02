@@ -6,8 +6,7 @@ package compat_test
 // Source: v1.0.1:apps/server/test/cli.int.test.ts ("create-user is idempotent by sub") and the usage text of
 // `create-user`. TestCLICreateUser holds the same steps behind a request to /api/servers; this
 // scenario needs identity alone, so it runs against the Go server before the catalog exists.
-// An existing person's role changes only with an explicit flag (create-user-keeps-role, decided for
-// 2.0.0 against 1.0.x, where a run without --admin demoted an admin; the reference behaviour of 2.0.0).
+// An existing person's role changes only with an explicit flag (create-user-keeps-role).
 
 import (
 	"testing"

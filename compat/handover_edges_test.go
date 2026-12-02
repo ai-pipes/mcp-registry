@@ -17,9 +17,9 @@ package compat_test
 //   - a provider that issues no refresh token, on a server whose OAuth settings had no revoke URL
 //     at issue time (revoke_url NULL; the URL is added afterwards): the token is used until it runs
 //     out, then the connection expires without a refresh attempt, and a disconnect revokes nothing;
-//   - a provider that issues no expires_in (expires_at NULL in both implementations), and one whose
-//     expires_in lies beyond 100 years (the Go server stores NULL, the TypeScript one a date more
-//     than 150 years ahead): the row is read as it is, the token is used, nothing is refreshed;
+//   - a provider that issues no expires_in (expires_at NULL), and one whose expires_in lies beyond
+//     100 years (also stored as NULL): the row is read as it is, the token is used, nothing is
+//     refreshed;
 //   - a rotation: the next image starts with SECRETS_KEY = a new key and SECRETS_KEY_OLD = the key
 //     the first image sealed with, its own CLI runs rotate-secrets-key (every value re-sealed), it
 //     starts again on the new key alone, and a call through /mcp on a shared_secret, a pat_user and
@@ -32,7 +32,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ai-pipes/mcp-registry/compat/fakes"
 	"github.com/ai-pipes/mcp-registry/compat/harness"
@@ -213,10 +212,8 @@ func createHandOverEdges(t *testing.T, s *harness.Stack, admin *harness.Client) 
 	e.e3.provider.SetCodeGrant(fakes.CodeGrant{ExpiresIn: 5_000_000_000}) // about 158 years
 	e.farExpiry = connNewPerson(t, s)
 	e.farExpiryAt = connConnect(t, e.e3, e.farExpiry.c)
-	if row := connRowOf(t, s, e.farExpiry.id, e.e3.slug); row.ExpiresAt != nil && row.ExpiresAt.Before(time.Now().AddDate(150, 0, 0)) {
-		t.Fatalf("a token with expires_in beyond 100 years was stored with expires_at %v, want NULL or more than 150 years ahead", row.ExpiresAt)
-	} else {
-		t.Logf("a token with expires_in beyond 100 years: the first image stored expires_at %v (NULL is the Go server's, a date the TypeScript one's)", row.ExpiresAt)
+	if row := connRowOf(t, s, e.farExpiry.id, e.e3.slug); row.ExpiresAt != nil {
+		t.Fatalf("a token with expires_in beyond 100 years was stored with expires_at %v, want NULL", row.ExpiresAt)
 	}
 	for _, p := range []connPerson{e.noExpiry, e.farExpiry} {
 		e.rows[p.id+"/"+e.e3.slug] = connRowOf(t, s, p.id, e.e3.slug)

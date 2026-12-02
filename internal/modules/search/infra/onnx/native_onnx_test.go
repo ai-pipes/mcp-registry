@@ -4,8 +4,6 @@ package onnx
 
 import (
 	"context"
-	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,14 +16,11 @@ import (
 //
 //	ONNX_TEST_LIB             the ONNX Runtime 1.30.0 shared library (from onnxruntime-node@1.30.0)
 //	ONNX_TEST_MODEL_DIR       the model root, holding Xenova/multilingual-e5-small/...
-//	ONNX_TEST_REFERENCE_VECTORS  optional: vectors of the reference (testdata/gen/vectors.mjs) made
-//	                          on the SAME machine or image architecture as this run
 func nativeOptions(t testing.TB) Options {
 	t.Helper()
 	lib, dir := os.Getenv("ONNX_TEST_LIB"), os.Getenv("ONNX_TEST_MODEL_DIR")
 	if lib == "" || dir == "" {
-		missingInput(t, "set ONNX_TEST_LIB and ONNX_TEST_MODEL_DIR (make go-test-onnx does)", os.Getenv)
-		return Options{}
+		t.Skip("set ONNX_TEST_LIB and ONNX_TEST_MODEL_DIR (make go-test-onnx does)")
 	}
 	return Options{ModelDir: dir, LibraryPath: lib}
 }
@@ -52,10 +47,10 @@ func sameIDs(a, b []int64) bool {
 	return true
 }
 
-// TestTokenIDsMatchTheReference runs every reference text through the production path (normaliser,
-// NUL substitution, daulet tokenizer, 512 cut) and compares the ids with the reference's. Token ids
-// do not depend on the CPU. The classes the port cannot match are lone surrogates (they cannot be a
-// Go string; the generator leaves them out) and Unicode newer than the Go tables.
+// TestTokenIDsMatchTheReference runs every committed text through the production path (normaliser,
+// NUL substitution, daulet tokenizer, 512 cut) and compares the ids with the committed ones
+// (testdata/reference.json, see testdata/README.md). Token ids do not depend on the CPU, so a change
+// of the tokenizer, the normaliser or the Unicode tables shows here.
 func TestTokenIDsMatchTheReference(t *testing.T) {
 	e := newLocal(t)
 	ref := loadReference(t)
@@ -73,9 +68,9 @@ func TestTokenIDsMatchTheReference(t *testing.T) {
 		}
 	}
 	if bad > 0 {
-		t.Fatalf("%d of %d texts tokenise differently from the reference", bad, len(ref.Cases))
+		t.Fatalf("%d of %d texts tokenise differently from the committed ids", bad, len(ref.Cases))
 	}
-	t.Logf("%d of %d texts: ids identical to the reference (%s, Unicode %s)", len(ref.Cases)-bad, len(ref.Cases), ref.Node, ref.Unicode)
+	t.Logf("%d of %d texts: ids identical to the committed ones (Unicode %s)", len(ref.Cases)-bad, len(ref.Cases), ref.Unicode)
 }
 
 func head(ids []int64) []int64 {
@@ -83,54 +78,6 @@ func head(ids []int64) []int64 {
 		return ids[:12]
 	}
 	return ids
-}
-
-// TestVectorsMatchTheReferenceBitForBit compares with vectors Node made with the same ONNX Runtime
-// build on the same machine (or image architecture): bit identical is the requirement, not 1e-6.
-func TestVectorsMatchTheReferenceBitForBit(t *testing.T) {
-	path := os.Getenv("ONNX_TEST_REFERENCE_VECTORS")
-	if path == "" {
-		missingInput(t, "set ONNX_TEST_REFERENCE_VECTORS to a file made by testdata/gen/vectors.mjs on this machine", os.Getenv)
-		return
-	}
-	e := newLocal(t)
-	ref := loadReference(t)
-	b, err := os.ReadFile(path) //nolint:gosec // G304: a file named by the developer through the environment
-	if err != nil {
-		t.Fatal(err)
-	}
-	var vectors []struct {
-		I   int       `json:"i"`
-		Vec []float64 `json:"vec"`
-	}
-	if err := json.Unmarshal(b, &vectors); err != nil {
-		t.Fatal(err)
-	}
-	if len(vectors) != len(ref.Cases) {
-		t.Fatalf("%d reference vectors for %d texts", len(vectors), len(ref.Cases))
-	}
-	var identical int
-	var worst float64
-	for _, rv := range vectors {
-		got, err := e.Embed(t.Context(), ref.Cases[rv.I].Text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var diff float64
-		for k := range got {
-			diff = math.Max(diff, math.Abs(float64(got[k])-float64(float32(rv.Vec[k]))))
-		}
-		if diff == 0 {
-			identical++
-		} else if worst < diff {
-			worst = diff
-			t.Logf("text %d differs by %g", rv.I, diff)
-		}
-	}
-	t.Logf("%d of %d vectors bit identical, max difference %g", identical, len(vectors), worst)
-	if identical != len(vectors) {
-		t.Fatalf("%d of %d vectors differ from the reference (max %g)", len(vectors)-identical, len(vectors), worst)
-	}
 }
 
 func TestLoadReadyAndCloseOnTheRealModel(t *testing.T) {

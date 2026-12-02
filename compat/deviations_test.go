@@ -2,10 +2,9 @@
 
 package compat_test
 
-// Docker-free tests of the helpers that judge the behaviours decided against 1.0.x (former
-// deviations, now the reference behaviour of 2.0.0; see compat/harness/deviations.go). Each helper
-// is tested here on synthetic data, with a case that must be refused next to the case that must be
-// accepted (the 1.0.x outcome among the refused ones).
+// Docker-free tests of the helpers that judge the decided behaviours (former deviations, now the
+// reference behaviour; see compat/harness/deviations.go). Each helper is tested here on synthetic
+// data, with a case that must be refused next to the case that must be accepted.
 
 import (
 	"testing"

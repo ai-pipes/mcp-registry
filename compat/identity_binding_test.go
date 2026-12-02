@@ -9,11 +9,10 @@ import (
 	"github.com/ai-pipes/mcp-registry/compat/harness"
 )
 
-// TestIdentityOIDCBindingKept: a sign-in in progress survives a foreign callback (oidc-binding-kept,
-// decided for 2.0.0). Any site can make a browser navigate to /api/auth/callback?state=x&code=y.
-// 1.x cleared the mcp_login binding cookie before checking it, so the person's genuine sign-in,
-// still at the provider, then failed with invalid_state; the cookie is cleared only for a callback
-// whose state matches it. Nobody is signed in by the foreign callback.
+// TestIdentityOIDCBindingKept: a sign-in in progress survives a foreign callback (oidc-binding-kept).
+// Any site can make a browser navigate to /api/auth/callback?state=x&code=y. Clearing the mcp_login
+// binding cookie before checking it would make the person's genuine sign-in, still at the provider,
+// fail with invalid_state; the cookie is cleared only for a callback whose state matches it. Nobody is signed in by the foreign callback.
 func TestIdentityOIDCBindingKept(t *testing.T) {
 	idp := fakes.StartIdP(t)
 	s := harness.Start(t, harness.Options{OIDC: idp})

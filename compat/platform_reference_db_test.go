@@ -6,8 +6,7 @@ package compat_test
 // against an image that has only the platform layer.
 //
 // TestPlatformStartsOnReferenceDatabase: the database is created by the REFERENCE image
-// (harness.ReferenceImage: the published 2.0.0; make compat-handover-1x names the TypeScript 1.0.1
-// there, so both hand-overs are judged with 1.x too), then the app container is swapped for the image under
+// (harness.ReferenceImage: the published 2.0.1), then the app container is swapped for the image under
 // test (COMPAT_IMAGE) with the same key. That is the hand-over an operator makes when changing
 // images in place. The new image must:
 //   - start healthy, apply no migration (the ten names in platform.schema_migrations are the same
@@ -44,14 +43,13 @@ package compat_test
 // token that the image under test created are accepted the same way as in the forward direction.
 // This is the rollback an operator makes after trying the new image. The catalog server created
 // by the image under test (its sealed secret, its tools) is read and synchronised by the reference
-// the same way, and so are the unusual connection rows (among them the Go server's NULL expires_at
-// of a token whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
+// the same way, and so are the unusual connection rows (among them the NULL expires_at of a token
+// whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
 // key the image under test sealed with, and the reference runs on the new key alone with every
 // credential.
 //
-// The token's use on /mcp is not checked here: the Go server has no /mcp before milestone 6 (the
-// scenarios that use a token on /mcp are skipped for it until then), so the hand-over proves the
-// token row only (id, prefix, not revoked), not that the other image still accepts the value.
+// The token's use on /mcp is not checked here (the upgrade scenario does): the hand-over proves the
+// token row only (id, prefix, not revoked).
 
 import (
 	"reflect"

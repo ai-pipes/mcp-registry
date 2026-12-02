@@ -16,7 +16,7 @@ package compat_test
 //     here use the real model and the default threshold, so their queries and expected values
 //     differ (stated at each case).
 //   - v1.0.1:apps/server/test/search/embedder.int.test.ts: the embedder itself; judged by TestSearchStoredVectors
-//     (the stored vectors against transformers.js on the same machine) and, later, by Go unit tests.
+//     (the stored vectors against the reference image's on the same machine) and the Go onnx tests.
 
 import (
 	"fmt"
@@ -96,12 +96,8 @@ func TestCatalogSearch(t *testing.T) {
 	// equal refs imply equal scores; the scores are compared anyway as the server's own number).
 	// q8 vectors differ between CPUs of the same architecture by up to about 0.015, which moves
 	// ranks, so no ranking is committed. When the image under test IS the reference image this is a
-	// determinism check between two instances; for another image (the Go server) it is the real
-	// comparison. Everything else here does not depend on the CPU. The second stack is the reference
-	// (the published 2.0.0), not the vector reference (1.0.1): a ranking is a function of the stored
-	// vectors and the search SQL, 2.0.0's vectors were proven equal to 1.0.1's (TestSearchStoredVectors
-	// and make go-test-onnx-parity judge the vectors of the image under test against 1.0.1's Node on
-	// every run), and the ranking of a later 2.x is judged against the release it changes.
+	// determinism check between two instances; for another image it is the real comparison.
+	// Everything else here does not depend on the CPU.
 	t.Run("the recorded queries", func(t *testing.T) {
 		c := s.MCP(t, token)
 		harness.RequireReferenceImage(t)
@@ -661,9 +657,8 @@ func searchReadyProblem(healthz []int, first, settled map[string][]string) strin
 	return ""
 }
 
-// TestSearchReadyBeforeServing: the app restarts with an indexed catalog (ready-before-serving,
-// decided for 2.0.0; 1.x loaded its embedding model after it first answered healthy, so /healthz
-// could answer 503 and a search silently used full text only for a while). Once the app is healthy,
+// TestSearchReadyBeforeServing: the app restarts with an indexed catalog (ready-before-serving: the
+// embedding model loads before the app answers, so no search silently uses full text only). Once the app is healthy,
 // /healthz never answers 503 while the database is up, and a search made at once returns the refs
 // that the same search returns 5 s of polling later.
 func TestSearchReadyBeforeServing(t *testing.T) {

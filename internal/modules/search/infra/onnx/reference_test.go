@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// referenceCase is one row of testdata/reference.json, produced by testdata/gen/reference.mjs from
-// the reference implementation (transformers.js + @huggingface/tokenizers).
+// referenceCase is one row of testdata/reference.json: committed expectations of the normaliser and
+// the tokenizer (see testdata/README.md for where they came from).
 type referenceCase struct {
 	Group      string  `json:"group"`
 	Text       string  `json:"text"`

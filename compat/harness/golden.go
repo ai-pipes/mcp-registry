@@ -16,14 +16,14 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files (only with COMPAT_REFERENCE=1)")
 
-// referenceImageVar names another reference image than the built-in default (the published 1.0.1
-// pinned by digest), e.g. a differently tagged build of the TypeScript image.
+// referenceImageVar names another reference image than the built-in default (the published 2.0.1
+// pinned by digest), e.g. a differently tagged build of the same release.
 const referenceImageVar = "COMPAT_REFERENCE_IMAGE"
 
 // CheckUpdateAllowed refuses -update unless COMPAT_REFERENCE=1 AND the image under test (see
-// DefaultImage) is the reference image: the built-in default reference (the published 1.0.1 pinned
+// DefaultImage) is the reference image: the built-in default reference (the published 2.0.1 pinned
 // by digest, which is not the default image under test), or exactly the value of
-// COMPAT_REFERENCE_IMAGE when that is set, which must then be pinned by digest too. Without the second condition `COMPAT_IMAGE=<go image>
+// COMPAT_REFERENCE_IMAGE when that is set, which must then be pinned by digest too. Without the second condition `COMPAT_IMAGE=<another image>
 // make compat` with -update would rewrite the goldens from the server they are meant to judge.
 //
 // The reference shows none of the decided behaviours, so -update also needs COMPAT_FIXED set and

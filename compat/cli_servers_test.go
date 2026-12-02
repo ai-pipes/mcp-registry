@@ -459,9 +459,8 @@ func TestCLIReindexEmpty(t *testing.T) {
 	}
 }
 
-// cliFirstSyncFailed judges a create-server whose first sync failed (create-server-sync-exit; 1.x
-// exited 0): exit 1 with the one stderr line of 2.0.0, stdout byte for byte the golden recorded from
-// 1.0.1 (the report line did not change, only the exit code), and the server still exists with
+// cliFirstSyncFailed judges a create-server whose first sync failed (create-server-sync-exit): exit 1
+// with the one stderr line, stdout byte for byte the golden, and the server still exists with
 // secretSet as given.
 func cliFirstSyncFailed(t *testing.T, s *harness.Stack, owner *harness.Client, r harness.CLIResult, golden, slug string, secretSet bool) {
 	t.Helper()
@@ -471,7 +470,7 @@ func cliFirstSyncFailed(t *testing.T, s *harness.Stack, owner *harness.Client, r
 	if r.Stderr != cliFirstSyncFailedStderr {
 		t.Fatalf("create-server of %s: stderr %q, want %q", slug, r.Stderr, cliFirstSyncFailedStderr)
 	}
-	// The golden holds exit 0 and an empty stderr (1.0.1's); its stdout is the part that is judged.
+	// The golden holds exit 0 and an empty stderr (as first recorded); its stdout is the part that is judged.
 	cliGolden(t, s, golden, harness.CLIResult{Code: 0, Stdout: r.Stdout}, 0, slug, "<SLUG>")
 	if v := catalogGet(t, owner, slug); v.SecretSet != secretSet {
 		t.Fatalf("the server after the failed first sync: secretSet %v, want %v", v.SecretSet, secretSet)

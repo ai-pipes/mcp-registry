@@ -35,24 +35,17 @@ import (
 // inspect pgvector/pgvector:pg17`). Dependabot does not watch a Go constant: bump it by hand.
 const dbImage = "pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
 
-// defaultReferenceImage is the reference implementation: the published Go image 2.0.0, pinned by
-// the digest of its multi-arch index (linux/amd64 and linux/arm64; resolved with
-// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:2.0.0`). The harness never pulls
+// defaultReferenceImage is the reference implementation: the published image 2.0.1, pinned by the
+// digest of its multi-arch index (linux/amd64 and linux/arm64; resolved with
+// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:2.0.1`). The harness never pulls
 // it: `make compat-reference` does (and checks the digest), CI runs that target. The Makefile
 // (REFERENCE_IMAGE) and compat/selfcheck/Dockerfile repeat the value; a test keeps them equal.
 // Dependabot does not watch a Go constant (nor that Makefile line): a new reference is pinned by hand,
 // in all three places, only by the rules for a release of the reference (CONTRIBUTING.md).
 // referenceCLI is how its CLI is invoked.
-//
-// defaultVectorReferenceImage is the reference for embedding vectors only: the published TypeScript
-// image 1.0.1, pinned by digest, whose Node and transformers.js compute the vectors the Go embedder
-// must reproduce (TestSearchStoredVectors, make go-test-onnx-parity). The vectors are a property of
-// the model, not of the version, and the Go image has no Node to compute them independently. The
-// Makefile (VECTOR_REFERENCE_IMAGE) repeats it; the same test keeps them equal.
 const (
-	defaultReferenceImage       = "ghcr.io/ai-pipes/mcp-registry:2.0.0@sha256:de4efe2c8df0f6b78b497ef13295d1207570db2940611ce1b21463fccffa709b"
-	referenceCLI                = "mcp-registry"
-	defaultVectorReferenceImage = "ghcr.io/ai-pipes/mcp-registry:1.0.1@sha256:42726e227e5c2522b35c28c41e1feb6ceb8471ba3447ec5399a6c0559a72baf9"
+	defaultReferenceImage = "ghcr.io/ai-pipes/mcp-registry:2.0.1@sha256:abdc0762417cb6b12d5ce0ed2fdcf5c1ead82ebec7057d6709811e6ae34fc800"
+	referenceCLI          = "mcp-registry"
 )
 
 // defaultImage is the image under test unless COMPAT_IMAGE names another: the image built from this

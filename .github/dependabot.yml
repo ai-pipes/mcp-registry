@@ -21,9 +21,9 @@ updates:
     schedule:
       interval: weekly
     # The Dockerfile's FROMs: node (the web build stage only), golang (the build stages, one digest
-    # everywhere) and debian (the image and the smoke tools). The Makefile names
-    # the same golang digest for the parity run (PARITY_GO_IMAGE; a Go test keeps the two equal), so a
-    # golang digest update must change both. debian is pinned by codename (bookworm-slim): Dependabot
+    # everywhere) and debian (the image and the smoke tools). compat/selfcheck/Dockerfile builds the
+    # self-check proxy with the same golang digest (not watched here), so a golang digest update must
+    # change it too. debian is pinned by codename (bookworm-slim): Dependabot
     # proposes only new digests of that tag, never the next release.
     ignore:
       # The web build stays on Node 22 (the tag in the Dockerfile); take only digest and 22.x updates.

@@ -1,8 +1,8 @@
 //go:build compat
 
 // Command selfcheck-proxy is the reverse proxy of the compat suite's self-check image
-// (compat/selfcheck/Dockerfile). It replaced the Node proxy (proxy.mjs) when the reference became the
-// Go image 2.0.0, which has no Node; it applies the same distortions and keeps the same exit codes.
+// (compat/selfcheck/Dockerfile); the reference image has no Node, so the proxy is a Go program built
+// from the standard library alone.
 //
 // It listens on SELFCHECK_LISTEN_PORT and forwards every request to the application on
 // SELFCHECK_TARGET_PORT (127.0.0.1), streaming bodies and keeping the status, the headers (repeats

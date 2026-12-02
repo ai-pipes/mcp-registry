@@ -2,36 +2,31 @@
 
 package compat_test
 
-// Requirement 4 of the migration plan: on the same machine the vectors a Go server STORES for the
-// same texts match the TypeScript reference within 1e-6. TestCatalogSearch compares search SCORES,
-// but a score is a pure function of the rank (see there), so it says nothing about vectors; this
-// file compares the vectors themselves.
+// On the same machine the vectors the image under test STORES for the fixture tools match the
+// vectors the reference image stores for the same tools within 1e-6. TestCatalogSearch compares
+// search SCORES, but a score is a pure function of the rank (see there), so it says nothing about
+// vectors; this file compares the vectors themselves.
 //
-// The reference is produced at test time, on the same host: compat/golden/gen-embeddings.mjs runs
-// @huggingface/transformers directly (not the server's code) inside a container of the VECTOR REFERENCE
-// image (harness.VectorReferenceImage: COMPAT_VECTOR_REFERENCE_IMAGE, else the published TypeScript 1.0.1
-// pinned by digest; the Go reference 2.0.0 has no Node), which holds
-// Node, the library and the baked-in model; the container has no network. No vectors are committed:
+// The expected vectors are produced at test time, on the same host: a second stack is booted from
+// the reference image (harness.ReferenceImage) with the same fixtures, server names and
+// descriptions, and its search.documents.embedding is read through SQL. No vectors are committed:
 // the q8 model's vectors differ between CPUs of the same architecture by up to about 0.015 (found
 // when goldens recorded on an Apple Silicon Mac failed on the GitHub arm64 runner: 39 of 84 vectors
 // differed), so a reference is only meaningful when it comes from the machine that compares. When
-// the image under test is the vector reference image this is a determinism check of the generator against
-// the server; for another image (the Go server) it is the real comparison.
+// the image under test is the reference image this is a determinism check between two instances;
+// for another image it is the real comparison (an embedder, normaliser, tokenizer or document-text
+// change shows here).
 //
-// The scenario registers the `gitea` and `youtrack` fixture servers with the name and description
-// the passage texts assume ("passage: <slug>. <slug> server\n<tool> <title>\n<description>", the
-// document text of CLAUDE.md "Search / index" with server name "<slug>" and description
-// "<slug> server"), waits for the index, reads search.documents.embedding through SQL and compares
-// every vector component-wise with the reference vector of the same text.
+// The scenario registers the `gitea` and `youtrack` fixture servers on both stacks with the name
+// "<slug>" and the description "<slug> server", waits for the index, and compares every vector
+// component-wise with the reference's vector of the same ref.
 //
 // The same stack serves the SEARCH_MIN_SIMILARITY scenario (configuration, requirement 7): the
 // index is built once and the app is restarted with other floors.
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,57 +38,6 @@ import (
 
 // vectorTolerance is the component-wise tolerance of the requirement.
 const vectorTolerance = 1e-6
-
-type referenceEmbedding struct {
-	Text string    `json:"text"`
-	Vec  []float64 `json:"vec"`
-}
-
-// Where the reference image keeps what the generator needs (Dockerfile: WORKDIR /app/apps/server,
-// MODEL_DIR=/app/models, @huggingface/transformers installed for the server).
-const (
-	referenceTransformers = "/app/apps/server/node_modules/@huggingface/transformers/dist/transformers.node.mjs"
-	referenceModelDir     = "/app/models"
-)
-
-// referenceEmbeddings embeds texts with @huggingface/transformers inside a container of the
-// reference image on this machine and returns the vectors keyed by text.
-func referenceEmbeddings(t *testing.T, texts []string) map[string][]float64 {
-	t.Helper()
-	golden, err := filepath.Abs("golden")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in, err := json.Marshal(texts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := harness.RunInVectorReference(t, harness.ReferenceRun{
-		Mounts: []string{golden + ":/gen"},
-		Stdin:  in,
-		Args:   []string{"node", "/gen/gen-embeddings.mjs", referenceTransformers, referenceModelDir, "--stdin", "-"},
-	})
-	var rows []referenceEmbedding
-	if err := json.Unmarshal(out, &rows); err != nil {
-		t.Fatalf("the generator's output is not the expected JSON: %v", err)
-	}
-	if len(rows) != len(texts) {
-		t.Fatalf("the generator returned %d vectors for %d texts", len(rows), len(texts))
-	}
-	vecs := make(map[string][]float64, len(rows))
-	for _, r := range rows {
-		vecs[r.Text] = r.Vec
-	}
-	return vecs
-}
-
-// fixturePassage is the passage text gen-embeddings.mjs builds for a fixture tool: the product's
-// document text with the server name and description the generator assumed. A tool without a title
-// keeps the generator's trailing space ("name "); the tokenizer drops whitespace, so it does not
-// change the vector.
-func fixturePassage(server string, tool fakes.Tool) string {
-	return fmt.Sprintf("passage: %s. %s server\n%s %s\n%s", server, server, tool.Name, tool.Title, tool.Description)
-}
 
 // parseVector reads pgvector's text form "[0.1,0.2,...]".
 func parseVector(t *testing.T, text string) []float64 {
@@ -144,13 +88,32 @@ func compareVectors(stored, want map[string][]float64, tol float64) []string {
 	return problems
 }
 
-func TestSearchStoredVectors(t *testing.T) {
-	s := harness.Start(t, harness.Options{})
-	admin := s.Admin(t)
-	token := admin.Token(t, "stored-vectors")
+// storedVectors reads the embedding of every document of the gitea and youtrack servers, by ref.
+func storedVectors(t *testing.T, s *harness.Stack) map[string][]float64 {
+	t.Helper()
+	rows, err := s.DB.Query(t.Context(), "select ref, embedding::text from search.documents where server in ('gitea', 'youtrack') and embedding is not null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string][]float64{}
+	for rows.Next() {
+		var ref, text string
+		if err := rows.Scan(&ref, &text); err != nil {
+			t.Fatal(err)
+		}
+		out[ref] = parseVector(t, text)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
-	gitea := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.FixtureTools("gitea")})
-	youtrack := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.FixtureTools("youtrack")})
+// vectorFixtures registers the gitea and youtrack fixture servers on s (name "<slug>", description
+// "<slug> server") and waits until all 84 documents carry a vector.
+func vectorFixtures(t *testing.T, s *harness.Stack, admin *harness.Client, gitea, youtrack *fakes.Upstream) {
+	t.Helper()
 	for _, srv := range []struct {
 		slug string
 		up   *fakes.Upstream
@@ -159,49 +122,29 @@ func TestSearchStoredVectors(t *testing.T) {
 	}
 	catalogWaitDocs(t, s, "gitea", 61)
 	catalogWaitDocs(t, s, "youtrack", 23)
+	harness.Eventually(t, "84 documents with a vector", func() bool { return len(storedVectors(t, s)) == 84 })
+}
 
-	// expected: the reference vector of every fixture tool's passage, keyed by ref, produced now
-	// on this machine from the reference image.
-	var passages []string
-	for _, srv := range []string{"gitea", "youtrack"} {
-		for _, tool := range fakes.FixtureTools(srv) {
-			passages = append(passages, fixturePassage(srv, tool))
-		}
-	}
-	reference := referenceEmbeddings(t, passages)
-	expected := map[string][]float64{}
-	for _, srv := range []string{"gitea", "youtrack"} {
-		for _, tool := range fakes.FixtureTools(srv) {
-			vec, ok := reference[fixturePassage(srv, tool)]
-			if !ok {
-				t.Fatalf("the reference has no passage for %s.%s: the generator did not return the text the scenario sent", srv, tool.Name)
-			}
-			expected[srv+"."+tool.Name] = vec
-		}
-	}
+func TestSearchStoredVectors(t *testing.T) {
+	s := harness.Start(t, harness.Options{})
+	admin := s.Admin(t)
+	token := admin.Token(t, "stored-vectors")
+
+	gitea := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.FixtureTools("gitea")})
+	youtrack := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.FixtureTools("youtrack")})
+	vectorFixtures(t, s, admin, gitea, youtrack)
+
+	// expected: the vector the reference image stores for every fixture tool, keyed by ref, produced
+	// now on this machine by a second stack with the same fixtures.
+	harness.RequireReferenceImage(t)
+	ref := harness.Start(t, harness.Options{Image: harness.ReferenceImage(), CLI: harness.ReferenceCLI()})
+	vectorFixtures(t, ref, ref.Admin(t), gitea, youtrack)
+	expected := storedVectors(t, ref)
 	if len(expected) != 84 {
 		t.Fatalf("%d expected vectors, want 84", len(expected))
 	}
 
-	stored := func() map[string][]float64 {
-		rows, err := s.DB.Query(t.Context(), "select ref, embedding::text from search.documents where server in ('gitea', 'youtrack')")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		out := map[string][]float64{}
-		for rows.Next() {
-			var ref, text string
-			if err := rows.Scan(&ref, &text); err != nil {
-				t.Fatal(err)
-			}
-			out[ref] = parseVector(t, text)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
+	stored := func() map[string][]float64 { return storedVectors(t, s) }
 
 	t.Run("every stored vector matches the reference within 1e-6", func(t *testing.T) {
 		got := stored()

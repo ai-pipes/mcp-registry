@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Deviation names one behaviour of the reference image (the published 2.0.0) that the image under
+// Deviation names one behaviour of the reference image (the published 2.0.1) that the image under
 // test deliberately does NOT reproduce (an owner decision). A scenario that touches it has two
 // expectations: the reference behaviour, asserted as before, and the decided behaviour, asserted
 // when the stack reports Fixed(deviation):
@@ -22,11 +22,11 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided against 1.0.x (create-user-keeps-role,
+// The registry is empty: the twelve deviations decided earlier (create-user-keeps-role,
 // create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
 // request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
-// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog) are the reference behaviour
-// of 2.0.0, which the scenarios now judge strictly (CONTRIBUTING.md keeps their history).
+// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog) are the reference behaviour,
+// which the scenarios judge strictly.
 type Deviation string
 
 // DeviationInfo is one registry entry.

@@ -2,8 +2,8 @@
 
 package compat_test
 
-// Two behaviours of the search index decided for 2.0.0 against 1.x (vector-kept-on-failed-reembedding
-// and stale-removal-rechecks-catalog; the reference behaviour of 2.0.0). Neither needs /mcp: the
+// Two decided behaviours of the search index (vector-kept-on-failed-reembedding and
+// stale-removal-rechecks-catalog). Neither needs /mcp: the
 // index is observed through SQL on search.documents, the registration and the change go through
 // REST, the recovery through the CLI.
 
