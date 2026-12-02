@@ -256,5 +256,8 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `build`, `perf`
 - [ ] No secrets, tokens or call payloads are logged or returned to clients.
 - [ ] `CLAUDE.md`, `README.md` and `.env.example` are updated if behaviour, configuration or vocabulary changed.
 - [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema. A new migration ends the cheap way back to 1.0.1 (README, "Going back"): say so in the changelog.
+- [ ] The [Contributor License Agreement](./CLA.md) is signed (CLA Assistant asks on your first pull request).
 
-By contributing you agree that your contributions are licensed under the [MIT License](./LICENSE).
+## Contributor License Agreement
+
+The project is MIT licensed ([LICENSE](./LICENSE)). Every contribution requires the [Contributor License Agreement](./CLA.md): you keep the copyright in your contribution and grant the project owner a licence to use it, including the right to relicense it, and a patent licence. You sign it once, through CLA Assistant: on your first pull request a bot comments with a link, you sign with your GitHub account, and the check turns green. A pull request is merged only when the check is green.

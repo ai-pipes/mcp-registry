@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Changed
+
+- Licensing: the copyright holder in `LICENSE` (and `/usr/share/licenses/mcp-registry/LICENSE` in the image) is Aleksandr Melnik; the licence stays MIT. Contributions now require signing the Contributor License Agreement (`CLA.md`) through CLA Assistant. The published image's `org.opencontainers.image.licenses` label is set to `MIT` explicitly.
+
 ## [2.0.1] - 2026-12-02
 
 ### Security
@@ -118,6 +124,7 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.1...v2.0.0
 [1.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.0...v1.0.1
