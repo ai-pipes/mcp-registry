@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Changed
+
+- `THIRD_PARTY_NOTICES` records the embedding model's origin (`Xenova/multilingual-e5-small`, a conversion of the MIT-licensed `intfloat/multilingual-e5-small`), its licence basis, revision and the SHA-256 of every file; `third_party/go/NOTICES` names each module's licence and now also carries the licence of go-jose's `json` package (BSD-3-Clause, a fork of `encoding/json`).
+
 ## [2.1.0] - 2026-12-03
 
 ### Added
@@ -151,6 +157,7 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v1.0.1...v2.0.0
