@@ -23,6 +23,12 @@ when a Go module linked into the binary is missing, or when a file no longer mat
    third_party/onnxruntime/LICENSE
    third_party/onnxruntime/ThirdPartyNotices.txt
    (third_party/onnxruntime/SOURCE says where they come from and holds their SHA-256.)
+   Telemetry: this build contains Microsoft's 1DS telemetry client with a statically linked libcurl
+   (collector https://mobile.events.data.microsoft.com/OneCollector/1.0), switched ON by default on
+   Linux (onnxruntime/core/platform/posix/telemetry.cc and telemetry_environment.h of v1.30.0; the
+   library imports socket, connect and getaddrinfo). mcp-registry switches it off before the runtime
+   starts (ORT_DISABLE_TELEMETRY=1, then DisableTelemetryEvents); the compat scenario
+   TestSearchMakesNoUnexpectedOutboundConnections checks that the app looks up no outside name.
 
 3. libtokenizers.a, statically linked into the binary: github.com/daulet/tokenizers v1.27.0
    (release asset, SHA-256 pinned in pins.env; its Go module and MIT licence are in

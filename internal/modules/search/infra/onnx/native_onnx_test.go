@@ -168,6 +168,37 @@ func TestLoadReadyAndCloseOnTheRealModel(t *testing.T) {
 	}
 }
 
+// TestTheRuntimeStartsWithItsTelemetryOff: ONNX Runtime 1.30.0's POSIX telemetry (1DS, on by
+// default) is switched off before the environment exists, so it never creates its uploader, its
+// device id or its event cache (under $XDG_CACHE_HOME or $HOME on Linux, ~/Library/Application
+// Support/Microsoft/DeveloperTools/.onnxruntime on macOS). The network side is judged by the compat scenario
+// TestSearchMakesNoUnexpectedOutboundConnections.
+func TestTheRuntimeStartsWithItsTelemetryOff(t *testing.T) {
+	opts := nativeOptions(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv(ortDisableTelemetryVar, "")
+	e := NewLocal(opts)
+	defer func() { _ = e.Close() }()
+	if _, err := e.EmbedQuery(t.Context(), "create an issue"); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv(ortDisableTelemetryVar); got != "1" {
+		t.Fatalf("%s = %q after the load, want 1", ortDisableTelemetryVar, got)
+	}
+	var made []string
+	_ = filepath.WalkDir(home, func(path string, _ os.DirEntry, _ error) error {
+		if path != home {
+			made = append(made, path)
+		}
+		return nil
+	})
+	if len(made) > 0 {
+		t.Fatalf("the runtime wrote telemetry state: %v", made)
+	}
+}
+
 func TestAMissingModelDirectoryOrLibraryIsAFailedLoadNotAPanic(t *testing.T) {
 	good := nativeOptions(t)
 	cases := []struct {
