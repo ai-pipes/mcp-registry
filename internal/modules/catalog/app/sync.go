@@ -19,7 +19,8 @@ type SyncCounts struct {
 
 // SyncCommand synchronises one server. Principal is the admin who pressed the button; nil is the
 // scheduler (or a CLI run without --as): no admin check, and an audit record without an actor
-// (meta via "scheduler") only when the run failed, changed tools or skipped one.
+// (meta via "scheduler") only when the run failed with a failure text other than the server's
+// last_sync_error (domain.ScheduledFailureIsNew), changed tools or skipped one.
 type SyncCommand struct {
 	Principal *Principal
 	Slug      string
@@ -95,12 +96,16 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		}
 		return record(ctx, deps, *cmd.Principal, "server.sync", server.Slug(), meta)
 	}
+	previousError := server.LastSyncError()
 	fail := func(ctx context.Context, failure domain.SyncFailure) (SyncCounts, *kernel.DomainError, error) {
 		if err := deps.Servers.SaveSyncState(ctx, server.Slug(), domain.SyncFailureRecord(failure, startedAt)); err != nil {
 			return SyncCounts{}, nil, err
 		}
-		if err := audit(map[string]any{"error": string(failure)}); err != nil {
-			return SyncCounts{}, nil, err
+		// A scheduled run repeating the failure already on record tells nobody anything new.
+		if !scheduler || domain.ScheduledFailureIsNew(previousError, failure) {
+			if err := audit(map[string]any{"error": string(failure)}); err != nil {
+				return SyncCounts{}, nil, err
+			}
 		}
 		code := domain.CodeSyncFailed
 		if failure == domain.FailureNeedsConnection {
@@ -317,7 +322,7 @@ func logError(deps Deps, msg string, args ...any) {
 
 // SyncAllServers is the scheduler's run: every active server in turn (sequential: a few
 // upstreams, and no burst against them every interval) as the scheduler (no admin; audited
-// without an actor only when a run fails, changes tools or skips one).
+// without an actor only when a run fails differently from the last one, changes tools or skips one).
 // One failure does not stop the others, not even an unexpected one (recorded as internal). The
 // outcomes are in slug order. A cancelled context ends the run early and is returned with the
 // outcomes so far.

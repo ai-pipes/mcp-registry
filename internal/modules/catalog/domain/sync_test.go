@@ -197,3 +197,35 @@ func TestSyncAuditNamesCutsAtFifty(t *testing.T) {
 		t.Fatalf("SyncAuditNameLimit = %d", domain.SyncAuditNameLimit)
 	}
 }
+
+func TestScheduledFailureIsAuditedOnlyWhenItsTextIsNew(t *testing.T) {
+	text := func(f domain.SyncFailure) *string { s := domain.SyncFailureText(f); return &s }
+	stored := func(s string) *string { return &s }
+	cases := []struct {
+		name     string
+		previous *string
+		failure  domain.SyncFailure
+		want     bool
+	}{
+		{"never synchronised", nil, domain.FailureTransport, true},
+		{"after a success (no error stored)", nil, domain.FailureNeedsConnection, true},
+		{"the same failure again", text(domain.FailureTransport), domain.FailureTransport, false},
+		{"another failure", text(domain.FailureTransport), domain.FailureTimeout, true},
+		{"an internal failure after an internal failure", text(domain.FailureInternal), domain.FailureInternal, false},
+		{"a stored text no failure has now", stored("Something older"), domain.FailureTransport, true},
+		{"an empty stored text", stored(""), domain.FailureTransport, true},
+	}
+	for _, c := range cases {
+		if got := domain.ScheduledFailureIsNew(c.previous, c.failure); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Every failure's text is distinct, so a change of failure is always news.
+	for _, a := range allFailures {
+		for _, b := range allFailures {
+			if got := domain.ScheduledFailureIsNew(text(a), b); got != (a != b) {
+				t.Errorf("%s after %s: %v", b, a, got)
+			}
+		}
+	}
+}

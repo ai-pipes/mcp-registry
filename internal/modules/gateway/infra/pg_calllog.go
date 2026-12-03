@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,7 +15,12 @@ import (
 
 // pgCallLog is app.CallLog on gateway.calls (PgCallLog of the TypeScript server). No column holds
 // arguments or results.
-type pgCallLog struct{ pool *pgxpool.Pool }
+type pgCallLog struct {
+	pool *pgxpool.Pool
+	// batch is how many rows one statement of DeleteOlderThan removes at most
+	// (kernel.RetentionBatch; smaller in a test).
+	batch int
+}
 
 var _ app.CallLog = (*pgCallLog)(nil)
 
@@ -112,9 +118,19 @@ func (e fixedError) Error() string { return string(e) }
 // errUnknownOutcome cannot happen with the table's CHECK; it names no value.
 const errUnknownOutcome = fixedError("unknown call outcome in gateway.calls")
 
-// DeleteOlderThan removes the rows that started before t.
+// DeleteOlderThan removes the rows that started before t: in batches of l.batch rows, oldest id
+// first, one statement each, until a batch comes short; a cancelled context stops it between
+// batches.
 func (l *pgCallLog) DeleteOlderThan(ctx context.Context, t time.Time) (int64, error) {
-	tag, err := l.pool.Exec(ctx, `delete from gateway.calls where started_at < $1`, ms(t))
+	return kernel.InBatches(ctx, l.batch, func(ctx context.Context, limit int) (int64, error) {
+		return l.deleteOlderThanStep(ctx, t, limit)
+	})
+}
+
+// deleteOlderThanStep is one batch of DeleteOlderThan.
+func (l *pgCallLog) deleteOlderThanStep(ctx context.Context, t time.Time, limit int) (int64, error) {
+	tag, err := l.pool.Exec(ctx, `delete from gateway.calls where id in (
+		select id from gateway.calls where started_at < $1 order by id limit $2)`, ms(t), limit)
 	if err != nil {
 		return 0, err
 	}

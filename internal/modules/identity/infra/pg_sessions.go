@@ -4,13 +4,19 @@ import (
 	"context"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // pgSessionRepository is app.SessionRepository on identity.sessions.
-type pgSessionRepository struct{ pool *pgxpool.Pool }
+type pgSessionRepository struct {
+	pool *pgxpool.Pool
+	// batch is how many rows one statement of DeleteDead removes at most
+	// (kernel.RetentionBatch; smaller in a test).
+	batch int
+}
 
 var _ app.SessionRepository = (*pgSessionRepository)(nil)
 
@@ -44,8 +50,19 @@ func (r *pgSessionRepository) DeleteByUser(ctx context.Context, userID string) e
 	return err
 }
 
+// DeleteDead deletes in batches of r.batch rows, one statement each, until a batch comes short;
+// a cancelled context stops it between batches.
 func (r *pgSessionRepository) DeleteDead(ctx context.Context, c domain.SessionCutoffs) (int, error) {
-	tag, err := r.pool.Exec(ctx, `delete from identity.sessions where expires_at <= $1 or last_seen_at < $2`,
-		us(c.ExpiresAtOrBefore), us(c.LastSeenBefore))
-	return int(tag.RowsAffected()), err
+	n, err := kernel.InBatches(ctx, r.batch, func(ctx context.Context, limit int) (int64, error) {
+		return r.deleteDeadStep(ctx, c, limit)
+	})
+	return int(n), err
+}
+
+// deleteDeadStep is one batch of DeleteDead.
+func (r *pgSessionRepository) deleteDeadStep(ctx context.Context, c domain.SessionCutoffs, limit int) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `delete from identity.sessions where id_hash in (
+		select id_hash from identity.sessions where expires_at <= $1 or last_seen_at < $2 limit $3)`,
+		us(c.ExpiresAtOrBefore), us(c.LastSeenBefore), limit)
+	return tag.RowsAffected(), err
 }

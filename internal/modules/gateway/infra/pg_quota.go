@@ -4,12 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // pgQuota is app.Quota on gateway.quota (PgQuota of the TypeScript server).
-type pgQuota struct{ pool *pgxpool.Pool }
+type pgQuota struct {
+	pool *pgxpool.Pool
+	// batch is how many rows one statement of DeleteDaysBefore removes at most
+	// (kernel.RetentionBatch; smaller in a test).
+	batch int
+}
 
 var _ app.Quota = (*pgQuota)(nil)
 
@@ -35,9 +41,20 @@ func (q *pgQuota) TryConsume(ctx context.Context, r app.QuotaRequest) (bool, err
 	return granted, nil
 }
 
-// DeleteDaysBefore removes the counters of days before day (YYYY-MM-DD).
+// DeleteDaysBefore removes the counters of days before day (YYYY-MM-DD): in batches of q.batch
+// rows, one statement each, until a batch comes short; a cancelled context stops it between
+// batches. The table's key has three columns, so a batch is picked by ctid (stable within the
+// one statement that reads and deletes it).
 func (q *pgQuota) DeleteDaysBefore(ctx context.Context, day string) (int64, error) {
-	tag, err := q.pool.Exec(ctx, `delete from gateway.quota where day < $1`, day)
+	return kernel.InBatches(ctx, q.batch, func(ctx context.Context, limit int) (int64, error) {
+		return q.deleteDaysBeforeStep(ctx, day, limit)
+	})
+}
+
+// deleteDaysBeforeStep is one batch of DeleteDaysBefore.
+func (q *pgQuota) deleteDaysBeforeStep(ctx context.Context, day string, limit int) (int64, error) {
+	tag, err := q.pool.Exec(ctx, `delete from gateway.quota where ctid = any(array(
+		select ctid from gateway.quota where day < $1::date limit $2))`, day, limit)
 	if err != nil {
 		return 0, err
 	}

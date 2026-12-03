@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -13,5 +14,8 @@ type Stores struct {
 
 // NewPg builds the stores on one pool.
 func NewPg(pool *pgxpool.Pool) Stores {
-	return Stores{CallLog: &pgCallLog{pool: pool}, Quota: &pgQuota{pool: pool}}
+	return Stores{
+		CallLog: &pgCallLog{pool: pool, batch: kernel.RetentionBatch},
+		Quota:   &pgQuota{pool: pool, batch: kernel.RetentionBatch},
+	}
 }

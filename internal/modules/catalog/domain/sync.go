@@ -57,6 +57,15 @@ func SyncFailureText(f SyncFailure) string {
 	}
 }
 
+// ScheduledFailureIsNew reports whether a scheduled synchronisation that failed with f tells an
+// administrator something: its text differs from previous, the server's last_sync_error before
+// this run (nil after a success or before any attempt). Only such a run is audited, so an upstream
+// that stays down leaves one record, not one per scheduled run; the sync state is recorded every
+// time. An administrator's run is always audited.
+func ScheduledFailureIsNew(previous *string, f SyncFailure) bool {
+	return previous == nil || *previous != SyncFailureText(f)
+}
+
 // SyncFailureOfUpstream maps an upstream error kind to the failure; an unknown kind is a
 // transport failure.
 func SyncFailureOfUpstream(k kernel.UpstreamErrorKind) SyncFailure {

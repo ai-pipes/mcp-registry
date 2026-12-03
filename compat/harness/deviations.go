@@ -22,12 +22,13 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided against 1.x (create-user-keeps-role,
-// create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
-// request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
-// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog) and the four 2.1.0 decided
-// against 2.0.1 (csp-base-uri-form-action, scheduler-sync-audit, concurrent-call-limit,
-// reserved-header-names) are the reference behaviour, which the scenarios judge strictly.
+// The registry holds what the next 2.x decides against the reference 2.1.0. The twelve deviations
+// decided against 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving,
+// oauth-state-kept, reindex-wording, request-id-on-refusals, config-errors, audit-login-via,
+// token-429-retry-after, oidc-binding-kept, vector-kept-on-failed-reembedding,
+// stale-removal-rechecks-catalog) and the four 2.1.0 decided against 2.0.1
+// (csp-base-uri-form-action, scheduler-sync-audit, concurrent-call-limit, reserved-header-names)
+// are the reference behaviour, which the scenarios judge strictly.
 type Deviation string
 
 // DeviationInfo is one registry entry.
@@ -37,9 +38,20 @@ type DeviationInfo struct {
 	Description string
 }
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// The deviations decided against 2.1.0.
+const (
+	// DevSchedulerSyncFailureOnce: a scheduled sync that fails with the failure text the server
+	// already has writes no audit record.
+	DevSchedulerSyncFailureOnce Deviation = "scheduler-sync-failure-once"
+	// DevReservedTransportHeaders: the MCP transport's own header names are reserved too.
+	DevReservedTransportHeaders Deviation = "reserved-transport-headers"
+)
+
+// AllDeviations lists every deviation; a test checks that each is used by a scenario.
+var AllDeviations = []DeviationInfo{
+	{DevSchedulerSyncFailureOnce, "every failed scheduled sync writes server.sync (via scheduler) -> only one whose failure text differs from the server's last_sync_error (a first failure, or one after a success or another failure) writes it; a repeat of the same failure writes nothing, last_sync_at and last_sync_error are still recorded"},
+	{DevReservedTransportHeaders, "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version and Last-Event-ID are accepted as upstream header names -> refused with invalid_auth (any case) when a server is created or its header name is changed; a stored one keeps working"},
+}
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"

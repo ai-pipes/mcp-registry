@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -818,6 +819,61 @@ func TestSyncAllServers(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// A scheduled run that fails is audited only when its failure text differs from the server's
+// last_sync_error; the sync state is recorded every time; an admin's run is always audited.
+func TestScheduledSyncFailureIsAuditedOnceUntilItChanges(t *testing.T) {
+	syncRecords := func(h *syncHarness) []kernel.AuditEntry {
+		out := []kernel.AuditEntry{}
+		for _, e := range h.audit.entries {
+			if e.Action == "server.sync" {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	h := newSyncHarness()
+	h.seed(t, authNone, "gitea", nil)
+	transport := kernel.NewUpstreamError(kernel.UpstreamTransport)
+	step := func(p *app.Principal, failure error, at time.Time) {
+		t.Helper()
+		h.upstream.failure = failure
+		h.clock.set(at)
+		_, _ = h.sync(p, "gitea")
+		if st := h.server(t, "gitea"); st.LastSyncAt == nil || !st.LastSyncAt.Equal(at) {
+			t.Fatalf("last_sync_at = %v, want %v", st.LastSyncAt, at)
+		}
+	}
+	metaOf := func(e kernel.AuditEntry) string { return fmt.Sprint(e.Meta["error"], "/", e.Meta["via"]) }
+
+	base := t0
+	at := func(i int) time.Time { return base.Add(time.Duration(i) * time.Minute) }
+	step(nil, transport, at(1)) // first failure: news
+	step(nil, transport, at(2)) // the same: nothing
+	step(nil, transport, at(3)) // the same: nothing
+	if got := syncRecords(h); len(got) != 1 || metaOf(got[0]) != "transport/scheduler" {
+		t.Fatalf("records after a repeated failure: %+v", got)
+	}
+	if got := *h.server(t, "gitea").LastSyncError; got != "Could not reach the upstream" {
+		t.Fatalf("stored = %q", got)
+	}
+	step(nil, kernel.NewUpstreamError(kernel.UpstreamTimeout), at(4))    // another failure: news
+	step(&admin, kernel.NewUpstreamError(kernel.UpstreamTimeout), at(5)) // an admin's run: always
+	step(nil, kernel.NewUpstreamError(kernel.UpstreamTimeout), at(6))    // the admin's failure was the same: nothing
+	h.upstream.tools = []kernel.UpstreamTool{}
+	step(nil, nil, at(7))       // success without a change: nothing
+	step(nil, transport, at(8)) // a failure after a success: news
+	got := syncRecords(h)
+	want := []string{"transport/scheduler", "timeout/scheduler", "timeout/<nil>", "transport/scheduler"}
+	if len(got) != len(want) {
+		t.Fatalf("records = %+v", got)
+	}
+	for i, e := range got {
+		if metaOf(e) != want[i] {
+			t.Fatalf("record %d = %s, want %s (%+v)", i, metaOf(e), want[i], got)
+		}
+	}
 }
 
 type failingList struct{ *fakeServers }
