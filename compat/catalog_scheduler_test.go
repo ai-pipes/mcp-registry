@@ -2,8 +2,7 @@
 
 package compat_test
 
-// The catalog sync the scheduler runs at start, seen from the outside (deviation
-// scheduler-sync-audit): its audit trail and the description limit. Its own stack, restarted once:
+// The catalog sync the scheduler runs at start, seen from the outside (2.1): its audit trail and the description limit. Its own stack, restarted once:
 // the scheduler syncs every active server at start, and only a restart triggers it within a test.
 
 import (
@@ -63,17 +62,6 @@ func TestCatalogSchedulerSync(t *testing.T) {
 	stored := map[string]string{}
 	for _, tl := range after {
 		stored[tl.Name] = tl.Description
-	}
-
-	if !s.Fixed(harness.DevSchedulerSyncAudit) {
-		// 2.0.1: no audit record for a scheduled sync, and the long description is stored.
-		if got := newSyncs(); len(got) != 0 {
-			t.Fatalf("the reference audited a scheduled sync: %+v", got)
-		}
-		if stored["wordy"] != long {
-			t.Fatalf("the reference did not store the long description (%d characters)", len(stored["wordy"]))
-		}
-		return
 	}
 
 	byTarget := map[string]auditEntry{}

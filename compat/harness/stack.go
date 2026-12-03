@@ -35,16 +35,16 @@ import (
 // inspect pgvector/pgvector:pg17`). Dependabot does not watch a Go constant: bump it by hand.
 const dbImage = "pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
 
-// defaultReferenceImage is the reference implementation: the published image 2.0.1, pinned by the
+// defaultReferenceImage is the reference implementation: the published image 2.1.0, pinned by the
 // digest of its multi-arch index (linux/amd64 and linux/arm64; resolved with
-// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:2.0.1`). The harness never pulls
+// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:2.1.0`). The harness never pulls
 // it: `make compat-reference` does (and checks the digest), CI runs that target. The Makefile
 // (REFERENCE_IMAGE) and compat/selfcheck/Dockerfile repeat the value; a test keeps them equal.
 // Dependabot does not watch a Go constant (nor that Makefile line): a new reference is pinned by hand,
 // in all three places, only by the rules for a release of the reference (CONTRIBUTING.md).
 // referenceCLI is how its CLI is invoked.
 const (
-	defaultReferenceImage = "ghcr.io/ai-pipes/mcp-registry:2.0.1@sha256:abdc0762417cb6b12d5ce0ed2fdcf5c1ead82ebec7057d6709811e6ae34fc800"
+	defaultReferenceImage = "ghcr.io/ai-pipes/mcp-registry:2.1.0@sha256:3b15807f5ff2ce6abb870b70493c77a2c2b85e13154b5426376a181b3c2c9175"
 	referenceCLI          = "mcp-registry"
 )
 
@@ -313,8 +313,7 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 		"COOKIE_SECURE": "false",
 		"SECRETS_KEY":   base64.StdEncoding.EncodeToString(key),
 		"LOG_LEVEL":     "debug",
-		// No cap on a person's calls in flight (the reference has none; 2.1 caps them at 8 by
-		// default): scenarios send 20 parallel calls with one token, and the load comparison 50.
+		// No cap on a person's calls in flight (2.1 caps them at 8 by default): scenarios send 20 parallel calls with one token, and the load comparison 50.
 		// The cap itself, the default included, is judged by TestGatewayConcurrentCallLimit on
 		// stacks of its own (Options.Env and Options.Unset override this).
 		"MCP_MAX_CONCURRENT_PER_USER": "0",

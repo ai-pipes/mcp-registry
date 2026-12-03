@@ -128,7 +128,7 @@ jobs:
 
   # The compatibility suite (compat/, tag compat) against the image built from this tree (make
   # compat-image: the image a release ships) with every decided deviation, on both architectures,
-  # each building the image natively on its own runner. The reference (the published 2.0.1, make
+  # each building the image natively on its own runner. The reference (the published 2.1.0, make
   # compat-reference) is pulled too: some scenarios compare with it on the same machine (the stored
   # vectors and the recorded rankings must be equal on arm64 and on amd64), and the database
   # hand-over and upgrade scenarios start from it (the upgrade hands its database to the image under
@@ -165,7 +165,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The reference leg: the same suite with the published 2.0.1 (pinned by digest) as the image under
+  # The reference leg: the same suite with the published 2.1.0 (pinned by digest) as the image under
   # test (make compat-reference-run sets its CLI, an empty COMPAT_FIXED and the upgrade source with
   # its CLI), so every reference branch of a decided deviation stays asserted, and the vector and
   # ranking comparisons are determinism checks. On both architectures.

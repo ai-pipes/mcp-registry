@@ -46,10 +46,7 @@ import (
 )
 
 const (
-	// referenceCSP is the policy of the reference (2.0.1); strictCSP adds base-uri and form-action
-	// (deviation csp-base-uri-form-action).
-	referenceCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
-	strictCSP    = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	strictCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 	immutableCache = "public, max-age=31536000, immutable"
 	restBodyLimit  = 1 << 20
@@ -71,7 +68,7 @@ func platformImage() string { return harness.DefaultImage() }
 // absent (assertSecurityHeaders): a deliberate product security requirement, since they disclose
 // the stack.
 var securityHeaders = map[string]string{
-	"Content-Security-Policy":      referenceCSP,
+	"Content-Security-Policy":      strictCSP,
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Referrer-Policy":              "no-referrer",
@@ -82,12 +79,9 @@ var securityHeaders = map[string]string{
 
 var requestID = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
-func assertSecurityHeaders(t *testing.T, s *harness.Stack, what string, r harness.Response) {
+func assertSecurityHeaders(t *testing.T, what string, r harness.Response) {
 	t.Helper()
 	for name, want := range securityHeaders {
-		if name == "Content-Security-Policy" && s.Fixed(harness.DevCSPBaseURIFormAction) {
-			want = strictCSP
-		}
 		if got := r.Header.Values(name); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: header %s = %q, want exactly %q", what, name, got, want)
 		}
@@ -159,7 +153,7 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 			if r.Status != c.status {
 				t.Fatalf("status %d, want %d (body %.200q)", r.Status, c.status, r.Body)
 			}
-			assertSecurityHeaders(t, s, c.name, r)
+			assertSecurityHeaders(t, c.name, r)
 		})
 	}
 
