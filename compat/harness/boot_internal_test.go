@@ -300,7 +300,7 @@ func TestCheckUpdate(t *testing.T) {
 		{"update without the reference flag", true, "", "", defaultReferenceImage, 0, "COMPAT_REFERENCE=1"},
 		{"update of the default reference", true, "1", "", defaultReferenceImage, 0, ""},
 		{"the default image under test is not the reference", true, "1", "", defaultImage, 0, "reference image is \"" + defaultReferenceImage + "\""},
-		{"the reference by tag alone is not the pinned one", true, "1", "", "ghcr.io/ai-pipes/mcp-registry:2.0.1", 0, "reference image is \"" + defaultReferenceImage + "\""},
+		{"the reference by tag alone is not the pinned one", true, "1", "", "ghcr.io/ai-pipes/mcp-registry:2.1.0", 0, "reference image is \"" + defaultReferenceImage + "\""},
 		{"update of another image with only the flag", true, "1", "", "go-image:1", 0, "reference image is \"" + defaultReferenceImage + "\""},
 		{"update of the named reference image", true, "1", pinnedRef, pinnedRef, 0, ""},
 		{"the default is not the reference once another is named", true, "1", pinnedRef, defaultReferenceImage, 0, "reference image is \"" + pinnedRef + "\""},

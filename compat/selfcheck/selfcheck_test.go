@@ -17,7 +17,7 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 2.0.1 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 2.1.0 pinned by digest; make compat-selfcheck pulls it).
 // The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 
@@ -60,7 +60,7 @@ var distortions = []distortion{
 	{
 		"csp",
 		[]string{"TestPlatformSecurityHeaders/index"},
-		regexp.MustCompile(`index: header Content-Security-Policy = \[[^\]]*img-src 'self' data:"\], want exactly .*frame-ancestors 'none'`),
+		regexp.MustCompile(`index: header Content-Security-Policy = \[[^\]]*form-action 'self'"\], want exactly .*frame-ancestors 'none'`),
 	},
 	{
 		"origin",

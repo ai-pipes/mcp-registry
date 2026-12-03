@@ -11,7 +11,7 @@ package compat_test
 // of the old image's CLI) to the CLI of the image under test (COMPAT_CLI, see harness.DefaultCLI).
 // With the default (the same image on both sides) this is a RESTART test: the app is
 // stopped and started again on its database. It is the real upgrade test when COMPAT_UPGRADE_FROM
-// names an older release: make compat sets the reference (the published 2.0.1, REFERENCE_IMAGE in
+// names an older release: make compat sets the reference (the published 2.1.0, REFERENCE_IMAGE in
 // the Makefile, CLI mcp-registry) with the image built from this tree under test, so every new
 // migration of 2.x is judged on the data the last release wrote; under make compat-reference-run
 // both sides are the reference and it is a restart test. The scenario assumes nothing about the old

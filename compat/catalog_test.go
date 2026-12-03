@@ -1589,10 +1589,9 @@ func TestCatalogValidation(t *testing.T) {
 		catalogGoldenCase(t, "hidden_missing", admin.Do(t, "PUT", "/api/servers/"+slug+"/tools/a/hidden", map[string]any{}), 422)
 	})
 
-	// reserved-header-names: the reference accepts any well-formed header name; the decided
-	// behaviour refuses one the HTTP layer, a proxy or request tracing owns (Host, Cookie,
-	// X-Forwarded-*, Proxy-*, ...) when the form chooses it. A server stored with one before keeps
-	// syncing, sending it and saving unchanged on both.
+	// A header name the HTTP layer, a proxy or request tracing owns (Host, Cookie, X-Forwarded-*,
+	// Proxy-*, ...) is refused when the form chooses it. A server stored with one before keeps
+	// syncing, sending it and saving unchanged.
 	t.Run("a reserved header name", func(t *testing.T) {
 		rup := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("a")})
 		rslug := harness.Unique("reserved")
@@ -1603,25 +1602,16 @@ func TestCatalogValidation(t *testing.T) {
 		put := admin.Do(t, "PUT", "/api/servers/"+rslug, catalogPutBody(stored, toReserved))
 		cslug := harness.Unique("reserved")
 		create := admin.Do(t, "POST", "/api/servers", fakes.ServerInput(up, cslug, "shared_secret", fakes.WithHeader("Host", "{secret}")))
-		if s.Fixed(harness.DevReservedHeaderNames) {
-			catalogExpectError(t, "PUT X-Forwarded-For", put, 422, "invalid_auth|header name X-Forwarded-For is reserved")
-			if got := catalogGet(t, admin, rslug); !reflect.DeepEqual(got, stored) {
-				t.Fatalf("a refused update changed the server: %+v vs %+v", got, stored)
-			}
-			catalogExpectError(t, "POST Host", create, 422, "invalid_auth|header name Host is reserved")
-			if r := admin.Do(t, "GET", "/api/servers/"+cslug, nil); r.Status != 404 {
-				t.Fatalf("a refused create made the server: %d", r.Status)
-			}
-			// A server stored with the name before the rule existed.
-			execSQL(t, s, `update catalog.servers set auth = jsonb_set(jsonb_set(auth, '{header}', '"X-Forwarded-For"'), '{template}', '"{secret}"') where slug = $1`, rslug)
-		} else {
-			if put.Status != 200 {
-				t.Fatalf("PUT X-Forwarded-For: %d %.300s", put.Status, put.Body)
-			}
-			if create.Status != 201 {
-				t.Fatalf("POST Host: %d %.300s", create.Status, create.Body)
-			}
+		catalogExpectError(t, "PUT X-Forwarded-For", put, 422, "invalid_auth|header name X-Forwarded-For is reserved")
+		if got := catalogGet(t, admin, rslug); !reflect.DeepEqual(got, stored) {
+			t.Fatalf("a refused update changed the server: %+v vs %+v", got, stored)
 		}
+		catalogExpectError(t, "POST Host", create, 422, "invalid_auth|header name Host is reserved")
+		if r := admin.Do(t, "GET", "/api/servers/"+cslug, nil); r.Status != 404 {
+			t.Fatalf("a refused create made the server: %d", r.Status)
+		}
+		// A server stored with the name before the rule existed.
+		execSQL(t, s, `update catalog.servers set auth = jsonb_set(jsonb_set(auth, '{header}', '"X-Forwarded-For"'), '{template}', '"{secret}"') where slug = $1`, rslug)
 		current := catalogGet(t, admin, rslug)
 		if current.Auth["header"] != "X-Forwarded-For" || !current.SecretSet {
 			t.Fatalf("stored auth %v, secretSet %v", current.Auth, current.SecretSet)
