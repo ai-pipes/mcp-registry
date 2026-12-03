@@ -11,6 +11,9 @@ func TestReservedHeaderNamesAreRefused(t *testing.T) {
 	refused := []string{
 		"Host", "COOKIE", "Content-Length", "transfer-encoding", "Connection", "Upgrade", "TE", "Trailer",
 		"Keep-Alive", "x-request-id", "X-Forwarded-For", "x-forwarded-host", "Proxy-Authorization", "proxy-connection",
+		// the MCP transport's own headers
+		"Content-Type", "content-type", "Accept", "ACCEPT", "Mcp-Session-Id", "mcp-session-id",
+		"Mcp-Protocol-Version", "MCP-PROTOCOL-VERSION", "Last-Event-ID", "last-event-id",
 	}
 	for _, h := range refused {
 		for _, auth := range []domain.AuthMode{sharedMode(h, "{secret}"), patMode(h, "{secret}"), withHeader(oauthMode(baseOAuth()), h)} {
@@ -18,7 +21,11 @@ func TestReservedHeaderNamesAreRefused(t *testing.T) {
 			wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
 		}
 	}
-	for _, h := range []string{"Authorization", "X-Api-Key", "Private-Token", "Proxy", "Forwarded", "X-Forwarded", "Hosts", "Tea"} {
+	accepted := []string{
+		"Authorization", "X-Api-Key", "Private-Token", "Proxy", "Forwarded", "X-Forwarded", "Hosts", "Tea",
+		"Accept-Language", "Content-Types", "Mcp-Session", "Mcp-Session-Ids", "Last-Event",
+	}
+	for _, h := range accepted {
 		if _, err := domain.NewServer(withAuth(sharedMode(h, "{secret}"))); err != nil {
 			t.Fatalf("%s: %v", h, err)
 		}
@@ -76,6 +83,18 @@ func TestStoredReservedHeaderStillLoads(t *testing.T) {
 	// moving to another reserved name is refused
 	_, err := s.Update(domain.Changes{Auth: domain.Some(patMode("Host", "{secret}"))}, t1)
 	wantMsg(t, err, "invalid_auth", "header name Host is reserved")
+}
+
+func TestStoredTransportHeaderStillLoads(t *testing.T) {
+	s := storedWithHeader("Mcp-Session-Id")
+	if h := domain.HeaderFor(s.Auth(), kernel.NewSecret("k")); h["Mcp-Session-Id"].Reveal() != "k" {
+		t.Fatalf("header not built: %v", h)
+	}
+	if _, err := s.Update(domain.Changes{Auth: domain.Some(sharedMode("mcp-session-id", "Bearer {secret}"))}, t1); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Update(domain.Changes{Auth: domain.Some(sharedMode("Accept", "{secret}"))}, t1)
+	wantMsg(t, err, "invalid_auth", "header name Accept is reserved")
 }
 
 func withHeader(m domain.AuthMode, h string) domain.AuthMode {

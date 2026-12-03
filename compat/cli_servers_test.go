@@ -283,12 +283,33 @@ func TestCLIServers(t *testing.T) {
 			t.Fatalf("the scheduler's sync without a connection: %+v", sch)
 		}
 		failed := cliSyncAudit(t, s, slug)
-		// The run without --as is the scheduler's: its failure is recorded too, without an actor.
-		cliMetaIs(t, failed[len(failed)-2], `{"error":"needs_connection"}`)
-		last := failed[len(failed)-1]
-		cliMetaIs(t, last, `{"error":"needs_connection","via":"scheduler"}`)
-		if last.ActorID != nil {
-			t.Fatalf("the scheduler's record names an actor: %s", *last.ActorID)
+		if s.Fixed(harness.DevSchedulerSyncFailureOnce) {
+			// The run without --as is the scheduler's: it failed as the administrator's run before
+			// it did (the same last_sync_error), so it writes no new record.
+			cliMetaIs(t, failed[len(failed)-1], `{"error":"needs_connection"}`)
+			if failed[len(failed)-1].ActorID == nil {
+				t.Fatalf("the last record is not the administrator's: %+v", failed[len(failed)-1])
+			}
+			// A second scheduled run with the same failure writes nothing either, and its attempt
+			// is still recorded on the server.
+			before := catalogGet(t, owner, slug).LastSyncAt
+			if sch := s.CLI(t, "", "sync", slug); sch.Code != 1 {
+				t.Fatalf("the second scheduled sync: %+v", sch)
+			}
+			if again := cliSyncAudit(t, s, slug); len(again) != len(failed) {
+				t.Fatalf("a repeated scheduled failure wrote %d record(s)", len(again)-len(failed))
+			}
+			if after := catalogGet(t, owner, slug).LastSyncAt; before == nil || after == nil || *after == *before {
+				t.Fatalf("last_sync_at not recorded for the repeated failure: %v -> %v", before, after)
+			}
+		} else {
+			// The run without --as is the scheduler's: its failure is recorded too, without an actor.
+			cliMetaIs(t, failed[len(failed)-2], `{"error":"needs_connection"}`)
+			last := failed[len(failed)-1]
+			cliMetaIs(t, last, `{"error":"needs_connection","via":"scheduler"}`)
+			if last.ActorID != nil {
+				t.Fatalf("the scheduler's record names an actor: %s", *last.ActorID)
+			}
 		}
 		if v := catalogGet(t, owner, slug); v.syncError() != catalogMsgNeedsConnection || v.ToolCount != 0 {
 			t.Fatalf("server after the refused sync: %+v", v)

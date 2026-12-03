@@ -5,11 +5,27 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
-// Prune deletes audit records written before olderThan and returns how many.
+// pruneBatch is how many records one statement of Prune removes at most (a variable only so the
+// integration test can make it small).
+var pruneBatch = kernel.RetentionBatch
+
+// Prune deletes audit records written before olderThan and returns how many: in batches of
+// kernel.RetentionBatch records, oldest id first, one statement each, until a batch comes short;
+// a cancelled context stops it between batches.
 func Prune(ctx context.Context, pool *pgxpool.Pool, olderThan time.Time) (int64, error) {
-	tag, err := pool.Exec(ctx, `delete from platform.audit_log where at < $1`, olderThan)
+	return kernel.InBatches(ctx, pruneBatch, func(ctx context.Context, limit int) (int64, error) {
+		return pruneStep(ctx, pool, olderThan, limit)
+	})
+}
+
+// pruneStep is one batch of Prune.
+func pruneStep(ctx context.Context, pool *pgxpool.Pool, olderThan time.Time, limit int) (int64, error) {
+	tag, err := pool.Exec(ctx, `delete from platform.audit_log where id in (
+		select id from platform.audit_log where at < $1 order by id limit $2)`, olderThan, limit)
 	if err != nil {
 		return 0, err
 	}

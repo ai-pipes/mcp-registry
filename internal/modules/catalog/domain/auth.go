@@ -111,12 +111,15 @@ func checkHeader(header, template string) error {
 
 // reservedHeaders are header names an admin may not choose: the HTTP layer, a proxy in front of
 // the upstream or the upstream's own request tracing decide them, and a value of the gateway's
-// there could smuggle a request or pass for something a proxy vouched for. Compared without case;
+// there could smuggle a request or pass for something a proxy vouched for. The MCP transport's
+// own headers (Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID) are
+// the upstream client's: a second value would break or hijack the session. Compared without case;
 // reservedHeaderPrefixes cover whole families (Proxy-Authorization, X-Forwarded-For...).
 var (
 	reservedHeaders = []string{
 		"host", "cookie", "content-length", "transfer-encoding", "connection", "upgrade", "te",
 		"trailer", "keep-alive", "x-request-id",
+		"content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id",
 	}
 	reservedHeaderPrefixes = []string{"proxy-", "x-forwarded-"}
 )

@@ -29,9 +29,9 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 	return Adapters{
 		Users:           &pgUserRepository{pool},
 		Tokens:          &pgTokenRepository{pool},
-		Sessions:        &pgSessionRepository{pool},
+		Sessions:        &pgSessionRepository{pool: pool, batch: kernel.RetentionBatch},
 		PendingLogins:   &pgPendingLoginRepository{pool},
-		LoginLinks:      &pgLoginLinkRepository{pool},
+		LoginLinks:      &pgLoginLinkRepository{pool: pool, batch: kernel.RetentionBatch},
 		Hasher:          NewSHA256Hasher(),
 		Random:          NewCryptoRandom(),
 		TokenLimiter:    NewLimiter(30, 60, 60, clock),

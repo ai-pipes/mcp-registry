@@ -7,6 +7,15 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - `THIRD_PARTY_NOTICES` records the embedding model's origin (`Xenova/multilingual-e5-small`, a conversion of the MIT-licensed `intfloat/multilingual-e5-small`), its licence basis, revision and the SHA-256 of every file; `third_party/go/NOTICES` names each module's licence and now also carries the licence of go-jose's `json` package (BSD-3-Clause, a fork of `encoding/json`).
+- A scheduled catalog synchronisation (and `mcp-registry sync <slug>` without `--as`) that fails writes its `server.sync` audit record only when its failure differs from the server's previous `last_sync_error` (a first failure, one after a success, or a different failure); the same failure repeated writes nothing new, so an upstream that stays down no longer adds a record on every run. `last_sync_at` and `last_sync_error` are still updated every time, and a sync an administrator starts is audited as before.
+
+### Fixed
+
+- The daily retention deletes (call log, quota counters, expired sessions and sign-in links, delivered outbox events, audit records) remove at most 10 000 rows per statement and repeat until done, so a large backlog no longer runs as one long statement that `DB_STATEMENT_TIMEOUT_MS` can cancel or that holds its locks for the whole delete.
+
+### Security
+
+- The MCP transport's own header names are reserved for upstream auth too: `Content-Type`, `Accept`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `Last-Event-ID`, in any case, are refused when a server is created or its header name is changed (422 `invalid_auth`, `header name <Name> is reserved`). A server already stored with such a name keeps working, and saving it with the name unchanged is accepted.
 
 ## [2.1.0] - 2026-12-03
 

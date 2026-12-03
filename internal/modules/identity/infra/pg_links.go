@@ -4,12 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // pgLoginLinkRepository is app.LoginLinkRepository on identity.login_links.
-type pgLoginLinkRepository struct{ pool *pgxpool.Pool }
+type pgLoginLinkRepository struct {
+	pool *pgxpool.Pool
+	// batch is how many rows one statement of DeleteExpired removes at most
+	// (kernel.RetentionBatch; smaller in a test).
+	batch int
+}
 
 var _ app.LoginLinkRepository = (*pgLoginLinkRepository)(nil)
 
@@ -34,7 +40,18 @@ func (r *pgLoginLinkRepository) DeleteByUser(ctx context.Context, userID string)
 	return err
 }
 
+// DeleteExpired deletes in batches of r.batch rows, one statement each, until a batch comes short;
+// a cancelled context stops it between batches.
 func (r *pgLoginLinkRepository) DeleteExpired(ctx context.Context, now time.Time) (int, error) {
-	tag, err := r.pool.Exec(ctx, `delete from identity.login_links where expires_at <= $1`, us(now))
-	return int(tag.RowsAffected()), err
+	n, err := kernel.InBatches(ctx, r.batch, func(ctx context.Context, limit int) (int64, error) {
+		return r.deleteExpiredStep(ctx, now, limit)
+	})
+	return int(n), err
+}
+
+// deleteExpiredStep is one batch of DeleteExpired.
+func (r *pgLoginLinkRepository) deleteExpiredStep(ctx context.Context, now time.Time, limit int) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `delete from identity.login_links where code_hash in (
+		select code_hash from identity.login_links where expires_at <= $1 limit $2)`, us(now), limit)
+	return tag.RowsAffected(), err
 }

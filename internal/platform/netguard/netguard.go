@@ -40,7 +40,7 @@ var deniedPrefixes = []netip.Prefix{
 
 // Denied reports whether ip is an address the gateway must not connect to: loopback, private,
 // link-local, multicast, unspecified, and deniedPrefixes (0/8, CGNAT, 192.0.0/24, 198.18/15,
-// 240/4, NAT64, 6to4, IPv4-compatible, Teredo, site-local). An IPv4-mapped IPv6 address is
+// 240/4, NAT64, 6to4, SIIT ::ffff:0:0:0/96, IPv4-compatible, Teredo, site-local). An IPv4-mapped IPv6 address is
 // judged as its IPv4 address and an IPv6 zone is ignored; the zero Addr is denied.
 func Denied(ip netip.Addr) bool {
 	// Prefix.Contains and the predicates compare the zone too: without this, "::%lo0" would pass.
