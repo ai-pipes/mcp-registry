@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/daulet/tokenizers v1.27.0
+	github.com/google/licensecheck v0.3.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

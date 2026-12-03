@@ -124,8 +124,23 @@ The Go image ships the licence texts of everything it redistributes in `/usr/sha
 - A dependency of the web UI changes (`apps/web/package.json`, the lockfile): `pnpm install`, then `go run ./tools/notices web`. The file records a hash of the lockfile entries it was made from, so a transitive change fails too. A Dependabot pull request of either kind stays red until a maintainer pushes the regenerated file to it.
 - The ONNX Runtime pin changes (`pins.env`): set `ORT_NOTICES_WHEEL_URL` and `ORT_NOTICES_WHEEL_SHA256` to a PyPI wheel of the same release (any platform: the two text files are the same), then `go run ./tools/notices onnxruntime`.
 - The tokenizers pin changes (`pins.env`): `git clone --depth 1 --branch v<version> https://github.com/daulet/tokenizers <dir>`, then `go run ./tools/notices rust <dir>` (needs `cargo`, which downloads the crate sources).
+- The embedding model pin changes (`MODEL_*` in `pins.env`): update section 4 of `THIRD_PARTY_NOTICES` (revision, every file with its SHA-256, and the licence basis if the source model or its licence changed); `TestTheOverviewRecordsTheModelPins` fails until it matches.
 
 Nothing is downloaded at image build time. A component that is not covered by a generated file (a new kind of native dependency, a crate without a licence file) gets an entry in `THIRD_PARTY_NOTICES` by hand.
+
+### Licence policy
+
+Every component the image redistributes must carry a licence the project allows. Each generated heading names the component, its version and its licence as an SPDX expression: for Go modules the tool identifies it from the licence texts (`github.com/google/licensecheck`; `NOASSERTION` when a licence file is not recognised), for Rust crates it is the manifest's `license`, for npm packages what `pnpm licenses list` reports; ONNX Runtime's `LICENSE` is identified when the test runs. `TestEveryShippedComponentHasAnAllowedLicence` (in `make go-verify`) judges them with the core policy (`corePolicy` in `tools/notices/licences.go`):
+
+- Allowed: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `Unicode-DFS-2016`, `MPL-2.0`. MPL-2.0 is allowed in the MIT core only; a future enterprise edition gets its own, stricter `Policy` value.
+- `A OR B` passes when one part is allowed, `A AND B` only when every part is. GPL, LGPL, AGPL, SSPL, anything else and anything unidentified fails, naming the package and its version.
+- Accepted one by one (`corePolicy.Exceptions`, exact name and version, with the reason): `@fontsource-variable/inter@5.3.0` under `OFL-1.1` (the Inter font of the web UI; the SIL Open Font License governs the font files and permits bundling them with any software). A new version of an excepted package is judged again; an exception that no longer matches fails as stale.
+
+When a new or updated dependency fails:
+
+1. Read the message: it names the component, its version, the file it comes from and the licence expression.
+2. `NOASSERTION` or an obviously wrong id is an identification miss: look at the licence files the notices list for it. Fix the identification in the tool (a licence file the classifier cannot read, a notice file mistaken for a licence), never by editing the generated file.
+3. A correctly identified licence outside the list is a decision for the maintainer, not for the pull request: pick another package or version, or ask for the licence to be allowed (or for a per-package exception with its reason). Do not add it to `Allowed` or `Exceptions` to get green.
 
 ## Releasing
 

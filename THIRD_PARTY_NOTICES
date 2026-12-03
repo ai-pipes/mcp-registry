@@ -7,11 +7,14 @@ every third-party component the Go image redistributes and where its licence tex
 third_party/ directory named below are next to it, at /usr/share/licenses/mcp-registry/. In the
 repository the same files are at the root and under third_party/. The generated files are made by
 `go run ./tools/notices ...` (CONTRIBUTING.md, "Third-party notices"); tests in tools/notices fail
-when a Go module linked into the binary is missing, or when a file no longer matches its pin.
+when a Go module linked into the binary is missing, when a file no longer matches its pin, or when
+a component's licence is not one the project's licence policy allows (each generated heading
+names the component's licence as an SPDX expression).
 
 1. Go modules compiled into /usr/local/bin/mcp-registry
    Every module the binary links (build tag onnx, linux/amd64 and linux/arm64) with the licence
-   files of its module, and the licence of the Go standard library and runtime:
+   files of its module (and of its linked packages that carry their own, such as go-jose's json),
+   and the licence of the Go standard library and runtime:
    third_party/go/NOTICES
 
 2. ONNX Runtime 1.30.0 (CPU) - MIT, Copyright (c) Microsoft Corporation
@@ -43,11 +46,24 @@ when a Go module linked into the binary is missing, or when a file no longer mat
       the crate ships no licence file).
    The MIT licence text for both follows at the end of this file.
 
-4. Model Xenova/multilingual-e5-small (ONNX, q8), a conversion of intfloat/multilingual-e5-small
-   - MIT, as both model cards declare (no copyright line is published with the model). Files under
-   /app/models, downloaded at build time at a pinned revision and checked by SHA-256
-   (internal/modules/search/infra/onnx/native/fetch-model.sh, pins.env).
-   Source: https://huggingface.co/Xenova/multilingual-e5-small
+4. Model Xenova/multilingual-e5-small (ONNX, q8 quantised weights), the embedding model under
+   /app/models/Xenova/multilingual-e5-small - MIT.
+   Origin: the Hugging Face repository https://huggingface.co/Xenova/multilingual-e5-small at
+   revision 761b726dd34fb83930e26aab4e9ac3899aa1fa78, a conversion to ONNX for Transformers.js of intfloat/multilingual-e5-small
+   (https://huggingface.co/intfloat/multilingual-e5-small); its model card names that model as its
+   base (base_model: intfloat/multilingual-e5-small).
+   Licence basis: intfloat/multilingual-e5-small is MIT licensed (its model card: license: mit).
+   The Xenova repository states no licence of its own; its files are a format conversion and
+   quantisation of the MIT-licensed weights and are redistributed here under that MIT licence. No
+   copyright line is published with either model.
+   Pinned files (path in the repository, SHA-256), downloaded at image build time and checked
+   (internal/modules/search/infra/onnx/native/fetch-model.sh; pins.env is the source of these
+   values and a test of tools/notices keeps this list equal to it):
+     config.json                 cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1
+     special_tokens_map.json     d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7
+     tokenizer_config.json       a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b
+     tokenizer.json              0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+     onnx/model_quantized.onnx   f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193
    The MIT licence text follows at the end of this file.
 
 5. The web UI (/app/web): the npm packages its bundle is built from (React, Base UI, TanStack

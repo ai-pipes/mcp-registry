@@ -33,7 +33,7 @@ func TestEveryLinkedGoModuleIsInTheNotices(t *testing.T) {
 	}
 	text := read(t, goNotices)
 	for _, m := range mods {
-		if !strings.Contains(text, rule+goHeading(m)+"\n") {
+		if !strings.Contains(text, rule+goHeading(m)+" - ") {
 			t.Errorf("%s does not name %s: run `go run ./tools/notices go`", goNotices, goHeading(m))
 		}
 	}
