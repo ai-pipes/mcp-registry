@@ -144,3 +144,32 @@ func TestErrTokenRefused(t *testing.T) {
 		t.Fatalf("ErrTokenRefused = %+v", e)
 	}
 }
+
+func TestLoginTooOld(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	for _, tc := range []struct {
+		name string
+		last *time.Time
+		max  time.Duration
+		want bool
+	}{
+		{"off", at(1000 * day), 0, false},
+		{"off, never signed in", nil, 0, false},
+		{"never signed in", nil, day, true},
+		{"recent", at(time.Hour), day, false},
+		{"exactly the limit", at(day), day, false},
+		{"one nanosecond over", at(day + 1), day, true},
+	} {
+		if got := domain.LoginTooOld(tc.last, now, tc.max); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRejectTextOfALoginTooOld(t *testing.T) {
+	if got := domain.RejectText(domain.RejectLoginTooOld, "https://x/tokens"); got != "sign in to the web UI to keep your tokens working" {
+		t.Fatalf("text = %q", got)
+	}
+}

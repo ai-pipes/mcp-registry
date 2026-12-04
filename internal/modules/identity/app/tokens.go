@@ -195,6 +195,9 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 	if domain.IsAccessSuspended(user) {
 		return reject(domain.RejectText(domain.RejectSuspended, deps.TokensURL))
 	}
+	if domain.LoginTooOld(user.LastLoginAt, now, deps.MaxLoginAge) {
+		return reject(domain.RejectText(domain.RejectLoginTooOld, deps.TokensURL))
+	}
 	if domain.ShouldTouchLastUsed(record.LastUsedAt, now) {
 		if err := deps.Tokens.Touch(ctx, record.ID, now); err != nil {
 			return domain.Principal{}, err

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -203,5 +204,45 @@ func TestOIDCConfigComesFromTheConfiguration(t *testing.T) {
 	if got.Issuer != "https://idp.example" || got.ClientID != "cid" || got.ClientSecret.Reveal() != "csecret" ||
 		got.RedirectURI != "https://gw.example.com/api/auth/callback" || got.Scopes != "openid profile roles" || got.GroupsClaim != "roles" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// OIDC_MAX_LOGIN_AGE_DAYS counts only with OIDC configured; without it the server starts and one
+// warning says the setting is ignored (the sign-in link record that follows is not this test's).
+func TestMaxLoginAgeIsOffWithoutOIDCAndWarnsOnce(t *testing.T) {
+	cfg := config.Config{PublicURL: "http://localhost:3000", OIDCMaxLoginAgeDays: 7}
+	if got := maxLoginAge(cfg); got != 0 {
+		t.Fatalf("maxLoginAge without OIDC = %v", got)
+	}
+	var buf bytes.Buffer
+	w := identityWiring{rt: Runtime{Config: cfg, Logger: logging.New("info", &buf)}, deps: idapp.Deps{Users: &failingUsers{}}}
+	w.firstStart(context.Background())
+	n := 0
+	for _, r := range records(t, &buf) {
+		if r["msg"] == msgMaxLoginAgeIgnored {
+			n++
+			if r["level"] != float64(40) {
+				t.Errorf("level = %v, want warn", r["level"])
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("warnings = %d, want 1; log: %s", n, buf.String())
+	}
+}
+
+func TestMaxLoginAgeWithOIDCIsInDaysAndSilent(t *testing.T) {
+	var buf bytes.Buffer
+	w := oidcWiring(&buf, localAdminUsers{})
+	w.rt.Config.OIDCMaxLoginAgeDays = 3
+	if got := maxLoginAge(w.rt.Config); got != 72*time.Hour {
+		t.Fatalf("maxLoginAge = %v", got)
+	}
+	w.firstStart(context.Background())
+	if strings.Contains(buf.String(), msgMaxLoginAgeIgnored) {
+		t.Fatalf("warned with OIDC configured: %s", buf.String())
+	}
+	if got := maxLoginAge(config.Config{OIDC: w.rt.Config.OIDC}); got != 0 {
+		t.Fatalf("not set = %v", got)
 	}
 }

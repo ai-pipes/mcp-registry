@@ -346,3 +346,43 @@ func TestSuspensionFailuresPropagate(t *testing.T) {
 		}
 	})
 }
+
+const loginTooOldText = "sign in to the web UI to keep your tokens working"
+
+func TestAuthenticateTokenRefusesWhenTheLastLoginIsTooOld(t *testing.T) {
+	f := newFixture()
+	f.Deps.MaxLoginAge = 24 * time.Hour
+	_, tok := memberWithToken(t, f)
+	f.Clock.Advance(24 * time.Hour) // exactly the limit still works
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	f.Clock.Advance(time.Second)
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	e := wantCode(t, err, domain.CodeInvalidToken)
+	if e.Challenge != loginTooOldText || e.Message != loginTooOldText {
+		t.Fatalf("error = %+v", e)
+	}
+	if len(f.TokenLimiter.Hits) != 1 {
+		t.Fatalf("limiter hits = %d, want 1", len(f.TokenLimiter.Hits))
+	}
+	if f.Store.tokens[0].RevokedAt != nil {
+		t.Fatal("the rule revoked the token")
+	}
+	// A sign-in brings it back.
+	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("after a sign-in: %v", err)
+	}
+}
+
+func TestAuthenticateTokenAcceptsAnOldLoginWithoutTheSetting(t *testing.T) {
+	f := newFixture()
+	_, tok := memberWithToken(t, f)
+	f.Clock.Advance(60 * 24 * time.Hour)
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+}

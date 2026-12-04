@@ -57,6 +57,7 @@ type Config struct {
 	OIDC                     *OIDCClient
 	OIDCLoginGroup           string
 	OIDCAdminGroup           string
+	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes               string
 	OIDCGroupsClaim          string
 	SyncIntervalHours        int
@@ -242,6 +243,7 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCLoginGroup = stringVar(set, "OIDC_LOGIN_GROUP", "mcp-users")
 	cfg.OIDCAdminGroup = stringVar(set, "OIDC_ADMIN_GROUP", "mcp-admins")
+	cfg.OIDCMaxLoginAgeDays = intVar(set, "OIDC_MAX_LOGIN_AGE_DAYS", 0, 1, 3650, c)
 
 	var scopes []string
 	for _, s := range scopeSplit.Split(stringVar(set, "OIDC_SCOPES", defaultOIDCScopes), -1) {

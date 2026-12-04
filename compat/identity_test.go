@@ -1888,3 +1888,58 @@ func TestIdentityDefaultRateLimits(t *testing.T) {
 		}
 	})
 }
+
+// Decided max-login-age: with OIDC, OIDC_MAX_LOGIN_AGE_DAYS refuses the tokens of a person who has
+// not signed in that long (the reference ignores the variable); the next sign-in brings them back.
+// Without OIDC the setting is ignored on both images and the server starts.
+func TestIdentityMaxLoginAge(t *testing.T) {
+	const text = "sign in to the web UI to keep your tokens working"
+	t.Run("with OIDC a token of a person who has not signed in for too long is refused", func(t *testing.T) {
+		idp := fakes.StartIdP(t)
+		s := harness.Start(t, harness.Options{OIDC: idp, Env: map[string]string{"OIDC_MAX_LOGIN_AGE_DAYS": "1"}})
+		sub := harness.Unique("stale")
+		member := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Stan", "mcp-users"))
+		me := whoami(t, member)
+		token := member.Token(t, harness.Unique("tok"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the new token: %d", r.Status)
+		}
+		execSQL(t, s, `update identity.users set last_login_at = now() - interval '2 days' where id = $1::uuid`, me.UserID)
+		r := identityMCPInitialize(t, s.Anonymous(), token)
+		if s.Fixed(harness.DevMaxLoginAge) {
+			if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+				t.Fatalf("the token of a person with an old sign-in: %d %q", r.Status, got)
+			}
+			var body struct {
+				Error struct{ Code, Message string }
+			}
+			r.JSON(t, "ErrorBody", &body)
+			if body.Error.Code != "invalid_token" || body.Error.Message != text {
+				t.Fatalf("the token of a person with an old sign-in: %+v", body)
+			}
+			if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid and revoked_at is not null`, me.UserID); n != 0 {
+				t.Fatalf("%d tokens were revoked", n)
+			}
+			// A sign-in brings the same token back.
+			loginViaIDP(t, s, idp, identityLoginPerson(sub, "Stan", "mcp-users"))
+			if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+				t.Fatalf("the token after a sign-in: %d", r.Status)
+			}
+		} else if r.Status != 200 {
+			t.Fatalf("the reference refused a token after an old sign-in: %d", r.Status)
+		}
+	})
+
+	t.Run("without OIDC the setting is ignored and the server starts", func(t *testing.T) {
+		s := harness.Start(t, harness.Options{Env: map[string]string{"OIDC_MAX_LOGIN_AGE_DAYS": "1"}})
+		token := identityCLIToken(t, s, harness.Unique("nooidc"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the token without OIDC: %d", r.Status)
+		}
+		logs := s.Logs(t)
+		warned := strings.Contains(logs, "OIDC_MAX_LOGIN_AGE_DAYS is ignored: OIDC is not configured")
+		if s.Fixed(harness.DevMaxLoginAge) != warned {
+			t.Fatalf("warn record present = %v, want %v", warned, s.Fixed(harness.DevMaxLoginAge))
+		}
+	})
+}

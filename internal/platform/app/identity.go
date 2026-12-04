@@ -21,6 +21,7 @@ import (
 const (
 	msgFirstStartLink        = "first start: open this one-time link within 15 minutes to sign in as admin"
 	msgFirstStartFailed      = "first start: could not issue the sign-in link"
+	msgMaxLoginAgeIgnored    = "OIDC_MAX_LOGIN_AGE_DAYS is ignored: OIDC is not configured"
 	msgLocalAdminEnabled     = "local-admin is enabled while OIDC is configured: disable it once an OIDC admin can sign in"
 	msgLocalAdminCheckFailed = "first start: could not check whether local-admin is enabled"
 	msgSessionRetentionDone  = "session retention: done"
@@ -89,9 +90,18 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Random:       pg.Random,
 		TokenLimiter: pg.TokenLimiter, LinkLimiter: pg.LinkLimiter, CallbackLimiter: pg.CallbackLimiter,
 		Audit: rt.Audit, Clock: rt.Clock,
-		TokenMaxDays: cfg.APITokenMaxDays, TokensURL: resolveURL(cfg.PublicURL, "/tokens"),
+		TokenMaxDays: cfg.APITokenMaxDays, MaxLoginAge: maxLoginAge(cfg), TokensURL: resolveURL(cfg.PublicURL, "/tokens"),
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps)}
+}
+
+// maxLoginAge is OIDC_MAX_LOGIN_AGE_DAYS as the use cases' rule; without OIDC the setting has no
+// effect (firstStart says so).
+func maxLoginAge(cfg config.Config) time.Duration {
+	if cfg.OIDC == nil {
+		return 0
+	}
+	return time.Duration(cfg.OIDCMaxLoginAgeDays) * 24 * time.Hour
 }
 
 // module is what identity adds to the server: its routes with the session guards injected, the
@@ -122,6 +132,9 @@ func (w identityWiring) module() Module {
 // gets one warning. A failure is logged without its text and the server still starts; without
 // OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
+	if w.rt.Config.OIDC == nil && w.rt.Config.OIDCMaxLoginAgeDays != 0 {
+		w.rt.Logger.Warn(msgMaxLoginAgeIgnored)
+	}
 	if w.rt.Config.OIDC != nil {
 		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
 		if err != nil {

@@ -63,6 +63,9 @@ const (
 	// DevSuspendOnRefusedLogin: a sign-in the identity provider's groups refuse suspends the
 	// person's tokens and sessions until the next successful sign-in (accessSuspendedAt).
 	DevSuspendOnRefusedLogin Deviation = "suspend-on-refused-login"
+	// DevMaxLoginAge: OIDC_MAX_LOGIN_AGE_DAYS (with OIDC) refuses the tokens of a person whose last
+	// sign-in is older.
+	DevMaxLoginAge Deviation = "max-login-age"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -76,6 +79,7 @@ var AllDeviations = []DeviationInfo{
 	{DevAdminListsTokens, "GET /api/users/<id>/tokens is no route of 2.1.0 and answers 404 not_found -> an admin gets that person's TokenSummary[] (no values; 403 admin only for a member, 404 user not found for an unknown person)"},
 	{DevDisableDeletesConnections, "disabling a person keeps their connections (rows stay, nothing is revoked) -> the person's connections made up to the disabling are deleted soon after it (outbox event identity.user_disabled), each OAuth grant is revoked at the provider where a disconnect would revoke it, and each removal is audited as connection.disconnect by the disabling admin with meta {via: user_disabled, userId}"},
 	{DevSuspendOnRefusedLogin, "an OIDC sign-in refused with not_allowed changes nothing for the person's tokens and sessions, and UserSummary has no accessSuspendedAt -> it suspends a known person (auth.access_suspended): their tokens get 401 with error_description \"access suspended: sign in to the web UI to restore it\", their sessions are refused, GET /api/users shows accessSuspendedAt; the next successful sign-in (OIDC or a login link) lifts it (auth.access_restored) and the same tokens work again; a suspended admin lends no credential to scheduled sync, and create-token for a suspended person prints one warning: line"},
+	{DevMaxLoginAge, "OIDC_MAX_LOGIN_AGE_DAYS is an unknown variable and changes nothing -> with OIDC configured a token whose owner's last_login_at is older than that many days is 401 with error_description \"sign in to the web UI to keep your tokens working\" until the next sign-in; without OIDC the setting is ignored (one warn record) and the server starts"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

@@ -214,6 +214,9 @@ type Deps struct {
 	Clock           kernel.Clock
 	// TokenMaxDays is the longest lifetime of a new API token (API_TOKEN_MAX_DAYS) and the default one.
 	TokenMaxDays int
+	// MaxLoginAge is OIDC_MAX_LOGIN_AGE_DAYS as a duration: tokens of a person whose last sign-in is
+	// older are refused. 0 switches the rule off.
+	MaxLoginAge time.Duration
 	// TokensURL is the web page where people create tokens (<PUBLIC_URL>/tokens), named in refusals.
 	TokensURL string
 }

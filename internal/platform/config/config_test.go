@@ -664,3 +664,31 @@ func TestLoadUpstreamDenyPrivate(t *testing.T) {
 		t.Fatalf("yes: %v", err)
 	}
 }
+
+func TestOIDCMaxLoginAgeDays(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 0}, {"1", 1}, {"30", 30}, {"3650", 3650}} {
+		c, err := config.Load(baseEnv(t).with("OIDC_MAX_LOGIN_AGE_DAYS", tc.value), noFiles)
+		if err != nil || c.OIDCMaxLoginAgeDays != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.value, c.OIDCMaxLoginAgeDays, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"0", "3651", "-1", "1.5", "week"} {
+		_, err := config.Load(baseEnv(t).with("OIDC_MAX_LOGIN_AGE_DAYS", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "OIDC_MAX_LOGIN_AGE_DAYS" || issues[0].Message != "must be an integer from 1 to 3650" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// Without OIDC the setting is not an error: it is carried and the composition ignores it.
+func TestOIDCMaxLoginAgeDaysWithoutOIDCIsNotAnError(t *testing.T) {
+	e := baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_MAX_LOGIN_AGE_DAYS", "7")
+	c, err := config.Load(e, noFiles)
+	if err != nil || c.OIDC != nil || c.OIDCMaxLoginAgeDays != 7 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+}

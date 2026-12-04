@@ -66,6 +66,8 @@ const (
 	RejectExpired RejectReason = "expired"
 	// RejectSuspended is a usable token whose owner's access is suspended by a refused sign-in.
 	RejectSuspended RejectReason = "suspended"
+	// RejectLoginTooOld is a usable token whose owner has not signed in within OIDC_MAX_LOGIN_AGE_DAYS.
+	RejectLoginTooOld RejectReason = "login_too_old"
 )
 
 // TokenState is what decides whether a stored token is usable.
@@ -99,8 +101,22 @@ func RejectText(r RejectReason, tokensURL string) string {
 		return "token revoked by the upgrade to 2.2: create a new one at " + tokensURL
 	case RejectSuspended:
 		return "access suspended: sign in to the web UI to restore it"
+	case RejectLoginTooOld:
+		return "sign in to the web UI to keep your tokens working"
 	}
 	return ""
+}
+
+// LoginTooOld reports whether a person's last sign-in is older than maxAge (an age of exactly
+// maxAge is still allowed). maxAge 0 switches the rule off; a person who never signed in is too old.
+func LoginTooOld(lastLoginAt *time.Time, now time.Time, maxAge time.Duration) bool {
+	if maxAge == 0 {
+		return false
+	}
+	if lastLoginAt == nil {
+		return true
+	}
+	return now.Sub(*lastLoginAt) > maxAge
 }
 
 // TokenDaysRange is the one rule for a requested token lifetime: from 1 to maxDays days.
