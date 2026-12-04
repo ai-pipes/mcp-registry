@@ -924,7 +924,8 @@ func TestPlatformMethodsWithoutOIDC(t *testing.T) {
 	var m struct {
 		OIDC bool `json:"oidc"`
 	}
-	r := harness.Shared(t).Anonymous().Do(t, "GET", "/api/auth/methods", nil)
+	s := harness.Shared(t)
+	r := s.Anonymous().Do(t, "GET", "/api/auth/methods", nil)
 	if r.Status != 200 {
 		t.Fatalf("GET /api/auth/methods: %d %.200s", r.Status, r.Body)
 	}

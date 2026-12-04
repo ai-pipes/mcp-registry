@@ -52,13 +52,17 @@ type Config struct {
 	TrustProxy               bool
 	TrustProxyHops           int
 	CookieSecure             bool
+	SessionIdleHours         int         // a session unused this long ends (default 12)
+	SessionMaxDays           int         // a session ends this long after sign-in, however active (default 30)
 	SecretsKey               SecretBytes // 32 bytes
 	SecretsKeyOld            SecretBytes // the zero value when unset
 	OIDC                     *OIDCClient
 	OIDCLoginGroup           string
 	OIDCAdminGroup           string
+	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes               string
 	OIDCGroupsClaim          string
+	LoginLinks               string // "auto" | "off"
 	SyncIntervalHours        int
 	SyncMaxTools             int
 	CallLogRetentionDays     int
@@ -67,6 +71,7 @@ type Config struct {
 	UpstreamDenyPrivate      bool
 	MCPMaxBodyBytes          int
 	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
+	APITokenMaxDays          int    // the longest (and default) lifetime of a new API token, in days
 	Embedder                 string // "local" | "openai-compatible"
 	EmbedderURL              string
 	EmbedderModel            string
@@ -108,9 +113,11 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.TrustProxy = boolVar(set, "TRUST_PROXY", false, &c)
 	cfg.TrustProxyHops = intVar(set, "TRUST_PROXY_HOPS", 1, 1, 5, &c)
 	cfg.CookieSecure = boolVar(set, "COOKIE_SECURE", true, &c)
+	loadSessionLifetimes(set, &cfg, &c)
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
+	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
 	cfg.SyncMaxTools = intVar(set, "SYNC_MAX_TOOLS", 2000, 1, 100000, &c)
@@ -120,6 +127,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
+	cfg.APITokenMaxDays = intVar(set, "API_TOKEN_MAX_DAYS", 90, 1, 3650, &c)
 
 	cfg.Embedder = enumVar(set, "EMBEDDER", "local", []string{"local", "openai-compatible"}, &c)
 	cfg.EmbedderURL = urlVar(set, "EMBEDDER_URL", false, &c)
@@ -240,6 +248,7 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCLoginGroup = stringVar(set, "OIDC_LOGIN_GROUP", "mcp-users")
 	cfg.OIDCAdminGroup = stringVar(set, "OIDC_ADMIN_GROUP", "mcp-admins")
+	cfg.OIDCMaxLoginAgeDays = intVar(set, "OIDC_MAX_LOGIN_AGE_DAYS", 0, 1, 3650, c)
 
 	var scopes []string
 	for _, s := range scopeSplit.Split(stringVar(set, "OIDC_SCOPES", defaultOIDCScopes), -1) {
@@ -252,6 +261,22 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCScopes = strings.Join(scopes, " ")
 	cfg.OIDCGroupsClaim = stringVar(set, "OIDC_GROUPS_CLAIM", "groups")
+}
+
+// loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.
+func loginLinksVar(set map[string]string, hasOIDC bool, c *issues) string {
+	v, ok := set["LOGIN_LINKS"]
+	if !ok || v == "auto" {
+		return "auto"
+	}
+	if v != "off" {
+		c.add("LOGIN_LINKS", "must be auto or off")
+		return "auto"
+	}
+	if !hasOIDC {
+		c.add("LOGIN_LINKS", "LOGIN_LINKS=off needs OIDC: nobody could sign in")
+	}
+	return v
 }
 
 func hasIssue(c *issues, name string) bool {
@@ -322,6 +347,17 @@ func enumVar(set map[string]string, name, fallback string, allowed []string, c *
 		return fallback
 	}
 	return v
+}
+
+// loadSessionLifetimes handles SESSION_IDLE_HOURS and SESSION_MAX_DAYS; the idle time may not exceed
+// the absolute limit (the idle limit would then never apply).
+func loadSessionLifetimes(set map[string]string, cfg *Config, c *issues) {
+	before := len(c.list)
+	cfg.SessionIdleHours = intVar(set, "SESSION_IDLE_HOURS", 12, 1, 720, c)
+	cfg.SessionMaxDays = intVar(set, "SESSION_MAX_DAYS", 30, 1, 365, c)
+	if len(c.list) == before && cfg.SessionIdleHours > cfg.SessionMaxDays*24 {
+		c.add("SESSION_IDLE_HOURS", fmt.Sprintf("must not exceed SESSION_MAX_DAYS (%d days = %d hours)", cfg.SessionMaxDays, cfg.SessionMaxDays*24))
+	}
 }
 
 // intVar parses like z.coerce.number().int(): JavaScript Number() syntax, finite, a safe integer,

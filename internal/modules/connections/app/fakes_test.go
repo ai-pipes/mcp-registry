@@ -196,18 +196,38 @@ type fakeStore struct {
 	beforeRead func(userID, server string)
 	failGet    error
 	failLock   error
+	// failDeleteUpTo makes DeleteCreatedUpTo fail (nothing is removed).
+	failDeleteUpTo error
 	// afterOp runs when a WithLock or Delete has finished (the request may be cancelled here).
 	afterOp func()
+	// now is the database's clock: a written connection without a creation time gets it, as the
+	// Postgres store gives it now().
+	now func() time.Time
+	seq int
 }
 
 func newStore(j *journal, v *violations) *fakeStore {
 	return &fakeStore{j: j, v: v, row: map[string]domain.Snapshot{}, locks: map[string]*sync.Mutex{}}
 }
 
+// put stores c as the database would: a new connection gets the store's time (one microsecond
+// further on per new row, as two transactions' now() differ), and c learns it (Stored).
 func (s *fakeStore) put(c *domain.Connection) {
+	snap := c.Snapshot()
+	if snap.CreatedAt.IsZero() && s.now != nil {
+		s.mu.Lock()
+		s.seq++
+		snap.CreatedAt = s.now().Add(time.Duration(s.seq) * time.Microsecond)
+		s.mu.Unlock()
+	}
+	c.Stored(snap.CreatedAt)
+	s.putSnap(snap)
+}
+
+func (s *fakeStore) putSnap(snap domain.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.row[key(c.UserID(), c.Server())] = c.Snapshot()
+	s.row[key(snap.UserID, snap.Server)] = snap
 }
 
 func (s *fakeStore) snap(userID, server string) (domain.Snapshot, bool) {
@@ -267,6 +287,60 @@ func (s *fakeStore) Delete(c context.Context, userID, server string) (*domain.Co
 	}
 	delete(s.row, key(userID, server))
 	return domain.Restore(r), nil
+}
+
+// DeleteCreatedUpTo removes the person's connections made at or before at and returns them by server.
+func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+	s.v.check(c, "store.delete_up_to")
+	s.j.add("store.delete_up_to")
+	if s.failDeleteUpTo != nil {
+		return nil, s.failDeleteUpTo
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.row {
+		if c := domain.Restore(r); r.UserID == userID && c.CreatedUpTo(at) {
+			out = append(out, c)
+			delete(s.row, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
+}
+
+// DeleteIfCreatedAt removes the connection only while its creation time is createdAt.
+func (s *fakeStore) DeleteIfCreatedAt(c context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
+	s.v.check(c, "store.delete_if_created_at")
+	s.j.add("store.delete_if_created_at")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.row[key(userID, server)]
+	if !ok || !r.CreatedAt.Equal(createdAt) {
+		return nil, nil
+	}
+	delete(s.row, key(userID, server))
+	return domain.Restore(r), nil
+}
+
+// DeleteForUser removes every connection of the person and returns them by server.
+func (s *fakeStore) DeleteForUser(c context.Context, userID string) ([]*domain.Connection, error) {
+	s.v.check(c, "store.delete_for_user")
+	s.j.add("store.delete_for_user")
+	if s.failDeleteUpTo != nil {
+		return nil, s.failDeleteUpTo
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.row {
+		if r.UserID == userID {
+			out = append(out, domain.Restore(r))
+			delete(s.row, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
 }
 
 func (s *fakeStore) ListKeys(c context.Context) ([]app.ConnectionKey, error) {
@@ -361,13 +435,14 @@ func (p *fakePending) Insert(c context.Context, pc domain.PendingConnect) error 
 	return nil
 }
 
-func (p *fakePending) Consume(c context.Context, state, userID string) (*domain.PendingConnect, error) {
+// Consume is the store's `... where state = $1 and coalesce(started_by, user_id) = $2`.
+func (p *fakePending) Consume(c context.Context, state, callerID string) (*domain.PendingConnect, error) {
 	p.v.check(c, "pending.consume")
 	p.j.add("pending.consume")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pc, ok := p.m[state]
-	if !ok || pc.UserID() != userID {
+	if !ok || pc.StartedBy() != callerID {
 		return nil, nil
 	}
 	delete(p.m, state)
@@ -670,7 +745,8 @@ func (d *fakeDirectory) PersonalServersFor(c context.Context, p identity.Princip
 		if s.disabled {
 			continue
 		}
-		if len(s.groups) > 0 && !slices.ContainsFunc(s.groups, func(g string) bool { return slices.Contains(p.Groups, g) }) {
+		// As the catalog: an admin may use any active server.
+		if p.Role != identity.RoleAdmin && len(s.groups) > 0 && !slices.ContainsFunc(s.groups, func(g string) bool { return slices.Contains(p.Groups, g) }) {
 			continue
 		}
 		if s.kind != catalog.AuthOAuthUser && s.kind != catalog.AuthPATUser {
@@ -784,13 +860,86 @@ type harness struct {
 	dir     *fakeDirectory
 	audit   *fakeAudit
 	pkce    *fakePkce
+	people  *fakePeople
+	accts   *fakeAccounts
 }
+
+// fakePeople is identity's answer to "is this person enabled now": everyone is, unless disabled;
+// and "is this person an enabled admin now": the ids in admins that are not disabled.
+type fakePeople struct {
+	mu       sync.Mutex
+	disabled map[string]bool
+	admins   map[string]bool
+	// err makes every check fail.
+	err error
+}
+
+func (p *fakePeople) disable(id string) { p.mu.Lock(); p.disabled[id] = true; p.mu.Unlock() }
+func (p *fakePeople) enable(id string)  { p.mu.Lock(); delete(p.disabled, id); p.mu.Unlock() }
+func (p *fakePeople) demote(id string)  { p.mu.Lock(); delete(p.admins, id); p.mu.Unlock() }
+
+func (p *fakePeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return false, p.err
+	}
+	return !p.disabled[id], nil
+}
+
+func (p *fakePeople) IsUserActiveAdmin(_ context.Context, id string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return false, p.err
+	}
+	return p.admins[id] && !p.disabled[id], nil
+}
+
+// fakeAccounts is identity's ServiceAccountPrincipal: the enabled service accounts by id.
+type fakeAccounts struct {
+	mu       sync.Mutex
+	accounts map[string]identity.Principal
+	disabled map[string]bool
+	err      error
+	calls    int
+}
+
+func (a *fakeAccounts) ServiceAccount(_ context.Context, id string) (identity.Principal, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls++
+	if a.err != nil {
+		return identity.Principal{}, a.err
+	}
+	p, ok := a.accounts[id]
+	if !ok || a.disabled[id] {
+		return identity.Principal{}, kernel.NewDomainError("not_found", "service account not found")
+	}
+	return p, nil
+}
+
+func (a *fakeAccounts) disable(id string) { a.mu.Lock(); a.disabled[id] = true; a.mu.Unlock() }
+
+func adminWho(userID string) identity.Principal {
+	return identity.Principal{UserID: userID, Name: userID, Role: identity.RoleAdmin, Groups: []string{}, Via: identity.ViaSession}
+}
+
+var (
+	// root and root2 are admins; svc is a service account in the group bots.
+	root  = adminWho("root")
+	root2 = adminWho("root2")
+	svc   = who("svc", "bots")
+)
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	j, v := &journal{}, &violations{strict: true}
 	h := &harness{t: t, j: j, v: v, clock: &fakeClock{t: t0}, box: newBox(1)}
 	h.store = newStore(j, v)
+	h.store.now = h.clock.Now
+	h.people = &fakePeople{disabled: map[string]bool{}, admins: map[string]bool{"root": true, "root2": true}}
+	h.accts = &fakeAccounts{accounts: map[string]identity.Principal{"svc": svc}, disabled: map[string]bool{}}
 	h.pending = newPending(j, v)
 	h.oauth = newOAuth(j, v)
 	h.dir = &fakeDirectory{j: j, v: v}
@@ -811,7 +960,7 @@ func newHarness(t *testing.T) *harness {
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
 		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
-		RedirectURI: "https://mcp.example.com/api/connections/callback",
+		People: h.people, Accounts: h.accts, RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h
 }

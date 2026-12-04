@@ -170,7 +170,7 @@ func TestCompleteOIDCLoginCreatesAMemberForTheLoginGroupAndOpensASession(t *test
 		t.Fatalf("principal = %+v", p)
 	}
 	s := f.Store.sessions[f.Deps.Hasher.Hex(res.SessionID.Reveal())]
-	if s == nil || !s.ExpiresAt.Equal(domain.SessionExpiry(f.Clock.Now())) {
+	if s == nil || !s.ExpiresAt.Equal(domain.DefaultSessionPolicy.Expiry(f.Clock.Now())) {
 		t.Fatalf("session = %+v", s)
 	}
 	if len(f.Store.users) != 1 {
@@ -434,14 +434,14 @@ func TestCompleteOIDCLoginUnavailableProviderIsNeitherAuditedNorCountedAndConsum
 }
 
 func TestCompleteOIDCLoginRefusalOrders(t *testing.T) {
-	t.Run("not allowed: audited before any store write", func(t *testing.T) {
+	t.Run("not allowed: looked up, audited, no store write for an unknown sub", func(t *testing.T) {
 		f := newFixture()
 		f.OIDC.Next = claims("family")
 		state := start(t, f, "/").Query().Get("state")
 		seq := f.record()
 		_, err := callback(f, state, "1.1.1.1")
 		_ = wantCode(t, err, domain.CodeNotAllowed)
-		want := []string{"pending.consume", "oidc.exchange", "audit:auth.login_failed:not_allowed"}
+		want := []string{"pending.consume", "oidc.exchange", "users.findBySub", "audit:auth.login_failed:not_allowed"}
 		if !slices.Equal(seq.Calls, want) {
 			t.Fatalf("calls = %v, want %v", seq.Calls, want)
 		}
@@ -469,17 +469,6 @@ func TestCompleteOIDCLoginRefusalOrders(t *testing.T) {
 			t.Fatalf("calls = %v, want %v", seq.Calls, want)
 		}
 	})
-}
-
-func TestCompleteOIDCLoginPolicyRefusalDoesNotLookTheSubUp(t *testing.T) {
-	f := newFixture()
-	f.OIDC.Next = claims("family")
-	state := start(t, f, "/").Query().Get("state")
-	seq := f.record()
-	_, _ = callback(f, state, "1.1.1.1")
-	if slices.Contains(seq.Calls, "users.findBySub") {
-		t.Fatalf("calls = %v", seq.Calls)
-	}
 }
 
 func TestCompleteOIDCLoginStoreAndAuditFailuresAreReturnedUnchanged(t *testing.T) {

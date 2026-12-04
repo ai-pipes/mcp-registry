@@ -5,7 +5,6 @@ import (
 	"net/url"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
-	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -26,13 +25,15 @@ type linkLoginRequest struct {
 }
 
 func (h *handlers) methods(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"oidc": h.o.OIDCConfigured})
+	writeJSON(w, http.StatusOK, map[string]bool{"oidc": h.o.OIDCConfigured, "links": !h.d.LinksDisabled})
 }
 
 // linkStatus is the status of each way a link sign-in can fail; this route's own table (in the
 // generic one disabled would be 400 and invalid_link 422). Any other code is 400.
 func linkStatus(code string) int {
 	switch code {
+	case domain.CodeNotFound:
+		return http.StatusNotFound
 	case domain.CodeInvalidLink:
 		return http.StatusUnauthorized
 	case domain.CodeDisabled:
@@ -72,13 +73,13 @@ func (h *handlers) link(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The person signed in with a link: the session this browser held is ended, not left alive.
-	if replaced, ok := identity.SessionIDOf(r); ok {
+	if replaced, ok := h.svc.SessionIDOf(r); ok {
 		if err := app.Logout(r.Context(), h.d, replaced); err != nil {
 			httpx.WriteDomainError(w, r, err)
 			return
 		}
 	}
-	setSessionCookie(w, sessionID, h.o.CookieSecure)
+	setSessionCookie(w, sessionID, h.secure)
 	noContent(w)
 }
 
@@ -108,7 +109,7 @@ func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Binds this attempt to this browser: the callback must come back with the same cookie.
-	setLoginBindingCookie(w, authURL.Query().Get("state"), h.o.CookieSecure)
+	setLoginBindingCookie(w, authURL.Query().Get("state"), h.secure)
 	redirect(w, authURL.String())
 }
 
@@ -122,7 +123,7 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		v := q.Get("iss")
 		iss = f.OptionalString("iss", &v, 2048)
 	}
-	bound, hasBinding := loginBindingOf(r)
+	bound, hasBinding := loginBindingOf(r, h.secure)
 	// A cancelled or broken provider answer carries no usable code or state; the attempt is not consumed.
 	// The binding cookie is left alone too: it is cleared only for the attempt it belongs to, so a
 	// callback forged by another site cannot break a sign-in in progress.
@@ -130,7 +131,7 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/?loginError="+domain.CodeInvalidState)
 		return
 	}
-	clearLoginBindingCookie(w, h.o.CookieSecure)
+	clearLoginBindingCookie(w, h.secure)
 	res, err := app.CompleteOIDCLogin(r.Context(), h.d, app.CompleteOIDCLoginInput{State: kernel.NewSecret(state), Code: kernel.NewSecret(code), Iss: iss, IP: httpx.ClientIPOf(r)})
 	if err != nil {
 		// The browser came back from the provider: a page with a fixed code, not a JSON 500.
@@ -142,18 +143,31 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/?loginError=internal")
 		return
 	}
-	setSessionCookie(w, res.SessionID.Reveal(), h.o.CookieSecure)
+	setSessionCookie(w, res.SessionID.Reveal(), h.secure)
 	redirect(w, res.ReturnTo)
 }
 
 func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {
-	if id, ok := identity.SessionIDOf(r); ok {
+	if id, ok := h.svc.SessionIDOf(r); ok {
 		if err := app.Logout(r.Context(), h.d, id); err != nil {
 			httpx.WriteDomainError(w, r, err)
 			return
 		}
 	}
-	clearSessionCookie(w, h.o.CookieSecure)
+	clearSessionCookie(w, h.secure)
+	noContent(w)
+}
+
+func (h *handlers) logoutAll(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := app.LogoutAll(r.Context(), h.d, p); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	clearSessionCookie(w, h.secure)
 	noContent(w)
 }
 

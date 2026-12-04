@@ -96,6 +96,24 @@ func (f *Fields) Bool(path string, value *bool) bool {
 	return *value
 }
 
+// OptionalInt is z.number().int().min(lo).max(hi).optional() for a JSON member decoded into a
+// pointer: absent (or null) is 0; a present value must be an integer within [lo, hi].
+func (f *Fields) OptionalInt(path string, value *float64, lo, hi int) int {
+	if value == nil {
+		return 0
+	}
+	n := *value
+	switch {
+	case n != math.Trunc(n):
+		f.fail(path, "must be an integer")
+	case n < float64(lo) || n > float64(hi):
+		f.fail(path, "must be from "+strconv.Itoa(lo)+" to "+strconv.Itoa(hi))
+	default:
+		return int(n)
+	}
+	return 0
+}
+
 // QueryInt is z.coerce.number().int().min(lo).max(hi).default(def) for query parameter name:
 // absent is def (the first value when repeated, as Hono's c.req.query does); otherwise JavaScript's
 // Number() of the text (so "" is 0, " 7 " is 7, "1e2" is 100, "0x10" is 16), which must be finite

@@ -204,7 +204,8 @@ type ConnectionKey struct {
 
 // LockedFunc is what runs while a connection is held. current is the row as read UNDER the lock
 // (nil when there is none). The returned connection, when not nil, is written in the same
-// transaction before the lock is released (it must have the locked key); nil writes nothing. An
+// transaction before the lock is released (it must have the locked key) and learns the creation
+// time the store holds for it (Connection.Stored); nil writes nothing. An
 // error rolls back and is returned by WithLock.
 //
 // The callback receives only the row and the context: under the lock the use cases touch nothing
@@ -235,6 +236,17 @@ type ConnectionStore interface {
 	WithLock(ctx context.Context, userID, server string, fn LockedFunc) error
 	// Delete removes the connection and returns what was there (nil, nil when nothing was).
 	Delete(ctx context.Context, userID, server string) (*domain.Connection, error)
+	// DeleteCreatedUpTo removes the person's connections made at or before at (created_at <= at)
+	// and returns them ordered by server (empty when there were none). A connection made later,
+	// by a person enabled again and reconnected, stays.
+	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
+	// DeleteIfCreatedAt removes the connection only while its creation time is exactly createdAt:
+	// the row a connect wrote, also after a renewal, a re-seal or an expiry (they keep it), never a
+	// concurrent reconnect's (a new one). It returns what was removed (nil, nil when nothing was).
+	DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error)
+	// DeleteForUser removes every connection of the person and returns them ordered by server
+	// (empty when there were none).
+	DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error)
 	// ListKeys is every stored connection's key, ordered by user then server (SECRETS_KEY rotation).
 	ListKeys(ctx context.Context) ([]ConnectionKey, error)
 }
@@ -243,13 +255,14 @@ type ConnectionStore interface {
 type PendingConnects interface {
 	// Insert stores a started attempt.
 	Insert(ctx context.Context, p domain.PendingConnect) error
-	// Consume ATOMICALLY removes and returns the attempt with this state that userID started
-	// (Postgres: `delete ... where state = $1 and user_id = $2 returning *`), so of two concurrent
-	// callbacks with one state exactly one gets it. Nothing is removed, and nil is returned, when
-	// there is no such attempt or it belongs to another person: the starter can still complete it
-	// (the decided deviation oauth-state-kept). An expired attempt of userID is removed and
-	// returned; the use case then refuses it.
-	Consume(ctx context.Context, state, userID string) (*domain.PendingConnect, error)
+	// Consume ATOMICALLY removes and returns the attempt with this state that callerID started
+	// (PendingConnect.StartedBy; Postgres: `delete ... where state = $1 and coalesce(started_by,
+	// user_id) = $2 returning *`), so of two concurrent callbacks with one state exactly one gets
+	// it. Nothing is removed, and nil is returned, when there is no such attempt or another person
+	// started it (another admin, or the service account an admin connects): the starter can still
+	// complete it (the decided deviation oauth-state-kept). An expired attempt of callerID is
+	// removed and returned; the use case then refuses it.
+	Consume(ctx context.Context, state, callerID string) (*domain.PendingConnect, error)
 }
 
 // Pkce makes the random tokens and the challenge of Authorization Code + PKCE.
@@ -259,6 +272,25 @@ type Pkce interface {
 	RandomToken() (string, error)
 	// Challenge is BASE64URL(SHA-256(verifier)) (RFC 7636 S256).
 	Challenge(verifier string) string
+}
+
+// People is identity's answer to whether a person may still act (over identity's root package:
+// connections never reads identity's tables).
+type People interface {
+	// IsUserEnabled reports whether the person exists and is not disabled, as stored now.
+	IsUserEnabled(ctx context.Context, userID string) (bool, error)
+	// IsUserActiveAdmin reports whether the person is an enabled, unsuspended admin, as stored
+	// now: an admin completing a service account's connect must still be one.
+	IsUserActiveAdmin(ctx context.Context, userID string) (bool, error)
+}
+
+// Accounts is identity's view of service accounts (over identity's root package): an admin
+// connects a server for one.
+type Accounts interface {
+	// ServiceAccount is the principal of an enabled service account (its groups decide which
+	// servers it may use); a not_found domain error (`service account not found`) for an unknown
+	// id, a person or a disabled account.
+	ServiceAccount(ctx context.Context, id string) (Principal, error)
 }
 
 // Deps is what the use cases need. The composition fills it.
@@ -277,6 +309,12 @@ type Deps struct {
 	// Secrets compares two plain secrets in constant time (a renewal reviving a row that a losing
 	// replica expired compares refresh tokens).
 	Secrets SecretComparer
+	// People says whether a person is enabled now: a connect completing after its person was
+	// disabled stores nothing, and the identity.user_disabled handler removes everything of a
+	// person still disabled.
+	People People
+	// Accounts looks up the service account an admin connects a server for.
+	Accounts Accounts
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

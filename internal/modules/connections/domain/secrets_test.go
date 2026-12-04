@@ -32,7 +32,7 @@ func TestSecretCarryingTypesAreUnprintableHoweverHeld(t *testing.T) {
 	secrettest.AssertUnprintable(t, "OAuthConnect", domain.OAuthConnect{UserID: "u1", Tokens: tokens}, forbidden)
 	secrettest.AssertUnprintable(t, "PATConnect", pat, forbidden)
 	secrettest.AssertUnprintable(t, "CredentialPlan", plan, forbidden)
-	secrettest.AssertUnprintable(t, "PendingConnect", domain.NewPendingConnect(kernel.NewSecret(state), "u1", "gitea", kernel.NewSecret(verifier), fp, now), forbidden)
+	secrettest.AssertUnprintable(t, "PendingConnect", domain.NewPendingConnect(kernel.NewSecret(state), "u1", "gitea", kernel.NewSecret(verifier), fp, now, ""), forbidden)
 	secrettest.AssertUnprintable(t, "PendingSnapshot", domain.PendingSnapshot{
 		State: kernel.NewSecret(state), UserID: "u1", Server: "gitea", CodeVerifier: kernel.NewSecret(verifier), IssuedFor: fp, ExpiresAt: now,
 	}, forbidden)

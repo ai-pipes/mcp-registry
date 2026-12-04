@@ -48,6 +48,20 @@ func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin) (dom
 	return r.UserRepository.UpsertFromLogin(c, in)
 }
 
+func (r faultyUsers) SuspendAccess(c context.Context, id string, at time.Time) (bool, error) {
+	if err := r.f.at("users.SuspendAccess"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.SuspendAccess(c, id, at)
+}
+
+func (r faultyUsers) CreateServiceAccount(c context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	if err := r.f.at("users.CreateServiceAccount"); err != nil {
+		return domain.User{}, false, err
+	}
+	return r.UserRepository.CreateServiceAccount(c, in)
+}
+
 func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
 	if err := r.f.at("users.List"); err != nil {
 		return nil, err
@@ -62,16 +76,37 @@ func (r faultyUsers) SetDisabled(c context.Context, id string, d bool) (bool, er
 	return r.UserRepository.SetDisabled(c, id, d)
 }
 
+func (r faultyUsers) SetGroups(c context.Context, id string, groups []string) (bool, error) {
+	if err := r.f.at("users.SetGroups"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.SetGroups(c, id, groups)
+}
+
+func (r faultyUsers) DisableTx(c context.Context, id, by string, now time.Time) (bool, error) {
+	if err := r.f.at("users.DisableTx"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.DisableTx(c, id, by, now)
+}
+
 type faultyTokens struct {
 	app.TokenRepository
 	f faults
 }
 
-func (r faultyTokens) Insert(c context.Context, t app.NewToken) (app.TokenRecord, error) {
+func (r faultyTokens) Insert(c context.Context, t app.NewToken) (*app.TokenRecord, error) {
 	if err := r.f.at("tokens.Insert"); err != nil {
-		return app.TokenRecord{}, err
+		return nil, err
 	}
 	return r.TokenRepository.Insert(c, t)
+}
+
+func (r faultyTokens) Rotate(c context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if err := r.f.at("tokens.Rotate"); err != nil {
+		return app.RotatedTokens{}, err
+	}
+	return r.TokenRepository.Rotate(c, in)
 }
 
 func (r faultyTokens) FindByHash(c context.Context, h string) (*app.TokenRecord, error) {
@@ -191,7 +226,7 @@ func TestStoreFailuresPropagate(t *testing.T) {
 		f := newFixture()
 		root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 		bob, sid := signIn(t, f, "bob", []string{"mcp-users"})
-		tok, _ := app.CreateToken(ctx, f.Deps, bob, "x")
+		tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
 		f.Store.sessions[f.Deps.Hasher.Hex(sid)].LastSeenAt = f.Clock.Now()
 		return f, root, bob, sid, tok.Token.Reveal()
 	}
@@ -228,7 +263,7 @@ func TestStoreFailuresPropagate(t *testing.T) {
 			return err
 		}, nil},
 		{"tokens.Insert", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
-			_, err := app.CreateToken(ctx, d, bob, "y")
+			_, err := app.CreateToken(ctx, d, bob, app.CreateTokenInput{Name: "y"})
 			return err
 		}, nil},
 		{"tokens.ListByUser", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
@@ -258,15 +293,9 @@ func TestStoreFailuresPropagate(t *testing.T) {
 			return err
 		}, nil},
 		{"users.SetDisabled", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
+			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false})
 		}, nil},
-		{"sessions.DeleteByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
-		}, nil},
-		{"links.DeleteByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
-		}, nil},
-		{"tokens.RevokeAllByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
+		{"users.DisableTx", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
 			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
 		}, nil},
 		{"users.FindByID", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
@@ -310,11 +339,11 @@ func TestAuditFailuresPropagate(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 	bob, sid := signIn(t, f, "bob", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, bob, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
 	f.Deps.Audit = failingAudit{errBoom}
 	checks := map[string]error{
 		"logout": app.Logout(ctx, f.Deps, sid),
-		"create": func() error { _, err := app.CreateToken(ctx, f.Deps, bob, "y"); return err }(),
+		"create": func() error { _, err := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "y"}); return err }(),
 		"revoke": app.RevokeToken(ctx, f.Deps, bob, tok.ID),
 		"disable": app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{
 			Principal: root, UserID: bob.UserID, Disabled: true,

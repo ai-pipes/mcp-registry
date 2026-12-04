@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The compose file passes these through from the environment: a developer's shell must not change the run.
-unset OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_CLIENT_SECRET_FILE OIDC_LOGIN_GROUP OIDC_ADMIN_GROUP OIDC_SCOPES OIDC_GROUPS_CLAIM ALLOWED_HOSTS TRUST_PROXY TRUST_PROXY_HOPS COOKIE_SECURE SYNC_INTERVAL_HOURS SYNC_MAX_TOOLS CALL_LOG_RETENTION_DAYS AUDIT_RETENTION_DAYS UPSTREAM_MAX_RESPONSE_BYTES MCP_MAX_BODY_BYTES MCP_MAX_CONCURRENT_PER_USER DB_POOL_MAX DB_STATEMENT_TIMEOUT_MS UPSTREAM_DENY_PRIVATE EMBEDDER EMBEDDER_URL EMBEDDER_MODEL SEARCH_MIN_SIMILARITY LOG_LEVEL
+unset OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_CLIENT_SECRET_FILE OIDC_LOGIN_GROUP OIDC_ADMIN_GROUP OIDC_SCOPES OIDC_GROUPS_CLAIM LOGIN_LINKS ALLOWED_HOSTS TRUST_PROXY TRUST_PROXY_HOPS COOKIE_SECURE SESSION_IDLE_HOURS SESSION_MAX_DAYS SYNC_INTERVAL_HOURS SYNC_MAX_TOOLS CALL_LOG_RETENTION_DAYS AUDIT_RETENTION_DAYS UPSTREAM_MAX_RESPONSE_BYTES MCP_MAX_BODY_BYTES MCP_MAX_CONCURRENT_PER_USER API_TOKEN_MAX_DAYS OIDC_MAX_LOGIN_AGE_DAYS DB_POOL_MAX DB_STATEMENT_TIMEOUT_MS UPSTREAM_DENY_PRIVATE EMBEDDER EMBEDDER_URL EMBEDDER_MODEL SEARCH_MIN_SIMILARITY LOG_LEVEL
 
 PROJECT="${QUICKSTART_PROJECT:-mcp-quickstart-smoke}"
 PORT="${QUICKSTART_PORT:-38081}"
@@ -180,7 +180,9 @@ cookie="$(grep -i '^set-cookie:' "$WORK/headers" | head -n 1 | sed -E 's/^[^:]+:
 grep -i '^set-cookie:' "$WORK/headers" | grep -qi 'httponly' || fail "session cookie is not HttpOnly"
 grep -i '^set-cookie:' "$WORK/headers" | grep -qi '; *secure' ||
   fail "session cookie is not Secure by default"
-echo "signed in (cookie: HttpOnly, Secure)"
+# COOKIE_SECURE is on by default, so the session cookie carries the __Host- prefix.
+[ "${cookie%%=*}" = "__Host-mcp_session" ] || fail "session cookie is not __Host-mcp_session by default"
+echo "signed in (cookie: __Host-mcp_session, HttpOnly, Secure)"
 
 step "GET /api/auth/me → admin"
 me="$(curl -fsS "${BASE_URL}/api/auth/me" -H @"$WORK/cookie.hdr")" || fail "GET /api/auth/me failed"

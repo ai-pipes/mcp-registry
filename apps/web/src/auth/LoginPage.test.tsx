@@ -7,7 +7,9 @@ import { LoginPage } from './LoginPage.tsx';
 
 describe('LoginPage', () => {
   it('without OIDC shows the command and no SSO button', async () => {
-    server.use(http.get('/api/auth/methods', () => HttpResponse.json({ oidc: false })));
+    server.use(
+      http.get('/api/auth/methods', () => HttpResponse.json({ oidc: false, links: true })),
+    );
     renderWithApp(<LoginPage returnTo="/catalog" />);
     const hint = await screen.findByText(/Single sign-on is not configured\. Sign in with/);
     expect(hint.textContent).toBe(
@@ -16,6 +18,15 @@ describe('LoginPage', () => {
     const command = screen.getByText('mcp-registry login-link <sub>');
     expect(command.tagName).toBe('CODE');
     expect(screen.queryByRole('link', { name: 'Sign in with SSO' })).toBeNull();
+  });
+
+  it('with links disabled shows no command', async () => {
+    server.use(
+      http.get('/api/auth/methods', () => HttpResponse.json({ oidc: false, links: false })),
+    );
+    renderWithApp(<LoginPage returnTo="/catalog" />);
+    expect(await screen.findByText('Sign-in links are disabled on this server.')).toBeTruthy();
+    expect(screen.queryByText('mcp-registry login-link <sub>')).toBeNull();
   });
 
   it('with OIDC is unchanged', async () => {

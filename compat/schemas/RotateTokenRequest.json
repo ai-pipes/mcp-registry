@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "days": {
+      "maximum": 3650,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "graceHours": {
+      "maximum": 720,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}

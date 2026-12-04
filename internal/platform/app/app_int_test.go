@@ -71,6 +71,7 @@ func baseConfig(url string, key []byte) config.Config {
 		SecretsKey: config.NewSecretBytes(key), LogLevel: "info",
 		// What config.Load always sets (its defaults): the gateway module refuses to start without.
 		UpstreamMaxResponseBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20, CallLogRetentionDays: 90, SyncMaxTools: 2000,
+		APITokenMaxDays: 90,
 	}
 }
 
@@ -689,7 +690,7 @@ func TestTwoServersOnAnEmptyDatabase(t *testing.T) {
 		bundled = append(bundled, e.Name())
 	}
 	slices.Sort(applied)
-	if len(bundled) != 10 || !slices.Equal(applied, bundled) {
+	if len(bundled) == 0 || !slices.Equal(applied, bundled) { // the count follows migrations/, so a new file needs no edit here
 		t.Fatalf("applied %v across both servers, bundled %v: each file exactly once", applied, bundled)
 	}
 	for _, in := range ins {

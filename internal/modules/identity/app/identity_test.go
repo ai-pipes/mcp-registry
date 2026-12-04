@@ -31,7 +31,7 @@ func signIn(t *testing.T, f *fixture, sub string, groups []string) (domain.Princ
 	now := f.Clock.Now()
 	if err := f.Deps.Sessions.Insert(ctx, app.SessionRecord{
 		IDHash: f.Deps.Hasher.Hex(sessionID), UserID: u.ID, CreatedAt: now, LastSeenAt: now,
-		ExpiresAt: domain.SessionExpiry(now),
+		ExpiresAt: domain.DefaultSessionPolicy.Expiry(now),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestPruneExpiredSessions(t *testing.T) {
 func TestCreateToken(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
-	tok, err := app.CreateToken(ctx, f.Deps, p, "laptop")
+	tok, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "laptop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestCreateToken(t *testing.T) {
 	}
 	e := f.Audit.Actions("token.create")
 	if len(e) != 1 || *e[0].ActorID != p.UserID || *e[0].Target != tok.ID ||
-		e[0].Meta["name"] != "laptop" || e[0].Meta["prefix"] != tok.Prefix || len(e[0].Meta) != 2 {
+		e[0].Meta["name"] != "laptop" || e[0].Meta["prefix"] != tok.Prefix || len(e[0].Meta) != 3 {
 		t.Fatalf("audit = %+v", e)
 	}
 	for _, en := range f.Audit.Entries {
@@ -202,7 +202,7 @@ func TestCreateTokenRandomFailure(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
 	f.Random.Fail = errors.New("no entropy")
-	if _, err := app.CreateToken(ctx, f.Deps, p, "x"); err == nil {
+	if _, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"}); err == nil {
 		t.Fatal("want error")
 	}
 	if len(f.Store.tokens) != 0 {
@@ -210,10 +210,160 @@ func TestCreateTokenRandomFailure(t *testing.T) {
 	}
 }
 
+func TestCreateTokenStoresTheExpiry(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "laptop", Days: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := f.Clock.Now().Add(7 * 24 * time.Hour)
+	if !f.Store.tokens[0].ExpiresAt.Equal(want) || !tok.ExpiresAt.Equal(want) {
+		t.Fatalf("stored %v, returned %v, want %v", f.Store.tokens[0].ExpiresAt, tok.ExpiresAt, want)
+	}
+	e := f.Audit.Actions("token.create")
+	if len(e) != 1 || e[0].Meta["expiresAt"] != "2026-01-08T00:00:00.000Z" {
+		t.Fatalf("audit = %+v", e)
+	}
+	list, err := app.ListTokens(ctx, f.Deps, p)
+	if err != nil || len(list) != 1 || !list[0].ExpiresAt.Equal(want) {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+func TestCreateTokenDefaultsToTheMaximum(t *testing.T) {
+	f := newFixture()
+	f.Deps.TokenMaxDays = 30
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := f.Clock.Now().Add(30 * 24 * time.Hour); !tok.ExpiresAt.Equal(want) || !f.Store.tokens[0].ExpiresAt.Equal(want) {
+		t.Fatalf("expiresAt = %v, want %v", tok.ExpiresAt, want)
+	}
+}
+
+func TestCreateTokenRefusesTooManyDays(t *testing.T) {
+	f := newFixture()
+	f.Deps.TokenMaxDays = 30
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	_, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "laptop", Days: 31})
+	if e := wantCode(t, err, domain.CodeInvalidInput); e.Message != "days must be from 1 to 30" {
+		t.Fatalf("message = %q", e.Message)
+	}
+	if len(f.Store.tokens) != 0 || len(f.Audit.Actions("token.create")) != 0 {
+		t.Fatal("a refused token was stored or audited")
+	}
+}
+
+func TestAuthenticateTokenRefusesAnExpiredToken(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x", Days: 1})
+	f.Clock.Advance(24 * time.Hour)
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	e := wantCode(t, err, domain.CodeInvalidToken)
+	if e.Challenge != "token expired" || e.Message != "token expired" {
+		t.Fatalf("error = %+v", e)
+	}
+	if len(f.TokenLimiter.Hits) != 1 {
+		t.Fatalf("limiter hits = %d", len(f.TokenLimiter.Hits))
+	}
+	if f.Store.tokens[0].LastUsedAt != nil {
+		t.Fatal("an expired token was touched")
+	}
+	// A second before the expiry it still works.
+	f.Clock.Advance(-time.Second)
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuthenticateTokenExplainsTheUpgradeRevocation(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
+	at, reason := f.Clock.Now(), "upgrade"
+	f.Store.tokens[0].RevokedAt, f.Store.tokens[0].RevokedReason = &at, &reason
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	e := wantCode(t, err, domain.CodeInvalidToken)
+	const want = "token revoked by the upgrade to 2.2: create a new one at https://mcp.example/tokens"
+	if e.Challenge != want || e.Message != want {
+		t.Fatalf("error = %+v", e)
+	}
+	if len(f.TokenLimiter.Hits) != 1 {
+		t.Fatalf("limiter hits = %d", len(f.TokenLimiter.Hits))
+	}
+}
+
+// A token whose owner is disabled or no longer exists is refused without a reason, whether the
+// upgrade revoked it or it expired: the description would point a person who cannot use the
+// gateway any more at a page to make a new token.
+func TestAuthenticateTokenGivesNoReasonWithoutAnEnabledOwner(t *testing.T) {
+	upgraded := func(f *fixture) {
+		at, reason := f.Clock.Now(), "upgrade"
+		f.Store.tokens[0].RevokedAt, f.Store.tokens[0].RevokedReason = &at, &reason
+	}
+	expired := func(f *fixture) { f.Clock.Advance(48 * time.Hour) }
+	disabled := func(f *fixture) { f.Store.users[0].Disabled = true }
+	missing := func(f *fixture) { f.Store.users = nil }
+	for _, c := range []struct {
+		name         string
+		token, owner func(*fixture)
+	}{
+		{"upgrade-revoked, disabled owner", upgraded, disabled},
+		{"upgrade-revoked, missing owner", upgraded, missing},
+		{"expired, disabled owner", expired, disabled},
+		{"expired, missing owner", expired, missing},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture()
+			p, _ := signIn(t, f, "a", []string{"mcp-users"})
+			tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x", Days: 1})
+			c.token(f)
+			c.owner(f)
+			_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+			if e := wantCode(t, err, domain.CodeInvalidToken); e.Challenge != "" || e.Message != "invalid token" {
+				t.Fatalf("error = %+v", e)
+			}
+			if len(f.TokenLimiter.Hits) != 1 {
+				t.Fatalf("limiter hits = %d", len(f.TokenLimiter.Hits))
+			}
+		})
+	}
+}
+
+func TestAuthenticateTokenKeepsTheGenericRefusalForARevokedToken(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
+	if err := app.RevokeToken(ctx, f.Deps, p, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	e := wantCode(t, err, domain.CodeInvalidToken)
+	if e.Challenge != "" || e.Message != "invalid token" {
+		t.Fatalf("error = %+v", e)
+	}
+}
+
+func TestAuthenticateTokenRateLimitBeatsTheReason(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x", Days: 1})
+	f.Clock.Advance(48 * time.Hour)
+	f.TokenLimiter.Deny, f.TokenLimiter.RetryAfter = true, 9
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	if e := wantCode(t, err, domain.CodeRateLimited); e.Challenge != "" || e.RetryAfterSec != 9 {
+		t.Fatalf("error = %+v", e)
+	}
+}
+
 func TestAuthenticateTokenSuccess(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, p, "laptop")
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "laptop"})
 	got, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "1.1.1.1")
 	if err != nil {
 		t.Fatal(err)
@@ -233,19 +383,19 @@ func TestAuthenticateTokenSuccess(t *testing.T) {
 func TestAuthenticateTokenFailuresAreAllCounted(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
-	live, _ := app.CreateToken(ctx, f.Deps, p, "live")
-	revoked, _ := app.CreateToken(ctx, f.Deps, p, "revoked")
+	live, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "live"})
+	revoked, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "revoked"})
 	if err := app.RevokeToken(ctx, f.Deps, p, revoked.ID); err != nil {
 		t.Fatal(err)
 	}
-	ghost, _ := app.CreateToken(ctx, f.Deps, p, "ghost-owner")
+	ghost, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "ghost-owner"})
 	f.Store.tokens[2].UserID = "no-such-user"
 	disabledOwner := member("")
 	d, _ := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "dis", Name: "dis", Groups: []string{"mcp-users"}}, Role: domain.RoleMember, At: f.Clock.Now(),
 	})
 	disabledOwner.UserID = d.ID
-	dt, _ := app.CreateToken(ctx, f.Deps, disabledOwner, "dis")
+	dt, _ := app.CreateToken(ctx, f.Deps, disabledOwner, app.CreateTokenInput{Name: "dis"})
 	f.Store.users[1].Disabled = true
 
 	cases := []struct {
@@ -305,7 +455,7 @@ func TestAuthenticateTokenRateLimited(t *testing.T) {
 func TestAuthenticateTokenAcceptsValidTokenFromLockedOutIP(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, p, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
 	f.TokenLimiter.Deny = true
 	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
 		t.Fatal(err)
@@ -315,7 +465,7 @@ func TestAuthenticateTokenAcceptsValidTokenFromLockedOutIP(t *testing.T) {
 func TestAuthenticateTokenTouchesLastUsedOncePerMinute(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, p, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
 	use := func() {
 		t.Helper()
 		if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
@@ -344,9 +494,9 @@ func TestRevokeToken(t *testing.T) {
 	alice, _ := signIn(t, f, "alice", []string{"mcp-users"})
 	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
-	tok, _ := app.CreateToken(ctx, f.Deps, alice, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
 
-	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeForbidden); e.Message != "not your token" {
+	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeNotFound); e.Message != "token not found" {
 		t.Errorf("message %q", e.Message)
 	}
 	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, alice, "missing"), domain.CodeNotFound); e.Message != "token not found" {
@@ -367,6 +517,55 @@ func TestRevokeToken(t *testing.T) {
 	}
 }
 
+func TestCreateTokenForADisabledOwnerIsForbidden(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	f.Store.userByID(p.UserID).Disabled = true // disabled between the session check and the insert
+	_, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
+	if e := wantCode(t, err, domain.CodeForbidden); e.Message != "account is disabled" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if len(f.Store.tokens) != 0 {
+		t.Fatalf("tokens = %+v", f.Store.tokens)
+	}
+	if e := f.Audit.Actions("token.create"); len(e) != 0 {
+		t.Fatalf("audit = %+v", e)
+	}
+}
+
+func TestRevokeAnotherPersonsTokenIsNotFound(t *testing.T) {
+	f := newFixture()
+	alice, _ := signIn(t, f, "alice", []string{"mcp-users"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
+	f.Store.calls = nil
+	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeNotFound); e.Message != "token not found" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if f.Store.tokens[0].RevokedAt != nil || len(f.Store.calls) != 0 {
+		t.Fatalf("revoked = %v, calls = %v", f.Store.tokens[0].RevokedAt, f.Store.calls)
+	}
+	if e := f.Audit.Actions("token.revoke"); len(e) != 0 {
+		t.Fatalf("audit = %+v", e)
+	}
+}
+
+func TestAdminStillRevokesAnyToken(t *testing.T) {
+	f := newFixture()
+	alice, _ := signIn(t, f, "alice", []string{"mcp-users"})
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
+	if err := app.RevokeToken(ctx, f.Deps, root, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.tokens[0].RevokedAt == nil {
+		t.Fatal("not revoked")
+	}
+	if e := f.Audit.Actions("token.revoke"); len(e) != 1 || *e[0].ActorID != root.UserID {
+		t.Fatalf("audit = %+v", e)
+	}
+}
+
 func TestListTokensOwnNewestFirstNeverNil(t *testing.T) {
 	f := newFixture()
 	a, _ := signIn(t, f, "a", []string{"mcp-users"})
@@ -375,9 +574,9 @@ func TestListTokensOwnNewestFirstNeverNil(t *testing.T) {
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty list = %#v, %v", empty, err)
 	}
-	first, _ := app.CreateToken(ctx, f.Deps, a, "first")
-	second, _ := app.CreateToken(ctx, f.Deps, a, "second")
-	_, _ = app.CreateToken(ctx, f.Deps, b, "other")
+	first, _ := app.CreateToken(ctx, f.Deps, a, app.CreateTokenInput{Name: "first"})
+	second, _ := app.CreateToken(ctx, f.Deps, a, app.CreateTokenInput{Name: "second"})
+	_, _ = app.CreateToken(ctx, f.Deps, b, app.CreateTokenInput{Name: "other"})
 	list, _ := app.ListTokens(ctx, f.Deps, a)
 	if len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
 		t.Fatalf("list = %+v", list)
@@ -410,16 +609,15 @@ func TestSetDisabledEndsEverythingAndEnablingRestoresNothing(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 	bob, sessionID := signIn(t, f, "bob", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, bob, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
 	f.Store.links["l"] = app.LoginLinkRecord{CodeHash: "l", UserID: bob.UserID, ExpiresAt: f.Clock.Now().Add(time.Hour)}
 	f.Store.calls = nil
 
 	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"users.setDisabled", "sessions.deleteByUser", "links.deleteByUser", "tokens.revokeAllByUser"}
-	if strings.Join(f.Store.calls, ",") != strings.Join(want, ",") {
-		t.Fatalf("order = %v, want %v", f.Store.calls, want)
+	if strings.Join(f.Store.calls, ",") != "users.disableTx" {
+		t.Fatalf("calls = %v, want only users.disableTx", f.Store.calls)
 	}
 	if got, _ := app.AuthenticateSession(ctx, f.Deps, sessionID); got != nil {
 		t.Fatal("session survived")
@@ -460,6 +658,60 @@ func TestSetDisabledEndsEverythingAndEnablingRestoresNothing(t *testing.T) {
 	}
 }
 
+// TestSetDisabledUsesOneTransaction: disabling is the repository's one transaction (flag,
+// sessions, links, tokens and the identity.user_disabled event), then the audit record; enabling
+// is the plain flag update.
+func TestSetDisabledUsesOneTransaction(t *testing.T) {
+	f := newFixture()
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	f.Store.calls = nil
+	f.Audit.Entries = nil
+
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.Store.calls, ",") != "users.disableTx" {
+		t.Fatalf("calls = %v", f.Store.calls)
+	}
+	if len(f.Store.disables) != 1 {
+		t.Fatalf("disables = %+v", f.Store.disables)
+	}
+	d := f.Store.disables[0]
+	if d.userID != bob.UserID || d.by != root.UserID || !d.at.Equal(f.Clock.Now()) {
+		t.Fatalf("DisableTx(%+v), want user %s by %s at %v", d, bob.UserID, root.UserID, f.Clock.Now())
+	}
+	if d.auditsBefore != 0 || len(f.Audit.Actions("user.disable")) != 1 {
+		t.Fatalf("audit before the transaction %d, after %+v", d.auditsBefore, f.Audit.Entries)
+	}
+
+	f.Store.calls = nil
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.Store.calls, ",") != "users.setDisabled" || len(f.Store.disables) != 1 {
+		t.Fatalf("enable: calls %v, disables %d", f.Store.calls, len(f.Store.disables))
+	}
+
+	// An unknown person: not_found, nothing audited.
+	f.Audit.Entries = nil
+	if e := wantCode(t, app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: "ghost", Disabled: true}), domain.CodeNotFound); e.Message != "user not found" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if len(f.Audit.Entries) != 0 {
+		t.Fatalf("audited an unknown person: %+v", f.Audit.Entries)
+	}
+
+	// A failing transaction is returned and not audited.
+	f.Store.disableErr = errors.New("boom")
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.Audit.Entries) != 0 {
+		t.Fatalf("audited a failed disable: %+v", f.Audit.Entries)
+	}
+}
+
 func TestSetDisabledAuditedEvenWhenNothingChanged(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
@@ -491,6 +743,34 @@ func TestSetDisabledGuards(t *testing.T) {
 	}
 	if len(f.Audit.Actions("user.disable")) != 1 {
 		t.Fatal("refusals must not be audited")
+	}
+}
+
+func TestIsUserEnabled(t *testing.T) {
+	f := newFixture()
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	check := func(id string) bool {
+		ok, err := app.IsUserEnabled(ctx, f.Deps, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !check(bob.UserID) || !check(root.UserID) || check("ghost") {
+		t.Fatal("member / admin / unknown")
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if check(bob.UserID) {
+		t.Fatal("disabled person counted as enabled")
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if !check(bob.UserID) {
+		t.Fatal("enabled again")
 	}
 }
 

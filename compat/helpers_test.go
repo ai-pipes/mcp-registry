@@ -59,6 +59,25 @@ func locationAt(t *testing.T, target string) string {
 	return resp.Header.Get("Location")
 }
 
+// sessionCookieName is the session cookie's name on a stack started with COOKIE_SECURE=secure:
+// "__Host-mcp_session" when secure and the image has the decided prefix (host-cookie-prefix), else
+// "mcp_session" (the reference, and every stack without COOKIE_SECURE, which is most of them).
+func sessionCookieName(s *harness.Stack, secure bool) string {
+	if secure && s.Fixed(harness.DevHostCookiePrefix) {
+		return "__Host-mcp_session"
+	}
+	return "mcp_session"
+}
+
+// loginCookieName is the login binding cookie's name on such a stack: "__Secure-mcp_login" or
+// "mcp_login", by the same rule.
+func loginCookieName(s *harness.Stack, secure bool) string {
+	if secure && s.Fixed(harness.DevHostCookiePrefix) {
+		return "__Secure-mcp_login"
+	}
+	return "mcp_login"
+}
+
 // cookieNamed returns the Set-Cookie of the response with that name, or nil.
 func cookieNamed(r harness.Response, name string) *http.Cookie {
 	for _, c := range (&http.Response{Header: r.Header}).Cookies() {
@@ -74,7 +93,7 @@ func cookieNamed(r harness.Response, name string) *http.Cookie {
 type idpAttempt struct {
 	Client *harness.Client // the browser: its jar holds the one-time binding cookie
 	Start  harness.Response
-	// Binding is the "mcp_login=<value>" pair of the binding cookie ("" if none was set).
+	// Binding is the "<name>=<value>" pair of the binding cookie ("" if none was set).
 	Binding string
 	// Back is the path and query of the callback URL the provider redirected to.
 	Back string
@@ -98,8 +117,12 @@ func beginIDPLogin(t *testing.T, s *harness.Stack, idp *fakes.FakeIdP, claims fa
 		t.Fatalf("GET %s: %d Location %q (body %.200q)", path, start.Status, loc, start.Body)
 	}
 	a := idpAttempt{Client: c, Start: start}
-	if b := cookieNamed(start, "mcp_login"); b != nil {
-		a.Binding = b.Name + "=" + b.Value
+	// The binding under either name: the stack's COOKIE_SECURE decides which one it sets.
+	for _, name := range []string{loginCookieName(s, false), loginCookieName(s, true)} {
+		if b := cookieNamed(start, name); b != nil {
+			a.Binding = b.Name + "=" + b.Value
+			break
+		}
 	}
 	back := locationAt(t, loc)
 	rest, ok := strings.CutPrefix(back, s.BaseURL)

@@ -54,6 +54,15 @@ type User struct {
 	Disabled    bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
+	// AccessSuspendedAt is set when the identity provider refused the person's last sign-in
+	// attempt: their API tokens and web sessions are refused until the next successful sign-in
+	// (OIDC or a login link) clears it. Nil when access is not suspended.
+	AccessSuspendedAt *time.Time
+	// Kind is KindPerson or KindService (a service account, which never signs in).
+	Kind Kind
+	// OwnerID is the admin who created a service account in the web UI; nil for a person, for one
+	// created by the CLI, and once that admin is gone.
+	OwnerID *string
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.
@@ -124,17 +133,32 @@ func PlanProvision(existing *User, choice RoleChoice, policy GroupPolicy) (group
 	return groups, role
 }
 
+// IsAccessSuspended reports whether a refused sign-in suspended the person's access (nil: nobody).
+func IsAccessSuspended(u *User) bool { return u != nil && u.AccessSuspendedAt != nil }
+
 // IsAdmin reports whether the principal is an admin.
 func IsAdmin(p Principal) bool { return p.Role == RoleAdmin }
 
-// IsActiveAdmin is an admin as of their last login who has not been disabled since.
+// IsActiveAdmin is an admin as of their last login who has not been disabled since and whose
+// access is not suspended by a refused sign-in (so scheduled sync lends no suspended admin's
+// personal credential).
 func IsActiveAdmin(u *User) bool {
-	return u != nil && !u.Disabled && u.Role == RoleAdmin
+	return u != nil && !u.Disabled && u.Role == RoleAdmin && u.AccessSuspendedAt == nil
 }
 
 // CanRevokeToken reports whether p may revoke a token of tokenOwnerID: anyone may revoke their own token; admins may revoke anyone's.
 func CanRevokeToken(p Principal, tokenOwnerID string) bool {
 	return p.UserID == tokenOwnerID || IsAdmin(p)
+}
+
+// CanRotateToken is whether p may rotate a token of tokenOwnerID (owner: that person, nil when
+// unknown): its owner may, and an admin may rotate a service account's token. An admin may not
+// rotate another person's token: the new value would be issued to the admin, not to its owner.
+func CanRotateToken(p Principal, tokenOwnerID string, owner *User) bool {
+	if owner == nil {
+		return false
+	}
+	return p.UserID == tokenOwnerID || (IsAdmin(p) && IsServiceAccount(owner))
 }
 
 // DisableDenial is why p may not set the disabled flag of targetID, or nil when allowed.

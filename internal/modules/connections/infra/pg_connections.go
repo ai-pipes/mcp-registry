@@ -19,12 +19,13 @@ const commitTimeout = 5 * time.Second
 const rollbackTimeout = 5 * time.Second
 
 // pgConnections is app.ConnectionStore on connections.connections (PgConnectionStore of the
-// TypeScript server). Every statement is the reference's, column for column.
+// TypeScript server). Every statement is the reference's, column for column, plus created_at
+// (migration 0012).
 type pgConnections struct{ pool *pgxpool.Pool }
 
 var _ app.ConnectionStore = (*pgConnections)(nil)
 
-const connectionColumns = `user_id::text, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at`
+const connectionColumns = `user_id::text, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at, created_at`
 
 // ms is a timestamp as the reference stores and reads one: a JavaScript Date has milliseconds, so
 // anything finer is cut (the domain compares milliseconds), in UTC and without a monotonic reading.
@@ -40,31 +41,33 @@ func msPtr(t *time.Time) *time.Time {
 
 func scanConnection(row pgx.Row) (*domain.Connection, error) {
 	var (
-		s               domain.Snapshot
-		kind, status    string
-		access, refresh []byte
-		expires         *time.Time
-		revokeURL       *string
-		updated         time.Time
+		s                domain.Snapshot
+		kind, status     string
+		access, refresh  []byte
+		expires          *time.Time
+		revokeURL        *string
+		updated, created time.Time
 	)
-	if err := row.Scan(&s.UserID, &s.Server, &kind, &access, &refresh, &expires, &status, &s.IssuedFor, &revokeURL, &updated); err != nil {
+	if err := row.Scan(&s.UserID, &s.Server, &kind, &access, &refresh, &expires, &status, &s.IssuedFor, &revokeURL, &updated, &created); err != nil {
 		return nil, err
 	}
 	s.Kind, s.Status = domain.Kind(kind), domain.Status(status)
 	s.Access = domain.NewSealed(access)
 	s.Refresh = domain.NewSealed(refresh) // none when NULL or empty
 	s.ExpiresAt, s.RevokeURL, s.UpdatedAt = msPtr(expires), revokeURL, ms(updated)
+	s.CreatedAt = created.UTC()
 	return domain.Restore(s), nil
 }
 
 const upsertSQL = `insert into connections.connections
-    (user_id, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    (user_id, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, coalesce($11::timestamptz, now()))
   on conflict (user_id, server) do update set
     kind = excluded.kind, access = excluded.access, refresh = excluded.refresh,
     expires_at = excluded.expires_at, status = excluded.status,
     issued_for = excluded.issued_for, revoke_url = excluded.revoke_url,
-    updated_at = excluded.updated_at`
+    updated_at = excluded.updated_at, created_at = excluded.created_at
+  returning created_at`
 
 func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	s := c.Snapshot()
@@ -80,9 +83,19 @@ func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	if s.RevokeURL != nil {
 		revoke = *s.RevokeURL
 	}
-	_, err := tx.Exec(ctx, upsertSQL, s.UserID, s.Server, string(s.Kind), s.Access.Bytes(), refresh, expires,
-		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt))
-	return err
+	// A new connection has no creation time and gets the database's now() (the clock identity takes
+	// a disabling's time from); a stored one writes its own back unchanged (refreshes, re-seals).
+	var created any
+	if !s.CreatedAt.IsZero() {
+		created = s.CreatedAt.UTC()
+	}
+	var stored time.Time
+	if err := tx.QueryRow(ctx, upsertSQL, s.UserID, s.Server, string(s.Kind), s.Access.Bytes(), refresh, expires,
+		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt), created).Scan(&stored); err != nil {
+		return err
+	}
+	c.Stored(stored.UTC())
+	return nil
 }
 
 func one[T any](v T, err error) (*T, error) {
@@ -189,6 +202,52 @@ func (s *pgConnections) Delete(ctx context.Context, userID, server string) (*dom
 		return nil, err
 	}
 	return *c, nil
+}
+
+// DeleteCreatedUpTo is one statement: the person's rows with created_at <= at are deleted and
+// returned, ordered by server.
+func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, `user_id = $1 and created_at <= $2`, userID, at.UTC())
+}
+
+// DeleteIfCreatedAt is one statement: the row is deleted, and returned, only while its created_at
+// is exactly createdAt (renewals and re-seals keep it; a concurrent reconnect's row has another).
+func (s *pgConnections) DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
+	removed, err := s.deleteReturning(ctx, `user_id = $1 and server = $2 and created_at = $3`, userID, server, createdAt.UTC())
+	if err != nil || len(removed) == 0 {
+		return nil, err
+	}
+	return removed[0], nil
+}
+
+// DeleteForUser is one statement: every row of the person is deleted and returned, ordered by
+// server.
+func (s *pgConnections) DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, `user_id = $1`, userID)
+}
+
+// deleteReturning deletes the rows matching where and returns them ordered by server (a
+// data-modifying CTE: returning itself has no order). where is a constant of this file.
+func (s *pgConnections) deleteReturning(ctx context.Context, where string, args ...any) ([]*domain.Connection, error) {
+	rows, err := s.pool.Query(ctx, `with removed as (delete from connections.connections
+      where `+where+` returning *)
+      select `+connectionColumns+` from removed order by server`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*domain.Connection{}
+	for rows.Next() {
+		c, err := scanConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *pgConnections) ListKeys(ctx context.Context) ([]app.ConnectionKey, error) {

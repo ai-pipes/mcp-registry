@@ -73,6 +73,16 @@ func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (doma
 	return r.UserRepository.UpsertFromLogin(ctx, in)
 }
 
+func (r recUsers) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+	r.s.add("users.suspendAccess")
+	return r.UserRepository.SuspendAccess(ctx, id, at)
+}
+
+func (r recUsers) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	r.s.add("users.createServiceAccount")
+	return r.UserRepository.CreateServiceAccount(ctx, in)
+}
+
 func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
 	r.s.add("users.touchLastLogin")
 	return r.UserRepository.TouchLastLogin(ctx, id, at)
@@ -86,6 +96,11 @@ type recSessions struct {
 func (r recSessions) Insert(ctx context.Context, rec app.SessionRecord) error {
 	r.s.add("sessions.insert")
 	return r.SessionRepository.Insert(ctx, rec)
+}
+
+func (r recSessions) DeleteByUser(ctx context.Context, id string) error {
+	r.s.add("sessions.deleteByUser")
+	return r.SessionRepository.DeleteByUser(ctx, id)
 }
 
 type recPending struct {

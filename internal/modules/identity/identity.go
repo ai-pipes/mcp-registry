@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -29,12 +30,20 @@ const (
 	ViaToken   = domain.ViaToken
 )
 
-const (
-	// SessionCookieName is the web session cookie; identity/http sets and clears it under this name.
-	SessionCookieName = "mcp_session"
-	// MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
-	MaxSessionIDLength = 64
-)
+// MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
+const MaxSessionIDLength = 64
+
+// SessionCookieName is the web session cookie's name; identity/http sets and clears it under this
+// name and the session guards read only it. With COOKIE_SECURE on it is "__Host-mcp_session": a
+// browser accepts such a cookie only from a secure origin with Path=/ and without Domain, so a
+// sibling host or a plain-http answer cannot plant one. A browser refuses the prefix on a cookie
+// without Secure, so with COOKIE_SECURE off the name stays "mcp_session".
+func SessionCookieName(secure bool) string {
+	if secure {
+		return "__Host-mcp_session"
+	}
+	return "mcp_session"
+}
 
 type principalKey struct{}
 
@@ -51,17 +60,40 @@ func withPrincipal(r *http.Request, p Principal) *http.Request {
 // Service is identity's public surface for other modules and the composition: the guards of the
 // web API and of /mcp, and the admin check. It holds the module's dependencies privately, since
 // other modules cannot name identity's app.Deps. Build it once with New and share the instance.
-type Service struct{ d app.Deps }
+type Service struct {
+	d app.Deps
+	o Options
+}
+
+// Options configure the service.
+type Options struct {
+	// CookieSecure is COOKIE_SECURE: the Secure attribute of the cookies and the session cookie's
+	// name (SessionCookieName).
+	CookieSecure bool
+}
 
 // New builds the service over the module's dependencies.
-func New(d app.Deps) *Service { return &Service{d: d} }
+func New(d app.Deps, o Options) *Service { return &Service{d: d, o: o} }
+
+// CookieSecure is the COOKIE_SECURE the service was built with; identity/http sets its cookies by
+// it, so the setting has one source.
+func (s *Service) CookieSecure() bool { return s.o.CookieSecure }
+
+// EventUserDisabled is the outbox event written in the transaction that disables a person;
+// payload {userId, by, at} (at in RFC 3339 with nanoseconds, UTC).
+const EventUserDisabled = domain.EventUserDisabled
+
+// EventTypes lists every outbox event type identity emits (domain.EventTypes). The composition
+// puts it in the module's Emits, so the worker refuses to start without a handler for each.
+func EventTypes() []string { return domain.EventTypes() }
 
 func hasAuthorization(r *http.Request) bool { return len(r.Header.Values("Authorization")) > 0 }
 
 // SessionIDOf is the session cookie's value unless it is absent, empty or longer than
-// MaxSessionIDLength (such a value is treated as absent and never looked up).
-func SessionIDOf(r *http.Request) (string, bool) {
-	c, err := r.Cookie(SessionCookieName)
+// MaxSessionIDLength (such a value is treated as absent and never looked up). Only the name of the
+// service's setting is read: with COOKIE_SECURE on, an "mcp_session" cookie counts as absent.
+func (s *Service) SessionIDOf(r *http.Request) (string, bool) {
+	c, err := r.Cookie(SessionCookieName(s.o.CookieSecure))
 	if err != nil || c.Value == "" || len(c.Value) > MaxSessionIDLength {
 		return "", false
 	}
@@ -75,7 +107,7 @@ func (s *Service) SessionPrincipal(r *http.Request) (Principal, bool, error) {
 	if hasAuthorization(r) {
 		return Principal{}, false, nil
 	}
-	id, ok := SessionIDOf(r)
+	id, ok := s.SessionIDOf(r)
 	if !ok {
 		return Principal{}, false, nil
 	}
@@ -172,7 +204,8 @@ func equalFoldASCII(a, b string) bool {
 // RequireBearerToken is the guard of /mcp: "Authorization: Bearer sk_..." is the only credential,
 // the cookie is ignored. A missing or malformed header is 401 unauthenticated and is not counted by
 // the failed-attempts limiter; a bad token is 401 invalid_token (both with WWW-Authenticate:
-// Bearer); a refused client address is 429 rate_limited with one Retry-After and no
+// Bearer; an expired token or one the upgrade to 2.2 revoked adds error and error_description, see
+// bearerChallenge); a refused client address is 429 rate_limited with one Retry-After and no
 // WWW-Authenticate (decided deviation token-429-retry-after). The client address is
 // httpx.ClientIPOf.
 func (s *Service) RequireBearerToken() httpx.Middleware {
@@ -194,7 +227,7 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 					w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
 					httpx.WriteError(w, de.Code, de.Message)
 				default:
-					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.Header().Set("WWW-Authenticate", bearerChallenge(de))
 					httpx.WriteError(w, de.Code, de.Message)
 				}
 				return
@@ -204,8 +237,32 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 	}
 }
 
+// bearerChallenge is the WWW-Authenticate value of a refused token: the plain "Bearer", or with an
+// error and its description (RFC 6750 section 3) when the refusal carries one (an expired token, one
+// the upgrade revoked). The description is a quoted-string (RFC 7235): '\' and '"' are escaped.
+func bearerChallenge(de *domain.Error) string {
+	if de.Challenge == "" {
+		return "Bearer"
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(de.Challenge)
+	return `Bearer error="` + de.Code + `", error_description="` + esc + `"`
+}
+
+// IsUserEnabled reports whether the person exists and is not disabled, as stored now: connections
+// asks it right before storing a connection and when it handles identity.user_disabled.
+func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error) {
+	return app.IsUserEnabled(ctx, s.d, userID)
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an
 // admin's behalf without a session, such as scheduled catalog sync.
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {
 	return app.IsUserActiveAdmin(ctx, s.d, userID)
+}
+
+// ServiceAccountPrincipal is the principal of an enabled service account (kind service, not
+// disabled), for an admin connecting a server on its behalf: connections judges the server by its
+// groups. Anything else is a not_found domain error `service account not found`.
+func (s *Service) ServiceAccountPrincipal(ctx context.Context, id string) (Principal, error) {
+	return app.ServiceAccountPrincipal(ctx, s.d, id)
 }

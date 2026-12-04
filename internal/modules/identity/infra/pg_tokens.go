@@ -2,9 +2,12 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -14,25 +17,113 @@ type pgTokenRepository struct{ pool *pgxpool.Pool }
 
 var _ app.TokenRepository = (*pgTokenRepository)(nil)
 
-const apiRowColumns = `id::text, user_id::text, name, prefix, hash, created_at, last_used_at, revoked_at`
+const apiRowColumns = `id::text, user_id::text, name, prefix, hash, created_at, last_used_at, revoked_at, revoked_reason, expires_at`
 
 func scanToken(row pgx.Row) (app.TokenRecord, error) {
 	var t app.TokenRecord
-	var created time.Time
-	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Hash, &created, &t.LastUsedAt, &t.RevokedAt); err != nil {
+	var created, expires time.Time
+	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Hash, &created, &t.LastUsedAt, &t.RevokedAt, &t.RevokedReason, &expires); err != nil {
 		return app.TokenRecord{}, err
 	}
 	t.CreatedAt = created.UTC()
+	t.ExpiresAt = expires.UTC()
 	t.LastUsedAt = utcPtr(t.LastUsedAt)
 	t.RevokedAt = utcPtr(t.RevokedAt)
 	return t, nil
 }
 
-func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (app.TokenRecord, error) {
-	return scanToken(r.pool.QueryRow(ctx, `
-      insert into identity.tokens (user_id, name, prefix, hash, created_at)
-      values ($1, $2, $3, $4, $5) returning `+apiRowColumns,
-		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt)))
+// insertTokenSQL locks the owner row FOR SHARE (FOR KEY SHARE would not conflict with the disable's
+// non-key update) and inserts only while the owner is not disabled.
+const insertTokenSQL = `
+      with owner as (
+        select id from identity.users where id = $1 and not disabled for share
+      )
+      insert into identity.tokens (user_id, name, prefix, hash, created_at, expires_at)
+      select owner.id, $2, $3, $4, $5, $6 from owner
+      returning ` + apiRowColumns
+
+// Insert writes the token only while its owner exists and is not disabled, holding a share lock on
+// the owner row until the statement's transaction commits. A disable that has updated the row and
+// not committed makes the insert wait; once it commits, READ COMMITTED re-checks the row, sees
+// disabled and inserts nothing (nil). An insert that locked first makes the disable's update wait
+// until the token is committed, so the revoke that follows the update (a later statement, a fresh
+// snapshot) sees and revokes it. Either way no live token remains on a disabled account. Also nil
+// for an unknown owner.
+func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
+	return one(scanToken(r.pool.QueryRow(ctx, insertTokenSQL,
+		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+}
+
+// Rotate runs in one transaction, taking the locks in the order DisableTx takes them (the owner row,
+// then the tokens), so the two never deadlock: the owner row FOR SHARE while it is not disabled
+// (an unknown or disabled owner stores nothing; a disabled owner has no live tokens after
+// DisableTx in any case), then the owner's live tokens of that name FOR UPDATE. No live token
+// stores nothing. Each one's expiry becomes domain.RotationDeadline (never later than it was),
+// then the new token is inserted with the owner check of Insert. A failure rolls all of it back.
+func (r *pgTokenRepository) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if !isUUID(in.New.UserID) {
+		return app.RotatedTokens{}, nil
+	}
+	var out app.RotatedTokens
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var owner string
+		err := tx.QueryRow(ctx, `select id::text from identity.users where id = $1 and not disabled for share`, in.New.UserID).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+      select id::text, expires_at from identity.tokens
+      where user_id = $1 and name = $2 and revoked_at is null and expires_at > $3
+      order by id for update`, in.New.UserID, in.New.Name, us(in.Now))
+		if err != nil {
+			return err
+		}
+		type live struct {
+			id  string
+			exp time.Time
+		}
+		var found []live
+		for rows.Next() {
+			var l live
+			if err := rows.Scan(&l.id, &l.exp); err != nil {
+				rows.Close()
+				return err
+			}
+			found = append(found, l)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return nil
+		}
+		var until time.Time
+		for _, l := range found {
+			cut := domain.RotationDeadline(l.exp.UTC(), in.Now, in.Grace)
+			if _, err := tx.Exec(ctx, `update identity.tokens set expires_at = $1 where id = $2`, us(cut), l.id); err != nil {
+				return err
+			}
+			if cut.After(until) {
+				until = cut
+			}
+		}
+		t := in.New
+		rec, err := one(scanToken(tx.QueryRow(ctx, insertTokenSQL,
+			t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+		if err != nil {
+			return err
+		}
+		out = app.RotatedTokens{Record: rec, Replaced: len(found), OldUntil: us(until)}
+		return nil
+	})
+	if err != nil {
+		return app.RotatedTokens{}, err
+	}
+	return out, nil
 }
 
 func (r *pgTokenRepository) FindByHash(ctx context.Context, hash string) (*app.TokenRecord, error) {

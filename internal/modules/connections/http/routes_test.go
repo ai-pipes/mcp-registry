@@ -235,6 +235,24 @@ func TestCallbackRedirects(t *testing.T) {
 		}
 	})
 
+	// The session guard let the callback in, then the person was disabled before the connection
+	// was stored: the guard's answer, nothing stored.
+	t.Run("the person was disabled meanwhile", func(t *testing.T) {
+		e := newEnv(t)
+		state := e.start(t, "alice", "gitea")
+		e.people.disabled["alice"] = true
+		if loc := e.callback(t, "alice", "state="+state+"&code=C1"); loc != "/connections?error=unauthenticated" {
+			t.Fatal(loc)
+		}
+		if e.store.has("alice", "gitea") {
+			t.Fatal("stored")
+		}
+		expect(t, "PAT", e.do(t, "alice", "PUT", "/api/connections/tracker/pat", `{"token":"tok-1"}`), 401, errBody("unauthenticated", "sign in required"))
+		if e.store.has("alice", "tracker") {
+			t.Fatal("PAT stored")
+		}
+	})
+
 	t.Run("denied", func(t *testing.T) {
 		e := newEnv(t)
 		state := e.start(t, "alice", "gitea")

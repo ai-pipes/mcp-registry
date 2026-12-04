@@ -7,14 +7,24 @@ import (
 )
 
 const (
-	loginCookieName   = "mcp_login"
 	loginCookieMaxAge = 600
 	loginCookiePath   = "/api/auth"
 )
 
-// session cookie: HttpOnly, SameSite=Strict, Path=/, no expiry (a browser-session cookie).
+// LoginCookieName is the login binding cookie's name: "__Secure-mcp_login" with COOKIE_SECURE on
+// (a browser accepts it only with Secure from a secure origin), else "mcp_login". It keeps its path
+// /api/auth, so it cannot take the __Host- prefix, which requires Path=/.
+func LoginCookieName(secure bool) string {
+	if secure {
+		return "__Secure-mcp_login"
+	}
+	return "mcp_login"
+}
+
+// session cookie: HttpOnly, SameSite=Strict, Path=/, no Domain, no expiry (a browser-session
+// cookie); its name follows COOKIE_SECURE (identity.SessionCookieName).
 func sessionCookie(value string, secure bool) *http.Cookie {
-	return &http.Cookie{Name: identity.SessionCookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure} //nolint:gosec // G124: Secure follows COOKIE_SECURE, which the quick start on plain http sets to false; the other attributes are fixed
+	return &http.Cookie{Name: identity.SessionCookieName(secure), Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure} //nolint:gosec // G124: Secure follows COOKIE_SECURE, which the quick start on plain http sets to false; the other attributes are fixed
 }
 
 func setSessionCookie(w http.ResponseWriter, id string, secure bool) {
@@ -30,7 +40,7 @@ func clearSessionCookie(w http.ResponseWriter, secure bool) {
 // login binding cookie: Lax, because the callback is a cross-site top-level redirect from the
 // provider and Strict would drop it; scoped to /api/auth; ten minutes.
 func loginCookie(value string, secure bool) *http.Cookie {
-	return &http.Cookie{Name: loginCookieName, Value: value, Path: loginCookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure} //nolint:gosec // G124: Secure follows COOKIE_SECURE, which the quick start on plain http sets to false; the other attributes are fixed
+	return &http.Cookie{Name: LoginCookieName(secure), Value: value, Path: loginCookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure} //nolint:gosec // G124: Secure follows COOKIE_SECURE, which the quick start on plain http sets to false; the other attributes are fixed
 }
 
 func setLoginBindingCookie(w http.ResponseWriter, state string, secure bool) {
@@ -45,9 +55,10 @@ func clearLoginBindingCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, c)
 }
 
-// loginBindingOf is the binding cookie's value; ok is false when it is absent.
-func loginBindingOf(r *http.Request) (string, bool) {
-	c, err := r.Cookie(loginCookieName)
+// loginBindingOf is the binding cookie's value under the name of the setting; ok is false when it
+// is absent.
+func loginBindingOf(r *http.Request, secure bool) (string, bool) {
+	c, err := r.Cookie(LoginCookieName(secure))
 	if err != nil {
 		return "", false
 	}

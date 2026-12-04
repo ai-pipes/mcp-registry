@@ -7,6 +7,7 @@ import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
+import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
@@ -52,6 +53,7 @@ export const routes: RouteObject[] = [
                   { path: 'servers/new', element: <ServerPage /> },
                   { path: 'servers/:slug', element: <ServerPage /> },
                   { path: 'users', element: <UsersPage /> },
+                  { path: 'service-accounts/:id', element: <ServiceAccountPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
                 ],

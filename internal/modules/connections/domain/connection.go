@@ -124,6 +124,11 @@ type Snapshot struct {
 	Refresh   Sealed
 	ExpiresAt *time.Time
 	UpdatedAt time.Time
+	// CreatedAt is when the person connected (a reconnect is a new connection), on the database's
+	// clock: a new connection has none (zero) and the store gives it the database's now() when it is
+	// written; refreshes, expiry and re-seals keep the stored one. It decides which connections a
+	// disabling removes.
+	CreatedAt time.Time
 }
 
 // OAuthConnect is the input of ConnectOAuth.
@@ -216,6 +221,18 @@ func (c *Connection) ExpiresAt() *time.Time { return cloneTime(c.s.ExpiresAt) }
 
 // UpdatedAt is when the credential last changed.
 func (c *Connection) UpdatedAt() time.Time { return c.s.UpdatedAt }
+
+// CreatedAt is when the person connected; refreshes, expiry and re-seals keep it.
+func (c *Connection) CreatedAt() time.Time { return c.s.CreatedAt }
+
+// Stored records the creation time the store holds for the connection it has just written (the
+// database's now() for a new one, the kept time for a stored one), so the writer can name that row
+// later (ConnectionStore.DeleteIfCreatedAt).
+func (c *Connection) Stored(createdAt time.Time) { c.s.CreatedAt = createdAt }
+
+// CreatedUpTo reports whether the connection was made at or before at: such a connection belongs
+// to whatever happened to its person at at (a disabling removes it), a later one does not.
+func (c *Connection) CreatedUpTo(at time.Time) bool { return !c.s.CreatedAt.After(at) }
 
 // RevokeURL is the revoke URL in place at issue time, a copy; nil when none.
 func (c *Connection) RevokeURL() *string { return cloneStr(c.s.RevokeURL) }

@@ -22,7 +22,10 @@ import (
 // quiet is the logger of the request chain: the tests read responses, not logs.
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-var now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+var (
+	now     = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	upgrade = "upgrade"
+)
 
 type users map[string]*domain.User
 
@@ -39,7 +42,21 @@ func (u users) UpsertFromLogin(context.Context, app.UpsertLogin) (domain.User, e
 }
 func (u users) List(context.Context) ([]domain.User, error)             { return nil, nil }
 func (u users) SetDisabled(context.Context, string, bool) (bool, error) { return false, nil }
+func (u users) SetGroups(context.Context, string, []string) (bool, error) {
+	return false, nil
+}
 func (u users) TouchLastLogin(context.Context, string, time.Time) error { return nil }
+func (u users) DisableTx(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (u users) SuspendAccess(context.Context, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (u users) CreateServiceAccount(context.Context, app.NewServiceAccount) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
 
 type sessions map[string]*app.SessionRecord
 
@@ -58,17 +75,23 @@ func (s sessions) DeleteDead(context.Context, domain.SessionCutoffs) (int, error
 	return 0, nil
 }
 
-type tokens struct{ rec *app.TokenRecord }
+type tokens []*app.TokenRecord
 
-func (t tokens) Insert(context.Context, app.NewToken) (app.TokenRecord, error) {
-	return app.TokenRecord{}, nil
+func (t tokens) Insert(context.Context, app.NewToken) (*app.TokenRecord, error) {
+	return &app.TokenRecord{}, nil
 }
 
 func (t tokens) FindByHash(_ context.Context, h string) (*app.TokenRecord, error) {
-	if t.rec != nil && t.rec.Hash == h {
-		return t.rec, nil
+	for _, r := range t {
+		if r.Hash == h {
+			return r, nil
+		}
 	}
 	return nil, nil
+}
+
+func (t tokens) Rotate(context.Context, app.RotateTokens) (app.RotatedTokens, error) {
+	return app.RotatedTokens{}, nil
 }
 func (t tokens) FindByID(context.Context, string) (*app.TokenRecord, error)    { return nil, nil }
 func (t tokens) ListByUser(context.Context, string) ([]app.TokenRecord, error) { return nil, nil }
@@ -103,13 +126,18 @@ type setup struct {
 func newSetup() *setup {
 	lim := &limiter{allow: true}
 	u := users{"u1": {ID: "u1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"g"}}, "u2": {ID: "u2", Name: "Bob", Role: domain.RoleMember, Disabled: false}}
-	return &setup{limiter: lim, deps: app.Deps{
+	return &setup{limiter: lim, deps: app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
 		Users: u,
 		Sessions: sessions{
 			"h:sess1": {IDHash: "h:sess1", UserID: "u1", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)},
 			"h:sess2": {IDHash: "h:sess2", UserID: "u2", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)},
 		},
-		Tokens:       tokens{&app.TokenRecord{ID: "t1", UserID: "u1", Hash: "h:sk_good", CreatedAt: now}},
+		Tokens: tokens{
+			{ID: "t1", UserID: "u1", Hash: "h:sk_good", CreatedAt: now, ExpiresAt: now.Add(time.Hour)},
+			{ID: "t2", UserID: "u1", Hash: "h:sk_expired", CreatedAt: now, ExpiresAt: now},
+			{ID: "t3", UserID: "u1", Hash: "h:sk_upgraded", CreatedAt: now, ExpiresAt: now, RevokedAt: &now, RevokedReason: &upgrade},
+		},
+		TokensURL:    `https://mcp.example/"tokens\`,
 		Hasher:       hasher{},
 		TokenLimiter: lim,
 		Clock:        clock{},
@@ -173,19 +201,19 @@ func TestSessionPrincipal(t *testing.T) {
 		{"Authorization present even with a valid cookie", request(sess("sess1"), auth("Bearer sk_good")), ""},
 	}
 	for _, c := range cases {
-		p, ok, err := identity.New(s.deps).SessionPrincipal(c.req)
+		p, ok, err := identity.New(s.deps, identity.Options{}).SessionPrincipal(c.req)
 		if err != nil || ok != (c.want != "") || p.UserID != c.want {
 			t.Errorf("%s: %+v %v %v", c.name, p, ok, err)
 		}
 	}
-	if p, _, _ := identity.New(s.deps).SessionPrincipal(request(sess("sess1"))); p.Via != domain.ViaSession {
+	if p, _, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess("sess1"))); p.Via != domain.ViaSession {
 		t.Errorf("via = %q", p.Via)
 	}
 }
 
 func TestRequireSessionAndAdmin(t *testing.T) {
 	s := newSetup()
-	h := httpx.Chain(http.HandlerFunc(echo), identity.New(s.deps).RequireSession(), identity.RequireAdmin())
+	h := httpx.Chain(http.HandlerFunc(echo), identity.New(s.deps, identity.Options{}).RequireSession(), identity.RequireAdmin())
 	if r := serve(h, request(sess("sess1"))); r.StatusCode != 200 || body(r) != "u1/session/" {
 		t.Errorf("admin: %d", r.StatusCode)
 	}
@@ -208,7 +236,7 @@ func TestRequireSessionAndAdmin(t *testing.T) {
 
 func TestRequireBearerToken(t *testing.T) {
 	s := newSetup()
-	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
 	ok := func(v string) {
 		t.Helper()
 		if r := serve(h, request(auth(v))); r.StatusCode != 200 || body(r) != "u1/token/t1" {
@@ -259,11 +287,67 @@ func TestRequireBearerToken(t *testing.T) {
 	ok("Bearer sk_good")
 }
 
+func TestBearerGuardDescribesTheRefusal(t *testing.T) {
+	s := newSetup()
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
+
+	r := serve(h, request(auth("Bearer sk_expired")))
+	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"token expired"}}` ||
+		r.Header.Get("WWW-Authenticate") != `Bearer error="invalid_token", error_description="token expired"` {
+		t.Errorf("expired: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+	// The description is a quoted-string: a quote and a backslash are escaped with a backslash.
+	r = serve(h, request(auth("Bearer sk_upgraded")))
+	const text = `token revoked by the upgrade to 2.2: create a new one at https://mcp.example/"tokens\`
+	if got := r.Header.Get("WWW-Authenticate"); r.StatusCode != 401 ||
+		got != `Bearer error="invalid_token", error_description="token revoked by the upgrade to 2.2: create a new one at https://mcp.example/\"tokens\\"` {
+		t.Errorf("upgraded: %d %q", r.StatusCode, got)
+	}
+	if !strings.Contains(body(r), `"message":"token revoked by the upgrade to 2.2: create a new one at https://mcp.example/\"tokens\\"`) {
+		t.Errorf("upgraded body does not carry %q", text)
+	}
+	// An unknown token keeps the plain challenge.
+	r = serve(h, request(auth("Bearer sk_unknown")))
+	if r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != "Bearer" ||
+		body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` {
+		t.Errorf("unknown: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+}
+
+func TestIsUserEnabled(t *testing.T) {
+	s := newSetup()
+	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
+	for id, want := range map[string]bool{"u1": true, "u2": true, "u3": false, "gone": false} {
+		if got, err := identity.New(s.deps, identity.Options{}).IsUserEnabled(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: %v %v", id, got, err)
+		}
+	}
+}
+
 func TestIsUserActiveAdmin(t *testing.T) {
 	s := newSetup()
 	for id, want := range map[string]bool{"u1": true, "u2": false, "gone": false} {
-		if got, err := identity.New(s.deps).IsUserActiveAdmin(context.Background(), id); err != nil || got != want {
+		if got, err := identity.New(s.deps, identity.Options{}).IsUserActiveAdmin(context.Background(), id); err != nil || got != want {
 			t.Errorf("%s: %v %v", id, got, err)
+		}
+	}
+}
+
+func TestServiceAccountPrincipal(t *testing.T) {
+	s := newSetup()
+	s.deps.Users = users{
+		"svc": {ID: "svc", Name: "CI", Role: domain.RoleMember, Kind: domain.KindService, Groups: []string{"ops"}},
+		"off": {ID: "off", Name: "Off", Role: domain.RoleMember, Kind: domain.KindService, Disabled: true},
+		"u1":  {ID: "u1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"g"}},
+	}
+	p, err := identity.New(s.deps, identity.Options{}).ServiceAccountPrincipal(context.Background(), "svc")
+	if err != nil || p.UserID != "svc" || len(p.Groups) != 1 || p.Groups[0] != "ops" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, id := range []string{"off", "u1", "gone"} {
+		_, err := identity.New(s.deps, identity.Options{}).ServiceAccountPrincipal(context.Background(), id)
+		if de, ok := kernel.AsDomainError(err); !ok || de.Code != "not_found" || err.Error() != "service account not found" {
+			t.Errorf("%s: %v", id, err)
 		}
 	}
 }
@@ -291,18 +375,18 @@ const internalBody = `{"error":{"code":"internal","message":"Internal error"}}`
 func TestStoreFailuresAreNotAuthenticationFailures(t *testing.T) {
 	s := newSetup()
 	s.deps.Sessions = &failingSessions{}
-	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), identity.New(s.deps).RequireSession())
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), identity.New(s.deps, identity.Options{}).RequireSession())
 	r := serve(h, request(sess("sess1")))
 	if r.StatusCode != 500 || body(r) != internalBody || r.Header.Get("WWW-Authenticate") != "" {
 		t.Errorf("RequireSession: %d", r.StatusCode)
 	}
-	if _, ok, err := identity.New(s.deps).SessionPrincipal(request(sess("sess1"))); ok || err == nil {
+	if _, ok, err := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess("sess1"))); ok || err == nil {
 		t.Errorf("SessionPrincipal: ok=%v err=%v", ok, err)
 	}
 
 	s = newSetup()
 	s.deps.Tokens = failingTokens{}
-	h = httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+	h = httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
 	r = serve(h, request(auth("Bearer sk_good")))
 	if r.StatusCode != 500 || body(r) != internalBody || r.Header.Get("WWW-Authenticate") != "" {
 		t.Errorf("RequireBearerToken: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
@@ -322,14 +406,46 @@ func TestSessionIDLengthLimit(t *testing.T) {
 			IDHash: "h:" + id, UserID: "u1", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour),
 		}
 	}
-	if _, ok, _ := identity.New(s.deps).SessionPrincipal(request(sess(long))); ok || fs.finds != 0 {
+	if _, ok, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess(long))); ok || fs.finds != 0 {
 		t.Errorf("65 characters: ok=%v, store asked %d times", ok, fs.finds)
 	}
-	if _, ok := identity.SessionIDOf(request(sess(long))); ok {
+	if _, ok := identity.New(s.deps, identity.Options{}).SessionIDOf(request(sess(long))); ok {
 		t.Error("SessionIDOf accepted 65 characters")
 	}
-	if p, ok, _ := identity.New(s.deps).SessionPrincipal(request(sess(ok64))); !ok || p.UserID != "u1" {
+	if p, ok, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess(ok64))); !ok || p.UserID != "u1" {
 		t.Error("64 characters refused")
+	}
+}
+
+// With COOKIE_SECURE on the session is read only from __Host-mcp_session: the old name is not
+// accepted, so a cookie set by a sibling host or over plain http cannot stand in for it.
+func TestSessionIDOfReadsOnlyTheConfiguredName(t *testing.T) {
+	s := newSetup()
+	hostSess := func(v string) func(*http.Request) {
+		return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-mcp_session", Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
+	}
+	secure := identity.New(s.deps, identity.Options{CookieSecure: true})
+	plain := identity.New(s.deps, identity.Options{})
+	for _, c := range []struct {
+		name string
+		svc  *identity.Service
+		req  *http.Request
+		want bool
+	}{
+		{"secure, prefixed", secure, request(hostSess("sess1")), true},
+		{"secure, old name", secure, request(sess("sess1")), false},
+		{"plain, old name", plain, request(sess("sess1")), true},
+		{"plain, prefixed", plain, request(hostSess("sess1")), false},
+	} {
+		if id, ok := c.svc.SessionIDOf(c.req); ok != c.want || (ok && id != "sess1") {
+			t.Errorf("%s: %q %v", c.name, id, ok)
+		}
+		if _, ok, err := c.svc.SessionPrincipal(c.req); err != nil || ok != c.want {
+			t.Errorf("%s: principal %v %v", c.name, ok, err)
+		}
+	}
+	if !secure.CookieSecure() || plain.CookieSecure() {
+		t.Error("CookieSecure does not report the option")
 	}
 }
 

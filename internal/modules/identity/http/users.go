@@ -16,6 +16,24 @@ type userSummary struct {
 	Disabled    bool     `json:"disabled"`
 	CreatedAt   string   `json:"createdAt"`
 	LastLoginAt *string  `json:"lastLoginAt"`
+	// AccessSuspendedAt is when a refused sign-in suspended the person; null when it is not.
+	AccessSuspendedAt *string `json:"accessSuspendedAt"`
+	// Kind is "person" or "service" (a service account).
+	Kind string `json:"kind"`
+	// Sub is the OIDC subject of a person, the svc-... name of a service account.
+	Sub string `json:"sub"`
+}
+
+func userSummaryOf(u app.UserSummary) userSummary {
+	groups := u.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	return userSummary{
+		ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
+		Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
+		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
+	}
 }
 
 type setDisabledRequest struct {
@@ -34,16 +52,27 @@ func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]userSummary, 0, len(rows))
 	for _, u := range rows {
-		groups := u.Groups
-		if groups == nil {
-			groups = []string{}
-		}
-		out = append(out, userSummary{
-			ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
-			Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
-		})
+		out = append(out, userSummaryOf(u))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// listUserTokens lists another person's tokens for an admin: the id (404), then the use case.
+func (h *handlers) listUserTokens(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseID(w, r, "user")
+	if !ok {
+		return
+	}
+	rows, err := app.ListUserTokens(r.Context(), h.d, p, id)
+	if err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tokenSummaries(rows))
 }
 
 // setDisabled checks in this order: the id (404), the body (422), then the use case.

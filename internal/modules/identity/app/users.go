@@ -18,6 +18,21 @@ type UserSummary struct {
 	Disabled    bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
+	// AccessSuspendedAt is when a refused sign-in suspended the person's access; nil when it is not.
+	AccessSuspendedAt *time.Time
+	// Kind is person or service (a service account).
+	Kind domain.Kind
+	// Sub is the OIDC subject of a person, the derived svc-... name of a service account.
+	Sub string
+}
+
+// summaryOf is the admin's view of u.
+func summaryOf(u domain.User) UserSummary {
+	return UserSummary{
+		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
+		Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
+	}
 }
 
 // RoleChoice is the role argument of ProvisionUser; see the constants.
@@ -42,10 +57,7 @@ func ListUsers(ctx context.Context, deps Deps, principal domain.Principal) ([]Us
 	}
 	out := make([]UserSummary, 0, len(rows))
 	for _, u := range rows {
-		out = append(out, UserSummary{
-			ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
-			Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
-		})
+		out = append(out, summaryOf(u))
 	}
 	return out, nil
 }
@@ -57,30 +69,27 @@ type SetDisabledInput struct {
 	Disabled  bool
 }
 
-// SetDisabled sets the disabled flag of a person. Disabling also ends every session, drops pending
-// login links and revokes every token of the person; enabling restores nothing. It is not
-// transactional, the steps run in that order, and the change is audited even when nothing changed.
+// SetDisabled sets the disabled flag of a person. Disabling is one transaction (Users.DisableTx):
+// the flag, every session and pending login link ended, every token revoked and the event
+// identity.user_disabled written to the outbox, on which connections deletes the person's
+// connections. Enabling restores nothing. The change is audited after the commit, even when
+// nothing changed (disabling a disabled person writes the event again; its handler is idempotent).
 func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if denied := domain.DisableDenial(in.Principal, in.UserID, in.Disabled); denied != nil {
 		return denied
 	}
-	found, err := deps.Users.SetDisabled(ctx, in.UserID, in.Disabled)
+	var found bool
+	var err error
+	if in.Disabled {
+		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now())
+	} else {
+		found, err = deps.Users.SetDisabled(ctx, in.UserID, false)
+	}
 	if err != nil {
 		return err
 	}
 	if !found {
 		return domain.Err(domain.CodeNotFound, "user not found")
-	}
-	if in.Disabled {
-		if err := deps.Sessions.DeleteByUser(ctx, in.UserID); err != nil {
-			return err
-		}
-		if err := deps.LoginLinks.DeleteByUser(ctx, in.UserID); err != nil {
-			return err
-		}
-		if err := deps.Tokens.RevokeAllByUser(ctx, in.UserID, deps.Clock.Now()); err != nil {
-			return err
-		}
 	}
 	return deps.Audit.Record(ctx, kernel.AuditEntry{
 		ActorID: ptr(in.Principal.UserID),
@@ -88,6 +97,16 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 		Target:  ptr(in.UserID),
 		Meta:    map[string]any{"disabled": in.Disabled},
 	})
+}
+
+// IsUserEnabled reports whether the person exists and is not disabled, as stored now (another
+// module's check right before it stores something for the person).
+func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) {
+	u, err := deps.Users.FindByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return u != nil && !u.Disabled, nil
 }
 
 // IsUserActiveAdmin reports whether the person is still an enabled admin (role as of their last
@@ -98,6 +117,16 @@ func IsUserActiveAdmin(ctx context.Context, deps Deps, userID string) (bool, err
 		return false, err
 	}
 	return domain.IsActiveAdmin(u), nil
+}
+
+// IsAccessSuspended reports whether a refused sign-in suspended the person's access (false for an
+// unknown person), for operator commands that warn about it.
+func IsAccessSuspended(ctx context.Context, deps Deps, userID string) (bool, error) {
+	u, err := deps.Users.FindByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return domain.IsAccessSuspended(u), nil
 }
 
 // ProvisionInput is the input of ProvisionUser.
@@ -116,7 +145,8 @@ type ProvisionResult struct {
 
 // ProvisionUser is operator provisioning (CLI): it creates the person as their first OIDC login
 // would, with the login group or, with RoleAdmin, the admin group. It is idempotent by sub: an
-// existing person keeps their id, email and other groups, and a disabled person stays disabled.
+// existing person keeps their id, email and other groups, and a disabled person stays disabled. The
+// sub of a service account is refused (service_account).
 // Like the first login it stamps last_login_at with now, for an existing person too.
 func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (ProvisionResult, error) {
 	sub := kernel.JSTrim(in.Sub)
@@ -127,6 +157,9 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	existing, err := deps.Users.FindBySub(ctx, sub)
 	if err != nil {
 		return ProvisionResult{}, err
+	}
+	if domain.IsServiceAccount(existing) {
+		return ProvisionResult{}, domain.Err(domain.CodeServiceAccount, `"`+sub+`" is a service account, not a person`)
 	}
 	if existing != nil && existing.Disabled {
 		return ProvisionResult{}, domain.Err(domain.CodeDisabled, "account is disabled")

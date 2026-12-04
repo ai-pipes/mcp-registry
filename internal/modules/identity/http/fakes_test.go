@@ -161,6 +161,7 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 			u.Name, u.Email, u.Role = in.Claims.Name, in.Claims.Email, in.Role
 			u.Groups = slices.Clone(in.Claims.Groups)
 			u.LastLoginAt = &at
+			u.AccessSuspendedAt = nil
 			return *u, nil
 		}
 	}
@@ -192,23 +193,99 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (boo
 	return true, nil
 }
 
+// SetGroups replaces the groups of a service account only, as the store's "where kind = 'service'".
+func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.Kind != domain.KindService {
+		return false, nil
+	}
+	u.Groups = slices.Clone(groups)
+	return true, nil
+}
+
+// DisableTx is the fake of the one transaction: the flag, sessions, links and live tokens.
+func (r fakeUsers) DisableTx(ctx context.Context, id, _ string, now time.Time) (bool, error) {
+	if ok, _ := r.SetDisabled(ctx, id, true); !ok {
+		return false, nil
+	}
+	_ = fakeSessions(r).DeleteByUser(ctx, id)
+	_ = fakeLinks(r).DeleteByUser(ctx, id)
+	_ = fakeTokens(r).RevokeAllByUser(ctx, id, now)
+	return true, nil
+}
+
 func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) error {
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
+		u.AccessSuspendedAt = nil
 	}
 	return nil
 }
 
+func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.AccessSuspendedAt != nil {
+		return false, nil
+	}
+	u.AccessSuspendedAt = &at
+	return true, nil
+}
+
+// CreateServiceAccount inserts unless the sub is taken.
+func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	for _, u := range r.s.users {
+		if u.OIDCSub == in.Sub {
+			return domain.User{}, false, nil
+		}
+	}
+	r.s.nextID++
+	u := &domain.User{
+		ID: fmt.Sprintf("00000000-0000-4000-8000-1%011d", r.s.nextID), OIDCSub: in.Sub, Name: in.Name,
+		Groups: slices.Clone(in.Groups), Role: domain.RoleMember, CreatedAt: in.At,
+		Kind: domain.KindService, OwnerID: in.OwnerID,
+	}
+	r.s.users = append(r.s.users, u)
+	return *u, true, nil
+}
+
 type fakeTokens struct{ s *store }
 
-func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (app.TokenRecord, error) {
+func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (*app.TokenRecord, error) {
+	if u := r.s.userByID(t.UserID); u == nil || u.Disabled {
+		return nil, nil // as the store: no token for an unknown or disabled owner
+	}
 	r.s.nextID++
 	rec := &app.TokenRecord{
 		ID: fmt.Sprintf("00000000-0000-4000-8000-2%011d", r.s.nextID), UserID: t.UserID, Name: t.Name, Prefix: t.Prefix,
-		Hash: t.Hash, CreatedAt: t.CreatedAt,
+		Hash: t.Hash, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
 	}
 	r.s.tokens = append(r.s.tokens, rec)
-	return *rec, nil
+	c := *rec
+	return &c, nil
+}
+
+// Rotate mirrors the store: the owner's live tokens of the new token's name get the domain
+// deadline, then the new token is inserted; nothing changes without a live one.
+func (r fakeTokens) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if u := r.s.userByID(in.New.UserID); u == nil || u.Disabled {
+		return app.RotatedTokens{}, nil
+	}
+	out := app.RotatedTokens{}
+	for _, t := range r.s.tokens {
+		if t.UserID == in.New.UserID && t.Name == in.New.Name && t.RevokedAt == nil && t.ExpiresAt.After(in.Now) {
+			t.ExpiresAt = domain.RotationDeadline(t.ExpiresAt, in.Now, in.Grace)
+			out.Replaced++
+			if t.ExpiresAt.After(out.OldUntil) {
+				out.OldUntil = t.ExpiresAt
+			}
+		}
+	}
+	if out.Replaced == 0 {
+		return app.RotatedTokens{}, nil
+	}
+	rec, err := r.Insert(ctx, in.New)
+	out.Record = rec
+	return out, err
 }
 
 func (r fakeTokens) find(match func(*app.TokenRecord) bool) *app.TokenRecord {
@@ -393,13 +470,14 @@ func newFixture() *fixture {
 		CallbackLimit: &fakeLimiter{},
 		Random:        &fakeRandom{},
 	}
-	f.Deps = app.Deps{
+	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
 		Users: fakeUsers{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
 		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
 		Hasher: fakeHasher{}, Random: f.Random,
 		TokenLimiter: f.TokenLimiter, LinkLimiter: f.LinkLimiter, CallbackLimiter: f.CallbackLimit,
 		Audit: f.Audit, Clock: f.Clock,
+		TokenMaxDays: domain.DefaultTokenMaxDays, TokensURL: "https://mcp.example/tokens",
 	}
 	return f
 }

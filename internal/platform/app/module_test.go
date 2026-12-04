@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 )
@@ -249,6 +250,20 @@ func TestTheDefaultModulesAnnounceTheCatalogEventTypes(t *testing.T) {
 	}
 }
 
+// Identity emits identity.user_disabled; connections (module 4) handles it and only it.
+func TestIdentityEmitsUserDisabledAndConnectionsHandlesIt(t *testing.T) {
+	got := modules(bareRuntime(t))
+	if !slices.Equal(got[0].Emits, []string{"identity.user_disabled"}) {
+		t.Fatalf("identity Emits = %v", got[0].Emits)
+	}
+	if h := got[4].Handlers; len(h) != 1 || h["identity.user_disabled"] == nil {
+		t.Fatalf("connections Handlers = %v", sortedKeys(h))
+	}
+	if _, err := assemble(got); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAssembleCollectsTheHooksBeforeServingAndTheClosers(t *testing.T) {
 	var order []string
 	mark := func(s string) func(context.Context) { return func(context.Context) { order = append(order, s) } }
@@ -355,7 +370,7 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(catalog.EventTypes())) {
+	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(append(catalog.EventTypes(), identity.EventTypes()...))) {
 		t.Errorf("handlers %v", got)
 	}
 	if a.sweep == nil || a.sweep.Every != 5*time.Minute {

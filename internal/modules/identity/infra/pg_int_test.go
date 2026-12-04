@@ -128,6 +128,42 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("touch changed more than last login: %+v", got)
 	}
 
+	// a suspension is set once (the first time stays) and lifted by either sign-in write
+	if ok := must(a.Users.SuspendAccess(ctx, u.ID, later)); !ok {
+		t.Fatal("SuspendAccess = false for a person who was not suspended")
+	}
+	if ok := must(a.Users.SuspendAccess(ctx, u.ID, later.Add(time.Hour))); ok {
+		t.Fatal("SuspendAccess = true for a person already suspended")
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt == nil || !got.AccessSuspendedAt.Equal(later) ||
+		got.AccessSuspendedAt.Location() != time.UTC {
+		t.Fatalf("accessSuspendedAt = %v, want the first time %v", got.AccessSuspendedAt, later)
+	}
+	if ok := must(a.Users.SuspendAccess(ctx, noSuchID, later)); ok {
+		t.Fatal("SuspendAccess unknown = true")
+	}
+	if ok, err := closed.Users.SuspendAccess(ctx, "not-a-uuid", later); ok || err != nil {
+		t.Fatalf("SuspendAccess(bad) = %v, %v", ok, err)
+	}
+	if _, err := closed.Users.SuspendAccess(ctx, noSuchID, later); err == nil {
+		t.Fatal("SuspendAccess on a closed pool must fail")
+	}
+	if _, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: "sub-1", Name: "Renamed", Groups: nil}, Role: domain.RoleAdmin, At: later,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil {
+		t.Fatalf("UpsertFromLogin kept the suspension: %v", got.AccessSuspendedAt)
+	}
+	_ = must(a.Users.SuspendAccess(ctx, u.ID, later))
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil || !got.LastLoginAt.Equal(later.Add(2*time.Minute)) {
+		t.Fatalf("TouchLastLogin kept the suspension: %+v", got)
+	}
+
 	// list: creation time, then name
 	b := newUserAt(t, a, "sub-b", "Bravo", t0.Add(time.Second))
 	_ = newUserAt(t, a, "sub-a", "Alpha", t0.Add(time.Second))
@@ -140,6 +176,98 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("order = %v", names)
 	}
 	_ = b
+}
+
+func TestServiceAccounts(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	owner := newUser(t, a, "owner")
+	if owner.Kind != domain.KindPerson || owner.OwnerID != nil {
+		t.Fatalf("person = %+v", owner)
+	}
+	at := t0.Add(time.Minute)
+	svc, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{
+		Sub: "svc-ci-bot", Name: "CI Bot", Groups: []string{"ops"}, OwnerID: &owner.ID, At: at,
+	})
+	if err != nil || !created {
+		t.Fatalf("created = %v, err = %v", created, err)
+	}
+	if svc.Kind != domain.KindService || svc.OwnerID == nil || *svc.OwnerID != owner.ID || svc.Role != domain.RoleMember ||
+		svc.LastLoginAt != nil || svc.Email != nil || !svc.CreatedAt.Equal(at) || !reflect.DeepEqual(svc.Groups, []string{"ops"}) ||
+		svc.Disabled || svc.AccessSuspendedAt != nil {
+		t.Fatalf("service account = %+v", svc)
+	}
+	if got := must(a.Users.FindBySub(ctx, "svc-ci-bot")); got == nil || !reflect.DeepEqual(*got, svc) {
+		t.Fatalf("read back = %+v, want %+v", got, svc)
+	}
+	// From the CLI: no owner.
+	cli, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-deploy", Name: "deploy", Groups: []string{}, At: at})
+	if err != nil || !created || cli.OwnerID != nil || cli.Groups == nil {
+		t.Fatalf("cli = %+v, created %v, err %v", cli, created, err)
+	}
+	// A taken sub, by a service account or by a person: false, nothing written.
+	for _, sub := range []string{"svc-ci-bot", "owner"} {
+		_, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: sub, Name: "Other", At: at})
+		if err != nil || created {
+			t.Fatalf("%s: created = %v, err = %v", sub, created, err)
+		}
+	}
+	if got := must(a.Users.FindBySub(ctx, "owner")); got.Kind != domain.KindPerson || got.Name != owner.Name {
+		t.Fatalf("the person changed: %+v", got)
+	}
+	// A login upsert never turns a service account into a person.
+	_, err = a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: "svc-ci-bot", Name: "Mallory", Groups: []string{"admins"}}, Role: domain.RoleAdmin, At: at,
+	})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeServiceAccount {
+		t.Fatalf("upsert of a service account sub: %v", err)
+	}
+	if got := must(a.Users.FindBySub(ctx, "svc-ci-bot")); !reflect.DeepEqual(*got, svc) {
+		t.Fatalf("the upsert changed the service account: %+v", got)
+	}
+	// SetGroups writes a service account's groups only; a person and an unknown id are not found.
+	if found, err := a.Users.SetGroups(ctx, svc.ID, []string{"dev", "qa"}); err != nil || !found {
+		t.Fatalf("SetGroups: found %v, err %v", found, err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); !reflect.DeepEqual(got.Groups, []string{"dev", "qa"}) {
+		t.Fatalf("groups = %v", got.Groups)
+	}
+	if found, err := a.Users.SetGroups(ctx, svc.ID, []string{}); err != nil || !found {
+		t.Fatalf("SetGroups to none: found %v, err %v", found, err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); got.Groups == nil || len(got.Groups) != 0 {
+		t.Fatalf("groups = %#v", got.Groups)
+	}
+	ownerGroups := must(a.Users.FindByID(ctx, owner.ID)).Groups
+	for _, id := range []string{owner.ID, "00000000-0000-4000-8000-999999999999", "not-a-uuid"} {
+		if found, err := a.Users.SetGroups(ctx, id, []string{"x"}); err != nil || found {
+			t.Fatalf("SetGroups(%s): found %v, err %v", id, found, err)
+		}
+	}
+	if got := must(a.Users.FindByID(ctx, owner.ID)); !reflect.DeepEqual(got.Groups, ownerGroups) {
+		t.Fatalf("a person's groups changed: %v", got.Groups)
+	}
+	svc.Groups = []string{}
+	// The kind is checked by the database; the owner is cleared when that row goes.
+	if _, err := pool.Exec(ctx, `update identity.users set kind = 'robot' where id = $1`, svc.ID); err == nil {
+		t.Fatal("kind 'robot' was accepted")
+	}
+	if _, err := pool.Exec(ctx, `delete from identity.users where id = $1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); got.OwnerID != nil {
+		t.Fatalf("owner_id after the owner was deleted = %v", *got.OwnerID)
+	}
+	if list := must(a.Users.List(ctx)); len(list) != 2 || list[0].Kind != domain.KindService {
+		t.Fatalf("list = %+v", list)
+	}
+	pool.Close()
+	if _, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-x", Name: "x", At: at}); err == nil {
+		t.Fatal("CreateServiceAccount on a closed pool must fail")
+	}
+	if _, err := a.Users.SetGroups(ctx, svc.ID, nil); err == nil {
+		t.Fatal("SetGroups on a closed pool must fail")
+	}
 }
 
 func newUserAt(t *testing.T, a Adapters, sub, name string, at time.Time) domain.User {
@@ -160,14 +288,14 @@ func TestTokens(t *testing.T) {
 	other := newUser(t, a, "tok-other")
 	h := func(c string) string { return strings.Repeat(c, 64) }
 
-	t1 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "one", Prefix: "sk_abcdefg", Hash: h("a"), CreatedAt: t0}))
-	t2 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "two", Prefix: "sk_hijklmn", Hash: h("b"), CreatedAt: t0.Add(time.Second)}))
-	t3 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: other.ID, Name: "three", Prefix: "sk_x", Hash: h("c"), CreatedAt: t0}))
+	t1 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "one", Prefix: "sk_abcdefg", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
+	t2 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "two", Prefix: "sk_hijklmn", Hash: h("b"), CreatedAt: t0.Add(time.Second), ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
+	t3 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: other.ID, Name: "three", Prefix: "sk_x", Hash: h("c"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
 	if t1.ID == "" || t1.UserID != u.ID || t1.Name != "one" || t1.Hash != h("a") || !t1.CreatedAt.Equal(t0) ||
 		t1.LastUsedAt != nil || t1.RevokedAt != nil {
 		t.Fatalf("inserted = %+v", t1)
 	}
-	if _, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "dup", Prefix: "p", Hash: h("a"), CreatedAt: t0}); err == nil {
+	if _, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "dup", Prefix: "p", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}); err == nil {
 		t.Fatal("duplicate hash must fail")
 	}
 
@@ -221,6 +349,32 @@ func TestTokens(t *testing.T) {
 	}
 	if g := must(a.Tokens.FindByID(ctx, t3.ID)); g.RevokedAt != nil {
 		t.Fatalf("other person's token revoked: %+v", g)
+	}
+}
+
+func TestTokenRepositoryRoundTripsExpiry(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "exp-user")
+	// A local time with nanoseconds: stored in UTC, cut to microseconds.
+	at := time.Date(2026, 3, 4, 5, 6, 7, 123456789, time.FixedZone("x", 3*3600))
+	want := at.UTC().Truncate(time.Microsecond)
+	ins := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "e", Prefix: "sk_e", Hash: strings.Repeat("e", 64), CreatedAt: t0, ExpiresAt: at}))
+	if !ins.ExpiresAt.Equal(want) || ins.ExpiresAt.Location() != time.UTC || ins.RevokedReason != nil {
+		t.Fatalf("inserted = %+v", ins)
+	}
+	got := must(a.Tokens.FindByHash(ctx, strings.Repeat("e", 64)))
+	if got == nil || !got.ExpiresAt.Equal(want) || got.ExpiresAt.Location() != time.UTC || got.RevokedReason != nil {
+		t.Fatalf("FindByHash = %+v", got)
+	}
+	if _, err := pool.Exec(ctx, `update identity.tokens set revoked_reason = 'upgrade', revoked_at = now() where id = $1`, ins.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g := must(a.Tokens.FindByID(ctx, ins.ID)); g.RevokedReason == nil || *g.RevokedReason != "upgrade" || g.RevokedAt == nil {
+		t.Fatalf("FindByID = %+v", g)
+	}
+	if l := must(a.Tokens.ListByUser(ctx, u.ID)); len(l) != 1 || !l[0].ExpiresAt.Equal(want) {
+		t.Fatalf("ListByUser = %+v", l)
 	}
 }
 
@@ -279,7 +433,7 @@ func TestSessions(t *testing.T) {
 
 	// DeleteDead: expires_at <= cutoff or last_seen_at < cutoff
 	now := t0.Add(100 * time.Hour)
-	cut := domain.DeadSessionCutoffs(now)
+	cut := domain.DefaultSessionPolicy.DeadCutoffs(now)
 	alive := rec(h("a"), o.ID, now.Add(-time.Hour), now.Add(-time.Hour), now.Add(time.Hour))
 	expiredExactly := rec(h("b"), o.ID, t0, now.Add(-time.Hour), now) // expires_at == cutoff: dead
 	idleJustOver := rec(h("c"), o.ID, t0, cut.LastSeenBefore.Add(-time.Microsecond), now.Add(time.Hour))
@@ -459,7 +613,7 @@ func TestReadsRowsWrittenByTheTypeScriptServer(t *testing.T) {
 		values ('AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA', 'ts-sub', 'Ts User', null, '{}', 'admin', true, '2026-01-02T03:04:05.678Z', null),
 		       ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'ts-sub2', 'Ts Two', 'a@b.c', '{"x y","z\"q","","a,b","ünï"}', 'member', false, '2026-01-02T03:04:05.678Z', '2026-01-03T00:00:00Z')`)
 	hash := strings.Repeat("0123456789abcdef", 4)
-	exec(`insert into identity.tokens (user_id, name, prefix, hash) values ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'n', 'sk_1234567', $1)`, hash)
+	exec(`insert into identity.tokens (user_id, name, prefix, hash, expires_at) values ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'n', 'sk_1234567', $1, now() + interval '1 day')`, hash)
 	exec(`insert into identity.sessions (id_hash, user_id, expires_at) values ($1, 'bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', now() + interval '1 day')`, hash)
 
 	u := must(a.Users.FindBySub(ctx, "ts-sub"))
@@ -504,5 +658,147 @@ func TestMalformedIDsFailWhereTypeScriptHasNoGuard(t *testing.T) {
 		if fn() == nil {
 			t.Errorf("%s accepted a malformed id", name)
 		}
+	}
+}
+
+func TestInsertRefusesADisabledOwner(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "disabled-owner")
+	if !must(a.Users.SetDisabled(ctx, u.ID, true)) {
+		t.Fatal("SetDisabled = false")
+	}
+	in := app.NewToken{UserID: u.ID, Name: "late", Prefix: "sk_late", Hash: strings.Repeat("d", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}
+	if got := must(a.Tokens.Insert(ctx, in)); got != nil {
+		t.Fatalf("Insert for a disabled owner = %+v", got)
+	}
+	in.UserID, in.Hash = "00000000-0000-4000-8000-000000000000", strings.Repeat("f", 64)
+	if got, err := a.Tokens.Insert(ctx, in); err != nil || got != nil {
+		t.Fatalf("Insert for an unknown owner = %+v, %v", got, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `select count(*) from identity.tokens`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("rows = %d, want 0", n)
+	}
+	// Enabled again: the same insert writes the row.
+	must(a.Users.SetDisabled(ctx, u.ID, false))
+	in.UserID, in.Hash = u.ID, strings.Repeat("d", 64)
+	if got := must(a.Tokens.Insert(ctx, in)); got == nil || got.UserID != u.ID || got.Name != "late" {
+		t.Fatalf("Insert for an enabled owner = %+v", got)
+	}
+}
+
+func countTokens(t *testing.T, pool *pgxpool.Pool, userID string, live bool) int {
+	t.Helper()
+	q := `select count(*) from identity.tokens where user_id = $1`
+	if live {
+		q += ` and revoked_at is null`
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), q, userID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A disable that has updated the owner row but not committed holds the insert back; once it
+// commits, the insert sees the disabled owner and stores nothing.
+func TestInsertWaitsForAnUncommittedDisable(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "racing-disable")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `update identity.users set disabled = true where id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		rec *app.TokenRecord
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		rec, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "race", Prefix: "sk_race", Hash: strings.Repeat("r", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)})
+		done <- result{rec, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("Insert returned before the disable committed: %+v, %v", r.rec, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || r.rec != nil {
+			t.Fatalf("Insert after the disable = %+v, %v; want nil", r.rec, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Insert still blocked after the disable committed")
+	}
+	if n := countTokens(t, pool, u.ID, false); n != 0 {
+		t.Fatalf("token rows = %d, want 0", n)
+	}
+}
+
+// An insert that locked the owner first holds a disable's update back until it commits, so the
+// revoke statement that follows the update in the same transaction sees the new token.
+func TestDisableWaitsForAnInsertThatLockedTheOwner(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "insert-first")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	got, err := one(scanToken(tx.QueryRow(ctx, insertTokenSQL, u.ID, "first", "sk_first", strings.Repeat("i", 64), us(t0), us(t0.Add(24*time.Hour)))))
+	if err != nil || got == nil {
+		t.Fatalf("insert in a transaction = %+v, %v", got, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		// The disable in one transaction, as DisableTx: the flag, then revoke every live token.
+		dtx, err := pool.Begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = dtx.Rollback(ctx) }()
+		if _, err := dtx.Exec(ctx, `update identity.users set disabled = true where id = $1`, u.ID); err != nil {
+			done <- err
+			return
+		}
+		if _, err := dtx.Exec(ctx, `update identity.tokens set revoked_at = now() where user_id = $1 and revoked_at is null`, u.ID); err != nil {
+			done <- err
+			return
+		}
+		done <- dtx.Commit(ctx)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the disable finished while the insert held the owner: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the disable still blocked after the insert committed")
+	}
+	if all, live := countTokens(t, pool, u.ID, false), countTokens(t, pool, u.ID, true); all != 1 || live != 0 {
+		t.Fatalf("tokens = %d, live = %d; want 1 revoked", all, live)
 	}
 }

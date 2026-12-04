@@ -21,6 +21,9 @@ import (
 type Client struct {
 	base string
 	http *http.Client
+	// stack is the stack the client talks to (nil in internal tests): Response.JSON picks a frozen
+	// contract by the deviations of the image it serves at the time of the request.
+	stack *Stack
 }
 
 // Response is a fully read HTTP response.
@@ -31,6 +34,10 @@ type Response struct {
 	// Sent holds the headers of the request as it went out; only DoExpectingEarlyRefusal fills it
 	// (it sends the request itself, so the cookies of the client's jar are visible there).
 	Sent http.Header
+	// fixed describes the image that answered (Stack.servingFixed; nil for a response built by hand):
+	// Response.JSON validates a contract of frozenContracts against its 2.1.0 schema unless the
+	// deviation that changed it is selected.
+	fixed map[Deviation]bool
 }
 
 // validateSchema is wired to ValidateSchema in schema.go.
@@ -89,7 +96,7 @@ func (s *Stack) Anonymous() *Client {
 	if err != nil {
 		panic(err) // cookiejar.New with nil options never fails
 	}
-	return &Client{base: s.BaseURL, http: newHTTPClient(jar)}
+	return &Client{base: s.BaseURL, http: newHTTPClient(jar), stack: s}
 }
 
 // Admin creates an admin (create-user --admin), asks for a sign-in link and uses it.
@@ -187,7 +194,7 @@ func (c *Client) Do(t *testing.T, method, path string, body any, hdr ...string) 
 	if err != nil {
 		t.Fatalf("%s %s: read body: %v", method, path, err)
 	}
-	return Response{Status: resp.StatusCode, Header: resp.Header, Body: data, Sent: req.Header.Clone()}
+	return Response{Status: resp.StatusCode, Header: resp.Header, Body: data, Sent: req.Header.Clone(), fixed: c.stack.servingFixed()}
 }
 
 // Answers fails the test unless the app answers a request that touches neither the database nor
@@ -226,12 +233,15 @@ func (c *Client) Token(t *testing.T, name string) string {
 }
 
 // JSON validates the body against compat/schemas/<schema>.json and decodes it into into. The
-// schema name must not be empty; use Decode for the rare unvalidated body.
+// schema name must not be empty; use Decode for the rare unvalidated body. A contract a deviation
+// changed (frozenContracts) is validated against its frozen 2.1.0 schema when the stack does not
+// select that deviation (the reference), see contractFor.
 func (r Response) JSON(t *testing.T, schema string, into any) {
 	t.Helper()
 	if schema == "" {
 		t.Fatal("Response.JSON needs a schema name; use Decode for an unvalidated body")
 	}
+	schema = contractFor(r.fixed, schema)
 	if err := validateSchema(schema, r.Body); err != nil {
 		t.Fatalf("response does not match schema %s: %v", schema, err)
 	}
@@ -301,5 +311,5 @@ func (c *Client) doExpectingEarlyRefusal(t *testing.T, method, path string, body
 	if err != nil && len(data) == 0 {
 		t.Fatalf("%s %s: read the refusal: %v", method, path, err)
 	}
-	return Response{Status: resp.StatusCode, Header: resp.Header, Body: data, Sent: req.Header.Clone()}
+	return Response{Status: resp.StatusCode, Header: resp.Header, Body: data, Sent: req.Header.Clone(), fixed: c.stack.servingFixed()}
 }

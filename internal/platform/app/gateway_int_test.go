@@ -63,7 +63,7 @@ func (g *gwEnv) token(sub string, role domain.Role) string {
 	if tok, ok := g.tokens[sub]; ok {
 		return tok
 	}
-	created, err := idapp.CreateToken(context.Background(), g.rs.deps, domain.Principal{UserID: adminID(g.t, g.rs, sub), Role: role, Groups: []string{}, Via: domain.ViaSession}, "gw-"+sub)
+	created, err := idapp.CreateToken(context.Background(), g.rs.deps, domain.Principal{UserID: adminID(g.t, g.rs, sub), Role: role, Groups: []string{}, Via: domain.ViaSession}, idapp.CreateTokenInput{Name: "gw-" + sub})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func buildWithHold(hold *holdConnections) func(Runtime) []Module {
 		hold.ConnectionStore = stores.Connections
 		con := connectionsWiringOver(rt, id, cat, hold, stores.Pending)
 		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
-		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module()}
+		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module(), catalogEventsDiscarded()}
 	}
 }
 
@@ -558,7 +558,7 @@ func buildWithServerHold(hold *holdServerRead) func(Runtime) []Module {
 		cat := catalogWiringOver(rt, id, repos, upstream.New(upstream.Options{}))
 		con := newConnectionsWiring(rt, id, cat)
 		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
-		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module()}
+		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module(), catalogEventsDiscarded()}
 	}
 }
 

@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	conhttp "github.com/ai-pipes/mcp-registry/internal/modules/connections/http"
 	coninfra "github.com/ai-pipes/mcp-registry/internal/modules/connections/infra"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 )
 
 // oauthTimeout is the limit of one request to an OAuth provider (the reference's 10 s).
@@ -45,6 +48,8 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Clock:       rt.Clock,
 		Audit:       rt.Audit,
 		Secrets:     coninfra.ConstantTimeSecrets{},
+		People:      id.service,
+		Accounts:    serviceAccounts{id.service},
 		// `new URL('/api/connections/callback', PUBLIC_URL).toString()`: the provider compares the
 		// redirect URI exactly.
 		RedirectURI: resolveURL(rt.Config.PublicURL, "/api/connections/callback"),
@@ -59,11 +64,25 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 	return connectionsWiring{rt: rt, id: id, deps: svc.Deps(), service: svc}
 }
 
+// serviceAccounts is connections' Accounts port over identity's root: an admin connects a server
+// for the service account identity.Service.ServiceAccountPrincipal returns.
+type serviceAccounts struct{ svc *identity.Service }
+
+func (a serviceAccounts) ServiceAccount(ctx context.Context, id string) (identity.Principal, error) {
+	return a.svc.ServiceAccountPrincipal(ctx, id)
+}
+
 // module is what connections adds to the server: its routes (the session guard is a prefix
-// middleware; the OAuth callback is the one unguarded route, answering with redirects). It emits
-// no events and has no job or sweep: expired pending attempts are removed when a new one is
-// inserted.
+// middleware; the routes under /api/users are behind identity's /api/users prefix guard, session
+// then admin; the OAuth callback is the one unguarded route, answering with redirects) and the
+// outbox handler of identity.user_disabled, which deletes and revokes the disabled person's
+// connections. It emits no events and has no job or sweep: expired pending attempts are removed
+// when a new one is inserted.
 func (w connectionsWiring) module() Module {
 	routes, prefixes := conhttp.Routes(w.id.service, w.deps, conhttp.Options{Logger: w.rt.Logger})
-	return Module{Routes: routes, Prefixes: prefixes}
+	handlers := map[string]outbox.Handler{}
+	for typ, h := range w.service.EventHandlers() {
+		handlers[typ] = outbox.Handler(h)
+	}
+	return Module{Routes: routes, Prefixes: prefixes, Handlers: handlers}
 }

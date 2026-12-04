@@ -23,7 +23,7 @@ func TestSessionsDeleteDeadDeletesMoreThanOneBatch(t *testing.T) {
 	pool, a := setup(t)
 	u := newUser(t, a, "sub-batch")
 	now := t0.Add(100 * time.Hour)
-	cut := domain.DeadSessionCutoffs(now)
+	cut := domain.DefaultSessionPolicy.DeadCutoffs(now)
 	// 7 dead (expired), 2 alive.
 	if _, err := pool.Exec(ctx, `insert into identity.sessions (id_hash, user_id, created_at, last_seen_at, expires_at)
 		select lpad(g::text, 64, 'd'), $1::uuid, $2::timestamptz, $3::timestamptz, $2::timestamptz from generate_series(1, 7) g
@@ -47,7 +47,7 @@ func TestSessionsDeleteDeadDeletesMoreThanOneBatch(t *testing.T) {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := small.DeleteDead(cctx, domain.DeadSessionCutoffs(now.Add(1000*time.Hour))); err == nil {
+	if _, err := small.DeleteDead(cctx, domain.DefaultSessionPolicy.DeadCutoffs(now.Add(1000*time.Hour))); err == nil {
 		t.Fatal("a cancelled delete reported success")
 	}
 }

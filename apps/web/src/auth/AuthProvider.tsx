@@ -24,6 +24,24 @@ function resetSession(queryClient: QueryClient, me: MeResponse | null) {
   queryClient.setQueryData(ME_KEY, me);
 }
 
+/**
+ * Ends the session(s) on the server (`path` is a POST route that answers 204), then drops everything
+ * cached, which shows the sign-in page. A 401 means the session was already gone.
+ */
+export async function endSession(queryClient: QueryClient, path: string): Promise<void> {
+  await queryClient.cancelQueries();
+  try {
+    await api.post(path);
+  } catch (e) {
+    if (!isApiError(e) || e.status !== 401) {
+      // The session may still be alive: show the real state and let the caller report.
+      await queryClient.refetchQueries({ queryKey: ME_KEY });
+      throw e;
+    }
+  }
+  resetSession(queryClient, null);
+}
+
 /** The signed-in user, or null: a 401 from `/me` means "signed out", not an error. */
 async function fetchMe(): Promise<MeResponse | null> {
   try {
@@ -68,19 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       status,
       sessionUnknown,
-      async logout() {
-        await queryClient.cancelQueries();
-        try {
-          await api.post('/api/auth/logout');
-        } catch (e) {
-          if (!isApiError(e) || e.status !== 401) {
-            // The session may still be alive: show the real state and let the caller report.
-            await queryClient.refetchQueries({ queryKey: ME_KEY });
-            throw e;
-          }
-        }
-        resetSession(queryClient, null);
-      },
+      logout: () => endSession(queryClient, '/api/auth/logout'),
     }),
     [me, status, sessionUnknown, queryClient],
   );

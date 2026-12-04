@@ -15,7 +15,7 @@ export type MeResponse = z.infer<typeof MeResponse>;
 export const LoginQuery = z.object({ returnTo: z.string().max(2048).default('/') });
 
 /** `GET /api/auth/methods`: how this server lets people sign in. */
-export const AuthMethods = z.object({ oidc: z.boolean() });
+export const AuthMethods = z.object({ oidc: z.boolean(), links: z.boolean() });
 export type AuthMethods = z.infer<typeof AuthMethods>;
 
 /** `POST /api/auth/link`: the one-time code from a sign-in link. */
@@ -31,14 +31,29 @@ export const CallbackQuery = z.object({
 });
 
 /** `POST /api/tokens` */
-export const CreateTokenRequest = z.object({ name: z.string().trim().min(1).max(100) });
+export const CreateTokenRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Lifetime in days; absent means the server's maximum (API_TOKEN_MAX_DAYS). */
+  days: z.number().int().min(1).max(3650).optional(),
+});
 export type CreateTokenRequest = z.infer<typeof CreateTokenRequest>;
+
+/** `POST /api/tokens/:id/rotate`: a new token with the same name replaces the live ones. */
+export const RotateTokenRequest = z.object({
+  /** Lifetime of the new token in days; absent means the server's maximum (API_TOKEN_MAX_DAYS). */
+  days: z.number().int().min(1).max(3650).optional(),
+  /** How long the replaced tokens keep working (never past their own expiry); absent means 24. */
+  graceHours: z.number().int().min(0).max(720).optional(),
+});
+export type RotateTokenRequest = z.infer<typeof RotateTokenRequest>;
 
 export const CreateTokenResponse = z.object({
   id: z.string(),
   prefix: z.string(),
   /** Shown once; only its SHA-256 is stored. */
   token: z.string(),
+  /** When the token stops working (ISO 8601). */
+  expiresAt: z.string(),
 });
 export type CreateTokenResponse = z.infer<typeof CreateTokenResponse>;
 
@@ -49,6 +64,7 @@ export const TokenSummary = z.object({
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
+  expiresAt: z.string(),
 });
 export type TokenSummary = z.infer<typeof TokenSummary>;
 
@@ -61,9 +77,26 @@ export const UserSummary = z.object({
   disabled: z.boolean(),
   createdAt: z.string(),
   lastLoginAt: z.string().nullable(),
+  /** When a refused sign-in suspended the person's tokens and sessions; null when not suspended. */
+  accessSuspendedAt: z.string().nullable(),
+  /** `service`: a service account, which never signs in and acts only through its API tokens. */
+  kind: z.enum(['person', 'service']),
+  /** The OIDC subject of a person; the `svc-...` name of a service account (`create-token <sub>`). */
+  sub: z.string(),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 
 /** `POST /api/users/:id/disabled` */
 export const SetDisabledRequest = z.object({ disabled: z.boolean() });
 export type SetDisabledRequest = z.infer<typeof SetDisabledRequest>;
+
+/** `POST /api/users/service-accounts` (admin): a service account, owned by the admin who creates it. */
+export const CreateServiceAccountRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  groups: z.array(z.string()).max(50),
+});
+export type CreateServiceAccountRequest = z.infer<typeof CreateServiceAccountRequest>;
+
+/** `PUT /api/users/:id/groups` (admin): the groups of a service account, replaced whole. */
+export const SetGroupsRequest = z.object({ groups: z.array(z.string()).max(50) });
+export type SetGroupsRequest = z.infer<typeof SetGroupsRequest>;

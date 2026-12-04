@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -19,13 +21,23 @@ func (w identityWiring) commands() []CLICommand {
       --admin. Idempotent by sub. An existing person keeps their role unless --admin (promote)
       or --member (demote) is given. For the smoke test and emergency access.
 `, Guard: GuardWarn, Run: w.createUser},
-		{Name: "create-token", Usage: `  create-token <sub> --name <name>
+		{Name: "create-token", Usage: `  create-token <sub> --name <name> [--days <days>]
       Create an API token for <sub>; prints the token and the claude mcp add command.
+      The token expires after <days> days (default and maximum: API_TOKEN_MAX_DAYS).
 `, Guard: GuardWarn, Run: w.createToken},
+		{Name: "rotate-token", Usage: `  rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]
+      Replace <sub>'s live tokens named <name> by a new one with the same name; prints only the
+      new token. The earlier ones keep working for <hours> hours (default 24, 0 to 720), never
+      past their own expiry. Fails when no live token has that name (use create-token).
+`, Guard: GuardWarn, Run: w.rotateToken},
 		{Name: "login-link", Usage: `  login-link <sub>
       Print a one-time sign-in link (valid 15 minutes) for an existing, enabled person. For a
       server without OIDC_*, or emergency access.
 `, Guard: GuardWarn, Run: w.loginLink},
+		{Name: "create-service-account", Usage: `  create-service-account --name <name> [--group <group> ...]
+      Create a service account (a bot or CI job that never signs in) with exactly the given
+      groups; prints its sub (svc-<name>), for create-token <sub>. A taken name is an error.
+`, Guard: GuardWarn, Run: w.createServiceAccount},
 	}
 }
 
@@ -71,10 +83,11 @@ func (w identityWiring) createUser(ctx context.Context, cio CLIIO, args []string
 	return nil
 }
 
-// createToken is `create-token <sub> --name <name>`: the token is printed once, then the command
-// that connects Claude Code. The audit actor is the token's owner.
+// createToken is `create-token <sub> --name <name> [--days <days>]`: the token is printed once,
+// then the command that connects Claude Code. The audit actor is the token's owner. --days is
+// checked (an integer within the domain's range) before the person is looked up.
 func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []string) error {
-	p, err := argSpec{Strings: []string{"name"}}.parse(args)
+	p, err := argSpec{Strings: []string{"name", "days"}}.parse(args)
 	if err != nil {
 		return err
 	}
@@ -85,11 +98,21 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
+	days, err := w.tokenDays(p)
+	if err != nil {
+		return err
+	}
 	principal, err := idapp.ActAs(ctx, w.deps, p.positionals[0])
 	if err != nil {
 		return err
 	}
-	t, err := idapp.CreateToken(ctx, w.deps, principal, name)
+	// The warning is decided before the token is created: once it is stored, nothing may fail
+	// before it is printed (a stored token nobody saw is a live credential no one holds).
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
+	if err != nil {
+		return err
+	}
+	t, err := idapp.CreateToken(ctx, w.deps, principal, idapp.CreateTokenInput{Name: name, Days: days})
 	if err != nil {
 		return err
 	}
@@ -98,7 +121,107 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	out(cio, token)
 	out(cio, fmt.Sprintf(`claude mcp add --transport http mcp-registry %s --header "Authorization: Bearer %s"`,
 		resolveURL(w.rt.Config.PublicURL, "/mcp"), token))
+	_, _ = io.WriteString(cio.Stderr, warning)
 	_, _ = io.WriteString(cio.Stderr, "The token is shown only once; store it now.\n")
+	return nil
+}
+
+// suspensionWarning is the warning: line create-token and rotate-token print for a person whose
+// access is suspended by a refused sign-in, or "". ActAs is permissive for such a person (the
+// operator is trusted); the token is still refused until they sign in again, which the operator
+// is told.
+func (w identityWiring) suspensionWarning(ctx context.Context, userID, sub string) (string, error) {
+	suspended, err := idapp.IsAccessSuspended(ctx, w.deps, userID)
+	if err != nil || !suspended {
+		return "", err
+	}
+	return "warning: " + sub + "'s access is suspended by a refused sign-in: this token is refused until they sign in again\n", nil
+}
+
+// rotateToken is `rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]`: stdout
+// is the new token alone (a script redirects it into a secret file); stderr says when the replaced
+// tokens stop working. The audit actor is the token's owner, as for create-token.
+func (w identityWiring) rotateToken(ctx context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{Strings: []string{"name", "days", "grace-hours"}}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(1); err != nil {
+		return err
+	}
+	name, err := p.required("name")
+	if err != nil {
+		return err
+	}
+	days, err := w.tokenDays(p)
+	if err != nil {
+		return err
+	}
+	grace := domain.DefaultRotationGrace
+	if v, given := p.values["grace-hours"]; given {
+		lo, hi := domain.RotationGraceHoursRange()
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo || n > hi {
+			return UsageError(fmt.Sprintf("--grace-hours must be an integer from %d to %d", lo, hi))
+		}
+		grace = time.Duration(n) * time.Hour
+	}
+	principal, err := idapp.ActAs(ctx, w.deps, p.positionals[0])
+	if err != nil {
+		return err
+	}
+	// The warning is decided before the rotation: once it has committed, nothing may fail before
+	// the new token is printed (the old ones are already cut).
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
+	if err != nil {
+		return err
+	}
+	t, err := idapp.RotateTokenByName(ctx, w.deps, principal, idapp.RotateTokenInput{Name: name, Days: days, Grace: grace})
+	if err != nil {
+		return err
+	}
+	// The command's output is the token itself: the one place it is shown, by an explicit Reveal.
+	out(cio, t.Token.Reveal())
+	_, _ = io.WriteString(cio.Stderr, warning)
+	_, _ = fmt.Fprintf(cio.Stderr, "The earlier token(s) named \"%s\" stop working at %s.\n",
+		name, t.OldUntil.UTC().Format("2006-01-02T15:04:05.000Z"))
+	return nil
+}
+
+// tokenDays is the --days option: absent is 0 (the use case's default, API_TOKEN_MAX_DAYS); a given
+// value must be a decimal integer within domain.TokenDaysRange, else a usage error (exit 2).
+func (w identityWiring) tokenDays(p parsedArgs) (int, error) {
+	v, given := p.values["days"]
+	if !given {
+		return 0, nil
+	}
+	lo, hi := domain.TokenDaysRange(w.deps.TokenMaxDays)
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return 0, UsageError(fmt.Sprintf("--days must be an integer from %d to %d", lo, hi))
+	}
+	return n, nil
+}
+
+// createServiceAccount is `create-service-account --name <name> [--group <group> ...]`: exactly one
+// line on stdout, the new account's sub. Created from the CLI it has no owner.
+func (w identityWiring) createServiceAccount(ctx context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{Strings: []string{"name"}, Lists: []string{"group"}}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(0); err != nil {
+		return err
+	}
+	name, err := p.required("name")
+	if err != nil {
+		return err
+	}
+	u, err := idapp.CreateServiceAccount(ctx, w.deps, idapp.CreateServiceAccountInput{Name: name, Groups: p.lists["group"]})
+	if err != nil {
+		return err
+	}
+	out(cio, u.OIDCSub)
 	return nil
 }
 
@@ -110,6 +233,9 @@ func (w identityWiring) loginLink(ctx context.Context, cio CLIIO, args []string)
 	}
 	if err := p.expectPositionals(1); err != nil {
 		return err
+	}
+	if w.deps.LinksDisabled { // before the person is looked up
+		return CommandError("login links are disabled (LOGIN_LINKS=off)")
 	}
 	l, err := idapp.IssueLoginLink(ctx, w.deps, idapp.IssueLoginLinkInput{Sub: p.positionals[0]})
 	if err != nil {

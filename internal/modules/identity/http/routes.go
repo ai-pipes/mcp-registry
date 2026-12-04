@@ -20,9 +20,9 @@ import (
 )
 
 // Options configure the routes.
+// COOKIE_SECURE is not among them: it is the service's (identity.Options), so the cookies set here
+// and the session the guards read always agree on the name.
 type Options struct {
-	// CookieSecure sets the Secure attribute of the cookies (COOKIE_SECURE).
-	CookieSecure bool
 	// OIDCConfigured says whether OIDC_* is set; without it people sign in with a one-time link.
 	OIDCConfigured bool
 	// Logger receives the unexpected error of the login callback; nil is slog's default.
@@ -30,8 +30,11 @@ type Options struct {
 }
 
 type handlers struct {
-	d app.Deps
-	o Options
+	d   app.Deps
+	o   Options
+	svc *identity.Service
+	// secure is COOKIE_SECURE, read from the service.
+	secure bool
 }
 
 // Routes is everything identity serves under /api: auth, tokens, users. The prefixes guard every
@@ -42,7 +45,7 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	h := &handlers{d: d, o: o}
+	h := &handlers{d: d, o: o, svc: svc, secure: svc.CookieSecure()}
 	fn := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return http.HandlerFunc(f) }
 	routes := []httpx.Route{
 		{Method: "GET", Path: "/api/auth/methods", Handler: fn(h.methods)},
@@ -50,11 +53,17 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "GET", Path: "/api/auth/login", Handler: fn(h.login)},
 		{Method: "GET", Path: "/api/auth/callback", Handler: fn(h.callback)},
 		{Method: "POST", Path: "/api/auth/logout", Handler: fn(h.logout)},
+		{Method: "POST", Path: "/api/auth/logout-all", Handler: httpx.Chain(fn(h.logoutAll), svc.RequireSession())},
 		{Method: "GET", Path: "/api/auth/me", Handler: httpx.Chain(fn(h.me), svc.RequireSession())},
 		{Method: "GET", Path: "/api/tokens", Handler: fn(h.listTokens)},
 		{Method: "POST", Path: "/api/tokens", Handler: fn(h.createToken)},
 		{Method: "DELETE", Path: "/api/tokens/{id}", Handler: fn(h.revokeToken)},
+		{Method: "POST", Path: "/api/tokens/{id}/rotate", Handler: fn(h.rotateToken)},
 		{Method: "GET", Path: "/api/users", Handler: fn(h.listUsers)},
+		{Method: "POST", Path: "/api/users/service-accounts", Handler: fn(h.createServiceAccount)},
+		{Method: "GET", Path: "/api/users/{id}/tokens", Handler: fn(h.listUserTokens)},
+		{Method: "POST", Path: "/api/users/{id}/tokens", Handler: fn(h.createServiceAccountToken)},
+		{Method: "PUT", Path: "/api/users/{id}/groups", Handler: fn(h.setServiceAccountGroups)},
 		{Method: "POST", Path: "/api/users/{id}/disabled", Handler: fn(h.setDisabled)},
 	}
 	session := svc.RequireSession()

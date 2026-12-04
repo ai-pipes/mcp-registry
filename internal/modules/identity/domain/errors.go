@@ -18,6 +18,10 @@ const (
 	CodeInvalidInput   = "invalid_input"
 	CodeInvalidLink    = "invalid_link"    // a login link is unknown, already used or expired
 	CodeIDPUnavailable = "idp_unavailable" // the identity provider cannot be reached right now
+	// CodeServiceAccount refuses what only a person may do (sign in, be provisioned) for a service account.
+	CodeServiceAccount = "service_account"
+	// CodeServiceAccountExists refuses a service account whose sub is taken.
+	CodeServiceAccountExists = "service_account_exists"
 )
 
 // Error is a refusal of the identity module: a kernel domain error with an optional retry delay.
@@ -26,6 +30,17 @@ type Error struct {
 	*kernel.DomainError
 	// RetryAfterSec is the suggested wait in seconds; 0 means none.
 	RetryAfterSec int
+	// Challenge is the error_description of a refused bearer token (WWW-Authenticate); "" means the
+	// plain "Bearer" challenge.
+	Challenge string
+}
+
+// ErrTokenRefused is invalid_token whose message is text, also given to the client as the
+// challenge's error_description.
+func ErrTokenRefused(text string) *Error {
+	e := Err(CodeInvalidToken, text)
+	e.Challenge = text
+	return e
 }
 
 // Unwrap exposes the embedded domain error to errors.As and errors.Is.

@@ -53,12 +53,14 @@ var (
 )
 
 // identityAssertSessionCookie checks the flags of the session cookie a sign-in sets, and that the value is
-// not the code that was spent (when given).
-func identityAssertSessionCookie(t *testing.T, r harness.Response, secure bool, spent string) *http.Cookie {
+// not the code that was spent (when given). secure is the stack's COOKIE_SECURE, which also decides
+// the cookie's name (sessionCookieName).
+func identityAssertSessionCookie(t *testing.T, s *harness.Stack, r harness.Response, secure bool, spent string) *http.Cookie {
 	t.Helper()
-	c := cookieNamed(r, "mcp_session")
+	name := sessionCookieName(s, secure)
+	c := cookieNamed(r, name)
 	if c == nil {
-		t.Fatalf("no mcp_session cookie (%d Set-Cookie headers)", len(r.Header.Values("Set-Cookie")))
+		t.Fatalf("no %s cookie (%d Set-Cookie headers)", name, len(r.Header.Values("Set-Cookie")))
 	}
 	if !identitySessionCookieValue.MatchString(c.Value) || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode ||
 		c.Path != "/" || c.Secure != secure || c.MaxAge != 0 || !c.Expires.IsZero() {
@@ -107,7 +109,7 @@ func TestIdentityOIDC(t *testing.T) {
 			OIDC bool `json:"oidc"`
 		}
 		r.JSON(t, "AuthMethods", &m)
-		if r.Status != 200 || !m.OIDC || string(r.Body) != `{"oidc":true}` {
+		if r.Status != 200 || !m.OIDC || string(r.Body) != authMethodsBody(s, true) {
 			t.Fatalf("methods: %d %s", r.Status, r.Body)
 		}
 	})
@@ -125,7 +127,7 @@ func TestIdentityOIDC(t *testing.T) {
 			t.Fatalf("callback: %d Location %q", cb.Status, cb.Header.Get("Location"))
 		}
 		leaked = append(leaked, a.Code, cookieNamed(cb, "mcp_session").Value)
-		identityAssertSessionCookie(t, cb, false, a.Code)
+		identityAssertSessionCookie(t, s, cb, false, a.Code)
 		// The binding is spent whatever the outcome: cleared with Max-Age=0 on the same path.
 		if cl := cookieNamed(cb, "mcp_login"); cl == nil || cl.Value != "" || cl.MaxAge >= 0 || cl.Path != "/api/auth" {
 			t.Fatalf("binding cookie after the callback: %s", cookieDesc(cl))
@@ -247,6 +249,110 @@ func TestIdentityOIDC(t *testing.T) {
 		}
 		// Control: the same flow with an allowed group signs in.
 		loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("insider"), "Insider", "mcp-users"))
+	})
+
+	// Decided suspend-on-refused-login: a refused sign-in of a known person suspends their tokens
+	// and sessions (the reference changes nothing); the next successful sign-in lifts it and the
+	// same token works again (it is never revoked).
+	t.Run("a refused sign-in of a known person suspends their access until the next sign-in", func(t *testing.T) {
+		sub := harness.Unique("suspended")
+		member := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Sven", "mcp-users"))
+		me := whoami(t, member)
+		token := member.Token(t, harness.Unique("tok"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the new token: %d", r.Status)
+		}
+		accessSuspendedAt := func(t *testing.T) (*string, bool) {
+			t.Helper()
+			var users []map[string]any
+			admin.Do(t, "GET", "/api/users", nil).JSON(t, "UserSummary[]", &users)
+			for _, u := range users {
+				if u["id"] == me.UserID {
+					v, present := u["accessSuspendedAt"]
+					if v == nil {
+						return nil, present
+					}
+					str := mustString(v)
+					return &str, present
+				}
+			}
+			t.Fatalf("%s is not in /api/users", me.UserID)
+			return nil, false
+		}
+		suspendedRecords := func(t *testing.T) int {
+			t.Helper()
+			return countSQL(t, s, `select count(*) from platform.audit_log where action = 'auth.access_suspended' and target = $1`, me.UserID)
+		}
+
+		refuse := func(t *testing.T) {
+			t.Helper()
+			a := beginIDPLogin(t, s, idp, fakes.Claims{Sub: sub, Name: "Sven"}, "")
+			loginErr(t, a.callback(t), "/?loginError=not_allowed")
+		}
+		refuse(t)
+		r := identityMCPInitialize(t, s.Anonymous(), token)
+		if s.Fixed(harness.DevSuspendOnRefusedLogin) {
+			const text = "access suspended: sign in to the web UI to restore it"
+			if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+				t.Fatalf("the token of a suspended person: %d %q", r.Status, got)
+			}
+			var body struct {
+				Error struct{ Code, Message string }
+			}
+			r.JSON(t, "ErrorBody", &body)
+			if body.Error.Code != "invalid_token" || body.Error.Message != text {
+				t.Fatalf("the token of a suspended person: %+v", body)
+			}
+			if got := member.Do(t, "GET", "/api/auth/me", nil); got.Status != 401 {
+				t.Fatalf("the session of a suspended person: %d", got.Status)
+			}
+			if at, _ := accessSuspendedAt(t); at == nil || *at == "" {
+				t.Fatal("GET /api/users shows no accessSuspendedAt for the suspended person")
+			}
+			if n := suspendedRecords(t); n != 1 {
+				t.Fatalf("auth.access_suspended records: %d", n)
+			}
+			// A second refusal keeps the first suspension and writes no second record.
+			first, _ := accessSuspendedAt(t)
+			refuse(t)
+			if again, _ := accessSuspendedAt(t); again == nil || *again != *first {
+				t.Fatalf("accessSuspendedAt moved: %v -> %v", *first, again)
+			}
+			if n := suspendedRecords(t); n != 1 {
+				t.Fatalf("auth.access_suspended records after a second refusal: %d", n)
+			}
+		} else {
+			if r.Status != 200 {
+				t.Fatalf("the reference refused the token after a refused sign-in: %d", r.Status)
+			}
+			whoami(t, member)
+			if _, present := accessSuspendedAt(t); present {
+				t.Fatal("the reference lists accessSuspendedAt")
+			}
+			if n := suspendedRecords(t); n != 0 {
+				t.Fatalf("the reference wrote auth.access_suspended: %d", n)
+			}
+		}
+
+		// The next successful sign-in: the same token works again on both images.
+		loginViaIDP(t, s, idp, identityLoginPerson(sub, "Sven", "mcp-users"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the token after a successful sign-in: %d", r.Status)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1 and revoked_at is not null`, me.UserID); n != 0 {
+			t.Fatalf("%d tokens were revoked", n)
+		}
+		restored := countSQL(t, s, `select count(*) from platform.audit_log where action = 'auth.access_restored' and actor_id = $1 and meta->>'via' = 'oidc'`, me.UserID)
+		if s.Fixed(harness.DevSuspendOnRefusedLogin) {
+			if at, present := accessSuspendedAt(t); at != nil || !present {
+				t.Fatalf("accessSuspendedAt after a sign-in: %v (present %v)", at, present)
+			}
+			if restored != 1 {
+				t.Fatalf("auth.access_restored records: %d", restored)
+			}
+		} else if restored != 0 {
+			t.Fatalf("the reference wrote auth.access_restored: %d", restored)
+		}
 	})
 
 	t.Run("UserInfo failing denies the login and logs a warning without tokens or claims", func(t *testing.T) {
@@ -481,6 +587,56 @@ func TestIdentityOIDC(t *testing.T) {
 		}
 	})
 
+	t.Run("logout-all ends every session of the person (logout-all)", func(t *testing.T) {
+		claims := identityLoginPerson(harness.Unique("everywhere"), "Everywhere", "mcp-users")
+		first := loginViaIDP(t, s, idp, claims)
+		second := loginViaIDP(t, s, idp, claims)
+		id := whoami(t, first).UserID
+		other := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("bystander"), "By", "mcp-users"))
+		out := first.Do(t, "POST", "/api/auth/logout-all", nil)
+		if !s.Fixed(harness.DevLogoutAll) {
+			// 2.1.0 has no such route.
+			if out.Status != 404 {
+				t.Fatalf("logout-all on the reference: %d %s", out.Status, out.Body)
+			}
+			return
+		}
+		if out.Status != 204 || len(out.Body) != 0 {
+			t.Fatalf("logout-all: %d %q", out.Status, out.Body)
+		}
+		if cl := cookieNamed(out, "mcp_session"); cl == nil || cl.Value != "" || cl.MaxAge >= 0 {
+			t.Fatalf("logout-all does not clear the cookie: %s", cookieDesc(cl))
+		}
+		for name, c := range map[string]*harness.Client{"first": first, "second": second} {
+			if r := c.Do(t, "GET", "/api/auth/me", nil); r.Status != 401 {
+				t.Fatalf("%s session after logout-all: %d", name, r.Status)
+			}
+		}
+		if got := whoami(t, other); got.Name != "By" {
+			t.Fatalf("another person was signed out: %+v", got)
+		}
+		if r := anon.Do(t, "POST", "/api/auth/logout-all", nil); r.Status != 401 {
+			t.Fatalf("logout-all without a session: %d", r.Status)
+		}
+		if got := auditWhere(auditAll(t, s), "auth.logout_all", func(e auditEntry) bool { return ptrIs(e.ActorID, id) }); len(got) != 1 {
+			t.Fatalf("logout-all audit: %+v", got)
+		}
+	})
+
+	t.Run("logout-all without the right Origin is refused with csrf and keeps the session", func(t *testing.T) {
+		c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("csrfall"), "Ca", "mcp-users"))
+		for _, h := range []string{"Origin:", "Origin: https://evil.example"} {
+			r := c.Do(t, "POST", "/api/auth/logout-all", nil, h)
+			// The Origin check runs before routing, so the reference (no such route) refuses too.
+			if r.Status != 403 || string(r.Body) != `{"error":{"code":"csrf","message":"cross-origin request rejected"}}` || cookieNamed(r, "mcp_session") != nil {
+				t.Fatalf("logout-all with %q: %d %s", h, r.Status, r.Body)
+			}
+			if got := whoami(t, c); got.Name != "Ca" {
+				t.Fatalf("the session changed after the refused logout-all: %+v", got)
+			}
+		}
+	})
+
 	t.Run("logout without the right Origin is refused with csrf and keeps the session", func(t *testing.T) {
 		c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("csrflo"), "Cs", "mcp-users"))
 		for _, h := range []string{"Origin:", "Origin: https://evil.example"} {
@@ -668,7 +824,7 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 
 	t.Run("once the provider is back, login works: binding cookie is Secure, scopes and claim are configured", func(t *testing.T) {
 		a := beginIDPLogin(t, s, idp, fakes.Claims{Sub: harness.Unique("staff"), Name: "Sam", Groups: []string{"staff"}, GroupsClaim: claim}, "/servers")
-		b := cookieNamed(a.Start, "mcp_login")
+		b := cookieNamed(a.Start, loginCookieName(s, true))
 		if b == nil || !b.Secure || !b.HttpOnly || b.SameSite != http.SameSiteLaxMode || b.Path != "/api/auth" || b.MaxAge != 600 {
 			t.Fatalf("binding cookie: %s", cookieDesc(b))
 		}
@@ -681,9 +837,9 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 		if cb.Status != 302 || cb.Header.Get("Location") != "/servers" {
 			t.Fatalf("callback: %d %q", cb.Status, cb.Header.Get("Location"))
 		}
-		sess := identityAssertSessionCookie(t, cb, true, a.Code)
+		sess := identityAssertSessionCookie(t, s, cb, true, a.Code)
 		var me meBody
-		a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: mcp_session="+sess.Value).JSON(t, "MeResponse", &me)
+		a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: "+sess.Name+"="+sess.Value).JSON(t, "MeResponse", &me)
 		if me.Role != "member" || !slices.Equal(me.Groups, []string{"staff"}) {
 			t.Fatalf("me: %+v", me)
 		}
@@ -696,9 +852,9 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 			a := beginIDPLogin(t, s, idp, c, "")
 			cb := a.Client.Do(t, "GET", a.Back, nil, "Cookie: "+a.Binding)
 			res := result{location: cb.Header.Get("Location")}
-			if sess := cookieNamed(cb, "mcp_session"); sess != nil {
+			if sess := cookieNamed(cb, sessionCookieName(s, true)); sess != nil {
 				var me meBody
-				a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: mcp_session="+sess.Value).JSON(t, "MeResponse", &me)
+				a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: "+sess.Name+"="+sess.Value).JSON(t, "MeResponse", &me)
 				res.role = me.Role
 			}
 			return res
@@ -727,7 +883,44 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 		if resp.Status != 204 {
 			t.Fatalf("link: %d %s", resp.Status, resp.Body)
 		}
-		identityAssertSessionCookie(t, resp, true, code)
+		sess := identityAssertSessionCookie(t, s, resp, true, code)
+		// Only the name of the stack's setting opens the session (the Go client does not send a
+		// Secure cookie over http, so the Cookie header is written by hand).
+		me := func(name string) int {
+			return s.Anonymous().Do(t, "GET", "/api/auth/me", nil, "Cookie: "+name+"="+sess.Value).Status
+		}
+		if s.Fixed(harness.DevHostCookiePrefix) {
+			// Decided: __Host-mcp_session, which a browser accepts only with Secure, Path=/ and no
+			// Domain; the raw header is checked, since a browser drops a prefixed cookie that breaks
+			// the rule. The old name is not read with COOKIE_SECURE on.
+			var raw string
+			for _, line := range resp.Header.Values("Set-Cookie") {
+				if strings.HasPrefix(line, "__Host-mcp_session=") {
+					raw = line
+				}
+			}
+			if !strings.Contains(raw, "; Secure") || !strings.Contains(raw, "; Path=/;") || strings.Contains(strings.ToLower(raw), "domain=") {
+				t.Errorf("session Set-Cookie without Secure, Path=/ or with Domain: %d chars, flags %q", len(raw), cookieDesc(sess))
+			}
+			if got := me("__Host-mcp_session"); got != 200 {
+				t.Errorf("/me with __Host-mcp_session: %d, want 200", got)
+			}
+			if got := me("mcp_session"); got != 401 {
+				t.Errorf("/me with the old name mcp_session: %d, want 401", got)
+			}
+			out := s.Anonymous().Do(t, "POST", "/api/auth/logout", nil, "Cookie: __Host-mcp_session="+sess.Value)
+			if cl := cookieNamed(out, "__Host-mcp_session"); out.Status != 204 || cl == nil || cl.MaxAge >= 0 || !cl.Secure || cl.Path != "/" {
+				t.Errorf("logout: %d, clearing cookie %s", out.Status, cookieDesc(cl))
+			}
+		} else {
+			// Reference (2.1.0): the name is mcp_session whatever COOKIE_SECURE says.
+			if got := me("mcp_session"); got != 200 {
+				t.Errorf("/me with mcp_session: %d, want 200", got)
+			}
+			if got := me("__Host-mcp_session"); got != 401 {
+				t.Errorf("/me with __Host-mcp_session: %d, want 401", got)
+			}
+		}
 	})
 }
 
@@ -820,7 +1013,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 			OIDC bool `json:"oidc"`
 		}
 		r.JSON(t, "AuthMethods", &m)
-		if r.Status != 200 || m.OIDC || string(r.Body) != `{"oidc":false}` {
+		if r.Status != 200 || m.OIDC || string(r.Body) != authMethodsBody(s, false) {
 			t.Fatalf("methods: %d %s", r.Status, r.Body)
 		}
 		l := anon.Do(t, "GET", "/api/auth/login?returnTo=/servers", nil)
@@ -877,7 +1070,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		if r.Status != 204 || len(r.Body) != 0 {
 			t.Fatalf("link: %d %q", r.Status, r.Body)
 		}
-		leaked = append(leaked, code, identityAssertSessionCookie(t, r, false, code).Value)
+		leaked = append(leaked, code, identityAssertSessionCookie(t, s, r, false, code).Value)
 		me := whoami(t, c)
 		if me.UserID != id || me.Role != "member" || !slices.Equal(me.Groups, []string{"mcp-users"}) {
 			t.Fatalf("me: %+v", me)
@@ -1066,7 +1259,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		annClient := s.Anonymous()
 		annCode := identityLinkFor(t, s, ann)
 		old := identityPostLink(t, annClient, annCode, identityForwarded(identityNextIP()))
-		oldCookie := identityAssertSessionCookie(t, old, false, annCode)
+		oldCookie := identityAssertSessionCookie(t, s, old, false, annCode)
 		leaked = append(leaked, annCode, oldCookie.Value)
 
 		rejected := identityPostLink(t, annClient, identityRandomLinkCode(), identityForwarded(identityNextIP()))
@@ -1079,7 +1272,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 
 		bobCode := identityLinkFor(t, s, bob)
 		replaced := identityPostLink(t, annClient, bobCode, identityForwarded(identityNextIP()))
-		newCookie := identityAssertSessionCookie(t, replaced, false, bobCode)
+		newCookie := identityAssertSessionCookie(t, s, replaced, false, bobCode)
 		leaked = append(leaked, bobCode, newCookie.Value)
 		if oldCookie.Value == newCookie.Value {
 			t.Fatal("the session id did not change")
@@ -1132,7 +1325,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 			sub := identityPerson(t, s, "sess")
 			code := identityLinkFor(t, s, sub)
 			c := s.Anonymous()
-			leaked = append(leaked, identityAssertSessionCookie(t, identityPostLink(t, c, code, identityForwarded(identityNextIP())), false, code).Value, code)
+			leaked = append(leaked, identityAssertSessionCookie(t, s, identityPostLink(t, c, code, identityForwarded(identityNextIP())), false, code).Value, code)
 			return c, identityUserID(t, s, sub)
 		}
 		status := func(c *harness.Client) int { return c.Do(t, "GET", "/api/auth/me", nil).Status }
@@ -1251,7 +1444,8 @@ func TestIdentityNoOIDC(t *testing.T) {
 
 	t.Run("a revoked token is refused; revoking is idempotent, audited once, and limited to the owner (or an admin)", func(t *testing.T) {
 		ownerSub := identityPerson(t, s, "rev")
-		owner, other := s.Member(t, ownerSub), s.Member(t, identityPerson(t, s, "rev2"))
+		otherSub := identityPerson(t, s, "rev2")
+		owner, other := s.Member(t, ownerSub), s.Member(t, otherSub)
 		token := owner.Token(t, "laptop")
 		leaked = append(leaked, token)
 		var list []struct{ ID string }
@@ -1264,8 +1458,12 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("the token before revoking: %v", err)
 		}
 
-		// Someone else's token: not yours (403), unknown (404), not a uuid (404).
-		if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 403 || errorCode(t, r) != "forbidden|not your token" {
+		// Someone else's token: not yours (403; decided: 404, as an unknown one), unknown (404), not a uuid (404).
+		if s.Fixed(harness.DevForeignTokenNotFound) {
+			if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 404 || errorCode(t, r) != "not_found|token not found" {
+				t.Errorf("another member revokes: %d %s", r.Status, r.Body)
+			}
+		} else if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 403 || errorCode(t, r) != "forbidden|not your token" {
 			t.Errorf("another member revokes: %d %s", r.Status, r.Body)
 		}
 		for _, path := range []string{"/api/tokens/5b4d9c0e-0000-4000-8000-000000000000", "/api/tokens/not-a-uuid"} {
@@ -1302,7 +1500,11 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("token.revoke audit: %+v", got)
 		}
 		created := auditWhere(auditAll(t, s), "token.create", func(e auditEntry) bool { return ptrIs(e.Target, id) })
-		if len(created) != 1 || !ptrIs(created[0].ActorID, ownerID) || len(created[0].Meta) != 2 || created[0].Meta["name"] != "laptop" || created[0].Meta["prefix"] != token[:10] {
+		metaFields := 2
+		if s.Fixed(harness.DevTokenExpiry) {
+			metaFields = 3 // and expiresAt
+		}
+		if len(created) != 1 || !ptrIs(created[0].ActorID, ownerID) || len(created[0].Meta) != metaFields || created[0].Meta["name"] != "laptop" || created[0].Meta["prefix"] != token[:10] {
 			t.Fatalf("token.create audit: %+v", created)
 		}
 
@@ -1313,6 +1515,28 @@ func TestIdentityNoOIDC(t *testing.T) {
 		other.Do(t, "GET", "/api/tokens", nil).JSON(t, "TokenSummary[]", &otherList)
 		if len(otherList) != 1 {
 			t.Fatalf("the other member's token list: %+v", otherList)
+		}
+		// An admin lists a member's tokens (decided; 2.1.0 has no such route and answers 404),
+		// without values; a member may not.
+		otherID := identityUserID(t, s, otherSub)
+		if s.Fixed(harness.DevAdminListsTokens) {
+			var seen []struct {
+				ID   string
+				Name string
+			}
+			r := admin.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil)
+			r.JSON(t, harness.ContractFor(s, "TokenSummary[]", harness.DevTokenExpiry), &seen)
+			if r.Status != 200 || len(seen) != 1 || seen[0].ID != otherList[0].ID || seen[0].Name != "phone" || strings.Contains(string(r.Body), second) {
+				t.Fatalf("admin lists a member's tokens: %d %s", r.Status, r.Body)
+			}
+			if r := other.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil); r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
+				t.Errorf("a member lists tokens: %d %s", r.Status, r.Body)
+			}
+			if r := admin.Do(t, "GET", "/api/users/5b4d9c0e-0000-4000-8000-000000000000/tokens", nil); r.Status != 404 || errorCode(t, r) != "not_found|user not found" {
+				t.Errorf("admin lists an unknown person's tokens: %d %s", r.Status, r.Body)
+			}
+		} else if r := admin.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil); r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Errorf("2.1.0 has no such route: %d %s", r.Status, r.Body)
 		}
 		if r := admin.Do(t, "DELETE", "/api/tokens/"+otherList[0].ID, nil); r.Status != 204 {
 			t.Fatalf("admin revokes a member's token: %d", r.Status)
@@ -1750,6 +1974,61 @@ func TestIdentityDefaultRateLimits(t *testing.T) {
 		// The code only counts failed checks: a genuine token still opens /mcp from the locked-out peer.
 		if r := identityMCPInitialize(t, anon, good, identityForwarded(identityNextIP())); r.Status != 200 {
 			t.Fatalf("a valid token from the locked-out peer: %d %s", r.Status, r.Body)
+		}
+	})
+}
+
+// Decided max-login-age: with OIDC, OIDC_MAX_LOGIN_AGE_DAYS refuses the tokens of a person who has
+// not signed in that long (the reference ignores the variable); the next sign-in brings them back.
+// Without OIDC the setting is ignored on both images and the server starts.
+func TestIdentityMaxLoginAge(t *testing.T) {
+	const text = "sign in to the web UI to keep your tokens working"
+	t.Run("with OIDC a token of a person who has not signed in for too long is refused", func(t *testing.T) {
+		idp := fakes.StartIdP(t)
+		s := harness.Start(t, harness.Options{OIDC: idp, Env: map[string]string{"OIDC_MAX_LOGIN_AGE_DAYS": "1"}})
+		sub := harness.Unique("stale")
+		member := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Stan", "mcp-users"))
+		me := whoami(t, member)
+		token := member.Token(t, harness.Unique("tok"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the new token: %d", r.Status)
+		}
+		execSQL(t, s, `update identity.users set last_login_at = now() - interval '2 days' where id = $1::uuid`, me.UserID)
+		r := identityMCPInitialize(t, s.Anonymous(), token)
+		if s.Fixed(harness.DevMaxLoginAge) {
+			if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+				t.Fatalf("the token of a person with an old sign-in: %d %q", r.Status, got)
+			}
+			var body struct {
+				Error struct{ Code, Message string }
+			}
+			r.JSON(t, "ErrorBody", &body)
+			if body.Error.Code != "invalid_token" || body.Error.Message != text {
+				t.Fatalf("the token of a person with an old sign-in: %+v", body)
+			}
+			if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid and revoked_at is not null`, me.UserID); n != 0 {
+				t.Fatalf("%d tokens were revoked", n)
+			}
+			// A sign-in brings the same token back.
+			loginViaIDP(t, s, idp, identityLoginPerson(sub, "Stan", "mcp-users"))
+			if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+				t.Fatalf("the token after a sign-in: %d", r.Status)
+			}
+		} else if r.Status != 200 {
+			t.Fatalf("the reference refused a token after an old sign-in: %d", r.Status)
+		}
+	})
+
+	t.Run("without OIDC the setting is ignored and the server starts", func(t *testing.T) {
+		s := harness.Start(t, harness.Options{Env: map[string]string{"OIDC_MAX_LOGIN_AGE_DAYS": "1"}})
+		token := identityCLIToken(t, s, harness.Unique("nooidc"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the token without OIDC: %d", r.Status)
+		}
+		logs := s.Logs(t)
+		warned := strings.Contains(logs, "OIDC_MAX_LOGIN_AGE_DAYS is ignored: OIDC is not configured")
+		if s.Fixed(harness.DevMaxLoginAge) != warned {
+			t.Fatalf("warn record present = %v, want %v", warned, s.Fixed(harness.DevMaxLoginAge))
 		}
 	})
 }

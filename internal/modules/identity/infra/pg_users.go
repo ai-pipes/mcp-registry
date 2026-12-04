@@ -2,10 +2,14 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -15,21 +19,23 @@ type pgUserRepository struct{ pool *pgxpool.Pool }
 
 var _ app.UserRepository = (*pgUserRepository)(nil)
 
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at`
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
-	var role string
+	var role, kind string
 	var groups []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID)
 	if err != nil {
 		return domain.User{}, err
 	}
 	u.Role = domain.Role(role)
+	u.Kind = domain.Kind(kind)
 	u.Groups = domain.CopyGroups(groups)
 	u.CreatedAt = created.UTC()
 	u.LastLoginAt = utcPtr(u.LastLoginAt)
+	u.AccessSuspendedAt = utcPtr(u.AccessSuspendedAt)
 	return u, nil
 }
 
@@ -44,17 +50,57 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where oidc_sub = $1`, sub)))
 }
 
-// UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or created_at.
+// UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
+// created_at, and clears access_suspended_at in the same statement. The row of a service account is
+// never updated (the use cases refuse its sub before; a service account created in between is
+// refused here): no row comes back, which is the service_account refusal.
 func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (domain.User, error) {
 	at := us(in.At)
-	return scanUser(r.pool.QueryRow(ctx, `
+	u, err := scanUser(r.pool.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
         set name = excluded.name, email = excluded.email, groups = excluded.groups,
-            role = excluded.role, last_login_at = excluded.last_login_at
+            role = excluded.role, last_login_at = excluded.last_login_at,
+            access_suspended_at = null
+        where identity.users.kind = 'person'
       returning `+userColumns,
 		in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
+	}
+	return u, err
+}
+
+// CreateServiceAccount inserts a service account unless its sub is taken; on a conflict nothing
+// is written and created is false.
+func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	u, err := scanUser(r.pool.QueryRow(ctx, `
+      insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, owner_id)
+      values ($1, $2, null, $3, 'member', $4, null, 'service', $5::uuid)
+      on conflict (oidc_sub) do nothing
+      returning `+userColumns,
+		in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, false, nil
+	}
+	if err != nil {
+		return domain.User{}, false, err
+	}
+	return u, true, nil
+}
+
+// SetGroups replaces the groups of a service account; a person's row is never written (where kind
+// = 'service'), so found is false for a person as for an unknown id.
+func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []string) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `update identity.users set groups = $2 where id = $1 and kind = 'service'`, id, domain.CopyGroups(groups))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
@@ -85,10 +131,64 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 	return tag.RowsAffected() > 0, nil
 }
 
+// DisableTx is the whole of disabling in one transaction: the flag, the person's sessions and login
+// links, their live tokens (revoked_at of earlier revocations stays) and the identity.user_disabled
+// event in platform.outbox. An unknown person writes nothing; any failure rolls all of it back. The
+// event's at is the database's now() of this transaction, the clock connections.created_at is
+// written with, so connections compares the two on one clock (now, the process clock, dates the
+// token revocations as before).
+func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	errNotFound := errors.New("no such person")
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var at time.Time
+		err := tx.QueryRow(ctx, `update identity.users set disabled = true where id = $1 returning now()`, id).Scan(&at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
+			return err
+		}
+		return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
+	})
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement.
 func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
 	if !isUUID(id) {
 		return nil
 	}
-	_, err := r.pool.Exec(ctx, `update identity.users set last_login_at = $1 where id = $2`, us(at), id)
+	_, err := r.pool.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
 	return err
+}
+
+// SuspendAccess sets access_suspended_at only when it is not set yet, so a repeated refusal keeps
+// the first time and reports changed=false.
+func (r *pgUserRepository) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `update identity.users set access_suspended_at = $2 where id = $1 and access_suspended_at is null`, id, us(at))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }

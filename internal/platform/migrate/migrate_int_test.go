@@ -52,13 +52,12 @@ func TestRunAppliesEveryFileOnceThenNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 10 || applied[0] != "0001_platform.sql" || applied[9] != "0010_key_check.sql" {
-		t.Fatalf("applied %v", applied)
+	// Compared with the directory, so a new migration needs no edit here.
+	all := bundled(t)
+	if len(all) == 0 || all[0] != "0001_platform.sql" || !slices.Contains(all, "0013_access_suspension.sql") || !slices.Equal(applied, all) {
+		t.Fatalf("applied %v, bundled %v", applied, all)
 	}
-	if !slices.Equal(applied, bundled(t)) {
-		t.Fatalf("applied %v, bundled %v", applied, bundled(t))
-	}
-	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != 10 {
+	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != len(all) {
 		t.Fatalf("recorded %d", n)
 	}
 
@@ -73,16 +72,16 @@ func TestRunRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `create schema platform;
 		create table platform.schema_migrations (name text primary key, applied_at timestamptz not null default now());
-		insert into platform.schema_migrations (name) values ('0011_from_the_future.sql'), ('0012_later.sql')`); err != nil {
+		insert into platform.schema_migrations (name) values ('0099_from_the_future.sql'), ('0100_later.sql')`); err != nil {
 		t.Fatal(err)
 	}
 
 	applied, err := migrate.Run(ctx, pool, migrations.FS)
 	var newer *migrate.NewerDatabaseError
-	if !errors.As(err, &newer) || newer.Migration != "0011_from_the_future.sql" {
+	if !errors.As(err, &newer) || newer.Migration != "0099_from_the_future.sql" {
 		t.Fatalf("want NewerDatabaseError for the first unknown name, got %v", err)
 	}
-	const want = "the database was migrated by a newer version of mcp-registry (unknown migration: 0011_from_the_future.sql); start that version or restore the backup taken before the upgrade"
+	const want = "the database was migrated by a newer version of mcp-registry (unknown migration: 0099_from_the_future.sql); start that version or restore the backup taken before the upgrade"
 	if err.Error() != want {
 		t.Fatalf("text:\n%s", err.Error())
 	}
@@ -152,23 +151,23 @@ func TestRunReportsTheFirstUnknownNameInByteOrder(t *testing.T) {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `create schema platform;
 		create table platform.schema_migrations (name text primary key, applied_at timestamptz not null default now());
-		insert into platform.schema_migrations (name) values ('0011_a.sql'), ('0011_B.sql')`); err != nil {
+		insert into platform.schema_migrations (name) values ('0099_a.sql'), ('0099_B.sql')`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := migrate.Run(ctx, pool, migrations.FS)
 	var newer *migrate.NewerDatabaseError
-	if !errors.As(err, &newer) || newer.Migration != "0011_B.sql" {
-		t.Fatalf("want 0011_B.sql (byte order), got %v", err)
+	if !errors.As(err, &newer) || newer.Migration != "0099_B.sql" {
+		t.Fatalf("want 0099_B.sql (byte order), got %v", err)
 	}
 }
 
 func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || len(applied) != 10 {
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Equal(applied, bundled(t)) {
 		t.Fatalf("%v %v", applied, err)
 	}
-	merged := fstest.MapFS{"0011_extra.sql": {Data: []byte("create table public.extra (x int);")}}
+	merged := fstest.MapFS{"0099_extra.sql": {Data: []byte("create table public.extra (x int);")}}
 	for _, name := range bundled(t) {
 		b, err := fs.ReadFile(migrations.FS, name)
 		if err != nil {
@@ -177,10 +176,10 @@ func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 		merged[name] = &fstest.MapFile{Data: b}
 	}
 	applied, err := migrate.Run(ctx, pool, merged)
-	if err != nil || !slices.Equal(applied, []string{"0011_extra.sql"}) {
+	if err != nil || !slices.Equal(applied, []string{"0099_extra.sql"}) {
 		t.Fatalf("%v %v", applied, err)
 	}
-	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != 11 {
+	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != len(bundled(t))+1 {
 		t.Fatalf("recorded %d", n)
 	}
 }
@@ -309,7 +308,7 @@ func TestRunStopsWaitingForTheLockWhenCancelled(t *testing.T) {
 	// Nothing was applied, and the interrupted waiter does not keep the lock once the holder lets go.
 	release()
 	again, err := migrate.Run(context.Background(), pool, migrations.FS)
-	if err != nil || len(again) != 10 {
+	if err != nil || !slices.Equal(again, bundled(t)) {
 		t.Fatalf("run after the holder released: %v %v", again, err)
 	}
 }
@@ -370,5 +369,100 @@ func TestRunIgnoresThePoolsStatementTimeoutAndRestoresIt(t *testing.T) {
 	var shown string
 	if err := pool.QueryRow(context.Background(), `show statement_timeout`).Scan(&shown); err != nil || shown != "100ms" {
 		t.Fatalf("statement_timeout after the run = %q, %v", shown, err)
+	}
+}
+
+// upTo is the bundled migrations whose names sort before stop: a database as an older release left it.
+func upTo(t *testing.T, stop string) fstest.MapFS {
+	t.Helper()
+	m := fstest.MapFS{}
+	for _, name := range bundled(t) {
+		if name >= stop {
+			continue
+		}
+		b, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[name] = &fstest.MapFile{Data: b}
+	}
+	return m
+}
+
+func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if applied, err := migrate.Run(ctx, pool, upTo(t, "0011_token_expiry.sql")); err != nil || len(applied) != 10 {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var userID string
+	if err := pool.QueryRow(ctx, `insert into identity.users (oidc_sub, name, role) values ('a', 'A', 'member') returning id::text`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		insert into identity.tokens (user_id, name, prefix, hash, revoked_at) values
+		  ($1, 'live', 'sk_live', repeat('a', 64), null),
+		  ($1, 'old', 'sk_old', repeat('b', 64), now() - interval '1 day')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	// 0011 and whatever this tree adds after it.
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || len(applied) == 0 || applied[0] != "0011_token_expiry.sql" || !slices.Equal(applied, bundled(t)[10:]) {
+		t.Fatalf("%v %v", applied, err)
+	}
+	type row struct {
+		revokedAt *time.Time
+		reason    *string
+		expiresAt *time.Time
+	}
+	read := func(name string) row {
+		t.Helper()
+		var r row
+		if err := pool.QueryRow(ctx, `select revoked_at, revoked_reason, expires_at from identity.tokens where name = $1`, name).
+			Scan(&r.revokedAt, &r.reason, &r.expiresAt); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	live, old := read("live"), read("old")
+	if live.revokedAt == nil || live.reason == nil || *live.reason != "upgrade" || live.expiresAt == nil {
+		t.Fatalf("live token after 0011: %+v", live)
+	}
+	if old.revokedAt == nil || time.Since(*old.revokedAt) < 23*time.Hour || old.reason != nil || old.expiresAt == nil {
+		t.Fatalf("revoked token after 0011: %+v", old)
+	}
+	if _, err := pool.Exec(ctx, `update identity.tokens set revoked_reason = 'other' where name = 'live'`); err == nil {
+		t.Fatal("an unknown revoked_reason was accepted")
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.tokens (user_id, name, prefix, hash) values ($1, 'x', 'sk_x', repeat('c', 64))`, userID); err == nil {
+		t.Fatal("a token without expires_at was accepted")
+	}
+}
+
+// 0015 adds connections.pending.started_by: an attempt a 2.1 server left (no starter) reads as the
+// account's own, and the column takes an admin's id.
+func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, upTo(t, "0015_pending_started_by.sql")); err != nil {
+		t.Fatal(err)
+	}
+	const owner, admin = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	if _, err := pool.Exec(ctx, `insert into connections.pending (state, user_id, server, code_verifier, issued_for, expires_at)
+	  values ('old', $1, 'gitea', 'v', 'fp', now() + interval '10 minutes')`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0015_pending_started_by.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var startedBy *string
+	if err := pool.QueryRow(ctx, `select started_by::text from connections.pending where state = 'old'`).Scan(&startedBy); err != nil || startedBy != nil {
+		t.Fatalf("started_by of a 2.1 attempt: %v %v, want NULL", startedBy, err)
+	}
+	if _, err := pool.Exec(ctx, `insert into connections.pending (state, user_id, server, code_verifier, issued_for, expires_at, started_by)
+	  values ('new', $1, 'gitea', 'v', 'fp', now() + interval '10 minutes', $2)`, owner, admin); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from connections.pending where coalesce(started_by, user_id) = '`+admin+`'`); n != 1 {
+		t.Fatalf("attempts started by the admin: %d", n)
 	}
 }

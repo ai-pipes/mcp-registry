@@ -27,6 +27,8 @@ type (
 	PendingConnects = app.PendingConnects
 	// ServerDirectory is read access to the catalog's servers.
 	ServerDirectory = app.ServerDirectory
+	// Accounts looks up the service account an admin connects a server for (identity's root).
+	Accounts = app.Accounts
 	// OAuthClient is Authorization Code + PKCE against a provider.
 	OAuthClient = app.OAuthClient
 	// Pkce makes the random tokens and the challenge of the flow.
@@ -117,6 +119,8 @@ func New(d Deps) (*Service, error) {
 		{"Clock", d.Clock == nil},
 		{"Audit", d.Audit == nil},
 		{"Secrets", d.Secrets == nil},
+		{"People", d.People == nil},
+		{"Accounts", d.Accounts == nil},
 		{"RedirectURI", d.RedirectURI == ""},
 	} {
 		if c.nil {
@@ -157,6 +161,12 @@ func (s *Service) MarkExpired(ctx context.Context, c MarkExpiredCommand) error {
 // maps it to the agent's view (TypeScript AgentConnection, which lives in gateway/domain).
 func (s *Service) ListConnections(ctx context.Context, p Principal) ([]ConnectionSummary, error) {
 	return app.ListConnections(ctx, s.d, app.ListQuery{Principal: p})
+}
+
+// EventHandlers is the table of this module's outbox handlers, keyed by event type: identity's
+// identity.user_disabled deletes the person's connections and revokes them (app.OnUserDisabled).
+func (s *Service) EventHandlers() map[string]func(context.Context, map[string]any) error {
+	return app.EventHandlers(s.d)
 }
 
 // ResealConnections re-seals every stored token from one key to the other (the CLI's

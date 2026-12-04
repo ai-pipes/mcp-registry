@@ -70,7 +70,12 @@ type OIDCLoginResult struct {
 // returned without audit and without the limiter; any other exchange failure is audited as
 // exchange_failed only while the callback limiter allows, and is reported as invalid_state; a
 // successful exchange never touches the limiter. A policy refusal or a disabled person is
-// audited before the refusal is returned.
+// audited before the refusal is returned. The sub of a service account is refused right after the
+// lookup, before the group policy (auth.login_failed, reason service_account), so it is never
+// suspended. The sub is looked up before the group policy: a policy refusal of a known person
+// suspends their access (suspendAccess) before the refusal is audited,
+// and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
+// when the person read before the upsert was suspended.
 func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput) (OIDCLoginResult, error) {
 	pending, err := deps.PendingLogins.Consume(ctx, in.State.Reveal())
 	if err != nil {
@@ -103,8 +108,29 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		return OIDCLoginResult{}, domain.Err(domain.CodeInvalidState, "the identity provider rejected the login")
 	}
 
+	existing, err := deps.Users.FindBySub(ctx, claims.Sub)
+	if err != nil {
+		return OIDCLoginResult{}, err
+	}
+	// A service account never signs in, whatever groups the provider sends for its sub: refused
+	// before the group check, so a refusal never suspends it either.
+	if domain.IsServiceAccount(existing) {
+		if err := deps.Audit.Record(ctx, kernel.AuditEntry{
+			Action: "auth.login_failed",
+			Target: ptr(existing.ID),
+			Meta:   map[string]any{"reason": "service_account"},
+		}); err != nil {
+			return OIDCLoginResult{}, err
+		}
+		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
+	}
 	role, ok := domain.AccessFor(claims.Groups, deps.Policy)
 	if !ok {
+		if existing != nil {
+			if err := suspendAccess(ctx, deps, existing.ID); err != nil {
+				return OIDCLoginResult{}, err
+			}
+		}
 		if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 			Action: "auth.login_failed",
 			Meta:   map[string]any{"reason": "not_allowed", "sub": claims.Sub},
@@ -112,11 +138,6 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 			return OIDCLoginResult{}, err
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, "your account is not in an allowed group")
-	}
-
-	existing, err := deps.Users.FindBySub(ctx, claims.Sub)
-	if err != nil {
-		return OIDCLoginResult{}, err
 	}
 	if existing != nil && existing.Disabled {
 		if err := deps.Audit.Record(ctx, kernel.AuditEntry{
@@ -143,7 +164,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		UserID:     user.ID,
 		CreatedAt:  now,
 		LastSeenAt: now,
-		ExpiresAt:  domain.SessionExpiry(now),
+		ExpiresAt:  deps.sessionPolicy().Expiry(now),
 	}); err != nil {
 		return OIDCLoginResult{}, err
 	}
@@ -154,5 +175,36 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}); err != nil {
 		return OIDCLoginResult{}, err
 	}
+	if err := auditRestored(ctx, deps, existing, "oidc"); err != nil {
+		return OIDCLoginResult{}, err
+	}
 	return OIDCLoginResult{SessionID: kernel.NewSecret(sessionID), ReturnTo: pending.ReturnTo}, nil
+}
+
+// suspendAccess suspends a person whose sign-in the identity provider refused: their tokens and
+// sessions are refused until the next successful sign-in. Only the first refusal is audited; a
+// repeat keeps the earlier time and writes nothing.
+func suspendAccess(ctx context.Context, deps Deps, userID string) error {
+	changed, err := deps.Users.SuspendAccess(ctx, userID, deps.Clock.Now())
+	if err != nil || !changed {
+		return err
+	}
+	return deps.Audit.Record(ctx, kernel.AuditEntry{
+		Action: "auth.access_suspended",
+		Target: ptr(userID),
+		Meta:   map[string]any{"reason": "not_allowed"},
+	})
+}
+
+// auditRestored records that a sign-in lifted a suspension; before is the person as read before
+// the sign-in's write cleared it (nil for a new person: nothing to restore).
+func auditRestored(ctx context.Context, deps Deps, before *domain.User, via string) error {
+	if !domain.IsAccessSuspended(before) {
+		return nil
+	}
+	return deps.Audit.Record(ctx, kernel.AuditEntry{
+		ActorID: ptr(before.ID),
+		Action:  "auth.access_restored",
+		Meta:    map[string]any{"via": via},
+	})
 }

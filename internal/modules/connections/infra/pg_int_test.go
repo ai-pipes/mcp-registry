@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -593,6 +594,49 @@ func TestPendingConsumeOnlyTakesTheStartersAttempt(t *testing.T) {
 	// and the live one is still there for its starter
 	if p, err := s.Pending.Consume(ctx, "live", userA); p == nil || err != nil {
 		t.Fatalf("the starter lost the attempt: %v %v", p, err)
+	}
+}
+
+// An admin's attempt for a service account (migration 0015, started_by): the account owns it, only
+// the admin consumes it; a person's own attempt stores started_by NULL, as before.
+func TestPendingStartedByAnAdmin(t *testing.T) {
+	pool, s := setup(t)
+	ctx := ctxT(t)
+	exp := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Millisecond)
+	// userC is the service account, userA the admin, userB another admin.
+	forAccount := domain.NewPendingConnect(kernel.NewSecret("svc-state"), userC, "gitea", kernel.NewSecret("v1"), fpOAuth, exp.Add(-10*time.Minute), userA)
+	own := domain.NewPendingConnect(kernel.NewSecret("own-state"), userB, "gitea", kernel.NewSecret("v2"), fpOAuth, exp.Add(-10*time.Minute), userB)
+	for _, p := range []domain.PendingConnect{forAccount, own} {
+		if err := s.Pending.Insert(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var startedBy *string
+	if err := pool.QueryRow(ctx, `select started_by::text from connections.pending where state = 'svc-state'`).Scan(&startedBy); err != nil || startedBy == nil || *startedBy != userA {
+		t.Fatalf("started_by of the admin's attempt: %v %v", startedBy, err)
+	}
+	if err := pool.QueryRow(ctx, `select started_by::text from connections.pending where state = 'own-state'`).Scan(&startedBy); err != nil || startedBy != nil {
+		t.Fatalf("started_by of a person's own attempt: %v %v, want NULL", startedBy, err)
+	}
+
+	for _, caller := range []string{userC, userB} {
+		if p, err := s.Pending.Consume(ctx, "svc-state", caller); p != nil || err != nil {
+			t.Fatalf("%s took the admin's attempt: %v %v", caller, p, err)
+		}
+	}
+	p, err := s.Pending.Consume(ctx, "svc-state", userA)
+	if err != nil || p == nil {
+		t.Fatalf("the starting admin: %v %v", p, err)
+	}
+	if p.UserID() != userC || p.StartedBy() != userA || !p.OnBehalf() || !reflect.DeepEqual(*p, forAccount) {
+		t.Fatalf("consumed: user %s, started by %s", p.UserID(), p.StartedBy())
+	}
+	if p, err := s.Pending.Consume(ctx, "own-state", userA); p != nil || err != nil {
+		t.Fatalf("an admin took a person's attempt: %v %v", p, err)
+	}
+	p, err = s.Pending.Consume(ctx, "own-state", userB)
+	if err != nil || p == nil || p.StartedBy() != userB || p.OnBehalf() {
+		t.Fatalf("the person's own attempt: %v %v", p, err)
 	}
 }
 

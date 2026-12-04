@@ -2,13 +2,16 @@ export { ErrorBody } from './errors.ts';
 export {
   AuthMethods,
   CallbackQuery,
+  CreateServiceAccountRequest,
   CreateTokenRequest,
   CreateTokenResponse,
   LinkLoginBody,
   LoginQuery,
   MeResponse,
   Role,
+  RotateTokenRequest,
   SetDisabledRequest,
+  SetGroupsRequest,
   TokenSummary,
   UserSummary,
 } from './identity.ts';

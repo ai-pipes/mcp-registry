@@ -23,15 +23,22 @@ type IssuedLink struct {
 	ExpiresAt time.Time
 }
 
-// IssueLoginLink issues a one-time sign-in link for an existing, enabled person. Only the code's
+// IssueLoginLink issues a one-time sign-in link for an existing, enabled person; a service account
+// is refused (service_account). Only the code's
 // hash is kept. At most one link per person stays live: an earlier one stops working.
 func IssueLoginLink(ctx context.Context, deps Deps, in IssueLoginLinkInput) (IssuedLink, error) {
+	if deps.LinksDisabled {
+		return IssuedLink{}, errLinksDisabled()
+	}
 	user, err := deps.Users.FindBySub(ctx, in.Sub)
 	if err != nil {
 		return IssuedLink{}, err
 	}
 	if user == nil {
 		return IssuedLink{}, domain.Err(domain.CodeNotFound, `no user with sub "`+in.Sub+`"`)
+	}
+	if domain.IsServiceAccount(user) {
+		return IssuedLink{}, domain.Err(domain.CodeServiceAccount, errServiceSignIn)
 	}
 	if user.Disabled {
 		return IssuedLink{}, domain.Err(domain.CodeDisabled, "account is disabled")
@@ -73,6 +80,9 @@ type CompleteLinkLoginInput struct {
 // limiter, and a locked limiter turns any refusal into rate_limited. Success never touches the
 // limiter, so a valid code works from a locked-out address.
 func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput) (string, error) {
+	if deps.LinksDisabled {
+		return "", errLinksDisabled() // before the limiter, the store and the audit: nothing is spent
+	}
 	if !domain.LooksLikeLoginCode(in.Code.Reveal()) {
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeInvalidLink, nil)
 	}
@@ -111,7 +121,7 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		UserID:     user.ID,
 		CreatedAt:  now,
 		LastSeenAt: now,
-		ExpiresAt:  domain.SessionExpiry(now),
+		ExpiresAt:  deps.sessionPolicy().Expiry(now),
 	}); err != nil {
 		return "", err
 	}
@@ -125,8 +135,14 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 	}); err != nil {
 		return "", err
 	}
+	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in.
+	if err := auditRestored(ctx, deps, user, "link"); err != nil {
+		return "", err
+	}
 	return sessionID, nil
 }
+
+func errLinksDisabled() error { return domain.Err(domain.CodeNotFound, "login links are disabled") }
 
 // consumedLink says a link was actually consumed; actorID is the person it belonged to, nil when
 // they no longer exist.
@@ -166,22 +182,22 @@ func LocalAdminEnabled(ctx context.Context, deps Deps) (bool, error) {
 }
 
 // BootstrapLocalAdmin is for a server without OIDC: it issues a link for local-admin, creating
-// that admin when there are no people at all (domain.NeedsBootstrapLink decides). It also issues a
+// that admin when there are no people at all (domain.NeedsBootstrapLink decides; service accounts
+// are not people). It also issues a
 // new link while local-admin is the only person and has never signed in, so a failed first start
 // cannot lock the install out. It returns the code, or issued=false when nothing is due or the
 // link could not be issued (that refusal is swallowed: the start continues). A failure of
 // provisioning or of the store is returned. Two replicas starting on an empty database both
 // provision; the first replica's logged link may be dead, recovery is `login-link local-admin`.
 func BootstrapLocalAdmin(ctx context.Context, deps Deps) (code string, issued bool, err error) {
+	if deps.LinksDisabled {
+		return "", false, nil
+	}
 	users, err := deps.Users.List(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	people := make([]domain.Person, 0, len(users))
-	for _, u := range users {
-		people = append(people, domain.Person{Sub: u.OIDCSub, Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt})
-	}
-	switch domain.NeedsBootstrapLink(people, LocalAdminSub) {
+	switch domain.NeedsBootstrapLink(domain.PeopleOf(users), LocalAdminSub) {
 	case domain.BootstrapNone:
 		return "", false, nil
 	case domain.BootstrapCreate:

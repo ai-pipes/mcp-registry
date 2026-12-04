@@ -626,6 +626,25 @@ func TestMCPMaxConcurrentPerUser(t *testing.T) {
 	}
 }
 
+func TestAPITokenMaxDays(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 90}, {"1", 1}, {"30", 30}, {"3650", 3650}} {
+		c, err := config.Load(baseEnv(t).with("API_TOKEN_MAX_DAYS", tc.value), noFiles)
+		if err != nil || c.APITokenMaxDays != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.value, c.APITokenMaxDays, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"0", "3651", "-1", "1.5", "ninety"} {
+		_, err := config.Load(baseEnv(t).with("API_TOKEN_MAX_DAYS", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "API_TOKEN_MAX_DAYS" || issues[0].Message != "must be an integer from 1 to 3650" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 func TestLoadUpstreamDenyPrivate(t *testing.T) {
 	for _, tc := range []struct {
 		value string
@@ -643,5 +662,56 @@ func TestLoadUpstreamDenyPrivate(t *testing.T) {
 	_, err = config.Load(baseEnv(t).with("UPSTREAM_DENY_PRIVATE", "yes"), noFiles)
 	if is := issueOf(err); len(is) != 1 || is[0].Name != "UPSTREAM_DENY_PRIVATE" || is[0].Message != "must be true or false" {
 		t.Fatalf("yes: %v", err)
+	}
+}
+
+func TestOIDCMaxLoginAgeDays(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 0}, {"1", 1}, {"30", 30}, {"3650", 3650}} {
+		c, err := config.Load(baseEnv(t).with("OIDC_MAX_LOGIN_AGE_DAYS", tc.value), noFiles)
+		if err != nil || c.OIDCMaxLoginAgeDays != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.value, c.OIDCMaxLoginAgeDays, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"0", "3651", "-1", "1.5", "week"} {
+		_, err := config.Load(baseEnv(t).with("OIDC_MAX_LOGIN_AGE_DAYS", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "OIDC_MAX_LOGIN_AGE_DAYS" || issues[0].Message != "must be an integer from 1 to 3650" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// Without OIDC the setting is not an error: it is carried and the composition ignores it.
+func TestOIDCMaxLoginAgeDaysWithoutOIDCIsNotAnError(t *testing.T) {
+	e := baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET").with("OIDC_MAX_LOGIN_AGE_DAYS", "7")
+	c, err := config.Load(e, noFiles)
+	if err != nil || c.OIDC != nil || c.OIDCMaxLoginAgeDays != 7 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+}
+
+func TestLoginLinksSetting(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.LoginLinks != "auto" {
+		t.Fatalf("default: %v %q", err, c.LoginLinks)
+	}
+	c, err = config.Load(baseEnv(t).with("LOGIN_LINKS", "off"), noFiles)
+	if err != nil || c.LoginLinks != "off" {
+		t.Fatalf("off with OIDC: %v %q", err, c.LoginLinks)
+	}
+	_, err = config.Load(baseEnv(t).with("LOGIN_LINKS", "on"), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "LOGIN_LINKS") || !strings.Contains(err.Error(), "must be auto or off") {
+		t.Fatalf("on: %v", err)
+	}
+	noOIDC := baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET")
+	_, err = config.Load(noOIDC.with("LOGIN_LINKS", "off"), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "LOGIN_LINKS=off needs OIDC: nobody could sign in") {
+		t.Fatalf("off without OIDC: %v", err)
+	}
+	if _, err = config.Load(noOIDC.with("LOGIN_LINKS", "auto"), noFiles); err != nil {
+		t.Fatal(err)
 	}
 }

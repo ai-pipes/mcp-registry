@@ -61,6 +61,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -347,7 +348,17 @@ func TestCLICreateToken(t *testing.T) {
 		if len(entries) != 1 || !ptrIs(entries[0].ActorID, owner.ID) {
 			t.Fatalf("token.create audit: %+v (the actor must be the token's owner %s)", entries, owner.ID)
 		}
-		cliMetaIs(t, entries[0], fmt.Sprintf(`{"name":"laptop","prefix":%q}`, token[:10]))
+		if s.Fixed(harness.DevTokenExpiry) {
+			// The audit names when the token expires: the server's maximum, 90 days by default.
+			var expiresAt string
+			if err := s.DB.QueryRow(t.Context(), `select to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+				from identity.tokens where id = $1::uuid and expires_at = created_at + interval '90 days'`, id).Scan(&expiresAt); err != nil {
+				t.Fatalf("the token does not expire 90 days after its creation: %v", err)
+			}
+			cliMetaIs(t, entries[0], fmt.Sprintf(`{"expiresAt":%q,"name":"laptop","prefix":%q}`, expiresAt, token[:10]))
+		} else {
+			cliMetaIs(t, entries[0], fmt.Sprintf(`{"name":"laptop","prefix":%q}`, token[:10]))
+		}
 	})
 
 	t.Run("a second token for the same person is another token that works too", func(t *testing.T) {
@@ -384,6 +395,198 @@ func TestCLICreateToken(t *testing.T) {
 		cliGolden(t, s, "create-token-missing-sub", noSub, 2)
 		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
 			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
+		}
+	})
+
+	t.Run("--days sets the lifetime; an expired token is refused on /mcp with its reason", func(t *testing.T) {
+		before := countSQL(t, s, `select count(*) from identity.tokens`)
+		r := s.CLI(t, "", "create-token", sub, "--name", "three-days", "--days", "3")
+		if !s.Fixed(harness.DevTokenExpiry) {
+			// The reference has no such option: a bad invocation, nothing created.
+			if r.Code != 2 || !strings.Contains(r.Stderr, "--days") {
+				t.Fatalf("create-token --days on the reference: %d %q", r.Code, r.Stderr)
+			}
+			if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
+				t.Fatalf("a refused run created a token: %d -> %d", before, n)
+			}
+			return
+		}
+		if r.Code != 0 {
+			t.Fatalf("create-token --days 3: %d %q", r.Code, r.Stderr)
+		}
+		short := strings.SplitN(r.Stdout, "\n", 2)[0]
+		sum := sha256.Sum256([]byte(short))
+		if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and expires_at = created_at + interval '3 days'`, hex.EncodeToString(sum[:])); n != 1 {
+			t.Fatalf("a 3-day token: %d rows", n)
+		}
+		for _, bad := range []string{"0", "91", "x"} {
+			if r := s.CLI(t, "", "create-token", sub, "--name", "x", "--days="+bad); r.Code != 2 || !strings.HasPrefix(r.Stderr, "error: --days must be an integer from 1 to 90\n") {
+				t.Errorf("--days %s: %d %q", bad, r.Code, r.Stderr)
+			}
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), short); r.Status != 200 {
+			t.Fatalf("the 3-day token: %d", r.Status)
+		}
+		execSQL(t, s, `update identity.tokens set expires_at = now() - interval '1 second' where hash = $1`, hex.EncodeToString(sum[:]))
+		r2 := identityMCPInitialize(t, s.Anonymous(), short)
+		if got := r2.Header.Get("WWW-Authenticate"); r2.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+			t.Fatalf("an expired token: %d %q", r2.Status, got)
+		}
+		var body struct {
+			Error struct{ Code, Message string }
+		}
+		r2.JSON(t, "ErrorBody", &body)
+		if body.Error.Code != "invalid_token" || body.Error.Message != "token expired" {
+			t.Fatalf("an expired token: %+v", body)
+		}
+	})
+}
+
+// ---- rotate-token ----
+
+var rotateStopLine = regexp.MustCompile(`^The earlier token\(s\) named "ci" stop working at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\.\n$`)
+
+// tokenHash is the stored form of a token.
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// TestCLIRotateToken: sequential steps of one scenario (one person, their token "ci"); run the
+// test as a whole. Decided token-rotation; the reference does not know the command.
+func TestCLIRotateToken(t *testing.T) {
+	s := harness.Shared(t)
+	sub := harness.Unique("cli-rot")
+	cliOK(t, s, "", "create-user", "--sub", sub, "--name", "Rot Owner")
+	owner := cliMustUser(t, s, sub)
+	old := strings.SplitN(cliOK(t, s, "", "create-token", sub, "--name", "ci").Stdout, "\n", 2)[0]
+
+	r := s.CLI(t, "", "rotate-token", sub, "--name", "ci", "--grace-hours", "2")
+	if !s.Fixed(harness.DevTokenRotation) {
+		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "rotate-token"`) {
+			t.Fatalf("reference: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid`, owner.ID); n != 1 {
+			t.Fatalf("the reference left %d token row(s)", n)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), old); r.Status != 200 {
+			t.Fatalf("the token after the refused rotation: %d", r.Status)
+		}
+		return
+	}
+	if r.Code != 0 || strings.Count(r.Stdout, "\n") != 1 || !strings.HasPrefix(r.Stdout, "sk_") || !rotateStopLine.MatchString(r.Stderr) {
+		t.Fatalf("rotate-token: %d, stdout %q, stderr %q", r.Code, harness.Redact(r.Stdout), r.Stderr)
+	}
+	fresh := strings.TrimSuffix(r.Stdout, "\n")
+	if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and user_id = $2::uuid and name = 'ci' and expires_at = created_at + interval '90 days'`, tokenHash(fresh), owner.ID); n != 1 {
+		t.Fatalf("the new token: %d rows", n)
+	}
+	if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and expires_at > now() + interval '119 minutes' and expires_at <= now() + interval '2 hours'`, tokenHash(old)); n != 1 {
+		t.Fatalf("the old token does not stop at now+2h")
+	}
+
+	t.Run("both work within the window; the old one is refused as expired after it", func(t *testing.T) {
+		for _, tok := range []string{old, fresh} {
+			if r := identityMCPInitialize(t, s.Anonymous(), tok); r.Status != 200 {
+				t.Fatalf("within the window: %d", r.Status)
+			}
+		}
+		execSQL(t, s, `update identity.tokens set expires_at = expires_at - interval '2 hours 1 second' where hash = $1`, tokenHash(old))
+		r := identityMCPInitialize(t, s.Anonymous(), old)
+		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+			t.Fatalf("after the window: %d %q", r.Status, got)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), fresh); r.Status != 200 {
+			t.Fatalf("the new token after the window: %d", r.Status)
+		}
+	})
+
+	t.Run("audited as token.rotate with the owner as the actor, no value", func(t *testing.T) {
+		var id string
+		if err := s.DB.QueryRow(t.Context(), `select id::text from identity.tokens where hash = $1`, tokenHash(fresh)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		e := cliAudit(t, s, "token.rotate", id)
+		if len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != owner.ID {
+			t.Fatalf("audit: %+v", e)
+		}
+		cliMetaIs(t, e[0], fmt.Sprintf(`{"graceHours":2,"name":"ci","prefix":%q,"replaced":1}`, fresh[:10]))
+	})
+
+	t.Run("refusals: no live token of the name (1), a window outside 0..720 (2); nothing is created", func(t *testing.T) {
+		before := countSQL(t, s, `select count(*) from identity.tokens`)
+		r := s.CLI(t, "", "rotate-token", sub, "--name", "nope")
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != "error: not_found: no live token named \"nope\"\n" {
+			t.Fatalf("no live token: %v", r)
+		}
+		for _, bad := range []string{"721", "-1", "x"} {
+			r := s.CLI(t, "", "rotate-token", sub, "--name", "ci", "--grace-hours="+bad)
+			if r.Code != 2 || !strings.HasPrefix(r.Stderr, "error: --grace-hours must be an integer from 0 to 720\n") {
+				t.Errorf("--grace-hours %s: %d %q", bad, r.Code, r.Stderr)
+			}
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
+			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
+		}
+	})
+}
+
+// TestRotateTokenAPI: POST /api/tokens/:id/rotate. The reference has no such route: 404 under the
+// session guard.
+func TestRotateTokenAPI(t *testing.T) {
+	s := harness.Shared(t)
+	member := cliSignIn(t, s, harness.Unique("rot-api"), "Rot Api", false)
+	other := cliSignIn(t, s, harness.Unique("rot-api-other"), "Rot Other", false)
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	member.Do(t, "POST", "/api/tokens", map[string]any{"name": "laptop"}).JSON(t, "CreateTokenResponse", &created)
+	path := "/api/tokens/" + created.ID + "/rotate"
+
+	r := member.Do(t, "POST", path, map[string]any{"graceHours": 0})
+	if !s.Fixed(harness.DevTokenRotation) {
+		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Fatalf("reference: %d %s", r.Status, r.Body)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), created.Token); r.Status != 200 {
+			t.Fatalf("the token after the refused rotation: %d", r.Status)
+		}
+		return
+	}
+	if r.Status != 201 {
+		t.Fatalf("rotate: %d %s", r.Status, r.Body)
+	}
+	var fresh struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	r.JSON(t, "CreateTokenResponse", &fresh)
+	if fresh.ID == created.ID || !strings.HasPrefix(fresh.Token, "sk_") {
+		t.Fatalf("rotated: id %s", fresh.ID)
+	}
+	if r := identityMCPInitialize(t, s.Anonymous(), created.Token); r.Status != 401 {
+		t.Fatalf("graceHours 0: the old token: %d", r.Status)
+	}
+	if r := identityMCPInitialize(t, s.Anonymous(), fresh.Token); r.Status != 200 {
+		t.Fatalf("the new token: %d", r.Status)
+	}
+	if n := countSQL(t, s, `select count(*) from identity.tokens where id = $1::uuid and name = 'laptop'`, fresh.ID); n != 1 {
+		t.Fatal("the new token does not keep the name")
+	}
+
+	t.Run("refusals: graceHours outside 0..720 (422), another person's token (404)", func(t *testing.T) {
+		next := "/api/tokens/" + fresh.ID + "/rotate"
+		r := member.Do(t, "POST", next, map[string]any{"graceHours": 721})
+		if r.Status != 422 || errorCode(t, r) != "invalid_request|graceHours: must be from 0 to 720" {
+			t.Fatalf("graceHours 721: %d %s", r.Status, r.Body)
+		}
+		r = other.Do(t, "POST", next, map[string]any{})
+		if r.Status != 404 || errorCode(t, r) != "not_found|token not found" {
+			t.Fatalf("another person's token: %d %s", r.Status, r.Body)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), fresh.Token); r.Status != 200 {
+			t.Fatalf("the token after the refusals: %d", r.Status)
 		}
 	})
 }
@@ -497,4 +700,217 @@ func TestCLILoginLinkWithOIDC(t *testing.T) {
 	if u := s.CLI(t, "", "login-link", harness.Unique("cli-ghost")); u.Code != 1 {
 		t.Fatalf("unknown person with OIDC configured: %d", u.Code)
 	}
+}
+
+// ---- create-service-account ----
+
+// TestCLIServiceAccount: sequential steps of one scenario (one service account, its token); run
+// the test as a whole. Decided service-accounts; the reference does not know the command.
+func TestCLIServiceAccount(t *testing.T) {
+	s := harness.Shared(t)
+	name := harness.Unique("CI Bot")
+	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
+
+	r := s.CLI(t, "", "create-service-account", "--name", name, "--group", "ops")
+	if !s.Fixed(harness.DevServiceAccounts) {
+		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "create-service-account"`) {
+			t.Fatalf("reference: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
+			t.Fatalf("the reference created %d row(s)", n)
+		}
+		return
+	}
+	if r.Code != 0 || r.Stdout != sub+"\n" || r.Stderr != "" {
+		t.Fatalf("create-service-account: %v", r)
+	}
+	var id, kind, role string
+	var groups []string
+	var owner, lastLogin *string
+	if err := s.DB.QueryRow(t.Context(), `select id::text, kind, role, groups, owner_id::text, last_login_at::text from identity.users where oidc_sub = $1`, sub).
+		Scan(&id, &kind, &role, &groups, &owner, &lastLogin); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "service" || role != "member" || !slices.Equal(groups, []string{"ops"}) || owner != nil || lastLogin != nil {
+		t.Fatalf("row: kind %s, role %s, groups %v, owner %v, last login %v", kind, role, groups, owner, lastLogin)
+	}
+	entries := cliAudit(t, s, "user.service_account_create", id)
+	if len(entries) != 1 || entries[0].ActorID != nil {
+		t.Fatalf("audit: %+v", entries)
+	}
+	cliMetaIs(t, entries[0], fmt.Sprintf(`{"groups":["ops"],"sub":%q}`, sub))
+
+	t.Run("a repeat of the name is exit 1, nothing is written", func(t *testing.T) {
+		r := s.CLI(t, "", "create-service-account", "--name", name)
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != fmt.Sprintf("error: service_account_exists: a service account named %q already exists\n", name) {
+			t.Fatalf("repeat: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 1 {
+			t.Fatalf("%d rows", n)
+		}
+	})
+
+	t.Run("create-token gives it a token that opens /mcp", func(t *testing.T) {
+		r := cliOK(t, s, "", "create-token", sub, "--name", "ci")
+		token := strings.SplitN(r.Stdout, "\n", 2)[0]
+		if !strings.HasPrefix(token, "sk_") {
+			t.Fatalf("create-token stdout: %q", harness.Redact(r.Stdout))
+		}
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools) {
+			t.Fatalf("tools of the service account's session: %v", names)
+		}
+	})
+
+	t.Run("it never signs in: login-link is exit 1, no link is stored", func(t *testing.T) {
+		r := s.CLI(t, "", "login-link", sub)
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != "error: service_account: service accounts cannot sign in\n" {
+			t.Fatalf("login-link: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.login_links where user_id = $1::uuid`, id); n != 0 {
+			t.Fatalf("%d link(s) stored", n)
+		}
+	})
+
+	t.Run("an admin sees it as kind service, with its sub, in the users list", func(t *testing.T) {
+		admin := cliSignIn(t, s, harness.Unique("cli-svc-admin"), "Svc Admin", true)
+		var users []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+			Sub  string `json:"sub"`
+		}
+		admin.Do(t, "GET", "/api/users", nil).JSON(t, "UserSummary[]", &users)
+		listed := false
+		for _, u := range users {
+			if u.ID == id {
+				listed = u.Kind == "service" && u.Sub == sub
+			}
+		}
+		if !listed {
+			t.Fatal("the service account is not listed as kind service with its sub")
+		}
+	})
+}
+
+// TestServiceAccountsAPI: the admin REST routes of service accounts (the web UI's
+// /admin/service-accounts/:id). The reference has none of them: 404 under the admin guard.
+func TestServiceAccountsAPI(t *testing.T) {
+	s := harness.Shared(t)
+	adminSub := harness.Unique("svc-api-admin")
+	admin := cliSignIn(t, s, adminSub, "Svc Api Admin", true)
+	name := harness.Unique("Api Bot")
+	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
+
+	r := admin.Do(t, "POST", "/api/users/service-accounts", map[string]any{"name": name, "groups": []string{"ops"}})
+	if !s.Fixed(harness.DevServiceAccounts) {
+		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Fatalf("reference: %d %s", r.Status, r.Body)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
+			t.Fatalf("the reference created %d row(s)", n)
+		}
+		return
+	}
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Body)
+	}
+	var created struct {
+		ID     string   `json:"id"`
+		Sub    string   `json:"sub"`
+		Name   string   `json:"name"`
+		Kind   string   `json:"kind"`
+		Role   string   `json:"role"`
+		Groups []string `json:"groups"`
+	}
+	r.JSON(t, "UserSummary", &created)
+	if created.Kind != "service" || created.Sub != sub || created.Name != name || created.Role != "member" || !slices.Equal(created.Groups, []string{"ops"}) {
+		t.Fatalf("created: %s", r.Body)
+	}
+	var adminID string
+	var owner *string
+	if err := s.DB.QueryRow(t.Context(), `select id::text from identity.users where oidc_sub = $1`, adminSub).Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.QueryRow(t.Context(), `select owner_id::text from identity.users where id = $1::uuid`, created.ID).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner == nil || *owner != adminID {
+		t.Fatalf("owner_id = %v, want the admin %s", owner, adminID)
+	}
+	if e := cliAudit(t, s, "user.service_account_create", created.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID {
+		t.Fatalf("audit: %+v", e)
+	}
+
+	t.Run("a repeat of the name is 409 service_account_exists", func(t *testing.T) {
+		r := admin.Do(t, "POST", "/api/users/service-accounts", map[string]any{"name": name, "groups": []string{}})
+		if r.Status != 409 || errorCode(t, r) != fmt.Sprintf("service_account_exists|a service account named %q already exists", name) {
+			t.Fatalf("repeat: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("its groups are replaced; a person's id is 404", func(t *testing.T) {
+		if r := admin.Do(t, "PUT", "/api/users/"+created.ID+"/groups", map[string]any{"groups": []string{"dev", "qa"}}); r.Status != 204 {
+			t.Fatalf("set groups: %d %s", r.Status, r.Body)
+		}
+		var groups []string
+		if err := s.DB.QueryRow(t.Context(), `select groups from identity.users where id = $1::uuid`, created.ID).Scan(&groups); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(groups, []string{"dev", "qa"}) {
+			t.Fatalf("groups = %v", groups)
+		}
+		if e := cliAudit(t, s, "user.groups_set", created.ID); len(e) != 1 {
+			t.Fatalf("audit: %+v", e)
+		} else {
+			cliMetaIs(t, e[0], `{"groups":["dev","qa"]}`)
+		}
+		r := admin.Do(t, "PUT", "/api/users/"+adminID+"/groups", map[string]any{"groups": []string{"x"}})
+		if r.Status != 404 || errorCode(t, r) != "not_found|service account not found" {
+			t.Fatalf("a person's groups: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("an admin issues its token, which works on /mcp; a person's id is 404", func(t *testing.T) {
+		r := admin.Do(t, "POST", "/api/users/"+created.ID+"/tokens", map[string]any{"name": "ci", "days": 7})
+		if r.Status != 201 {
+			t.Fatalf("token: %d %s", r.Status, harness.Redact(string(r.Body)))
+		}
+		var tok struct {
+			ID    string `json:"id"`
+			Token string `json:"token"`
+		}
+		r.JSON(t, "CreateTokenResponse", &tok)
+		var owner string
+		if err := s.DB.QueryRow(t.Context(), `select user_id::text from identity.tokens where id = $1::uuid`, tok.ID).Scan(&owner); err != nil {
+			t.Fatal(err)
+		}
+		if owner != created.ID {
+			t.Fatalf("the token belongs to %s, want the service account", owner)
+		}
+		if e := cliAudit(t, s, "token.create", tok.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID || e[0].Meta["for"] != created.ID {
+			t.Fatalf("audit: %+v", e)
+		}
+		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools) {
+			t.Fatalf("tools of the service account's session: %v", names)
+		}
+		r = admin.Do(t, "POST", "/api/users/"+adminID+"/tokens", map[string]any{"name": "x"})
+		if r.Status != 404 || errorCode(t, r) != "not_found|service account not found" {
+			t.Fatalf("a person's token: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("a member gets 403 on every route", func(t *testing.T) {
+		member := cliSignIn(t, s, harness.Unique("svc-api-member"), "Svc Api Member", false)
+		for _, c := range []struct {
+			method, path string
+			body         any
+		}{
+			{"POST", "/api/users/service-accounts", map[string]any{"name": "x", "groups": []string{}}},
+			{"PUT", "/api/users/" + created.ID + "/groups", map[string]any{"groups": []string{}}},
+			{"POST", "/api/users/" + created.ID + "/tokens", map[string]any{"name": "x"}},
+		} {
+			if r := member.Do(t, c.method, c.path, c.body); r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
+				t.Fatalf("%s %s: %d %s", c.method, c.path, r.Status, r.Body)
+			}
+		}
+	})
 }

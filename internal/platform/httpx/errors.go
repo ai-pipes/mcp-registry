@@ -29,7 +29,7 @@ func StatusFor(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case "rate_limited":
 		return http.StatusTooManyRequests
-	case "server_exists", "server_conflict":
+	case "server_exists", "server_conflict", "service_account_exists":
 		return http.StatusConflict
 	case "sync_failed":
 		return http.StatusBadGateway

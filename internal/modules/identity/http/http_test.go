@@ -53,7 +53,7 @@ func newEnv(t *testing.T, oidc, secure bool) *env {
 func (e *env) rebuild(oidc, secure bool) {
 	logger := slog.New(slog.NewJSONHandler(e.logs, nil))
 	d := e.f.Deps
-	routes, prefixes := idhttp.Routes(identity.New(d), d, idhttp.Options{CookieSecure: secure, OIDCConfigured: oidc, Logger: logger})
+	routes, prefixes := idhttp.Routes(identity.New(d, identity.Options{CookieSecure: secure}), d, idhttp.Options{OIDCConfigured: oidc, Logger: logger})
 	router := httpx.NewRouter(routes, prefixes, httpx.NotFound())
 	e.h = httpx.Chain(router, httpx.RequestID(logger), httpx.ClientIP(false, 1))
 }
@@ -258,7 +258,7 @@ func (e *env) signIn(sub string, admin bool) (*http.Cookie, domain.User) {
 	if r.StatusCode != 204 {
 		e.t.Fatalf("sign-in: %d %s", r.StatusCode, bodyOf(e.t, r))
 	}
-	c := cookieNamed(r, "mcp_session")
+	c := cookieNamed(r, sessionName)
 	if c == nil {
 		e.t.Fatal("no session cookie")
 	}
@@ -282,9 +282,9 @@ func TestMethods(t *testing.T) {
 	for _, oidc := range []bool{true, false} {
 		e := newEnv(t, oidc, true)
 		r := e.do("GET", "/api/auth/methods", "")
-		want := `{"oidc":false}`
+		want := `{"links":true,"oidc":false}`
 		if oidc {
-			want = `{"oidc":true}`
+			want = `{"links":true,"oidc":true}`
 		}
 		if b := bodyOf(t, r); r.StatusCode != 200 || b != want {
 			t.Errorf("oidc=%v: %d %q", oidc, r.StatusCode, b)
@@ -304,7 +304,7 @@ func TestLinkSuccessCookie(t *testing.T) {
 		if b := bodyOf(t, r); r.StatusCode != 204 || b != "" {
 			t.Fatalf("%d %q", r.StatusCode, b)
 		}
-		c := cookieNamed(r, "mcp_session")
+		c := cookieNamed(r, identity.SessionCookieName(secure))
 		if c == nil || c.Value == "" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" ||
 			c.Secure != secure || c.MaxAge != 0 || !c.Expires.IsZero() {
 			t.Fatalf("cookie = %+v", c)
@@ -312,7 +312,7 @@ func TestLinkSuccessCookie(t *testing.T) {
 		if strings.Contains(strings.Join(r.Header.Values("Set-Cookie"), "\n"), code) {
 			t.Error("Set-Cookie carries the code")
 		}
-		me := e.do("GET", "/api/auth/me", "", withCookie(reqCookie("mcp_session", c.Value)))
+		me := e.do("GET", "/api/auth/me", "", withCookie(reqCookie(identity.SessionCookieName(secure), c.Value)))
 		if me.StatusCode != 200 {
 			t.Errorf("me: %d", me.StatusCode)
 		}
@@ -330,7 +330,7 @@ func TestLinkEndsTheReplacedSession(t *testing.T) {
 	if got := e.do("GET", "/api/auth/me", "", withCookie(old)).StatusCode; got != 401 {
 		t.Errorf("old session: %d, want 401", got)
 	}
-	nc := cookieNamed(r, "mcp_session")
+	nc := cookieNamed(r, sessionName)
 	if got := e.do("GET", "/api/auth/me", "", withCookie(nc)).StatusCode; got != 200 {
 		t.Errorf("new session: %d", got)
 	}
@@ -342,7 +342,7 @@ func TestLinkEndsTheReplacedSession(t *testing.T) {
 func TestLinkIgnoresAnOverlongSessionCookie(t *testing.T) {
 	e := newEnv(t, false, true)
 	code := e.newLinkCode("ann")
-	r := e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`, withCookie(reqCookie("mcp_session", strings.Repeat("a", 65))))
+	r := e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`, withCookie(reqCookie(sessionName, strings.Repeat("a", 65))))
 	if r.StatusCode != 204 || len(e.f.Audit.Actions("auth.logout")) != 0 {
 		t.Fatalf("%d, logouts %d", r.StatusCode, len(e.f.Audit.Actions("auth.logout")))
 	}
@@ -453,7 +453,7 @@ func TestLogin(t *testing.T) {
 			if r.StatusCode != 302 || loc.Host != "id.example" {
 				t.Fatalf("%d %q", r.StatusCode, r.Header.Get("Location"))
 			}
-			b := cookieNamed(r, "mcp_login")
+			b := cookieNamed(r, idhttp.LoginCookieName(secure))
 			if b == nil || b.Value != loc.Query().Get("state") || b.Value == "" || !b.HttpOnly ||
 				b.SameSite != http.SameSiteLaxMode || b.Path != "/api/auth" || b.MaxAge != 600 || b.Secure != secure {
 				t.Fatalf("binding cookie = %+v", b)
@@ -488,7 +488,7 @@ func (e *env) startLogin(returnTo string) (string, *http.Cookie) {
 	e.t.Helper()
 	r := e.do("GET", "/api/auth/login?returnTo="+url.QueryEscape(returnTo), "")
 	loc, _ := url.Parse(r.Header.Get("Location"))
-	b := cookieNamed(r, "mcp_login")
+	b := cookieNamed(r, loginName)
 	if b == nil {
 		e.t.Fatalf("login did not bind: %d", r.StatusCode)
 	}
@@ -512,15 +512,15 @@ func TestCallback(t *testing.T) {
 		if r.StatusCode != 302 || r.Header.Get("Location") != "/servers" || bodyOf(t, r) != "" {
 			t.Fatalf("%d %q", r.StatusCode, r.Header.Get("Location"))
 		}
-		s := cookieNamed(r, "mcp_session")
+		s := cookieNamed(r, sessionName)
 		if s == nil || s.Value == "" || !s.HttpOnly || s.SameSite != http.SameSiteStrictMode || s.Path != "/" || !s.Secure || s.MaxAge != 0 {
 			t.Fatalf("session cookie = %+v", s)
 		}
-		cl := cookieNamed(r, "mcp_login")
+		cl := cookieNamed(r, loginName)
 		if cl == nil || cl.Value != "" || cl.MaxAge >= 0 || !cl.Expires.IsZero() || cl.Path != "/api/auth" || !cl.HttpOnly || cl.SameSite != http.SameSiteLaxMode || !cl.Secure {
 			t.Fatalf("clearing cookie = %+v", cl)
 		}
-		if e.do("GET", "/api/auth/me", "", withCookie(reqCookie("mcp_session", s.Value))).StatusCode != 200 {
+		if e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, s.Value))).StatusCode != 200 {
 			t.Error("session does not work")
 		}
 	})
@@ -533,10 +533,10 @@ func TestCallback(t *testing.T) {
 			c           *http.Cookie
 		}{
 			{"no cookie", "code=c1&state=" + state, nil},
-			{"other cookie", "code=c1&state=" + state, reqCookie("mcp_login", "other")},
+			{"other cookie", "code=c1&state=" + state, reqCookie(loginName, "other")},
 			{"no code (provider error)", "error=access_denied&state=" + state, bind},
 			{"no state", "code=c1", bind},
-			{"state too long", "code=c1&state=" + strings.Repeat("a", 257), reqCookie("mcp_login", strings.Repeat("a", 257))},
+			{"state too long", "code=c1&state=" + strings.Repeat("a", 257), reqCookie(loginName, strings.Repeat("a", 257))},
 			{"code too long", "code=" + strings.Repeat("a", 4097) + "&state=" + state, bind},
 			{"iss too long", "code=c1&iss=" + strings.Repeat("a", 2049) + "&state=" + state, bind},
 		}
@@ -546,24 +546,24 @@ func TestCallback(t *testing.T) {
 				opts = append(opts, withCookie(c.c))
 			}
 			r := e.do("GET", "/api/auth/callback?"+c.query, "", opts...)
-			if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=invalid_state" || cookieNamed(r, "mcp_session") != nil {
+			if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=invalid_state" || cookieNamed(r, sessionName) != nil {
 				t.Errorf("%s: %d %q", c.name, r.StatusCode, r.Header.Get("Location"))
 			}
-			if cl := cookieNamed(r, "mcp_login"); cl != nil {
+			if cl := cookieNamed(r, loginName); cl != nil {
 				t.Errorf("%s: the binding cookie was touched: %+v", c.name, cl)
 			}
 		}
 		if e.f.OIDC.LastExchange != nil {
 			t.Error("the use case ran for a refused callback")
 		}
-		if r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind)); r.Header.Get("Location") != "/" || cookieNamed(r, "mcp_session") == nil {
+		if r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind)); r.Header.Get("Location") != "/" || cookieNamed(r, sessionName) == nil {
 			t.Errorf("the genuine callback: %d %q", r.StatusCode, r.Header.Get("Location"))
 		}
 	})
 	t.Run("the binding cookie is cleared on every outcome of its own attempt", func(t *testing.T) {
 		cleared := func(t *testing.T, r *http.Response) {
 			t.Helper()
-			if cl := cookieNamed(r, "mcp_login"); cl == nil || cl.MaxAge >= 0 || cl.Path != "/api/auth" {
+			if cl := cookieNamed(r, loginName); cl == nil || cl.MaxAge >= 0 || cl.Path != "/api/auth" {
 				t.Errorf("binding cookie after the callback: %+v", cl)
 			}
 		}
@@ -572,7 +572,7 @@ func TestCallback(t *testing.T) {
 			e.f.OIDC.Next = member
 			state, bind := e.startLogin("/")
 			r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind))
-			if cookieNamed(r, "mcp_session") == nil {
+			if cookieNamed(r, sessionName) == nil {
 				t.Fatalf("no session: %q", r.Header.Get("Location"))
 			}
 			cleared(t, r)
@@ -591,7 +591,7 @@ func TestCallback(t *testing.T) {
 			e := newEnv(t, true, true)
 			e.f.Deps.PendingLogins = failingPending{fakePending{e.f.Store}}
 			e.rebuild(true, true)
-			r := e.do("GET", "/api/auth/callback?code=c1&state=s", "", withCookie(reqCookie("mcp_login", "s")))
+			r := e.do("GET", "/api/auth/callback?code=c1&state=s", "", withCookie(reqCookie(loginName, "s")))
 			if r.Header.Get("Location") != "/?loginError=internal" {
 				t.Fatalf("Location %q", r.Header.Get("Location"))
 			}
@@ -612,7 +612,7 @@ func TestCallback(t *testing.T) {
 		e.f.OIDC.Next = &domain.OIDCClaims{Sub: "s2", Name: "Out", Groups: []string{"nobody"}}
 		state, bind := e.startLogin("/")
 		r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind))
-		if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=not_allowed" || cookieNamed(r, "mcp_session") != nil {
+		if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=not_allowed" || cookieNamed(r, sessionName) != nil {
 			t.Errorf("%d %q", r.StatusCode, r.Header.Get("Location"))
 		}
 		e.f.OIDC.Next = nil // the exchange fails
@@ -626,8 +626,8 @@ func TestCallback(t *testing.T) {
 		e := newEnv(t, true, true)
 		e.f.Deps.PendingLogins = failingPending{fakePending{e.f.Store}}
 		e.rebuild(true, true)
-		r := e.do("GET", "/api/auth/callback?code=c1&state=s", "", withCookie(reqCookie("mcp_login", "s")))
-		if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=internal" || cookieNamed(r, "mcp_session") != nil {
+		r := e.do("GET", "/api/auth/callback?code=c1&state=s", "", withCookie(reqCookie(loginName, "s")))
+		if r.StatusCode != 302 || r.Header.Get("Location") != "/?loginError=internal" || cookieNamed(r, sessionName) != nil {
 			t.Fatalf("%d %q", r.StatusCode, r.Header.Get("Location"))
 		}
 		logs := e.logs.String()
@@ -641,7 +641,7 @@ func TestLogout(t *testing.T) {
 	t.Run("without a cookie it is 204 and clears the cookie", func(t *testing.T) {
 		e := newEnv(t, false, true)
 		r := e.do("POST", "/api/auth/logout", "")
-		c := cookieNamed(r, "mcp_session")
+		c := cookieNamed(r, sessionName)
 		if b := bodyOf(t, r); r.StatusCode != 204 || b != "" || c == nil || c.Value != "" || c.MaxAge >= 0 || !c.Expires.IsZero() || c.Path != "/" ||
 			!c.HttpOnly || c.SameSite != http.SameSiteStrictMode || !c.Secure {
 			t.Fatalf("%d %q %+v", r.StatusCode, b, c)
@@ -666,7 +666,7 @@ func TestLogout(t *testing.T) {
 	t.Run("an overlong cookie is not looked up", func(t *testing.T) {
 		e := newEnv(t, false, true)
 		sessions := len(e.f.Store.sessions)
-		r := e.do("POST", "/api/auth/logout", "", withCookie(reqCookie("mcp_session", strings.Repeat("a", 65))))
+		r := e.do("POST", "/api/auth/logout", "", withCookie(reqCookie(sessionName, strings.Repeat("a", 65))))
 		if r.StatusCode != 204 || len(e.f.Audit.Entries) != 0 || len(e.f.Store.sessions) != sessions {
 			t.Errorf("%d", r.StatusCode)
 		}
@@ -676,7 +676,7 @@ func TestLogout(t *testing.T) {
 func TestMe(t *testing.T) {
 	e := newEnv(t, false, true)
 	wantError(t, e.do("GET", "/api/auth/me", ""), 401, "unauthenticated", "sign in required")
-	wantError(t, e.do("GET", "/api/auth/me", "", withCookie(reqCookie("mcp_session", "nope"))), 401, "unauthenticated", "sign in required")
+	wantError(t, e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, "nope"))), 401, "unauthenticated", "sign in required")
 	cookie, u := e.signIn("ann", true)
 	wantError(t, e.do("GET", "/api/auth/me", "", withCookie(cookie), withHeader("Authorization", "Bearer sk_whatever")), 401, "unauthenticated", "tokens do not work on the web API")
 	r := e.do("GET", "/api/auth/me", "", withCookie(cookie))
@@ -694,6 +694,36 @@ func TestNoGuardUnderAuth(t *testing.T) {
 }
 
 var isoMillis = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
+
+func TestCreateTokenDays(t *testing.T) {
+	e := newEnv(t, false, true)
+	ann, _ := e.signIn("ann", false)
+	r := e.do("POST", "/api/tokens", `{"name":"a","days":3}`, withCookie(ann))
+	b := bodyOf(t, r)
+	if r.StatusCode != 201 {
+		t.Fatalf("%d %s", r.StatusCode, b)
+	}
+	valid(t, "CreateTokenResponse", b)
+	var out map[string]string
+	_ = json.Unmarshal([]byte(b), &out)
+	if want := e.f.Clock.Now().Add(72 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); out["expiresAt"] != want {
+		t.Errorf("expiresAt = %q, want %q", out["expiresAt"], want)
+	}
+	for body, msg := range map[string]string{
+		`{"name":"a","days":91}`:  "days: must be from 1 to 90",
+		`{"name":"a","days":0}`:   "days: must be from 1 to 90",
+		`{"name":"a","days":1.5}`: "days: must be an integer",
+		`{"name":"a","days":"7"}`: "days: invalid type",
+	} {
+		wantError(t, e.do("POST", "/api/tokens", body, withCookie(ann)), 422, "invalid_request", msg)
+	}
+	if r := e.do("POST", "/api/tokens", `{"name":"a","days":null}`, withCookie(ann)); r.StatusCode != 201 {
+		t.Errorf("days null: %d", r.StatusCode)
+	}
+	if n := len(e.f.Store.tokens); n != 2 {
+		t.Errorf("stored %d tokens", n)
+	}
+}
 
 func TestTokens(t *testing.T) {
 	e := newEnv(t, false, true)
@@ -754,10 +784,18 @@ func TestTokens(t *testing.T) {
 		wantError(t, e.do("POST", "/api/tokens", body, withCookie(ann)), 422, "invalid_request", msg)
 	}
 
+	// No days: the server's maximum (90 here); the response and the list carry expiresAt.
+	if got, want := full["expiresAt"], e.f.Clock.Now().Add(90*24*time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); got != want {
+		t.Errorf("expiresAt = %q, want %q", got, want)
+	}
+	if rows[0]["expiresAt"] != full["expiresAt"] {
+		t.Errorf("listed expiresAt = %v", rows[0]["expiresAt"])
+	}
+
 	id := full["id"]
 	wantError(t, e.do("DELETE", "/api/tokens/not-a-uuid", "", withCookie(ann)), 404, "not_found", "token not found")
 	wantError(t, e.do("DELETE", "/api/tokens/00000000-0000-4000-8000-999999999999", "", withCookie(ann)), 404, "not_found", "token not found")
-	wantError(t, e.do("DELETE", "/api/tokens/"+id, "", withCookie(bob)), 403, "forbidden", "not your token")
+	wantError(t, e.do("DELETE", "/api/tokens/"+id, "", withCookie(bob)), 404, "not_found", "token not found")
 	for range 2 {
 		if r := e.do("DELETE", "/api/tokens/"+id, "", withCookie(ann)); r.StatusCode != 204 || bodyOf(t, r) != "" {
 			t.Errorf("revoke: %d", r.StatusCode)
@@ -801,6 +839,32 @@ func TestUsers(t *testing.T) {
 	_ = json.Unmarshal([]byte(b), &rows)
 	if len(rows) != 2 || rows[0]["email"] != nil || !isoMillis.MatchString(rows[0]["createdAt"].(string)) || !isoMillis.MatchString(rows[0]["lastLoginAt"].(string)) {
 		t.Errorf("list = %s", b)
+	}
+	if v, ok := rows[0]["accessSuspendedAt"]; !ok || v != nil {
+		t.Errorf("accessSuspendedAt of a person never refused = %v (present %v)", v, ok)
+	}
+	if _, err := e.f.Deps.Users.SuspendAccess(context.Background(), memberUser.ID, e.f.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
+	validList(t, "UserSummary", b)
+	rows = nil
+	_ = json.Unmarshal([]byte(b), &rows)
+	if s, _ := rows[0]["accessSuspendedAt"].(string); !isoMillis.MatchString(s) || rows[1]["accessSuspendedAt"] != nil {
+		t.Errorf("list after a suspension = %s", b)
+	}
+	if rows[0]["kind"] != "person" || rows[1]["kind"] != "person" {
+		t.Errorf("kind of people = %s", b)
+	}
+	if _, err := app.CreateServiceAccount(context.Background(), e.f.Deps, app.CreateServiceAccountInput{Name: "CI Bot"}); err != nil {
+		t.Fatal(err)
+	}
+	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
+	validList(t, "UserSummary", b)
+	rows = nil
+	_ = json.Unmarshal([]byte(b), &rows)
+	if len(rows) != 3 || rows[2]["kind"] != "service" || rows[2]["lastLoginAt"] != nil || rows[2]["role"] != "member" {
+		t.Errorf("list with a service account = %s", b)
 	}
 
 	wantError(t, e.do("POST", "/api/users/not-a-uuid/disabled", `{"disabled":true}`, withCookie(admin)), 404, "not_found", "user not found")
@@ -853,7 +917,7 @@ func TestSessionIDLengthLimit(t *testing.T) {
 	t.Run("a live 65-character id is anonymous and never looked up", func(t *testing.T) {
 		e, u, finds := setup(t)
 		e.seedSession(longID, u)
-		wantError(t, e.do("GET", "/api/auth/me", "", withCookie(reqCookie("mcp_session", longID))), 401, "unauthenticated", "sign in required")
+		wantError(t, e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, longID))), 401, "unauthenticated", "sign in required")
 		if *finds != 0 {
 			t.Errorf("the store was asked %d times", *finds)
 		}
@@ -862,7 +926,7 @@ func TestSessionIDLengthLimit(t *testing.T) {
 		e, u, _ := setup(t)
 		id := strings.Repeat("b", 64)
 		e.seedSession(id, u)
-		if got := e.do("GET", "/api/auth/me", "", withCookie(reqCookie("mcp_session", id))).StatusCode; got != 200 {
+		if got := e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, id))).StatusCode; got != 200 {
 			t.Errorf("64 characters: %d", got)
 		}
 	})
@@ -870,10 +934,10 @@ func TestSessionIDLengthLimit(t *testing.T) {
 		e, u, _ := setup(t)
 		e.seedSession(longID, u)
 		code := e.newLinkCode("bob")
-		if r := e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`, withCookie(reqCookie("mcp_session", longID))); r.StatusCode != 204 {
+		if r := e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`, withCookie(reqCookie(sessionName, longID))); r.StatusCode != 204 {
 			t.Fatalf("link: %d", r.StatusCode)
 		}
-		if r := e.do("POST", "/api/auth/logout", "", withCookie(reqCookie("mcp_session", longID))); r.StatusCode != 204 {
+		if r := e.do("POST", "/api/auth/logout", "", withCookie(reqCookie(sessionName, longID))); r.StatusCode != 204 {
 			t.Fatalf("logout: %d", r.StatusCode)
 		}
 		if e.f.Store.sessions[e.f.Deps.Hasher.Hex(longID)] == nil {
@@ -959,5 +1023,21 @@ func TestSchemaCheckerRefusesUnknownKeywords(t *testing.T) {
 		if p := unknownKeyword(sch); p != "" {
 			t.Errorf("%s: %s", name, p)
 		}
+	}
+}
+
+func TestLinksOff(t *testing.T) {
+	e := newEnv(t, true, true)
+	code := e.newLinkCode("alice")
+	e.f.Deps.LinksDisabled = true
+	e.rebuild(true, true)
+	r := e.do("GET", "/api/auth/methods", "")
+	if b := bodyOf(t, r); r.StatusCode != 200 || b != `{"links":false,"oidc":true}` {
+		t.Fatalf("methods: %d %q", r.StatusCode, b)
+	}
+	valid(t, "AuthMethods", `{"links":false,"oidc":true}`)
+	r = e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`)
+	if b := bodyOf(t, r); r.StatusCode != 404 || !strings.Contains(b, `"code":"not_found"`) || len(r.Header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("link: %d %q", r.StatusCode, b)
 	}
 }

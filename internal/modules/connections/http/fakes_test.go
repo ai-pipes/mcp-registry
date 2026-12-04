@@ -37,8 +37,22 @@ func person(id string, groups ...string) identity.Principal {
 	return identity.Principal{UserID: id, Name: id, Role: identity.RoleMember, Groups: groups, Via: identity.ViaSession}
 }
 
-// The people of the tests are signed in by a cookie "sid=<user id>".
-var people = map[string]identity.Principal{"alice": person("alice"), "bob": person("bob")}
+func adminPerson(id string) identity.Principal {
+	return identity.Principal{UserID: id, Name: id, Role: identity.RoleAdmin, Groups: []string{}, Via: identity.ViaSession}
+}
+
+// The people of the tests are signed in by a cookie "sid=<user id>"; root and root2 are admins.
+var people = map[string]identity.Principal{"alice": person("alice"), "bob": person("bob"), "root": adminPerson("root"), "root2": adminPerson("root2")}
+
+// accounts is identity's ServiceAccountPrincipal over one service account, svc.
+type accounts struct{}
+
+func (accounts) ServiceAccount(_ context.Context, id string) (identity.Principal, error) {
+	if id != "svc" {
+		return identity.Principal{}, kernel.NewDomainError("not_found", "service account not found")
+	}
+	return person("svc", "bots"), nil
+}
 
 // box seals reversibly, never in plain text.
 type box struct{ id byte }
@@ -68,6 +82,7 @@ type memStore struct {
 	failGet     error
 	failDelete  error
 	gets, locks int
+	seq         int64
 	// cancelledWrites counts writes whose context had already ended.
 	cancelledWrites int
 }
@@ -117,7 +132,13 @@ func (s *memStore) WithLock(ctx context.Context, u, srv string, fn app.LockedFun
 	if ctx.Err() != nil {
 		s.cancelledWrites++
 	}
-	s.rows[u+"\x00"+srv] = w.Snapshot()
+	snap := w.Snapshot()
+	if snap.CreatedAt.IsZero() { // the database's now(): distinct per new row
+		s.seq++
+		snap.CreatedAt = time.Unix(0, s.seq*int64(time.Microsecond)).UTC()
+	}
+	w.Stored(snap.CreatedAt)
+	s.rows[u+"\x00"+srv] = snap
 	return nil
 }
 
@@ -133,6 +154,34 @@ func (s *memStore) Delete(_ context.Context, u, srv string) (*domain.Connection,
 	}
 	delete(s.rows, u+"\x00"+srv)
 	return domain.Restore(r), nil
+}
+
+func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) ([]*domain.Connection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.rows {
+		if c := domain.Restore(r); r.UserID == u && c.CreatedUpTo(at) {
+			out = append(out, c)
+			delete(s.rows, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
+}
+
+func (s *memStore) DeleteIfCreatedAt(ctx context.Context, u, srv string, createdAt time.Time) (*domain.Connection, error) {
+	s.mu.Lock()
+	r, ok := s.rows[u+"\x00"+srv]
+	s.mu.Unlock()
+	if !ok || !r.CreatedAt.Equal(createdAt) {
+		return nil, nil
+	}
+	return s.Delete(ctx, u, srv)
+}
+
+func (s *memStore) DeleteForUser(ctx context.Context, u string) ([]*domain.Connection, error) {
+	return s.DeleteCreatedUpTo(ctx, u, time.Unix(1<<40, 0))
 }
 
 func (s *memStore) ListKeys(context.Context) ([]app.ConnectionKey, error) {
@@ -179,7 +228,7 @@ func (p *memPending) Consume(_ context.Context, state, userID string) (*domain.P
 		return nil, errors.New("pending: invalid byte sequence for encoding UTF8 (SQLSTATE 22021)")
 	}
 	pc, ok := p.m[state]
-	if !ok || pc.UserID() != userID {
+	if !ok || pc.StartedBy() != userID {
 		return nil, nil
 	}
 	delete(p.m, state)
@@ -344,8 +393,20 @@ type env struct {
 	audit   *audit
 	dir     *directory
 	logs    *bytes.Buffer
+	people  *enabledPeople
 	// sessionErr makes the session lookup of the callback fail.
 	sessionErr error
+}
+
+// people answers identity's "is this person enabled now": everyone is, unless disabled.
+type enabledPeople struct{ disabled map[string]bool }
+
+func (p *enabledPeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
+	return !p.disabled[id], nil
+}
+
+func (p *enabledPeople) IsUserActiveAdmin(_ context.Context, id string) (bool, error) {
+	return people[id].Role == identity.RoleAdmin && !p.disabled[id], nil
 }
 
 type ctxKey struct{}
@@ -363,11 +424,12 @@ func newEnv(t testing.TB) *env {
 			serverOf("gitea", "Gitea", catalog.AuthOAuthUser),
 			serverOf("tracker", "Tracker", catalog.AuthPATUser),
 		}},
-		logs: &bytes.Buffer{},
+		logs:   &bytes.Buffer{},
+		people: &enabledPeople{disabled: map[string]bool{}},
 	}
 	e.deps = app.Deps{
 		Connections: e.store, Pending: e.pending, Servers: e.dir, OAuth: e.oauth, Pkce: &counterPkce{},
-		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, RedirectURI: redirectURI,
+		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, People: e.people, Accounts: accounts{}, RedirectURI: redirectURI,
 	}
 	session := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +472,9 @@ func newEnv(t testing.TB) *env {
 	}
 	logger := slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	routes, prefixes := conhttp.RoutesWith(g, e.deps, conhttp.Options{Logger: logger})
+	// In the server identity's prefix guards /api/users (session, then admin); here the session
+	// alone, so the routes' own admin check is what a member meets.
+	prefixes = append(prefixes, httpx.Prefix{Path: "/api/users", Middleware: []httpx.Middleware{session}})
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { httpx.WriteError(w, "not_found", "not found") })
 	e.h = httpx.Chain(httpx.NewRouter(routes, prefixes, notFound), httpx.SecurityHeaders())
 	return e

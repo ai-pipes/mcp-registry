@@ -1,9 +1,26 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, delay, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { TokenSummary } from '@mcp/contracts';
 import { server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { expiringSoon } from './TokenTable.tsx';
 import { TokensPage } from './TokensPage.tsx';
+
+async function openDialog() {
+  server.use(http.get('/api/tokens', () => HttpResponse.json([])));
+  const view = renderWithApp(<TokensPage />, { route: '/tokens' });
+  await view.user.click(await screen.findByRole('button', { name: 'Create token' }));
+  const dialog = await screen.findByRole('dialog');
+  await view.user.type(within(dialog).getByLabelText('Name'), 'ci');
+  return { ...view, dialog };
+}
+
+function rowOf(name: string): HTMLElement {
+  const row = screen.getByText(name).closest('tr');
+  if (row === null) throw new Error(`no row for ${name}`);
+  return row;
+}
 
 describe('TokensPage', () => {
   it('shows the new token once, with the connect command, and forgets it on close', async () => {
@@ -19,10 +36,16 @@ describe('TokensPage', () => {
             createdAt: '2026-10-30T10:00:00Z',
             lastUsedAt: null,
             revokedAt: null,
+            expiresAt: '2027-01-28T10:00:00.000Z',
           },
         ];
         return HttpResponse.json(
-          { id: 't1', prefix: 'sk_abcd', token: 'sk_abcdSECRETSECRET' },
+          {
+            id: 't1',
+            prefix: 'sk_abcd',
+            token: 'sk_abcdSECRETSECRET',
+            expiresAt: '2027-01-28T10:00:00.000Z',
+          },
           { status: 201 },
         );
       }),
@@ -58,7 +81,12 @@ describe('TokensPage', () => {
       }),
       http.post('/api/tokens', () =>
         HttpResponse.json(
-          { id: 't1', prefix: 'sk_abcd', token: 'sk_abcdSECRETSECRET' },
+          {
+            id: 't1',
+            prefix: 'sk_abcd',
+            token: 'sk_abcdSECRETSECRET',
+            expiresAt: '2027-01-28T10:00:00.000Z',
+          },
           { status: 201 },
         ),
       ),
@@ -74,5 +102,128 @@ describe('TokensPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.textContent).not.toContain('SECRETSECRET');
+  });
+
+  describe('expiry', () => {
+    const now = new Date('2026-12-01T00:00:00Z');
+    const day = 24 * 60 * 60 * 1000;
+    function token(id: string, over: Partial<TokenSummary>): TokenSummary {
+      return {
+        id,
+        name: `tok-${id}`,
+        prefix: `sk_${id}`,
+        createdAt: '2026-11-01T00:00:00Z',
+        lastUsedAt: null,
+        revokedAt: null,
+        expiresAt: new Date(now.getTime() + 30 * day).toISOString(),
+        ...over,
+      };
+    }
+    const inDays = (days: number) => new Date(now.getTime() + days * day).toISOString();
+
+    it('expiringSoon keeps live tokens that expire within 14 days', () => {
+      const list = [
+        token('a', { expiresAt: inDays(13) }),
+        token('b', { expiresAt: inDays(15) }),
+        token('c', { expiresAt: inDays(5), revokedAt: '2026-11-20T00:00:00Z' }),
+        token('d', { expiresAt: inDays(-1) }),
+      ];
+      expect(expiringSoon(list, now).map((x) => x.id)).toEqual(['a']);
+    });
+
+    it('sends days when entered', async () => {
+      let body: unknown;
+      server.use(
+        http.post('/api/tokens', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json(
+            { id: 't1', prefix: 'sk_abcd', token: 'sk_x', expiresAt: inDays(30) },
+            { status: 201 },
+          );
+        }),
+      );
+      const { user, dialog } = await openDialog();
+      await user.type(within(dialog).getByLabelText('Expires in (days)'), '30');
+      await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+      await within(dialog).findByLabelText('Token');
+      expect(body).toEqual({ name: 'ci', days: 30 });
+    });
+
+    it('omits days when the field is empty', async () => {
+      let body: unknown;
+      server.use(
+        http.post('/api/tokens', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json(
+            { id: 't1', prefix: 'sk_abcd', token: 'sk_x', expiresAt: inDays(90) },
+            { status: 201 },
+          );
+        }),
+      );
+      const { user, dialog } = await openDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+      await within(dialog).findByLabelText('Token');
+      expect(body).toEqual({ name: 'ci' });
+    });
+
+    it('shows the server 422 under the days field', async () => {
+      server.use(
+        http.post('/api/tokens', () =>
+          HttpResponse.json(
+            { error: { code: 'invalid_request', message: 'days: must be from 1 to 90' } },
+            { status: 422 },
+          ),
+        ),
+      );
+      const { user, dialog } = await openDialog();
+      await user.type(within(dialog).getByLabelText('Expires in (days)'), '500');
+      await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+      const text = await within(dialog).findByText('days: must be from 1 to 90');
+      const field = within(dialog).getByLabelText('Expires in (days)');
+      expect(field.getAttribute('aria-describedby')).toBe(text.id);
+    });
+
+    describe('with a fixed clock', () => {
+      beforeEach(() => {
+        // Only Date is faked: msw and TanStack Query keep their real timers.
+        vi.useFakeTimers({ toFake: ['Date'], now });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('lists the expiry, an Expired badge and the expiring-soon banner', async () => {
+        const list = [
+          token('a', { expiresAt: inDays(3) }),
+          token('b', { expiresAt: inDays(10) }),
+          token('c', { expiresAt: inDays(-1) }),
+          token('d', { expiresAt: inDays(60) }),
+        ];
+        server.use(http.get('/api/tokens', () => HttpResponse.json(list)));
+        renderWithApp(<TokensPage />, { route: '/tokens' });
+        expect(await screen.findByRole('columnheader', { name: 'Expires' })).toBeTruthy();
+        const time = rowOf('tok-a').querySelector(`time[datetime="${inDays(3)}"]`);
+        expect(time).not.toBeNull();
+        expect(time?.textContent).toBeTruthy();
+        expect(within(rowOf('tok-c')).getByText('Expired')).toBeTruthy();
+        expect(screen.getAllByText('Active')).toHaveLength(3);
+        expect(screen.getByText(/2 tokens expire within 14 days/)).toBeTruthy();
+      });
+
+      it('reads Revoked, not Expired, for a revoked token whose expiry is past', async () => {
+        server.use(
+          http.get('/api/tokens', () =>
+            HttpResponse.json([
+              token('r', { expiresAt: inDays(-5), revokedAt: '2026-11-20T00:00:00Z' }),
+            ]),
+          ),
+        );
+        renderWithApp(<TokensPage />, { route: '/tokens' });
+        await screen.findByText('tok-r');
+        const row = within(rowOf('tok-r'));
+        expect(row.getByText('Revoked')).toBeTruthy();
+        expect(row.queryByText('Expired')).toBeNull();
+      });
+    });
   });
 });
