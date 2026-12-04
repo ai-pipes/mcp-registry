@@ -160,12 +160,15 @@ func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id 
 }
 
 // AuthenticateToken checks an sk_ token presented by client ip. Failures (wrong shape, unknown,
-// compare mismatch, revoked, expired, owner gone or disabled) and only those are counted per ip: while the
-// ip is within its budget the answer is invalid_token, afterwards rate_limited with a retry delay.
-// A genuinely valid token is still accepted from a locked-out ip, since guessing 256 bits is not
-// what the limiter protects against. An expired token and one the upgrade to 2.2 revoked are
-// refused with a description (domain.RejectText, Error.Challenge); every other refusal is the
-// generic invalid token.
+// compare mismatch, revoked, expired, owner gone or disabled, owner's access suspended, owner's
+// last sign-in older than OIDC_MAX_LOGIN_AGE_DAYS) and only those are counted per ip: while the
+// ip is within its budget the answer is invalid_token (or the refusal with its description),
+// afterwards rate_limited with a retry delay. So an agent that keeps retrying a suspended or
+// login-too-old token from one address uses up that address's budget too. A genuinely valid
+// token is still accepted from a locked-out ip, since guessing 256 bits is not what the limiter
+// protects against. An expired token, one the upgrade to 2.2 revoked, a suspended owner's and one
+// whose owner's sign-in is too old are refused with a description (domain.RejectText,
+// Error.Challenge); every other refusal is the generic invalid token.
 func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
 	// reject counts the failure; challenge is the description the refusal carries ("" for the
 	// generic invalid token).
