@@ -225,6 +225,11 @@ func (c *Connection) UpdatedAt() time.Time { return c.s.UpdatedAt }
 // CreatedAt is when the person connected; refreshes, expiry and re-seals keep it.
 func (c *Connection) CreatedAt() time.Time { return c.s.CreatedAt }
 
+// Stored records the creation time the store holds for the connection it has just written (the
+// database's now() for a new one, the kept time for a stored one), so the writer can name that row
+// later (ConnectionStore.DeleteIfCreatedAt).
+func (c *Connection) Stored(createdAt time.Time) { c.s.CreatedAt = createdAt }
+
 // CreatedUpTo reports whether the connection was made at or before at: such a connection belongs
 // to whatever happened to its person at at (a disabling removes it), a later one does not.
 func (c *Connection) CreatedUpTo(at time.Time) bool { return !c.s.CreatedAt.After(at) }

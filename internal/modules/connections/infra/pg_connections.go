@@ -66,7 +66,8 @@ const upsertSQL = `insert into connections.connections
     kind = excluded.kind, access = excluded.access, refresh = excluded.refresh,
     expires_at = excluded.expires_at, status = excluded.status,
     issued_for = excluded.issued_for, revoke_url = excluded.revoke_url,
-    updated_at = excluded.updated_at, created_at = excluded.created_at`
+    updated_at = excluded.updated_at, created_at = excluded.created_at
+  returning created_at`
 
 func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	s := c.Snapshot()
@@ -88,9 +89,13 @@ func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	if !s.CreatedAt.IsZero() {
 		created = s.CreatedAt.UTC()
 	}
-	_, err := tx.Exec(ctx, upsertSQL, s.UserID, s.Server, string(s.Kind), s.Access.Bytes(), refresh, expires,
-		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt), created)
-	return err
+	var stored time.Time
+	if err := tx.QueryRow(ctx, upsertSQL, s.UserID, s.Server, string(s.Kind), s.Access.Bytes(), refresh, expires,
+		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt), created).Scan(&stored); err != nil {
+		return err
+	}
+	c.Stored(stored.UTC())
+	return nil
 }
 
 func one[T any](v T, err error) (*T, error) {
@@ -205,10 +210,10 @@ func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at
 	return s.deleteReturning(ctx, `user_id = $1 and created_at <= $2`, userID, at.UTC())
 }
 
-// DeleteIfAccess is one statement: the row is deleted, and returned, only while its sealed access
-// token is exactly access (a concurrent reconnect's row stays).
-func (s *pgConnections) DeleteIfAccess(ctx context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error) {
-	removed, err := s.deleteReturning(ctx, `user_id = $1 and server = $2 and access = $3`, userID, server, access.Bytes())
+// DeleteIfCreatedAt is one statement: the row is deleted, and returned, only while its created_at
+// is exactly createdAt (renewals and re-seals keep it; a concurrent reconnect's row has another).
+func (s *pgConnections) DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
+	removed, err := s.deleteReturning(ctx, `user_id = $1 and server = $2 and created_at = $3`, userID, server, createdAt.UTC())
 	if err != nil || len(removed) == 0 {
 		return nil, err
 	}

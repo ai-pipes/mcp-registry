@@ -204,7 +204,8 @@ type ConnectionKey struct {
 
 // LockedFunc is what runs while a connection is held. current is the row as read UNDER the lock
 // (nil when there is none). The returned connection, when not nil, is written in the same
-// transaction before the lock is released (it must have the locked key); nil writes nothing. An
+// transaction before the lock is released (it must have the locked key) and learns the creation
+// time the store holds for it (Connection.Stored); nil writes nothing. An
 // error rolls back and is returned by WithLock.
 //
 // The callback receives only the row and the context: under the lock the use cases touch nothing
@@ -239,10 +240,10 @@ type ConnectionStore interface {
 	// and returns them ordered by server (empty when there were none). A connection made later,
 	// by a person enabled again and reconnected, stays.
 	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
-	// DeleteIfAccess removes the connection only while its sealed access token is exactly access
-	// (the row a connect just wrote, not one a concurrent reconnect put in its place) and returns
-	// what was removed (nil, nil when nothing was).
-	DeleteIfAccess(ctx context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error)
+	// DeleteIfCreatedAt removes the connection only while its creation time is exactly createdAt:
+	// the row a connect wrote, also after a renewal, a re-seal or an expiry (they keep it), never a
+	// concurrent reconnect's (a new one). It returns what was removed (nil, nil when nothing was).
+	DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error)
 	// DeleteForUser removes every connection of the person and returns them ordered by server
 	// (empty when there were none).
 	DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error)

@@ -124,22 +124,61 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 	}
 }
 
-// DeleteIfAccess removes the row only while its sealed access token is the given one.
-func TestDeleteIfAccess(t *testing.T) {
+// writeNew writes c under the lock, as a connect does, and returns it (it has learned the stored
+// creation time).
+func writeNew(t *testing.T, s Stores, c *domain.Connection) *domain.Connection {
+	t.Helper()
+	if err := s.Connections.WithLock(ctxT(t), c.UserID(), c.Server(), func(context.Context, *domain.Connection) (*domain.Connection, error) { return c, nil }); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// The written connection learns the creation time the database gave it; a re-seal keeps that time,
+// so the connect's delete by it still hits the re-sealed row; another time misses.
+func TestAWriteReportsItsCreationTimeAndAReSealKeepsIt(t *testing.T) {
 	_, s := setup(t)
 	ctx := ctxT(t)
-	save(t, s, oauthConn(userA, "gitea", t0))
-	if got, err := s.Connections.DeleteIfAccess(ctx, userA, "gitea", domain.NewSealed([]byte("another-access"))); got != nil || err != nil {
-		t.Fatalf("another token: %v, %v", got, err)
+	c := writeNew(t, s, oauthConn(userA, "gitea", t0))
+	stored, _ := s.Connections.Get(ctx, userA, "gitea")
+	if c.CreatedAt().IsZero() || !c.CreatedAt().Equal(stored.CreatedAt()) {
+		t.Fatalf("learned %v, stored %v", c.CreatedAt(), stored.CreatedAt())
 	}
-	if left, _ := s.Connections.ListKeys(ctx); len(left) != 1 {
-		t.Fatalf("left %v", left)
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+		if err := cur.ReplaceSealed(domain.NewSealed([]byte("resealed-access")), domain.NewSealed([]byte("resealed-refresh"))); err != nil {
+			return nil, err
+		}
+		return cur, nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, err := s.Connections.DeleteIfAccess(ctx, userA, "gitea", domain.NewSealed([]byte("sealed-access")))
-	if err != nil || got == nil || got.Server() != "gitea" || got.UserID() != userA {
-		t.Fatalf("own token: %v, %v", got, err)
+	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt().Add(time.Microsecond)); got != nil || err != nil {
+		t.Fatalf("another time: %v, %v", got, err)
+	}
+	got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt())
+	if err != nil || got == nil || string(got.AccessToken().Bytes()) != "resealed-access" {
+		t.Fatalf("the re-sealed row: %v, %v", got, err)
 	}
 	if left, _ := s.Connections.ListKeys(ctx); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
+// A reconnect is a new connection with a new creation time: the first connect's delete by its own
+// time misses the reconnect's row.
+func TestAReconnectGetsADifferentCreationTime(t *testing.T) {
+	_, s := setup(t)
+	ctx := ctxT(t)
+	first := writeNew(t, s, oauthConn(userA, "gitea", t0))
+	second := writeNew(t, s, oauthConn(userA, "gitea", t0))
+	if second.CreatedAt().Equal(first.CreatedAt()) {
+		t.Fatalf("reconnect kept the creation time %v", first.CreatedAt())
+	}
+	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", first.CreatedAt()); got != nil || err != nil {
+		t.Fatalf("the first connect's delete hit the reconnect: %v, %v", got, err)
+	}
+	if left, _ := s.Connections.ListKeys(ctx); len(left) != 1 {
 		t.Fatalf("left %v", left)
 	}
 }

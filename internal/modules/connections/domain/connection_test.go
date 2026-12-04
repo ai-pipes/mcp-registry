@@ -388,6 +388,16 @@ func TestCreatedAtIsTheStoredTime(t *testing.T) {
 	}
 }
 
+// TestStoredRecordsTheStoresCreationTime: a store that wrote a connection records the creation
+// time it holds for it, so the writer can name that row later.
+func TestStoredRecordsTheStoresCreationTime(t *testing.T) {
+	c := pat()
+	c.Stored(at(700))
+	if !c.CreatedAt().Equal(at(700)) || !c.Snapshot().CreatedAt.Equal(at(700)) {
+		t.Fatalf("created at %v", c.CreatedAt())
+	}
+}
+
 // TestCreatedUpTo: a connection counts as made by the time at when CreatedAt <= at.
 func TestCreatedUpTo(t *testing.T) {
 	stored := oauthDefault().Snapshot()

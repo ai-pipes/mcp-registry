@@ -68,6 +68,7 @@ type memStore struct {
 	failGet     error
 	failDelete  error
 	gets, locks int
+	seq         int64
 	// cancelledWrites counts writes whose context had already ended.
 	cancelledWrites int
 }
@@ -117,7 +118,13 @@ func (s *memStore) WithLock(ctx context.Context, u, srv string, fn app.LockedFun
 	if ctx.Err() != nil {
 		s.cancelledWrites++
 	}
-	s.rows[u+"\x00"+srv] = w.Snapshot()
+	snap := w.Snapshot()
+	if snap.CreatedAt.IsZero() { // the database's now(): distinct per new row
+		s.seq++
+		snap.CreatedAt = time.Unix(0, s.seq*int64(time.Microsecond)).UTC()
+	}
+	w.Stored(snap.CreatedAt)
+	s.rows[u+"\x00"+srv] = snap
 	return nil
 }
 
@@ -149,11 +156,11 @@ func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) 
 	return out, nil
 }
 
-func (s *memStore) DeleteIfAccess(ctx context.Context, u, srv string, access domain.Sealed) (*domain.Connection, error) {
+func (s *memStore) DeleteIfCreatedAt(ctx context.Context, u, srv string, createdAt time.Time) (*domain.Connection, error) {
 	s.mu.Lock()
 	r, ok := s.rows[u+"\x00"+srv]
 	s.mu.Unlock()
-	if !ok || string(r.Access.Bytes()) != string(access.Bytes()) {
+	if !ok || !r.CreatedAt.Equal(createdAt) {
 		return nil, nil
 	}
 	return s.Delete(ctx, u, srv)

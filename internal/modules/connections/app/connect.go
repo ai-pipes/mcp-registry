@@ -189,14 +189,16 @@ func requireEnabled(ctx context.Context, d Deps, userID string) error {
 // write and right after it committed (asked outside the lock). The check before keeps a disabled
 // person's connection from being written; the check after catches a disable that committed, and
 // whose identity.user_disabled event was handled (finding nothing), between that check and the
-// write: the row this call wrote is deleted if it is still the one written (same sealed access
-// token: a concurrent reconnect's row is not this call's to remove; its own check after its write
-// judges it). A disable that commits after the second check is the event's: its handler sees the
-// row. Whenever the connection is not kept, its grant is revoked where Disconnect would revoke it
-// (revokeRemoved; failures ignored; nothing for a PAT): a disabled person, a failed check before
-// the write, or a failed delete after it. A disabled person is answered unauthenticated (the
-// session guard's answer); a check after the write that fails returns its error and leaves the row
-// for the event. Nothing here is audited.
+// write. The check after fails closed: a disabled person or a failed check deletes the row this
+// call wrote, named by the creation time the store gave it (Connection.Stored), so the same
+// connection is found after a renewal or a re-seal (they keep it) and a concurrent reconnect's row
+// (a new one) is not this call's to remove: its own check after its write judges it. A disable that
+// commits after the check after the write is the event's: its handler sees the row. Whenever the
+// connection is not kept, its grant is revoked where Disconnect would revoke it (revokeRemoved, the
+// deleted row's tokens when it was renewed meanwhile; failures ignored; nothing for a PAT), also
+// when the check before the write fails or the delete after it fails. A disabled person is answered
+// unauthenticated (the session guard's answer), a failed check with its error. Nothing here is
+// audited.
 func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
 	if err := requireEnabled(ctx, d, c.UserID()); err != nil {
 		_ = revokeRemoved(ctx, d, c)
@@ -205,16 +207,19 @@ func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
 	if err := writeConnection(ctx, d, c); err != nil {
 		return err
 	}
-	err := requireEnabled(ctx, d, c.UserID())
-	if !errors.Is(err, errPersonDisabled) {
-		return err
+	checkErr := requireEnabled(ctx, d, c.UserID())
+	if checkErr == nil {
+		return nil
 	}
-	_, derr := d.Connections.DeleteIfAccess(ctx, c.UserID(), c.Server(), c.AccessToken())
-	_ = revokeRemoved(ctx, d, c)
+	removed, derr := d.Connections.DeleteIfCreatedAt(ctx, c.UserID(), c.Server(), c.CreatedAt())
+	if removed == nil {
+		removed = c
+	}
+	_ = revokeRemoved(ctx, d, removed)
 	if derr != nil {
-		return derr
+		return errors.Join(disabledAsUnauthenticated(checkErr), derr)
 	}
-	return domain.ErrUnauthenticated()
+	return disabledAsUnauthenticated(checkErr)
 }
 
 func disabledAsUnauthenticated(err error) error {

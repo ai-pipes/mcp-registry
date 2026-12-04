@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -204,17 +203,24 @@ type fakeStore struct {
 	// now is the database's clock: a written connection without a creation time gets it, as the
 	// Postgres store gives it now().
 	now func() time.Time
+	seq int
 }
 
 func newStore(j *journal, v *violations) *fakeStore {
 	return &fakeStore{j: j, v: v, row: map[string]domain.Snapshot{}, locks: map[string]*sync.Mutex{}}
 }
 
+// put stores c as the database would: a new connection gets the store's time (one microsecond
+// further on per new row, as two transactions' now() differ), and c learns it (Stored).
 func (s *fakeStore) put(c *domain.Connection) {
 	snap := c.Snapshot()
 	if snap.CreatedAt.IsZero() && s.now != nil {
-		snap.CreatedAt = s.now()
+		s.mu.Lock()
+		s.seq++
+		snap.CreatedAt = s.now().Add(time.Duration(s.seq) * time.Microsecond)
+		s.mu.Unlock()
 	}
+	c.Stored(snap.CreatedAt)
 	s.putSnap(snap)
 }
 
@@ -303,14 +309,14 @@ func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.
 	return out, nil
 }
 
-// DeleteIfAccess removes the connection only while its sealed access token is access.
-func (s *fakeStore) DeleteIfAccess(c context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error) {
-	s.v.check(c, "store.delete_if_access")
-	s.j.add("store.delete_if_access")
+// DeleteIfCreatedAt removes the connection only while its creation time is createdAt.
+func (s *fakeStore) DeleteIfCreatedAt(c context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
+	s.v.check(c, "store.delete_if_created_at")
+	s.j.add("store.delete_if_created_at")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.row[key(userID, server)]
-	if !ok || !bytes.Equal(r.Access.Bytes(), access.Bytes()) {
+	if !ok || !r.CreatedAt.Equal(createdAt) {
 		return nil, nil
 	}
 	delete(s.row, key(userID, server))

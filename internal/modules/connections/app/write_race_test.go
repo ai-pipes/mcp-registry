@@ -5,9 +5,11 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/connections/domain"
 )
 
 // disableAndHandleBeforeTheWrite makes the disable commit, and its event be handled (finding
@@ -52,20 +54,51 @@ func TestAConnectWrittenAfterTheEventWasHandledIsRemoved(t *testing.T) {
 			t.Fatalf("err = %v, rows %d, audit %s", err, h.store.size(), h.audit.text())
 		}
 	})
-	t.Run("the check after the write fails: the error, the row stays for the event", func(t *testing.T) {
+	t.Run("the check after the write fails: fail closed", func(t *testing.T) {
 		h := newHarness(t)
+		h.withRevokeURL()
+		url, _ := app.StartConnect(ctx, h.d, app.StartConnectCommand{Principal: alice, Server: "gitea"})
 		var once sync.Once
 		h.store.afterOp = func() { once.Do(func() { h.people.err = errors.New("identity down") }) }
-		err := app.SavePAT(ctx, h.d, app.SavePATCommand{Principal: alice, Server: "yt", Token: kernel.NewSecret("perm:xyz")})
-		if err == nil || code(err) == "unauthenticated" || h.store.size() != 1 {
+		_, err := app.CompleteConnect(ctx, h.d, app.CompleteConnectCommand{Principal: alice, State: kernel.NewSecret(stateOf(url)), Code: kernel.NewSecret("the-code")})
+		if err == nil || code(err) == "unauthenticated" || h.store.size() != 0 {
 			t.Fatalf("err = %v, rows %d", err, h.store.size())
+		}
+		if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) || len(h.audit.all()) != 0 {
+			t.Fatalf("revoked %v, audit %s", got, h.audit.text())
 		}
 	})
 }
 
-// Another connect of the same person and server replaced the row before the check after the
-// write: that row is not this connect's to remove (its own check after its write judges it); this
-// connect's grant is still revoked.
+// The same connection was renewed (new sealed tokens, its creation time kept) between the write
+// and the check after it: it is still this connect's row, and it is removed.
+func TestTheCheckAfterTheWriteRemovesItsRowAfterARenewal(t *testing.T) {
+	h := newHarness(t)
+	h.withRevokeURL()
+	url, _ := app.StartConnect(ctx, h.d, app.StartConnectCommand{Principal: alice, Server: "gitea"})
+	var once sync.Once
+	h.store.afterOp = func() {
+		once.Do(func() {
+			snap, _ := h.store.snap("alice", "gitea")
+			c := domain.Restore(snap)
+			c.Refreshed(domain.SealedTokens{Access: mustSeal(t, h.box, "A2"), Refresh: mustSeal(t, h.box, "R2")}, at(10))
+			h.store.putSnap(c.Snapshot())
+			h.people.disable("alice")
+		})
+	}
+	_, err := app.CompleteConnect(ctx, h.d, app.CompleteConnectCommand{Principal: alice, State: kernel.NewSecret(stateOf(url)), Code: kernel.NewSecret("the-code")})
+	if code(err) != "unauthenticated" || h.store.size() != 0 {
+		t.Fatalf("err = %v, rows %d", err, h.store.size())
+	}
+	// The grant is revoked with the tokens the renewal stored.
+	if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R2"}) {
+		t.Fatalf("revoked %v, want the renewed refresh token", got)
+	}
+}
+
+// Another connect of the same person and server replaced the row (a reconnect: a new creation
+// time) before the check after the write: that row is not this connect's to remove (its own check
+// after its write judges it); this connect's grant is still revoked.
 func TestTheCheckAfterTheWriteRemovesOnlyItsOwnRow(t *testing.T) {
 	h := newHarness(t)
 	h.withRevokeURL()
@@ -75,6 +108,7 @@ func TestTheCheckAfterTheWriteRemovesOnlyItsOwnRow(t *testing.T) {
 		once.Do(func() {
 			snap, _ := h.store.snap("alice", "gitea")
 			snap.Access = mustSeal(t, h.box, "A-other")
+			snap.CreatedAt = snap.CreatedAt.Add(time.Second)
 			h.store.putSnap(snap)
 			h.people.disable("alice")
 		})
