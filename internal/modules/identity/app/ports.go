@@ -88,6 +88,22 @@ type NewToken struct {
 	ExpiresAt time.Time
 }
 
+// RotateTokens is a rotation: the new token (its owner and name select the tokens it replaces),
+// the time the rotation runs at and the window the replaced tokens keep working.
+type RotateTokens struct {
+	New   NewToken
+	Now   time.Time
+	Grace time.Duration
+}
+
+// RotatedTokens is what a rotation stored: the new token (nil: nothing stored), how many tokens it
+// replaced and the latest time one of them stops working.
+type RotatedTokens struct {
+	Record   *TokenRecord
+	Replaced int
+	OldUntil time.Time
+}
+
 // SessionRecord is a stored web session, keyed by the SHA-256 of its id.
 type SessionRecord struct {
 	IDHash     string
@@ -173,6 +189,12 @@ type TokenRepository interface {
 	// for the insert to commit (then its revoke of the person's tokens covers this one), so no live
 	// token remains on a disabled account. nil when nothing was stored.
 	Insert(ctx context.Context, t NewToken) (*TokenRecord, error)
+	// Rotate is one transaction: it locks the owner row (as Insert does) and the owner's live tokens
+	// (not revoked, expires_at after in.Now) named in.New.Name, cuts each one's expiry to
+	// domain.RotationDeadline(expiresAt, in.Now, in.Grace) and inserts in.New. No live token, and an
+	// owner unknown or disabled (a disabled owner has no live tokens after DisableTx anyway), store
+	// nothing and answer the zero RotatedTokens (Record nil).
+	Rotate(ctx context.Context, in RotateTokens) (RotatedTokens, error)
 	FindByHash(ctx context.Context, hash string) (*TokenRecord, error)
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
 	// ListByUser returns the person's tokens, newest first.

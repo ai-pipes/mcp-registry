@@ -134,6 +134,35 @@ func TokenExpiry(now time.Time, days, maxDays int) (time.Time, *Error) {
 	return now.Add(time.Duration(days) * 24 * time.Hour), nil
 }
 
+const (
+	// DefaultRotationGrace is how long a rotated token keeps working when no window is given.
+	DefaultRotationGrace = 24 * time.Hour
+	// MaxRotationGraceHours is the longest window a rotated token may keep working, in hours.
+	MaxRotationGraceHours = 720
+)
+
+// RotationGraceHoursRange is the one rule for a rotation window: from 0 (the old token stops at
+// once) to MaxRotationGraceHours hours.
+func RotationGraceHoursRange() (lo, hi int) { return 0, MaxRotationGraceHours }
+
+// CheckRotationGrace refuses a window outside RotationGraceHoursRange.
+func CheckRotationGrace(grace time.Duration) *Error {
+	lo, hi := RotationGraceHoursRange()
+	if grace < time.Duration(lo)*time.Hour || grace > time.Duration(hi)*time.Hour {
+		return Err(CodeInvalidInput, fmt.Sprintf("graceHours must be from %d to %d", lo, hi))
+	}
+	return nil
+}
+
+// RotationDeadline is the one rule for the token a rotation replaces: it stops working at
+// now+grace, or at its own expiry when that comes first. A rotation never extends a token.
+func RotationDeadline(expiresAt, now time.Time, grace time.Duration) time.Time {
+	if cut := now.Add(grace); cut.Before(expiresAt) {
+		return cut
+	}
+	return expiresAt
+}
+
 // ShouldTouchLastUsed reports whether lastUsedAt is refreshed: when never set or at least a minute old, so reads
 // do not become writes.
 func ShouldTouchLastUsed(lastUsedAt *time.Time, now time.Time) bool {

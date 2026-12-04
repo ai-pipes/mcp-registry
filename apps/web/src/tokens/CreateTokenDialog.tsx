@@ -27,6 +27,31 @@ function connectCommand(token: string): string {
 }
 
 /**
+ * A new token's value and its connect command, with the warning that they are shown only once.
+ * Shared by "Create token" and "Rotate"; the caller forgets the value when its dialog closes.
+ */
+export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div role="status" className="flex gap-2 rounded-lg border border-destructive/50 p-3">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <div className="flex flex-col gap-1">
+          <p className="font-medium">{t.shownOnce}</p>
+          <p className="text-muted-foreground">{t.shownOnceHint}</p>
+        </div>
+      </div>
+      <CopyField label={t.token} value={token} />
+      <CopyField label={t.connectCommand} value={connectCommand(token)} />
+      <DialogFooter>
+        <Button type="button" onClick={onDone}>
+          {t.done}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/**
  * `POST <path>` (`CreateTokenRequest` -> `CreateTokenResponse`). The plaintext token must not sit
  * in the shared MutationCache (it would outlive the dialog), so the result goes to `onCreated`
  * and the mutation itself holds no data; `gcTime: 0` drops the finished mutation as soon as
@@ -133,22 +158,7 @@ export function CreateTokenDialog({
           {!created && <DialogDescription>{t.hint}</DialogDescription>}
         </DialogHeader>
         {created ? (
-          <div className="flex flex-col gap-4">
-            <div role="status" className="flex gap-2 rounded-lg border border-destructive/50 p-3">
-              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <div className="flex flex-col gap-1">
-                <p className="font-medium">{t.shownOnce}</p>
-                <p className="text-muted-foreground">{t.shownOnceHint}</p>
-              </div>
-            </div>
-            <CopyField label={t.token} value={created.token} />
-            <CopyField label={t.connectCommand} value={connectCommand(created.token)} />
-            <DialogFooter>
-              <Button type="button" onClick={() => change(false)}>
-                {t.done}
-              </Button>
-            </DialogFooter>
-          </div>
+          <ShownToken token={created.token} onDone={() => change(false)} />
         ) : (
           <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
             <div className="flex flex-col gap-1.5">

@@ -102,6 +102,13 @@ func (r faultyTokens) Insert(c context.Context, t app.NewToken) (*app.TokenRecor
 	return r.TokenRepository.Insert(c, t)
 }
 
+func (r faultyTokens) Rotate(c context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if err := r.f.at("tokens.Rotate"); err != nil {
+		return app.RotatedTokens{}, err
+	}
+	return r.TokenRepository.Rotate(c, in)
+}
+
 func (r faultyTokens) FindByHash(c context.Context, h string) (*app.TokenRecord, error) {
 	if err := r.f.at("tokens.FindByHash"); err != nil {
 		return nil, err

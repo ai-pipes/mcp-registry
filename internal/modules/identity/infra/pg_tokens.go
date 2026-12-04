@@ -2,9 +2,12 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -49,6 +52,78 @@ const insertTokenSQL = `
 func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
 	return one(scanToken(r.pool.QueryRow(ctx, insertTokenSQL,
 		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+}
+
+// Rotate runs in one transaction, taking the locks in the order DisableTx takes them (the owner row,
+// then the tokens), so the two never deadlock: the owner row FOR SHARE while it is not disabled
+// (an unknown or disabled owner stores nothing; a disabled owner has no live tokens after
+// DisableTx in any case), then the owner's live tokens of that name FOR UPDATE. No live token
+// stores nothing. Each one's expiry becomes domain.RotationDeadline (never later than it was),
+// then the new token is inserted with the owner check of Insert. A failure rolls all of it back.
+func (r *pgTokenRepository) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if !isUUID(in.New.UserID) {
+		return app.RotatedTokens{}, nil
+	}
+	var out app.RotatedTokens
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var owner string
+		err := tx.QueryRow(ctx, `select id::text from identity.users where id = $1 and not disabled for share`, in.New.UserID).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+      select id::text, expires_at from identity.tokens
+      where user_id = $1 and name = $2 and revoked_at is null and expires_at > $3
+      order by id for update`, in.New.UserID, in.New.Name, us(in.Now))
+		if err != nil {
+			return err
+		}
+		type live struct {
+			id  string
+			exp time.Time
+		}
+		var found []live
+		for rows.Next() {
+			var l live
+			if err := rows.Scan(&l.id, &l.exp); err != nil {
+				rows.Close()
+				return err
+			}
+			found = append(found, l)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return nil
+		}
+		var until time.Time
+		for _, l := range found {
+			cut := domain.RotationDeadline(l.exp.UTC(), in.Now, in.Grace)
+			if _, err := tx.Exec(ctx, `update identity.tokens set expires_at = $1 where id = $2`, us(cut), l.id); err != nil {
+				return err
+			}
+			if cut.After(until) {
+				until = cut
+			}
+		}
+		t := in.New
+		rec, err := one(scanToken(tx.QueryRow(ctx, insertTokenSQL,
+			t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+		if err != nil {
+			return err
+		}
+		out = app.RotatedTokens{Record: rec, Replaced: len(found), OldUntil: us(until)}
+		return nil
+	})
+	if err != nil {
+		return app.RotatedTokens{}, err
+	}
+	return out, nil
 }
 
 func (r *pgTokenRepository) FindByHash(ctx context.Context, hash string) (*app.TokenRecord, error) {

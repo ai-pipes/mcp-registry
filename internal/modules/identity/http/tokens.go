@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -11,6 +12,12 @@ import (
 type createTokenRequest struct {
 	Name *string  `json:"name"`
 	Days *float64 `json:"days"`
+}
+
+// rotateTokenRequest is RotateTokenRequest: both fields optional.
+type rotateTokenRequest struct {
+	Days       *float64 `json:"days"`
+	GraceHours *float64 `json:"graceHours"`
 }
 
 type tokenSummary struct {
@@ -120,4 +127,41 @@ func (h *handlers) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noContent(w)
+}
+
+// rotateToken is POST /api/tokens/{id}/rotate: one's own token, or a service account's for an
+// admin; anything else is 404. The new token (same name) is answered as CreateTokenResponse; the
+// replaced ones keep working for graceHours (default 24, 0..720), never past their own expiry.
+func (h *handlers) rotateToken(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseID(w, r, "token")
+	if !ok {
+		return
+	}
+	var body rotateTokenRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	var f httpx.Fields
+	lo, hi := domain.TokenDaysRange(h.d.TokenMaxDays)
+	days := f.OptionalInt("days", body.Days, lo, hi)
+	grace := domain.DefaultRotationGrace
+	if body.GraceHours != nil {
+		glo, ghi := domain.RotationGraceHoursRange()
+		grace = time.Duration(f.OptionalInt("graceHours", body.GraceHours, glo, ghi)) * time.Hour
+	}
+	if err := f.Err(); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	t, err := app.RotateTokenByID(r.Context(), h.d, p, id, app.RotateTokenInput{Days: days, Grace: grace})
+	if err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	writeCreatedToken(w, t.CreatedToken)
 }

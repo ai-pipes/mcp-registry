@@ -237,6 +237,39 @@ describe('ServiceAccountPage', () => {
     expect(document.body.textContent).not.toContain('SECRETSECRET');
   });
 
+  it('rotates a token of the account through its id', async () => {
+    const live: TokenSummary = {
+      id: 't1',
+      name: 'ci',
+      prefix: 'sk_abcd',
+      createdAt: '2026-10-01T10:00:00Z',
+      lastUsedAt: null,
+      revokedAt: null,
+      expiresAt: '2099-01-01T00:00:00Z',
+    };
+    let posted: unknown;
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([bot])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([live])),
+      http.post('/api/tokens/t1/rotate', async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json(
+          { id: 't2', prefix: 'sk_abcd', token: SECRET, expiresAt: '2027-01-28T10:00:00.000Z' },
+          { status: 201 },
+        );
+      }),
+    );
+    const { user } = renderAccountPage();
+    await user.click(await screen.findByRole('button', { name: 'Rotate token ci' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
+    await user.clear(field);
+    await user.type(field, '2');
+    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
+    expect(posted).toEqual({ graceHours: 2 });
+  });
+
   it('disables it after confirmation', async () => {
     let body: unknown;
     server.use(

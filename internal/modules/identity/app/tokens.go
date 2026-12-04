@@ -35,25 +35,53 @@ type CreateTokenInput struct {
 
 // CreateToken issues an sk_ token for the principal. Only its SHA-256 is stored.
 func CreateToken(ctx context.Context, deps Deps, principal domain.Principal, in CreateTokenInput) (CreatedToken, error) {
-	return issueToken(ctx, deps, principal.UserID, principal.UserID, in, nil)
+	return createToken(ctx, deps, principal.UserID, principal.UserID, in, nil)
 }
 
-// issueToken is the one place a token is made: the expiry is decided, the value drawn, its hash
-// stored for ownerID and token.create audited with actorID as the actor. extraMeta is added to the
-// audit meta (name, prefix and expiresAt are always there).
-func issueToken(ctx context.Context, deps Deps, ownerID, actorID string, in CreateTokenInput, extraMeta map[string]any) (CreatedToken, error) {
-	now := deps.Clock.Now()
-	expiresAt, derr := domain.TokenExpiry(now, in.Days, deps.TokenMaxDays)
-	if derr != nil {
-		return CreatedToken{}, derr
-	}
-	random, err := deps.Random.Base64URL(32)
+// createToken issues a token for ownerID with an ordinary insert and audits token.create with
+// actorID as the actor. extraMeta is added to the audit meta (name, prefix and expiresAt are always
+// there).
+func createToken(ctx context.Context, deps Deps, ownerID, actorID string, in CreateTokenInput, extraMeta map[string]any) (CreatedToken, error) {
+	t, stored, err := issueToken(ctx, deps, ownerID, in, deps.Tokens.Insert)
 	if err != nil {
 		return CreatedToken{}, err
 	}
+	if !stored { // the owner was disabled (or removed) after the caller's checks
+		return CreatedToken{}, domain.Err(domain.CodeForbidden, "account is disabled")
+	}
+	meta := map[string]any{"name": in.Name, "prefix": t.Prefix, "expiresAt": isoMillis(t.ExpiresAt)}
+	for k, v := range extraMeta {
+		meta[k] = v
+	}
+	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
+		ActorID: ptr(actorID),
+		Action:  "token.create",
+		Target:  ptr(t.ID),
+		Meta:    meta,
+	}); err != nil {
+		return CreatedToken{}, err
+	}
+	return t, nil
+}
+
+// issueToken is the one place a token is made: the expiry is decided, the value drawn and its hash
+// handed to store for ownerID (Insert, or the rotation's transaction). stored is false when store
+// wrote nothing (a nil record); the caller decides what that means and what to audit.
+func issueToken(ctx context.Context, deps Deps, ownerID string, in CreateTokenInput,
+	store func(context.Context, NewToken) (*TokenRecord, error),
+) (t CreatedToken, stored bool, err error) {
+	now := deps.Clock.Now()
+	expiresAt, derr := domain.TokenExpiry(now, in.Days, deps.TokenMaxDays)
+	if derr != nil {
+		return CreatedToken{}, false, derr
+	}
+	random, err := deps.Random.Base64URL(32)
+	if err != nil {
+		return CreatedToken{}, false, err
+	}
 	token := domain.NewTokenValue(random)
 	prefix := domain.TokenPrefix(token)
-	record, err := deps.Tokens.Insert(ctx, NewToken{
+	record, err := store(ctx, NewToken{
 		UserID:    ownerID,
 		Name:      in.Name,
 		Prefix:    prefix,
@@ -61,25 +89,10 @@ func issueToken(ctx context.Context, deps Deps, ownerID, actorID string, in Crea
 		CreatedAt: now,
 		ExpiresAt: expiresAt,
 	})
-	if err != nil {
-		return CreatedToken{}, err
+	if err != nil || record == nil {
+		return CreatedToken{}, false, err
 	}
-	if record == nil { // the owner was disabled (or removed) after the caller's checks
-		return CreatedToken{}, domain.Err(domain.CodeForbidden, "account is disabled")
-	}
-	meta := map[string]any{"name": in.Name, "prefix": prefix, "expiresAt": isoMillis(expiresAt)}
-	for k, v := range extraMeta {
-		meta[k] = v
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(actorID),
-		Action:  "token.create",
-		Target:  ptr(record.ID),
-		Meta:    meta,
-	}); err != nil {
-		return CreatedToken{}, err
-	}
-	return CreatedToken{ID: record.ID, Token: kernel.NewSecret(token), Prefix: prefix, ExpiresAt: expiresAt}, nil
+	return CreatedToken{ID: record.ID, Token: kernel.NewSecret(token), Prefix: prefix, ExpiresAt: expiresAt}, true, nil
 }
 
 // isoMillis is JavaScript's Date.toISOString: milliseconds and a Z.

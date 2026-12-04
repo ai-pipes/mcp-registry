@@ -38,6 +38,15 @@ export const CreateTokenRequest = z.object({
 });
 export type CreateTokenRequest = z.infer<typeof CreateTokenRequest>;
 
+/** `POST /api/tokens/:id/rotate`: a new token with the same name replaces the live ones. */
+export const RotateTokenRequest = z.object({
+  /** Lifetime of the new token in days; absent means the server's maximum (API_TOKEN_MAX_DAYS). */
+  days: z.number().int().min(1).max(3650).optional(),
+  /** How long the replaced tokens keep working (never past their own expiry); absent means 24. */
+  graceHours: z.number().int().min(0).max(720).optional(),
+});
+export type RotateTokenRequest = z.infer<typeof RotateTokenRequest>;
+
 export const CreateTokenResponse = z.object({
   id: z.string(),
   prefix: z.string(),

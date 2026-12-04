@@ -264,6 +264,30 @@ func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (*app.TokenRecord,
 	return &c, nil
 }
 
+// Rotate mirrors the store: the owner's live tokens of the new token's name get the domain
+// deadline, then the new token is inserted; nothing changes without a live one.
+func (r fakeTokens) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+	if u := r.s.userByID(in.New.UserID); u == nil || u.Disabled {
+		return app.RotatedTokens{}, nil
+	}
+	out := app.RotatedTokens{}
+	for _, t := range r.s.tokens {
+		if t.UserID == in.New.UserID && t.Name == in.New.Name && t.RevokedAt == nil && t.ExpiresAt.After(in.Now) {
+			t.ExpiresAt = domain.RotationDeadline(t.ExpiresAt, in.Now, in.Grace)
+			out.Replaced++
+			if t.ExpiresAt.After(out.OldUntil) {
+				out.OldUntil = t.ExpiresAt
+			}
+		}
+	}
+	if out.Replaced == 0 {
+		return app.RotatedTokens{}, nil
+	}
+	rec, err := r.Insert(ctx, in.New)
+	out.Record = rec
+	return out, err
+}
+
 func (r fakeTokens) find(match func(*app.TokenRecord) bool) *app.TokenRecord {
 	for _, t := range r.s.tokens {
 		if match(t) {

@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
-import { TokenTable, expiringSoon } from './TokenTable.tsx';
+import { RotateTokenDialog } from './RotateTokenDialog.tsx';
+import { TokenTable, expiringSoon, isLive } from './TokenTable.tsx';
 
 const t = strings.tokens;
 
@@ -54,6 +55,11 @@ export function TokensPage() {
         <TokenTable
           tokens={tokens.data}
           now={now}
+          actions={(token) =>
+            isLive(token, now) ? (
+              <RotateTokenDialog token={token} listKey={queryKeys.tokens} />
+            ) : null
+          }
           onRevoke={async (id) => {
             await revoke.mutateAsync(id);
             notify.success(t.revokedToast);

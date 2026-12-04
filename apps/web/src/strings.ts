@@ -129,6 +129,17 @@ export const strings = {
     revokeTitle: 'Revoke token?',
     revokeDescription: (name: string) => `Token "${name}" will stop working immediately.`,
     revokedToast: 'Token revoked',
+    rotate: 'Rotate',
+    rotateAria: (name: string) => `Rotate token ${name}`,
+    rotateTitle: (name: string) => `Rotate token "${name}"?`,
+    rotateDescription:
+      'A new token with the same name replaces this one. Update your agent with the new token before the old one stops working.',
+    graceHours: 'Old token keeps working for (hours)',
+    graceHoursHint: 'From 0 (stops now) to 720. Never longer than its own expiry.',
+    graceHoursInvalid: 'Enter a whole number of hours from 0 to 720',
+    rotateSubmit: 'Rotate',
+    rotating: 'Rotating…',
+    rotatedTitle: 'New token',
   },
   connections: {
     title: 'Connections',

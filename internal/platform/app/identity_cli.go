@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -24,6 +25,11 @@ func (w identityWiring) commands() []CLICommand {
       Create an API token for <sub>; prints the token and the claude mcp add command.
       The token expires after <days> days (default and maximum: API_TOKEN_MAX_DAYS).
 `, Guard: GuardWarn, Run: w.createToken},
+		{Name: "rotate-token", Usage: `  rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]
+      Replace <sub>'s live tokens named <name> by a new one with the same name; prints only the
+      new token. The earlier ones keep working for <hours> hours (default 24, 0 to 720), never
+      past their own expiry. Fails when no live token has that name (use create-token).
+`, Guard: GuardWarn, Run: w.rotateToken},
 		{Name: "login-link", Usage: `  login-link <sub>
       Print a one-time sign-in link (valid 15 minutes) for an existing, enabled person. For a
       server without OIDC_*, or emergency access.
@@ -119,6 +125,49 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 		_, _ = io.WriteString(cio.Stderr, "warning: "+p.positionals[0]+"'s access is suspended by a refused sign-in: this token is refused until they sign in again\n")
 	}
 	_, _ = io.WriteString(cio.Stderr, "The token is shown only once; store it now.\n")
+	return nil
+}
+
+// rotateToken is `rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]`: stdout
+// is the new token alone (a script redirects it into a secret file); stderr says when the replaced
+// tokens stop working. The audit actor is the token's owner, as for create-token.
+func (w identityWiring) rotateToken(ctx context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{Strings: []string{"name", "days", "grace-hours"}}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(1); err != nil {
+		return err
+	}
+	name, err := p.required("name")
+	if err != nil {
+		return err
+	}
+	days, err := w.tokenDays(p)
+	if err != nil {
+		return err
+	}
+	grace := domain.DefaultRotationGrace
+	if v, given := p.values["grace-hours"]; given {
+		lo, hi := domain.RotationGraceHoursRange()
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo || n > hi {
+			return UsageError(fmt.Sprintf("--grace-hours must be an integer from %d to %d", lo, hi))
+		}
+		grace = time.Duration(n) * time.Hour
+	}
+	principal, err := idapp.ActAs(ctx, w.deps, p.positionals[0])
+	if err != nil {
+		return err
+	}
+	t, err := idapp.RotateTokenByName(ctx, w.deps, principal, idapp.RotateTokenInput{Name: name, Days: days, Grace: grace})
+	if err != nil {
+		return err
+	}
+	// The command's output is the token itself: the one place it is shown, by an explicit Reveal.
+	out(cio, t.Token.Reveal())
+	_, _ = fmt.Fprintf(cio.Stderr, "The earlier token(s) named \"%s\" stop working at %s.\n",
+		name, t.OldUntil.UTC().Format("2006-01-02T15:04:05.000Z"))
 	return nil
 }
 

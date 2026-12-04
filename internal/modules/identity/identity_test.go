@@ -89,6 +89,10 @@ func (t tokens) FindByHash(_ context.Context, h string) (*app.TokenRecord, error
 	}
 	return nil, nil
 }
+
+func (t tokens) Rotate(context.Context, app.RotateTokens) (app.RotatedTokens, error) {
+	return app.RotatedTokens{}, nil
+}
 func (t tokens) FindByID(context.Context, string) (*app.TokenRecord, error)    { return nil, nil }
 func (t tokens) ListByUser(context.Context, string) ([]app.TokenRecord, error) { return nil, nil }
 func (t tokens) Revoke(context.Context, string, time.Time) error               { return nil }

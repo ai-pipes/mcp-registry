@@ -21,7 +21,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tokens within this many days of their expiry are called out on the page. */
 const EXPIRING_SOON_DAYS = 14;
 
-function isLive(token: TokenSummary, now: Date): boolean {
+/** A token that still works: not revoked and not expired. */
+export function isLive(token: TokenSummary, now: Date): boolean {
   return token.revokedAt === null && new Date(token.expiresAt).getTime() > now.getTime();
 }
 

@@ -21,7 +21,8 @@ import {
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
-import { TokenTable } from '@/tokens/TokenTable.tsx';
+import { RotateTokenDialog } from '@/tokens/RotateTokenDialog.tsx';
+import { TokenTable, isLive } from '@/tokens/TokenTable.tsx';
 import { formatGroups, parseGroups } from './groups.ts';
 import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
 
@@ -86,9 +87,16 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
   else if (tokens.data.length === 0)
     body = <p className="text-muted-foreground">{strings.users.noTokens}</p>;
   else {
+    const now = new Date();
     body = (
       <TokenTable
         tokens={tokens.data}
+        now={now}
+        actions={(token) =>
+          !account.disabled && isLive(token, now) ? (
+            <RotateTokenDialog token={token} listKey={queryKeys.userTokens(account.id)} />
+          ) : null
+        }
         onRevoke={async (tokenId) => {
           await revoke.mutateAsync(tokenId);
         }}

@@ -168,6 +168,62 @@ func TestLoginTooOld(t *testing.T) {
 	}
 }
 
+func TestRotationDeadline(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	grace := 24 * time.Hour
+	if got := domain.RotationDeadline(now.Add(time.Hour), now, grace); !got.Equal(now.Add(time.Hour)) {
+		t.Errorf("an old token expiring within the window keeps its expiry: %v", got)
+	}
+	if got := domain.RotationDeadline(now.Add(48*time.Hour), now, grace); !got.Equal(now.Add(grace)) {
+		t.Errorf("a later expiry is cut to now+grace: %v", got)
+	}
+	if got := domain.RotationDeadline(now.Add(48*time.Hour), now, 0); !got.Equal(now) {
+		t.Errorf("grace 0 stops the old token now: %v", got)
+	}
+}
+
+func TestRotationGrace(t *testing.T) {
+	if domain.DefaultRotationGrace != 24*time.Hour || domain.MaxRotationGraceHours != 720 {
+		t.Fatal("constants changed")
+	}
+	if lo, hi := domain.RotationGraceHoursRange(); lo != 0 || hi != 720 {
+		t.Fatalf("range %d..%d", lo, hi)
+	}
+	for _, ok := range []time.Duration{0, time.Hour, 720 * time.Hour} {
+		if err := domain.CheckRotationGrace(ok); err != nil {
+			t.Errorf("%v refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []time.Duration{-time.Hour, 721 * time.Hour} {
+		err := domain.CheckRotationGrace(bad)
+		if err == nil || err.Code != domain.CodeInvalidInput || err.Message != "graceHours must be from 0 to 720" {
+			t.Errorf("%v: %+v", bad, err)
+		}
+	}
+}
+
+func TestCanRotateToken(t *testing.T) {
+	member := domain.Principal{UserID: "a", Role: domain.RoleMember}
+	admin := domain.Principal{UserID: "root", Role: domain.RoleAdmin}
+	person := &domain.User{ID: "b", Kind: domain.KindPerson}
+	bot := &domain.User{ID: "svc", Kind: domain.KindService}
+	if !domain.CanRotateToken(member, "a", &domain.User{ID: "a"}) {
+		t.Error("the owner may rotate")
+	}
+	if domain.CanRotateToken(member, "svc", bot) {
+		t.Error("a member may not rotate a service account's token")
+	}
+	if !domain.CanRotateToken(admin, "svc", bot) {
+		t.Error("an admin may rotate a service account's token")
+	}
+	if domain.CanRotateToken(admin, "b", person) {
+		t.Error("an admin may not rotate another person's token")
+	}
+	if domain.CanRotateToken(admin, "gone", nil) {
+		t.Error("no owner, no rotation")
+	}
+}
+
 func TestRejectTextOfALoginTooOld(t *testing.T) {
 	if got := domain.RejectText(domain.RejectLoginTooOld, "https://x/tokens"); got != "sign in to the web UI to keep your tokens working" {
 		t.Fatalf("text = %q", got)

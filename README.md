@@ -233,6 +233,17 @@ The sub is `svc-` plus the name in lower case with every other character turned 
 
 An administrator can do the same in the web UI: the Users page lists service accounts below the people and has a "New service account" button (a name of 1 to 100 characters, groups separated by commas). The account's page edits its groups, creates a token (shown once, like on the Tokens page), lists and revokes its tokens, and disables it. An account created there records the administrator as its owner, for information only: disabling that administrator leaves the account working.
 
+### Rotating an agent's token
+
+`rotate-token` replaces the live tokens of one name by a new token with the same name and prints only the new token, so a cron job or a CI step can renew an agent's token without anyone copying it by hand:
+
+```sh
+docker compose exec -T app mcp-registry rotate-token svc-ci-bot --name ci --grace-hours 2 > /run/secrets/ci_token
+# then restart the agent so it reads the new token
+```
+
+The earlier token(s) keep working for `--grace-hours` hours (default 24, from 0 to 720; 0 stops them at once), never past their own expiry; stderr says when they stop. `--days` sets the new token's lifetime as for `create-token`. It needs at least one live token of that name (exit 1 otherwise: use `create-token` after a token has expired or been revoked). In the web UI, the **Rotate** button on a live token's row (on the Tokens page, and for an administrator on a service account's page) does the same and shows the new token once; it is `POST /api/tokens/<id>/rotate` with an optional `graceHours` and `days`. Each rotation is audited as `token.rotate`.
+
 ## Configuration
 
 All settings are environment variables (see `.env.example`). An empty value (`KEY=`) counts as unset.
@@ -389,6 +400,7 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create-user --sub <sub> --name <name> [--admin \| --member]`       | Create or update a person as a first login would. Idempotent by `sub`; an existing person keeps their role unless `--admin` (promote) or `--member` (demote) is given. |
 | `create-token <sub> --name <name> [--days <days>]`                  | Issue an `sk_` token and print the `claude mcp add` command. It expires after `<days>` days (default and maximum: `API_TOKEN_MAX_DAYS`).                               |
+| `rotate-token <sub> --name <name> [--days <d>] [--grace-hours <h>]` | Replace the live tokens named `<name>` by a new one, printed alone; the earlier ones stop after `<h>` hours (default 24, 0 to 720). See "Rotating an agent's token".   |
 | `login-link <sub>`                                                  | Print a one-time sign-in link (15 minutes) for an existing, enabled person. For servers without OIDC, or emergency access.                                             |
 | `create-service-account --name <name> [--group <group> ...]`        | Create a service account (see "Service accounts") and print its sub `svc-<name>`, the only stdout line. A name already taken is exit 1.                                |
 | `create-server --json <file> --as <admin-sub> [--secret-env <VAR>]` | Create a server and sync it. The secret comes from `<VAR>` or stdin. Exit code 1 when the first sync fails (the server stays created; run `sync` later).               |

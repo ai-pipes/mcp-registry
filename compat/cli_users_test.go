@@ -61,6 +61,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -437,6 +438,155 @@ func TestCLICreateToken(t *testing.T) {
 		r2.JSON(t, "ErrorBody", &body)
 		if body.Error.Code != "invalid_token" || body.Error.Message != "token expired" {
 			t.Fatalf("an expired token: %+v", body)
+		}
+	})
+}
+
+// ---- rotate-token ----
+
+var rotateStopLine = regexp.MustCompile(`^The earlier token\(s\) named "ci" stop working at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\.\n$`)
+
+// tokenHash is the stored form of a token.
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// TestCLIRotateToken: sequential steps of one scenario (one person, their token "ci"); run the
+// test as a whole. Decided token-rotation; the reference does not know the command.
+func TestCLIRotateToken(t *testing.T) {
+	s := harness.Shared(t)
+	sub := harness.Unique("cli-rot")
+	cliOK(t, s, "", "create-user", "--sub", sub, "--name", "Rot Owner")
+	owner := cliMustUser(t, s, sub)
+	old := strings.SplitN(cliOK(t, s, "", "create-token", sub, "--name", "ci").Stdout, "\n", 2)[0]
+
+	r := s.CLI(t, "", "rotate-token", sub, "--name", "ci", "--grace-hours", "2")
+	if !s.Fixed(harness.DevTokenRotation) {
+		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "rotate-token"`) {
+			t.Fatalf("reference: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid`, owner.ID); n != 1 {
+			t.Fatalf("the reference left %d token row(s)", n)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), old); r.Status != 200 {
+			t.Fatalf("the token after the refused rotation: %d", r.Status)
+		}
+		return
+	}
+	if r.Code != 0 || strings.Count(r.Stdout, "\n") != 1 || !strings.HasPrefix(r.Stdout, "sk_") || !rotateStopLine.MatchString(r.Stderr) {
+		t.Fatalf("rotate-token: %d, stdout %q, stderr %q", r.Code, harness.Redact(r.Stdout), r.Stderr)
+	}
+	fresh := strings.TrimSuffix(r.Stdout, "\n")
+	if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and user_id = $2::uuid and name = 'ci' and expires_at = created_at + interval '90 days'`, tokenHash(fresh), owner.ID); n != 1 {
+		t.Fatalf("the new token: %d rows", n)
+	}
+	if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and expires_at > now() + interval '119 minutes' and expires_at <= now() + interval '2 hours'`, tokenHash(old)); n != 1 {
+		t.Fatalf("the old token does not stop at now+2h")
+	}
+
+	t.Run("both work within the window; the old one is refused as expired after it", func(t *testing.T) {
+		for _, tok := range []string{old, fresh} {
+			if r := identityMCPInitialize(t, s.Anonymous(), tok); r.Status != 200 {
+				t.Fatalf("within the window: %d", r.Status)
+			}
+		}
+		execSQL(t, s, `update identity.tokens set expires_at = expires_at - interval '2 hours 1 second' where hash = $1`, tokenHash(old))
+		r := identityMCPInitialize(t, s.Anonymous(), old)
+		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+			t.Fatalf("after the window: %d %q", r.Status, got)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), fresh); r.Status != 200 {
+			t.Fatalf("the new token after the window: %d", r.Status)
+		}
+	})
+
+	t.Run("audited as token.rotate with the owner as the actor, no value", func(t *testing.T) {
+		var id string
+		if err := s.DB.QueryRow(t.Context(), `select id::text from identity.tokens where hash = $1`, tokenHash(fresh)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		e := cliAudit(t, s, "token.rotate", id)
+		if len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != owner.ID {
+			t.Fatalf("audit: %+v", e)
+		}
+		cliMetaIs(t, e[0], fmt.Sprintf(`{"graceHours":2,"name":"ci","prefix":%q,"replaced":1}`, fresh[:10]))
+	})
+
+	t.Run("refusals: no live token of the name (1), a window outside 0..720 (2); nothing is created", func(t *testing.T) {
+		before := countSQL(t, s, `select count(*) from identity.tokens`)
+		r := s.CLI(t, "", "rotate-token", sub, "--name", "nope")
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != "error: not_found: no live token named \"nope\"\n" {
+			t.Fatalf("no live token: %v", r)
+		}
+		for _, bad := range []string{"721", "-1", "x"} {
+			r := s.CLI(t, "", "rotate-token", sub, "--name", "ci", "--grace-hours="+bad)
+			if r.Code != 2 || !strings.HasPrefix(r.Stderr, "error: --grace-hours must be an integer from 0 to 720\n") {
+				t.Errorf("--grace-hours %s: %d %q", bad, r.Code, r.Stderr)
+			}
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
+			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
+		}
+	})
+}
+
+// TestRotateTokenAPI: POST /api/tokens/:id/rotate. The reference has no such route: 404 under the
+// session guard.
+func TestRotateTokenAPI(t *testing.T) {
+	s := harness.Shared(t)
+	member := cliSignIn(t, s, harness.Unique("rot-api"), "Rot Api", false)
+	other := cliSignIn(t, s, harness.Unique("rot-api-other"), "Rot Other", false)
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	member.Do(t, "POST", "/api/tokens", map[string]any{"name": "laptop"}).JSON(t, "CreateTokenResponse", &created)
+	path := "/api/tokens/" + created.ID + "/rotate"
+
+	r := member.Do(t, "POST", path, map[string]any{"graceHours": 0})
+	if !s.Fixed(harness.DevTokenRotation) {
+		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Fatalf("reference: %d %s", r.Status, r.Body)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), created.Token); r.Status != 200 {
+			t.Fatalf("the token after the refused rotation: %d", r.Status)
+		}
+		return
+	}
+	if r.Status != 201 {
+		t.Fatalf("rotate: %d %s", r.Status, r.Body)
+	}
+	var fresh struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	r.JSON(t, "CreateTokenResponse", &fresh)
+	if fresh.ID == created.ID || !strings.HasPrefix(fresh.Token, "sk_") {
+		t.Fatalf("rotated: id %s", fresh.ID)
+	}
+	if r := identityMCPInitialize(t, s.Anonymous(), created.Token); r.Status != 401 {
+		t.Fatalf("graceHours 0: the old token: %d", r.Status)
+	}
+	if r := identityMCPInitialize(t, s.Anonymous(), fresh.Token); r.Status != 200 {
+		t.Fatalf("the new token: %d", r.Status)
+	}
+	if n := countSQL(t, s, `select count(*) from identity.tokens where id = $1::uuid and name = 'laptop'`, fresh.ID); n != 1 {
+		t.Fatal("the new token does not keep the name")
+	}
+
+	t.Run("refusals: graceHours outside 0..720 (422), another person's token (404)", func(t *testing.T) {
+		next := "/api/tokens/" + fresh.ID + "/rotate"
+		r := member.Do(t, "POST", next, map[string]any{"graceHours": 721})
+		if r.Status != 422 || errorCode(t, r) != "invalid_request|graceHours: must be from 0 to 720" {
+			t.Fatalf("graceHours 721: %d %s", r.Status, r.Body)
+		}
+		r = other.Do(t, "POST", next, map[string]any{})
+		if r.Status != 404 || errorCode(t, r) != "not_found|token not found" {
+			t.Fatalf("another person's token: %d %s", r.Status, r.Body)
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), fresh.Token); r.Status != 200 {
+			t.Fatalf("the token after the refusals: %d", r.Status)
 		}
 	})
 }

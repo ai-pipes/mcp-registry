@@ -117,14 +117,14 @@ func SetServiceAccountGroups(ctx context.Context, deps Deps, p domain.Principal,
 }
 
 // CreateServiceAccountToken issues an sk_ token for a service account, by an admin (how the web UI
-// gives a bot a token). It is issueToken with the service account as the owner and the admin as
+// gives a bot a token). It is createToken with the service account as the owner and the admin as
 // the actor of token.create (meta "for": the account's id). A person's id is not_found; a disabled
 // service account is refused as CreateToken refuses a disabled owner (forbidden).
 func CreateServiceAccountToken(ctx context.Context, deps Deps, p domain.Principal, id string, in CreateTokenInput) (CreatedToken, error) {
 	if err := serviceAccountFor(ctx, deps, p, id); err != nil {
 		return CreatedToken{}, err
 	}
-	return issueToken(ctx, deps, id, p.UserID, in, map[string]any{"for": id})
+	return createToken(ctx, deps, id, p.UserID, in, map[string]any{"for": id})
 }
 
 // ServiceAccountPrincipal is the principal of an enabled service account, as stored now: an admin

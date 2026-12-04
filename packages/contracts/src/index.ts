@@ -9,6 +9,7 @@ export {
   LoginQuery,
   MeResponse,
   Role,
+  RotateTokenRequest,
   SetDisabledRequest,
   SetGroupsRequest,
   TokenSummary,

@@ -151,6 +151,16 @@ func CanRevokeToken(p Principal, tokenOwnerID string) bool {
 	return p.UserID == tokenOwnerID || IsAdmin(p)
 }
 
+// CanRotateToken is whether p may rotate a token of tokenOwnerID (owner: that person, nil when
+// unknown): its owner may, and an admin may rotate a service account's token. An admin may not
+// rotate another person's token: the new value would be issued to the admin, not to its owner.
+func CanRotateToken(p Principal, tokenOwnerID string, owner *User) bool {
+	if owner == nil {
+		return false
+	}
+	return p.UserID == tokenOwnerID || (IsAdmin(p) && IsServiceAccount(owner))
+}
+
 // DisableDenial is why p may not set the disabled flag of targetID, or nil when allowed.
 func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	if !IsAdmin(p) {
