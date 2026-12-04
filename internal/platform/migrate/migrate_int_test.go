@@ -52,13 +52,12 @@ func TestRunAppliesEveryFileOnceThenNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 11 || applied[0] != "0001_platform.sql" || applied[10] != "0011_token_expiry.sql" {
-		t.Fatalf("applied %v", applied)
+	// Compared with the directory, so a new migration needs no edit here.
+	all := bundled(t)
+	if len(all) == 0 || all[0] != "0001_platform.sql" || !slices.Equal(applied, all) {
+		t.Fatalf("applied %v, bundled %v", applied, all)
 	}
-	if !slices.Equal(applied, bundled(t)) {
-		t.Fatalf("applied %v, bundled %v", applied, bundled(t))
-	}
-	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != 11 {
+	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != len(all) {
 		t.Fatalf("recorded %d", n)
 	}
 
@@ -165,7 +164,7 @@ func TestRunReportsTheFirstUnknownNameInByteOrder(t *testing.T) {
 func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || len(applied) != 11 {
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Equal(applied, bundled(t)) {
 		t.Fatalf("%v %v", applied, err)
 	}
 	merged := fstest.MapFS{"0099_extra.sql": {Data: []byte("create table public.extra (x int);")}}
@@ -180,7 +179,7 @@ func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 	if err != nil || !slices.Equal(applied, []string{"0099_extra.sql"}) {
 		t.Fatalf("%v %v", applied, err)
 	}
-	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != 12 {
+	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != len(bundled(t))+1 {
 		t.Fatalf("recorded %d", n)
 	}
 }
@@ -309,7 +308,7 @@ func TestRunStopsWaitingForTheLockWhenCancelled(t *testing.T) {
 	// Nothing was applied, and the interrupted waiter does not keep the lock once the holder lets go.
 	release()
 	again, err := migrate.Run(context.Background(), pool, migrations.FS)
-	if err != nil || len(again) != 11 {
+	if err != nil || !slices.Equal(again, bundled(t)) {
 		t.Fatalf("run after the holder released: %v %v", again, err)
 	}
 }
@@ -406,7 +405,8 @@ func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
 		  ($1, 'old', 'sk_old', repeat('b', 64), now() - interval '1 day')`, userID); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Equal(applied, []string{"0011_token_expiry.sql"}) {
+	// 0011 and whatever this tree adds after it.
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || len(applied) == 0 || applied[0] != "0011_token_expiry.sql" || !slices.Equal(applied, bundled(t)[10:]) {
 		t.Fatalf("%v %v", applied, err)
 	}
 	type row struct {

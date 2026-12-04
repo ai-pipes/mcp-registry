@@ -156,17 +156,19 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 	if record == nil || !deps.Hasher.Equal(record.Hash, hash) {
 		return reject("")
 	}
-	now := deps.Clock.Now()
-	state := domain.TokenState{RevokedAt: record.RevokedAt, RevokedReason: record.RevokedReason, ExpiresAt: record.ExpiresAt}
-	if ok, reason := domain.TokenUsable(state, now); !ok {
-		return reject(domain.RejectText(reason, deps.TokensURL))
-	}
+	// The owner first: a token of a disabled or deleted person is refused without a reason, so
+	// the description never sends someone who cannot use the gateway to make a new token.
 	user, err := deps.Users.FindByID(ctx, record.UserID)
 	if err != nil {
 		return domain.Principal{}, err
 	}
 	if user == nil || user.Disabled {
 		return reject("")
+	}
+	now := deps.Clock.Now()
+	state := domain.TokenState{RevokedAt: record.RevokedAt, RevokedReason: record.RevokedReason, ExpiresAt: record.ExpiresAt}
+	if ok, reason := domain.TokenUsable(state, now); !ok {
+		return reject(domain.RejectText(reason, deps.TokensURL))
 	}
 	if domain.ShouldTouchLastUsed(record.LastUsedAt, now) {
 		if err := deps.Tokens.Touch(ctx, record.ID, now); err != nil {

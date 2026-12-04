@@ -297,6 +297,43 @@ func TestAuthenticateTokenExplainsTheUpgradeRevocation(t *testing.T) {
 	}
 }
 
+// A token whose owner is disabled or no longer exists is refused without a reason, whether the
+// upgrade revoked it or it expired: the description would point a person who cannot use the
+// gateway any more at a page to make a new token.
+func TestAuthenticateTokenGivesNoReasonWithoutAnEnabledOwner(t *testing.T) {
+	upgraded := func(f *fixture) {
+		at, reason := f.Clock.Now(), "upgrade"
+		f.Store.tokens[0].RevokedAt, f.Store.tokens[0].RevokedReason = &at, &reason
+	}
+	expired := func(f *fixture) { f.Clock.Advance(48 * time.Hour) }
+	disabled := func(f *fixture) { f.Store.users[0].Disabled = true }
+	missing := func(f *fixture) { f.Store.users = nil }
+	for _, c := range []struct {
+		name         string
+		token, owner func(*fixture)
+	}{
+		{"upgrade-revoked, disabled owner", upgraded, disabled},
+		{"upgrade-revoked, missing owner", upgraded, missing},
+		{"expired, disabled owner", expired, disabled},
+		{"expired, missing owner", expired, missing},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture()
+			p, _ := signIn(t, f, "a", []string{"mcp-users"})
+			tok, _ := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x", Days: 1})
+			c.token(f)
+			c.owner(f)
+			_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+			if e := wantCode(t, err, domain.CodeInvalidToken); e.Challenge != "" || e.Message != "invalid token" {
+				t.Fatalf("error = %+v", e)
+			}
+			if len(f.TokenLimiter.Hits) != 1 {
+				t.Fatalf("limiter hits = %d", len(f.TokenLimiter.Hits))
+			}
+		})
+	}
+}
+
 func TestAuthenticateTokenKeepsTheGenericRefusalForARevokedToken(t *testing.T) {
 	f := newFixture()
 	p, _ := signIn(t, f, "a", []string{"mcp-users"})
