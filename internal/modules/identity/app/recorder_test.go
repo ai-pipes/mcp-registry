@@ -98,6 +98,11 @@ func (r recSessions) Insert(ctx context.Context, rec app.SessionRecord) error {
 	return r.SessionRepository.Insert(ctx, rec)
 }
 
+func (r recSessions) DeleteByUser(ctx context.Context, id string) error {
+	r.s.add("sessions.deleteByUser")
+	return r.SessionRepository.DeleteByUser(ctx, id)
+}
+
 type recPending struct {
 	app.PendingLoginRepository
 	s *sequence

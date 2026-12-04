@@ -621,6 +621,20 @@ func TestIdentityOIDC(t *testing.T) {
 		}
 	})
 
+	t.Run("logout-all without the right Origin is refused with csrf and keeps the session", func(t *testing.T) {
+		c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("csrfall"), "Ca", "mcp-users"))
+		for _, h := range []string{"Origin:", "Origin: https://evil.example"} {
+			r := c.Do(t, "POST", "/api/auth/logout-all", nil, h)
+			// The Origin check runs before routing, so the reference (no such route) refuses too.
+			if r.Status != 403 || string(r.Body) != `{"error":{"code":"csrf","message":"cross-origin request rejected"}}` || cookieNamed(r, "mcp_session") != nil {
+				t.Fatalf("logout-all with %q: %d %s", h, r.Status, r.Body)
+			}
+			if got := whoami(t, c); got.Name != "Ca" {
+				t.Fatalf("the session changed after the refused logout-all: %+v", got)
+			}
+		}
+	})
+
 	t.Run("logout without the right Origin is refused with csrf and keeps the session", func(t *testing.T) {
 		c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("csrflo"), "Cs", "mcp-users"))
 		for _, h := range []string{"Origin:", "Origin: https://evil.example"} {

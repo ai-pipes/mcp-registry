@@ -266,9 +266,10 @@ type Deps struct {
 	SessionPolicy domain.SessionPolicy
 }
 
-// sessionPolicy is the policy in force: the configured one, or the default when none is set.
+// sessionPolicy is the policy in force: the configured one, or the default when either limit is
+// unset (a zero limit would end every session at once).
 func (d Deps) sessionPolicy() domain.SessionPolicy {
-	if d.SessionPolicy == (domain.SessionPolicy{}) {
+	if d.SessionPolicy.Idle <= 0 || d.SessionPolicy.Absolute <= 0 {
 		return domain.DefaultSessionPolicy
 	}
 	return d.SessionPolicy

@@ -20,9 +20,13 @@ func Logout(ctx context.Context, deps Deps, sessionID string) error {
 	return deps.Audit.Record(ctx, kernel.AuditEntry{ActorID: ptr(session.UserID), Action: "auth.logout"})
 }
 
-// LogoutAll ends every session of a person, the current one included, and audits it. Tokens and
+// LogoutAll ends every session of a person, the current one included, cancels their pending
+// sign-in links (so a link issued earlier cannot open a new session) and audits it. Tokens and
 // connections are untouched.
 func LogoutAll(ctx context.Context, deps Deps, p domain.Principal) error {
+	if err := deps.LoginLinks.DeleteByUser(ctx, p.UserID); err != nil {
+		return err
+	}
 	if err := deps.Sessions.DeleteByUser(ctx, p.UserID); err != nil {
 		return err
 	}

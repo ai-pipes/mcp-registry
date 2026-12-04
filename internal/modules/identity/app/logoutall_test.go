@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -43,5 +44,35 @@ func TestConfiguredSessionPolicyIsUsed(t *testing.T) {
 	f.Clock.Advance(time.Hour + time.Second)
 	if got, _ := app.AuthenticateSession(ctx, f.Deps, id); got != nil {
 		t.Fatal("session alive past the configured idle time")
+	}
+}
+
+func TestLogoutAllCancelsPendingLoginLinksBeforeEndingSessions(t *testing.T) {
+	f := newFixture()
+	person(t, f, "alice", false)
+	link := issue(t, f, "alice")
+	p, _ := signIn(t, f, "alice", []string{"mcp-users"})
+	seq := f.record()
+	if err := app.LogoutAll(ctx, f.Deps, p); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"links.deleteByUser", "sessions.deleteByUser", "audit:auth.logout_all"}
+	if !slices.Equal(seq.Calls, want) {
+		t.Fatalf("calls = %v, want %v", seq.Calls, want)
+	}
+	if _, err := redeem(f, link.Code.Reveal(), "1.1.1.1"); err == nil {
+		t.Fatal("a link issued before logout-all still opens a session")
+	}
+}
+
+func TestIncompleteSessionPolicyFallsBackToTheDefault(t *testing.T) {
+	for _, p := range []domain.SessionPolicy{{Idle: time.Hour}, {Absolute: time.Hour}} {
+		f := newFixture()
+		f.Deps.SessionPolicy = p
+		_, id := signIn(t, f, "a", []string{"mcp-users"})
+		f.Clock.Advance(11 * time.Hour)
+		if got, _ := app.AuthenticateSession(ctx, f.Deps, id); got == nil {
+			t.Fatalf("%+v: a half-set policy must act as the default (12 h idle)", p)
+		}
 	}
 }

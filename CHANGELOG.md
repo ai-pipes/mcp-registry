@@ -21,7 +21,7 @@ All notable changes to this project are documented in this file. The format foll
 - An administrator sees another person's API tokens on the Users page (button "Tokens" on a person's row: name, prefix, created, last used, expiry, status; never a value) and revokes them there. New route `GET /api/users/<id>/tokens` (admin only; 404 `user not found` for an unknown person); revoking is the existing `DELETE /api/tokens/<id>`.
 - `LOGIN_LINKS` (`auto` by default, or `off`): `off` turns one-time sign-in links off for a server that has OIDC. `mcp-registry login-link` then exits 1 with `login links are disabled (LOGIN_LINKS=off)`, `POST /api/auth/link` answers 404 `not_found`, and the sign-in page says links are disabled for a `/login#link=` address. `off` without OIDC is a startup error. `GET /api/auth/methods` now answers `{ "oidc": boolean, "links": boolean }`.
 - `SESSION_IDLE_HOURS` (default 12, 1-720) and `SESSION_MAX_DAYS` (default 30, 1-365) set how long a web session lives; the idle time may not exceed the days, or the server refuses to start. The absolute limit applies to sessions started after the change.
-- `POST /api/auth/logout-all` and a "Sign out everywhere" button on the Tokens page end every session of the signed-in person (audit `auth.logout_all`); API tokens are not affected.
+- `POST /api/auth/logout-all` and a "Sign out everywhere" button on the Tokens page end every session of the signed-in person and cancel their pending sign-in links (audit `auth.logout_all`); API tokens are not affected.
 
 ### Changed
 
