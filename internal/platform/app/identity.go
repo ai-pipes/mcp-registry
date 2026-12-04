@@ -92,6 +92,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Audit: rt.Audit, Clock: rt.Clock,
 		TokenMaxDays: cfg.APITokenMaxDays, MaxLoginAge: maxLoginAge(cfg), TokensURL: resolveURL(cfg.PublicURL, "/tokens"),
 		LinksDisabled: cfg.LoginLinks == "off",
+		SessionPolicy: sessionPolicyOf(cfg),
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps)}
 }
@@ -170,4 +171,16 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 	}
 	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
 	return nil
+}
+
+// sessionPolicyOf is the configured session lifetime; an unset configuration (tests) leaves the
+// zero policy, which the identity use cases read as the default.
+func sessionPolicyOf(cfg config.Config) domain.SessionPolicy {
+	if cfg.SessionIdleHours == 0 || cfg.SessionMaxDays == 0 {
+		return domain.SessionPolicy{}
+	}
+	return domain.SessionPolicy{
+		Idle:     time.Duration(cfg.SessionIdleHours) * time.Hour,
+		Absolute: time.Duration(cfg.SessionMaxDays) * 24 * time.Hour,
+	}
 }

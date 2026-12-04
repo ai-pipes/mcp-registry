@@ -31,7 +31,7 @@ func signIn(t *testing.T, f *fixture, sub string, groups []string) (domain.Princ
 	now := f.Clock.Now()
 	if err := f.Deps.Sessions.Insert(ctx, app.SessionRecord{
 		IDHash: f.Deps.Hasher.Hex(sessionID), UserID: u.ID, CreatedAt: now, LastSeenAt: now,
-		ExpiresAt: domain.SessionExpiry(now),
+		ExpiresAt: domain.DefaultSessionPolicy.Expiry(now),
 	}); err != nil {
 		t.Fatal(err)
 	}

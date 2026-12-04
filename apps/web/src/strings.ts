@@ -142,6 +142,10 @@ export const strings = {
     rotateSubmit: 'Rotate',
     rotating: 'Rotating…',
     rotatedTitle: 'New token',
+    signOutEverywhere: 'Sign out everywhere',
+    signOutEverywhereTitle: 'Sign out everywhere?',
+    signOutEverywhereDescription:
+      'Every browser session of your account, this one included, ends now. API tokens keep working.',
   },
   connections: {
     title: 'Connections',

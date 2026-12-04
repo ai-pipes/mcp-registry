@@ -433,7 +433,7 @@ func TestSessions(t *testing.T) {
 
 	// DeleteDead: expires_at <= cutoff or last_seen_at < cutoff
 	now := t0.Add(100 * time.Hour)
-	cut := domain.DeadSessionCutoffs(now)
+	cut := domain.DefaultSessionPolicy.DeadCutoffs(now)
 	alive := rec(h("a"), o.ID, now.Add(-time.Hour), now.Add(-time.Hour), now.Add(time.Hour))
 	expiredExactly := rec(h("b"), o.ID, t0, now.Add(-time.Hour), now) // expires_at == cutoff: dead
 	idleJustOver := rec(h("c"), o.ID, t0, cut.LastSeenBefore.Add(-time.Microsecond), now.Add(time.Hour))

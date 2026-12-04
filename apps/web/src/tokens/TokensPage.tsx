@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { KeyRoundIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react';
+import { KeyRoundIcon, LogOutIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react';
 import { useState } from 'react';
 import { notify } from '@/lib/notify.ts';
 import { api } from '@/api/client.ts';
 import { queryKeys, useTokens } from '@/api/queries.ts';
+import { endSession } from '@/auth/AuthProvider.tsx';
+import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,6 +33,7 @@ export function TokensPage() {
   const now = new Date();
   const rotation = useTokenRotation(queryKeys.tokens, (token) => isLive(token, now));
   const [open, setOpen] = useState(false);
+  const client = useQueryClient();
   const createButton = (
     <Button onClick={() => setOpen(true)}>
       <PlusIcon aria-hidden />
@@ -75,6 +78,24 @@ export function TokensPage() {
       <p className="text-sm text-muted-foreground">{t.hint}</p>
       {body}
       {rotation.dialog}
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <p className="text-sm text-muted-foreground">{t.signOutEverywhereDescription}</p>
+        <div>
+          <ConfirmDialog
+            trigger={
+              <Button variant="outline">
+                <LogOutIcon aria-hidden />
+                {t.signOutEverywhere}
+              </Button>
+            }
+            title={t.signOutEverywhereTitle}
+            description={t.signOutEverywhereDescription}
+            confirmLabel={t.signOutEverywhere}
+            destructive
+            onConfirm={() => endSession(client, '/api/auth/logout-all')}
+          />
+        </div>
+      </div>
       <CreateTokenDialog
         open={open}
         onOpenChange={setOpen}

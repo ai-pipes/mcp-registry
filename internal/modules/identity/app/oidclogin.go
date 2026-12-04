@@ -164,7 +164,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		UserID:     user.ID,
 		CreatedAt:  now,
 		LastSeenAt: now,
-		ExpiresAt:  domain.SessionExpiry(now),
+		ExpiresAt:  deps.sessionPolicy().Expiry(now),
 	}); err != nil {
 		return OIDCLoginResult{}, err
 	}

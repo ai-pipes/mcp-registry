@@ -170,7 +170,7 @@ func TestCompleteLinkLoginSignsInOnce(t *testing.T) {
 		t.Fatalf("lastLoginAt = %v, createdAt = %v", u.LastLoginAt, u.CreatedAt)
 	}
 	s := f.Store.sessions[f.Deps.Hasher.Hex(sessionID)]
-	if s == nil || s.UserID != user.ID || !s.ExpiresAt.Equal(domain.SessionExpiry(f.Clock.Now())) ||
+	if s == nil || s.UserID != user.ID || !s.ExpiresAt.Equal(domain.DefaultSessionPolicy.Expiry(f.Clock.Now())) ||
 		!s.CreatedAt.Equal(f.Clock.Now()) || !s.LastSeenAt.Equal(f.Clock.Now()) {
 		t.Fatalf("session = %+v", s)
 	}

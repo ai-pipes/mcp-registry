@@ -50,6 +50,7 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "GET", Path: "/api/auth/login", Handler: fn(h.login)},
 		{Method: "GET", Path: "/api/auth/callback", Handler: fn(h.callback)},
 		{Method: "POST", Path: "/api/auth/logout", Handler: fn(h.logout)},
+		{Method: "POST", Path: "/api/auth/logout-all", Handler: httpx.Chain(fn(h.logoutAll), svc.RequireSession())},
 		{Method: "GET", Path: "/api/auth/me", Handler: httpx.Chain(fn(h.me), svc.RequireSession())},
 		{Method: "GET", Path: "/api/tokens", Handler: fn(h.listTokens)},
 		{Method: "POST", Path: "/api/tokens", Handler: fn(h.createToken)},

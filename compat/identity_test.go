@@ -585,6 +585,42 @@ func TestIdentityOIDC(t *testing.T) {
 		}
 	})
 
+	t.Run("logout-all ends every session of the person (logout-all)", func(t *testing.T) {
+		claims := identityLoginPerson(harness.Unique("everywhere"), "Everywhere", "mcp-users")
+		first := loginViaIDP(t, s, idp, claims)
+		second := loginViaIDP(t, s, idp, claims)
+		id := whoami(t, first).UserID
+		other := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("bystander"), "By", "mcp-users"))
+		out := first.Do(t, "POST", "/api/auth/logout-all", nil)
+		if !s.Fixed(harness.DevLogoutAll) {
+			// 2.1.0 has no such route.
+			if out.Status != 404 {
+				t.Fatalf("logout-all on the reference: %d %s", out.Status, out.Body)
+			}
+			return
+		}
+		if out.Status != 204 || len(out.Body) != 0 {
+			t.Fatalf("logout-all: %d %q", out.Status, out.Body)
+		}
+		if cl := cookieNamed(out, "mcp_session"); cl == nil || cl.Value != "" || cl.MaxAge >= 0 {
+			t.Fatalf("logout-all does not clear the cookie: %s", cookieDesc(cl))
+		}
+		for name, c := range map[string]*harness.Client{"first": first, "second": second} {
+			if r := c.Do(t, "GET", "/api/auth/me", nil); r.Status != 401 {
+				t.Fatalf("%s session after logout-all: %d", name, r.Status)
+			}
+		}
+		if got := whoami(t, other); got.Name != "By" {
+			t.Fatalf("another person was signed out: %+v", got)
+		}
+		if r := anon.Do(t, "POST", "/api/auth/logout-all", nil); r.Status != 401 {
+			t.Fatalf("logout-all without a session: %d", r.Status)
+		}
+		if got := auditWhere(auditAll(t, s), "auth.logout_all", func(e auditEntry) bool { return ptrIs(e.ActorID, id) }); len(got) != 1 {
+			t.Fatalf("logout-all audit: %+v", got)
+		}
+	})
+
 	t.Run("logout without the right Origin is refused with csrf and keeps the session", func(t *testing.T) {
 		c := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("csrflo"), "Cs", "mcp-users"))
 		for _, h := range []string{"Origin:", "Origin: https://evil.example"} {

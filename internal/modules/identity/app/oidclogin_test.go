@@ -170,7 +170,7 @@ func TestCompleteOIDCLoginCreatesAMemberForTheLoginGroupAndOpensASession(t *test
 		t.Fatalf("principal = %+v", p)
 	}
 	s := f.Store.sessions[f.Deps.Hasher.Hex(res.SessionID.Reveal())]
-	if s == nil || !s.ExpiresAt.Equal(domain.SessionExpiry(f.Clock.Now())) {
+	if s == nil || !s.ExpiresAt.Equal(domain.DefaultSessionPolicy.Expiry(f.Clock.Now())) {
 		t.Fatalf("session = %+v", s)
 	}
 	if len(f.Store.users) != 1 {

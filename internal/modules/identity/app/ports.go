@@ -262,6 +262,16 @@ type Deps struct {
 	TokensURL string
 	// LinksDisabled is LOGIN_LINKS=off: no link is issued or redeemed.
 	LinksDisabled bool
+	// SessionPolicy is the session lifetime; the zero value means domain.DefaultSessionPolicy.
+	SessionPolicy domain.SessionPolicy
+}
+
+// sessionPolicy is the policy in force: the configured one, or the default when none is set.
+func (d Deps) sessionPolicy() domain.SessionPolicy {
+	if d.SessionPolicy == (domain.SessionPolicy{}) {
+		return domain.DefaultSessionPolicy
+	}
+	return d.SessionPolicy
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -52,6 +52,8 @@ type Config struct {
 	TrustProxy               bool
 	TrustProxyHops           int
 	CookieSecure             bool
+	SessionIdleHours         int         // a session unused this long ends (default 12)
+	SessionMaxDays           int         // a session ends this long after sign-in, however active (default 30)
 	SecretsKey               SecretBytes // 32 bytes
 	SecretsKeyOld            SecretBytes // the zero value when unset
 	OIDC                     *OIDCClient
@@ -111,6 +113,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.TrustProxy = boolVar(set, "TRUST_PROXY", false, &c)
 	cfg.TrustProxyHops = intVar(set, "TRUST_PROXY_HOPS", 1, 1, 5, &c)
 	cfg.CookieSecure = boolVar(set, "COOKIE_SECURE", true, &c)
+	loadSessionLifetimes(set, &cfg, &c)
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
@@ -344,6 +347,17 @@ func enumVar(set map[string]string, name, fallback string, allowed []string, c *
 		return fallback
 	}
 	return v
+}
+
+// loadSessionLifetimes handles SESSION_IDLE_HOURS and SESSION_MAX_DAYS; the idle time may not exceed
+// the absolute limit (the idle limit would then never apply).
+func loadSessionLifetimes(set map[string]string, cfg *Config, c *issues) {
+	before := len(c.list)
+	cfg.SessionIdleHours = intVar(set, "SESSION_IDLE_HOURS", 12, 1, 720, c)
+	cfg.SessionMaxDays = intVar(set, "SESSION_MAX_DAYS", 30, 1, 365, c)
+	if len(c.list) == before && cfg.SessionIdleHours > cfg.SessionMaxDays*24 {
+		c.add("SESSION_IDLE_HOURS", fmt.Sprintf("must not exceed SESSION_MAX_DAYS (%d days = %d hours)", cfg.SessionMaxDays, cfg.SessionMaxDays*24))
+	}
 }
 
 // intVar parses like z.coerce.number().int(): JavaScript Number() syntax, finite, a safe integer,

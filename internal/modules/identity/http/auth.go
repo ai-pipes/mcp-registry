@@ -159,6 +159,19 @@ func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {
 	noContent(w)
 }
 
+func (h *handlers) logoutAll(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := app.LogoutAll(r.Context(), h.d, p); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	clearSessionCookie(w, h.o.CookieSecure)
+	noContent(w)
+}
+
 func (h *handlers) me(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.principal(w, r)
 	if !ok {
