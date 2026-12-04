@@ -562,3 +562,115 @@ func TestInsertRefusesADisabledOwner(t *testing.T) {
 		t.Fatalf("Insert for an enabled owner = %+v", got)
 	}
 }
+
+func countTokens(t *testing.T, pool *pgxpool.Pool, userID string, live bool) int {
+	t.Helper()
+	q := `select count(*) from identity.tokens where user_id = $1`
+	if live {
+		q += ` and revoked_at is null`
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), q, userID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A disable that has updated the owner row but not committed holds the insert back; once it
+// commits, the insert sees the disabled owner and stores nothing.
+func TestInsertWaitsForAnUncommittedDisable(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "racing-disable")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `update identity.users set disabled = true where id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		rec *app.TokenRecord
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		rec, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "race", Prefix: "sk_race", Hash: strings.Repeat("r", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)})
+		done <- result{rec, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("Insert returned before the disable committed: %+v, %v", r.rec, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || r.rec != nil {
+			t.Fatalf("Insert after the disable = %+v, %v; want nil", r.rec, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Insert still blocked after the disable committed")
+	}
+	if n := countTokens(t, pool, u.ID, false); n != 0 {
+		t.Fatalf("token rows = %d, want 0", n)
+	}
+}
+
+// An insert that locked the owner first holds a disable's update back until it commits, so the
+// revoke statement that follows the update in the same transaction sees the new token.
+func TestDisableWaitsForAnInsertThatLockedTheOwner(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "insert-first")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	got, err := one(scanToken(tx.QueryRow(ctx, insertTokenSQL, u.ID, "first", "sk_first", strings.Repeat("i", 64), us(t0), us(t0.Add(24*time.Hour)))))
+	if err != nil || got == nil {
+		t.Fatalf("insert in a transaction = %+v, %v", got, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		// The disable in one transaction, as DisableTx: the flag, then revoke every live token.
+		dtx, err := pool.Begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = dtx.Rollback(ctx) }()
+		if _, err := dtx.Exec(ctx, `update identity.users set disabled = true where id = $1`, u.ID); err != nil {
+			done <- err
+			return
+		}
+		if _, err := dtx.Exec(ctx, `update identity.tokens set revoked_at = now() where user_id = $1 and revoked_at is null`, u.ID); err != nil {
+			done <- err
+			return
+		}
+		done <- dtx.Commit(ctx)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the disable finished while the insert held the owner: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the disable still blocked after the insert committed")
+	}
+	if all, live := countTokens(t, pool, u.ID, false), countTokens(t, pool, u.ID, true); all != 1 || live != 0 {
+		t.Fatalf("tokens = %d, live = %d; want 1 revoked", all, live)
+	}
+}

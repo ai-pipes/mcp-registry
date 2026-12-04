@@ -29,15 +29,25 @@ func scanToken(row pgx.Row) (app.TokenRecord, error) {
 	return t, nil
 }
 
-// Insert writes the token only while its owner exists and is not disabled, judged in the same
-// statement, so a disable that commits between the caller's checks and the insert leaves no live
-// token behind; nil when the owner is disabled or unknown.
-func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
-	return one(scanToken(r.pool.QueryRow(ctx, `
+// insertTokenSQL locks the owner row FOR SHARE (FOR KEY SHARE would not conflict with the disable's
+// non-key update) and inserts only while the owner is not disabled.
+const insertTokenSQL = `
+      with owner as (
+        select id from identity.users where id = $1 and not disabled for share
+      )
       insert into identity.tokens (user_id, name, prefix, hash, created_at, expires_at)
-      select $1, $2, $3, $4, $5, $6
-      where exists (select 1 from identity.users where id = $1 and not disabled)
-      returning `+apiRowColumns,
+      select owner.id, $2, $3, $4, $5, $6 from owner
+      returning ` + apiRowColumns
+
+// Insert writes the token only while its owner exists and is not disabled, holding a share lock on
+// the owner row until the statement's transaction commits. A disable that has updated the row and
+// not committed makes the insert wait; once it commits, READ COMMITTED re-checks the row, sees
+// disabled and inserts nothing (nil). An insert that locked first makes the disable's update wait
+// until the token is committed, so the revoke that follows the update (a later statement, a fresh
+// snapshot) sees and revokes it. Either way no live token remains on a disabled account. Also nil
+// for an unknown owner.
+func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
+	return one(scanToken(r.pool.QueryRow(ctx, insertTokenSQL,
 		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
 }
 

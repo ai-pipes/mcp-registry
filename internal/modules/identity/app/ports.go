@@ -139,8 +139,10 @@ type UserRepository interface {
 
 // TokenRepository stores API tokens.
 type TokenRepository interface {
-	// Insert stores t only while its owner exists and is not disabled, in one statement, so a
-	// token cannot be issued to a person disabled after the caller's checks; nil when it was not.
+	// Insert stores t only while its owner exists and is not disabled, locking the owner row in the
+	// same statement: a concurrent disable either commits first (then nil, nothing stored) or waits
+	// for the insert to commit (then its revoke of the person's tokens covers this one), so no live
+	// token remains on a disabled account. nil when nothing was stored.
 	Insert(ctx context.Context, t NewToken) (*TokenRecord, error)
 	FindByHash(ctx context.Context, hash string) (*TokenRecord, error)
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
