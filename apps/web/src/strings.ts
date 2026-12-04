@@ -95,6 +95,9 @@ export const strings = {
     name: 'Name',
     namePlaceholder: 'For example, laptop',
     nameRequired: 'Enter a name',
+    days: 'Expires in (days)',
+    daysPlaceholder: 'Leave empty for the longest lifetime',
+    daysInvalid: 'Enter a whole number of days',
     submit: 'Create',
     submitting: 'Creating…',
     token: 'Token',
@@ -109,11 +112,17 @@ export const strings = {
       prefix: 'Prefix',
       createdAt: 'Created',
       lastUsedAt: 'Last used',
+      expiresAt: 'Expires',
       status: 'Status',
       actions: 'Actions',
     },
     never: 'never used',
     active: 'Active',
+    expired: 'Expired',
+    expiringSoon: (n: number) =>
+      n === 1
+        ? '1 token expires within 14 days. Create a new one before it stops working.'
+        : `${n} tokens expire within 14 days. Create new ones before they stop working.`,
     revoked: 'Revoked',
     revoke: 'Revoke',
     revokeTitle: 'Revoke token?',

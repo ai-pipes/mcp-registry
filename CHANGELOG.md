@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - API tokens expire. `API_TOKEN_MAX_DAYS` (default `90`, 1-3650) is the longest and the default lifetime of a new `sk_` token; `POST /api/tokens` takes an optional `days` (an integer from 1 to `API_TOKEN_MAX_DAYS`, otherwise 422 `invalid_request` `days: must be from 1 to <max>`) and `mcp-registry create-token <sub> --name <name> [--days <days>]` the option `--days` (outside that range: exit 2, `--days must be an integer from 1 to <max>`). The created token and the token list carry `expiresAt`, and the `token.create` audit record names it. The output of `create-token` is unchanged.
+- The Tokens page shows when each token expires (column "Expires", an "Expired" status) and warns about tokens that expire within 14 days; the create dialog takes an optional "Expires in (days)" (empty means the server's maximum, `API_TOKEN_MAX_DAYS`).
 - `/mcp` explains two refusals of a token: an expired token is answered 401 with `WWW-Authenticate: Bearer error="invalid_token", error_description="token expired"`, a token the upgrade revoked with `error_description="token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens"` (the same text is the message of the JSON error). An unknown, revoked or disabled person's token is refused as before (plain `Bearer`, `invalid token`).
 
 ### Changed

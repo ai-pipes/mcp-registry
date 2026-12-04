@@ -1,15 +1,15 @@
-import { CreateTokenResponse, type TokenSummary } from '@mcp/contracts';
+import { CreateTokenResponse, type CreateTokenRequest } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { KeyRoundIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { notify } from '@/lib/notify.ts';
 import { api } from '@/api/client.ts';
+import { isApiError } from '@/api/errors.ts';
 import { queryKeys, useTokens } from '@/api/queries.ts';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { CopyField } from '@/components/CopyField.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -22,16 +22,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
+import { TokenTable, expiringSoon } from './TokenTable.tsx';
 
 const t = strings.tokens;
 
@@ -48,8 +40,8 @@ function connectCommand(token: string): string {
 function useCreateToken(onCreated: (created: CreateTokenResponse) => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (name: string): Promise<void> => {
-      onCreated(await api.post('/api/tokens', { name }, CreateTokenResponse));
+    mutationFn: async (body: CreateTokenRequest): Promise<void> => {
+      onCreated(await api.post('/api/tokens', body, CreateTokenResponse));
     },
     gcTime: 0,
     // Not returned: the list refresh must not keep the mutation pending (and the dialog stuck).
@@ -67,10 +59,6 @@ function useRevokeToken() {
   });
 }
 
-function When({ iso }: { iso: string }) {
-  return <time dateTime={iso}>{formatDateTime(iso)}</time>;
-}
-
 /**
  * "Create token": a name, then the token and its connect command, shown only here and only
  * once. Closing the dialog forgets them.
@@ -84,8 +72,12 @@ function CreateTokenDialog({
 }) {
   const nameId = useId();
   const errorId = `${nameId}-error`;
+  const daysId = `${nameId}-days`;
+  const daysErrorId = `${daysId}-error`;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState(false);
+  const [days, setDays] = useState('');
+  const [daysError, setDaysError] = useState<string | null>(null);
   // Lives only in this component: gone when the dialog closes or the page is left.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
   const create = useCreateToken(setCreated);
@@ -98,6 +90,8 @@ function CreateTokenDialog({
       // forget the plaintext token as soon as the dialog closes
       setName('');
       setNameError(false);
+      setDays('');
+      setDaysError(null);
       setCreated(null);
       create.reset();
     }
@@ -110,8 +104,30 @@ function CreateTokenDialog({
       return;
     }
     setNameError(false);
-    create.mutate(name.trim());
+    const trimmed = days.trim();
+    if (trimmed === '') {
+      setDaysError(null);
+      create.mutate({ name: name.trim() });
+      return;
+    }
+    const value = Number(trimmed);
+    if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(value) || value < 1) {
+      setDaysError(t.daysInvalid);
+      return;
+    }
+    setDaysError(null);
+    create.mutate({ name: name.trim(), days: value });
   }
+
+  // The server alone knows the maximum (`API_TOKEN_MAX_DAYS`): its 422 text goes under the field.
+  const serverDaysError =
+    create.isError &&
+    isApiError(create.error) &&
+    create.error.status === 422 &&
+    create.error.message.startsWith('days:')
+      ? create.error.message
+      : null;
+  const shownDaysError = daysError ?? serverDaysError;
 
   return (
     <Dialog open={open} onOpenChange={change}>
@@ -156,7 +172,28 @@ function CreateTokenDialog({
                 </p>
               )}
             </div>
-            {create.isError && <ErrorAlert error={create.error} />}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={daysId}>{t.days}</Label>
+              <Input
+                id={daysId}
+                value={days}
+                inputMode="numeric"
+                placeholder={t.daysPlaceholder}
+                aria-invalid={shownDaysError !== null || undefined}
+                aria-describedby={shownDaysError !== null ? daysErrorId : undefined}
+                onChange={(e) => {
+                  setDays(e.target.value);
+                  setDaysError(null);
+                  if (create.isError) create.reset();
+                }}
+              />
+              {shownDaysError !== null && (
+                <p id={daysErrorId} className="text-sm text-destructive">
+                  {shownDaysError}
+                </p>
+              )}
+            </div>
+            {create.isError && serverDaysError === null && <ErrorAlert error={create.error} />}
             <DialogFooter>
               <Button
                 type="button"
@@ -177,52 +214,11 @@ function CreateTokenDialog({
   );
 }
 
-function TokenRow({ token }: { token: TokenSummary }) {
-  const revoke = useRevokeToken();
-  const revoked = token.revokedAt !== null;
-  return (
-    <TableRow>
-      <TableCell className="font-medium">{token.name}</TableCell>
-      <TableCell className="font-mono text-xs">{`${token.prefix}…`}</TableCell>
-      <TableCell>
-        <When iso={token.createdAt} />
-      </TableCell>
-      <TableCell>
-        {token.lastUsedAt === null ? (
-          <span className="text-muted-foreground">{t.never}</span>
-        ) : (
-          <When iso={token.lastUsedAt} />
-        )}
-      </TableCell>
-      <TableCell>
-        <Badge variant={revoked ? 'secondary' : 'outline'}>{revoked ? t.revoked : t.active}</Badge>
-      </TableCell>
-      <TableCell className="text-right">
-        {!revoked && (
-          <ConfirmDialog
-            trigger={
-              <Button variant="outline" size="sm">
-                {t.revoke}
-              </Button>
-            }
-            title={t.revokeTitle}
-            description={t.revokeDescription(token.name)}
-            confirmLabel={t.revoke}
-            destructive
-            onConfirm={async () => {
-              await revoke.mutateAsync(token.id);
-              notify.success(t.revokedToast);
-            }}
-          />
-        )}
-      </TableCell>
-    </TableRow>
-  );
-}
-
 /** `/tokens`: the signed-in user's API tokens. */
 export function TokensPage() {
   const tokens = useTokens();
+  const revoke = useRevokeToken();
+  const now = new Date();
   const [open, setOpen] = useState(false);
   const createButton = (
     <Button onClick={() => setOpen(true)}>
@@ -237,26 +233,24 @@ export function TokensPage() {
   else if (tokens.data.length === 0) {
     body = <EmptyState icon={KeyRoundIcon} title={t.empty} description={t.emptyHint} />;
   } else {
+    const soon = expiringSoon(tokens.data, now);
     body = (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t.columns.name}</TableHead>
-            <TableHead>{t.columns.prefix}</TableHead>
-            <TableHead>{t.columns.createdAt}</TableHead>
-            <TableHead>{t.columns.lastUsedAt}</TableHead>
-            <TableHead>{t.columns.status}</TableHead>
-            <TableHead className="text-right">
-              <span className="sr-only">{t.columns.actions}</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tokens.data.map((token) => (
-            <TokenRow key={token.id} token={token} />
-          ))}
-        </TableBody>
-      </Table>
+      <>
+        {soon.length > 0 && (
+          <Alert role="status">
+            <TriangleAlertIcon aria-hidden />
+            <AlertDescription>{t.expiringSoon(soon.length)}</AlertDescription>
+          </Alert>
+        )}
+        <TokenTable
+          tokens={tokens.data}
+          now={now}
+          onRevoke={async (id) => {
+            await revoke.mutateAsync(id);
+            notify.success(t.revokedToast);
+          }}
+        />
+      </>
     );
   }
 
