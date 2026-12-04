@@ -216,6 +216,76 @@ func TestProvisioningASuspendedPersonLiftsTheSuspension(t *testing.T) {
 	}
 }
 
+func TestASuspendedAdminIsNotAnActiveAdminUntilTheNextSignIn(t *testing.T) {
+	f := newFixture()
+	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	id := onlyUser(t, f).ID
+	active := func() bool {
+		t.Helper()
+		ok, err := app.IsUserActiveAdmin(ctx, f.Deps, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !active() {
+		t.Fatal("a signed-in admin is not active")
+	}
+	refuseLogin(t, f)
+	if active() {
+		t.Fatal("a suspended admin is still active: scheduled sync would lend their credential")
+	}
+	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if !active() {
+		t.Fatal("the admin is not active again after the next sign-in")
+	}
+}
+
+func TestADisabledPersonRefusedByGroupsIsSuspendedToo(t *testing.T) {
+	f := newFixture()
+	memberWithToken(t, f)
+	onlyUser(t, f).Disabled = true
+	f.Audit.Entries = nil
+	_, _, err := oidcLogin(t, f, claims("family"), "/")
+	_ = wantCode(t, err, domain.CodeNotAllowed)
+	if onlyUser(t, f).AccessSuspendedAt == nil {
+		t.Fatal("a disabled person refused by groups was not suspended")
+	}
+	if n := len(f.Audit.Actions("auth.access_suspended")); n != 1 {
+		t.Fatalf("auth.access_suspended records = %d", n)
+	}
+	// Enabling them again does not lift it: only their next sign-in does.
+	onlyUser(t, f).Disabled = false
+	if !domain.IsAccessSuspended(onlyUser(t, f)) {
+		t.Fatal("re-enabling lifted the suspension")
+	}
+	suspended, err := app.IsAccessSuspended(ctx, f.Deps, onlyUser(t, f).ID)
+	if err != nil || !suspended {
+		t.Fatalf("IsAccessSuspended = %v, %v", suspended, err)
+	}
+	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if suspended, err := app.IsAccessSuspended(ctx, f.Deps, onlyUser(t, f).ID); err != nil || suspended {
+		t.Fatalf("IsAccessSuspended after a sign-in = %v, %v", suspended, err)
+	}
+}
+
+func TestIsAccessSuspendedOfNobodyAndAFailingStore(t *testing.T) {
+	f := newFixture()
+	if suspended, err := app.IsAccessSuspended(ctx, f.Deps, "ghost"); err != nil || suspended {
+		t.Fatalf("unknown person: %v, %v", suspended, err)
+	}
+	f.Deps.Users = faultyUsers{f.Deps.Users, faults{"users.FindByID": true}}
+	if _, err := app.IsAccessSuspended(ctx, f.Deps, "ghost"); err != errBoom {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestListUsersShowsTheSuspension(t *testing.T) {
 	f := newFixture()
 	memberWithToken(t, f)

@@ -110,6 +110,16 @@ func IsUserActiveAdmin(ctx context.Context, deps Deps, userID string) (bool, err
 	return domain.IsActiveAdmin(u), nil
 }
 
+// IsAccessSuspended reports whether a refused sign-in suspended the person's access (false for an
+// unknown person), for operator commands that warn about it.
+func IsAccessSuspended(ctx context.Context, deps Deps, userID string) (bool, error) {
+	u, err := deps.Users.FindByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return domain.IsAccessSuspended(u), nil
+}
+
 // ProvisionInput is the input of ProvisionUser.
 type ProvisionInput struct {
 	Sub  string

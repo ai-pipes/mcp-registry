@@ -134,9 +134,11 @@ func IsAccessSuspended(u *User) bool { return u != nil && u.AccessSuspendedAt !=
 // IsAdmin reports whether the principal is an admin.
 func IsAdmin(p Principal) bool { return p.Role == RoleAdmin }
 
-// IsActiveAdmin is an admin as of their last login who has not been disabled since.
+// IsActiveAdmin is an admin as of their last login who has not been disabled since and whose
+// access is not suspended by a refused sign-in (so scheduled sync lends no suspended admin's
+// personal credential).
 func IsActiveAdmin(u *User) bool {
-	return u != nil && !u.Disabled && u.Role == RoleAdmin
+	return u != nil && !u.Disabled && u.Role == RoleAdmin && u.AccessSuspendedAt == nil
 }
 
 // CanRevokeToken reports whether p may revoke a token of tokenOwnerID: anyone may revoke their own token; admins may revoke anyone's.

@@ -315,6 +315,16 @@ func TestCLICreateToken(t *testing.T) {
 		t.Error("a second token is another token")
 	}
 
+	// A suspended person still gets a token (the operator is trusted), with one warning line.
+	exec(t, e.url, `update identity.users set access_suspended_at = now() where oidc_sub = 'token-owner'`)
+	r = e.run("create-token", "token-owner", "--name", "suspended")
+	const warning = "warning: token-owner's access is suspended by a refused sign-in: this token is refused until they sign in again\n"
+	if r.code != 0 || len(strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")) != 2 ||
+		r.stderr != warning+"The token is shown only once; store it now.\n" {
+		t.Fatalf("create-token for a suspended person: %+v", r)
+	}
+	exec(t, e.url, `update identity.users set access_suspended_at = null where oidc_sub = 'token-owner'`)
+
 	before := e.count(`select count(*) from identity.tokens`)
 	golden(t, "create-token-unknown", e.run("create-token", "ghost", "--name", "x"), "ghost", "<SUB>")
 	e.ok("create-user", "--sub", "tokdis", "--name", "Gone")

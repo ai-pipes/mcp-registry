@@ -170,6 +170,20 @@ func TestIsActiveAdmin(t *testing.T) {
 	}
 }
 
+func TestIsActiveAdminIsFalseWhileSuspended(t *testing.T) {
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	u := baseUser()
+	u.Role = domain.RoleAdmin
+	u.AccessSuspendedAt = &at
+	if domain.IsActiveAdmin(&u) {
+		t.Error("a suspended admin is active")
+	}
+	u.AccessSuspendedAt = nil
+	if !domain.IsActiveAdmin(&u) {
+		t.Error("an admin whose suspension was lifted is not active")
+	}
+}
+
 func TestIsAccessSuspended(t *testing.T) {
 	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	if domain.IsAccessSuspended(nil) {

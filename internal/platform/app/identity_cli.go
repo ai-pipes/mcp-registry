@@ -100,11 +100,20 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
+	// ActAs is permissive for a suspended person (the operator is trusted); the token is still
+	// refused until they sign in again, which the operator is told.
+	suspended, err := idapp.IsAccessSuspended(ctx, w.deps, principal.UserID)
+	if err != nil {
+		return err
+	}
 	// The command's output is the token itself: the one place it is shown, by an explicit Reveal.
 	token := t.Token.Reveal()
 	out(cio, token)
 	out(cio, fmt.Sprintf(`claude mcp add --transport http mcp-registry %s --header "Authorization: Bearer %s"`,
 		resolveURL(w.rt.Config.PublicURL, "/mcp"), token))
+	if suspended {
+		_, _ = io.WriteString(cio.Stderr, "warning: "+p.positionals[0]+"'s access is suspended by a refused sign-in: this token is refused until they sign in again\n")
+	}
 	_, _ = io.WriteString(cio.Stderr, "The token is shown only once; store it now.\n")
 	return nil
 }
