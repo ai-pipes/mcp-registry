@@ -17,7 +17,7 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 2.1.0 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 2.2.0 pinned by digest; make compat-selfcheck pulls it).
 // The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 

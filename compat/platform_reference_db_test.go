@@ -6,7 +6,7 @@ package compat_test
 // against an image that has only the platform layer.
 //
 // TestPlatformStartsOnReferenceDatabase: the database is created by the REFERENCE image
-// (harness.ReferenceImage: the published 2.1.0), then the app container is swapped for the image under
+// (harness.ReferenceImage: the published 2.2.0), then the app container is swapped for the image under
 // test (COMPAT_IMAGE) with the same key. That is the hand-over an operator makes when changing
 // images in place. The new image must:
 //   - start healthy, apply no migration (the ten names in platform.schema_migrations are the same
@@ -35,20 +35,15 @@ package compat_test
 //     finished (and one whose window ran out), a token without a refresh token on a server that had
 //     no revoke URL at issue time, tokens without an expiry.
 // When the image under test IS the reference image (the default) this is a restart test.
-// Decided for 2.2 (both branches asserted): migrations-2-2, the image under test applies the
-// migrations of this tree the reference lacks (and nothing else); tokens-revoked-by-upgrade, its
-// migration 0011 revokes the reference's token (revoked_reason upgrade), so the token list shows it
-// revoked.
 //
 // TestPlatformReverseHandOver is the other direction: the database is created by the image under
 // test, then the app container is swapped for the REFERENCE image with the same key. What the new
 // image wrote (the migrations, the sealed key check) must be accepted by the reference as it is: healthy,
 // nothing applied, the key check untouched, the web shell served, and the people, sessions and
 // token that the image under test created are accepted the same way as in the forward direction.
-// This is the rollback an operator makes after trying the new image. Decided for 2.2
-// (migrations-2-2): the image under test applies migrations 2.1.0 does not know, so the reference
-// refuses the database with exit 1 and one fatal record and the scenario ends there; going back
-// means restoring the dump taken before the upgrade. The catalog server created
+// This is the rollback an operator makes after trying the new image (possible while this tree adds
+// no migration the reference lacks; one that did would need a deviation: the reference refuses a
+// newer database with exit 1 and one fatal record). The catalog server created
 // by the image under test (its sealed secret, its tools) is read and synchronised by the reference
 // the same way, and so are the unusual connection rows (among them the NULL expires_at of a token
 // whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
@@ -59,8 +54,6 @@ package compat_test
 // token row only (id, prefix, not revoked).
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -89,25 +82,6 @@ func migrationNames(t *testing.T, s *harness.Stack) []string {
 		t.Fatal(err)
 	}
 	return names
-}
-
-// withTreeMigrations is names plus every migrations/*.sql file of this tree that names lacks, in
-// name order: what the image built from this tree applies to a database an older release left
-// (decided migrations-2-2). It reads the directory, so a later migration needs no edit here.
-func withTreeMigrations(t *testing.T, names []string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join("..", "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := slices.Clone(names)
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".sql") && !slices.Contains(out, e.Name()) {
-			out = append(out, e.Name())
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // handOverPeople is what one image leaves behind for the next: two signed-in people and a token.
@@ -168,9 +142,7 @@ func createHandOverPeople(t *testing.T, s *harness.Stack) *handOverPeople {
 
 // checkHandOverPeople asserts, against the image the stack runs now, that what the other image
 // created is accepted: the sessions, the token row, and a new sign-in.
-// revokedByUpgrade: the image under test took over a database without 0011_token_expiry.sql, whose
-// migration revokes the token (decided tokens-revoked-by-upgrade).
-func checkHandOverPeople(t *testing.T, s *harness.Stack, p *handOverPeople, revokedByUpgrade bool) {
+func checkHandOverPeople(t *testing.T, s *harness.Stack, p *handOverPeople) {
 	t.Helper()
 	if me := whoami(t, p.admin); me.UserID != p.adminID || me.Role != "admin" || me.Name != "Hand Admin" {
 		t.Fatalf("the admin's old session: %+v, want %s as admin", me, p.adminID)
@@ -186,13 +158,8 @@ func checkHandOverPeople(t *testing.T, s *harness.Stack, p *handOverPeople, revo
 		t.Fatalf("the member's old session on /api/users: %d, want 403", r.Status)
 	}
 	list := handOverTokens(t, p.admin)
-	if len(list) != 1 || list[0].ID != p.tokenID || list[0].Prefix != p.tokenPrefix || list[0].Name != "hand-over" || (list[0].RevokedAt != nil) != revokedByUpgrade {
-		t.Fatalf("the token list: %+v, want id %s prefix %s, revoked by the upgrade: %v", list, p.tokenID, p.tokenPrefix, revokedByUpgrade)
-	}
-	if revokedByUpgrade {
-		if n := countSQL(t, s, `select count(*) from identity.tokens where id = $1::uuid and revoked_reason = 'upgrade'`, p.tokenID); n != 1 {
-			t.Fatalf("the handed-over token is not revoked by the upgrade (%d rows)", n)
-		}
+	if len(list) != 1 || list[0].ID != p.tokenID || list[0].Prefix != p.tokenPrefix || list[0].Name != "hand-over" || list[0].RevokedAt != nil {
+		t.Fatalf("the token list: %+v, want id %s prefix %s, not revoked", list, p.tokenID, p.tokenPrefix)
 	}
 	if got := handOverTokens(t, p.member); len(got) != 0 {
 		t.Fatalf("the member sees %d token(s), want none", len(got))
@@ -451,10 +418,6 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		kept.keep(t, s)
 		s.SwapImage(t, image, cli)
 		swapped = true
-		if s.Fixed(harness.DevMigrations22) {
-			// The image under test applies the migrations of this tree the reference lacks.
-			migrations = withTreeMigrations(t, migrations)
-		}
 		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
 			t.Fatalf("migrations: %v after the swap, want %v", got, migrations)
 		}
@@ -479,17 +442,7 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		// image ran, so accepting them here is what proves the image under test reads what the
 		// reference wrote. (The check lives in this subtest so that it cannot run against the
 		// reference image by a reordering or a -run filter.)
-		checkHandOverPeople(t, s, people, s.Fixed(harness.DevTokensRevokedByUpgrade))
-		if s.Fixed(harness.DevTokensRevokedByUpgrade) {
-			// The revoked token is refused on /mcp with the reason; the people whose tokens the edges
-			// use create new ones, as they would.
-			r := identityMCPInitialize(t, s.Anonymous(), people.tokenValue)
-			want := `Bearer error="invalid_token", error_description="` + handOverUpgradeRefusal(s) + `"`
-			if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != want {
-				t.Fatalf("the reference image's token after the hand-over: %d %q, want 401 %q", r.Status, got, want)
-			}
-			handOverRenewTokens(t, edges.people()...)
-		}
+		checkHandOverPeople(t, s, people)
 		checkHandOverServer(t, people, server)
 		checkHandOverConnections(t, s, people, conns)
 	})
@@ -568,28 +521,6 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	if n := countSQL(t, s, "select count(*) from platform.key_check"); n != 1 {
 		t.Fatalf("the image under test recorded %d key checks, want 1", n)
 	}
-	if s.Fixed(harness.DevMigrations22) {
-		// The image under test applied migrations the reference does not know: the reference refuses
-		// the database (going back means restoring the dump taken before the upgrade). The scenario
-		// ends here.
-		code, logs := s.SwapImageExpectingExit(t, harness.ReferenceImage(), harness.ReferenceCLI(), nil)
-		if code != 1 {
-			t.Fatalf("the reference on a database of the image under test: exit code %d, logs: %s", code, logs)
-		}
-		recs, _ := logRecords(t, logs)
-		fatal := recordsAt(recs, "fatal")
-		if len(fatal) != 1 {
-			t.Fatalf("fatal records: %v", fatal)
-		}
-		if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "the database was migrated by a newer version of mcp-registry") {
-			t.Fatalf("fatal message: %q", msg)
-		}
-		assertNoKey(t, logs, key)
-		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
-			t.Fatalf("the refused reference changed the migrations: %v, was %v", got, migrations)
-		}
-		return
-	}
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
 	server := createHandOverServer(t, people)
@@ -626,7 +557,7 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	if r.Status != 200 || !strings.Contains(string(r.Body), `<div id="root">`) {
 		t.Fatalf("GET /: %d %.200s", r.Status, r.Body)
 	}
-	checkHandOverPeople(t, s, people, false)
+	checkHandOverPeople(t, s, people)
 	checkHandOverServer(t, people, server)
 	checkHandOverConnections(t, s, people, conns)
 	t.Run("the unusual rows the image under test left", func(t *testing.T) { checkHandOverEdges(t, s, edges) })

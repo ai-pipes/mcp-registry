@@ -417,15 +417,11 @@ func TestGatewayAuditAPI(t *testing.T) {
 			t.Errorf("connection.disconnect: %+v, want the member and no meta", gone)
 		}
 		tok := one("token.create", find("token.create", target(tokenID)))
-		metaFields := 2
-		if s.Fixed(harness.DevTokenExpiry) {
-			metaFields = 3 // and expiresAt
-			if at, ok := tok.Meta["expiresAt"].(string); !ok || !strings.HasSuffix(at, "Z") {
-				t.Errorf("token.create: %+v, want expiresAt in the meta", tok)
-			}
+		if at, ok := tok.Meta["expiresAt"].(string); !ok || !strings.HasSuffix(at, "Z") {
+			t.Errorf("token.create: %+v, want expiresAt in the meta", tok)
 		}
-		if !ptrIs(tok.ActorID, adminID) || len(tok.Meta) != metaFields || tok.Meta["name"] != "audit-token" || !strings.HasPrefix(fmt.Sprint(tok.Meta["prefix"]), "sk_") {
-			t.Errorf("token.create: %+v, want the admin and meta {name, prefix} (and expiresAt)", tok)
+		if !ptrIs(tok.ActorID, adminID) || len(tok.Meta) != 3 || tok.Meta["name"] != "audit-token" || !strings.HasPrefix(fmt.Sprint(tok.Meta["prefix"]), "sk_") {
+			t.Errorf("token.create: %+v, want the admin and meta {name, prefix, expiresAt}", tok)
 		}
 		// The admin saved a token of their own for the sync: that is a pat_saved record of the admin.
 		if got := find("connection.pat_saved", func(a auditEntry) bool { return ptrIs(a.Target, e.slug) && ptrIs(a.ActorID, adminID) }); len(got) != 1 {
@@ -554,13 +550,6 @@ func TestGatewayAuditAPI(t *testing.T) {
 		i := slices.IndexFunc(list, func(x struct{ ID, CreatedAt, ExpiresAt string }) bool { return x.ID == created.ID })
 		if i < 0 {
 			t.Fatalf("the token is not listed: %+v", list)
-		}
-		if !s.Fixed(harness.DevTokenExpiry) {
-			// The reference ignores days and has no expiry (the frozen schemas refuse expiresAt).
-			if created.ExpiresAt != "" || list[i].ExpiresAt != "" {
-				t.Fatalf("the reference shows an expiry: %+v", list[i])
-			}
-			return
 		}
 		createdAt, err1 := time.Parse(time.RFC3339Nano, list[i].CreatedAt)
 		expiresAt, err2 := time.Parse(time.RFC3339Nano, created.ExpiresAt)

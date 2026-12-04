@@ -1626,21 +1626,16 @@ func TestCatalogValidation(t *testing.T) {
 		}
 	})
 
-	// reserved-transport-headers: the reference accepts the MCP transport's own header names
-	// (Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID); the decided
-	// behaviour refuses them like the other reserved names, in any case, on create and on a change
-	// of the header name.
+	// The MCP transport's own header names (Content-Type, Accept, Mcp-Session-Id,
+	// Mcp-Protocol-Version, Last-Event-ID) are refused like the other reserved names, in any case,
+	// on create and on a change of the header name.
 	t.Run("a transport header name", func(t *testing.T) {
 		for _, name := range []string{"Content-Type", "accept", "Mcp-Session-Id", "MCP-PROTOCOL-VERSION", "Last-Event-ID"} {
 			cslug := harness.Unique("transport")
 			create := admin.Do(t, "POST", "/api/servers", fakes.ServerInput(up, cslug, "shared_secret", fakes.WithHeader(name, "{secret}")))
-			if s.Fixed(harness.DevReservedTransportHeaders) {
-				catalogExpectError(t, "POST "+name, create, 422, "invalid_auth|header name "+name+" is reserved")
-				if r := admin.Do(t, "GET", "/api/servers/"+cslug, nil); r.Status != 404 {
-					t.Fatalf("a refused create made the server: %d", r.Status)
-				}
-			} else if create.Status != 201 {
-				t.Fatalf("POST %s: %d %.300s", name, create.Status, create.Body)
+			catalogExpectError(t, "POST "+name, create, 422, "invalid_auth|header name "+name+" is reserved")
+			if r := admin.Do(t, "GET", "/api/servers/"+cslug, nil); r.Status != 404 {
+				t.Fatalf("a refused create made the server: %d", r.Status)
 			}
 		}
 		pslug := harness.Unique("transport")
@@ -1648,15 +1643,11 @@ func TestCatalogValidation(t *testing.T) {
 		put := admin.Do(t, "PUT", "/api/servers/"+pslug, catalogPutBody(stored, func(b map[string]any) {
 			b["auth"] = map[string]any{"kind": "shared_secret", "header": "Mcp-Session-Id", "template": "{secret}"}
 		}))
-		if s.Fixed(harness.DevReservedTransportHeaders) {
-			catalogExpectError(t, "PUT Mcp-Session-Id", put, 422, "invalid_auth|header name Mcp-Session-Id is reserved")
-			if got := catalogGet(t, admin, pslug); !reflect.DeepEqual(got, stored) {
-				t.Fatalf("a refused update changed the server: %+v vs %+v", got, stored)
-			}
-		} else if put.Status != 200 {
-			t.Fatalf("PUT Mcp-Session-Id: %d %.300s", put.Status, put.Body)
+		catalogExpectError(t, "PUT Mcp-Session-Id", put, 422, "invalid_auth|header name Mcp-Session-Id is reserved")
+		if got := catalogGet(t, admin, pslug); !reflect.DeepEqual(got, stored) {
+			t.Fatalf("a refused update changed the server: %+v vs %+v", got, stored)
 		}
-		// A server stored with such a name saves unchanged on both.
+		// A server stored with such a name saves unchanged.
 		execSQL(t, s, `update catalog.servers set auth = jsonb_set(auth, '{header}', '"Accept"') where slug = $1`, pslug)
 		current := catalogGet(t, admin, pslug)
 		if r := admin.Do(t, "PUT", "/api/servers/"+pslug, catalogPutBody(current, func(b map[string]any) { b["name"] = "Renamed" })); r.Status != 200 {

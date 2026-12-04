@@ -68,31 +68,6 @@ func handOverCall(t *testing.T, s *harness.Stack, p connPerson, ref string) conn
 	return connResult{IsError: res.IsError, Text: catalogText(res)}
 }
 
-// handOverUpgradeRefusal is the description /mcp gives a token that migration 0011 revoked (decided
-// tokens-revoked-by-upgrade).
-func handOverUpgradeRefusal(s *harness.Stack) string {
-	return "token revoked by the upgrade to 2.2: create a new one at " + s.BaseURL + "/tokens"
-}
-
-// handOverRenewTokens gives each person a new API token through their web session, on the image the
-// stack runs now, after the swap revoked the tokens the older image made (decided
-// tokens-revoked-by-upgrade): what the person would do. Their next MCP session uses it.
-func handOverRenewTokens(t *testing.T, people ...connPerson) {
-	t.Helper()
-	for _, p := range people {
-		token := p.c.Token(t, "after-upgrade")
-		connNote(token)
-		p.lazy.mu.Lock()
-		p.lazy.token, p.lazy.open = token, nil
-		p.lazy.mu.Unlock()
-	}
-}
-
-// people are the persons whose tokens the edges use on /mcp after the switch.
-func (e *handOverEdges) people() []connPerson {
-	return []connPerson{e.expired, e.refresher, e.pending, e.late, e.noRefresh, e.noExpiry, e.farExpiry}
-}
-
 // handOverStr shows an optional text for a failure message: nil or the value.
 func handOverStr(p *string) string {
 	if p == nil {

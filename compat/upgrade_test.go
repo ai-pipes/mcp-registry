@@ -11,7 +11,7 @@ package compat_test
 // of the old image's CLI) to the CLI of the image under test (COMPAT_CLI, see harness.DefaultCLI).
 // With the default (the same image on both sides) this is a RESTART test: the app is
 // stopped and started again on its database. It is the real upgrade test when COMPAT_UPGRADE_FROM
-// names an older release: make compat sets the reference (the published 2.1.0, REFERENCE_IMAGE in
+// names an older release: make compat sets the reference (the published 2.2.0, REFERENCE_IMAGE in
 // the Makefile, CLI mcp-registry) with the image built from this tree under test, so every new
 // migration of 2.x is judged on the data the last release wrote; under make compat-reference-run
 // both sides are the reference and it is a restart test. The scenario assumes nothing about the old
@@ -33,11 +33,8 @@ package compat_test
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
-//     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-2:
-//     the migrations of this tree the old database lacks are added, nothing else);
-//   - decided tokens-revoked-by-upgrade: when the old database lacks 0011_token_expiry.sql, the
-//     member's token is refused with the upgrade's reason and the scenario goes on with a token the
-//     new image's CLI creates (the people of the edges and the rotation get new tokens too);
+//     which is pinned); schema_migrations and the key check are unchanged: this tree has no
+//     migration the last release lacks, so none is applied and the old image's tokens keep working;
 //   - the other direction: a person, a token and a server created by the new image work;
 //   - the unusual connection rows the old image leaves (handover_edges_test.go, also judged by the
 //     hand-over scenarios between the reference and the image under test): an expired row that
@@ -128,9 +125,8 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 	return snap
 }
 
-// upgradeExpectSame compares what must not change with what the old image left; migrations is
-// what schema_migrations must hold after the swap.
-func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations []string) {
+// upgradeExpectSame compares what must not change with what the old image left.
+func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
 	t.Helper()
 	if len(before.docs) == 0 {
 		t.Fatal("no documents were indexed before the swap: the comparison proves nothing")
@@ -159,8 +155,8 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations [
 	if after.quota != before.quota {
 		t.Errorf("gateway.quota changed:\nbefore\n%s\nafter\n%s", before.quota, after.quota)
 	}
-	if !slices.Equal(after.migrations, migrations) {
-		t.Errorf("schema_migrations: %v after, want %v (before: %v)", after.migrations, migrations, before.migrations)
+	if !slices.Equal(after.migrations, before.migrations) {
+		t.Errorf("schema_migrations: %v after, %v before", after.migrations, before.migrations)
 	}
 	if string(after.keyCheck) != string(before.keyCheck) {
 		t.Error("the key check was rewritten")
@@ -270,15 +266,6 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaBefore := gwQuotaCount(t, s, member.id, shared.slug)
-	// Decided tokens-revoked-by-upgrade: migration 0011 revokes every token that worked, so the
-	// tokens the old image made stop working when the database lacks it (an upgrade from 2.1; a
-	// restart of 2.2 on its own database revokes nothing). Decided migrations-2-2: the new image
-	// applies the migrations of this tree the old database lacks.
-	revokedByUpgrade := s.Fixed(harness.DevTokensRevokedByUpgrade) && !slices.Contains(before.migrations, "0011_token_expiry.sql")
-	wantMigrations := before.migrations
-	if s.Fixed(harness.DevMigrations22) {
-		wantMigrations = withTreeMigrations(t, before.migrations)
-	}
 
 	// ---- the swap ----
 	kept.keep(t, s)
@@ -300,28 +287,12 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 	})
 	catalogWaitDelivered(t, s)
 
-	if revokedByUpgrade {
-		// The member's token is refused with the reason; the member creates a new one with the new
-		// image's CLI and the scenario goes on with it. So do the people of the edges and the rotation.
-		r := identityMCPInitialize(t, s.Anonymous(), member.token)
-		want := `Bearer error="invalid_token", error_description="` + handOverUpgradeRefusal(s) + `"`
-		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != want {
-			t.Fatalf("the old image's token after the upgrade: %d %q, want 401 %q", r.Status, got, want)
-		}
-		var sub string
-		if err := s.DB.QueryRow(t.Context(), `select oidc_sub from identity.users where id = $1::uuid`, member.id).Scan(&sub); err != nil {
-			t.Fatal(err)
-		}
-		out := cliOK(t, s, "", "create-token", sub, "--name", "after-upgrade")
-		member.token = strings.SplitN(out.Stdout, "\n", 2)[0]
-		member.mcp = led.session(member.token)
-		handOverRenewTokens(t, append(edges.people(), rotation.person)...)
-	} else if r := identityMCPInitialize(t, s.Anonymous(), member.token); r.Status != 200 {
+	if r := identityMCPInitialize(t, s.Anonymous(), member.token); r.Status != 200 {
 		t.Fatalf("the old image's token after the swap: %d %.200s", r.Status, r.Body)
 	}
 
 	after := upgradeTake(t, s, member.token)
-	upgradeExpectSame(t, before, after, wantMigrations)
+	upgradeExpectSame(t, before, after)
 	if n := countSQL(t, s, `select count(*) from search.documents where embedding is null`); n != 0 {
 		t.Errorf("%d documents without an embedding after the swap", n)
 	}
