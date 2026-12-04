@@ -6,7 +6,7 @@ package compat_test
 // against an image that has only the platform layer.
 //
 // TestPlatformStartsOnReferenceDatabase: the database is created by the REFERENCE image
-// (harness.ReferenceImage: the published 2.2.0), then the app container is swapped for the image under
+// (harness.ReferenceImage: the published 2.2.1), then the app container is swapped for the image under
 // test (COMPAT_IMAGE) with the same key. That is the hand-over an operator makes when changing
 // images in place. The new image must:
 //   - start healthy, apply no migration (the ten names in platform.schema_migrations are the same

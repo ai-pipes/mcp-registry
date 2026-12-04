@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Deviation names one behaviour of the reference image (the published 2.2.0) that the image under
+// Deviation names one behaviour of the reference image (the published 2.2.1) that the image under
 // test deliberately does NOT reproduce (an owner decision). A scenario that touches it has two
 // expectations: the reference behaviour, asserted as before, and the decided behaviour, asserted
 // when the stack reports Fixed(deviation):
