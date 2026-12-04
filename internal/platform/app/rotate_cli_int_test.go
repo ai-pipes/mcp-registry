@@ -110,3 +110,24 @@ func TestCLIRotateToken(t *testing.T) {
 	}
 	eventuallyNoConnections(t, e.url)
 }
+
+// A suspended owner still gets the rotation (the operator is trusted), with the warning line of
+// create-token before the stop time.
+func TestCLIRotateTokenWarnsForASuspendedOwner(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "rot-susp", "--name", "Suspended")
+	e.ok("create-token", "rot-susp", "--name", "ci")
+	exec(t, e.url, `update identity.users set access_suspended_at = now() where oidc_sub = 'rot-susp'`)
+	r := e.run("rotate-token", "rot-susp", "--name", "ci")
+	const warning = "warning: rot-susp's access is suspended by a refused sign-in: this token is refused until they sign in again\n"
+	if r.code != 0 || !strings.HasPrefix(r.stdout, "sk_") || strings.Count(r.stdout, "\n") != 1 ||
+		!strings.HasPrefix(r.stderr, warning) || !stopLine.MatchString(strings.TrimPrefix(r.stderr, warning)) {
+		t.Fatalf("rotate-token for a suspended person: %+v", r)
+	}
+	// Not suspended: no warning.
+	exec(t, e.url, `update identity.users set access_suspended_at = null where oidc_sub = 'rot-susp'`)
+	if r := e.run("rotate-token", "rot-susp", "--name", "ci"); r.code != 0 || strings.Contains(r.stderr, "warning:") {
+		t.Fatalf("rotate-token for a person not suspended: %+v", r)
+	}
+	eventuallyNoConnections(t, e.url)
+}

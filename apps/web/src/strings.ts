@@ -133,7 +133,7 @@ export const strings = {
     rotateAria: (name: string) => `Rotate token ${name}`,
     rotateTitle: (name: string) => `Rotate token "${name}"?`,
     rotateDescription:
-      'A new token with the same name replaces this one. Update your agent with the new token before the old one stops working.',
+      'A new token with the same name replaces every live token with that name, not only this one. Update your agents with the new token before the old ones stop working.',
     graceHours: 'Old token keeps working for (hours)',
     graceHoursHint: 'From 0 (stops now) to 720. Never longer than its own expiry.',
     graceHoursInvalid: 'Enter a whole number of hours from 0 to 720',

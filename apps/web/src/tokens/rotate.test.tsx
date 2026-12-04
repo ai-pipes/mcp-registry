@@ -73,6 +73,39 @@ describe('Rotate on /tokens', () => {
     expect(document.body.textContent).not.toContain('SECRETSECRET');
   });
 
+  it('keeps the new value on screen when the refreshed list shows the old token dead', async () => {
+    let rotated = false;
+    server.use(
+      http.get('/api/tokens', () =>
+        HttpResponse.json([
+          rotated ? token('a', { expiresAt: '2020-01-01T00:00:00Z' }) : token('a'),
+        ]),
+      ),
+      http.post('/api/tokens/a/rotate', () => {
+        rotated = true;
+        return HttpResponse.json(
+          { id: 'n', prefix: 'sk_newS', token: SECRET, expiresAt: '2027-01-28T10:00:00.000Z' },
+          { status: 201 },
+        );
+      }),
+    );
+    const { user } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
+    await user.clear(field);
+    await user.type(field, '0');
+    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    // The list refresh shows the old token expired: its row has no Rotate button any more.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Rotate token tok-a' })).toBeNull(),
+    );
+    expect(screen.getByText('Expired')).toBeTruthy();
+    expect(screen.getByLabelText('Token')).toHaveProperty('value', SECRET);
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByDisplayValue(SECRET)).toBeNull());
+  });
+
   it('refuses a window outside 0..720 before sending, and shows the server refusal', async () => {
     let calls = 0;
     server.use(

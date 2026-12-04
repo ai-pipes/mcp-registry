@@ -110,9 +110,7 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
-	// ActAs is permissive for a suspended person (the operator is trusted); the token is still
-	// refused until they sign in again, which the operator is told.
-	suspended, err := idapp.IsAccessSuspended(ctx, w.deps, principal.UserID)
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
 	if err != nil {
 		return err
 	}
@@ -121,11 +119,21 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	out(cio, token)
 	out(cio, fmt.Sprintf(`claude mcp add --transport http mcp-registry %s --header "Authorization: Bearer %s"`,
 		resolveURL(w.rt.Config.PublicURL, "/mcp"), token))
-	if suspended {
-		_, _ = io.WriteString(cio.Stderr, "warning: "+p.positionals[0]+"'s access is suspended by a refused sign-in: this token is refused until they sign in again\n")
-	}
+	_, _ = io.WriteString(cio.Stderr, warning)
 	_, _ = io.WriteString(cio.Stderr, "The token is shown only once; store it now.\n")
 	return nil
+}
+
+// suspensionWarning is the warning: line create-token and rotate-token print for a person whose
+// access is suspended by a refused sign-in, or "". ActAs is permissive for such a person (the
+// operator is trusted); the token is still refused until they sign in again, which the operator
+// is told.
+func (w identityWiring) suspensionWarning(ctx context.Context, userID, sub string) (string, error) {
+	suspended, err := idapp.IsAccessSuspended(ctx, w.deps, userID)
+	if err != nil || !suspended {
+		return "", err
+	}
+	return "warning: " + sub + "'s access is suspended by a refused sign-in: this token is refused until they sign in again\n", nil
 }
 
 // rotateToken is `rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]`: stdout
@@ -164,8 +172,13 @@ func (w identityWiring) rotateToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
+	if err != nil {
+		return err
+	}
 	// The command's output is the token itself: the one place it is shown, by an explicit Reveal.
 	out(cio, t.Token.Reveal())
+	_, _ = io.WriteString(cio.Stderr, warning)
 	_, _ = fmt.Fprintf(cio.Stderr, "The earlier token(s) named \"%s\" stop working at %s.\n",
 		name, t.OldUntil.UTC().Format("2006-01-02T15:04:05.000Z"))
 	return nil

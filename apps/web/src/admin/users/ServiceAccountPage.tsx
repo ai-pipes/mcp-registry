@@ -21,7 +21,7 @@ import {
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
-import { RotateTokenDialog } from '@/tokens/RotateTokenDialog.tsx';
+import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
 import { TokenTable, isLive } from '@/tokens/TokenTable.tsx';
 import { formatGroups, parseGroups } from './groups.ts';
 import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
@@ -80,6 +80,11 @@ function GroupsEditor({ account }: { account: UserSummary }) {
 function ServiceAccountTokens({ account }: { account: UserSummary }) {
   const tokens = useUserTokens(account.id);
   const revoke = useRevokeUserToken(account.id);
+  const now = new Date();
+  const rotation = useTokenRotation(
+    queryKeys.userTokens(account.id),
+    (token) => !account.disabled && isLive(token, now),
+  );
   const [open, setOpen] = useState(false);
   let body;
   if (tokens.isError) body = <ErrorAlert error={tokens.error} />;
@@ -87,16 +92,11 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
   else if (tokens.data.length === 0)
     body = <p className="text-muted-foreground">{strings.users.noTokens}</p>;
   else {
-    const now = new Date();
     body = (
       <TokenTable
         tokens={tokens.data}
         now={now}
-        actions={(token) =>
-          !account.disabled && isLive(token, now) ? (
-            <RotateTokenDialog token={token} listKey={queryKeys.userTokens(account.id)} />
-          ) : null
-        }
+        actions={rotation.actions}
         onRevoke={async (tokenId) => {
           await revoke.mutateAsync(tokenId);
         }}
@@ -117,6 +117,7 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
         )}
       </div>
       {body}
+      {rotation.dialog}
       <CreateTokenDialog
         open={open}
         onOpenChange={setOpen}

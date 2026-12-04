@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
-import { RotateTokenDialog } from './RotateTokenDialog.tsx';
+import { useTokenRotation } from './RotateTokenDialog.tsx';
 import { TokenTable, expiringSoon, isLive } from './TokenTable.tsx';
 
 const t = strings.tokens;
@@ -29,6 +29,7 @@ export function TokensPage() {
   const tokens = useTokens();
   const revoke = useRevokeToken();
   const now = new Date();
+  const rotation = useTokenRotation(queryKeys.tokens, (token) => isLive(token, now));
   const [open, setOpen] = useState(false);
   const createButton = (
     <Button onClick={() => setOpen(true)}>
@@ -55,11 +56,7 @@ export function TokensPage() {
         <TokenTable
           tokens={tokens.data}
           now={now}
-          actions={(token) =>
-            isLive(token, now) ? (
-              <RotateTokenDialog token={token} listKey={queryKeys.tokens} />
-            ) : null
-          }
+          actions={rotation.actions}
           onRevoke={async (id) => {
             await revoke.mutateAsync(id);
             notify.success(t.revokedToast);
@@ -77,6 +74,7 @@ export function TokensPage() {
       </div>
       <p className="text-sm text-muted-foreground">{t.hint}</p>
       {body}
+      {rotation.dialog}
       <CreateTokenDialog
         open={open}
         onOpenChange={setOpen}

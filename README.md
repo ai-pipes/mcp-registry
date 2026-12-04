@@ -238,11 +238,12 @@ An administrator can do the same in the web UI: the Users page lists service acc
 `rotate-token` replaces the live tokens of one name by a new token with the same name and prints only the new token, so a cron job or a CI step can renew an agent's token without anyone copying it by hand:
 
 ```sh
-docker compose exec -T app mcp-registry rotate-token svc-ci-bot --name ci --grace-hours 2 > /run/secrets/ci_token
+docker compose exec -T app mcp-registry rotate-token svc-ci-bot --name ci --grace-hours 2 > /run/secrets/ci_token.tmp \
+  && mv /run/secrets/ci_token.tmp /run/secrets/ci_token
 # then restart the agent so it reads the new token
 ```
 
-The earlier token(s) keep working for `--grace-hours` hours (default 24, from 0 to 720; 0 stops them at once), never past their own expiry; stderr says when they stop. `--days` sets the new token's lifetime as for `create-token`. It needs at least one live token of that name (exit 1 otherwise: use `create-token` after a token has expired or been revoked). In the web UI, the **Rotate** button on a live token's row (on the Tokens page, and for an administrator on a service account's page) does the same and shows the new token once; it is `POST /api/tokens/<id>/rotate` with an optional `graceHours` and `days`. Each rotation is audited as `token.rotate`.
+The token goes to a temporary file first and replaces the agent's secret only when the command succeeded, so a failed rotation never leaves the agent with an empty file. The earlier token(s) keep working for `--grace-hours` hours (default 24, from 0 to 720; 0 stops them at once), never past their own expiry; stderr says when they stop. `--days` sets the new token's lifetime as for `create-token`. It needs at least one live token of that name (exit 1 otherwise: use `create-token` after a token has expired or been revoked). In the web UI, the **Rotate** button on a live token's row (on the Tokens page, and for an administrator on a service account's page) does the same and shows the new token once; it is `POST /api/tokens/<id>/rotate` with an optional `graceHours` and `days`. Each rotation is audited as `token.rotate`.
 
 ## Configuration
 

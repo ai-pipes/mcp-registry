@@ -193,7 +193,8 @@ type TokenRepository interface {
 	// (not revoked, expires_at after in.Now) named in.New.Name, cuts each one's expiry to
 	// domain.RotationDeadline(expiresAt, in.Now, in.Grace) and inserts in.New. No live token, and an
 	// owner unknown or disabled (a disabled owner has no live tokens after DisableTx anyway), store
-	// nothing and answer the zero RotatedTokens (Record nil).
+	// nothing and answer the zero RotatedTokens (Record nil). Two concurrent rotations of one name
+	// can each insert a new token, leaving two new live tokens; neither old token is extended.
 	Rotate(ctx context.Context, in RotateTokens) (RotatedTokens, error)
 	FindByHash(ctx context.Context, hash string) (*TokenRecord, error)
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
