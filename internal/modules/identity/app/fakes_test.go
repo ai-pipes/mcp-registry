@@ -201,14 +201,18 @@ func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) er
 
 type fakeTokens struct{ s *store }
 
-func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (app.TokenRecord, error) {
+func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (*app.TokenRecord, error) {
+	if u := r.s.userByID(t.UserID); u == nil || u.Disabled {
+		return nil, nil // as the store: no token for an unknown or disabled owner
+	}
 	r.s.nextID++
 	rec := &app.TokenRecord{
 		ID: fmt.Sprintf("tok-%d", r.s.nextID), UserID: t.UserID, Name: t.Name, Prefix: t.Prefix,
 		Hash: t.Hash, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
 	}
 	r.s.tokens = append(r.s.tokens, rec)
-	return *rec, nil
+	c := *rec
+	return &c, nil
 }
 
 func (r fakeTokens) find(match func(*app.TokenRecord) bool) *app.TokenRecord {
@@ -240,6 +244,7 @@ func (r fakeTokens) ListByUser(_ context.Context, userID string) ([]app.TokenRec
 }
 
 func (r fakeTokens) Revoke(_ context.Context, id string, at time.Time) error {
+	r.s.calls = append(r.s.calls, "tokens.revoke")
 	for _, t := range r.s.tokens {
 		if t.ID == id && t.RevokedAt == nil {
 			t.RevokedAt = &at

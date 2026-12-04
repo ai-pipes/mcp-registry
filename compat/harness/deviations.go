@@ -53,6 +53,9 @@ const (
 	DevTokensRevokedByUpgrade Deviation = "tokens-revoked-by-upgrade"
 	// DevMigrations22: 2.2 adds migrations, so 2.1 refuses a database 2.2 has started on.
 	DevMigrations22 Deviation = "migrations-2-2"
+	// DevForeignTokenNotFound: a member revoking another person's token gets the answer for an
+	// unknown token.
+	DevForeignTokenNotFound Deviation = "foreign-token-not-found"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -62,6 +65,7 @@ var AllDeviations = []DeviationInfo{
 	{DevTokenExpiry, "API tokens never expire, POST /api/tokens ignores days, create-token refuses --days, no expiresAt -> a token expires after days (default and maximum API_TOKEN_MAX_DAYS, 90), expiresAt in CreateTokenResponse and TokenSummary, create-token --days, an expired token on /mcp is 401 with WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"token expired\""},
 	{DevTokensRevokedByUpgrade, "a token keeps working across the upgrade -> migration 0011 revokes every live token (revoked_reason upgrade); /mcp answers it 401 with error_description \"token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens\""},
 	{DevMigrations22, "the image under test applies no migration to a 2.1.0 database, and 2.1.0 starts on a database it left -> 0011_token_expiry.sql (and later 2.2 files) are applied, and 2.1.0 refuses such a database with exit 1 and one fatal record"},
+	{DevForeignTokenNotFound, "DELETE /api/tokens/<id> of another person's token by a member is 403 forbidden \"not your token\" -> 404 not_found \"token not found\", the answer for an unknown token"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

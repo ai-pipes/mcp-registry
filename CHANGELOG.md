@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 
 - The MCP transport's own header names are reserved for upstream auth too: `Content-Type`, `Accept`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `Last-Event-ID`, in any case, are refused when a server is created or its header name is changed (422 `invalid_auth`, `header name <Name> is reserved`). A server already stored with such a name keeps working, and saving it with the name unchanged is accepted.
+- Revoking another person's API token as a member (`DELETE /api/tokens/<id>`) is answered 404 `not_found` `token not found`, the same as an unknown token, instead of 403 `not your token`, so token ids of other people cannot be probed. Administrators still revoke any token.
+- A token is no longer issued to a person disabled while the request was in flight: the owner's state is checked in the same statement that stores the token, and `POST /api/tokens` (or `create-token`) answers 403 `forbidden` `account is disabled`.
 
 ## [2.1.0] - 2026-12-03
 

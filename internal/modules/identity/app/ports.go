@@ -139,7 +139,9 @@ type UserRepository interface {
 
 // TokenRepository stores API tokens.
 type TokenRepository interface {
-	Insert(ctx context.Context, t NewToken) (TokenRecord, error)
+	// Insert stores t only while its owner exists and is not disabled, in one statement, so a
+	// token cannot be issued to a person disabled after the caller's checks; nil when it was not.
+	Insert(ctx context.Context, t NewToken) (*TokenRecord, error)
 	FindByHash(ctx context.Context, hash string) (*TokenRecord, error)
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
 	// ListByUser returns the person's tokens, newest first.

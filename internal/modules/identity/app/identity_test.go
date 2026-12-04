@@ -496,7 +496,7 @@ func TestRevokeToken(t *testing.T) {
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
 
-	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeForbidden); e.Message != "not your token" {
+	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeNotFound); e.Message != "token not found" {
 		t.Errorf("message %q", e.Message)
 	}
 	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, alice, "missing"), domain.CodeNotFound); e.Message != "token not found" {
@@ -514,6 +514,55 @@ func TestRevokeToken(t *testing.T) {
 	}
 	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err == nil {
 		t.Fatal("revoked token still works")
+	}
+}
+
+func TestCreateTokenForADisabledOwnerIsForbidden(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "a", []string{"mcp-users"})
+	f.Store.userByID(p.UserID).Disabled = true // disabled between the session check and the insert
+	_, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "x"})
+	if e := wantCode(t, err, domain.CodeForbidden); e.Message != "account is disabled" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if len(f.Store.tokens) != 0 {
+		t.Fatalf("tokens = %+v", f.Store.tokens)
+	}
+	if e := f.Audit.Actions("token.create"); len(e) != 0 {
+		t.Fatalf("audit = %+v", e)
+	}
+}
+
+func TestRevokeAnotherPersonsTokenIsNotFound(t *testing.T) {
+	f := newFixture()
+	alice, _ := signIn(t, f, "alice", []string{"mcp-users"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
+	f.Store.calls = nil
+	if e := wantCode(t, app.RevokeToken(ctx, f.Deps, bob, tok.ID), domain.CodeNotFound); e.Message != "token not found" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if f.Store.tokens[0].RevokedAt != nil || len(f.Store.calls) != 0 {
+		t.Fatalf("revoked = %v, calls = %v", f.Store.tokens[0].RevokedAt, f.Store.calls)
+	}
+	if e := f.Audit.Actions("token.revoke"); len(e) != 0 {
+		t.Fatalf("audit = %+v", e)
+	}
+}
+
+func TestAdminStillRevokesAnyToken(t *testing.T) {
+	f := newFixture()
+	alice, _ := signIn(t, f, "alice", []string{"mcp-users"})
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	tok, _ := app.CreateToken(ctx, f.Deps, alice, app.CreateTokenInput{Name: "x"})
+	if err := app.RevokeToken(ctx, f.Deps, root, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.tokens[0].RevokedAt == nil {
+		t.Fatal("not revoked")
+	}
+	if e := f.Audit.Actions("token.revoke"); len(e) != 1 || *e[0].ActorID != root.UserID {
+		t.Fatalf("audit = %+v", e)
 	}
 }
 

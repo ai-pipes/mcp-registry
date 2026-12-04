@@ -532,3 +532,33 @@ func TestMalformedIDsFailWhereTypeScriptHasNoGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestInsertRefusesADisabledOwner(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "disabled-owner")
+	if !must(a.Users.SetDisabled(ctx, u.ID, true)) {
+		t.Fatal("SetDisabled = false")
+	}
+	in := app.NewToken{UserID: u.ID, Name: "late", Prefix: "sk_late", Hash: strings.Repeat("d", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}
+	if got := must(a.Tokens.Insert(ctx, in)); got != nil {
+		t.Fatalf("Insert for a disabled owner = %+v", got)
+	}
+	in.UserID, in.Hash = "00000000-0000-4000-8000-000000000000", strings.Repeat("f", 64)
+	if got, err := a.Tokens.Insert(ctx, in); err != nil || got != nil {
+		t.Fatalf("Insert for an unknown owner = %+v, %v", got, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `select count(*) from identity.tokens`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("rows = %d, want 0", n)
+	}
+	// Enabled again: the same insert writes the row.
+	must(a.Users.SetDisabled(ctx, u.ID, false))
+	in.UserID, in.Hash = u.ID, strings.Repeat("d", 64)
+	if got := must(a.Tokens.Insert(ctx, in)); got == nil || got.UserID != u.ID || got.Name != "late" {
+		t.Fatalf("Insert for an enabled owner = %+v", got)
+	}
+}

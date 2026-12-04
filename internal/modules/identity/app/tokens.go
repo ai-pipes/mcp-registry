@@ -64,6 +64,9 @@ func issueToken(ctx context.Context, deps Deps, ownerID, actorID string, in Crea
 	if err != nil {
 		return CreatedToken{}, err
 	}
+	if record == nil { // the owner was disabled (or removed) after the caller's checks
+		return CreatedToken{}, domain.Err(domain.CodeForbidden, "account is disabled")
+	}
 	meta := map[string]any{"name": in.Name, "prefix": prefix, "expiresAt": isoMillis(expiresAt)}
 	for k, v := range extraMeta {
 		meta[k] = v
@@ -98,18 +101,17 @@ func ListTokens(ctx context.Context, deps Deps, principal domain.Principal) ([]T
 	return out, nil
 }
 
-// RevokeToken revokes a token of the principal, or of anyone for an admin. Revoking a revoked
-// token succeeds without a second audit record.
+// RevokeToken revokes a token of the principal, or of anyone for an admin; to a member another
+// person's token is not_found, as an unknown one. Revoking a revoked token succeeds without a
+// second audit record.
 func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id string) error {
 	token, err := deps.Tokens.FindByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if token == nil {
+	// Another person's token is answered as a missing one, so a member cannot probe token ids.
+	if token == nil || !domain.CanRevokeToken(principal, token.UserID) {
 		return domain.Err(domain.CodeNotFound, "token not found")
-	}
-	if !domain.CanRevokeToken(principal, token.UserID) {
-		return domain.Err(domain.CodeForbidden, "not your token")
 	}
 	if token.RevokedAt != nil {
 		return nil // idempotent: nothing changed, nothing to audit

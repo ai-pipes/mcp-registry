@@ -67,9 +67,9 @@ type faultyTokens struct {
 	f faults
 }
 
-func (r faultyTokens) Insert(c context.Context, t app.NewToken) (app.TokenRecord, error) {
+func (r faultyTokens) Insert(c context.Context, t app.NewToken) (*app.TokenRecord, error) {
 	if err := r.f.at("tokens.Insert"); err != nil {
-		return app.TokenRecord{}, err
+		return nil, err
 	}
 	return r.TokenRepository.Insert(c, t)
 }

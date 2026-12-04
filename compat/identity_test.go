@@ -1264,8 +1264,12 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("the token before revoking: %v", err)
 		}
 
-		// Someone else's token: not yours (403), unknown (404), not a uuid (404).
-		if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 403 || errorCode(t, r) != "forbidden|not your token" {
+		// Someone else's token: not yours (403; decided: 404, as an unknown one), unknown (404), not a uuid (404).
+		if s.Fixed(harness.DevForeignTokenNotFound) {
+			if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 404 || errorCode(t, r) != "not_found|token not found" {
+				t.Errorf("another member revokes: %d %s", r.Status, r.Body)
+			}
+		} else if r := other.Do(t, "DELETE", "/api/tokens/"+id, nil); r.Status != 403 || errorCode(t, r) != "forbidden|not your token" {
 			t.Errorf("another member revokes: %d %s", r.Status, r.Body)
 		}
 		for _, path := range []string{"/api/tokens/5b4d9c0e-0000-4000-8000-000000000000", "/api/tokens/not-a-uuid"} {

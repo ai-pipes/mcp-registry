@@ -63,8 +63,8 @@ func (s sessions) DeleteDead(context.Context, domain.SessionCutoffs) (int, error
 
 type tokens []*app.TokenRecord
 
-func (t tokens) Insert(context.Context, app.NewToken) (app.TokenRecord, error) {
-	return app.TokenRecord{}, nil
+func (t tokens) Insert(context.Context, app.NewToken) (*app.TokenRecord, error) {
+	return &app.TokenRecord{}, nil
 }
 
 func (t tokens) FindByHash(_ context.Context, h string) (*app.TokenRecord, error) {

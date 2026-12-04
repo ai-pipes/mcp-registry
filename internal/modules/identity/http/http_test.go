@@ -795,7 +795,7 @@ func TestTokens(t *testing.T) {
 	id := full["id"]
 	wantError(t, e.do("DELETE", "/api/tokens/not-a-uuid", "", withCookie(ann)), 404, "not_found", "token not found")
 	wantError(t, e.do("DELETE", "/api/tokens/00000000-0000-4000-8000-999999999999", "", withCookie(ann)), 404, "not_found", "token not found")
-	wantError(t, e.do("DELETE", "/api/tokens/"+id, "", withCookie(bob)), 403, "forbidden", "not your token")
+	wantError(t, e.do("DELETE", "/api/tokens/"+id, "", withCookie(bob)), 404, "not_found", "token not found")
 	for range 2 {
 		if r := e.do("DELETE", "/api/tokens/"+id, "", withCookie(ann)); r.StatusCode != 204 || bodyOf(t, r) != "" {
 			t.Errorf("revoke: %d", r.StatusCode)

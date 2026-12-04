@@ -29,11 +29,16 @@ func scanToken(row pgx.Row) (app.TokenRecord, error) {
 	return t, nil
 }
 
-func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (app.TokenRecord, error) {
-	return scanToken(r.pool.QueryRow(ctx, `
+// Insert writes the token only while its owner exists and is not disabled, judged in the same
+// statement, so a disable that commits between the caller's checks and the insert leaves no live
+// token behind; nil when the owner is disabled or unknown.
+func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
+	return one(scanToken(r.pool.QueryRow(ctx, `
       insert into identity.tokens (user_id, name, prefix, hash, created_at, expires_at)
-      values ($1, $2, $3, $4, $5, $6) returning `+apiRowColumns,
-		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt)))
+      select $1, $2, $3, $4, $5, $6
+      where exists (select 1 from identity.users where id = $1 and not disabled)
+      returning `+apiRowColumns,
+		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
 }
 
 func (r *pgTokenRepository) FindByHash(ctx context.Context, hash string) (*app.TokenRecord, error) {
