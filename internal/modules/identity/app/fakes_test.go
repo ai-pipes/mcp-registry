@@ -182,6 +182,10 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 	at := in.At
 	for _, u := range r.s.users {
 		if u.OIDCSub == in.Claims.Sub {
+			// As the store's where kind = 'person': a service account's row is never updated.
+			if u.Kind == domain.KindService {
+				return domain.User{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
+			}
 			u.Name, u.Email, u.Role = in.Claims.Name, in.Claims.Email, in.Role
 			u.Groups = slices.Clone(in.Claims.Groups)
 			u.LastLoginAt = &at

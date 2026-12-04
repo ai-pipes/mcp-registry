@@ -139,3 +139,19 @@ func TestAFailedPersonCheckRevokesTheIssuedGrant(t *testing.T) {
 		t.Fatalf("revoked %v", got)
 	}
 }
+
+// The write itself fails (the lock, the upsert or the commit) after the provider issued the
+// grant: nothing is stored, so the grant is revoked as a refused write's would be.
+func TestAFailedWriteRevokesTheIssuedGrant(t *testing.T) {
+	h := newHarness(t)
+	h.withRevokeURL()
+	url, _ := app.StartConnect(ctx, h.d, app.StartConnectCommand{Principal: alice, Server: "gitea"})
+	h.store.failLock = errors.New("commit failed")
+	_, err := app.CompleteConnect(ctx, h.d, app.CompleteConnectCommand{Principal: alice, State: kernel.NewSecret(stateOf(url)), Code: kernel.NewSecret("the-code")})
+	if !errors.Is(err, h.store.failLock) || h.store.size() != 0 || len(h.audit.all()) != 0 {
+		t.Fatalf("err = %v, rows %d, audit %s", err, h.store.size(), h.audit.text())
+	}
+	if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) {
+		t.Fatalf("revoked %v, want the issued grant", got)
+	}
+}

@@ -127,7 +127,7 @@ describe('UsersPage with service accounts', () => {
     await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
     expect(
-      await within(dialog).findByText('A service account with this name already exists.'),
+      await within(dialog).findByText('This name is already in use. Choose another.'),
     ).toBeTruthy();
   });
 });
@@ -380,5 +380,169 @@ describe('ServiceAccountPage connections', () => {
     renderAccountPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull();
+  });
+});
+
+/** A promise and the function that settles it. */
+function deferred() {
+  let settle: (() => void) | undefined;
+  const promise = new Promise<void>((r) => {
+    settle = r;
+  });
+  return { promise, resolve: () => settle?.() };
+}
+
+/** The element `input` names in `aria-describedby` that says `text`. */
+function describedBy(input: HTMLElement, text: string) {
+  const ids = (input.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean);
+  return ids.map((id) => document.getElementById(id)?.textContent ?? '').find((t) => t === text);
+}
+
+const groupRefusal = () =>
+  HttpResponse.json(
+    { error: { code: 'invalid_input', message: 'a group name has at most 200 characters' } },
+    { status: 422 },
+  );
+
+describe('service account forms and pages', () => {
+  it('opens the new account page without a "not found" while the list reloads', async () => {
+    let created = false;
+    const { promise: held, resolve: release } = deferred();
+    server.use(
+      http.get('/api/users', async () => {
+        if (!created) return HttpResponse.json([person]);
+        await held;
+        return HttpResponse.json([person, bot]);
+      }),
+      http.post('/api/users/service-accounts', () => {
+        created = true;
+        return HttpResponse.json(bot, { status: 201 });
+      }),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+    );
+    const { user, router } = renderWithApp(
+      [
+        { path: '/admin/users', element: <UsersPage /> },
+        { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
+      ],
+      { route: '/admin/users' },
+    );
+    await user.click(await screen.findByRole('button', { name: 'New service account' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/service-accounts/s1'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
+    expect(screen.queryByText('Service account not found')).toBeNull();
+    release();
+  });
+
+  it('shows a refused group under the Groups field of the dialog', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([person])),
+      http.post('/api/users/service-accounts', groupRefusal),
+    );
+    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    await user.click(await screen.findByRole('button', { name: 'New service account' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
+    await user.type(within(dialog).getByLabelText('Groups'), 'x'.repeat(201));
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    const groups = within(dialog).getByLabelText('Groups');
+    await waitFor(() => expect(groups.getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(groups, 'a group name has at most 200 characters')).toBeTruthy();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a refused name under the Name field of the dialog', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([person])),
+      http.post('/api/users/service-accounts', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'invalid_input',
+              message: 'service account name must contain a letter or digit',
+            },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    await user.click(await screen.findByRole('button', { name: 'New service account' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), '!!!');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    const name = within(dialog).getByLabelText('Name');
+    await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(name, 'service account name must contain a letter or digit')).toBeTruthy();
+  });
+
+  it('shows a refused group under the Groups field of the account page', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([bot])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+      http.put('/api/users/s1/groups', groupRefusal),
+    );
+    const { user } = renderAccountPage();
+    const input = await screen.findByLabelText('Groups');
+    await user.type(input, ', ' + 'x'.repeat(201));
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(input, 'a group name has at most 200 characters')).toBeTruthy();
+  });
+
+  it('shows a connect error that comes back for a disabled account', async () => {
+    let asked = false;
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...bot, disabled: true }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => {
+        asked = true;
+        return HttpResponse.json([]);
+      }),
+    );
+    const { router } = renderWithApp(<ServiceAccountPage />, {
+      route: '/admin/service-accounts/s1?error=unauthenticated',
+      path: '/admin/service-accounts/:id',
+    });
+    expect(
+      await screen.findByText(
+        'The connection was not saved: the service account was disabled while it was being connected.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Your session expired/)).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull();
+    expect(asked).toBe(false);
+  });
+
+  it('clears ?connected= for a disabled account, whose list is not read', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...bot, disabled: true }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+    );
+    const { router } = renderWithApp(<ServiceAccountPage />, {
+      route: '/admin/service-accounts/s1?connected=gitea',
+      path: '/admin/service-accounts/:id',
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('says on the account page that the account, not the session, refused the connection', async () => {
+    useBot();
+    renderWithApp(<ServiceAccountPage />, {
+      route: '/admin/service-accounts/s1?error=not_found',
+      path: '/admin/service-accounts/:id',
+    });
+    expect(
+      await screen.findByText(
+        'The server is not available to this service account, or the account was disabled.',
+      ),
+    ).toBeTruthy();
   });
 });

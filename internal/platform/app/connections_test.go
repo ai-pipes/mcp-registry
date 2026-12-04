@@ -120,15 +120,15 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 		if got := do(withToken); got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), tokenRefusal) {
 			t.Errorf("%s %s with an sk_ token: %d %s, want 401 %q", r.Method, r.Path, got.Code, got.Body, tokenRefusal)
 		}
-		both := func(q *http.Request) { sessionOf("mcp_session", adminCookie)(q); withToken(q) }
+		both := func(q *http.Request) { sessionOf(sessionCookie, adminCookie)(q); withToken(q) }
 		if got := do(both); got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), tokenRefusal) {
 			t.Errorf("%s %s with a token and a session: %d %s, want 401 %q", r.Method, r.Path, got.Code, got.Body, tokenRefusal)
 		}
 		if adminOnly {
-			if got := do(sessionOf("mcp_session", memberCookie)); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "admin only") {
+			if got := do(sessionOf(sessionCookie, memberCookie)); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "admin only") {
 				t.Errorf("%s %s as a member: %d %s, want 403 admin only", r.Method, r.Path, got.Code, got.Body)
 			}
-			if got := do(sessionOf("mcp_session", adminCookie)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
+			if got := do(sessionOf(sessionCookie, adminCookie)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
 				t.Errorf("%s %s as an admin: %d", r.Method, r.Path, got)
 			}
 			continue
@@ -136,7 +136,7 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 		// A person's own connections are everyone's: a member and an admin pass the guard (over empty
 		// stores a handler answers a not-found, a validation error or a list, never a refusal or a crash).
 		for _, c := range []string{memberCookie, adminCookie} {
-			if got := do(sessionOf("mcp_session", c)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
+			if got := do(sessionOf(sessionCookie, c)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
 				t.Errorf("%s %s with session %s: %d", r.Method, r.Path, c, got)
 			}
 		}
@@ -145,11 +145,27 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 	if got := e.do("GET", "/api/connections/x/unknown", "", "198.51.100.1", nil).Code; got != http.StatusUnauthorized {
 		t.Errorf("unknown path without a session: %d", got)
 	}
+	// The same for a service account's connections, whose guard is identity's prefix of /api/users
+	// (the routes declare none): nobody is 401, a member 403, and only an admin reaches the 404.
+	unknown := "/api/users/00000000-0000-4000-8000-000000000001/connections/gitea/unknown"
+	for _, c := range []struct {
+		who  string
+		mod  func(*http.Request)
+		want int
+	}{
+		{"nobody", nil, http.StatusUnauthorized},
+		{"a member", sessionOf(sessionCookie, memberCookie), http.StatusForbidden},
+		{"an admin", sessionOf(sessionCookie, adminCookie), http.StatusNotFound},
+	} {
+		if got := e.do("POST", unknown, `{}`, "198.51.100.1", c.mod).Code; got != c.want {
+			t.Errorf("unknown path under /api/users as %s: %d, want %d", c.who, got, c.want)
+		}
+	}
 }
 
 func TestPlatformMiddlewareAppliesToConnectionsRoutes(t *testing.T) {
 	e := newWiringEnv(t)
-	member := sessionOf("mcp_session", memberCookie)
+	member := sessionOf(sessionCookie, memberCookie)
 	foreign := func(r *http.Request) { member(r); r.Header.Set("Origin", "https://evil.example") }
 	if got := e.do("POST", "/api/connections/gitea/start", `{}`, "198.51.100.1", foreign).Code; got != http.StatusForbidden {
 		t.Errorf("a foreign Origin: %d, want 403", got)

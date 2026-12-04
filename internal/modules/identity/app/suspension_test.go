@@ -207,12 +207,24 @@ func TestProvisioningASuspendedPersonLiftsTheSuspension(t *testing.T) {
 	f := newFixture()
 	_, tok := memberWithToken(t, f)
 	refuseLogin(t, f)
+	f.Audit.Entries = nil
 	provision(t, f, "sub-1", "Anna", app.RoleKeep)
 	if got := onlyUser(t, f).AccessSuspendedAt; got != nil {
 		t.Fatalf("accessSuspendedAt = %v after create-user", got)
 	}
 	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
 		t.Fatal(err)
+	}
+	// The lift is recorded as a sign-in's is, by the operator (no actor), for the person.
+	restored := f.Audit.Actions("auth.access_restored")
+	if len(restored) != 1 || restored[0].ActorID != nil || restored[0].Target == nil ||
+		*restored[0].Target != onlyUser(t, f).ID || len(restored[0].Meta) != 1 || restored[0].Meta["via"] != "cli" {
+		t.Fatalf("restore audit = %+v", restored)
+	}
+	// create-user again restores nothing and records nothing more.
+	provision(t, f, "sub-1", "Anna", app.RoleKeep)
+	if n := len(f.Audit.Actions("auth.access_restored")); n != 1 {
+		t.Fatalf("auth.access_restored records = %d, want 1", n)
 	}
 }
 
@@ -384,5 +396,61 @@ func TestAuthenticateTokenAcceptsAnOldLoginWithoutTheSetting(t *testing.T) {
 	f.Clock.Advance(60 * 24 * time.Hour)
 	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A suspended owner whose last sign-in is also too old: the suspension is what the token's caller
+// is told (it is the one a sign-in lifts first and the more specific one); a sign-in lifts both.
+func TestASuspendedOwnerWhoseLoginIsTooOldIsToldAboutTheSuspension(t *testing.T) {
+	f := newFixture()
+	f.Deps.MaxLoginAge = 24 * time.Hour
+	_, tok := memberWithToken(t, f)
+	refuseLogin(t, f)
+	f.Clock.Advance(48 * time.Hour)
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	if e := wantCode(t, err, domain.CodeInvalidToken); e.Challenge != suspendedText || e.Message != suspendedText {
+		t.Fatalf("error = %+v", e)
+	}
+	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("after a sign-in: %v", err)
+	}
+}
+
+// A sign-in link counts as a sign-in for OIDC_MAX_LOGIN_AGE_DAYS: it renews the last sign-in, so a
+// token refused as too old works again.
+func TestALinkSignInLiftsTheLoginAgeRefusal(t *testing.T) {
+	f := newFixture()
+	f.Deps.MaxLoginAge = 24 * time.Hour
+	_, tok := memberWithToken(t, f)
+	f.Clock.Advance(25 * time.Hour)
+	_, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	if e := wantCode(t, err, domain.CodeInvalidToken); e.Challenge != loginTooOldText {
+		t.Fatalf("error = %+v", e)
+	}
+	link := issue(t, f, "sub-1")
+	if _, err := redeem(f, link.Code.Reveal(), "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("after a link sign-in: %v", err)
+	}
+}
+
+// create-user renews the last sign-in too (the upsert writes last_login_at), so it lifts the
+// login-age refusal as it lifts a suspension.
+func TestProvisioningRenewsTheLoginAge(t *testing.T) {
+	f := newFixture()
+	f.Deps.MaxLoginAge = 24 * time.Hour
+	_, tok := memberWithToken(t, f)
+	f.Clock.Advance(25 * time.Hour)
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err == nil {
+		t.Fatal("a token of a too old sign-in was accepted")
+	}
+	provision(t, f, "sub-1", "Anna", app.RoleKeep)
+	if _, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip"); err != nil {
+		t.Fatalf("after create-user: %v", err)
 	}
 }

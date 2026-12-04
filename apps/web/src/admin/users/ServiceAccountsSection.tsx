@@ -8,7 +8,6 @@ import { PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -33,7 +32,7 @@ import {
 } from '@/components/ui/table';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
-import { parseGroups } from './groups.ts';
+import { parseGroups, refusedField } from './groups.ts';
 
 const t = strings.serviceAccounts;
 
@@ -47,8 +46,13 @@ function useCreateServiceAccount() {
   return useMutation({
     mutationFn: (body: CreateServiceAccountRequest) =>
       api.post('/api/users/service-accounts', body, UserSummary),
-    onSuccess: () => {
+    onSuccess: (created) => {
       notify.success(t.createdToast);
+      // The account's page reads the list: put the account in it before the page opens (otherwise
+      // the page says "not found" until the list is read again), then read it again.
+      client.setQueryData<UserSummaryType[]>(queryKeys.users, (users) =>
+        users === undefined ? users : [...users.filter((u) => u.id !== created.id), created],
+      );
       void client.invalidateQueries({ queryKey: queryKeys.users });
     },
   });
@@ -66,11 +70,16 @@ function CreateServiceAccountDialog({
   const nameErrorId = `${nameId}-error`;
   const groupsId = `${nameId}-groups`;
   const groupsHintId = `${groupsId}-hint`;
+  const groupsErrorId = `${groupsId}-error`;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState(false);
   const [groups, setGroups] = useState('');
   const create = useCreateServiceAccount();
   const navigate = useNavigate();
+  // A refused name or group (422) is shown under its field.
+  const refused = create.isError ? refusedField(create.error) : undefined;
+  const nameMessage = nameError ? t.nameRequired : refused?.field === 'name' ? refused.message : '';
+  const groupsMessage = refused?.field === 'groups' ? refused.message : '';
 
   function change(next: boolean) {
     if (create.isPending) return;
@@ -111,13 +120,13 @@ function CreateServiceAccountDialog({
               value={name}
               maxLength={100}
               placeholder={t.namePlaceholder}
-              aria-invalid={nameError || undefined}
-              aria-describedby={nameError ? nameErrorId : undefined}
+              aria-invalid={nameMessage !== '' || undefined}
+              aria-describedby={nameMessage !== '' ? nameErrorId : undefined}
               onChange={(e) => setName(e.target.value)}
             />
-            {nameError && (
+            {nameMessage !== '' && (
               <p id={nameErrorId} className="text-sm text-destructive">
-                {t.nameRequired}
+                {nameMessage}
               </p>
             )}
           </div>
@@ -127,24 +136,22 @@ function CreateServiceAccountDialog({
               id={groupsId}
               value={groups}
               placeholder={t.groupsPlaceholder}
-              aria-describedby={groupsHintId}
+              aria-invalid={groupsMessage !== '' || undefined}
+              aria-describedby={
+                groupsMessage !== '' ? `${groupsHintId} ${groupsErrorId}` : groupsHintId
+              }
               onChange={(e) => setGroups(e.target.value)}
             />
             <p id={groupsHintId} className="text-sm text-muted-foreground">
               {t.groupsHint}
             </p>
+            {groupsMessage !== '' && (
+              <p id={groupsErrorId} className="text-sm text-destructive">
+                {groupsMessage}
+              </p>
+            )}
           </div>
-          {create.isError && (
-            <ErrorAlert
-              error={create.error}
-              // A refused name or group (422) says what is wrong with it.
-              message={
-                isApiError(create.error) && create.error.status === 422
-                  ? create.error.message
-                  : undefined
-              }
-            />
-          )}
+          {create.isError && refused === undefined && <ErrorAlert error={create.error} />}
           <DialogFooter>
             <Button
               type="button"

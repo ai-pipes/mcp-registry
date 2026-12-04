@@ -704,6 +704,29 @@ func countTokens(t *testing.T, pool *pgxpool.Pool, userID string, live bool) int
 	return n
 }
 
+// waitForALockWait returns once a session of this database is blocked by another one's lock
+// (pg_blocking_pids), the observable state the racing tests need before they commit the holder:
+// a fixed pause would pass for a statement that never reached the lock (it ran slowly) and fail
+// on a loaded host. Ten seconds without one fails the test.
+func waitForALockWait(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(context.Background(), `select count(*) from pg_stat_activity
+			where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no statement is waiting for a lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // A disable that has updated the owner row but not committed holds the insert back; once it
 // commits, the insert sees the disabled owner and stores nothing.
 func TestInsertWaitsForAnUncommittedDisable(t *testing.T) {
@@ -727,10 +750,11 @@ func TestInsertWaitsForAnUncommittedDisable(t *testing.T) {
 		rec, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "race", Prefix: "sk_race", Hash: strings.Repeat("r", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)})
 		done <- result{rec, err}
 	}()
+	waitForALockWait(t, pool)
 	select {
 	case r := <-done:
 		t.Fatalf("Insert returned before the disable committed: %+v, %v", r.rec, r.err)
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -782,10 +806,11 @@ func TestDisableWaitsForAnInsertThatLockedTheOwner(t *testing.T) {
 		}
 		done <- dtx.Commit(ctx)
 	}()
+	waitForALockWait(t, pool)
 	select {
 	case err := <-done:
 		t.Fatalf("the disable finished while the insert held the owner: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)

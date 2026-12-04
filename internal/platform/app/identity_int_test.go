@@ -101,7 +101,7 @@ func call(t *testing.T, method, url, cookie string, body any, header ...string) 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: "mcp_session", Value: cookie}) //nolint:gosec // G124: a request cookie of a test client; attributes only matter on Set-Cookie
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie}) //nolint:gosec // G124: a request cookie of a test client; attributes only matter on Set-Cookie
 	}
 	for i := 0; i+1 < len(header); i += 2 {
 		req.Header.Set(header[i], header[i+1])
@@ -123,7 +123,7 @@ func (s *realServer) signIn(code string) string {
 		s.t.Fatalf("POST /api/auth/link: %d %s", status, body)
 	}
 	for _, c := range (&http.Response{Header: h}).Cookies() {
-		if c.Name == "mcp_session" && c.Value != "" {
+		if c.Name == sessionCookie && c.Value != "" {
 			return c.Value
 		}
 	}

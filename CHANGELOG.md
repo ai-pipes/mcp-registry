@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [2.2.1] - Unreleased
+
+### Changed
+
+- `create-user` that lifts a suspension (a person suspended by a refused OIDC sign-in) now records it as `auth.access_restored` too, with no actor, the person as the target and meta `via: cli`, after the `user.provision` record.
+- Creating a service account whose sub a person already holds is refused with the same `service_account_exists` (409, exit 1) but the text `the name "<name>" is taken: its sub "<sub>" is already in use` instead of calling the person a service account. The web UI's text for that refusal no longer says it is a service account either.
+- Web UI: after "New service account" the account's page opens without showing "Service account not found" for a moment; a name or groups refused by the server (422) is shown under its field in the dialog and in the account page's groups editor; an OAuth connect that comes back for a service account disabled meanwhile now shows its error on the account's page, saying the account (not the administrator's session) refused it; a sign-in link refused because `LOGIN_LINKS=off` says so instead of "Sign-in failed".
+
+### Fixed
+
+- An OIDC sign-in that races the creation of a service account of the same sub is refused with `not_allowed` and audited as `auth.login_failed` (meta `reason: service_account`, `sub`), like a sign-in with a service account's sub, instead of failing with an unexpected error.
+- When storing a new connection fails after the provider issued the grant (the database lock, write or commit fails), the grant is revoked at the provider, as it is when the person turns out to be disabled.
+
+### Security
+
+- Documented: the session rows created under the other cookie name (`mcp_session` before the 2.2.0 rename to `__Host-mcp_session`, or the reverse after switching `COOKIE_SECURE`) are not ended on the server when the name changes; they stay until their idle or absolute limit and the daily `session-retention` prunes them, and switching `COOKIE_SECURE` back makes such a session valid again for a browser that kept the cookie. "Sign out everywhere" ends them. SECURITY.md describes the cookie prefixes.
+
 ## [2.2.0] - 2026-12-04
 
 **Upgrading to 2.2.0 revokes every API token, and there is no going back to 2.1.x without the dump taken before the upgrade.** 2.2.0 adds the first database migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse that database ("the database was migrated by a newer version of mcp-registry"), so take a dump before upgrading. With `COOKIE_SECURE=true` (the default) everyone also signs in to the web UI again after the upgrade, because the session cookie is renamed to `__Host-mcp_session`.

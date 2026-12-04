@@ -308,7 +308,7 @@ func (e *conEnv) noRedirect(path, cookie string) (int, string) {
 		e.t.Fatal(err)
 	}
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: "mcp_session", Value: cookie}) //nolint:gosec // G124: a request cookie of a test client
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie}) //nolint:gosec // G124: a request cookie of a test client
 	}
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := c.Do(req)

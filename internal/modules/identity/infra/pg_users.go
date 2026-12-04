@@ -73,7 +73,9 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
 }
 
 // CreateServiceAccount inserts a service account unless its sub is taken; on a conflict nothing
-// is written and created is false.
+// is written and created is false. The conflict is the unique constraint on identity.users.oidc_sub
+// (0002_identity.sql), one namespace for people and service accounts: a person's sub is taken too,
+// and two concurrent creations of one name store one row.
 func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
 	u, err := scanUser(r.pool.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, owner_id)

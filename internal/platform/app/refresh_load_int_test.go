@@ -117,7 +117,7 @@ func TestRefreshUnderHungProviderKeepsThePoolUsable(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			req, _ := http.NewRequest("GET", g.rs.base+"/api/catalog", nil)
-			req.AddCookie(&http.Cookie{Name: "mcp_session", Value: alice.cookie}) //nolint:gosec // G124: a request cookie of a test client
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: alice.cookie}) //nolint:gosec // G124: a request cookie of a test client
 			probes[i] = probeOnce("GET /api/catalog", req)
 		}()
 	}

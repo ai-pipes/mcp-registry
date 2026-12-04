@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -65,9 +66,60 @@ func TestCreateServiceAccountTwiceIsAConflict(t *testing.T) {
 		t.Fatalf("users = %d, audit = %+v", len(f.Store.users), f.Audit.Entries)
 	}
 	// A person holding that sub is a conflict as well, and stays a person.
+	// The text then names no service account (there is none): it says the sub is in use.
 	person(t, f, "svc-other", false)
+	f.Audit.Entries = nil
 	_, err = app.CreateServiceAccount(ctx, f.Deps, app.CreateServiceAccountInput{Name: "Other"})
-	_ = wantCode(t, err, domain.CodeServiceAccountExists)
+	e = wantCode(t, err, domain.CodeServiceAccountExists)
+	if e.Message != `the name "Other" is taken: its sub "svc-other" is already in use` {
+		t.Fatalf("message = %q", e.Message)
+	}
+	if got := f.Store.users[1]; got.Kind != domain.KindPerson || len(f.Audit.Entries) != 0 {
+		t.Fatalf("person = %+v, audit = %+v", got, f.Audit.Entries)
+	}
+}
+
+// hiddenSubs is a store whose FindBySub does not see the service account a race creates right
+// after the read: the upsert that follows is the first to meet it.
+type hiddenSubs struct{ app.UserRepository }
+
+func (hiddenSubs) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
+
+func TestOIDCLoginRacingAServiceAccountCreationIsNotAllowed(t *testing.T) {
+	f := newFixture()
+	svc := serviceAccount(t, f, "CI Bot")
+	f.Deps.Users = hiddenSubs{f.Deps.Users}
+	f.Audit.Entries = nil
+	f.OIDC.Next = &domain.OIDCClaims{Sub: "svc-ci-bot", Name: "Mallory", Groups: []string{"mcp-users"}}
+	state := start(t, f, "/").Query().Get("state")
+	_, err := callback(f, state, "1.1.1.1")
+	e := wantCode(t, err, domain.CodeNotAllowed)
+	if e.Message != "service accounts cannot sign in" {
+		t.Fatalf("message = %q", e.Message)
+	}
+	failed := f.Audit.Actions("auth.login_failed")
+	if len(failed) != 1 || failed[0].ActorID != nil || failed[0].Target != nil ||
+		len(failed[0].Meta) != 2 || failed[0].Meta["reason"] != "service_account" || failed[0].Meta["sub"] != "svc-ci-bot" {
+		t.Fatalf("audit = %+v", failed)
+	}
+	if len(f.Audit.Entries) != 1 || len(f.Store.sessions) != 0 {
+		t.Fatalf("audit = %+v, sessions = %d", f.Audit.Entries, len(f.Store.sessions))
+	}
+	if got := f.Store.users[0]; got.ID != svc.ID || got.Name != "CI Bot" || got.LastLoginAt != nil {
+		t.Fatalf("service account changed: %+v", got)
+	}
+}
+
+func TestTheFakeUpsertNeverChangesAServiceAccount(t *testing.T) {
+	f := newFixture()
+	serviceAccount(t, f, "CI Bot")
+	_, err := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: "svc-ci-bot", Name: "Mallory"}, Role: domain.RoleAdmin, At: f.Clock.Now(),
+	})
+	_ = wantCode(t, err, domain.CodeServiceAccount)
+	if got := f.Store.users[0]; got.Name != "CI Bot" || got.Role != domain.RoleMember || got.LastLoginAt != nil {
+		t.Fatalf("service account changed: %+v", got)
+	}
 }
 
 func TestCreateServiceAccountRefusesABadNameOrGroups(t *testing.T) {

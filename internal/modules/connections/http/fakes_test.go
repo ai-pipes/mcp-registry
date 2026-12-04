@@ -42,9 +42,14 @@ func adminPerson(id string) identity.Principal {
 }
 
 // The people of the tests are signed in by a cookie "sid=<user id>"; root and root2 are admins.
+// It is shared by every env of the package and never written: a test that needs a disabled person
+// uses its env's enabledPeople, never this map.
 var people = map[string]identity.Principal{"alice": person("alice"), "bob": person("bob"), "root": adminPerson("root"), "root2": adminPerson("root2")}
 
-// accounts is identity's ServiceAccountPrincipal over one service account, svc.
+// accounts is identity's ServiceAccountPrincipal over one service account, svc. It is shared by
+// every env and knows no disabled account (env.people disables a person for the use cases' own
+// checks, not for this lookup): the refusal of a disabled account (not_found) is judged by the app
+// tests (serviceaccount_test.go), not here.
 type accounts struct{}
 
 func (accounts) ServiceAccount(_ context.Context, id string) (identity.Principal, error) {

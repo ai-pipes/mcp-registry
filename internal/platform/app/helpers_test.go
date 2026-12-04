@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	idhttp "github.com/ai-pipes/mcp-registry/internal/modules/identity/http"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 )
 
@@ -84,3 +86,10 @@ func (l *logBuf) messages(t *testing.T) []string {
 	}
 	return out
 }
+
+// The cookie names with COOKIE_SECURE off, which the test compositions run with: the session
+// (identity.SessionCookieName) and the login binding (idhttp.LoginCookieName), never spelled out.
+var (
+	sessionCookie = identity.SessionCookieName(false)
+	loginCookie   = idhttp.LoginCookieName(false)
+)
