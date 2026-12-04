@@ -555,7 +555,7 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 **Within 2.0.x and 2.1.x.** No 2.0.x or 2.1.x release adds a migration, so an earlier one starts on a database a later one has used, with the same key, and keeps its people, tokens, sessions, connections and catalog. It holds as long as no release with a migration has run on the database; take the backup anyway. Start the older image as in "Upgrading", step 2, with its tag.
 
-**From 2.2.0.** 2.2.0 adds the first migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse it; going back means restoring the dump taken before the upgrade, as below.
+**From 2.2.0.** 2.2.0 adds the first migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse it. There is no rollback to 2.1.x without the dump taken before the upgrade: going back means restoring it, as below.
 
 **After a migration.** A database that a newer version has migrated is refused by an older one: the server logs `the database was migrated by a newer version of mcp-registry (unknown migration: ...)` and exits with code 1 (Compose keeps restarting it; the CLI fails the same way). Going back means restoring the dump taken before the upgrade, which discards everything written since. Stop the app, recreate the database, restore, start the old version (use the `docker compose` of your layout as above):
 
