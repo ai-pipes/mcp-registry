@@ -27,6 +27,9 @@ type IssuedLink struct {
 // is refused (service_account). Only the code's
 // hash is kept. At most one link per person stays live: an earlier one stops working.
 func IssueLoginLink(ctx context.Context, deps Deps, in IssueLoginLinkInput) (IssuedLink, error) {
+	if deps.LinksDisabled {
+		return IssuedLink{}, errLinksDisabled()
+	}
 	user, err := deps.Users.FindBySub(ctx, in.Sub)
 	if err != nil {
 		return IssuedLink{}, err
@@ -77,6 +80,9 @@ type CompleteLinkLoginInput struct {
 // limiter, and a locked limiter turns any refusal into rate_limited. Success never touches the
 // limiter, so a valid code works from a locked-out address.
 func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput) (string, error) {
+	if deps.LinksDisabled {
+		return "", errLinksDisabled() // before the limiter, the store and the audit: nothing is spent
+	}
 	if !domain.LooksLikeLoginCode(in.Code.Reveal()) {
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeInvalidLink, nil)
 	}
@@ -136,6 +142,8 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 	return sessionID, nil
 }
 
+func errLinksDisabled() error { return domain.Err(domain.CodeNotFound, "login links are disabled") }
+
 // consumedLink says a link was actually consumed; actorID is the person it belonged to, nil when
 // they no longer exist.
 type consumedLink struct{ actorID *string }
@@ -182,6 +190,9 @@ func LocalAdminEnabled(ctx context.Context, deps Deps) (bool, error) {
 // provisioning or of the store is returned. Two replicas starting on an empty database both
 // provision; the first replica's logged link may be dead, recovery is `login-link local-admin`.
 func BootstrapLocalAdmin(ctx context.Context, deps Deps) (code string, issued bool, err error) {
+	if deps.LinksDisabled {
+		return "", false, nil
+	}
 	users, err := deps.Users.List(ctx)
 	if err != nil {
 		return "", false, err

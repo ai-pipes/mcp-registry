@@ -491,3 +491,14 @@ func TestCLICreateServiceAccount(t *testing.T) {
 		t.Errorf("usage order: %s", usage)
 	}
 }
+
+func TestCLILoginLinkRefusedWhenLinksAreOff(t *testing.T) {
+	e := newCLIEnv(t)
+	e.cfg.LoginLinks = "off"
+	for _, sub := range []string{"someone", "ghost"} { // the setting is judged before the lookup
+		r := e.run("login-link", sub)
+		if r.code != 1 || r.stdout != "" || r.stderr != "error: login links are disabled (LOGIN_LINKS=off)\n" {
+			t.Errorf("login-link %s: %+v", sub, r)
+		}
+	}
+}

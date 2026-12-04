@@ -315,7 +315,7 @@ func TestNoFirstStartWithOIDC(t *testing.T) {
 		t.Errorf("users: %d", n)
 	}
 	status, body, _ := call(t, "GET", s.base+"/api/auth/methods", "", nil)
-	if status != 200 || string(body) != `{"oidc":true}` {
+	if status != 200 || string(body) != `{"links":true,"oidc":true}` {
 		t.Errorf("methods: %d %s", status, body)
 	}
 	// The provider is down: login answers with the redirect, not with a failure of the server.

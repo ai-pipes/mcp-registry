@@ -75,6 +75,8 @@ export const strings = {
     switchConfirm: 'Sign in with the link',
     switchCancel: 'Stay signed in',
     localCommand: 'mcp-registry login-link <sub>',
+    linksDisabled: 'Sign-in links are disabled on this server.',
+    linksDisabledBack: 'Back to sign-in',
     errorTitle: 'Sign-in failed',
     errors: {
       invalid_state: 'The sign-in attempt expired or was interrupted. Try signing in again.',

@@ -692,3 +692,26 @@ func TestOIDCMaxLoginAgeDaysWithoutOIDCIsNotAnError(t *testing.T) {
 		t.Fatalf("got %+v, %v", c, err)
 	}
 }
+
+func TestLoginLinksSetting(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.LoginLinks != "auto" {
+		t.Fatalf("default: %v %q", err, c.LoginLinks)
+	}
+	c, err = config.Load(baseEnv(t).with("LOGIN_LINKS", "off"), noFiles)
+	if err != nil || c.LoginLinks != "off" {
+		t.Fatalf("off with OIDC: %v %q", err, c.LoginLinks)
+	}
+	_, err = config.Load(baseEnv(t).with("LOGIN_LINKS", "on"), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "LOGIN_LINKS") || !strings.Contains(err.Error(), "must be auto or off") {
+		t.Fatalf("on: %v", err)
+	}
+	noOIDC := baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET")
+	_, err = config.Load(noOIDC.with("LOGIN_LINKS", "off"), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "LOGIN_LINKS=off needs OIDC: nobody could sign in") {
+		t.Fatalf("off without OIDC: %v", err)
+	}
+	if _, err = config.Load(noOIDC.with("LOGIN_LINKS", "auto"), noFiles); err != nil {
+		t.Fatal(err)
+	}
+}

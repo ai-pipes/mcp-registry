@@ -1,4 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { AuthMethods } from '@mcp/contracts';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
@@ -25,7 +26,7 @@ function codeFrom(hash: string): string | null {
   return code === '' ? null : code;
 }
 
-type Phase = 'idle' | 'waiting' | 'confirm' | 'sending';
+type Phase = 'idle' | 'waiting' | 'confirm' | 'sending' | 'disabled';
 
 /**
  * Exchanges the one-time code of `<origin>/login#link=<code>` for a session. Sits above
@@ -108,10 +109,37 @@ export function LinkLogin() {
     finish(`/?loginError=${encodeURIComponent(error)}`);
   });
 
+  // The server may have sign-in links switched off (LOGIN_LINKS=off): then the code is dropped
+  // without any request. A methods request that fails counts as links on; the server decides.
+  const methods = useQuery({
+    queryKey: ['auth', 'methods'],
+    queryFn: () => api.get('/api/auth/methods', AuthMethods),
+    retry: false,
+    enabled: phase === 'waiting',
+  });
+  const linksOff = methods.data?.links === false;
+
   useEffect(() => {
     if (phase !== 'waiting' || status === 'loading' || held.current === null) return;
+    if (methods.isPending) return;
+    if (linksOff) {
+      held.current = null;
+      setPhase('disabled');
+      return;
+    }
     setPhase('confirm');
-  }, [phase, status]);
+  }, [phase, status, methods.isPending, linksOff]);
+
+  if (phase === 'disabled') {
+    return (
+      <ConfirmCard
+        title={strings.login.title}
+        hint={strings.login.linksDisabled}
+        cancelLabel={strings.login.linksDisabledBack}
+        onCancel={() => finish(status === 'signed-out' ? '/' : '/catalog')}
+      />
+    );
+  }
 
   if (phase === 'confirm') {
     const signedOut = status === 'signed-out' && !sessionUnknown;
@@ -159,7 +187,7 @@ function ConfirmCard({
   title: string;
   hint: string;
   cancelLabel: string;
-  onConfirm: () => void;
+  onConfirm?: () => void;
   onCancel: () => void;
 }) {
   useSystemTheme();
@@ -178,7 +206,9 @@ function ConfirmCard({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">{hint}</p>
-          <Button onClick={onConfirm}>{strings.login.switchConfirm}</Button>
+          {onConfirm !== undefined && (
+            <Button onClick={onConfirm}>{strings.login.switchConfirm}</Button>
+          )}
           <Button ref={safe} variant="outline" onClick={onCancel}>
             {cancelLabel}
           </Button>

@@ -26,13 +26,15 @@ type linkLoginRequest struct {
 }
 
 func (h *handlers) methods(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"oidc": h.o.OIDCConfigured})
+	writeJSON(w, http.StatusOK, map[string]bool{"oidc": h.o.OIDCConfigured, "links": !h.d.LinksDisabled})
 }
 
 // linkStatus is the status of each way a link sign-in can fail; this route's own table (in the
 // generic one disabled would be 400 and invalid_link 422). Any other code is 400.
 func linkStatus(code string) int {
 	switch code {
+	case domain.CodeNotFound:
+		return http.StatusNotFound
 	case domain.CodeInvalidLink:
 		return http.StatusUnauthorized
 	case domain.CodeDisabled:

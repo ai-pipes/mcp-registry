@@ -15,7 +15,7 @@ export type MeResponse = z.infer<typeof MeResponse>;
 export const LoginQuery = z.object({ returnTo: z.string().max(2048).default('/') });
 
 /** `GET /api/auth/methods`: how this server lets people sign in. */
-export const AuthMethods = z.object({ oidc: z.boolean() });
+export const AuthMethods = z.object({ oidc: z.boolean(), links: z.boolean() });
 export type AuthMethods = z.infer<typeof AuthMethods>;
 
 /** `POST /api/auth/link`: the one-time code from a sign-in link. */

@@ -83,6 +83,7 @@ var frozenContracts = map[string]Deviation{
 	"CreateTokenResponse": DevTokenExpiry,
 	"TokenSummary":        DevTokenExpiry,
 	"UserSummary":         DevSuspendOnRefusedLogin,
+	"AuthMethods":         DevLoginLinksSetting,
 }
 
 // ContractFor is name when the stack selects dev, else the frozen 2.1.0 form of name, for a

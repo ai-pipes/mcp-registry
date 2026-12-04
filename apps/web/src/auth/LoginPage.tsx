@@ -57,12 +57,16 @@ export function LoginPage({ returnTo }: { returnTo: string }) {
             />
           )}
           {methods.isPending ? null : methods.data?.oidc === false ? (
-            <>
-              <p className="text-sm text-muted-foreground">{strings.login.localHint}</p>
-              <code className="rounded-md bg-muted px-3 py-2 font-mono text-sm">
-                {strings.login.localCommand}
-              </code>
-            </>
+            !methods.data.links ? (
+              <p className="text-sm text-muted-foreground">{strings.login.linksDisabled}</p>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">{strings.login.localHint}</p>
+                <code className="rounded-md bg-muted px-3 py-2 font-mono text-sm">
+                  {strings.login.localCommand}
+                </code>
+              </>
+            )
           ) : (
             <>
               <p className="text-sm text-muted-foreground">{strings.login.hint}</p>

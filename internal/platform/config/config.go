@@ -60,6 +60,7 @@ type Config struct {
 	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes               string
 	OIDCGroupsClaim          string
+	LoginLinks               string // "auto" | "off"
 	SyncIntervalHours        int
 	SyncMaxTools             int
 	CallLogRetentionDays     int
@@ -113,6 +114,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
+	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
 	cfg.SyncMaxTools = intVar(set, "SYNC_MAX_TOOLS", 2000, 1, 100000, &c)
@@ -256,6 +258,22 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCScopes = strings.Join(scopes, " ")
 	cfg.OIDCGroupsClaim = stringVar(set, "OIDC_GROUPS_CLAIM", "groups")
+}
+
+// loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.
+func loginLinksVar(set map[string]string, hasOIDC bool, c *issues) string {
+	v, ok := set["LOGIN_LINKS"]
+	if !ok || v == "auto" {
+		return "auto"
+	}
+	if v != "off" {
+		c.add("LOGIN_LINKS", "must be auto or off")
+		return "auto"
+	}
+	if !hasOIDC {
+		c.add("LOGIN_LINKS", "LOGIN_LINKS=off needs OIDC: nobody could sign in")
+	}
+	return v
 }
 
 func hasIssue(c *issues, name string) bool {

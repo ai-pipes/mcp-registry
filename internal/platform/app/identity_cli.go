@@ -230,6 +230,9 @@ func (w identityWiring) loginLink(ctx context.Context, cio CLIIO, args []string)
 	if err := p.expectPositionals(1); err != nil {
 		return err
 	}
+	if w.deps.LinksDisabled { // before the person is looked up
+		return CommandError("login links are disabled (LOGIN_LINKS=off)")
+	}
 	l, err := idapp.IssueLoginLink(ctx, w.deps, idapp.IssueLoginLinkInput{Sub: p.positionals[0]})
 	if err != nil {
 		return err

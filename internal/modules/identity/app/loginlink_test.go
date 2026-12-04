@@ -665,3 +665,47 @@ func TestBootstrapLocalAdminLinkStoreFailureIsReturned(t *testing.T) {
 		})
 	}
 }
+
+func TestLinksOffRefusesIssueAndCompletion(t *testing.T) {
+	f := newFixture()
+	person(t, f, "alice", false)
+	link := issue(t, f, "alice") // issued while links were on
+	f.Deps.LinksDisabled = true
+
+	_, err := app.IssueLoginLink(ctx, f.Deps, app.IssueLoginLinkInput{Sub: "alice"})
+	if de, ok := domain.AsError(err); !ok || de.Code != domain.CodeNotFound || de.Message != "login links are disabled" {
+		t.Fatalf("issue: %v", err)
+	}
+	// An unknown person gets the same answer: the setting is judged before the lookup.
+	_, err = app.IssueLoginLink(ctx, f.Deps, app.IssueLoginLinkInput{Sub: "nobody"})
+	if de, ok := domain.AsError(err); !ok || de.Message != "login links are disabled" {
+		t.Fatalf("issue unknown: %v", err)
+	}
+	hits := len(f.LinkLimiter.Hits)
+	_, err = redeem(f, link.Code.Reveal(), "1.2.3.4")
+	if de, ok := domain.AsError(err); !ok || de.Code != domain.CodeNotFound || de.Message != "login links are disabled" {
+		t.Fatalf("complete: %v", err)
+	}
+	if len(f.LinkLimiter.Hits) != hits {
+		t.Fatal("the limiter was touched")
+	}
+	if len(f.Audit.Actions("auth.login_failed")) != 0 {
+		t.Fatal("a refusal was audited")
+	}
+	// The link was not consumed: with links back on it still works.
+	f.Deps.LinksDisabled = false
+	if _, err := redeem(f, link.Code.Reveal(), "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Defensive: the configuration makes this state unreachable (off needs OIDC, bootstrap runs only
+// without it), but the use case must not issue a link when links are off.
+func TestBootstrapIssuesNothingWhenLinksAreOff(t *testing.T) {
+	f := newFixture()
+	f.Deps.LinksDisabled = true
+	code, issued, err := app.BootstrapLocalAdmin(ctx, f.Deps)
+	if err != nil || issued || code != "" {
+		t.Fatalf("%q %v %v", code, issued, err)
+	}
+}

@@ -260,6 +260,8 @@ type Deps struct {
 	MaxLoginAge time.Duration
 	// TokensURL is the web page where people create tokens (<PUBLIC_URL>/tokens), named in refusals.
 	TokensURL string
+	// LinksDisabled is LOGIN_LINKS=off: no link is issued or redeemed.
+	LinksDisabled bool
 }
 
 func ptr[T any](v T) *T { return &v }

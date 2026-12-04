@@ -107,7 +107,7 @@ func TestIdentityOIDC(t *testing.T) {
 			OIDC bool `json:"oidc"`
 		}
 		r.JSON(t, "AuthMethods", &m)
-		if r.Status != 200 || !m.OIDC || string(r.Body) != `{"oidc":true}` {
+		if r.Status != 200 || !m.OIDC || string(r.Body) != authMethodsBody(s, true) {
 			t.Fatalf("methods: %d %s", r.Status, r.Body)
 		}
 	})
@@ -924,7 +924,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 			OIDC bool `json:"oidc"`
 		}
 		r.JSON(t, "AuthMethods", &m)
-		if r.Status != 200 || m.OIDC || string(r.Body) != `{"oidc":false}` {
+		if r.Status != 200 || m.OIDC || string(r.Body) != authMethodsBody(s, false) {
 			t.Fatalf("methods: %d %s", r.Status, r.Body)
 		}
 		l := anon.Do(t, "GET", "/api/auth/login?returnTo=/servers", nil)

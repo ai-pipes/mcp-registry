@@ -72,6 +72,8 @@ const (
 	// DevTokenRotation: rotate-token and POST /api/tokens/:id/rotate.
 	//nolint:gosec // G101: a deviation id, not a credential
 	DevTokenRotation Deviation = "token-rotation"
+	// DevLoginLinksSetting: LOGIN_LINKS=auto|off exists and GET /api/auth/methods carries links.
+	DevLoginLinksSetting Deviation = "login-links-setting"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -88,6 +90,7 @@ var AllDeviations = []DeviationInfo{
 	{DevMaxLoginAge, "OIDC_MAX_LOGIN_AGE_DAYS is an unknown variable and changes nothing -> with OIDC configured a token whose owner's last_login_at is older than that many days is 401 with error_description \"sign in to the web UI to keep your tokens working\" until the next sign-in; without OIDC the setting is ignored (one warn record) and the server starts"},
 	{DevServiceAccounts, "create-service-account is an unknown command (exit 2) -> it creates a service account (kind service, role member, exactly the given groups) and prints its sub svc-<name> as the only stdout line; a repeat of the name is exit 1 service_account_exists; create-token <sub> gives it a token that works on /mcp; login-link <sub> is exit 1 service_account and an OIDC sign-in with its sub is refused; POST /api/users/service-accounts, PUT /api/users/:id/groups and POST /api/users/:id/tokens (404 in 2.1.0) create one owned by the admin (201, 409 on a repeat), replace its groups (204) and issue its token (201, the token works on /mcp); a person's id is 404; GET, PUT .../pat, POST .../start and DELETE under /api/users/:id/connections (404 in 2.1.0) let an admin list, save a PAT for, OAuth-connect (the callback ends on /admin/service-accounts/:id) and disconnect a service account's servers, and its token reaches the upstream with that credential"},
 	{DevTokenRotation, "rotate-token is an unknown command (exit 2) and POST /api/tokens/:id/rotate is 404 -> rotate-token <sub> --name <name> [--days D] [--grace-hours H] replaces the person's live tokens of that name by a new one (stdout: the new token alone; stderr: when the earlier ones stop working), which keep working for H hours (default 24, 0..720, never past their own expiry); no live token of that name is exit 1, --grace-hours outside 0..720 exit 2; the REST route does the same for one's own token (an admin also for a service account's) and answers 201 CreateTokenResponse, another person's token 404, graceHours outside 0..720 422; audited as token.rotate"},
+	{DevLoginLinksSetting, "GET /api/auth/methods answers {oidc} and LOGIN_LINKS is not read -> it answers {oidc, links}; LOGIN_LINKS=off (needs OIDC, else a startup error) makes POST /api/auth/link 404 not_found and the login-link command exit 1 with 'login links are disabled (LOGIN_LINKS=off)'"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

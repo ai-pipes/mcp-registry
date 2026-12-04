@@ -66,6 +66,19 @@ describe('LinkLogin', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
   });
 
+  it('says links are disabled and sends nothing when the server has them off', async () => {
+    signedOutWithLink();
+    server.use(
+      http.get('/api/auth/methods', () => HttpResponse.json({ oidc: true, links: false })),
+    );
+    const { router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    expect(await screen.findByText(strings.login.linksDisabled)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign in with the link' })).toBeNull();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(bodies).toEqual([]);
+    expect(router.state.location.hash).toBe('');
+  });
+
   it('signs in after confirmation and lands on the catalog', async () => {
     signedOutWithLink();
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });

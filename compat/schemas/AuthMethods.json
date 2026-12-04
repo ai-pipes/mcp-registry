@@ -2,12 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "links": {
+      "type": "boolean"
+    },
     "oidc": {
       "type": "boolean"
     }
   },
   "required": [
-    "oidc"
+    "oidc",
+    "links"
   ],
   "type": "object"
 }

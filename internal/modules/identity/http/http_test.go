@@ -282,9 +282,9 @@ func TestMethods(t *testing.T) {
 	for _, oidc := range []bool{true, false} {
 		e := newEnv(t, oidc, true)
 		r := e.do("GET", "/api/auth/methods", "")
-		want := `{"oidc":false}`
+		want := `{"links":true,"oidc":false}`
 		if oidc {
-			want = `{"oidc":true}`
+			want = `{"links":true,"oidc":true}`
 		}
 		if b := bodyOf(t, r); r.StatusCode != 200 || b != want {
 			t.Errorf("oidc=%v: %d %q", oidc, r.StatusCode, b)
@@ -1023,5 +1023,21 @@ func TestSchemaCheckerRefusesUnknownKeywords(t *testing.T) {
 		if p := unknownKeyword(sch); p != "" {
 			t.Errorf("%s: %s", name, p)
 		}
+	}
+}
+
+func TestLinksOff(t *testing.T) {
+	e := newEnv(t, true, true)
+	code := e.newLinkCode("alice")
+	e.f.Deps.LinksDisabled = true
+	e.rebuild(true, true)
+	r := e.do("GET", "/api/auth/methods", "")
+	if b := bodyOf(t, r); r.StatusCode != 200 || b != `{"links":false,"oidc":true}` {
+		t.Fatalf("methods: %d %q", r.StatusCode, b)
+	}
+	valid(t, "AuthMethods", `{"links":false,"oidc":true}`)
+	r = e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`)
+	if b := bodyOf(t, r); r.StatusCode != 404 || !strings.Contains(b, `"code":"not_found"`) || len(r.Header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("link: %d %q", r.StatusCode, b)
 	}
 }
