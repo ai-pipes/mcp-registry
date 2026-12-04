@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- base: Node 22 + the pnpm version from package.json, for the web UI build only ---------------
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS base
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
 RUN npm install --global --no-fund --no-audit pnpm@11.16.0
 WORKDIR /app
 
@@ -23,7 +23,7 @@ RUN pnpm build:web
 #     native: fetch-model.sh, pins.env); there is no second copy of a URL or a hash in this file.
 #     The golang image (pinned by digest below, the one go-native and go-build use) has curl. The
 #     files do not depend on the architecture, so the stage runs on the build platform (no emulation). --
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS model
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS model
 COPY internal/modules/search/infra/onnx/native/fetch-model.sh internal/modules/search/infra/onnx/native/pins.env /native-src/
 RUN sh /native-src/fetch-model.sh /app/models
 
@@ -31,7 +31,7 @@ RUN sh /native-src/fetch-model.sh /app/models
 #     from the pinned sources with SHA-256 checks before and after extraction. The script and the
 #     list of pins are the ones `make native-libs` uses (internal/modules/search/infra/onnx/native:
 #     fetch.sh, pins.env): there is no second copy of a URL or a hash in this file. -------------------
-FROM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-native
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-native
 ARG TARGETARCH
 COPY internal/modules/search/infra/onnx/native/fetch.sh internal/modules/search/infra/onnx/native/pins.env /native-src/
 RUN sh /native-src/fetch.sh "linux-${TARGETARCH}" /native \
@@ -41,7 +41,7 @@ RUN sh /native-src/fetch.sh "linux-${TARGETARCH}" /native \
 
 # --- go-build: the server, CGO_ENABLED=1 with the build tag onnx (the local embedder), built
 #     natively for the target platform (no cross toolchain). ----------------------------------------
-FROM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-build
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -60,14 +60,14 @@ RUN v="$(tr -d '[:space:]' < VERSION)" \
 # --- smoke-go: the test-only tools of scripts/smoke.sh in Go (compat/cmd/smoke-upstream, the fake
 #     upstream MCP server, and compat/cmd/smoke-client, the MCP client), built with -tags compat. Built
 #     only by scripts/smoke.compose.yml; nothing of it reaches an image people run. ------------------
-FROM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS smoke-go-build
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS smoke-go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY compat/cmd compat/cmd
 RUN CGO_ENABLED=0 go build -tags compat -trimpath -ldflags "-s -w" -o /out/ ./compat/cmd/smoke-upstream ./compat/cmd/smoke-client
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS smoke-go
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS smoke-go
 COPY --from=smoke-go-build /out/smoke-upstream /out/smoke-client /usr/local/bin/
 USER 65534:65534
 EXPOSE 8080
@@ -84,7 +84,7 @@ CMD ["smoke-upstream"]
 #     the default web root /app/web (the `web` stage). Everything under /app and /usr/local is owned
 #     by root and read-only for the server's user (uid and gid 1000, as the 1.0.x image), which needs no writable
 #     directory and no home. ----------------------------------------------------------------------
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 # glibc keeps freed native memory per thread arena: repeated failed model loads inflated the resident
 # memory to gigabytes; with two arenas it plateaus (about 660 MB measured).
 ENV MALLOC_ARENA_MAX=2
