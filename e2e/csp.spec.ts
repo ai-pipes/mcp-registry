@@ -164,8 +164,11 @@ for (const [path, heading] of pages) {
     });
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
-    // Signed in as admin: the admin menu is part of the shell.
-    await expect(page.getByRole('link', { name: 'Users' })).toBeVisible();
+    // Signed in as admin: the admin menu is part of the shell. Looked up in the
+    // sidebar, since a page may link back to Users itself (the service account page).
+    await expect(
+      page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Users' }),
+    ).toBeVisible();
     expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
     expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
   });
