@@ -54,6 +54,10 @@ type User struct {
 	Disabled    bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
+	// AccessSuspendedAt is set when the identity provider refused the person's last sign-in
+	// attempt: their API tokens and web sessions are refused until the next successful sign-in
+	// (OIDC or a login link) clears it. Nil when access is not suspended.
+	AccessSuspendedAt *time.Time
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.
@@ -123,6 +127,9 @@ func PlanProvision(existing *User, choice RoleChoice, policy GroupPolicy) (group
 	}
 	return groups, role
 }
+
+// IsAccessSuspended reports whether a refused sign-in suspended the person's access (nil: nobody).
+func IsAccessSuspended(u *User) bool { return u != nil && u.AccessSuspendedAt != nil }
 
 // IsAdmin reports whether the principal is an admin.
 func IsAdmin(p Principal) bool { return p.Role == RoleAdmin }

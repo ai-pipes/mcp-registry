@@ -283,6 +283,9 @@ export const strings = {
     },
     active: 'Active',
     disabled: 'Disabled',
+    suspended: 'Suspended',
+    suspendedHint:
+      'The identity provider refused their last sign-in. Their tokens and sessions are refused until they sign in again.',
     disable: 'Disable',
     enable: 'Enable',
     showTokens: 'Tokens',

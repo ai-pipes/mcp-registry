@@ -125,6 +125,10 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 	}); err != nil {
 		return "", err
 	}
+	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in.
+	if err := auditRestored(ctx, deps, user, "link"); err != nil {
+		return "", err
+	}
 	return sessionID, nil
 }
 

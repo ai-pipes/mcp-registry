@@ -170,6 +170,19 @@ func TestIsActiveAdmin(t *testing.T) {
 	}
 }
 
+func TestIsAccessSuspended(t *testing.T) {
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	if domain.IsAccessSuspended(nil) {
+		t.Error("nobody is suspended")
+	}
+	if domain.IsAccessSuspended(&domain.User{}) {
+		t.Error("a person without a suspension is suspended")
+	}
+	if !domain.IsAccessSuspended(&domain.User{AccessSuspendedAt: &at}) {
+		t.Error("a suspended person is not suspended")
+	}
+}
+
 func TestProvisionedGroups(t *testing.T) {
 	eq := func(got, want []string) {
 		t.Helper()

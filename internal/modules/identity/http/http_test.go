@@ -840,6 +840,19 @@ func TestUsers(t *testing.T) {
 	if len(rows) != 2 || rows[0]["email"] != nil || !isoMillis.MatchString(rows[0]["createdAt"].(string)) || !isoMillis.MatchString(rows[0]["lastLoginAt"].(string)) {
 		t.Errorf("list = %s", b)
 	}
+	if v, ok := rows[0]["accessSuspendedAt"]; !ok || v != nil {
+		t.Errorf("accessSuspendedAt of a person never refused = %v (present %v)", v, ok)
+	}
+	if _, err := e.f.Deps.Users.SuspendAccess(context.Background(), memberUser.ID, e.f.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
+	validList(t, "UserSummary", b)
+	rows = nil
+	_ = json.Unmarshal([]byte(b), &rows)
+	if s, _ := rows[0]["accessSuspendedAt"].(string); !isoMillis.MatchString(s) || rows[1]["accessSuspendedAt"] != nil {
+		t.Errorf("list after a suspension = %s", b)
+	}
 
 	wantError(t, e.do("POST", "/api/users/not-a-uuid/disabled", `{"disabled":true}`, withCookie(admin)), 404, "not_found", "user not found")
 	wantError(t, e.do("POST", "/api/users/not-a-uuid/disabled", `garbage`, withCookie(admin)), 404, "not_found", "user not found")

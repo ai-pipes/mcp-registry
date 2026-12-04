@@ -18,6 +18,8 @@ type UserSummary struct {
 	Disabled    bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
+	// AccessSuspendedAt is when a refused sign-in suspended the person's access; nil when it is not.
+	AccessSuspendedAt *time.Time
 }
 
 // RoleChoice is the role argument of ProvisionUser; see the constants.
@@ -45,6 +47,7 @@ func ListUsers(ctx context.Context, deps Deps, principal domain.Principal) ([]Us
 		out = append(out, UserSummary{
 			ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
 			Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+			AccessSuspendedAt: u.AccessSuspendedAt,
 		})
 	}
 	return out, nil

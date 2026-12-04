@@ -48,6 +48,13 @@ func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin) (dom
 	return r.UserRepository.UpsertFromLogin(c, in)
 }
 
+func (r faultyUsers) SuspendAccess(c context.Context, id string, at time.Time) (bool, error) {
+	if err := r.f.at("users.SuspendAccess"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.SuspendAccess(c, id, at)
+}
+
 func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
 	if err := r.f.at("users.List"); err != nil {
 		return nil, err

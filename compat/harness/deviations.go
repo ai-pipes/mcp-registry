@@ -60,6 +60,9 @@ const (
 	DevAdminListsTokens Deviation = "admin-lists-tokens"
 	// DevDisableDeletesConnections: disabling a person deletes their connections and revokes them.
 	DevDisableDeletesConnections Deviation = "disable-deletes-connections"
+	// DevSuspendOnRefusedLogin: a sign-in the identity provider's groups refuse suspends the
+	// person's tokens and sessions until the next successful sign-in (accessSuspendedAt).
+	DevSuspendOnRefusedLogin Deviation = "suspend-on-refused-login"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -72,6 +75,7 @@ var AllDeviations = []DeviationInfo{
 	{DevForeignTokenNotFound, "DELETE /api/tokens/<id> of another person's token by a member is 403 forbidden \"not your token\" -> 404 not_found \"token not found\", the answer for an unknown token"},
 	{DevAdminListsTokens, "GET /api/users/<id>/tokens is no route of 2.1.0 and answers 404 not_found -> an admin gets that person's TokenSummary[] (no values; 403 admin only for a member, 404 user not found for an unknown person)"},
 	{DevDisableDeletesConnections, "disabling a person keeps their connections (rows stay, nothing is revoked) -> the person's connections made up to the disabling are deleted soon after it (outbox event identity.user_disabled), each OAuth grant is revoked at the provider where a disconnect would revoke it, and each removal is audited as connection.disconnect by the disabling admin with meta {via: user_disabled, userId}"},
+	{DevSuspendOnRefusedLogin, "an OIDC sign-in refused with not_allowed changes nothing for the person's tokens and sessions, and UserSummary has no accessSuspendedAt -> it suspends a known person (auth.access_suspended): their tokens get 401 with error_description \"access suspended: sign in to the web UI to restore it\", their sessions are refused, GET /api/users shows accessSuspendedAt; the next successful sign-in (OIDC or a login link) lifts it (auth.access_restored) and the same tokens work again"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

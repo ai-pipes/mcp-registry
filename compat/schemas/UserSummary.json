@@ -2,6 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "accessSuspendedAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "createdAt": {
       "type": "string"
     },
@@ -48,7 +54,8 @@
     "groups",
     "disabled",
     "createdAt",
-    "lastLoginAt"
+    "lastLoginAt",
+    "accessSuspendedAt"
   ],
   "type": "object"
 }

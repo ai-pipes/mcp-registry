@@ -83,9 +83,16 @@ function UserRow({ user }: { user: UserSummary }) {
           )}
         </TableCell>
         <TableCell>
-          <Badge variant={user.disabled ? 'secondary' : 'outline'}>
-            {user.disabled ? t.disabled : t.active}
-          </Badge>
+          <div className="flex flex-wrap gap-1">
+            <Badge variant={user.disabled ? 'secondary' : 'outline'}>
+              {user.disabled ? t.disabled : t.active}
+            </Badge>
+            {user.accessSuspendedAt !== null && (
+              <Badge variant="destructive" title={t.suspendedHint}>
+                {t.suspended}
+              </Badge>
+            )}
+          </div>
         </TableCell>
         <TableCell className="text-right">
           <Button

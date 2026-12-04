@@ -64,6 +64,8 @@ const (
 	RejectRevokedByUpgrade RejectReason = "revoked_by_upgrade"
 	// RejectExpired is a token past its expiry.
 	RejectExpired RejectReason = "expired"
+	// RejectSuspended is a usable token whose owner's access is suspended by a refused sign-in.
+	RejectSuspended RejectReason = "suspended"
 )
 
 // TokenState is what decides whether a stored token is usable.
@@ -95,6 +97,8 @@ func RejectText(r RejectReason, tokensURL string) string {
 		return "token expired"
 	case RejectRevokedByUpgrade:
 		return "token revoked by the upgrade to 2.2: create a new one at " + tokensURL
+	case RejectSuspended:
+		return "access suspended: sign in to the web UI to restore it"
 	}
 	return ""
 }

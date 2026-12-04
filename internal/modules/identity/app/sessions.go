@@ -21,7 +21,7 @@ func Logout(ctx context.Context, deps Deps, sessionID string) error {
 }
 
 // AuthenticateSession returns the principal of a live session, or nil when the session is unknown,
-// dead (its row is then deleted), or its person is gone or disabled (the row is kept). Every
+// dead (its row is then deleted), or its person is gone, disabled or suspended (the row is kept). Every
 // success refreshes the session's last-seen time.
 func AuthenticateSession(ctx context.Context, deps Deps, sessionID string) (*domain.Principal, error) {
 	idHash := deps.Hasher.Hex(sessionID)
@@ -34,7 +34,7 @@ func AuthenticateSession(ctx context.Context, deps Deps, sessionID string) (*dom
 		return nil, deps.Sessions.Delete(ctx, idHash)
 	}
 	user, err := deps.Users.FindByID(ctx, session.UserID)
-	if err != nil || user == nil || user.Disabled {
+	if err != nil || user == nil || user.Disabled || domain.IsAccessSuspended(user) {
 		return nil, err
 	}
 	if err := deps.Sessions.Touch(ctx, idHash, now); err != nil {

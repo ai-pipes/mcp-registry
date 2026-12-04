@@ -73,6 +73,11 @@ func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (doma
 	return r.UserRepository.UpsertFromLogin(ctx, in)
 }
 
+func (r recUsers) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+	r.s.add("users.suspendAccess")
+	return r.UserRepository.SuspendAccess(ctx, id, at)
+}
+
 func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
 	r.s.add("users.touchLastLogin")
 	return r.UserRepository.TouchLastLogin(ctx, id, at)

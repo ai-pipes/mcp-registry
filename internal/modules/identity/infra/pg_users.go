@@ -19,14 +19,14 @@ type pgUserRepository struct{ pool *pgxpool.Pool }
 
 var _ app.UserRepository = (*pgUserRepository)(nil)
 
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at`
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role string
 	var groups []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -34,6 +34,7 @@ func scanUser(row pgx.Row) (domain.User, error) {
 	u.Groups = domain.CopyGroups(groups)
 	u.CreatedAt = created.UTC()
 	u.LastLoginAt = utcPtr(u.LastLoginAt)
+	u.AccessSuspendedAt = utcPtr(u.AccessSuspendedAt)
 	return u, nil
 }
 
@@ -48,7 +49,8 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where oidc_sub = $1`, sub)))
 }
 
-// UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or created_at.
+// UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
+// created_at, and clears access_suspended_at in the same statement.
 func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (domain.User, error) {
 	at := us(in.At)
 	return scanUser(r.pool.QueryRow(ctx, `
@@ -56,7 +58,8 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
         set name = excluded.name, email = excluded.email, groups = excluded.groups,
-            role = excluded.role, last_login_at = excluded.last_login_at
+            role = excluded.role, last_login_at = excluded.last_login_at,
+            access_suspended_at = null
       returning `+userColumns,
 		in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
 }
@@ -129,10 +132,24 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 	return true, nil
 }
 
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement.
 func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
 	if !isUUID(id) {
 		return nil
 	}
-	_, err := r.pool.Exec(ctx, `update identity.users set last_login_at = $1 where id = $2`, us(at), id)
+	_, err := r.pool.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
 	return err
+}
+
+// SuspendAccess sets access_suspended_at only when it is not set yet, so a repeated refusal keeps
+// the first time and reports changed=false.
+func (r *pgUserRepository) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `update identity.users set access_suspended_at = $2 where id = $1 and access_suspended_at is null`, id, us(at))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }

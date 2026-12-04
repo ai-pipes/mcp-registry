@@ -68,6 +68,8 @@ export const UserSummary = z.object({
   disabled: z.boolean(),
   createdAt: z.string(),
   lastLoginAt: z.string().nullable(),
+  /** When a refused sign-in suspended the person's tokens and sessions; null when not suspended. */
+  accessSuspendedAt: z.string().nullable(),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 

@@ -91,6 +91,7 @@ func TestRejectText(t *testing.T) {
 		domain.RejectExpired:          "token expired",
 		domain.RejectRevokedByUpgrade: "token revoked by the upgrade to 2.2: create a new one at https://mcp.example/tokens",
 		domain.RejectRevoked:          "",
+		domain.RejectSuspended:        "access suspended: sign in to the web UI to restore it",
 		"":                            "",
 	}
 	for r, want := range cases {

@@ -192,6 +192,9 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 	if ok, reason := domain.TokenUsable(state, now); !ok {
 		return reject(domain.RejectText(reason, deps.TokensURL))
 	}
+	if domain.IsAccessSuspended(user) {
+		return reject(domain.RejectText(domain.RejectSuspended, deps.TokensURL))
+	}
 	if domain.ShouldTouchLastUsed(record.LastUsedAt, now) {
 		if err := deps.Tokens.Touch(ctx, record.ID, now); err != nil {
 			return domain.Principal{}, err

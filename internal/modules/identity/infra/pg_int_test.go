@@ -128,6 +128,42 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("touch changed more than last login: %+v", got)
 	}
 
+	// a suspension is set once (the first time stays) and lifted by either sign-in write
+	if ok := must(a.Users.SuspendAccess(ctx, u.ID, later)); !ok {
+		t.Fatal("SuspendAccess = false for a person who was not suspended")
+	}
+	if ok := must(a.Users.SuspendAccess(ctx, u.ID, later.Add(time.Hour))); ok {
+		t.Fatal("SuspendAccess = true for a person already suspended")
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt == nil || !got.AccessSuspendedAt.Equal(later) ||
+		got.AccessSuspendedAt.Location() != time.UTC {
+		t.Fatalf("accessSuspendedAt = %v, want the first time %v", got.AccessSuspendedAt, later)
+	}
+	if ok := must(a.Users.SuspendAccess(ctx, noSuchID, later)); ok {
+		t.Fatal("SuspendAccess unknown = true")
+	}
+	if ok, err := closed.Users.SuspendAccess(ctx, "not-a-uuid", later); ok || err != nil {
+		t.Fatalf("SuspendAccess(bad) = %v, %v", ok, err)
+	}
+	if _, err := closed.Users.SuspendAccess(ctx, noSuchID, later); err == nil {
+		t.Fatal("SuspendAccess on a closed pool must fail")
+	}
+	if _, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: "sub-1", Name: "Renamed", Groups: nil}, Role: domain.RoleAdmin, At: later,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil {
+		t.Fatalf("UpsertFromLogin kept the suspension: %v", got.AccessSuspendedAt)
+	}
+	_ = must(a.Users.SuspendAccess(ctx, u.ID, later))
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil || !got.LastLoginAt.Equal(later.Add(2*time.Minute)) {
+		t.Fatalf("TouchLastLogin kept the suspension: %+v", got)
+	}
+
 	// list: creation time, then name
 	b := newUserAt(t, a, "sub-b", "Bravo", t0.Add(time.Second))
 	_ = newUserAt(t, a, "sub-a", "Alpha", t0.Add(time.Second))

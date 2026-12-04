@@ -47,6 +47,10 @@ func (u users) DisableTx(context.Context, string, string, time.Time) (bool, erro
 	return false, nil
 }
 
+func (u users) SuspendAccess(context.Context, string, time.Time) (bool, error) {
+	return false, nil
+}
+
 type sessions map[string]*app.SessionRecord
 
 func (s sessions) Insert(context.Context, app.SessionRecord) error { return nil }

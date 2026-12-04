@@ -249,6 +249,110 @@ func TestIdentityOIDC(t *testing.T) {
 		loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("insider"), "Insider", "mcp-users"))
 	})
 
+	// Decided suspend-on-refused-login: a refused sign-in of a known person suspends their tokens
+	// and sessions (the reference changes nothing); the next successful sign-in lifts it and the
+	// same token works again (it is never revoked).
+	t.Run("a refused sign-in of a known person suspends their access until the next sign-in", func(t *testing.T) {
+		sub := harness.Unique("suspended")
+		member := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Sven", "mcp-users"))
+		me := whoami(t, member)
+		token := member.Token(t, harness.Unique("tok"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the new token: %d", r.Status)
+		}
+		accessSuspendedAt := func(t *testing.T) (*string, bool) {
+			t.Helper()
+			var users []map[string]any
+			admin.Do(t, "GET", "/api/users", nil).JSON(t, "UserSummary[]", &users)
+			for _, u := range users {
+				if u["id"] == me.UserID {
+					v, present := u["accessSuspendedAt"]
+					if v == nil {
+						return nil, present
+					}
+					str := mustString(v)
+					return &str, present
+				}
+			}
+			t.Fatalf("%s is not in /api/users", me.UserID)
+			return nil, false
+		}
+		suspendedRecords := func(t *testing.T) int {
+			t.Helper()
+			return countSQL(t, s, `select count(*) from platform.audit_log where action = 'auth.access_suspended' and target = $1`, me.UserID)
+		}
+
+		refuse := func(t *testing.T) {
+			t.Helper()
+			a := beginIDPLogin(t, s, idp, fakes.Claims{Sub: sub, Name: "Sven"}, "")
+			loginErr(t, a.callback(t), "/?loginError=not_allowed")
+		}
+		refuse(t)
+		r := identityMCPInitialize(t, s.Anonymous(), token)
+		if s.Fixed(harness.DevSuspendOnRefusedLogin) {
+			const text = "access suspended: sign in to the web UI to restore it"
+			if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+				t.Fatalf("the token of a suspended person: %d %q", r.Status, got)
+			}
+			var body struct {
+				Error struct{ Code, Message string }
+			}
+			r.JSON(t, "ErrorBody", &body)
+			if body.Error.Code != "invalid_token" || body.Error.Message != text {
+				t.Fatalf("the token of a suspended person: %+v", body)
+			}
+			if got := member.Do(t, "GET", "/api/auth/me", nil); got.Status != 401 {
+				t.Fatalf("the session of a suspended person: %d", got.Status)
+			}
+			if at, _ := accessSuspendedAt(t); at == nil || *at == "" {
+				t.Fatal("GET /api/users shows no accessSuspendedAt for the suspended person")
+			}
+			if n := suspendedRecords(t); n != 1 {
+				t.Fatalf("auth.access_suspended records: %d", n)
+			}
+			// A second refusal keeps the first suspension and writes no second record.
+			first, _ := accessSuspendedAt(t)
+			refuse(t)
+			if again, _ := accessSuspendedAt(t); again == nil || *again != *first {
+				t.Fatalf("accessSuspendedAt moved: %v -> %v", *first, again)
+			}
+			if n := suspendedRecords(t); n != 1 {
+				t.Fatalf("auth.access_suspended records after a second refusal: %d", n)
+			}
+		} else {
+			if r.Status != 200 {
+				t.Fatalf("the reference refused the token after a refused sign-in: %d", r.Status)
+			}
+			whoami(t, member)
+			if _, present := accessSuspendedAt(t); present {
+				t.Fatal("the reference lists accessSuspendedAt")
+			}
+			if n := suspendedRecords(t); n != 0 {
+				t.Fatalf("the reference wrote auth.access_suspended: %d", n)
+			}
+		}
+
+		// The next successful sign-in: the same token works again on both images.
+		loginViaIDP(t, s, idp, identityLoginPerson(sub, "Sven", "mcp-users"))
+		if r := identityMCPInitialize(t, s.Anonymous(), token); r.Status != 200 {
+			t.Fatalf("the token after a successful sign-in: %d", r.Status)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1 and revoked_at is not null`, me.UserID); n != 0 {
+			t.Fatalf("%d tokens were revoked", n)
+		}
+		restored := countSQL(t, s, `select count(*) from platform.audit_log where action = 'auth.access_restored' and actor_id = $1 and meta->>'via' = 'oidc'`, me.UserID)
+		if s.Fixed(harness.DevSuspendOnRefusedLogin) {
+			if at, present := accessSuspendedAt(t); at != nil || !present {
+				t.Fatalf("accessSuspendedAt after a sign-in: %v (present %v)", at, present)
+			}
+			if restored != 1 {
+				t.Fatalf("auth.access_restored records: %d", restored)
+			}
+		} else if restored != 0 {
+			t.Fatalf("the reference wrote auth.access_restored: %d", restored)
+		}
+	})
+
 	t.Run("UserInfo failing denies the login and logs a warning without tokens or claims", func(t *testing.T) {
 		sub := harness.Unique("noinfo")
 		claims := identityLoginPerson(sub, "Nina", "mcp-users")

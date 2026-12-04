@@ -161,6 +161,7 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 			u.Name, u.Email, u.Role = in.Claims.Name, in.Claims.Email, in.Role
 			u.Groups = slices.Clone(in.Claims.Groups)
 			u.LastLoginAt = &at
+			u.AccessSuspendedAt = nil
 			return *u, nil
 		}
 	}
@@ -206,8 +207,18 @@ func (r fakeUsers) DisableTx(ctx context.Context, id, _ string, now time.Time) (
 func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) error {
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
+		u.AccessSuspendedAt = nil
 	}
 	return nil
+}
+
+func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.AccessSuspendedAt != nil {
+		return false, nil
+	}
+	u.AccessSuspendedAt = &at
+	return true, nil
 }
 
 type fakeTokens struct{ s *store }

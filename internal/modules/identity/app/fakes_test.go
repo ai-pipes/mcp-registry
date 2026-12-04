@@ -95,6 +95,19 @@ func (a *fakeAudit) Record(_ context.Context, e kernel.AuditEntry) error {
 	return nil
 }
 
+// failingAction fails the records of one action and passes every other one through.
+type failingAction struct {
+	kernel.AuditLog
+	action string
+}
+
+func (a failingAction) Record(ctx context.Context, e kernel.AuditEntry) error {
+	if e.Action == a.action {
+		return errBoom
+	}
+	return a.AuditLog.Record(ctx, e)
+}
+
 func (a *fakeAudit) Actions(action string) []kernel.AuditEntry {
 	var out []kernel.AuditEntry
 	for _, e := range a.Entries {
@@ -172,6 +185,7 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 			u.Name, u.Email, u.Role = in.Claims.Name, in.Claims.Email, in.Role
 			u.Groups = slices.Clone(in.Claims.Groups)
 			u.LastLoginAt = &at
+			u.AccessSuspendedAt = nil
 			return *u, nil
 		}
 	}
@@ -241,8 +255,18 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (b
 func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) error {
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
+		u.AccessSuspendedAt = nil
 	}
 	return nil
+}
+
+func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.AccessSuspendedAt != nil {
+		return false, nil
+	}
+	u.AccessSuspendedAt = &at
+	return true, nil
 }
 
 type fakeTokens struct{ s *store }

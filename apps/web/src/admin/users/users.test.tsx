@@ -20,6 +20,7 @@ describe('UsersPage', () => {
             disabled: false,
             createdAt: '2026-10-01T10:00:00Z',
             lastLoginAt: null,
+            accessSuspendedAt: null,
           },
         ]),
       ),
@@ -63,6 +64,7 @@ describe('UsersPage', () => {
             disabled: false,
             createdAt: '2026-10-01T10:00:00Z',
             lastLoginAt: null,
+            accessSuspendedAt: null,
           },
         ]),
       ),
@@ -81,5 +83,29 @@ describe('UsersPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(calls).toEqual(['DELETE /api/tokens/t1']));
     expect(await screen.findByText('Revoked')).toBeTruthy();
+  });
+
+  it('marks a person whose access a refused sign-in suspended', async () => {
+    const person = {
+      email: null,
+      role: 'member',
+      groups: [],
+      disabled: false,
+      createdAt: '2026-10-01T10:00:00Z',
+      lastLoginAt: '2026-10-02T10:00:00Z',
+    };
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...person, id: 'u1', name: 'Anna', accessSuspendedAt: '2026-10-03T10:00:00Z' },
+          { ...person, id: 'u2', name: 'Boris', accessSuspendedAt: null },
+        ]),
+      ),
+    );
+    renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const anna = (await screen.findByText('Anna')).closest('tr')!;
+    const boris = screen.getByText('Boris').closest('tr')!;
+    expect(within(anna).getByText('Suspended')).toBeTruthy();
+    expect(within(boris).queryByText('Suspended')).toBeNull();
   });
 });

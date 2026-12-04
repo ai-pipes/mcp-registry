@@ -291,6 +291,8 @@ Check the issuer with `curl -s https://id.example.com/.well-known/openid-configu
 
 Disabling a person in the UI revokes all their sessions and tokens and deletes their connections to services (an OAuth grant is also revoked at its provider); after being enabled again they connect again.
 
+A sign-in the provider refuses suspends a person who already exists: when their groups no longer include the login or admin group (`/?loginError=not_allowed`), their API tokens are answered 401 with `WWW-Authenticate: Bearer error="invalid_token", error_description="access suspended: sign in to the web UI to restore it"`, their web sessions end, and the Users page marks them "Suspended". Nothing is revoked: their next successful sign-in (through the provider, or with a `login-link` from an operator) lifts the suspension and the same tokens work again. A provider that drops the groups claim for a moment therefore stops agents only until the person signs in again; to shut someone out for good, disable them. The audit log records `auth.access_suspended` (once per suspension) and `auth.access_restored`.
+
 ## Adding upstream servers
 
 Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, the prefix of its tool refs, cannot be changed later), a URL, an auth mode, access (everyone or a list of groups), a call timeout and an optional daily limit per person.

@@ -128,6 +128,7 @@ type UserRepository interface {
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role; it never
 	// touches Disabled. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
+	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
 	UpsertFromLogin(ctx context.Context, in UpsertLogin) (domain.User, error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
@@ -139,8 +140,12 @@ type UserRepository interface {
 	// clock (Postgres: the transaction's now(), the clock connections.created_at is written with). found is false, and
 	// nothing is written, when the person does not exist; an error rolls everything back.
 	DisableTx(ctx context.Context, id string, by string, now time.Time) (found bool, err error)
-	// TouchLastLogin records a sign-in time only; everything else stays as it is.
+	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt in the same statement;
+	// everything else stays as it is.
 	TouchLastLogin(ctx context.Context, id string, at time.Time) error
+	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false when the
+	// person is unknown or already suspended (the earlier time is kept).
+	SuspendAccess(ctx context.Context, id string, at time.Time) (changed bool, err error)
 }
 
 // TokenRepository stores API tokens.

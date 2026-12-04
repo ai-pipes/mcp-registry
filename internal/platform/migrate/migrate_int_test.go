@@ -54,7 +54,7 @@ func TestRunAppliesEveryFileOnceThenNothing(t *testing.T) {
 	}
 	// Compared with the directory, so a new migration needs no edit here.
 	all := bundled(t)
-	if len(all) == 0 || all[0] != "0001_platform.sql" || !slices.Equal(applied, all) {
+	if len(all) == 0 || all[0] != "0001_platform.sql" || !slices.Contains(all, "0013_access_suspension.sql") || !slices.Equal(applied, all) {
 		t.Fatalf("applied %v, bundled %v", applied, all)
 	}
 	if n := count(t, pool, `select count(*) from platform.schema_migrations`); n != len(all) {
