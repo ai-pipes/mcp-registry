@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file. The format foll
 - The Tokens page shows when each token expires (column "Expires", an "Expired" status) and warns about tokens that expire within 14 days; the create dialog takes an optional "Expires in (days)" (empty means the server's maximum, `API_TOKEN_MAX_DAYS`).
 - `/mcp` explains two refusals of a token: an expired token is answered 401 with `WWW-Authenticate: Bearer error="invalid_token", error_description="token expired"`, a token the upgrade revoked with `error_description="token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens"` (the same text is the message of the JSON error). An unknown, revoked or disabled person's token is refused as before (plain `Bearer`, `invalid token`).
 
+- An administrator sees another person's API tokens on the Users page (button "Tokens" on a person's row: name, prefix, created, last used, expiry, status; never a value) and revokes them there. New route `GET /api/users/<id>/tokens` (admin only; 404 `user not found` for an unknown person); revoking is the existing `DELETE /api/tokens/<id>`.
+
 ### Changed
 
 - The upgrade to 2.2.0 revokes every `sk_` token that still worked (migration `0011_token_expiry.sql`): agents get the refusal above and need a new token from the Tokens page or `create-token`. Tokens revoked earlier keep their revocation time.

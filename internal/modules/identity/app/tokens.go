@@ -87,7 +87,27 @@ func isoMillis(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.
 
 // ListTokens returns the principal's own tokens, newest first; never nil.
 func ListTokens(ctx context.Context, deps Deps, principal domain.Principal) ([]TokenSummary, error) {
-	rows, err := deps.Tokens.ListByUser(ctx, principal.UserID)
+	return listTokensOf(ctx, deps, principal.UserID)
+}
+
+// ListUserTokens returns another person's tokens, as ListTokens lists one's own, for an admin;
+// no person is not_found. Revoking goes through RevokeToken, which already lets an admin.
+func ListUserTokens(ctx context.Context, deps Deps, principal domain.Principal, userID string) ([]TokenSummary, error) {
+	if !domain.IsAdmin(principal) {
+		return nil, domain.Err(domain.CodeForbidden, "admin only")
+	}
+	user, err := deps.Users.FindByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, domain.Err(domain.CodeNotFound, "user not found")
+	}
+	return listTokensOf(ctx, deps, userID)
+}
+
+func listTokensOf(ctx context.Context, deps Deps, userID string) ([]TokenSummary, error) {
+	rows, err := deps.Tokens.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

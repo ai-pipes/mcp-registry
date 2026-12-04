@@ -19,7 +19,16 @@ export const queryKeys = {
   server: (slug: string) => ['servers', slug] as const,
   tools: (slug: string) => ['servers', slug, 'tools'] as const,
   users: ['users'] as const,
+  userTokens: (id: string) => ['users', id, 'tokens'] as const,
 };
+
+/** An admin's view of one person's tokens; `enabled` keeps the request until the row is opened. */
+export const useUserTokens = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: queryKeys.userTokens(id),
+    queryFn: () => api.get(`/api/users/${encodeURIComponent(id)}/tokens`, z.array(TokenSummary)),
+    enabled,
+  });
 
 export const useTokens = () =>
   useQuery({

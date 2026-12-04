@@ -56,6 +56,8 @@ const (
 	// DevForeignTokenNotFound: a member revoking another person's token gets the answer for an
 	// unknown token.
 	DevForeignTokenNotFound Deviation = "foreign-token-not-found"
+	// DevAdminListsTokens: an admin lists another person's tokens.
+	DevAdminListsTokens Deviation = "admin-lists-tokens"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -66,6 +68,7 @@ var AllDeviations = []DeviationInfo{
 	{DevTokensRevokedByUpgrade, "a token keeps working across the upgrade -> migration 0011 revokes every live token (revoked_reason upgrade); /mcp answers it 401 with error_description \"token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens\""},
 	{DevMigrations22, "the image under test applies no migration to a 2.1.0 database, and 2.1.0 starts on a database it left -> 0011_token_expiry.sql (and later 2.2 files) are applied, and 2.1.0 refuses such a database with exit 1 and one fatal record"},
 	{DevForeignTokenNotFound, "DELETE /api/tokens/<id> of another person's token by a member is 403 forbidden \"not your token\" -> 404 not_found \"token not found\", the answer for an unknown token"},
+	{DevAdminListsTokens, "GET /api/users/<id>/tokens is no route of 2.1.0 and answers 404 not_found -> an admin gets that person's TokenSummary[] (no values; 403 admin only for a member, 404 user not found for an unknown person)"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

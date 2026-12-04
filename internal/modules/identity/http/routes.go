@@ -55,6 +55,7 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "POST", Path: "/api/tokens", Handler: fn(h.createToken)},
 		{Method: "DELETE", Path: "/api/tokens/{id}", Handler: fn(h.revokeToken)},
 		{Method: "GET", Path: "/api/users", Handler: fn(h.listUsers)},
+		{Method: "GET", Path: "/api/users/{id}/tokens", Handler: fn(h.listUserTokens)},
 		{Method: "POST", Path: "/api/users/{id}/disabled", Handler: fn(h.setDisabled)},
 	}
 	session := svc.RequireSession()

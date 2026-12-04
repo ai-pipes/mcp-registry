@@ -20,6 +20,7 @@ package harness
 //	POST   /api/tokens                       201 CreateTokenResponse
 //	DELETE /api/tokens/:id                   204 no body
 //	GET    /api/users                        200 UserSummary[]
+//	GET    /api/users/:id/tokens             200 TokenSummary[] (admin; 2.1.0: 404)
 //	POST   /api/users/:id/disabled           204 no body
 //	GET    /api/connections                  200 ConnectionSummary[]
 //	POST   /api/connections/:server/start    200 StartConnectResponse

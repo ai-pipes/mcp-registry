@@ -1251,7 +1251,8 @@ func TestIdentityNoOIDC(t *testing.T) {
 
 	t.Run("a revoked token is refused; revoking is idempotent, audited once, and limited to the owner (or an admin)", func(t *testing.T) {
 		ownerSub := identityPerson(t, s, "rev")
-		owner, other := s.Member(t, ownerSub), s.Member(t, identityPerson(t, s, "rev2"))
+		otherSub := identityPerson(t, s, "rev2")
+		owner, other := s.Member(t, ownerSub), s.Member(t, otherSub)
 		token := owner.Token(t, "laptop")
 		leaked = append(leaked, token)
 		var list []struct{ ID string }
@@ -1321,6 +1322,28 @@ func TestIdentityNoOIDC(t *testing.T) {
 		other.Do(t, "GET", "/api/tokens", nil).JSON(t, "TokenSummary[]", &otherList)
 		if len(otherList) != 1 {
 			t.Fatalf("the other member's token list: %+v", otherList)
+		}
+		// An admin lists a member's tokens (decided; 2.1.0 has no such route and answers 404),
+		// without values; a member may not.
+		otherID := identityUserID(t, s, otherSub)
+		if s.Fixed(harness.DevAdminListsTokens) {
+			var seen []struct {
+				ID   string
+				Name string
+			}
+			r := admin.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil)
+			r.JSON(t, harness.ContractFor(s, "TokenSummary[]", harness.DevTokenExpiry), &seen)
+			if r.Status != 200 || len(seen) != 1 || seen[0].ID != otherList[0].ID || seen[0].Name != "phone" || strings.Contains(string(r.Body), second) {
+				t.Fatalf("admin lists a member's tokens: %d %s", r.Status, r.Body)
+			}
+			if r := other.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil); r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
+				t.Errorf("a member lists tokens: %d %s", r.Status, r.Body)
+			}
+			if r := admin.Do(t, "GET", "/api/users/5b4d9c0e-0000-4000-8000-000000000000/tokens", nil); r.Status != 404 || errorCode(t, r) != "not_found|user not found" {
+				t.Errorf("admin lists an unknown person's tokens: %d %s", r.Status, r.Body)
+			}
+		} else if r := admin.Do(t, "GET", "/api/users/"+otherID+"/tokens", nil); r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Errorf("2.1.0 has no such route: %d %s", r.Status, r.Body)
 		}
 		if r := admin.Do(t, "DELETE", "/api/tokens/"+otherList[0].ID, nil); r.Status != 204 {
 			t.Fatalf("admin revokes a member's token: %d", r.Status)

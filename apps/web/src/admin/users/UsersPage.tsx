@@ -1,7 +1,8 @@
 import { type UserSummary } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { api } from '@/api/client.ts';
-import { queryKeys, useUsers } from '@/api/queries.ts';
+import { queryKeys, useUsers, useUserTokens } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { TokenTable } from '@/tokens/TokenTable.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -33,54 +35,102 @@ function useSetDisabled() {
   });
 }
 
+function useRevokeUserToken(userId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/api/tokens/${encodeURIComponent(id)}`),
+    onSuccess: () => {
+      notify.success(strings.tokens.revokedToast);
+      return client.invalidateQueries({ queryKey: queryKeys.userTokens(userId) });
+    },
+  });
+}
+
+/** One person's tokens for an admin; the values are never known, only the summaries. */
+function UserTokens({ user }: { user: UserSummary }) {
+  const tokens = useUserTokens(user.id);
+  const revoke = useRevokeUserToken(user.id);
+  if (tokens.isError) return <ErrorAlert error={tokens.error} />;
+  if (tokens.data === undefined) return <Skeleton className="h-16 w-full" />;
+  if (tokens.data.length === 0) return <p className="text-muted-foreground">{t.noTokens}</p>;
+  return (
+    <TokenTable
+      tokens={tokens.data}
+      onRevoke={async (id) => {
+        await revoke.mutateAsync(id);
+      }}
+    />
+  );
+}
+
 function UserRow({ user }: { user: UserSummary }) {
   const setDisabled = useSetDisabled();
+  const [showTokens, setShowTokens] = useState(false);
   return (
-    <TableRow>
-      <TableCell className="font-medium">{user.name}</TableCell>
-      <TableCell>{user.email ?? strings.common.empty}</TableCell>
-      <TableCell>
-        {user.role === 'admin' ? strings.nav.roleAdmin : strings.nav.roleMember}
-      </TableCell>
-      <TableCell className="whitespace-normal text-xs">{user.groups.join(', ')}</TableCell>
-      <TableCell>
-        {user.lastLoginAt ? (
-          <time dateTime={user.lastLoginAt}>{formatDateTime(user.lastLoginAt)}</time>
-        ) : (
-          <span className="text-muted-foreground">{strings.common.never}</span>
-        )}
-      </TableCell>
-      <TableCell>
-        <Badge variant={user.disabled ? 'secondary' : 'outline'}>
-          {user.disabled ? t.disabled : t.active}
-        </Badge>
-      </TableCell>
-      <TableCell className="text-right">
-        {user.disabled ? (
+    <>
+      <TableRow>
+        <TableCell className="font-medium">{user.name}</TableCell>
+        <TableCell>{user.email ?? strings.common.empty}</TableCell>
+        <TableCell>
+          {user.role === 'admin' ? strings.nav.roleAdmin : strings.nav.roleMember}
+        </TableCell>
+        <TableCell className="whitespace-normal text-xs">{user.groups.join(', ')}</TableCell>
+        <TableCell>
+          {user.lastLoginAt ? (
+            <time dateTime={user.lastLoginAt}>{formatDateTime(user.lastLoginAt)}</time>
+          ) : (
+            <span className="text-muted-foreground">{strings.common.never}</span>
+          )}
+        </TableCell>
+        <TableCell>
+          <Badge variant={user.disabled ? 'secondary' : 'outline'}>
+            {user.disabled ? t.disabled : t.active}
+          </Badge>
+        </TableCell>
+        <TableCell className="text-right">
           <Button
             size="sm"
             variant="outline"
-            disabled={setDisabled.isPending}
-            onClick={() => setDisabled.mutate({ id: user.id, disabled: false })}
+            className="mr-2"
+            aria-expanded={showTokens}
+            onClick={() => setShowTokens((open) => !open)}
           >
-            {t.enable}
+            {showTokens ? t.hideTokens : t.showTokens}
           </Button>
-        ) : (
-          <ConfirmDialog
-            trigger={
-              <Button size="sm" variant="outline">
-                {t.disable}
-              </Button>
-            }
-            title={t.disableTitle(user.name)}
-            description={t.disableDescription}
-            confirmLabel={t.disable}
-            destructive
-            onConfirm={() => setDisabled.mutateAsync({ id: user.id, disabled: true })}
-          />
-        )}
-      </TableCell>
-    </TableRow>
+          {user.disabled ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={setDisabled.isPending}
+              onClick={() => setDisabled.mutate({ id: user.id, disabled: false })}
+            >
+              {t.enable}
+            </Button>
+          ) : (
+            <ConfirmDialog
+              trigger={
+                <Button size="sm" variant="outline">
+                  {t.disable}
+                </Button>
+              }
+              title={t.disableTitle(user.name)}
+              description={t.disableDescription}
+              confirmLabel={t.disable}
+              destructive
+              onConfirm={() => setDisabled.mutateAsync({ id: user.id, disabled: true })}
+            />
+          )}
+        </TableCell>
+      </TableRow>
+      {showTokens && (
+        <TableRow>
+          <TableCell colSpan={7} className="whitespace-normal">
+            <p className="mb-2 text-sm font-medium">{t.tokensOf(user.name)}</p>
+            <UserTokens user={user} />
+          </TableCell>
+        </TableRow>
+      )}
+    </>
   );
 }
 

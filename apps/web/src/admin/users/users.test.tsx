@@ -34,4 +34,47 @@ describe('UsersPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(body).toEqual({ disabled: true }));
   });
+
+  it("shows a person's tokens and revokes one after confirmation", async () => {
+    const token = {
+      id: 't1',
+      name: 'laptop',
+      prefix: 'sk_abcd',
+      createdAt: '2026-10-01T10:00:00Z',
+      lastUsedAt: null,
+      revokedAt: null as string | null,
+      expiresAt: '2099-01-01T00:00:00Z',
+    };
+    const calls: string[] = [];
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          {
+            id: 'u2',
+            name: 'Boris',
+            email: null,
+            role: 'member',
+            groups: [],
+            disabled: false,
+            createdAt: '2026-10-01T10:00:00Z',
+            lastLoginAt: null,
+          },
+        ]),
+      ),
+      http.get('/api/users/u2/tokens', () => HttpResponse.json([token])),
+      http.delete('/api/tokens/t1', () => {
+        calls.push('DELETE /api/tokens/t1');
+        token.revokedAt = '2026-12-01T00:00:00Z';
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    await user.click(await screen.findByRole('button', { name: 'Tokens' }));
+    expect(await screen.findByText('laptop')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Revoke' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(calls).toEqual(['DELETE /api/tokens/t1']));
+    expect(await screen.findByText('Revoked')).toBeTruthy();
+  });
 });

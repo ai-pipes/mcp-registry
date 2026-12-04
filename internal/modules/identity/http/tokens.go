@@ -43,6 +43,12 @@ func (h *handlers) listTokens(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteDomainError(w, r, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, tokenSummaries(rows))
+}
+
+// tokenSummaries is the wire form of a token list, shared by a person's own list and an admin's
+// view of another person's.
+func tokenSummaries(rows []app.TokenSummary) []tokenSummary {
 	out := make([]tokenSummary, 0, len(rows))
 	for _, t := range rows {
 		out = append(out, tokenSummary{
@@ -50,7 +56,7 @@ func (h *handlers) listTokens(w http.ResponseWriter, r *http.Request) {
 			LastUsedAt: isoPtr(t.LastUsedAt), RevokedAt: isoPtr(t.RevokedAt), ExpiresAt: iso(t.ExpiresAt),
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (h *handlers) createToken(w http.ResponseWriter, r *http.Request) {

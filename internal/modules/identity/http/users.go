@@ -46,6 +46,24 @@ func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// listUserTokens lists another person's tokens for an admin: the id (404), then the use case.
+func (h *handlers) listUserTokens(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseID(w, r, "user")
+	if !ok {
+		return
+	}
+	rows, err := app.ListUserTokens(r.Context(), h.d, p, id)
+	if err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tokenSummaries(rows))
+}
+
 // setDisabled checks in this order: the id (404), the body (422), then the use case.
 func (h *handlers) setDisabled(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.principal(w, r)
