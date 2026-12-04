@@ -58,7 +58,7 @@ go-verify: go-lint go-arch-lint go-cover
 	go test -tags "compat e2e" -count=1 -run '^(TestControl(Refuses|Echo)|TestPlaywrightArgs)' ./compat/e2e/
 	# Docker-free tests of the suite itself (none boots a stack; they pass with the Docker socket
 	# unreachable). A test that needs no Docker is added here by name.
-	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestDefaultImageAndCLIFollowTheEnvironment|TestDeviationProblemsRefusesAnUnusedOrUndescribedDeviation|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestContractForPicksTheFrozenSchemaWithoutTheDeviation|TestFrozenContractsListEveryDeviationThatShapesThem|TestFixedRefusesAPartialPickOfAFrozenContract|TestFinishSavesTheLogOnlyForAFailedTest|TestFrozenSchemaRefusesTheNewField|TestFixedFollowsTheEnvironment|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
+	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestDefaultImageAndCLIFollowTheEnvironment|TestDeviationProblemsRefusesAnUnusedOrUndescribedDeviation|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestFinishSavesTheLogOnlyForAFailedTest|TestSummariesRequireTheirTwoTwoFields|TestFixedFollowsTheEnvironment|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
 	# The smoke tools of scripts/smoke.sh, the egress trap and the self-check proxy (compat/cmd): every test there is Docker-free.
 	go test -tags compat -count=1 ./compat/cmd/...
 	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestCreateServerSyncFailureProblem|TestMCPReaderIsLenient|TestReleaseManifestCheckExitCodes|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheImageIsLabelledWithTheMITLicence|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
@@ -78,13 +78,13 @@ compat-schemas:
 	node --experimental-strip-types packages/contracts/scripts/export-json-schema.mjs compat/schemas
 
 # The reference implementation the suite compares with (vectors, rankings, the database hand-over,
-# the upgrade source, the goldens, the self-check base): the published image 2.1.0, pinned by the
+# the upgrade source, the goldens, the self-check base): the published image 2.2.0, pinned by the
 # digest of its multi-arch index (linux/amd64, linux/arm64). The harness's defaultReferenceImage
 # (compat/harness/stack.go) and compat/selfcheck/Dockerfile hold the same value; a Docker-free test
 # keeps the three equal. The suite with the reference as the image under test: make
 # compat-reference-run. compat-reference pulls it anonymously and checks that the local image
 # carries its digest.
-REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:2.1.0@sha256:3b15807f5ff2ce6abb870b70493c77a2c2b85e13154b5426376a181b3c2c9175
+REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:2.2.0@sha256:9219f9c7af11372992fef275177880ea52e1bf34c7e1ec0c5d12c435aced8ec5
 REFERENCE_REPO := $(firstword $(subst :, ,$(REFERENCE_IMAGE)))
 REFERENCE_DIGEST := $(lastword $(subst @, ,$(REFERENCE_IMAGE)))
 REFERENCE_CLI := mcp-registry
@@ -135,7 +135,7 @@ compat:
 	$(if $(COMPAT_UPGRADE_FROM),COMPAT_UPGRADE_FROM='$(COMPAT_UPGRADE_FROM)' COMPAT_UPGRADE_FROM_CLI='$(UPGRADE_FROM_CLI)') \
 		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_ARGS) $(COMPAT_PKGS)
 
-# The reference leg: the same suite with the published 2.1.0 (REFERENCE_IMAGE) as the image under
+# The reference leg: the same suite with the published 2.2.0 (REFERENCE_IMAGE) as the image under
 # test, so every reference branch of a decided deviation (none while the registry is empty) stays
 # asserted and the vector and ranking comparisons become determinism checks (the upgrade scenario a
 # restart test). Everything the harness would otherwise default to the image built from this tree is
@@ -190,7 +190,7 @@ load-compare:
 		$(if $(LOAD_OUT),LOAD_OUT='$(LOAD_OUT)') \
 		go test -tags "compat load" -count=1 -timeout 30m -run '^TestLoadCompare$$' -v ./compat/
 
-# Proves the suite can fail: runs named scenarios against the reference image (the published 2.1.0,
+# Proves the suite can fail: runs named scenarios against the reference image (the published 2.2.0,
 # REFERENCE_IMAGE) behind a distorting proxy (compat/selfcheck, the Go proxy compat/cmd/selfcheck-proxy). The base is SELFCHECK_BASE when the
 # caller sets it (environment or make command line), else harness.ReferenceImage (COMPAT_REFERENCE_IMAGE,
 # else the published reference); the published reference is pulled either way. Slow; CI runs it

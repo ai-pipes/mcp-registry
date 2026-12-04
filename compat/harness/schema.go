@@ -14,16 +14,18 @@ package harness
 //	GET    /api/auth/login                   302 redirect, no body
 //	GET    /api/auth/callback                302 redirect, no body
 //	POST   /api/auth/logout                  204 no body
+//	POST   /api/auth/logout-all              204 no body
 //	GET    /api/auth/me                      200 MeResponse
 //	GET    /api/version                      200 VersionResponse
 //	GET    /api/tokens                       200 TokenSummary[]
 //	POST   /api/tokens                       201 CreateTokenResponse
+//	POST   /api/tokens/:id/rotate            201 CreateTokenResponse
 //	DELETE /api/tokens/:id                   204 no body
 //	GET    /api/users                        200 UserSummary[]
-//	GET    /api/users/:id/tokens             200 TokenSummary[] (admin; 2.1.0: 404)
-//	POST   /api/users/service-accounts       201 UserSummary (admin; 2.1.0: 404)
-//	PUT    /api/users/:id/groups             204 no body (admin, a service account; 2.1.0: 404)
-//	POST   /api/users/:id/tokens             201 CreateTokenResponse (admin, a service account; 2.1.0: 404)
+//	GET    /api/users/:id/tokens             200 TokenSummary[] (admin)
+//	POST   /api/users/service-accounts       201 UserSummary (admin)
+//	PUT    /api/users/:id/groups             204 no body (admin, a service account)
+//	POST   /api/users/:id/tokens             201 CreateTokenResponse (admin, a service account)
 //	POST   /api/users/:id/disabled           204 no body
 //	GET    /api/connections                  200 ConnectionSummary[]
 //	POST   /api/connections/:server/start    200 StartConnectResponse
@@ -52,7 +54,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 
@@ -71,91 +72,10 @@ var (
 	schemaCache = map[string]compiled{}
 )
 
-// frozenPrefix marks a contract name that is validated against the frozen schema of the reference
-// release (compat/schemas-2.1.0/<name>.json, a copy of compat/schemas from 2.1.0 that make
-// compat-schemas never rewrites) instead of compat/schemas: "2.1.0:TokenSummary[]". The harness
-// picks the directory from the prefix; the name itself stays a bare contract name (no path).
-const frozenPrefix = "2.1.0:"
-
-// frozenContracts is the one table of response contracts the next release changes, each with every
-// deviation that shapes it: one that changes its fields, and one that adds a route serving it (a
-// body such a route returns already has the current fields). Response.JSON applies it: when NONE
-// of them is selected (the reference) the body must match the frozen 2.1.0 schema, else the
-// current one. A selection that picks some but not all of one contract's deviations is refused at
-// stack start (frozenSelectionProblem), since neither schema then describes every body.
-var frozenContracts = map[string][]Deviation{
-	// expiresAt; POST /api/tokens/:id/rotate and POST /api/users/:id/tokens serve it.
-	"CreateTokenResponse": {DevTokenExpiry, DevTokenRotation, DevServiceAccounts},
-	// expiresAt; GET /api/users/:id/tokens serves it.
-	"TokenSummary": {DevTokenExpiry, DevAdminListsTokens},
-	// accessSuspendedAt; kind and sub, and POST /api/users/service-accounts serves it.
-	"UserSummary": {DevSuspendOnRefusedLogin, DevServiceAccounts},
-	// links.
-	"AuthMethods": {DevLoginLinksSetting},
-}
-
-// frozenSelectionProblem refuses a selection that picks some but not all of the deviations of one
-// contract of table, naming the contract, the selected and the missing ids.
-func frozenSelectionProblem(fixed map[Deviation]bool, table map[string][]Deviation) error {
-	names := make([]string, 0, len(table))
-	for name := range table {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		var picked, missing []string
-		for _, d := range table[name] {
-			if fixed[d] {
-				picked = append(picked, string(d))
-			} else {
-				missing = append(missing, string(d))
-			}
-		}
-		if len(picked) > 0 && len(missing) > 0 {
-			return fmt.Errorf("%s: the response contract %s is shaped by %s together; the selection has %s but not %s (select all of them or none)",
-				FixedEnv, name, strings.Join(append(append([]string{}, picked...), missing...), ", "), strings.Join(picked, ", "), strings.Join(missing, ", "))
-		}
-	}
-	return nil
-}
-
-// ContractFor is name when the stack selects dev, else the frozen 2.1.0 form of name, for a
-// scenario that names the deviation itself. Response.JSON already does this for every contract of
-// frozenContracts, so a scenario needs ContractFor only for a contract outside that table.
-func ContractFor(s *Stack, name string, dev Deviation) string {
-	if s.Fixed(dev) {
-		return name
-	}
-	return frozenPrefix + name
-}
-
-// contractFor applies frozenContracts for a response received by a stack with the selection fixed
-// (nil: not received from a stack, nothing is frozen). A name that already carries the frozen
-// prefix is kept.
-func contractFor(fixed map[Deviation]bool, name string) string {
-	if fixed == nil || strings.HasPrefix(name, frozenPrefix) {
-		return name
-	}
-	base, _ := strings.CutSuffix(name, "[]")
-	devs, ok := frozenContracts[base]
-	if !ok {
-		return name
-	}
-	for _, dev := range devs {
-		if fixed[dev] {
-			return name
-		}
-	}
-	return frozenPrefix + name
-}
-
-func schemasDir(frozen bool) string {
+func schemasDir() string {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		panic("cannot locate the harness sources")
-	}
-	if frozen {
-		return filepath.Join(filepath.Dir(file), "..", "schemas-2.1.0")
 	}
 	return filepath.Join(filepath.Dir(file), "..", "schemas")
 }
@@ -196,11 +116,10 @@ var httpURLFormat = &jsonschema.Format{
 }
 
 func compileSchema(name string) (*jsonschema.Schema, error) {
-	bare, frozen := strings.CutPrefix(name, frozenPrefix)
-	if bare == "" || strings.ContainsAny(bare, `/\.:`) {
+	if name == "" || strings.ContainsAny(name, `/\.`) {
 		return nil, fmt.Errorf("invalid schema name %q", name)
 	}
-	file := filepath.Join(schemasDir(frozen), bare+".json")
+	file := filepath.Join(schemasDir(), name+".json")
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the name is checked above and the directory is fixed
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -212,7 +131,7 @@ func compileSchema(name string) (*jsonschema.Schema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("schema %s: %w", name, err)
 	}
-	id := "https://compat.invalid/" + filepath.Base(filepath.Dir(file)) + "/" + bare + ".json"
+	id := "https://compat.invalid/" + name + ".json"
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
 	c.RegisterFormat(httpURLFormat)

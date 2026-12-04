@@ -60,10 +60,10 @@ func locationAt(t *testing.T, target string) string {
 }
 
 // sessionCookieName is the session cookie's name on a stack started with COOKIE_SECURE=secure:
-// "__Host-mcp_session" when secure and the image has the decided prefix (host-cookie-prefix), else
-// "mcp_session" (the reference, and every stack without COOKIE_SECURE, which is most of them).
-func sessionCookieName(s *harness.Stack, secure bool) string {
-	if secure && s.Fixed(harness.DevHostCookiePrefix) {
+// "__Host-mcp_session" when secure, else "mcp_session" (every stack without COOKIE_SECURE, which is
+// most of them).
+func sessionCookieName(secure bool) string {
+	if secure {
 		return "__Host-mcp_session"
 	}
 	return "mcp_session"
@@ -71,8 +71,8 @@ func sessionCookieName(s *harness.Stack, secure bool) string {
 
 // loginCookieName is the login binding cookie's name on such a stack: "__Secure-mcp_login" or
 // "mcp_login", by the same rule.
-func loginCookieName(s *harness.Stack, secure bool) string {
-	if secure && s.Fixed(harness.DevHostCookiePrefix) {
+func loginCookieName(secure bool) string {
+	if secure {
 		return "__Secure-mcp_login"
 	}
 	return "mcp_login"
@@ -118,7 +118,7 @@ func beginIDPLogin(t *testing.T, s *harness.Stack, idp *fakes.FakeIdP, claims fa
 	}
 	a := idpAttempt{Client: c, Start: start}
 	// The binding under either name: the stack's COOKIE_SECURE decides which one it sets.
-	for _, name := range []string{loginCookieName(s, false), loginCookieName(s, true)} {
+	for _, name := range []string{loginCookieName(false), loginCookieName(true)} {
 		if b := cookieNamed(start, name); b != nil {
 			a.Binding = b.Name + "=" + b.Value
 			break

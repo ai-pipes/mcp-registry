@@ -5,36 +5,19 @@ package compat_test
 import (
 	"fmt"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/compat/harness"
 )
 
 // TestConnectionsForAServiceAccount: an admin connects an oauth_user and a pat_user server for a
-// service account (decided service-accounts, 2.2.0): the OAuth round trip runs in the admin's
-// browser (the fake provider, the same site as flow 08), the connection is the account's, and the
-// account's API token reaches the upstream with the account's own credential. The reference has
-// no such routes: 404 under the admin guard.
+// service account: the OAuth round trip runs in the admin's browser (the fake provider, the same
+// site as flow 08), the connection is the account's, and the account's API token reaches the
+// upstream with the account's own credential.
 func TestConnectionsForAServiceAccount(t *testing.T) {
 	s := harness.Shared(t)
 	admin := s.Admin(t)
 	adminID := whoami(t, admin).UserID
-
-	if !s.Fixed(harness.DevServiceAccounts) {
-		for _, c := range []struct{ method, path string }{
-			{"GET", "/api/users/" + adminID + "/connections"},
-			{"POST", "/api/users/" + adminID + "/connections/x/start"},
-			{"PUT", "/api/users/" + adminID + "/connections/x/pat"},
-			{"DELETE", "/api/users/" + adminID + "/connections/x"},
-		} {
-			r := admin.Do(t, c.method, c.path, map[string]string{"token": "x"})
-			if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
-				t.Fatalf("reference %s %s: %d %s", c.method, c.path, r.Status, r.Body)
-			}
-		}
-		return
-	}
 
 	connLeakCheck(t, s, admin)
 	env := connNewOAuth(t, s, admin, connOpts{})

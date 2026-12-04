@@ -33,14 +33,14 @@ func TestReferenceImageFollowsItsVariable(t *testing.T) {
 	}
 }
 
-// The reference is the published 2.1.0, pinned by the digest of its multi-arch index, and every
+// The reference is the published 2.2.0, pinned by the digest of its multi-arch index, and every
 // place that names it names the same pin: the Makefile (compat-reference, compat-reference-run, the
 // upgrade source, the self-check base, the release rehearsal) and the default base of
 // compat/selfcheck/Dockerfile.
 func TestTheReferenceIsPinnedByDigestTheSameEverywhere(t *testing.T) {
-	pinned := regexp.MustCompile(`^ghcr\.io/ai-pipes/mcp-registry:2\.1\.0@sha256:[0-9a-f]{64}$`)
+	pinned := regexp.MustCompile(`^ghcr\.io/ai-pipes/mcp-registry:2\.2\.0@sha256:[0-9a-f]{64}$`)
 	if !pinned.MatchString(defaultReferenceImage) {
-		t.Fatalf("defaultReferenceImage %q is not the published 2.1.0 pinned by digest", defaultReferenceImage)
+		t.Fatalf("defaultReferenceImage %q is not the published 2.2.0 pinned by digest", defaultReferenceImage)
 	}
 	for _, c := range []struct{ file, prefix, want string }{
 		{filepath.Join("..", "..", "Makefile"), "REFERENCE_IMAGE := ", defaultReferenceImage},

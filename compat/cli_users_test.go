@@ -348,17 +348,13 @@ func TestCLICreateToken(t *testing.T) {
 		if len(entries) != 1 || !ptrIs(entries[0].ActorID, owner.ID) {
 			t.Fatalf("token.create audit: %+v (the actor must be the token's owner %s)", entries, owner.ID)
 		}
-		if s.Fixed(harness.DevTokenExpiry) {
-			// The audit names when the token expires: the server's maximum, 90 days by default.
-			var expiresAt string
-			if err := s.DB.QueryRow(t.Context(), `select to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-				from identity.tokens where id = $1::uuid and expires_at = created_at + interval '90 days'`, id).Scan(&expiresAt); err != nil {
-				t.Fatalf("the token does not expire 90 days after its creation: %v", err)
-			}
-			cliMetaIs(t, entries[0], fmt.Sprintf(`{"expiresAt":%q,"name":"laptop","prefix":%q}`, expiresAt, token[:10]))
-		} else {
-			cliMetaIs(t, entries[0], fmt.Sprintf(`{"name":"laptop","prefix":%q}`, token[:10]))
+		// The audit names when the token expires: the server's maximum, 90 days by default.
+		var expiresAt string
+		if err := s.DB.QueryRow(t.Context(), `select to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+			from identity.tokens where id = $1::uuid and expires_at = created_at + interval '90 days'`, id).Scan(&expiresAt); err != nil {
+			t.Fatalf("the token does not expire 90 days after its creation: %v", err)
 		}
+		cliMetaIs(t, entries[0], fmt.Sprintf(`{"expiresAt":%q,"name":"laptop","prefix":%q}`, expiresAt, token[:10]))
 	})
 
 	t.Run("a second token for the same person is another token that works too", func(t *testing.T) {
@@ -399,18 +395,7 @@ func TestCLICreateToken(t *testing.T) {
 	})
 
 	t.Run("--days sets the lifetime; an expired token is refused on /mcp with its reason", func(t *testing.T) {
-		before := countSQL(t, s, `select count(*) from identity.tokens`)
 		r := s.CLI(t, "", "create-token", sub, "--name", "three-days", "--days", "3")
-		if !s.Fixed(harness.DevTokenExpiry) {
-			// The reference has no such option: a bad invocation, nothing created.
-			if r.Code != 2 || !strings.Contains(r.Stderr, "--days") {
-				t.Fatalf("create-token --days on the reference: %d %q", r.Code, r.Stderr)
-			}
-			if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
-				t.Fatalf("a refused run created a token: %d -> %d", before, n)
-			}
-			return
-		}
 		if r.Code != 0 {
 			t.Fatalf("create-token --days 3: %d %q", r.Code, r.Stderr)
 		}
@@ -453,7 +438,7 @@ func tokenHash(token string) string {
 }
 
 // TestCLIRotateToken: sequential steps of one scenario (one person, their token "ci"); run the
-// test as a whole. Decided token-rotation; the reference does not know the command.
+// test as a whole.
 func TestCLIRotateToken(t *testing.T) {
 	s := harness.Shared(t)
 	sub := harness.Unique("cli-rot")
@@ -462,18 +447,6 @@ func TestCLIRotateToken(t *testing.T) {
 	old := strings.SplitN(cliOK(t, s, "", "create-token", sub, "--name", "ci").Stdout, "\n", 2)[0]
 
 	r := s.CLI(t, "", "rotate-token", sub, "--name", "ci", "--grace-hours", "2")
-	if !s.Fixed(harness.DevTokenRotation) {
-		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "rotate-token"`) {
-			t.Fatalf("reference: %v", r)
-		}
-		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid`, owner.ID); n != 1 {
-			t.Fatalf("the reference left %d token row(s)", n)
-		}
-		if r := identityMCPInitialize(t, s.Anonymous(), old); r.Status != 200 {
-			t.Fatalf("the token after the refused rotation: %d", r.Status)
-		}
-		return
-	}
 	if r.Code != 0 || strings.Count(r.Stdout, "\n") != 1 || !strings.HasPrefix(r.Stdout, "sk_") || !rotateStopLine.MatchString(r.Stderr) {
 		t.Fatalf("rotate-token: %d, stdout %q, stderr %q", r.Code, harness.Redact(r.Stdout), r.Stderr)
 	}
@@ -531,8 +504,7 @@ func TestCLIRotateToken(t *testing.T) {
 	})
 }
 
-// TestRotateTokenAPI: POST /api/tokens/:id/rotate. The reference has no such route: 404 under the
-// session guard.
+// TestRotateTokenAPI: POST /api/tokens/:id/rotate.
 func TestRotateTokenAPI(t *testing.T) {
 	s := harness.Shared(t)
 	member := cliSignIn(t, s, harness.Unique("rot-api"), "Rot Api", false)
@@ -545,15 +517,6 @@ func TestRotateTokenAPI(t *testing.T) {
 	path := "/api/tokens/" + created.ID + "/rotate"
 
 	r := member.Do(t, "POST", path, map[string]any{"graceHours": 0})
-	if !s.Fixed(harness.DevTokenRotation) {
-		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
-			t.Fatalf("reference: %d %s", r.Status, r.Body)
-		}
-		if r := identityMCPInitialize(t, s.Anonymous(), created.Token); r.Status != 200 {
-			t.Fatalf("the token after the refused rotation: %d", r.Status)
-		}
-		return
-	}
 	if r.Status != 201 {
 		t.Fatalf("rotate: %d %s", r.Status, r.Body)
 	}
@@ -705,22 +668,13 @@ func TestCLILoginLinkWithOIDC(t *testing.T) {
 // ---- create-service-account ----
 
 // TestCLIServiceAccount: sequential steps of one scenario (one service account, its token); run
-// the test as a whole. Decided service-accounts; the reference does not know the command.
+// the test as a whole.
 func TestCLIServiceAccount(t *testing.T) {
 	s := harness.Shared(t)
 	name := harness.Unique("CI Bot")
 	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
 
 	r := s.CLI(t, "", "create-service-account", "--name", name, "--group", "ops")
-	if !s.Fixed(harness.DevServiceAccounts) {
-		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "create-service-account"`) {
-			t.Fatalf("reference: %v", r)
-		}
-		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
-			t.Fatalf("the reference created %d row(s)", n)
-		}
-		return
-	}
 	if r.Code != 0 || r.Stdout != sub+"\n" || r.Stderr != "" {
 		t.Fatalf("create-service-account: %v", r)
 	}
@@ -792,7 +746,7 @@ func TestCLIServiceAccount(t *testing.T) {
 }
 
 // TestServiceAccountsAPI: the admin REST routes of service accounts (the web UI's
-// /admin/service-accounts/:id). The reference has none of them: 404 under the admin guard.
+// /admin/service-accounts/:id).
 func TestServiceAccountsAPI(t *testing.T) {
 	s := harness.Shared(t)
 	adminSub := harness.Unique("svc-api-admin")
@@ -801,15 +755,6 @@ func TestServiceAccountsAPI(t *testing.T) {
 	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
 
 	r := admin.Do(t, "POST", "/api/users/service-accounts", map[string]any{"name": name, "groups": []string{"ops"}})
-	if !s.Fixed(harness.DevServiceAccounts) {
-		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
-			t.Fatalf("reference: %d %s", r.Status, r.Body)
-		}
-		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
-			t.Fatalf("the reference created %d row(s)", n)
-		}
-		return
-	}
 	if r.Status != 201 {
 		t.Fatalf("create: %d %s", r.Status, r.Body)
 	}

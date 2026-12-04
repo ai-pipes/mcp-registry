@@ -8,7 +8,7 @@ package compat_test
 // carries over every assertion that does not need it, and the check that the token is revoked is
 // the stored row. Source: v1.0.1:apps/server/test/identity/oidc.int.test.ts ("disabling a user ends their sessions and tokens at once").
 // The person also has an OAuth and a PAT connection (an oauth_user and a pat_user server with
-// fakes, no /mcp): what disabling does to them is the decided deviation disable-deletes-connections.
+// fakes, no /mcp): disabling deletes them, revokes the OAuth grant and audits each removal.
 
 import (
 	"slices"
@@ -62,39 +62,26 @@ func TestIdentityDisablingAPerson(t *testing.T) {
 				return e.Meta["via"] == "user_disabled" && e.Meta["userId"] == id
 			})
 		}
-		if s.Fixed(harness.DevDisableDeletesConnections) {
-			// Deleted soon after (the outbox delivers the event), the OAuth grant revoked with its
-			// refresh token, each removal audited by the admin; the admin's own connections stay.
-			harness.EventuallyWithin(t, "the disabled person's connections to be deleted and revoked", 60*time.Second, func() bool {
-				return memberRows() == 0 && len(oauthEnv.provider.Revoked()) > 0 && len(disconnects()) == 2
-			})
-			connEqual(t, "revoked", oauthEnv.provider.Revoked(), []string{grant.RefreshToken})
-			got := disconnects()
-			targets := []string{}
-			for _, e := range got {
-				if !ptrIs(e.ActorID, adminID) || e.Target == nil || len(e.Meta) != 2 {
-					t.Fatalf("connection.disconnect: %+v (the actor must be %s)", e, adminID)
-				}
-				targets = append(targets, *e.Target)
+		// Deleted soon after (the outbox delivers the event), the OAuth grant revoked with its
+		// refresh token, each removal audited by the admin; the admin's own connections stay.
+		harness.EventuallyWithin(t, "the disabled person's connections to be deleted and revoked", 60*time.Second, func() bool {
+			return memberRows() == 0 && len(oauthEnv.provider.Revoked()) > 0 && len(disconnects()) == 2
+		})
+		connEqual(t, "revoked", oauthEnv.provider.Revoked(), []string{grant.RefreshToken})
+		got := disconnects()
+		targets := []string{}
+		for _, e := range got {
+			if !ptrIs(e.ActorID, adminID) || e.Target == nil || len(e.Meta) != 2 {
+				t.Fatalf("connection.disconnect: %+v (the actor must be %s)", e, adminID)
 			}
-			slices.Sort(targets)
-			want := []string{oauthEnv.slug, patEnv.slug}
-			slices.Sort(want)
-			connEqual(t, "audited servers", targets, want)
-			if n := countSQL(t, s, `select count(*) from connections.connections where user_id = $1::uuid`, adminID); n != 2 {
-				t.Fatalf("the admin has %d connections left, want 2", n)
-			}
-			return
+			targets = append(targets, *e.Target)
 		}
-		// 2.1.0: the rows stay, nothing is revoked or audited.
-		if n := memberRows(); n != 2 {
-			t.Fatalf("%d connections after disabling, want the 2 kept", n)
-		}
-		if r := oauthEnv.provider.Revoked(); len(r) != 0 {
-			t.Fatalf("revoked %d token(s)", len(r))
-		}
-		if got := disconnects(); len(got) != 0 {
-			t.Fatalf("connection.disconnect records: %+v", got)
+		slices.Sort(targets)
+		want := []string{oauthEnv.slug, patEnv.slug}
+		slices.Sort(want)
+		connEqual(t, "audited servers", targets, want)
+		if n := countSQL(t, s, `select count(*) from connections.connections where user_id = $1::uuid`, adminID); n != 2 {
+			t.Fatalf("the admin has %d connections left, want 2", n)
 		}
 	})
 
