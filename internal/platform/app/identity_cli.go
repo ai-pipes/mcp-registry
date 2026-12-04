@@ -168,11 +168,13 @@ func (w identityWiring) rotateToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
-	t, err := idapp.RotateTokenByName(ctx, w.deps, principal, idapp.RotateTokenInput{Name: name, Days: days, Grace: grace})
+	// The warning is decided before the rotation: once it has committed, nothing may fail before
+	// the new token is printed (the old ones are already cut).
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
 	if err != nil {
 		return err
 	}
-	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
+	t, err := idapp.RotateTokenByName(ctx, w.deps, principal, idapp.RotateTokenInput{Name: name, Days: days, Grace: grace})
 	if err != nil {
 		return err
 	}
