@@ -135,7 +135,8 @@ type UserRepository interface {
 	SetDisabled(ctx context.Context, id string, disabled bool) (bool, error)
 	// DisableTx disables the person in ONE transaction: the flag, every session and pending login
 	// link deleted, every live token revoked at now (earlier revocations keep their time), and the
-	// event domain.UserDisabledEvent(id, by, now) appended to the outbox. found is false, and
+	// event domain.UserDisabledEvent(id, by, at) appended to the outbox, at being the store's own
+	// clock (Postgres: the transaction's now(), the clock connections.created_at is written with). found is false, and
 	// nothing is written, when the person does not exist; an error rolls everything back.
 	DisableTx(ctx context.Context, id string, by string, now time.Time) (found bool, err error)
 	// TouchLastLogin records a sign-in time only; everything else stays as it is.

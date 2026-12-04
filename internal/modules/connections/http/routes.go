@@ -203,6 +203,8 @@ const (
 
 var callbackCodes = map[string]bool{
 	"invalid_state": true, "not_found": true, "invalid_auth_kind": true, "exchange_failed": true,
+	// The person was disabled after the session guard let the callback in: the guard's answer.
+	errUnauthenticated: true,
 }
 
 // callback is where the provider sends the browser back. Every outcome is a 302 to the UI page,

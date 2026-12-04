@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func servers(cs []*domain.Connection) []string {
@@ -19,19 +20,40 @@ func servers(cs []*domain.Connection) []string {
 	return out
 }
 
-// created_at is the connect time: written by a connect, kept by refreshes, expiry and re-seals
-// (WithLock writes the aggregate back), replaced by a reconnect.
-func TestCreatedAtIsWrittenOnConnectAndKeptByLaterWrites(t *testing.T) {
-	_, s := setup(t)
+// dbNow is the database's clock now.
+func dbNow(t *testing.T, pool *pgxpool.Pool) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := pool.QueryRow(context.Background(), `select clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
+// createdAt is c as stored with the creation time at (a row the store read back).
+func createdAt(c *domain.Connection, at time.Time) *domain.Connection {
+	s := c.Snapshot()
+	s.CreatedAt = at
+	return domain.Restore(s)
+}
+
+// created_at is the connect time on the DATABASE's clock (the clock identity dates a disabling
+// with), whatever the process clock says: written by a connect, kept by refreshes, expiry and
+// re-seals (WithLock writes the aggregate back), replaced by a reconnect.
+func TestCreatedAtIsTheDatabaseClockOnConnectAndKeptByLaterWrites(t *testing.T) {
+	pool, s := setup(t)
 	ctx := ctxT(t)
-	connected := time.Date(2026, 11, 22, 10, 0, 0, 123456789, time.UTC)
-	save(t, s, oauthConn(userA, "gitea", connected))
+	skewed := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) // a process clock years ahead
+	before := dbNow(t, pool)
+	save(t, s, oauthConn(userA, "gitea", skewed))
+	after := dbNow(t, pool)
 	got, _ := s.Connections.Get(ctx, userA, "gitea")
-	if !got.CreatedAt().Equal(connected.Truncate(time.Microsecond)) || got.CreatedAt().Location() != time.UTC {
-		t.Fatalf("created at %v", got.CreatedAt())
+	created := got.CreatedAt()
+	if created.Before(before) || created.After(after) || created.Location() != time.UTC {
+		t.Fatalf("created at %v, want the database's now() between %v and %v", created, before, after)
 	}
 	// A refresh, then an expiry, each written under the lock.
-	later := connected.Add(time.Hour)
+	later := skewed.Add(time.Hour)
 	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
 		cur.Refreshed(domain.SealedTokens{Access: domain.NewSealed([]byte("a2"))}, later)
 		cur.Expire(later.Add(time.Minute))
@@ -44,14 +66,14 @@ func TestCreatedAtIsWrittenOnConnectAndKeptByLaterWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = s.Connections.Get(ctx, userA, "gitea")
-	if !got.CreatedAt().Equal(connected.Truncate(time.Microsecond)) || !got.UpdatedAt().Equal(later.Add(time.Minute).Truncate(time.Millisecond)) {
+	if !got.CreatedAt().Equal(created) || !got.UpdatedAt().Equal(later.Add(time.Minute).Truncate(time.Millisecond)) {
 		t.Fatalf("after later writes: created %v, updated %v", got.CreatedAt(), got.UpdatedAt())
 	}
-	// A reconnect is a new connection.
-	save(t, s, oauthConn(userA, "gitea", later))
+	// A reconnect is a new connection: a new database time.
+	save(t, s, oauthConn(userA, "gitea", skewed))
 	got, _ = s.Connections.Get(ctx, userA, "gitea")
-	if !got.CreatedAt().Equal(later.Truncate(time.Microsecond)) {
-		t.Fatalf("after a reconnect: created %v", got.CreatedAt())
+	if !got.CreatedAt().After(created) || got.CreatedAt().Before(after) {
+		t.Fatalf("after a reconnect: created %v (first %v)", got.CreatedAt(), created)
 	}
 }
 
@@ -60,13 +82,13 @@ func TestCreatedAtIsWrittenOnConnectAndKeptByLaterWrites(t *testing.T) {
 func TestARowWithoutCreatedAtGetsTheInsertTime(t *testing.T) {
 	pool, s := setup(t)
 	ctx := ctxT(t)
-	before := time.Now().Add(-time.Minute)
+	before := dbNow(t, pool)
 	if _, err := pool.Exec(ctx, `insert into connections.connections (user_id, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at)
 	  values ($1, 'yt', 'pat', 'a', null, null, 'ready', $2, null, '2026-01-01 00:00:00+00')`, userA, fpOAuth); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.Connections.Get(ctx, userA, "yt")
-	if got.CreatedAt().Before(before) || got.CreatedAt().After(time.Now().Add(time.Minute)) {
+	if got.CreatedAt().Before(before) || got.CreatedAt().After(dbNow(t, pool)) {
 		t.Fatalf("created at %v", got.CreatedAt())
 	}
 }
@@ -75,10 +97,10 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 	_, s := setup(t)
 	ctx := ctxT(t)
 	at := t0.Add(time.Hour)
-	save(t, s, oauthConn(userA, "gitea", t0))
-	save(t, s, domain.ConnectPAT(domain.PATConnect{UserID: userA, Server: "yt", Token: domain.NewSealed([]byte("p")), IssuedFor: fpOAuth, Now: at}))
-	save(t, s, oauthConn(userA, "later", at.Add(time.Microsecond)))
-	save(t, s, oauthConn(userB, "gitea", t0))
+	save(t, s, createdAt(oauthConn(userA, "gitea", t0), t0))
+	save(t, s, createdAt(domain.ConnectPAT(domain.PATConnect{UserID: userA, Server: "yt", Token: domain.NewSealed([]byte("p")), IssuedFor: fpOAuth, Now: at}), at))
+	save(t, s, createdAt(oauthConn(userA, "later", at), at.Add(time.Microsecond)))
+	save(t, s, createdAt(oauthConn(userB, "gitea", t0), t0))
 
 	removed, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at)
 	if err != nil {
@@ -97,6 +119,30 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 	}
 	// Again: nothing (an empty list, not nil).
 	again, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at)
+	if err != nil || again == nil || len(again) != 0 {
+		t.Fatalf("again %v, %v", again, err)
+	}
+}
+
+// DeleteForUser removes every row of the person, whatever its creation time.
+func TestDeleteForUser(t *testing.T) {
+	_, s := setup(t)
+	ctx := ctxT(t)
+	save(t, s, createdAt(oauthConn(userA, "later", t0), t0.Add(24*time.Hour)))
+	save(t, s, oauthConn(userA, "gitea", t0))
+	save(t, s, oauthConn(userB, "gitea", t0))
+	removed, err := s.Connections.DeleteForUser(ctx, userA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := servers(removed); !slices.Equal(got, []string{"gitea", "later"}) {
+		t.Fatalf("removed %v", got)
+	}
+	left, _ := s.Connections.ListKeys(ctx)
+	if len(left) != 1 || left[0].UserID != userB {
+		t.Fatalf("left %v", left)
+	}
+	again, err := s.Connections.DeleteForUser(ctx, userA)
 	if err != nil || again == nil || len(again) != 0 {
 		t.Fatalf("again %v, %v", again, err)
 	}

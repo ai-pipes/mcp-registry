@@ -200,6 +200,9 @@ type fakeStore struct {
 	failDeleteUpTo error
 	// afterOp runs when a WithLock or Delete has finished (the request may be cancelled here).
 	afterOp func()
+	// now is the database's clock: a written connection without a creation time gets it, as the
+	// Postgres store gives it now().
+	now func() time.Time
 }
 
 func newStore(j *journal, v *violations) *fakeStore {
@@ -207,9 +210,17 @@ func newStore(j *journal, v *violations) *fakeStore {
 }
 
 func (s *fakeStore) put(c *domain.Connection) {
+	snap := c.Snapshot()
+	if snap.CreatedAt.IsZero() && s.now != nil {
+		snap.CreatedAt = s.now()
+	}
+	s.putSnap(snap)
+}
+
+func (s *fakeStore) putSnap(snap domain.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.row[key(c.UserID(), c.Server())] = c.Snapshot()
+	s.row[key(snap.UserID, snap.Server)] = snap
 }
 
 func (s *fakeStore) snap(userID, server string) (domain.Snapshot, bool) {
@@ -284,6 +295,26 @@ func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.
 	for k, r := range s.row {
 		if c := domain.Restore(r); r.UserID == userID && c.CreatedUpTo(at) {
 			out = append(out, c)
+			delete(s.row, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
+}
+
+// DeleteForUser removes every connection of the person and returns them by server.
+func (s *fakeStore) DeleteForUser(c context.Context, userID string) ([]*domain.Connection, error) {
+	s.v.check(c, "store.delete_for_user")
+	s.j.add("store.delete_for_user")
+	if s.failDeleteUpTo != nil {
+		return nil, s.failDeleteUpTo
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.row {
+		if r.UserID == userID {
+			out = append(out, domain.Restore(r))
 			delete(s.row, k)
 		}
 	}
@@ -806,6 +837,27 @@ type harness struct {
 	dir     *fakeDirectory
 	audit   *fakeAudit
 	pkce    *fakePkce
+	people  *fakePeople
+}
+
+// fakePeople is identity's answer to "is this person enabled now": everyone is, unless disabled.
+type fakePeople struct {
+	mu       sync.Mutex
+	disabled map[string]bool
+	// err makes every check fail.
+	err error
+}
+
+func (p *fakePeople) disable(id string) { p.mu.Lock(); p.disabled[id] = true; p.mu.Unlock() }
+func (p *fakePeople) enable(id string)  { p.mu.Lock(); delete(p.disabled, id); p.mu.Unlock() }
+
+func (p *fakePeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return false, p.err
+	}
+	return !p.disabled[id], nil
 }
 
 func newHarness(t *testing.T) *harness {
@@ -813,6 +865,8 @@ func newHarness(t *testing.T) *harness {
 	j, v := &journal{}, &violations{strict: true}
 	h := &harness{t: t, j: j, v: v, clock: &fakeClock{t: t0}, box: newBox(1)}
 	h.store = newStore(j, v)
+	h.store.now = h.clock.Now
+	h.people = &fakePeople{disabled: map[string]bool{}}
 	h.pending = newPending(j, v)
 	h.oauth = newOAuth(j, v)
 	h.dir = &fakeDirectory{j: j, v: v}
@@ -833,7 +887,7 @@ func newHarness(t *testing.T) *harness {
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
 		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
-		RedirectURI: "https://mcp.example.com/api/connections/callback",
+		People: h.people, RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h
 }

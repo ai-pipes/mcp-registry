@@ -299,6 +299,16 @@ func TestBearerGuardDescribesTheRefusal(t *testing.T) {
 	}
 }
 
+func TestIsUserEnabled(t *testing.T) {
+	s := newSetup()
+	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
+	for id, want := range map[string]bool{"u1": true, "u2": true, "u3": false, "gone": false} {
+		if got, err := identity.New(s.deps).IsUserEnabled(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: %v %v", id, got, err)
+		}
+	}
+}
+
 func TestIsUserActiveAdmin(t *testing.T) {
 	s := newSetup()
 	for id, want := range map[string]bool{"u1": true, "u2": false, "gone": false} {

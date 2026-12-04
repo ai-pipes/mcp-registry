@@ -149,6 +149,10 @@ func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) 
 	return out, nil
 }
 
+func (s *memStore) DeleteForUser(ctx context.Context, u string) ([]*domain.Connection, error) {
+	return s.DeleteCreatedUpTo(ctx, u, time.Unix(1<<40, 0))
+}
+
 func (s *memStore) ListKeys(context.Context) ([]app.ConnectionKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -358,8 +362,16 @@ type env struct {
 	audit   *audit
 	dir     *directory
 	logs    *bytes.Buffer
+	people  *enabledPeople
 	// sessionErr makes the session lookup of the callback fail.
 	sessionErr error
+}
+
+// people answers identity's "is this person enabled now": everyone is, unless disabled.
+type enabledPeople struct{ disabled map[string]bool }
+
+func (p *enabledPeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
+	return !p.disabled[id], nil
 }
 
 type ctxKey struct{}
@@ -377,11 +389,12 @@ func newEnv(t testing.TB) *env {
 			serverOf("gitea", "Gitea", catalog.AuthOAuthUser),
 			serverOf("tracker", "Tracker", catalog.AuthPATUser),
 		}},
-		logs: &bytes.Buffer{},
+		logs:   &bytes.Buffer{},
+		people: &enabledPeople{disabled: map[string]bool{}},
 	}
 	e.deps = app.Deps{
 		Connections: e.store, Pending: e.pending, Servers: e.dir, OAuth: e.oauth, Pkce: &counterPkce{},
-		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, RedirectURI: redirectURI,
+		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, People: e.people, RedirectURI: redirectURI,
 	}
 	session := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

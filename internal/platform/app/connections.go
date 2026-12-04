@@ -46,6 +46,7 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Clock:       rt.Clock,
 		Audit:       rt.Audit,
 		Secrets:     coninfra.ConstantTimeSecrets{},
+		People:      id.service,
 		// `new URL('/api/connections/callback', PUBLIC_URL).toString()`: the provider compares the
 		// redirect URI exactly.
 		RedirectURI: resolveURL(rt.Config.PublicURL, "/api/connections/callback"),

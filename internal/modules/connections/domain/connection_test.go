@@ -358,40 +358,41 @@ func TestRestoreRoundTripAndCopies(t *testing.T) {
 	}
 }
 
-// TestCreatedAtIsTheConnectTime: a connect (OAuth or PAT) stamps CreatedAt with its time; a
-// refresh, an expiry and a re-seal move UpdatedAt at most and never CreatedAt, so a late refresh
-// cannot make a connection look newer than the disabling of its person.
-func TestCreatedAtIsTheConnectTime(t *testing.T) {
+// TestCreatedAtIsTheStoredTime: a connect (OAuth or PAT) leaves CreatedAt unset, whatever the
+// process clock says (the store gives a new connection the database's now(), the clock the
+// disabling's time is taken from); a stored one keeps its CreatedAt through a refresh, an expiry
+// and a re-seal, so a late refresh cannot make a connection look newer than the disabling of its
+// person.
+func TestCreatedAtIsTheStoredTime(t *testing.T) {
 	c := oauthDefault()
 	p := pat()
-	if !c.CreatedAt().Equal(now) || !p.CreatedAt().Equal(now) || !c.Snapshot().CreatedAt.Equal(now) {
-		t.Fatalf("created at %v / %v", c.CreatedAt(), p.CreatedAt())
+	if !c.CreatedAt().IsZero() || !p.CreatedAt().IsZero() || !c.Snapshot().CreatedAt.IsZero() {
+		t.Fatalf("a connect set created at: %v / %v", c.CreatedAt(), p.CreatedAt())
 	}
+	stored := c.Snapshot()
+	stored.CreatedAt = at(500)
+	c = domain.Restore(stored)
 	c.Refreshed(domain.SealedTokens{Access: sealed("A2"), Refresh: sealed("R2")}, at(1000))
 	c.Expire(at(2000))
 	if err := c.ReplaceSealed(sealed("A3"), sealed("R3")); err != nil {
 		t.Fatal(err)
 	}
-	p.Expire(at(3000))
-	if !c.CreatedAt().Equal(now) || !p.CreatedAt().Equal(now) {
-		t.Fatalf("created at moved: %v / %v", c.CreatedAt(), p.CreatedAt())
+	if !c.CreatedAt().Equal(at(500)) {
+		t.Fatalf("created at moved: %v", c.CreatedAt())
 	}
 	if !c.UpdatedAt().Equal(at(2000)) {
 		t.Fatalf("updated at %v", c.UpdatedAt())
 	}
-	if r := domain.Restore(c.Snapshot()); !r.CreatedAt().Equal(now) {
+	if r := domain.Restore(c.Snapshot()); !r.CreatedAt().Equal(at(500)) {
 		t.Fatalf("restored created at %v", r.CreatedAt())
-	}
-	// A reconnect is a new connection: its own time.
-	again := domain.ConnectPAT(domain.PATConnect{UserID: "u1", Server: "yt", Token: sealed("P2"), IssuedFor: fp, Now: at(9000)})
-	if !again.CreatedAt().Equal(at(9000)) {
-		t.Fatalf("reconnect created at %v", again.CreatedAt())
 	}
 }
 
 // TestCreatedUpTo: a connection counts as made by the time at when CreatedAt <= at.
 func TestCreatedUpTo(t *testing.T) {
-	c := oauthDefault()
+	stored := oauthDefault().Snapshot()
+	stored.CreatedAt = now
+	c := domain.Restore(stored)
 	if !c.CreatedUpTo(now) || !c.CreatedUpTo(at(1)) || c.CreatedUpTo(at(-1)) {
 		t.Fatal("CreatedUpTo")
 	}

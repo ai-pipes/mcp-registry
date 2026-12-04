@@ -144,6 +144,16 @@ func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (Con
 		UserID: c.Principal.UserID, Server: pending.Server(), Tokens: sealed,
 		IssuedFor: issuedFor, RevokeURL: revokeURL, Now: d.Clock.Now(),
 	})
+	// The person may have been disabled since the session guard let the callback in (the disable
+	// deletes only what is stored): nothing is stored, and the grant just issued is revoked where
+	// Disconnect would revoke it (its failure ignored).
+	if err := requireEnabled(ctx, d, c.Principal.UserID); err != nil {
+		if errors.Is(err, errPersonDisabled) {
+			_ = revokeRemoved(ctx, d, connection)
+			return ConnectResult{}, domain.ErrUnauthenticated()
+		}
+		return ConnectResult{}, err
+	}
 	if err := writeConnection(ctx, d, connection); err != nil {
 		return ConnectResult{}, err
 	}
@@ -167,6 +177,21 @@ func sealTokens(d Deps, t TokenSet) (domain.SealedTokens, error) {
 		out.Refresh = domain.NewSealed(refresh)
 	}
 	return out, nil
+}
+
+var errPersonDisabled = errors.New("connections: the person is disabled")
+
+// requireEnabled asks identity, right before a connection is stored, whether the person is still
+// enabled: errPersonDisabled when not, the check's own error when it fails.
+func requireEnabled(ctx context.Context, d Deps, userID string) error {
+	enabled, err := d.People.IsUserEnabled(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return errPersonDisabled
+	}
+	return nil
 }
 
 // writeConnection stores the connection under its lock, replacing any earlier row for the pair.
@@ -220,6 +245,13 @@ func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 		UserID: c.Principal.UserID, Server: c.Server, Token: domain.NewSealed(sealed),
 		IssuedFor: fingerprint(server.Config), Now: d.Clock.Now(),
 	})
+	// As in CompleteConnect: a person disabled since the session guard stores nothing.
+	if err := requireEnabled(ctx, d, c.Principal.UserID); err != nil {
+		if errors.Is(err, errPersonDisabled) {
+			return domain.ErrUnauthenticated()
+		}
+		return err
+	}
 	if err := writeConnection(ctx, d, connection); err != nil {
 		return err
 	}

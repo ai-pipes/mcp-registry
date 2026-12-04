@@ -91,19 +91,23 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 
 // DisableTx is the whole of disabling in one transaction: the flag, the person's sessions and login
 // links, their live tokens (revoked_at of earlier revocations stays) and the identity.user_disabled
-// event in platform.outbox. An unknown person writes nothing; any failure rolls all of it back.
+// event in platform.outbox. An unknown person writes nothing; any failure rolls all of it back. The
+// event's at is the database's now() of this transaction, the clock connections.created_at is
+// written with, so connections compares the two on one clock (now, the process clock, dates the
+// token revocations as before).
 func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
 	errNotFound := errors.New("no such person")
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `update identity.users set disabled = true where id = $1`, id)
+		var at time.Time
+		err := tx.QueryRow(ctx, `update identity.users set disabled = true where id = $1 returning now()`, id).Scan(&at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
 		}
 		if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
 			return err
@@ -114,7 +118,7 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
 			return err
 		}
-		return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, now)})
+		return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
 	})
 	if errors.Is(err, errNotFound) {
 		return false, nil

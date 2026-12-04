@@ -117,6 +117,7 @@ func New(d Deps) (*Service, error) {
 		{"Clock", d.Clock == nil},
 		{"Audit", d.Audit == nil},
 		{"Secrets", d.Secrets == nil},
+		{"People", d.People == nil},
 		{"RedirectURI", d.RedirectURI == ""},
 	} {
 		if c.nil {

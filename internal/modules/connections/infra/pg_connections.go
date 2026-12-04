@@ -82,7 +82,9 @@ func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	if s.RevokeURL != nil {
 		revoke = *s.RevokeURL
 	}
-	var created any // the aggregate's connect time, written back unchanged by refreshes and re-seals
+	// A new connection has no creation time and gets the database's now() (the clock identity takes
+	// a disabling's time from); a stored one writes its own back unchanged (refreshes, re-seals).
+	var created any
 	if !s.CreatedAt.IsZero() {
 		created = s.CreatedAt.UTC()
 	}
@@ -198,11 +200,23 @@ func (s *pgConnections) Delete(ctx context.Context, userID, server string) (*dom
 }
 
 // DeleteCreatedUpTo is one statement: the person's rows with created_at <= at are deleted and
-// returned, ordered by server (a data-modifying CTE: returning itself has no order).
+// returned, ordered by server.
 func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, `user_id = $1 and created_at <= $2`, userID, at.UTC())
+}
+
+// DeleteForUser is one statement: every row of the person is deleted and returned, ordered by
+// server.
+func (s *pgConnections) DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, `user_id = $1`, userID)
+}
+
+// deleteReturning deletes the rows matching where and returns them ordered by server (a
+// data-modifying CTE: returning itself has no order). where is a constant of this file.
+func (s *pgConnections) deleteReturning(ctx context.Context, where string, args ...any) ([]*domain.Connection, error) {
 	rows, err := s.pool.Query(ctx, `with removed as (delete from connections.connections
-      where user_id = $1 and created_at <= $2 returning *)
-      select `+connectionColumns+` from removed order by server`, userID, at.UTC())
+      where `+where+` returning *)
+      select `+connectionColumns+` from removed order by server`, args...)
 	if err != nil {
 		return nil, err
 	}

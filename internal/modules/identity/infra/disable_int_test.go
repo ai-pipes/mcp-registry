@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +46,16 @@ func newDisableFixture(t *testing.T) disableFixture {
 	}
 	f.other = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.o.ID, Name: "other", Prefix: "sk_c", Hash: h("c"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
 	return f
+}
+
+// dbNow is the database's clock now.
+func (f disableFixture) dbNow(t *testing.T) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := f.pool.QueryRow(context.Background(), `select clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
 }
 
 func (f disableFixture) count(t *testing.T, sql string, args ...any) int {
@@ -98,10 +109,12 @@ func TestDisablingWritesTheEventInTheSameTransaction(t *testing.T) {
 	at := t0.Add(2 * time.Hour)
 	const admin = "11111111-2222-4333-8444-555555555555"
 
+	before := f.dbNow(t)
 	found, err := f.a.Users.DisableTx(ctx, f.u.ID, admin, at)
 	if err != nil || !found {
 		t.Fatalf("DisableTx = %v, %v", found, err)
 	}
+	after := f.dbNow(t)
 	if d, s, l, tk := f.state(t, f.u.ID); !d || s != 0 || l != 0 || tk != 0 {
 		t.Fatalf("person: disabled %v, sessions %d, links %d, live tokens %d", d, s, l, tk)
 	}
@@ -117,7 +130,13 @@ func TestDisablingWritesTheEventInTheSameTransaction(t *testing.T) {
 	if len(ev) != 1 || ev[0].Type != "identity.user_disabled" {
 		t.Fatalf("outbox = %+v", ev)
 	}
-	want := map[string]any{"userId": f.u.ID, "by": admin, "at": at.UTC().Format(time.RFC3339Nano)}
+	// The event's at is the database's clock (connections.created_at is written with it), not the
+	// process clock handed in (which dates the token revocations).
+	evAt, err := time.Parse(time.RFC3339Nano, fmt.Sprint(ev[0].Payload["at"]))
+	if err != nil || evAt.Before(before) || evAt.After(after) {
+		t.Fatalf("event at %v (%v), want the database's now() between %v and %v", ev[0].Payload["at"], err, before, after)
+	}
+	want := map[string]any{"userId": f.u.ID, "by": admin, "at": evAt.UTC().Format(time.RFC3339Nano)}
 	if !reflect.DeepEqual(ev[0].Payload, want) {
 		t.Fatalf("payload = %v, want %v", ev[0].Payload, want)
 	}

@@ -225,6 +225,12 @@ func bearerChallenge(de *domain.Error) string {
 	return `Bearer error="` + de.Code + `", error_description="` + esc + `"`
 }
 
+// IsUserEnabled reports whether the person exists and is not disabled, as stored now: connections
+// asks it right before storing a connection and when it handles identity.user_disabled.
+func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error) {
+	return app.IsUserEnabled(ctx, s.d, userID)
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an
 // admin's behalf without a session, such as scheduled catalog sync.
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {

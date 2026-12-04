@@ -239,6 +239,9 @@ type ConnectionStore interface {
 	// and returns them ordered by server (empty when there were none). A connection made later,
 	// by a person enabled again and reconnected, stays.
 	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
+	// DeleteForUser removes every connection of the person and returns them ordered by server
+	// (empty when there were none).
+	DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error)
 	// ListKeys is every stored connection's key, ordered by user then server (SECRETS_KEY rotation).
 	ListKeys(ctx context.Context) ([]ConnectionKey, error)
 }
@@ -265,6 +268,13 @@ type Pkce interface {
 	Challenge(verifier string) string
 }
 
+// People is identity's answer to whether a person may still act (over identity's root package:
+// connections never reads identity's tables).
+type People interface {
+	// IsUserEnabled reports whether the person exists and is not disabled, as stored now.
+	IsUserEnabled(ctx context.Context, userID string) (bool, error)
+}
+
 // Deps is what the use cases need. The composition fills it.
 type Deps struct {
 	Connections ConnectionStore
@@ -281,6 +291,10 @@ type Deps struct {
 	// Secrets compares two plain secrets in constant time (a renewal reviving a row that a losing
 	// replica expired compares refresh tokens).
 	Secrets SecretComparer
+	// People says whether a person is enabled now: a connect completing after its person was
+	// disabled stores nothing, and the identity.user_disabled handler removes everything of a
+	// person still disabled.
+	People People
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

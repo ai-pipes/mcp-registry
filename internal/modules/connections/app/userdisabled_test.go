@@ -21,9 +21,11 @@ func disabledPayload(userID string, at time.Time) map[string]any {
 // seedPAT stores a PAT connection for user/yt made at the time at.
 func (h *harness) seedPAT(user string, at time.Time) {
 	h.t.Helper()
-	h.store.put(domain.ConnectPAT(domain.PATConnect{
+	snap := domain.ConnectPAT(domain.PATConnect{
 		UserID: user, Server: "yt", Token: mustSeal(h.t, h.box, "P1"), IssuedFor: h.fingerprintOf(h.dir.find("yt")), Now: at,
-	}))
+	}).Snapshot()
+	snap.CreatedAt = at
+	h.store.putSnap(snap)
 }
 
 func (h *harness) disconnectAudits() []map[string]any {

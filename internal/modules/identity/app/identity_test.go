@@ -746,6 +746,34 @@ func TestSetDisabledGuards(t *testing.T) {
 	}
 }
 
+func TestIsUserEnabled(t *testing.T) {
+	f := newFixture()
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	check := func(id string) bool {
+		ok, err := app.IsUserEnabled(ctx, f.Deps, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !check(bob.UserID) || !check(root.UserID) || check("ghost") {
+		t.Fatal("member / admin / unknown")
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if check(bob.UserID) {
+		t.Fatal("disabled person counted as enabled")
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if !check(bob.UserID) {
+		t.Fatal("enabled again")
+	}
+}
+
 func TestIsUserActiveAdmin(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})

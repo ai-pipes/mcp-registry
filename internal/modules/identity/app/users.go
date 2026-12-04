@@ -87,6 +87,16 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	})
 }
 
+// IsUserEnabled reports whether the person exists and is not disabled, as stored now (another
+// module's check right before it stores something for the person).
+func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) {
+	u, err := deps.Users.FindByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return u != nil && !u.Disabled, nil
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin (role as of their last
 // login), for work done on an admin's behalf without a session, such as scheduled catalog sync.
 func IsUserActiveAdmin(ctx context.Context, deps Deps, userID string) (bool, error) {
