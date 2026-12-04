@@ -239,6 +239,10 @@ type ConnectionStore interface {
 	// and returns them ordered by server (empty when there were none). A connection made later,
 	// by a person enabled again and reconnected, stays.
 	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
+	// DeleteIfAccess removes the connection only while its sealed access token is exactly access
+	// (the row a connect just wrote, not one a concurrent reconnect put in its place) and returns
+	// what was removed (nil, nil when nothing was).
+	DeleteIfAccess(ctx context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error)
 	// DeleteForUser removes every connection of the person and returns them ordered by server
 	// (empty when there were none).
 	DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error)

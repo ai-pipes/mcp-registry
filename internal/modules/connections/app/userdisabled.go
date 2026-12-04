@@ -26,7 +26,7 @@ func EventHandlers(d Deps) map[string]func(context.Context, map[string]any) erro
 // person is still disabled (or gone): then every connection of theirs is deleted, one stored after
 // at too (a connect that passed its session check before the disable committed); a person enabled
 // again keeps what they connected after at (created_at and at are both the database's clock), and
-// only the connections made up to at are deleted. For each removed connection it writes writes the audit record connection.disconnect (actor by, the disabling admin;
+// only the connections made up to at are deleted. For each removed connection it writes the audit record connection.disconnect (actor by, the disabling admin;
 // target the server; meta {via: user_disabled, userId}) and revokes it at the provider where
 // Disconnect would (revokeRemoved). Delivery is at least once: a repeat finds nothing and does
 // nothing. A failed delete is returned (the outbox retries). Once rows are deleted, a revoke that

@@ -124,6 +124,26 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 	}
 }
 
+// DeleteIfAccess removes the row only while its sealed access token is the given one.
+func TestDeleteIfAccess(t *testing.T) {
+	_, s := setup(t)
+	ctx := ctxT(t)
+	save(t, s, oauthConn(userA, "gitea", t0))
+	if got, err := s.Connections.DeleteIfAccess(ctx, userA, "gitea", domain.NewSealed([]byte("another-access"))); got != nil || err != nil {
+		t.Fatalf("another token: %v, %v", got, err)
+	}
+	if left, _ := s.Connections.ListKeys(ctx); len(left) != 1 {
+		t.Fatalf("left %v", left)
+	}
+	got, err := s.Connections.DeleteIfAccess(ctx, userA, "gitea", domain.NewSealed([]byte("sealed-access")))
+	if err != nil || got == nil || got.Server() != "gitea" || got.UserID() != userA {
+		t.Fatalf("own token: %v, %v", got, err)
+	}
+	if left, _ := s.Connections.ListKeys(ctx); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
 // DeleteForUser removes every row of the person, whatever its creation time.
 func TestDeleteForUser(t *testing.T) {
 	_, s := setup(t)

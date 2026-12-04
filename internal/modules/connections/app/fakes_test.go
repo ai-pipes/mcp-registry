@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -300,6 +301,20 @@ func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.
 	}
 	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
 	return out, nil
+}
+
+// DeleteIfAccess removes the connection only while its sealed access token is access.
+func (s *fakeStore) DeleteIfAccess(c context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error) {
+	s.v.check(c, "store.delete_if_access")
+	s.j.add("store.delete_if_access")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.row[key(userID, server)]
+	if !ok || !bytes.Equal(r.Access.Bytes(), access.Bytes()) {
+		return nil, nil
+	}
+	delete(s.row, key(userID, server))
+	return domain.Restore(r), nil
 }
 
 // DeleteForUser removes every connection of the person and returns them by server.

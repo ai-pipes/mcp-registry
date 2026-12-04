@@ -205,6 +205,16 @@ func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at
 	return s.deleteReturning(ctx, `user_id = $1 and created_at <= $2`, userID, at.UTC())
 }
 
+// DeleteIfAccess is one statement: the row is deleted, and returned, only while its sealed access
+// token is exactly access (a concurrent reconnect's row stays).
+func (s *pgConnections) DeleteIfAccess(ctx context.Context, userID, server string, access domain.Sealed) (*domain.Connection, error) {
+	removed, err := s.deleteReturning(ctx, `user_id = $1 and server = $2 and access = $3`, userID, server, access.Bytes())
+	if err != nil || len(removed) == 0 {
+		return nil, err
+	}
+	return removed[0], nil
+}
+
 // DeleteForUser is one statement: every row of the person is deleted and returned, ordered by
 // server.
 func (s *pgConnections) DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error) {

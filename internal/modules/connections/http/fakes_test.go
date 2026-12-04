@@ -149,6 +149,16 @@ func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) 
 	return out, nil
 }
 
+func (s *memStore) DeleteIfAccess(ctx context.Context, u, srv string, access domain.Sealed) (*domain.Connection, error) {
+	s.mu.Lock()
+	r, ok := s.rows[u+"\x00"+srv]
+	s.mu.Unlock()
+	if !ok || string(r.Access.Bytes()) != string(access.Bytes()) {
+		return nil, nil
+	}
+	return s.Delete(ctx, u, srv)
+}
+
 func (s *memStore) DeleteForUser(ctx context.Context, u string) ([]*domain.Connection, error) {
 	return s.DeleteCreatedUpTo(ctx, u, time.Unix(1<<40, 0))
 }

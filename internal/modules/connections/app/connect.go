@@ -144,17 +144,8 @@ func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (Con
 		UserID: c.Principal.UserID, Server: pending.Server(), Tokens: sealed,
 		IssuedFor: issuedFor, RevokeURL: revokeURL, Now: d.Clock.Now(),
 	})
-	// The person may have been disabled since the session guard let the callback in (the disable
-	// deletes only what is stored): nothing is stored, and the grant just issued is revoked where
-	// Disconnect would revoke it (its failure ignored).
-	if err := requireEnabled(ctx, d, c.Principal.UserID); err != nil {
-		if errors.Is(err, errPersonDisabled) {
-			_ = revokeRemoved(ctx, d, connection)
-			return ConnectResult{}, domain.ErrUnauthenticated()
-		}
-		return ConnectResult{}, err
-	}
-	if err := writeConnection(ctx, d, connection); err != nil {
+	// The person may have been disabled since the session guard let the callback in.
+	if err := storeForEnabled(ctx, d, connection); err != nil {
 		return ConnectResult{}, err
 	}
 	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.connect", pending.Server(), nil); err != nil {
@@ -181,8 +172,8 @@ func sealTokens(d Deps, t TokenSet) (domain.SealedTokens, error) {
 
 var errPersonDisabled = errors.New("connections: the person is disabled")
 
-// requireEnabled asks identity, right before a connection is stored, whether the person is still
-// enabled: errPersonDisabled when not, the check's own error when it fails.
+// requireEnabled asks identity whether the person is still enabled (storeForEnabled asks right
+// before and right after the write): errPersonDisabled when not, the check's own error when it fails.
 func requireEnabled(ctx context.Context, d Deps, userID string) error {
 	enabled, err := d.People.IsUserEnabled(ctx, userID)
 	if err != nil {
@@ -192,6 +183,45 @@ func requireEnabled(ctx context.Context, d Deps, userID string) error {
 		return errPersonDisabled
 	}
 	return nil
+}
+
+// storeForEnabled stores a new connection only for a person who is enabled both right before the
+// write and right after it committed (asked outside the lock). The check before keeps a disabled
+// person's connection from being written; the check after catches a disable that committed, and
+// whose identity.user_disabled event was handled (finding nothing), between that check and the
+// write: the row this call wrote is deleted if it is still the one written (same sealed access
+// token: a concurrent reconnect's row is not this call's to remove; its own check after its write
+// judges it). A disable that commits after the second check is the event's: its handler sees the
+// row. Whenever the connection is not kept, its grant is revoked where Disconnect would revoke it
+// (revokeRemoved; failures ignored; nothing for a PAT): a disabled person, a failed check before
+// the write, or a failed delete after it. A disabled person is answered unauthenticated (the
+// session guard's answer); a check after the write that fails returns its error and leaves the row
+// for the event. Nothing here is audited.
+func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
+	if err := requireEnabled(ctx, d, c.UserID()); err != nil {
+		_ = revokeRemoved(ctx, d, c)
+		return disabledAsUnauthenticated(err)
+	}
+	if err := writeConnection(ctx, d, c); err != nil {
+		return err
+	}
+	err := requireEnabled(ctx, d, c.UserID())
+	if !errors.Is(err, errPersonDisabled) {
+		return err
+	}
+	_, derr := d.Connections.DeleteIfAccess(ctx, c.UserID(), c.Server(), c.AccessToken())
+	_ = revokeRemoved(ctx, d, c)
+	if derr != nil {
+		return derr
+	}
+	return domain.ErrUnauthenticated()
+}
+
+func disabledAsUnauthenticated(err error) error {
+	if errors.Is(err, errPersonDisabled) {
+		return domain.ErrUnauthenticated()
+	}
+	return err
 }
 
 // writeConnection stores the connection under its lock, replacing any earlier row for the pair.
@@ -245,14 +275,8 @@ func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 		UserID: c.Principal.UserID, Server: c.Server, Token: domain.NewSealed(sealed),
 		IssuedFor: fingerprint(server.Config), Now: d.Clock.Now(),
 	})
-	// As in CompleteConnect: a person disabled since the session guard stores nothing.
-	if err := requireEnabled(ctx, d, c.Principal.UserID); err != nil {
-		if errors.Is(err, errPersonDisabled) {
-			return domain.ErrUnauthenticated()
-		}
-		return err
-	}
-	if err := writeConnection(ctx, d, connection); err != nil {
+	// As in CompleteConnect: the person may have been disabled since the session guard.
+	if err := storeForEnabled(ctx, d, connection); err != nil {
 		return err
 	}
 	return record(ctx, d.Audit, c.Principal.UserID, "connection.pat_saved", c.Server, nil)
