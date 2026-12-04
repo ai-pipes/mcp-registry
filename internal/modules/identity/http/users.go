@@ -20,6 +20,20 @@ type userSummary struct {
 	AccessSuspendedAt *string `json:"accessSuspendedAt"`
 	// Kind is "person" or "service" (a service account).
 	Kind string `json:"kind"`
+	// Sub is the OIDC subject of a person, the svc-... name of a service account.
+	Sub string `json:"sub"`
+}
+
+func userSummaryOf(u app.UserSummary) userSummary {
+	groups := u.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	return userSummary{
+		ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
+		Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
+		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
+	}
 }
 
 type setDisabledRequest struct {
@@ -38,15 +52,7 @@ func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]userSummary, 0, len(rows))
 	for _, u := range rows {
-		groups := u.Groups
-		if groups == nil {
-			groups = []string{}
-		}
-		out = append(out, userSummary{
-			ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
-			Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
-			AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind),
-		})
+		out = append(out, userSummaryOf(u))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

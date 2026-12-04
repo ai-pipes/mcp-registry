@@ -72,9 +72,22 @@ export const UserSummary = z.object({
   accessSuspendedAt: z.string().nullable(),
   /** `service`: a service account, which never signs in and acts only through its API tokens. */
   kind: z.enum(['person', 'service']),
+  /** The OIDC subject of a person; the `svc-...` name of a service account (`create-token <sub>`). */
+  sub: z.string(),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 
 /** `POST /api/users/:id/disabled` */
 export const SetDisabledRequest = z.object({ disabled: z.boolean() });
 export type SetDisabledRequest = z.infer<typeof SetDisabledRequest>;
+
+/** `POST /api/users/service-accounts` (admin): a service account, owned by the admin who creates it. */
+export const CreateServiceAccountRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  groups: z.array(z.string()).max(50),
+});
+export type CreateServiceAccountRequest = z.infer<typeof CreateServiceAccountRequest>;
+
+/** `PUT /api/users/:id/groups` (admin): the groups of a service account, replaced whole. */
+export const SetGroupsRequest = z.object({ groups: z.array(z.string()).max(50) });
+export type SetGroupsRequest = z.infer<typeof SetGroupsRequest>;

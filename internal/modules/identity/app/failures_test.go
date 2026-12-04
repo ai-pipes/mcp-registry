@@ -76,6 +76,13 @@ func (r faultyUsers) SetDisabled(c context.Context, id string, d bool) (bool, er
 	return r.UserRepository.SetDisabled(c, id, d)
 }
 
+func (r faultyUsers) SetGroups(c context.Context, id string, groups []string) (bool, error) {
+	if err := r.f.at("users.SetGroups"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.SetGroups(c, id, groups)
+}
+
 func (r faultyUsers) DisableTx(c context.Context, id, by string, now time.Time) (bool, error) {
 	if err := r.f.at("users.DisableTx"); err != nil {
 		return false, err

@@ -1,8 +1,6 @@
 import { type UserSummary } from '@mcp/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api } from '@/api/client.ts';
-import { queryKeys, useUsers, useUserTokens } from '@/api/queries.ts';
+import { useUsers, useUserTokens } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -18,33 +16,11 @@ import {
 } from '@/components/ui/table';
 import { TokenTable } from '@/tokens/TokenTable.tsx';
 import { formatDateTime } from '@/lib/format.ts';
-import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
+import { ServiceAccountsSection } from './ServiceAccountsSection.tsx';
 
 const t = strings.users;
-
-function useSetDisabled() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, disabled }: { id: string; disabled: boolean }) =>
-      api.post(`/api/users/${encodeURIComponent(id)}/disabled`, { disabled }),
-    onSuccess: (_, { disabled }) => {
-      notify.success(disabled ? t.disabledToast : t.enabledToast);
-      return client.invalidateQueries({ queryKey: queryKeys.users });
-    },
-  });
-}
-
-function useRevokeUserToken(userId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.delete(`/api/tokens/${encodeURIComponent(id)}`),
-    onSuccess: () => {
-      notify.success(strings.tokens.revokedToast);
-      return client.invalidateQueries({ queryKey: queryKeys.userTokens(userId) });
-    },
-  });
-}
 
 /** One person's tokens for an admin; the values are never known, only the summaries. */
 function UserTokens({ user }: { user: UserSummary }) {
@@ -64,7 +40,7 @@ function UserTokens({ user }: { user: UserSummary }) {
 }
 
 function UserRow({ user }: { user: UserSummary }) {
-  const setDisabled = useSetDisabled();
+  const setDisabled = useSetDisabled({ disabled: t.disabledToast, enabled: t.enabledToast });
   const [showTokens, setShowTokens] = useState(false);
   return (
     <>
@@ -141,13 +117,18 @@ function UserRow({ user }: { user: UserSummary }) {
   );
 }
 
-/** `/admin/users`: people who have signed in, and the switch that disables an account. */
+/**
+ * `/admin/users`: people who have signed in, and the switch that disables an account; below them
+ * the service accounts (`kind: service`), which have their own page.
+ */
 export function UsersPage() {
   const users = useUsers();
+  const people = users.data?.filter((u) => u.kind !== 'service');
+  const accounts = users.data?.filter((u) => u.kind === 'service');
   let body;
   if (users.isError) body = <ErrorAlert error={users.error} />;
-  else if (users.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else if (users.data.length === 0) body = <p className="text-muted-foreground">{t.empty}</p>;
+  else if (people === undefined) body = <Skeleton className="h-32 w-full" />;
+  else if (people.length === 0) body = <p className="text-muted-foreground">{t.empty}</p>;
   else {
     body = (
       <Table>
@@ -165,7 +146,7 @@ export function UsersPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {users.data.map((u) => (
+          {people.map((u) => (
             <UserRow key={u.id} user={u} />
           ))}
         </TableBody>
@@ -176,6 +157,7 @@ export function UsersPage() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
       <h1 className="text-2xl font-semibold">{t.title}</h1>
       {body}
+      {accounts !== undefined && <ServiceAccountsSection accounts={accounts} />}
     </div>
   );
 }

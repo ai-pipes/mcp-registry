@@ -231,6 +231,8 @@ docker compose exec app mcp-registry create-token svc-ci-bot --name ci
 
 The sub is `svc-` plus the name in lower case with every other character turned into `-` (at most 50 characters after `svc-`), so a script can predict it; renaming the bot later keeps the old sub. A second account of the same name is refused (`service_account_exists`). A service account is a member with exactly the groups you give (`--group` may repeat; no login group is added), so it sees the servers open to all and those open to its groups. It never signs in: `login-link` refuses it, an OIDC sign-in with its sub is refused, and `create-user` does not take its sub over. Because it never signs in, `OIDC_MAX_LOGIN_AGE_DAYS` and the suspension after a refused sign-in do not apply to its tokens; they still expire (`API_TOKEN_MAX_DAYS`), and disabling it on the Users page revokes them.
 
+An administrator can do the same in the web UI: the Users page lists service accounts below the people and has a "New service account" button (a name of 1 to 100 characters, groups separated by commas). The account's page edits its groups, creates a token (shown once, like on the Tokens page), lists and revokes its tokens, and disables it. An account created there records the administrator as its owner, for information only: disabling that administrator leaves the account working.
+
 ## Configuration
 
 All settings are environment variables (see `.env.example`). An empty value (`KEY=`) counts as unset.

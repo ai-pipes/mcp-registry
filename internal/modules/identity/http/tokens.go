@@ -64,10 +64,25 @@ func (h *handlers) createToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body createTokenRequest
-	if err := httpx.DecodeJSON(r, &body); err != nil {
+	in, err := h.tokenInput(r)
+	if err != nil {
 		httpx.WriteDomainError(w, r, err)
 		return
+	}
+	t, err := app.CreateToken(r.Context(), h.d, p, in)
+	if err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	writeCreatedToken(w, t)
+}
+
+// tokenInput reads CreateTokenRequest, the body of every route that issues a token: the name
+// (trimmed, 1..100) and the optional lifetime within the server's range.
+func (h *handlers) tokenInput(r *http.Request) (app.CreateTokenInput, error) {
+	var body createTokenRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		return app.CreateTokenInput{}, err
 	}
 	var f httpx.Fields
 	name := ""
@@ -79,14 +94,13 @@ func (h *handlers) createToken(w http.ResponseWriter, r *http.Request) {
 	lo, hi := domain.TokenDaysRange(h.d.TokenMaxDays)
 	days := f.OptionalInt("days", body.Days, lo, hi)
 	if err := f.Err(); err != nil {
-		httpx.WriteDomainError(w, r, err)
-		return
+		return app.CreateTokenInput{}, err
 	}
-	t, err := app.CreateToken(r.Context(), h.d, p, app.CreateTokenInput{Name: name, Days: days})
-	if err != nil {
-		httpx.WriteDomainError(w, r, err)
-		return
-	}
+	return app.CreateTokenInput{Name: name, Days: days}, nil
+}
+
+// writeCreatedToken answers 201 with CreateTokenResponse, revealing the value at this boundary only.
+func writeCreatedToken(w http.ResponseWriter, t app.CreatedToken) {
 	writeJSON(w, http.StatusCreated, createTokenResponse{
 		ID: t.ID, Prefix: t.Prefix, Token: t.Token.Reveal(), ExpiresAt: iso(t.ExpiresAt),
 	})

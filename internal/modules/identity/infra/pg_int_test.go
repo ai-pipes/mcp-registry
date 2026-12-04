@@ -225,6 +225,29 @@ func TestServiceAccounts(t *testing.T) {
 	if got := must(a.Users.FindBySub(ctx, "svc-ci-bot")); !reflect.DeepEqual(*got, svc) {
 		t.Fatalf("the upsert changed the service account: %+v", got)
 	}
+	// SetGroups writes a service account's groups only; a person and an unknown id are not found.
+	if found, err := a.Users.SetGroups(ctx, svc.ID, []string{"dev", "qa"}); err != nil || !found {
+		t.Fatalf("SetGroups: found %v, err %v", found, err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); !reflect.DeepEqual(got.Groups, []string{"dev", "qa"}) {
+		t.Fatalf("groups = %v", got.Groups)
+	}
+	if found, err := a.Users.SetGroups(ctx, svc.ID, []string{}); err != nil || !found {
+		t.Fatalf("SetGroups to none: found %v, err %v", found, err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); got.Groups == nil || len(got.Groups) != 0 {
+		t.Fatalf("groups = %#v", got.Groups)
+	}
+	ownerGroups := must(a.Users.FindByID(ctx, owner.ID)).Groups
+	for _, id := range []string{owner.ID, "00000000-0000-4000-8000-999999999999", "not-a-uuid"} {
+		if found, err := a.Users.SetGroups(ctx, id, []string{"x"}); err != nil || found {
+			t.Fatalf("SetGroups(%s): found %v, err %v", id, found, err)
+		}
+	}
+	if got := must(a.Users.FindByID(ctx, owner.ID)); !reflect.DeepEqual(got.Groups, ownerGroups) {
+		t.Fatalf("a person's groups changed: %v", got.Groups)
+	}
+	svc.Groups = []string{}
 	// The kind is checked by the database; the owner is cleared when that row goes.
 	if _, err := pool.Exec(ctx, `update identity.users set kind = 'robot' where id = $1`, svc.ID); err == nil {
 		t.Fatal("kind 'robot' was accepted")
@@ -241,6 +264,9 @@ func TestServiceAccounts(t *testing.T) {
 	pool.Close()
 	if _, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-x", Name: "x", At: at}); err == nil {
 		t.Fatal("CreateServiceAccount on a closed pool must fail")
+	}
+	if _, err := a.Users.SetGroups(ctx, svc.ID, nil); err == nil {
+		t.Fatal("SetGroups on a closed pool must fail")
 	}
 }
 

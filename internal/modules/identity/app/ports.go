@@ -145,6 +145,9 @@ type UserRepository interface {
 	// created at At). created is false, and nothing is written, when the sub is taken (by a person
 	// or by another service account).
 	CreateServiceAccount(ctx context.Context, in NewServiceAccount) (u domain.User, created bool, err error)
+	// SetGroups replaces the groups of a service account; found is false, and nothing is written,
+	// when id is not a service account (a person's groups come from the identity provider).
+	SetGroups(ctx context.Context, id string, groups []string) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
 	// SetDisabled reports whether the person exists. Only enabling uses it; disabling is DisableTx.

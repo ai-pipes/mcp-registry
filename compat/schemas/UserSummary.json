@@ -51,6 +51,9 @@
         "member"
       ],
       "type": "string"
+    },
+    "sub": {
+      "type": "string"
     }
   },
   "required": [
@@ -63,7 +66,8 @@
     "createdAt",
     "lastLoginAt",
     "accessSuspendedAt",
-    "kind"
+    "kind",
+    "sub"
   ],
   "type": "object"
 }

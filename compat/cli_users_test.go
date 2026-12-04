@@ -621,21 +621,146 @@ func TestCLIServiceAccount(t *testing.T) {
 		}
 	})
 
-	t.Run("an admin sees it as kind service in the users list", func(t *testing.T) {
+	t.Run("an admin sees it as kind service, with its sub, in the users list", func(t *testing.T) {
 		admin := cliSignIn(t, s, harness.Unique("cli-svc-admin"), "Svc Admin", true)
 		var users []struct {
 			ID   string `json:"id"`
 			Kind string `json:"kind"`
+			Sub  string `json:"sub"`
 		}
 		admin.Do(t, "GET", "/api/users", nil).JSON(t, "UserSummary[]", &users)
 		listed := false
 		for _, u := range users {
 			if u.ID == id {
-				listed = u.Kind == "service"
+				listed = u.Kind == "service" && u.Sub == sub
 			}
 		}
 		if !listed {
-			t.Fatal("the service account is not listed as kind service")
+			t.Fatal("the service account is not listed as kind service with its sub")
+		}
+	})
+}
+
+// TestServiceAccountsAPI: the admin REST routes of service accounts (the web UI's
+// /admin/service-accounts/:id). The reference has none of them: 404 under the admin guard.
+func TestServiceAccountsAPI(t *testing.T) {
+	s := harness.Shared(t)
+	adminSub := harness.Unique("svc-api-admin")
+	admin := cliSignIn(t, s, adminSub, "Svc Api Admin", true)
+	name := harness.Unique("Api Bot")
+	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
+
+	r := admin.Do(t, "POST", "/api/users/service-accounts", map[string]any{"name": name, "groups": []string{"ops"}})
+	if !s.Fixed(harness.DevServiceAccounts) {
+		if r.Status != 404 || !strings.HasPrefix(errorCode(t, r), "not_found|") {
+			t.Fatalf("reference: %d %s", r.Status, r.Body)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
+			t.Fatalf("the reference created %d row(s)", n)
+		}
+		return
+	}
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Body)
+	}
+	var created struct {
+		ID     string   `json:"id"`
+		Sub    string   `json:"sub"`
+		Name   string   `json:"name"`
+		Kind   string   `json:"kind"`
+		Role   string   `json:"role"`
+		Groups []string `json:"groups"`
+	}
+	r.JSON(t, "UserSummary", &created)
+	if created.Kind != "service" || created.Sub != sub || created.Name != name || created.Role != "member" || !slices.Equal(created.Groups, []string{"ops"}) {
+		t.Fatalf("created: %s", r.Body)
+	}
+	var adminID string
+	var owner *string
+	if err := s.DB.QueryRow(t.Context(), `select id::text from identity.users where oidc_sub = $1`, adminSub).Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.QueryRow(t.Context(), `select owner_id::text from identity.users where id = $1::uuid`, created.ID).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner == nil || *owner != adminID {
+		t.Fatalf("owner_id = %v, want the admin %s", owner, adminID)
+	}
+	if e := cliAudit(t, s, "user.service_account_create", created.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID {
+		t.Fatalf("audit: %+v", e)
+	}
+
+	t.Run("a repeat of the name is 409 service_account_exists", func(t *testing.T) {
+		r := admin.Do(t, "POST", "/api/users/service-accounts", map[string]any{"name": name, "groups": []string{}})
+		if r.Status != 409 || errorCode(t, r) != fmt.Sprintf("service_account_exists|a service account named %q already exists", name) {
+			t.Fatalf("repeat: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("its groups are replaced; a person's id is 404", func(t *testing.T) {
+		if r := admin.Do(t, "PUT", "/api/users/"+created.ID+"/groups", map[string]any{"groups": []string{"dev", "qa"}}); r.Status != 204 {
+			t.Fatalf("set groups: %d %s", r.Status, r.Body)
+		}
+		var groups []string
+		if err := s.DB.QueryRow(t.Context(), `select groups from identity.users where id = $1::uuid`, created.ID).Scan(&groups); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(groups, []string{"dev", "qa"}) {
+			t.Fatalf("groups = %v", groups)
+		}
+		if e := cliAudit(t, s, "user.groups_set", created.ID); len(e) != 1 {
+			t.Fatalf("audit: %+v", e)
+		} else {
+			cliMetaIs(t, e[0], `{"groups":["dev","qa"]}`)
+		}
+		r := admin.Do(t, "PUT", "/api/users/"+adminID+"/groups", map[string]any{"groups": []string{"x"}})
+		if r.Status != 404 || errorCode(t, r) != "not_found|service account not found" {
+			t.Fatalf("a person's groups: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("an admin issues its token, which works on /mcp; a person's id is 404", func(t *testing.T) {
+		r := admin.Do(t, "POST", "/api/users/"+created.ID+"/tokens", map[string]any{"name": "ci", "days": 7})
+		if r.Status != 201 {
+			t.Fatalf("token: %d %s", r.Status, harness.Redact(string(r.Body)))
+		}
+		var tok struct {
+			ID    string `json:"id"`
+			Token string `json:"token"`
+		}
+		r.JSON(t, "CreateTokenResponse", &tok)
+		var owner string
+		if err := s.DB.QueryRow(t.Context(), `select user_id::text from identity.tokens where id = $1::uuid`, tok.ID).Scan(&owner); err != nil {
+			t.Fatal(err)
+		}
+		if owner != created.ID {
+			t.Fatalf("the token belongs to %s, want the service account", owner)
+		}
+		if e := cliAudit(t, s, "token.create", tok.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID || e[0].Meta["for"] != created.ID {
+			t.Fatalf("audit: %+v", e)
+		}
+		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools) {
+			t.Fatalf("tools of the service account's session: %v", names)
+		}
+		r = admin.Do(t, "POST", "/api/users/"+adminID+"/tokens", map[string]any{"name": "x"})
+		if r.Status != 404 || errorCode(t, r) != "not_found|service account not found" {
+			t.Fatalf("a person's token: %d %s", r.Status, r.Body)
+		}
+	})
+
+	t.Run("a member gets 403 on every route", func(t *testing.T) {
+		member := cliSignIn(t, s, harness.Unique("svc-api-member"), "Svc Api Member", false)
+		for _, c := range []struct {
+			method, path string
+			body         any
+		}{
+			{"POST", "/api/users/service-accounts", map[string]any{"name": "x", "groups": []string{}}},
+			{"PUT", "/api/users/" + created.ID + "/groups", map[string]any{"groups": []string{}}},
+			{"POST", "/api/users/" + created.ID + "/tokens", map[string]any{"name": "x"}},
+		} {
+			if r := member.Do(t, c.method, c.path, c.body); r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
+				t.Fatalf("%s %s: %d %s", c.method, c.path, r.Status, r.Body)
+			}
 		}
 	})
 }

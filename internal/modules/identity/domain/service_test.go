@@ -35,6 +35,28 @@ func TestServiceSub(t *testing.T) {
 	}
 }
 
+func TestServiceName(t *testing.T) {
+	for in, want := range map[string]string{
+		"  CI Bot ":              "CI Bot",
+		"x":                      "x",
+		strings.Repeat("é", 100): strings.Repeat("é", 100),
+	} {
+		got, err := domain.ServiceName(in)
+		if err != nil || got != want {
+			t.Errorf("ServiceName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "   ", strings.Repeat("é", 101), " " + strings.Repeat("a", 101) + " "} {
+		_, err := domain.ServiceName(in)
+		if err == nil || err.Code != domain.CodeInvalidInput || err.Message != "service account name must be from 1 to 100 characters" {
+			t.Errorf("ServiceName(%q) error = %v", in, err)
+		}
+	}
+	if domain.ServiceNameMax != 100 {
+		t.Fatalf("ServiceNameMax = %d", domain.ServiceNameMax)
+	}
+}
+
 func TestServiceGroups(t *testing.T) {
 	got, err := domain.ServiceGroups([]string{" ops ", "", "ops", "dev", "  "})
 	if err != nil || !slices.Equal(got, []string{"ops", "dev"}) {

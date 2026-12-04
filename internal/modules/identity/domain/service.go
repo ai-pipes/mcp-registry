@@ -19,6 +19,8 @@ const (
 
 // The limits of a service account's name and groups.
 const (
+	// ServiceNameMax is the longest name, in characters (code points, as zod counts), after trimming.
+	ServiceNameMax = 100
 	// ServiceSubPrefix starts the sub of every service account.
 	ServiceSubPrefix = "svc-"
 	// ServiceSlugMax is the longest slug after the prefix.
@@ -28,6 +30,17 @@ const (
 	// ServiceGroupMaxChars is the longest group name, in characters.
 	ServiceGroupMaxChars = 200
 )
+
+// ServiceName is the name of a service account as stored: trimmed as JavaScript trims, 1 to 100
+// characters. REST (CreateServiceAccountRequest) and the CLI both reach it through
+// CreateServiceAccount, so the bound is the same everywhere.
+func ServiceName(name string) (string, *Error) {
+	name = kernel.JSTrim(name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > ServiceNameMax {
+		return "", Err(CodeInvalidInput, "service account name must be from 1 to 100 characters")
+	}
+	return name, nil
+}
 
 // ServiceSub derives the sub of a service account from its name: "svc-" and the name in lower
 // case with every character outside [a-z0-9] turned into "-", repeated dashes collapsed, leading

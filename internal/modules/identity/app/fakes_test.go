@@ -217,6 +217,17 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (boo
 	return true, nil
 }
 
+// SetGroups replaces the groups of a service account only, as the store's "where kind = 'service'".
+func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.Kind != domain.KindService {
+		return false, nil
+	}
+	u.Groups = slices.Clone(groups)
+	r.s.calls = append(r.s.calls, "users.setGroups")
+	return true, nil
+}
+
 // DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens and the event.
 func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (bool, error) {
 	if r.s.disableErr != nil {

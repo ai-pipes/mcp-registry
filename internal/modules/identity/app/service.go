@@ -24,7 +24,10 @@ type CreateServiceAccountInput struct {
 // one name are almost always a typo, so a repeat is an error, not idempotent. The creation is
 // audited as user.service_account_create with the owner as the actor.
 func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccountInput) (domain.User, error) {
-	name := kernel.JSTrim(in.Name)
+	name, derr := domain.ServiceName(in.Name)
+	if derr != nil {
+		return domain.User{}, derr
+	}
 	sub, derr := domain.ServiceSub(name)
 	if derr != nil {
 		return domain.User{}, derr
@@ -51,6 +54,77 @@ func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccoun
 		return domain.User{}, err
 	}
 	return user, nil
+}
+
+// errNoServiceAccount answers an id that is not a service account: unknown, or a person.
+func errNoServiceAccount() *domain.Error {
+	return domain.Err(domain.CodeNotFound, "service account not found")
+}
+
+// CreateServiceAccountAsAdmin is CreateServiceAccount from the web UI: admins only, the admin
+// recorded as the owner (informational: disabling the owner leaves the account working).
+func CreateServiceAccountAsAdmin(ctx context.Context, deps Deps, p domain.Principal, name string, groups []string) (UserSummary, error) {
+	if !domain.IsAdmin(p) {
+		return UserSummary{}, domain.Err(domain.CodeForbidden, "admin only")
+	}
+	u, err := CreateServiceAccount(ctx, deps, CreateServiceAccountInput{Name: name, Groups: groups, OwnerID: ptr(p.UserID)})
+	if err != nil {
+		return UserSummary{}, err
+	}
+	return summaryOf(u), nil
+}
+
+// serviceAccountFor checks that p is an admin and id a service account: forbidden for a member,
+// not_found for an unknown id or a person.
+func serviceAccountFor(ctx context.Context, deps Deps, p domain.Principal, id string) error {
+	if !domain.IsAdmin(p) {
+		return domain.Err(domain.CodeForbidden, "admin only")
+	}
+	u, err := deps.Users.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !domain.IsServiceAccount(u) {
+		return errNoServiceAccount()
+	}
+	return nil
+}
+
+// SetServiceAccountGroups replaces the groups of a service account (domain.ServiceGroups: trimmed,
+// no repeats, at most 50); admins only. A person's groups come from the identity provider, so a
+// person's id is not_found, as an unknown one. Audited as user.groups_set with the admin as actor.
+func SetServiceAccountGroups(ctx context.Context, deps Deps, p domain.Principal, id string, groups []string) error {
+	if err := serviceAccountFor(ctx, deps, p, id); err != nil {
+		return err
+	}
+	clean, derr := domain.ServiceGroups(groups)
+	if derr != nil {
+		return derr
+	}
+	found, err := deps.Users.SetGroups(ctx, id, clean)
+	if err != nil {
+		return err
+	}
+	if !found { // no longer a service account when the write ran
+		return errNoServiceAccount()
+	}
+	return deps.Audit.Record(ctx, kernel.AuditEntry{
+		ActorID: ptr(p.UserID),
+		Action:  "user.groups_set",
+		Target:  ptr(id),
+		Meta:    map[string]any{"groups": domain.CopyGroups(clean)},
+	})
+}
+
+// CreateServiceAccountToken issues an sk_ token for a service account, by an admin (how the web UI
+// gives a bot a token). It is issueToken with the service account as the owner and the admin as
+// the actor of token.create (meta "for": the account's id). A person's id is not_found; a disabled
+// service account is refused as CreateToken refuses a disabled owner (forbidden).
+func CreateServiceAccountToken(ctx context.Context, deps Deps, p domain.Principal, id string, in CreateTokenInput) (CreatedToken, error) {
+	if err := serviceAccountFor(ctx, deps, p, id); err != nil {
+		return CreatedToken{}, err
+	}
+	return issueToken(ctx, deps, id, p.UserID, in, map[string]any{"for": id})
 }
 
 // kindOf is the stored kind of u; a row read without one is a person.

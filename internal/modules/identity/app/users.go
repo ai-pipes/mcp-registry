@@ -22,6 +22,17 @@ type UserSummary struct {
 	AccessSuspendedAt *time.Time
 	// Kind is person or service (a service account).
 	Kind domain.Kind
+	// Sub is the OIDC subject of a person, the derived svc-... name of a service account.
+	Sub string
+}
+
+// summaryOf is the admin's view of u.
+func summaryOf(u domain.User) UserSummary {
+	return UserSummary{
+		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
+		Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
+	}
 }
 
 // RoleChoice is the role argument of ProvisionUser; see the constants.
@@ -46,11 +57,7 @@ func ListUsers(ctx context.Context, deps Deps, principal domain.Principal) ([]Us
 	}
 	out := make([]UserSummary, 0, len(rows))
 	for _, u := range rows {
-		out = append(out, UserSummary{
-			ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
-			Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
-			AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u),
-		})
+		out = append(out, summaryOf(u))
 	}
 	return out, nil
 }

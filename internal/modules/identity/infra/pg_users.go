@@ -90,6 +90,19 @@ func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewS
 	return u, true, nil
 }
 
+// SetGroups replaces the groups of a service account; a person's row is never written (where kind
+// = 'service'), so found is false for a person as for an unknown id.
+func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []string) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `update identity.users set groups = $2 where id = $1 and kind = 'service'`, id, domain.CopyGroups(groups))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users order by created_at, name`)
 	if err != nil {
