@@ -160,14 +160,14 @@ func TestTokens(t *testing.T) {
 	other := newUser(t, a, "tok-other")
 	h := func(c string) string { return strings.Repeat(c, 64) }
 
-	t1 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "one", Prefix: "sk_abcdefg", Hash: h("a"), CreatedAt: t0}))
-	t2 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "two", Prefix: "sk_hijklmn", Hash: h("b"), CreatedAt: t0.Add(time.Second)}))
-	t3 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: other.ID, Name: "three", Prefix: "sk_x", Hash: h("c"), CreatedAt: t0}))
+	t1 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "one", Prefix: "sk_abcdefg", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
+	t2 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "two", Prefix: "sk_hijklmn", Hash: h("b"), CreatedAt: t0.Add(time.Second), ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
+	t3 := must(a.Tokens.Insert(ctx, app.NewToken{UserID: other.ID, Name: "three", Prefix: "sk_x", Hash: h("c"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
 	if t1.ID == "" || t1.UserID != u.ID || t1.Name != "one" || t1.Hash != h("a") || !t1.CreatedAt.Equal(t0) ||
 		t1.LastUsedAt != nil || t1.RevokedAt != nil {
 		t.Fatalf("inserted = %+v", t1)
 	}
-	if _, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "dup", Prefix: "p", Hash: h("a"), CreatedAt: t0}); err == nil {
+	if _, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "dup", Prefix: "p", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}); err == nil {
 		t.Fatal("duplicate hash must fail")
 	}
 
@@ -221,6 +221,32 @@ func TestTokens(t *testing.T) {
 	}
 	if g := must(a.Tokens.FindByID(ctx, t3.ID)); g.RevokedAt != nil {
 		t.Fatalf("other person's token revoked: %+v", g)
+	}
+}
+
+func TestTokenRepositoryRoundTripsExpiry(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "exp-user")
+	// A local time with nanoseconds: stored in UTC, cut to microseconds.
+	at := time.Date(2026, 3, 4, 5, 6, 7, 123456789, time.FixedZone("x", 3*3600))
+	want := at.UTC().Truncate(time.Microsecond)
+	ins := must(a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "e", Prefix: "sk_e", Hash: strings.Repeat("e", 64), CreatedAt: t0, ExpiresAt: at}))
+	if !ins.ExpiresAt.Equal(want) || ins.ExpiresAt.Location() != time.UTC || ins.RevokedReason != nil {
+		t.Fatalf("inserted = %+v", ins)
+	}
+	got := must(a.Tokens.FindByHash(ctx, strings.Repeat("e", 64)))
+	if got == nil || !got.ExpiresAt.Equal(want) || got.ExpiresAt.Location() != time.UTC || got.RevokedReason != nil {
+		t.Fatalf("FindByHash = %+v", got)
+	}
+	if _, err := pool.Exec(ctx, `update identity.tokens set revoked_reason = 'upgrade', revoked_at = now() where id = $1`, ins.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g := must(a.Tokens.FindByID(ctx, ins.ID)); g.RevokedReason == nil || *g.RevokedReason != "upgrade" || g.RevokedAt == nil {
+		t.Fatalf("FindByID = %+v", g)
+	}
+	if l := must(a.Tokens.ListByUser(ctx, u.ID)); len(l) != 1 || !l[0].ExpiresAt.Equal(want) {
+		t.Fatalf("ListByUser = %+v", l)
 	}
 }
 
@@ -459,7 +485,7 @@ func TestReadsRowsWrittenByTheTypeScriptServer(t *testing.T) {
 		values ('AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA', 'ts-sub', 'Ts User', null, '{}', 'admin', true, '2026-01-02T03:04:05.678Z', null),
 		       ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'ts-sub2', 'Ts Two', 'a@b.c', '{"x y","z\"q","","a,b","ünï"}', 'member', false, '2026-01-02T03:04:05.678Z', '2026-01-03T00:00:00Z')`)
 	hash := strings.Repeat("0123456789abcdef", 4)
-	exec(`insert into identity.tokens (user_id, name, prefix, hash) values ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'n', 'sk_1234567', $1)`, hash)
+	exec(`insert into identity.tokens (user_id, name, prefix, hash, expires_at) values ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', 'n', 'sk_1234567', $1, now() + interval '1 day')`, hash)
 	exec(`insert into identity.sessions (id_hash, user_id, expires_at) values ($1, 'bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb', now() + interval '1 day')`, hash)
 
 	u := must(a.Users.FindBySub(ctx, "ts-sub"))

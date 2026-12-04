@@ -1302,7 +1302,11 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("token.revoke audit: %+v", got)
 		}
 		created := auditWhere(auditAll(t, s), "token.create", func(e auditEntry) bool { return ptrIs(e.Target, id) })
-		if len(created) != 1 || !ptrIs(created[0].ActorID, ownerID) || len(created[0].Meta) != 2 || created[0].Meta["name"] != "laptop" || created[0].Meta["prefix"] != token[:10] {
+		metaFields := 2
+		if s.Fixed(harness.DevTokenExpiry) {
+			metaFields = 3 // and expiresAt
+		}
+		if len(created) != 1 || !ptrIs(created[0].ActorID, ownerID) || len(created[0].Meta) != metaFields || created[0].Meta["name"] != "laptop" || created[0].Meta["prefix"] != token[:10] {
 			t.Fatalf("token.create audit: %+v", created)
 		}
 

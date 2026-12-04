@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -172,7 +173,8 @@ func equalFoldASCII(a, b string) bool {
 // RequireBearerToken is the guard of /mcp: "Authorization: Bearer sk_..." is the only credential,
 // the cookie is ignored. A missing or malformed header is 401 unauthenticated and is not counted by
 // the failed-attempts limiter; a bad token is 401 invalid_token (both with WWW-Authenticate:
-// Bearer); a refused client address is 429 rate_limited with one Retry-After and no
+// Bearer; an expired token or one the upgrade to 2.2 revoked adds error and error_description, see
+// bearerChallenge); a refused client address is 429 rate_limited with one Retry-After and no
 // WWW-Authenticate (decided deviation token-429-retry-after). The client address is
 // httpx.ClientIPOf.
 func (s *Service) RequireBearerToken() httpx.Middleware {
@@ -194,7 +196,7 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 					w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
 					httpx.WriteError(w, de.Code, de.Message)
 				default:
-					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.Header().Set("WWW-Authenticate", bearerChallenge(de))
 					httpx.WriteError(w, de.Code, de.Message)
 				}
 				return
@@ -202,6 +204,17 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 			next.ServeHTTP(w, withPrincipal(r, p))
 		})
 	}
+}
+
+// bearerChallenge is the WWW-Authenticate value of a refused token: the plain "Bearer", or with an
+// error and its description (RFC 6750 section 3) when the refusal carries one (an expired token, one
+// the upgrade revoked). The description is a quoted-string (RFC 7235): '\' and '"' are escaped.
+func bearerChallenge(de *domain.Error) string {
+	if de.Challenge == "" {
+		return "Bearer"
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(de.Challenge)
+	return `Bearer error="` + de.Code + `", error_description="` + esc + `"`
 }
 
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an

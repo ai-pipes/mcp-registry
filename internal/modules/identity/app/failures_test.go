@@ -191,7 +191,7 @@ func TestStoreFailuresPropagate(t *testing.T) {
 		f := newFixture()
 		root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 		bob, sid := signIn(t, f, "bob", []string{"mcp-users"})
-		tok, _ := app.CreateToken(ctx, f.Deps, bob, "x")
+		tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
 		f.Store.sessions[f.Deps.Hasher.Hex(sid)].LastSeenAt = f.Clock.Now()
 		return f, root, bob, sid, tok.Token.Reveal()
 	}
@@ -228,7 +228,7 @@ func TestStoreFailuresPropagate(t *testing.T) {
 			return err
 		}, nil},
 		{"tokens.Insert", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
-			_, err := app.CreateToken(ctx, d, bob, "y")
+			_, err := app.CreateToken(ctx, d, bob, app.CreateTokenInput{Name: "y"})
 			return err
 		}, nil},
 		{"tokens.ListByUser", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
@@ -310,11 +310,11 @@ func TestAuditFailuresPropagate(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 	bob, sid := signIn(t, f, "bob", []string{"mcp-users"})
-	tok, _ := app.CreateToken(ctx, f.Deps, bob, "x")
+	tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
 	f.Deps.Audit = failingAudit{errBoom}
 	checks := map[string]error{
 		"logout": app.Logout(ctx, f.Deps, sid),
-		"create": func() error { _, err := app.CreateToken(ctx, f.Deps, bob, "y"); return err }(),
+		"create": func() error { _, err := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "y"}); return err }(),
 		"revoke": app.RevokeToken(ctx, f.Deps, bob, tok.ID),
 		"disable": app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{
 			Principal: root, UserID: bob.UserID, Disabled: true,

@@ -695,6 +695,36 @@ func TestNoGuardUnderAuth(t *testing.T) {
 
 var isoMillis = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
 
+func TestCreateTokenDays(t *testing.T) {
+	e := newEnv(t, false, true)
+	ann, _ := e.signIn("ann", false)
+	r := e.do("POST", "/api/tokens", `{"name":"a","days":3}`, withCookie(ann))
+	b := bodyOf(t, r)
+	if r.StatusCode != 201 {
+		t.Fatalf("%d %s", r.StatusCode, b)
+	}
+	valid(t, "CreateTokenResponse", b)
+	var out map[string]string
+	_ = json.Unmarshal([]byte(b), &out)
+	if want := e.f.Clock.Now().Add(72 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); out["expiresAt"] != want {
+		t.Errorf("expiresAt = %q, want %q", out["expiresAt"], want)
+	}
+	for body, msg := range map[string]string{
+		`{"name":"a","days":91}`:  "days: must be from 1 to 90",
+		`{"name":"a","days":0}`:   "days: must be from 1 to 90",
+		`{"name":"a","days":1.5}`: "days: must be an integer",
+		`{"name":"a","days":"7"}`: "days: invalid type",
+	} {
+		wantError(t, e.do("POST", "/api/tokens", body, withCookie(ann)), 422, "invalid_request", msg)
+	}
+	if r := e.do("POST", "/api/tokens", `{"name":"a","days":null}`, withCookie(ann)); r.StatusCode != 201 {
+		t.Errorf("days null: %d", r.StatusCode)
+	}
+	if n := len(e.f.Store.tokens); n != 2 {
+		t.Errorf("stored %d tokens", n)
+	}
+}
+
 func TestTokens(t *testing.T) {
 	e := newEnv(t, false, true)
 	for _, p := range [][2]string{{"GET", "/api/tokens"}, {"POST", "/api/tokens"}, {"GET", "/api/tokens/anything/else"}, {"DELETE", "/api/tokens/x"}} {
@@ -752,6 +782,14 @@ func TestTokens(t *testing.T) {
 		`{"name":7}`:     "name: invalid type",
 	} {
 		wantError(t, e.do("POST", "/api/tokens", body, withCookie(ann)), 422, "invalid_request", msg)
+	}
+
+	// No days: the server's maximum (90 here); the response and the list carry expiresAt.
+	if got, want := full["expiresAt"], e.f.Clock.Now().Add(90*24*time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); got != want {
+		t.Errorf("expiresAt = %q, want %q", got, want)
+	}
+	if rows[0]["expiresAt"] != full["expiresAt"] {
+		t.Errorf("listed expiresAt = %v", rows[0]["expiresAt"])
 	}
 
 	id := full["id"]

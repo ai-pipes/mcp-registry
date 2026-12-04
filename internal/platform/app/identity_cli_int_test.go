@@ -332,6 +332,46 @@ func TestCLICreateToken(t *testing.T) {
 	eventuallyNoConnections(t, e.url)
 }
 
+func TestCLICreateTokenDays(t *testing.T) {
+	e := newCLIEnv(t)
+	e.cfg.APITokenMaxDays = 30
+	e.ok("create-user", "--sub", "days-owner", "--name", "Days Owner")
+	uid := e.text(`select id::text from identity.users where oidc_sub = 'days-owner'`)
+
+	if r := e.run("create-token", "days-owner", "--name", "week", "--days", "7"); r.code != 0 {
+		t.Fatalf("--days 7: %+v", r)
+	}
+	if n := e.count(`select count(*) from identity.tokens where user_id = $1::uuid and name = 'week' and expires_at = created_at + interval '7 days'`, uid); n != 1 {
+		t.Errorf("a 7-day token: %d rows", n)
+	}
+	if r := e.run("create-token", "days-owner", "--name", "default"); r.code != 0 {
+		t.Fatalf("no --days: %+v", r)
+	}
+	if n := e.count(`select count(*) from identity.tokens where user_id = $1::uuid and name = 'default' and expires_at = created_at + interval '30 days'`, uid); n != 1 {
+		t.Errorf("a default token: %d rows", n)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'token.create' and meta ? 'expiresAt'`); n != 2 {
+		t.Errorf("token.create with expiresAt: %d", n)
+	}
+
+	before := e.count(`select count(*) from identity.tokens`)
+	for _, bad := range []string{"0", "31", "-1", "1.5", "seven", "", "7 "} {
+		r := e.run("create-token", "days-owner", "--name", "x", "--days="+bad)
+		if r.code != 2 || !strings.HasPrefix(r.stderr, "error: --days must be an integer from 1 to 30\n") {
+			t.Errorf("--days %q: %+v", bad, r)
+		}
+	}
+	// The usage names the option.
+	if r := e.run("create-token", "days-owner", "--name", "x", "--days", "0"); !strings.Contains(r.stderr, "create-token <sub> --name <name> [--days <days>]") ||
+		!strings.Contains(r.stderr, "The token expires after <days> days (default and maximum: API_TOKEN_MAX_DAYS).") {
+		t.Errorf("usage: %s", r.stderr)
+	}
+	if n := e.count(`select count(*) from identity.tokens`); n != before {
+		t.Errorf("refused runs created tokens: %d -> %d", before, n)
+	}
+	eventuallyNoConnections(t, e.url)
+}
+
 // GuardWarn: on a key mismatch the three commands warn and still run (golden key-guard-warning).
 func TestCLIIdentityCommandsWarnOnAKeyMismatch(t *testing.T) {
 	e := newCLIEnv(t)

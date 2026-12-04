@@ -31,7 +31,11 @@ export const CallbackQuery = z.object({
 });
 
 /** `POST /api/tokens` */
-export const CreateTokenRequest = z.object({ name: z.string().trim().min(1).max(100) });
+export const CreateTokenRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Lifetime in days; absent means the server's maximum (API_TOKEN_MAX_DAYS). */
+  days: z.number().int().min(1).max(3650).optional(),
+});
 export type CreateTokenRequest = z.infer<typeof CreateTokenRequest>;
 
 export const CreateTokenResponse = z.object({
@@ -39,6 +43,8 @@ export const CreateTokenResponse = z.object({
   prefix: z.string(),
   /** Shown once; only its SHA-256 is stored. */
   token: z.string(),
+  /** When the token stops working (ISO 8601). */
+  expiresAt: z.string(),
 });
 export type CreateTokenResponse = z.infer<typeof CreateTokenResponse>;
 
@@ -49,6 +55,7 @@ export const TokenSummary = z.object({
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
+  expiresAt: z.string(),
 });
 export type TokenSummary = z.infer<typeof TokenSummary>;
 

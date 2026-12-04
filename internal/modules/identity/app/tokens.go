@@ -16,17 +16,37 @@ type TokenSummary struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	ExpiresAt  time.Time
 }
 
 // CreatedToken is the one moment the full token value is known.
 type CreatedToken struct {
-	ID     string
-	Token  kernel.Secret
-	Prefix string
+	ID        string
+	Token     kernel.Secret
+	Prefix    string
+	ExpiresAt time.Time
+}
+
+// CreateTokenInput is a token request: its name and its lifetime in days (0: TokenMaxDays).
+type CreateTokenInput struct {
+	Name string
+	Days int
 }
 
 // CreateToken issues an sk_ token for the principal. Only its SHA-256 is stored.
-func CreateToken(ctx context.Context, deps Deps, principal domain.Principal, name string) (CreatedToken, error) {
+func CreateToken(ctx context.Context, deps Deps, principal domain.Principal, in CreateTokenInput) (CreatedToken, error) {
+	return issueToken(ctx, deps, principal.UserID, principal.UserID, in, nil)
+}
+
+// issueToken is the one place a token is made: the expiry is decided, the value drawn, its hash
+// stored for ownerID and token.create audited with actorID as the actor. extraMeta is added to the
+// audit meta (name, prefix and expiresAt are always there).
+func issueToken(ctx context.Context, deps Deps, ownerID, actorID string, in CreateTokenInput, extraMeta map[string]any) (CreatedToken, error) {
+	now := deps.Clock.Now()
+	expiresAt, derr := domain.TokenExpiry(now, in.Days, deps.TokenMaxDays)
+	if derr != nil {
+		return CreatedToken{}, derr
+	}
 	random, err := deps.Random.Base64URL(32)
 	if err != nil {
 		return CreatedToken{}, err
@@ -34,25 +54,33 @@ func CreateToken(ctx context.Context, deps Deps, principal domain.Principal, nam
 	token := domain.NewTokenValue(random)
 	prefix := domain.TokenPrefix(token)
 	record, err := deps.Tokens.Insert(ctx, NewToken{
-		UserID:    principal.UserID,
-		Name:      name,
+		UserID:    ownerID,
+		Name:      in.Name,
 		Prefix:    prefix,
 		Hash:      deps.Hasher.Hex(token),
-		CreatedAt: deps.Clock.Now(),
+		CreatedAt: now,
+		ExpiresAt: expiresAt,
 	})
 	if err != nil {
 		return CreatedToken{}, err
 	}
+	meta := map[string]any{"name": in.Name, "prefix": prefix, "expiresAt": isoMillis(expiresAt)}
+	for k, v := range extraMeta {
+		meta[k] = v
+	}
 	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(principal.UserID),
+		ActorID: ptr(actorID),
 		Action:  "token.create",
 		Target:  ptr(record.ID),
-		Meta:    map[string]any{"name": name, "prefix": prefix},
+		Meta:    meta,
 	}); err != nil {
 		return CreatedToken{}, err
 	}
-	return CreatedToken{ID: record.ID, Token: kernel.NewSecret(token), Prefix: prefix}, nil
+	return CreatedToken{ID: record.ID, Token: kernel.NewSecret(token), Prefix: prefix, ExpiresAt: expiresAt}, nil
 }
+
+// isoMillis is JavaScript's Date.toISOString: milliseconds and a Z.
+func isoMillis(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // ListTokens returns the principal's own tokens, newest first; never nil.
 func ListTokens(ctx context.Context, deps Deps, principal domain.Principal) ([]TokenSummary, error) {
@@ -64,7 +92,7 @@ func ListTokens(ctx context.Context, deps Deps, principal domain.Principal) ([]T
 	for _, r := range rows {
 		out = append(out, TokenSummary{
 			ID: r.ID, Name: r.Name, Prefix: r.Prefix, CreatedAt: r.CreatedAt,
-			LastUsedAt: r.LastUsedAt, RevokedAt: r.RevokedAt,
+			LastUsedAt: r.LastUsedAt, RevokedAt: r.RevokedAt, ExpiresAt: r.ExpiresAt,
 		})
 	}
 	return out, nil
@@ -97,38 +125,49 @@ func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id 
 }
 
 // AuthenticateToken checks an sk_ token presented by client ip. Failures (wrong shape, unknown,
-// compare mismatch, revoked, owner gone or disabled) and only those are counted per ip: while the
+// compare mismatch, revoked, expired, owner gone or disabled) and only those are counted per ip: while the
 // ip is within its budget the answer is invalid_token, afterwards rate_limited with a retry delay.
 // A genuinely valid token is still accepted from a locked-out ip, since guessing 256 bits is not
-// what the limiter protects against.
+// what the limiter protects against. An expired token and one the upgrade to 2.2 revoked are
+// refused with a description (domain.RejectText, Error.Challenge); every other refusal is the
+// generic invalid token.
 func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
-	reject := func() (domain.Principal, error) {
+	// reject counts the failure; challenge is the description the refusal carries ("" for the
+	// generic invalid token).
+	reject := func(challenge string) (domain.Principal, error) {
 		allowed, retryAfter := deps.TokenLimiter.Hit(ip)
-		if allowed {
-			return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
+		if !allowed {
+			return domain.Principal{}, domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
 		}
-		return domain.Principal{}, domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
+		if challenge != "" {
+			return domain.Principal{}, domain.ErrTokenRefused(challenge)
+		}
+		return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
 	}
 
 	if !domain.LooksLikeToken(token) {
-		return reject()
+		return reject("")
 	}
 	hash := deps.Hasher.Hex(token)
 	record, err := deps.Tokens.FindByHash(ctx, hash)
 	if err != nil {
 		return domain.Principal{}, err
 	}
-	if record == nil || !deps.Hasher.Equal(record.Hash, hash) || record.RevokedAt != nil {
-		return reject()
+	if record == nil || !deps.Hasher.Equal(record.Hash, hash) {
+		return reject("")
+	}
+	now := deps.Clock.Now()
+	state := domain.TokenState{RevokedAt: record.RevokedAt, RevokedReason: record.RevokedReason, ExpiresAt: record.ExpiresAt}
+	if ok, reason := domain.TokenUsable(state, now); !ok {
+		return reject(domain.RejectText(reason, deps.TokensURL))
 	}
 	user, err := deps.Users.FindByID(ctx, record.UserID)
 	if err != nil {
 		return domain.Principal{}, err
 	}
 	if user == nil || user.Disabled {
-		return reject()
+		return reject("")
 	}
-	now := deps.Clock.Now()
 	if domain.ShouldTouchLastUsed(record.LastUsedAt, now) {
 		if err := deps.Tokens.Touch(ctx, record.ID, now); err != nil {
 			return domain.Principal{}, err

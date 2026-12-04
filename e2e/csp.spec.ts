@@ -91,6 +91,7 @@ const stubs: Record<string, unknown> = {
       createdAt: '2026-10-30T10:00:00Z',
       lastUsedAt: null,
       revokedAt: null,
+      expiresAt: '2027-01-28T10:00:00.000Z',
     },
   ],
   '/api/servers': [server],

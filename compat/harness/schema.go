@@ -66,10 +66,51 @@ var (
 	schemaCache = map[string]compiled{}
 )
 
-func schemasDir() string {
+// frozenPrefix marks a contract name that is validated against the frozen schema of the reference
+// release (compat/schemas-2.1.0/<name>.json, a copy of compat/schemas from 2.1.0 that make
+// compat-schemas never rewrites) instead of compat/schemas: "2.1.0:TokenSummary[]". The harness
+// picks the directory from the prefix; the name itself stays a bare contract name (no path).
+const frozenPrefix = "2.1.0:"
+
+// frozenContracts is the one table of response contracts the next release changes, each with the
+// deviation that changes it. Response.JSON applies it: without that deviation selected (the
+// reference) the body must match the frozen 2.1.0 schema, with it the current one.
+var frozenContracts = map[string]Deviation{
+	"CreateTokenResponse": DevTokenExpiry,
+	"TokenSummary":        DevTokenExpiry,
+}
+
+// ContractFor is name when the stack selects dev, else the frozen 2.1.0 form of name, for a
+// scenario that names the deviation itself. Response.JSON already does this for every contract of
+// frozenContracts, so a scenario needs ContractFor only for a contract outside that table.
+func ContractFor(s *Stack, name string, dev Deviation) string {
+	if s.Fixed(dev) {
+		return name
+	}
+	return frozenPrefix + name
+}
+
+// contractFor applies frozenContracts for a response received by a stack with the selection fixed
+// (nil: not received from a stack, nothing is frozen). A name that already carries the frozen
+// prefix is kept.
+func contractFor(fixed map[Deviation]bool, name string) string {
+	if fixed == nil || strings.HasPrefix(name, frozenPrefix) {
+		return name
+	}
+	base, _ := strings.CutSuffix(name, "[]")
+	if dev, ok := frozenContracts[base]; ok && !fixed[dev] {
+		return frozenPrefix + name
+	}
+	return name
+}
+
+func schemasDir(frozen bool) string {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		panic("cannot locate the harness sources")
+	}
+	if frozen {
+		return filepath.Join(filepath.Dir(file), "..", "schemas-2.1.0")
 	}
 	return filepath.Join(filepath.Dir(file), "..", "schemas")
 }
@@ -110,10 +151,11 @@ var httpURLFormat = &jsonschema.Format{
 }
 
 func compileSchema(name string) (*jsonschema.Schema, error) {
-	if name == "" || strings.ContainsAny(name, `/\.`) {
+	bare, frozen := strings.CutPrefix(name, frozenPrefix)
+	if bare == "" || strings.ContainsAny(bare, `/\.:`) {
 		return nil, fmt.Errorf("invalid schema name %q", name)
 	}
-	file := filepath.Join(schemasDir(), name+".json")
+	file := filepath.Join(schemasDir(frozen), bare+".json")
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the name is checked above and the directory is fixed
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -125,7 +167,7 @@ func compileSchema(name string) (*jsonschema.Schema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("schema %s: %w", name, err)
 	}
-	id := "https://compat.invalid/" + name + ".json"
+	id := "https://compat.invalid/" + filepath.Base(filepath.Dir(file)) + "/" + bare + ".json"
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
 	c.RegisterFormat(httpURLFormat)

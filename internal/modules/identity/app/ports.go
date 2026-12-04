@@ -73,6 +73,9 @@ type TokenRecord struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	// RevokedReason is "upgrade" for a token the upgrade to 2.2 revoked, else nil.
+	RevokedReason *string
+	ExpiresAt     time.Time
 }
 
 // NewToken is a token about to be stored.
@@ -82,6 +85,7 @@ type NewToken struct {
 	Prefix    string
 	Hash      string
 	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // SessionRecord is a stored web session, keyed by the SHA-256 of its id.
@@ -193,6 +197,10 @@ type Deps struct {
 	CallbackLimiter RateLimiter
 	Audit           kernel.AuditLog
 	Clock           kernel.Clock
+	// TokenMaxDays is the longest lifetime of a new API token (API_TOKEN_MAX_DAYS) and the default one.
+	TokenMaxDays int
+	// TokensURL is the web page where people create tokens (<PUBLIC_URL>/tokens), named in refusals.
+	TokensURL string
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -22,7 +22,10 @@ import (
 // quiet is the logger of the request chain: the tests read responses, not logs.
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-var now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+var (
+	now     = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	upgrade = "upgrade"
+)
 
 type users map[string]*domain.User
 
@@ -58,15 +61,17 @@ func (s sessions) DeleteDead(context.Context, domain.SessionCutoffs) (int, error
 	return 0, nil
 }
 
-type tokens struct{ rec *app.TokenRecord }
+type tokens []*app.TokenRecord
 
 func (t tokens) Insert(context.Context, app.NewToken) (app.TokenRecord, error) {
 	return app.TokenRecord{}, nil
 }
 
 func (t tokens) FindByHash(_ context.Context, h string) (*app.TokenRecord, error) {
-	if t.rec != nil && t.rec.Hash == h {
-		return t.rec, nil
+	for _, r := range t {
+		if r.Hash == h {
+			return r, nil
+		}
 	}
 	return nil, nil
 }
@@ -103,13 +108,18 @@ type setup struct {
 func newSetup() *setup {
 	lim := &limiter{allow: true}
 	u := users{"u1": {ID: "u1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"g"}}, "u2": {ID: "u2", Name: "Bob", Role: domain.RoleMember, Disabled: false}}
-	return &setup{limiter: lim, deps: app.Deps{
+	return &setup{limiter: lim, deps: app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
 		Users: u,
 		Sessions: sessions{
 			"h:sess1": {IDHash: "h:sess1", UserID: "u1", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)},
 			"h:sess2": {IDHash: "h:sess2", UserID: "u2", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)},
 		},
-		Tokens:       tokens{&app.TokenRecord{ID: "t1", UserID: "u1", Hash: "h:sk_good", CreatedAt: now}},
+		Tokens: tokens{
+			{ID: "t1", UserID: "u1", Hash: "h:sk_good", CreatedAt: now, ExpiresAt: now.Add(time.Hour)},
+			{ID: "t2", UserID: "u1", Hash: "h:sk_expired", CreatedAt: now, ExpiresAt: now},
+			{ID: "t3", UserID: "u1", Hash: "h:sk_upgraded", CreatedAt: now, ExpiresAt: now, RevokedAt: &now, RevokedReason: &upgrade},
+		},
+		TokensURL:    `https://mcp.example/"tokens\`,
 		Hasher:       hasher{},
 		TokenLimiter: lim,
 		Clock:        clock{},
@@ -257,6 +267,33 @@ func TestRequireBearerToken(t *testing.T) {
 	}
 	// A valid token still passes while locked out.
 	ok("Bearer sk_good")
+}
+
+func TestBearerGuardDescribesTheRefusal(t *testing.T) {
+	s := newSetup()
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+
+	r := serve(h, request(auth("Bearer sk_expired")))
+	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"token expired"}}` ||
+		r.Header.Get("WWW-Authenticate") != `Bearer error="invalid_token", error_description="token expired"` {
+		t.Errorf("expired: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+	// The description is a quoted-string: a quote and a backslash are escaped with a backslash.
+	r = serve(h, request(auth("Bearer sk_upgraded")))
+	const text = `token revoked by the upgrade to 2.2: create a new one at https://mcp.example/"tokens\`
+	if got := r.Header.Get("WWW-Authenticate"); r.StatusCode != 401 ||
+		got != `Bearer error="invalid_token", error_description="token revoked by the upgrade to 2.2: create a new one at https://mcp.example/\"tokens\\"` {
+		t.Errorf("upgraded: %d %q", r.StatusCode, got)
+	}
+	if !strings.Contains(body(r), `"message":"token revoked by the upgrade to 2.2: create a new one at https://mcp.example/\"tokens\\"`) {
+		t.Errorf("upgraded body does not carry %q", text)
+	}
+	// An unknown token keeps the plain challenge.
+	r = serve(h, request(auth("Bearer sk_unknown")))
+	if r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != "Bearer" ||
+		body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` {
+		t.Errorf("unknown: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
 }
 
 func TestIsUserActiveAdmin(t *testing.T) {

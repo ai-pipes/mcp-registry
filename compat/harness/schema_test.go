@@ -77,6 +77,30 @@ func TestListSuffixAndUnknownName(t *testing.T) {
 	}
 }
 
+// The frozen 2.1.0 schema refuses what 2.2 adds, the current one requires it, and a name that
+// tries to leave the schema directories is refused.
+func TestFrozenSchemaRefusesTheNewField(t *testing.T) {
+	old := []byte(`[{"id":"i","name":"n","prefix":"sk_x","createdAt":"c","lastUsedAt":null,"revokedAt":null}]`)
+	withExpiry := []byte(`[{"id":"i","name":"n","prefix":"sk_x","createdAt":"c","lastUsedAt":null,"revokedAt":null,"expiresAt":"e"}]`)
+	if err := harness.ValidateSchema("2.1.0:TokenSummary[]", old); err != nil {
+		t.Fatalf("frozen schema refuses a 2.1.0 body: %v", err)
+	}
+	if harness.ValidateSchema("2.1.0:TokenSummary[]", withExpiry) == nil {
+		t.Fatal("frozen schema accepts expiresAt")
+	}
+	if err := harness.ValidateSchema("TokenSummary[]", withExpiry); err != nil {
+		t.Fatalf("current schema refuses expiresAt: %v", err)
+	}
+	if harness.ValidateSchema("TokenSummary[]", old) == nil {
+		t.Fatal("current schema accepts a body without expiresAt")
+	}
+	for _, bad := range []string{"../schemas-2.1.0/TokenSummary", "2.1.0:../schemas/TokenSummary", "2.1.0:", "2.1.0:2.1.0:TokenSummary", "x:TokenSummary"} {
+		if harness.ValidateSchema(bad, []byte(`{}`)) == nil {
+			t.Errorf("schema name %q accepted", bad)
+		}
+	}
+}
+
 func TestErrorNamesSchemaAndPath(t *testing.T) {
 	err := harness.ValidateSchema("ErrorBody", []byte(`{"error":{"code":1,"message":"y"}}`))
 	if err == nil || !strings.Contains(err.Error(), "ErrorBody") || !strings.Contains(err.Error(), "/error/code") {

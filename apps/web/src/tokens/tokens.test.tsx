@@ -19,10 +19,16 @@ describe('TokensPage', () => {
             createdAt: '2026-10-30T10:00:00Z',
             lastUsedAt: null,
             revokedAt: null,
+            expiresAt: '2027-01-28T10:00:00.000Z',
           },
         ];
         return HttpResponse.json(
-          { id: 't1', prefix: 'sk_abcd', token: 'sk_abcdSECRETSECRET' },
+          {
+            id: 't1',
+            prefix: 'sk_abcd',
+            token: 'sk_abcdSECRETSECRET',
+            expiresAt: '2027-01-28T10:00:00.000Z',
+          },
           { status: 201 },
         );
       }),
@@ -58,7 +64,12 @@ describe('TokensPage', () => {
       }),
       http.post('/api/tokens', () =>
         HttpResponse.json(
-          { id: 't1', prefix: 'sk_abcd', token: 'sk_abcdSECRETSECRET' },
+          {
+            id: 't1',
+            prefix: 'sk_abcd',
+            token: 'sk_abcdSECRETSECRET',
+            expiresAt: '2027-01-28T10:00:00.000Z',
+          },
           { status: 201 },
         ),
       ),

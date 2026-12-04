@@ -139,6 +139,34 @@ func TestFieldsRequiredAndOptionalReaders(t *testing.T) {
 	}
 }
 
+func TestOptionalInt(t *testing.T) {
+	var f httpx.Fields
+	if got := f.OptionalInt("days", nil, 1, 90); got != 0 || f.Err() != nil {
+		t.Fatalf("absent: %d %v", got, f.Err())
+	}
+	for _, v := range []float64{1, 7, 90} {
+		if got := f.OptionalInt("days", ptr(v), 1, 90); got != int(v) || f.Err() != nil {
+			t.Fatalf("%v: %d %v", v, got, f.Err())
+		}
+	}
+	cases := map[float64]string{
+		7.5:  "days: must be an integer",
+		0:    "days: must be from 1 to 90",
+		91:   "days: must be from 1 to 90",
+		-1:   "days: must be from 1 to 90",
+		1e20: "days: must be from 1 to 90",
+	}
+	for v, want := range cases {
+		var g httpx.Fields
+		if got := g.OptionalInt("days", ptr(v), 1, 90); got != 0 {
+			t.Errorf("%v: value %d", v, got)
+		}
+		if c, m := code(t, g.Err()); c != "invalid_request" || m != want {
+			t.Errorf("%v: %s %q, want %q", v, c, m, want)
+		}
+	}
+}
+
 func TestFieldsQueryIntCoercesLikeJavaScriptNumber(t *testing.T) {
 	q := func(raw string) url.Values { return url.Values{"limit": {raw}} }
 	for _, tc := range []struct {

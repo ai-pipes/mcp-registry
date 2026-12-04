@@ -318,7 +318,7 @@ func TestCatalogOnTheComposedServer(t *testing.T) {
 	})
 
 	t.Run("an sk_ token is refused on the catalog and the administration", func(t *testing.T) {
-		created, err := idapp.CreateToken(context.Background(), rs.deps, domain.Principal{UserID: adminID(t, rs, "alice"), Role: domain.RoleAdmin, Groups: []string{}, Via: domain.ViaSession}, "t")
+		created, err := idapp.CreateToken(context.Background(), rs.deps, domain.Principal{UserID: adminID(t, rs, "alice"), Role: domain.RoleAdmin, Groups: []string{}, Via: domain.ViaSession}, idapp.CreateTokenInput{Name: "t"})
 		if err != nil {
 			t.Fatal(err)
 		}

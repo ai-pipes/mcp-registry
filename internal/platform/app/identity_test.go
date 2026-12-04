@@ -11,6 +11,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	idinfra "github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
@@ -179,6 +180,15 @@ func TestKeyRotationWarningNamesTheCommandOfThisImage(t *testing.T) {
 	const want = "SECRETS_KEY_OLD is set: key rotation in progress. Run `mcp-registry rotate-secrets-key`, then remove SECRETS_KEY_OLD and restart"
 	if msgKeyOldSet != want {
 		t.Fatalf("%q", msgKeyOldSet)
+	}
+}
+
+// The use cases get API_TOKEN_MAX_DAYS and the tokens page that refusals name.
+func TestIdentityWiringPassesTheTokenSettings(t *testing.T) {
+	rt := Runtime{Config: config.Config{PublicURL: "https://gw.example.com/base/", APITokenMaxDays: 30}, Logger: logging.New("info", &bytes.Buffer{})}
+	w := identityWiringOver(rt, idinfra.NewPg(nil, kernel.FixedClock{}), unconfiguredOIDC{})
+	if w.deps.TokenMaxDays != 30 || w.deps.TokensURL != "https://gw.example.com/tokens" {
+		t.Fatalf("TokenMaxDays %d, TokensURL %q", w.deps.TokenMaxDays, w.deps.TokensURL)
 	}
 }
 

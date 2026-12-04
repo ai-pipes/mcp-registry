@@ -26,6 +26,17 @@ type Error struct {
 	*kernel.DomainError
 	// RetryAfterSec is the suggested wait in seconds; 0 means none.
 	RetryAfterSec int
+	// Challenge is the error_description of a refused bearer token (WWW-Authenticate); "" means the
+	// plain "Bearer" challenge.
+	Challenge string
+}
+
+// ErrTokenRefused is invalid_token whose message is text, also given to the client as the
+// challenge's error_description.
+func ErrTokenRefused(text string) *Error {
+	e := Err(CodeInvalidToken, text)
+	e.Challenge = text
+	return e
 }
 
 // Unwrap exposes the embedded domain error to errors.As and errors.Is.

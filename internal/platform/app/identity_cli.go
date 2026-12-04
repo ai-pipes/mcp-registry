@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -19,8 +20,9 @@ func (w identityWiring) commands() []CLICommand {
       --admin. Idempotent by sub. An existing person keeps their role unless --admin (promote)
       or --member (demote) is given. For the smoke test and emergency access.
 `, Guard: GuardWarn, Run: w.createUser},
-		{Name: "create-token", Usage: `  create-token <sub> --name <name>
+		{Name: "create-token", Usage: `  create-token <sub> --name <name> [--days <days>]
       Create an API token for <sub>; prints the token and the claude mcp add command.
+      The token expires after <days> days (default and maximum: API_TOKEN_MAX_DAYS).
 `, Guard: GuardWarn, Run: w.createToken},
 		{Name: "login-link", Usage: `  login-link <sub>
       Print a one-time sign-in link (valid 15 minutes) for an existing, enabled person. For a
@@ -71,10 +73,11 @@ func (w identityWiring) createUser(ctx context.Context, cio CLIIO, args []string
 	return nil
 }
 
-// createToken is `create-token <sub> --name <name>`: the token is printed once, then the command
-// that connects Claude Code. The audit actor is the token's owner.
+// createToken is `create-token <sub> --name <name> [--days <days>]`: the token is printed once,
+// then the command that connects Claude Code. The audit actor is the token's owner. --days is
+// checked (an integer within the domain's range) before the person is looked up.
 func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []string) error {
-	p, err := argSpec{Strings: []string{"name"}}.parse(args)
+	p, err := argSpec{Strings: []string{"name", "days"}}.parse(args)
 	if err != nil {
 		return err
 	}
@@ -85,11 +88,15 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
+	days, err := w.tokenDays(p)
+	if err != nil {
+		return err
+	}
 	principal, err := idapp.ActAs(ctx, w.deps, p.positionals[0])
 	if err != nil {
 		return err
 	}
-	t, err := idapp.CreateToken(ctx, w.deps, principal, name)
+	t, err := idapp.CreateToken(ctx, w.deps, principal, idapp.CreateTokenInput{Name: name, Days: days})
 	if err != nil {
 		return err
 	}
@@ -100,6 +107,21 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 		resolveURL(w.rt.Config.PublicURL, "/mcp"), token))
 	_, _ = io.WriteString(cio.Stderr, "The token is shown only once; store it now.\n")
 	return nil
+}
+
+// tokenDays is the --days option: absent is 0 (the use case's default, API_TOKEN_MAX_DAYS); a given
+// value must be a decimal integer within domain.TokenDaysRange, else a usage error (exit 2).
+func (w identityWiring) tokenDays(p parsedArgs) (int, error) {
+	v, given := p.values["days"]
+	if !given {
+		return 0, nil
+	}
+	lo, hi := domain.TokenDaysRange(w.deps.TokenMaxDays)
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return 0, UsageError(fmt.Sprintf("--days must be an integer from %d to %d", lo, hi))
+	}
+	return n, nil
 }
 
 // loginLink is `login-link <sub>`: exactly one line on stdout, the link.

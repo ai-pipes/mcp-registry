@@ -626,6 +626,25 @@ func TestMCPMaxConcurrentPerUser(t *testing.T) {
 	}
 }
 
+func TestAPITokenMaxDays(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"", 90}, {"1", 1}, {"30", 30}, {"3650", 3650}} {
+		c, err := config.Load(baseEnv(t).with("API_TOKEN_MAX_DAYS", tc.value), noFiles)
+		if err != nil || c.APITokenMaxDays != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.value, c.APITokenMaxDays, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"0", "3651", "-1", "1.5", "ninety"} {
+		_, err := config.Load(baseEnv(t).with("API_TOKEN_MAX_DAYS", bad), noFiles)
+		issues := issueOf(err)
+		if len(issues) != 1 || issues[0].Name != "API_TOKEN_MAX_DAYS" || issues[0].Message != "must be an integer from 1 to 3650" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 func TestLoadUpstreamDenyPrivate(t *testing.T) {
 	for _, tc := range []struct {
 		value string

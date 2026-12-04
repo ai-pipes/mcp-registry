@@ -5,6 +5,9 @@
     "createdAt": {
       "type": "string"
     },
+    "expiresAt": {
+      "type": "string"
+    },
     "id": {
       "type": "string"
     },
@@ -33,7 +36,8 @@
     "prefix",
     "createdAt",
     "lastUsedAt",
-    "revokedAt"
+    "revokedAt",
+    "expiresAt"
   ],
   "type": "object"
 }

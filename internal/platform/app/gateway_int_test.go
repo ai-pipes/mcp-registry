@@ -63,7 +63,7 @@ func (g *gwEnv) token(sub string, role domain.Role) string {
 	if tok, ok := g.tokens[sub]; ok {
 		return tok
 	}
-	created, err := idapp.CreateToken(context.Background(), g.rs.deps, domain.Principal{UserID: adminID(g.t, g.rs, sub), Role: role, Groups: []string{}, Via: domain.ViaSession}, "gw-"+sub)
+	created, err := idapp.CreateToken(context.Background(), g.rs.deps, domain.Principal{UserID: adminID(g.t, g.rs, sub), Role: role, Groups: []string{}, Via: domain.ViaSession}, idapp.CreateTokenInput{Name: "gw-" + sub})
 	if err != nil {
 		g.t.Fatal(err)
 	}

@@ -89,6 +89,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Random:       pg.Random,
 		TokenLimiter: pg.TokenLimiter, LinkLimiter: pg.LinkLimiter, CallbackLimiter: pg.CallbackLimiter,
 		Audit: rt.Audit, Clock: rt.Clock,
+		TokenMaxDays: cfg.APITokenMaxDays, TokensURL: resolveURL(cfg.PublicURL, "/tokens"),
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps)}
 }

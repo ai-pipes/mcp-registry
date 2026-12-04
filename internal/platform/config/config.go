@@ -67,6 +67,7 @@ type Config struct {
 	UpstreamDenyPrivate      bool
 	MCPMaxBodyBytes          int
 	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
+	APITokenMaxDays          int    // the longest (and default) lifetime of a new API token, in days
 	Embedder                 string // "local" | "openai-compatible"
 	EmbedderURL              string
 	EmbedderModel            string
@@ -120,6 +121,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
+	cfg.APITokenMaxDays = intVar(set, "API_TOKEN_MAX_DAYS", 90, 1, 3650, &c)
 
 	cfg.Embedder = enumVar(set, "EMBEDDER", "local", []string{"local", "openai-compatible"}, &c)
 	cfg.EmbedderURL = urlVar(set, "EMBEDDER_URL", false, &c)

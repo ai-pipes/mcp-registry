@@ -56,3 +56,90 @@ func TestShouldTouchLastUsed(t *testing.T) {
 		t.Error("a future lastUsedAt is fresh")
 	}
 }
+
+func TestTokenUsable(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	yesterday := now.Add(-24 * time.Hour)
+	upgrade := "upgrade"
+	cases := []struct {
+		name   string
+		state  domain.TokenState
+		ok     bool
+		reason domain.RejectReason
+	}{
+		{"live", domain.TokenState{ExpiresAt: now.Add(time.Second)}, true, ""},
+		{"expires now", domain.TokenState{ExpiresAt: now}, false, domain.RejectExpired},
+		{"expired", domain.TokenState{ExpiresAt: yesterday}, false, domain.RejectExpired},
+		{"revoked", domain.TokenState{RevokedAt: &yesterday, ExpiresAt: now.Add(time.Hour)}, false, domain.RejectRevoked},
+		{"revoked and expired", domain.TokenState{RevokedAt: &yesterday, ExpiresAt: yesterday}, false, domain.RejectRevoked},
+		{"revoked by the upgrade", domain.TokenState{RevokedAt: &now, RevokedReason: &upgrade, ExpiresAt: now.Add(time.Hour)}, false, domain.RejectRevokedByUpgrade},
+		{"revoked by the upgrade, expired too", domain.TokenState{RevokedAt: &now, RevokedReason: &upgrade, ExpiresAt: yesterday}, false, domain.RejectRevokedByUpgrade},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, reason := domain.TokenUsable(tc.state, now)
+			if ok != tc.ok || reason != tc.reason {
+				t.Fatalf("TokenUsable = %v, %q; want %v, %q", ok, reason, tc.ok, tc.reason)
+			}
+		})
+	}
+}
+
+func TestRejectText(t *testing.T) {
+	const url = "https://mcp.example/tokens"
+	cases := map[domain.RejectReason]string{
+		domain.RejectExpired:          "token expired",
+		domain.RejectRevokedByUpgrade: "token revoked by the upgrade to 2.2: create a new one at https://mcp.example/tokens",
+		domain.RejectRevoked:          "",
+		"":                            "",
+	}
+	for r, want := range cases {
+		if got := domain.RejectText(r, url); got != want {
+			t.Errorf("RejectText(%q) = %q, want %q", r, got, want)
+		}
+	}
+}
+
+func TestTokenExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		days, max int
+		want      time.Time
+		err       string
+	}{
+		{0, 90, now.Add(90 * 24 * time.Hour), ""},
+		{1, 90, now.Add(24 * time.Hour), ""},
+		{90, 90, now.Add(90 * 24 * time.Hour), ""},
+		{0, 30, now.Add(30 * 24 * time.Hour), ""},
+		{91, 90, time.Time{}, "days must be from 1 to 90"},
+		{-1, 90, time.Time{}, "days must be from 1 to 90"},
+	}
+	for _, tc := range cases {
+		got, err := domain.TokenExpiry(now, tc.days, tc.max)
+		if tc.err == "" {
+			if err != nil || !got.Equal(tc.want) {
+				t.Errorf("TokenExpiry(%d, %d) = %v, %v; want %v", tc.days, tc.max, got, err, tc.want)
+			}
+			continue
+		}
+		if err == nil || err.Code != domain.CodeInvalidInput || err.Message != tc.err {
+			t.Errorf("TokenExpiry(%d, %d) error = %v; want invalid_input %q", tc.days, tc.max, err, tc.err)
+		}
+	}
+}
+
+func TestTokenDaysRange(t *testing.T) {
+	if lo, hi := domain.TokenDaysRange(90); lo != 1 || hi != 90 {
+		t.Fatalf("TokenDaysRange(90) = %d, %d", lo, hi)
+	}
+	if domain.DefaultTokenMaxDays != 90 {
+		t.Fatalf("DefaultTokenMaxDays = %d", domain.DefaultTokenMaxDays)
+	}
+}
+
+func TestErrTokenRefused(t *testing.T) {
+	e := domain.ErrTokenRefused("token expired")
+	if e.Code != domain.CodeInvalidToken || e.Message != "token expired" || e.Challenge != "token expired" {
+		t.Fatalf("ErrTokenRefused = %+v", e)
+	}
+}

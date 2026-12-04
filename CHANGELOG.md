@@ -4,8 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+**Upgrading to 2.2.0 revokes every API token, and there is no going back to 2.1.x without the dump taken before the upgrade.** 2.2.0 adds the first database migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse that database ("the database was migrated by a newer version of mcp-registry"), so take a dump before upgrading.
+
+### Added
+
+- API tokens expire. `API_TOKEN_MAX_DAYS` (default `90`, 1-3650) is the longest and the default lifetime of a new `sk_` token; `POST /api/tokens` takes an optional `days` (an integer from 1 to `API_TOKEN_MAX_DAYS`, otherwise 422 `invalid_request` `days: must be from 1 to <max>`) and `mcp-registry create-token <sub> --name <name> [--days <days>]` the option `--days` (outside that range: exit 2, `--days must be an integer from 1 to <max>`). The created token and the token list carry `expiresAt`, and the `token.create` audit record names it. The output of `create-token` is unchanged.
+- `/mcp` explains two refusals of a token: an expired token is answered 401 with `WWW-Authenticate: Bearer error="invalid_token", error_description="token expired"`, a token the upgrade revoked with `error_description="token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens"` (the same text is the message of the JSON error). An unknown, revoked or disabled person's token is refused as before (plain `Bearer`, `invalid token`).
+
 ### Changed
 
+- The upgrade to 2.2.0 revokes every `sk_` token that still worked (migration `0011_token_expiry.sql`): agents get the refusal above and need a new token from the Tokens page or `create-token`. Tokens revoked earlier keep their revocation time.
 - `THIRD_PARTY_NOTICES` records the embedding model's origin (`Xenova/multilingual-e5-small`, a conversion of the MIT-licensed `intfloat/multilingual-e5-small`), its licence basis, revision and the SHA-256 of every file; `third_party/go/NOTICES` names each module's licence and now also carries the licence of go-jose's `json` package (BSD-3-Clause, a fork of `encoding/json`).
 - A scheduled catalog synchronisation (and `mcp-registry sync <slug>` without `--as`) that fails writes its `server.sync` audit record only when its failure differs from the server's previous `last_sync_error` (a first failure, one after a success, or a different failure); the same failure repeated writes nothing new, so an upstream that stays down no longer adds a record on every run. `last_sync_at` and `last_sync_error` are still updated every time, and a sync an administrator starts is audited as before.
 

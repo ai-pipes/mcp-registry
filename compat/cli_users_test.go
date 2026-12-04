@@ -347,7 +347,17 @@ func TestCLICreateToken(t *testing.T) {
 		if len(entries) != 1 || !ptrIs(entries[0].ActorID, owner.ID) {
 			t.Fatalf("token.create audit: %+v (the actor must be the token's owner %s)", entries, owner.ID)
 		}
-		cliMetaIs(t, entries[0], fmt.Sprintf(`{"name":"laptop","prefix":%q}`, token[:10]))
+		if s.Fixed(harness.DevTokenExpiry) {
+			// The audit names when the token expires: the server's maximum, 90 days by default.
+			var expiresAt string
+			if err := s.DB.QueryRow(t.Context(), `select to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+				from identity.tokens where id = $1::uuid and expires_at = created_at + interval '90 days'`, id).Scan(&expiresAt); err != nil {
+				t.Fatalf("the token does not expire 90 days after its creation: %v", err)
+			}
+			cliMetaIs(t, entries[0], fmt.Sprintf(`{"expiresAt":%q,"name":"laptop","prefix":%q}`, expiresAt, token[:10]))
+		} else {
+			cliMetaIs(t, entries[0], fmt.Sprintf(`{"name":"laptop","prefix":%q}`, token[:10]))
+		}
 	})
 
 	t.Run("a second token for the same person is another token that works too", func(t *testing.T) {
@@ -384,6 +394,49 @@ func TestCLICreateToken(t *testing.T) {
 		cliGolden(t, s, "create-token-missing-sub", noSub, 2)
 		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
 			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
+		}
+	})
+
+	t.Run("--days sets the lifetime; an expired token is refused on /mcp with its reason", func(t *testing.T) {
+		before := countSQL(t, s, `select count(*) from identity.tokens`)
+		r := s.CLI(t, "", "create-token", sub, "--name", "three-days", "--days", "3")
+		if !s.Fixed(harness.DevTokenExpiry) {
+			// The reference has no such option: a bad invocation, nothing created.
+			if r.Code != 2 || !strings.Contains(r.Stderr, "--days") {
+				t.Fatalf("create-token --days on the reference: %d %q", r.Code, r.Stderr)
+			}
+			if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
+				t.Fatalf("a refused run created a token: %d -> %d", before, n)
+			}
+			return
+		}
+		if r.Code != 0 {
+			t.Fatalf("create-token --days 3: %d %q", r.Code, r.Stderr)
+		}
+		short := strings.SplitN(r.Stdout, "\n", 2)[0]
+		sum := sha256.Sum256([]byte(short))
+		if n := countSQL(t, s, `select count(*) from identity.tokens where hash = $1 and expires_at = created_at + interval '3 days'`, hex.EncodeToString(sum[:])); n != 1 {
+			t.Fatalf("a 3-day token: %d rows", n)
+		}
+		for _, bad := range []string{"0", "91", "x"} {
+			if r := s.CLI(t, "", "create-token", sub, "--name", "x", "--days="+bad); r.Code != 2 || !strings.HasPrefix(r.Stderr, "error: --days must be an integer from 1 to 90\n") {
+				t.Errorf("--days %s: %d %q", bad, r.Code, r.Stderr)
+			}
+		}
+		if r := identityMCPInitialize(t, s.Anonymous(), short); r.Status != 200 {
+			t.Fatalf("the 3-day token: %d", r.Status)
+		}
+		execSQL(t, s, `update identity.tokens set expires_at = now() - interval '1 second' where hash = $1`, hex.EncodeToString(sum[:]))
+		r2 := identityMCPInitialize(t, s.Anonymous(), short)
+		if got := r2.Header.Get("WWW-Authenticate"); r2.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+			t.Fatalf("an expired token: %d %q", r2.Status, got)
+		}
+		var body struct {
+			Error struct{ Code, Message string }
+		}
+		r2.JSON(t, "ErrorBody", &body)
+		if body.Error.Code != "invalid_token" || body.Error.Message != "token expired" {
+			t.Fatalf("an expired token: %+v", body)
 		}
 	})
 }

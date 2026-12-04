@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -45,6 +46,72 @@ func TokenPrefix(token string) string {
 		return token
 	}
 	return string(utf16.Decode(units[:TokenPrefixLength]))
+}
+
+// DefaultTokenMaxDays is the longest a token lives when API_TOKEN_MAX_DAYS is unset.
+const DefaultTokenMaxDays = 90
+
+// RevokedReasonUpgrade is the stored revoked_reason of a token the upgrade to 2.2 revoked.
+const RevokedReasonUpgrade = "upgrade"
+
+// RejectReason says why a stored token is refused.
+type RejectReason string
+
+const (
+	// RejectRevoked is an ordinary revocation (by the owner, an admin, or disabling the person).
+	RejectRevoked RejectReason = "revoked"
+	// RejectRevokedByUpgrade is a token that worked until the upgrade to 2.2 revoked it.
+	RejectRevokedByUpgrade RejectReason = "revoked_by_upgrade"
+	// RejectExpired is a token past its expiry.
+	RejectExpired RejectReason = "expired"
+)
+
+// TokenState is what decides whether a stored token is usable.
+type TokenState struct {
+	RevokedAt     *time.Time
+	RevokedReason *string
+	ExpiresAt     time.Time
+}
+
+// TokenUsable decides whether a token works at now: a revocation by the upgrade first, then any
+// other revocation, then the expiry (a token is dead at its ExpiresAt).
+func TokenUsable(t TokenState, now time.Time) (ok bool, reason RejectReason) {
+	switch {
+	case t.RevokedReason != nil && *t.RevokedReason == RevokedReasonUpgrade:
+		return false, RejectRevokedByUpgrade
+	case t.RevokedAt != nil:
+		return false, RejectRevoked
+	case !now.Before(t.ExpiresAt):
+		return false, RejectExpired
+	}
+	return true, ""
+}
+
+// RejectText is what the refusal of a token tells its client. An empty text keeps the generic
+// answer (an ordinary revocation is not described, as for an unknown token).
+func RejectText(r RejectReason, tokensURL string) string {
+	switch r {
+	case RejectExpired:
+		return "token expired"
+	case RejectRevokedByUpgrade:
+		return "token revoked by the upgrade to 2.2: create a new one at " + tokensURL
+	}
+	return ""
+}
+
+// TokenDaysRange is the one rule for a requested token lifetime: from 1 to maxDays days.
+func TokenDaysRange(maxDays int) (lo, hi int) { return 1, maxDays }
+
+// TokenExpiry is when a token issued at now for days days expires; 0 days means maxDays.
+func TokenExpiry(now time.Time, days, maxDays int) (time.Time, *Error) {
+	if days == 0 {
+		days = maxDays
+	}
+	lo, hi := TokenDaysRange(maxDays)
+	if days < lo || days > hi {
+		return time.Time{}, Err(CodeInvalidInput, fmt.Sprintf("days must be from %d to %d", lo, hi))
+	}
+	return now.Add(time.Duration(days) * 24 * time.Hour), nil
 }
 
 // ShouldTouchLastUsed reports whether lastUsedAt is refreshed: when never set or at least a minute old, so reads

@@ -417,8 +417,15 @@ func TestGatewayAuditAPI(t *testing.T) {
 			t.Errorf("connection.disconnect: %+v, want the member and no meta", gone)
 		}
 		tok := one("token.create", find("token.create", target(tokenID)))
-		if !ptrIs(tok.ActorID, adminID) || len(tok.Meta) != 2 || tok.Meta["name"] != "audit-token" || !strings.HasPrefix(fmt.Sprint(tok.Meta["prefix"]), "sk_") {
-			t.Errorf("token.create: %+v, want the admin and meta {name, prefix}", tok)
+		metaFields := 2
+		if s.Fixed(harness.DevTokenExpiry) {
+			metaFields = 3 // and expiresAt
+			if at, ok := tok.Meta["expiresAt"].(string); !ok || !strings.HasSuffix(at, "Z") {
+				t.Errorf("token.create: %+v, want expiresAt in the meta", tok)
+			}
+		}
+		if !ptrIs(tok.ActorID, adminID) || len(tok.Meta) != metaFields || tok.Meta["name"] != "audit-token" || !strings.HasPrefix(fmt.Sprint(tok.Meta["prefix"]), "sk_") {
+			t.Errorf("token.create: %+v, want the admin and meta {name, prefix} (and expiresAt)", tok)
 		}
 		// The admin saved a token of their own for the sync: that is a pat_saved record of the admin.
 		if got := find("connection.pat_saved", func(a auditEntry) bool { return ptrIs(a.Target, e.slug) && ptrIs(a.ActorID, adminID) }); len(got) != 1 {
@@ -532,6 +539,42 @@ func TestGatewayAuditAPI(t *testing.T) {
 		admin.Do(t, "GET", "/api/audit", nil).JSON(t, "AuditList", &first)
 		if len(first) == 0 || first[0].ID != want[0] {
 			t.Errorf("the first record of the default page is not the newest (%s)", want[0])
+		}
+	})
+
+	t.Run("POST /api/tokens with days: the token expires that many days after its creation", func(t *testing.T) {
+		r := admin.Do(t, "POST", "/api/tokens", map[string]any{"name": "t", "days": 3})
+		if r.Status != 201 {
+			t.Fatalf("POST /api/tokens: %d %s", r.Status, r.Body)
+		}
+		var created struct{ ID, ExpiresAt string }
+		r.JSON(t, "CreateTokenResponse", &created)
+		var list []struct{ ID, CreatedAt, ExpiresAt string }
+		admin.Do(t, "GET", "/api/tokens", nil).JSON(t, "TokenSummary[]", &list)
+		i := slices.IndexFunc(list, func(x struct{ ID, CreatedAt, ExpiresAt string }) bool { return x.ID == created.ID })
+		if i < 0 {
+			t.Fatalf("the token is not listed: %+v", list)
+		}
+		if !s.Fixed(harness.DevTokenExpiry) {
+			// The reference ignores days and has no expiry (the frozen schemas refuse expiresAt).
+			if created.ExpiresAt != "" || list[i].ExpiresAt != "" {
+				t.Fatalf("the reference shows an expiry: %+v", list[i])
+			}
+			return
+		}
+		createdAt, err1 := time.Parse(time.RFC3339Nano, list[i].CreatedAt)
+		expiresAt, err2 := time.Parse(time.RFC3339Nano, created.ExpiresAt)
+		if err1 != nil || err2 != nil || expiresAt.Sub(createdAt) != 72*time.Hour || list[i].ExpiresAt != created.ExpiresAt {
+			t.Fatalf("created %+v, listed %+v: want expiresAt - createdAt = 72h", created, list[i])
+		}
+		for body, msg := range map[string]string{
+			`{"name":"t","days":91}`:  "days: must be from 1 to 90",
+			`{"name":"t","days":1.5}`: "days: must be an integer",
+		} {
+			r := admin.Do(t, "POST", "/api/tokens", body, "Content-Type: application/json")
+			if r.Status != 422 || errorCode(t, r) != "invalid_request|"+msg {
+				t.Errorf("%s: %d %.200s", body, r.Status, r.Body)
+			}
 		}
 	})
 

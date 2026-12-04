@@ -205,7 +205,7 @@ func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (app.TokenRecord, 
 	r.s.nextID++
 	rec := &app.TokenRecord{
 		ID: fmt.Sprintf("tok-%d", r.s.nextID), UserID: t.UserID, Name: t.Name, Prefix: t.Prefix,
-		Hash: t.Hash, CreatedAt: t.CreatedAt,
+		Hash: t.Hash, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
 	}
 	r.s.tokens = append(r.s.tokens, rec)
 	return *rec, nil
@@ -393,13 +393,14 @@ func newFixture() *fixture {
 		CallbackLimit: &fakeLimiter{},
 		Random:        &fakeRandom{},
 	}
-	f.Deps = app.Deps{
+	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
 		Users: fakeUsers{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
 		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
 		Hasher: fakeHasher{}, Random: f.Random,
 		TokenLimiter: f.TokenLimiter, LinkLimiter: f.LinkLimiter, CallbackLimiter: f.CallbackLimit,
 		Audit: f.Audit, Clock: f.Clock,
+		TokenMaxDays: domain.DefaultTokenMaxDays, TokensURL: "https://mcp.example/tokens",
 	}
 	return f
 }

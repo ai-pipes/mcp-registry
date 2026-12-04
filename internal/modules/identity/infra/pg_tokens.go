@@ -14,15 +14,16 @@ type pgTokenRepository struct{ pool *pgxpool.Pool }
 
 var _ app.TokenRepository = (*pgTokenRepository)(nil)
 
-const apiRowColumns = `id::text, user_id::text, name, prefix, hash, created_at, last_used_at, revoked_at`
+const apiRowColumns = `id::text, user_id::text, name, prefix, hash, created_at, last_used_at, revoked_at, revoked_reason, expires_at`
 
 func scanToken(row pgx.Row) (app.TokenRecord, error) {
 	var t app.TokenRecord
-	var created time.Time
-	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Hash, &created, &t.LastUsedAt, &t.RevokedAt); err != nil {
+	var created, expires time.Time
+	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Hash, &created, &t.LastUsedAt, &t.RevokedAt, &t.RevokedReason, &expires); err != nil {
 		return app.TokenRecord{}, err
 	}
 	t.CreatedAt = created.UTC()
+	t.ExpiresAt = expires.UTC()
 	t.LastUsedAt = utcPtr(t.LastUsedAt)
 	t.RevokedAt = utcPtr(t.RevokedAt)
 	return t, nil
@@ -30,9 +31,9 @@ func scanToken(row pgx.Row) (app.TokenRecord, error) {
 
 func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (app.TokenRecord, error) {
 	return scanToken(r.pool.QueryRow(ctx, `
-      insert into identity.tokens (user_id, name, prefix, hash, created_at)
-      values ($1, $2, $3, $4, $5) returning `+apiRowColumns,
-		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt)))
+      insert into identity.tokens (user_id, name, prefix, hash, created_at, expires_at)
+      values ($1, $2, $3, $4, $5, $6) returning `+apiRowColumns,
+		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt)))
 }
 
 func (r *pgTokenRepository) FindByHash(ctx context.Context, hash string) (*app.TokenRecord, error) {
