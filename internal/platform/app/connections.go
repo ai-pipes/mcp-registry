@@ -7,6 +7,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	conhttp "github.com/ai-pipes/mcp-registry/internal/modules/connections/http"
 	coninfra "github.com/ai-pipes/mcp-registry/internal/modules/connections/infra"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 )
 
 // oauthTimeout is the limit of one request to an OAuth provider (the reference's 10 s).
@@ -60,10 +61,15 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 }
 
 // module is what connections adds to the server: its routes (the session guard is a prefix
-// middleware; the OAuth callback is the one unguarded route, answering with redirects). It emits
-// no events and has no job or sweep: expired pending attempts are removed when a new one is
-// inserted.
+// middleware; the OAuth callback is the one unguarded route, answering with redirects) and the
+// outbox handler of identity.user_disabled, which deletes and revokes the disabled person's
+// connections. It emits no events and has no job or sweep: expired pending attempts are removed
+// when a new one is inserted.
 func (w connectionsWiring) module() Module {
 	routes, prefixes := conhttp.Routes(w.id.service, w.deps, conhttp.Options{Logger: w.rt.Logger})
-	return Module{Routes: routes, Prefixes: prefixes}
+	handlers := map[string]outbox.Handler{}
+	for typ, h := range w.service.EventHandlers() {
+		handlers[typ] = outbox.Handler(h)
+	}
+	return Module{Routes: routes, Prefixes: prefixes, Handlers: handlers}
 }

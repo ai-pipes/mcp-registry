@@ -135,6 +135,20 @@ func (s *memStore) Delete(_ context.Context, u, srv string) (*domain.Connection,
 	return domain.Restore(r), nil
 }
 
+func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) ([]*domain.Connection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.rows {
+		if c := domain.Restore(r); r.UserID == u && c.CreatedUpTo(at) {
+			out = append(out, c)
+			delete(s.rows, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
+}
+
 func (s *memStore) ListKeys(context.Context) ([]app.ConnectionKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -57,6 +57,14 @@ type Service struct{ d app.Deps }
 // New builds the service over the module's dependencies.
 func New(d app.Deps) *Service { return &Service{d: d} }
 
+// EventUserDisabled is the outbox event written in the transaction that disables a person;
+// payload {userId, by, at} (at in RFC 3339 with nanoseconds, UTC).
+const EventUserDisabled = domain.EventUserDisabled
+
+// EventTypes lists every outbox event type identity emits (domain.EventTypes). The composition
+// puts it in the module's Emits, so the worker refuses to start without a handler for each.
+func EventTypes() []string { return domain.EventTypes() }
+
 func hasAuthorization(r *http.Request) bool { return len(r.Header.Values("Authorization")) > 0 }
 
 // SessionIDOf is the session cookie's value unless it is absent, empty or longer than

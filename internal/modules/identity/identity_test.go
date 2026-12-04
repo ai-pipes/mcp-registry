@@ -43,6 +43,9 @@ func (u users) UpsertFromLogin(context.Context, app.UpsertLogin) (domain.User, e
 func (u users) List(context.Context) ([]domain.User, error)             { return nil, nil }
 func (u users) SetDisabled(context.Context, string, bool) (bool, error) { return false, nil }
 func (u users) TouchLastLogin(context.Context, string, time.Time) error { return nil }
+func (u users) DisableTx(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
 
 type sessions map[string]*app.SessionRecord
 

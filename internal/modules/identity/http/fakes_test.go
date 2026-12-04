@@ -192,6 +192,17 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (boo
 	return true, nil
 }
 
+// DisableTx is the fake of the one transaction: the flag, sessions, links and live tokens.
+func (r fakeUsers) DisableTx(ctx context.Context, id, _ string, now time.Time) (bool, error) {
+	if ok, _ := r.SetDisabled(ctx, id, true); !ok {
+		return false, nil
+	}
+	_ = fakeSessions(r).DeleteByUser(ctx, id)
+	_ = fakeLinks(r).DeleteByUser(ctx, id)
+	_ = fakeTokens(r).RevokeAllByUser(ctx, id, now)
+	return true, nil
+}
+
 func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) error {
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at

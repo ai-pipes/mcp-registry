@@ -31,6 +31,11 @@ describe('UsersPage', () => {
     const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
     await user.click(await screen.findByRole('button', { name: 'Disable' }));
     const dialog = await screen.findByRole('alertdialog');
+    expect(
+      within(dialog).getByText(
+        'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
+      ),
+    ).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(body).toEqual({ disabled: true }));
   });

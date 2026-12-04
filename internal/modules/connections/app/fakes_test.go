@@ -196,6 +196,8 @@ type fakeStore struct {
 	beforeRead func(userID, server string)
 	failGet    error
 	failLock   error
+	// failDeleteUpTo makes DeleteCreatedUpTo fail (nothing is removed).
+	failDeleteUpTo error
 	// afterOp runs when a WithLock or Delete has finished (the request may be cancelled here).
 	afterOp func()
 }
@@ -267,6 +269,26 @@ func (s *fakeStore) Delete(c context.Context, userID, server string) (*domain.Co
 	}
 	delete(s.row, key(userID, server))
 	return domain.Restore(r), nil
+}
+
+// DeleteCreatedUpTo removes the person's connections made at or before at and returns them by server.
+func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+	s.v.check(c, "store.delete_up_to")
+	s.j.add("store.delete_up_to")
+	if s.failDeleteUpTo != nil {
+		return nil, s.failDeleteUpTo
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	for k, r := range s.row {
+		if c := domain.Restore(r); r.UserID == userID && c.CreatedUpTo(at) {
+			out = append(out, c)
+			delete(s.row, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	return out, nil
 }
 
 func (s *fakeStore) ListKeys(c context.Context) ([]app.ConnectionKey, error) {

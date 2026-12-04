@@ -62,6 +62,13 @@ func (r faultyUsers) SetDisabled(c context.Context, id string, d bool) (bool, er
 	return r.UserRepository.SetDisabled(c, id, d)
 }
 
+func (r faultyUsers) DisableTx(c context.Context, id, by string, now time.Time) (bool, error) {
+	if err := r.f.at("users.DisableTx"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.DisableTx(c, id, by, now)
+}
+
 type faultyTokens struct {
 	app.TokenRepository
 	f faults
@@ -258,15 +265,9 @@ func TestStoreFailuresPropagate(t *testing.T) {
 			return err
 		}, nil},
 		{"users.SetDisabled", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
+			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false})
 		}, nil},
-		{"sessions.DeleteByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
-		}, nil},
-		{"links.DeleteByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
-			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
-		}, nil},
-		{"tokens.RevokeAllByUser", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
+		{"users.DisableTx", func(d app.Deps, root, bob domain.Principal, _, _ string) error {
 			return app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true})
 		}, nil},
 		{"users.FindByID", func(d app.Deps, _, bob domain.Principal, _, _ string) error {

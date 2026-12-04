@@ -616,9 +616,8 @@ func TestSetDisabledEndsEverythingAndEnablingRestoresNothing(t *testing.T) {
 	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"users.setDisabled", "sessions.deleteByUser", "links.deleteByUser", "tokens.revokeAllByUser"}
-	if strings.Join(f.Store.calls, ",") != strings.Join(want, ",") {
-		t.Fatalf("order = %v, want %v", f.Store.calls, want)
+	if strings.Join(f.Store.calls, ",") != "users.disableTx" {
+		t.Fatalf("calls = %v, want only users.disableTx", f.Store.calls)
 	}
 	if got, _ := app.AuthenticateSession(ctx, f.Deps, sessionID); got != nil {
 		t.Fatal("session survived")
@@ -656,6 +655,60 @@ func TestSetDisabledEndsEverythingAndEnablingRestoresNothing(t *testing.T) {
 	if len(audits) != 2 || *audits[0].ActorID != root.UserID || *audits[0].Target != bob.UserID ||
 		audits[0].Meta["disabled"] != true || audits[1].Meta["disabled"] != false {
 		t.Fatalf("audits = %+v", audits)
+	}
+}
+
+// TestSetDisabledUsesOneTransaction: disabling is the repository's one transaction (flag,
+// sessions, links, tokens and the identity.user_disabled event), then the audit record; enabling
+// is the plain flag update.
+func TestSetDisabledUsesOneTransaction(t *testing.T) {
+	f := newFixture()
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	f.Store.calls = nil
+	f.Audit.Entries = nil
+
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.Store.calls, ",") != "users.disableTx" {
+		t.Fatalf("calls = %v", f.Store.calls)
+	}
+	if len(f.Store.disables) != 1 {
+		t.Fatalf("disables = %+v", f.Store.disables)
+	}
+	d := f.Store.disables[0]
+	if d.userID != bob.UserID || d.by != root.UserID || !d.at.Equal(f.Clock.Now()) {
+		t.Fatalf("DisableTx(%+v), want user %s by %s at %v", d, bob.UserID, root.UserID, f.Clock.Now())
+	}
+	if d.auditsBefore != 0 || len(f.Audit.Actions("user.disable")) != 1 {
+		t.Fatalf("audit before the transaction %d, after %+v", d.auditsBefore, f.Audit.Entries)
+	}
+
+	f.Store.calls = nil
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.Store.calls, ",") != "users.setDisabled" || len(f.Store.disables) != 1 {
+		t.Fatalf("enable: calls %v, disables %d", f.Store.calls, len(f.Store.disables))
+	}
+
+	// An unknown person: not_found, nothing audited.
+	f.Audit.Entries = nil
+	if e := wantCode(t, app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: "ghost", Disabled: true}), domain.CodeNotFound); e.Message != "user not found" {
+		t.Fatalf("message %q", e.Message)
+	}
+	if len(f.Audit.Entries) != 0 {
+		t.Fatalf("audited an unknown person: %+v", f.Audit.Entries)
+	}
+
+	// A failing transaction is returned and not audited.
+	f.Store.disableErr = errors.New("boom")
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.Audit.Entries) != 0 {
+		t.Fatalf("audited a failed disable: %+v", f.Audit.Entries)
 	}
 }
 

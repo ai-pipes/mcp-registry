@@ -290,7 +290,8 @@ export const strings = {
     tokensOf: (name: string) => `Tokens of ${name}`,
     noTokens: 'No tokens',
     disableTitle: (name: string) => `Disable user "${name}"?`,
-    disableDescription: 'They will not be able to sign in, and their tokens will stop working.',
+    disableDescription:
+      'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
     disabledToast: 'User disabled',
     enabledToast: 'User enabled',
   },

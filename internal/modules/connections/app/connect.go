@@ -252,10 +252,20 @@ func Disconnect(ctx context.Context, d Deps, c DisconnectCommand) error {
 	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.disconnect", c.Server, nil); err != nil {
 		return err
 	}
+	return revokeRemoved(ctx, d, removed)
+}
+
+// revokeRemoved revokes a connection that was just deleted, when it may be: an OAuth connection
+// whose server still has an OAuth client with the configuration it was issued for and the revoke
+// URL it was issued with gets its refresh token (else its access token) revoked at the provider.
+// The revoke call's own failure is ignored; a server configuration that cannot be read, a client
+// secret or a stored token no key opens is an error (the row is gone already).
+func revokeRemoved(ctx context.Context, d Deps, removed *domain.Connection) error {
 	if removed.Kind() != domain.KindOAuth {
 		return nil
 	}
-	cfg, err := d.Servers.Config(ctx, c.Server)
+	server := removed.Server()
+	cfg, err := d.Servers.Config(ctx, server)
 	if err != nil {
 		return err
 	}
@@ -270,7 +280,7 @@ func Disconnect(ctx context.Context, d Deps, c DisconnectCommand) error {
 	// revoke. The row is deleted already; nothing is sent.
 	secret, moved, err := d.Servers.ClientSecretFor(ctx, *cfg)
 	if err != nil {
-		return fmt.Errorf("connections: read the OAuth client secret of %q: %w", c.Server, err)
+		return fmt.Errorf("connections: read the OAuth client secret of %q: %w", server, err)
 	}
 	if moved {
 		return nil

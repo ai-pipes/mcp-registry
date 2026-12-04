@@ -122,7 +122,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 	w := identityWiringOver(rt, pg, rejectingOIDC{})
 	cw := catalogWiringOver(rt, w, catinfra.Repos{Servers: memServers{}, Tools: memTools{}}, noUpstream{})
 	cn := connectionsWiringOver(rt, w, cw, &memConnections{}, &memPendingConnects{})
-	asm, err := assemble([]Module{w.module(), platformModule(rt, w), cw.module(), cn.module()})
+	asm, err := assemble([]Module{w.module(), platformModule(rt, w), cw.module(), cn.module(), catalogEventsDiscarded()})
 	if err != nil {
 		t.Fatal(err)
 	}

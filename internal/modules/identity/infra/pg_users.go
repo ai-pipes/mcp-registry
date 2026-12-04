@@ -2,10 +2,14 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -83,6 +87,42 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// DisableTx is the whole of disabling in one transaction: the flag, the person's sessions and login
+// links, their live tokens (revoked_at of earlier revocations stays) and the identity.user_disabled
+// event in platform.outbox. An unknown person writes nothing; any failure rolls all of it back.
+func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	errNotFound := errors.New("no such person")
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `update identity.users set disabled = true where id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
+			return err
+		}
+		return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, now)})
+	})
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time) error {

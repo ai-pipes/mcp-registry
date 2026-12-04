@@ -15,6 +15,7 @@ import (
 	catapp "github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
@@ -255,9 +256,11 @@ func TestTheServerModuleListHasTheCatalog(t *testing.T) {
 	if !slices.Contains(names, "catalog-sync") || !slices.Contains(names, "session-retention") {
 		t.Errorf("jobs: %v", names)
 	}
-	// Since milestone 4 the search module handles every catalog event, so the worker starts.
-	if got := sortedKeys(asm.handlers); !slices.Equal(got, sortedCopy(catalog.EventTypes())) {
-		t.Errorf("handlers %v, want one for each of %v", got, catalog.EventTypes())
+	// Since milestone 4 the search module handles every catalog event, so the worker starts;
+	// connections handles identity's one event.
+	want := append(catalog.EventTypes(), identity.EventTypes()...)
+	if got := sortedKeys(asm.handlers); !slices.Equal(got, sortedCopy(want)) {
+		t.Errorf("handlers %v, want one for each of %v", got, want)
 	}
 }
 

@@ -159,6 +159,12 @@ func (s *Service) ListConnections(ctx context.Context, p Principal) ([]Connectio
 	return app.ListConnections(ctx, s.d, app.ListQuery{Principal: p})
 }
 
+// EventHandlers is the table of this module's outbox handlers, keyed by event type: identity's
+// identity.user_disabled deletes the person's connections and revokes them (app.OnUserDisabled).
+func (s *Service) EventHandlers() map[string]func(context.Context, map[string]any) error {
+	return app.EventHandlers(s.d)
+}
+
 // ResealConnections re-seals every stored token from one key to the other (the CLI's
 // rotate-secrets-key). No audit record: the caller records the rotation.
 func (s *Service) ResealConnections(ctx context.Context, from, to kernel.SecretBox) (ResealSummary, error) {

@@ -172,8 +172,11 @@ func TestConnectionsWiringFacts(t *testing.T) {
 		t.Error("the catalog's credentials are bound to another service instance")
 	}
 	m := e.con.module()
-	if len(m.Jobs) != 0 || len(m.Sweeps) != 0 || len(m.Emits) != 0 || len(m.Handlers) != 0 || m.FirstStart != nil || len(m.Commands) != 0 {
-		t.Errorf("connections has no job, sweep, event, handler, first start or command: %+v", m)
+	if len(m.Jobs) != 0 || len(m.Sweeps) != 0 || len(m.Emits) != 0 || m.FirstStart != nil || len(m.Commands) != 0 {
+		t.Errorf("connections has no job, sweep, event, first start or command: %+v", m)
+	}
+	if len(m.Handlers) != 1 || m.Handlers["identity.user_disabled"] == nil {
+		t.Errorf("connections handles identity.user_disabled only: %v", sortedKeys(m.Handlers))
 	}
 }
 
@@ -196,7 +199,7 @@ func TestRedirectURIFollowsPublicURLLikeTheReference(t *testing.T) {
 }
 
 // The default list assembles with connections fifth (the gateway follows), the catalog bound to
-// it, and no event or handler of its own.
+// it, and no event of its own.
 func TestTheDefaultModuleListHasConnectionsFifth(t *testing.T) {
 	got := modules(bareRuntime(t))
 	last := got[4]

@@ -794,7 +794,7 @@ func TestAResolvedCredentialIsBoundToTheConfigurationTheSyncWillUse(t *testing.T
 		repos.Servers = hold
 		cat := catalogWiringOver(rt, id, repos, upstream.New(upstream.Options{}))
 		con := newConnectionsWiring(rt, id, cat)
-		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module()}
+		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), catalogEventsDiscarded()}
 	}
 	rs := startRealWith(t, url, newKey(t), catalogConfig, build)
 	e := &conEnv{t: t, rs: rs, url: url}

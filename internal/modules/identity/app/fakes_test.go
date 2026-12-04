@@ -115,6 +115,17 @@ type store struct {
 	pending  map[string]app.PendingLogin
 	links    map[string]app.LoginLinkRecord
 	calls    []string // repository calls that change state, in order
+	// disables records each DisableTx; disableErr makes it fail; audit is the fixture's audit log
+	// (DisableTx notes how many records it held when it ran).
+	disables   []disableCall
+	disableErr error
+	audit      *fakeAudit
+}
+
+type disableCall struct {
+	userID, by   string
+	at           time.Time
+	auditsBefore int
 }
 
 func newStore() *store {
@@ -189,6 +200,41 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (boo
 	}
 	u.Disabled = disabled
 	r.s.calls = append(r.s.calls, "users.setDisabled")
+	return true, nil
+}
+
+// DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens and the event.
+func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (bool, error) {
+	if r.s.disableErr != nil {
+		return false, r.s.disableErr
+	}
+	u := r.s.userByID(id)
+	if u == nil {
+		return false, nil
+	}
+	audits := 0
+	if r.s.audit != nil {
+		audits = len(r.s.audit.Entries)
+	}
+	r.s.calls = append(r.s.calls, "users.disableTx")
+	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now, auditsBefore: audits})
+	u.Disabled = true
+	for k, sess := range r.s.sessions {
+		if sess.UserID == id {
+			delete(r.s.sessions, k)
+		}
+	}
+	for k, l := range r.s.links {
+		if l.UserID == id {
+			delete(r.s.links, k)
+		}
+	}
+	for _, t := range r.s.tokens {
+		if t.UserID == id && t.RevokedAt == nil {
+			at := now
+			t.RevokedAt = &at
+		}
+	}
 	return true, nil
 }
 
@@ -407,5 +453,6 @@ func newFixture() *fixture {
 		Audit: f.Audit, Clock: f.Clock,
 		TokenMaxDays: domain.DefaultTokenMaxDays, TokensURL: "https://mcp.example/tokens",
 	}
+	st.audit = f.Audit
 	return f
 }

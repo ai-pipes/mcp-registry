@@ -2,13 +2,32 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 )
+
+// catalogEventsDiscarded stands in for the search module in a test composition that leaves it out:
+// connections registers an outbox handler, so the table must also cover what the catalog emits.
+func catalogEventsDiscarded() Module { return eventsDiscarded(catalog.EventTypes()) }
+
+// eventsDiscarded handles the given outbox event types by doing nothing: it stands in for the
+// subscriber of a test composition that leaves it out (search for the catalog's events,
+// connections for identity's), so the handler table stays complete.
+func eventsDiscarded(types []string) Module {
+	h := map[string]outbox.Handler{}
+	for _, typ := range types {
+		h[typ] = func(context.Context, map[string]any) error { return nil }
+	}
+	return Module{Handlers: h}
+}
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 

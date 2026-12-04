@@ -110,6 +110,8 @@ func (w identityWiring) module() Module {
 		}},
 		FirstStart: w.firstStart,
 		Commands:   w.commands(),
+		// Disabling a person writes identity.user_disabled in its transaction (connections handles it).
+		Emits: identity.EventTypes(),
 	}
 }
 

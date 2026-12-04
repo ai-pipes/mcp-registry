@@ -58,6 +58,8 @@ const (
 	DevForeignTokenNotFound Deviation = "foreign-token-not-found"
 	// DevAdminListsTokens: an admin lists another person's tokens.
 	DevAdminListsTokens Deviation = "admin-lists-tokens"
+	// DevDisableDeletesConnections: disabling a person deletes their connections and revokes them.
+	DevDisableDeletesConnections Deviation = "disable-deletes-connections"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -69,6 +71,7 @@ var AllDeviations = []DeviationInfo{
 	{DevMigrations22, "the image under test applies no migration to a 2.1.0 database, and 2.1.0 starts on a database it left -> 0011_token_expiry.sql (and later 2.2 files) are applied, and 2.1.0 refuses such a database with exit 1 and one fatal record"},
 	{DevForeignTokenNotFound, "DELETE /api/tokens/<id> of another person's token by a member is 403 forbidden \"not your token\" -> 404 not_found \"token not found\", the answer for an unknown token"},
 	{DevAdminListsTokens, "GET /api/users/<id>/tokens is no route of 2.1.0 and answers 404 not_found -> an admin gets that person's TokenSummary[] (no values; 403 admin only for a member, 404 user not found for an unknown person)"},
+	{DevDisableDeletesConnections, "disabling a person keeps their connections (rows stay, nothing is revoked) -> the person's connections made up to the disabling are deleted soon after it (outbox event identity.user_disabled), each OAuth grant is revoked at the provider where a disconnect would revoke it, and each removal is audited as connection.disconnect by the disabling admin with meta {via: user_disabled, userId}"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

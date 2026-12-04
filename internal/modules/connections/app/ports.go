@@ -235,6 +235,10 @@ type ConnectionStore interface {
 	WithLock(ctx context.Context, userID, server string, fn LockedFunc) error
 	// Delete removes the connection and returns what was there (nil, nil when nothing was).
 	Delete(ctx context.Context, userID, server string) (*domain.Connection, error)
+	// DeleteCreatedUpTo removes the person's connections made at or before at (created_at <= at)
+	// and returns them ordered by server (empty when there were none). A connection made later,
+	// by a person enabled again and reconnected, stays.
+	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
 	// ListKeys is every stored connection's key, ordered by user then server (SECRETS_KEY rotation).
 	ListKeys(ctx context.Context) ([]ConnectionKey, error)
 }

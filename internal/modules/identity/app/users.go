@@ -57,30 +57,27 @@ type SetDisabledInput struct {
 	Disabled  bool
 }
 
-// SetDisabled sets the disabled flag of a person. Disabling also ends every session, drops pending
-// login links and revokes every token of the person; enabling restores nothing. It is not
-// transactional, the steps run in that order, and the change is audited even when nothing changed.
+// SetDisabled sets the disabled flag of a person. Disabling is one transaction (Users.DisableTx):
+// the flag, every session and pending login link ended, every token revoked and the event
+// identity.user_disabled written to the outbox, on which connections deletes the person's
+// connections. Enabling restores nothing. The change is audited after the commit, even when
+// nothing changed (disabling a disabled person writes the event again; its handler is idempotent).
 func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if denied := domain.DisableDenial(in.Principal, in.UserID, in.Disabled); denied != nil {
 		return denied
 	}
-	found, err := deps.Users.SetDisabled(ctx, in.UserID, in.Disabled)
+	var found bool
+	var err error
+	if in.Disabled {
+		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now())
+	} else {
+		found, err = deps.Users.SetDisabled(ctx, in.UserID, false)
+	}
 	if err != nil {
 		return err
 	}
 	if !found {
 		return domain.Err(domain.CodeNotFound, "user not found")
-	}
-	if in.Disabled {
-		if err := deps.Sessions.DeleteByUser(ctx, in.UserID); err != nil {
-			return err
-		}
-		if err := deps.LoginLinks.DeleteByUser(ctx, in.UserID); err != nil {
-			return err
-		}
-		if err := deps.Tokens.RevokeAllByUser(ctx, in.UserID, deps.Clock.Now()); err != nil {
-			return err
-		}
 	}
 	return deps.Audit.Record(ctx, kernel.AuditEntry{
 		ActorID: ptr(in.Principal.UserID),

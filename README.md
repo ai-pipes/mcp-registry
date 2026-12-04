@@ -289,7 +289,7 @@ These are starting points, not tested recipes; check the claims your provider ac
 
 Check the issuer with `curl -s https://id.example.com/.well-known/openid-configuration`. If login redirects to `/?loginError=idp_unavailable`, the gateway cannot reach `OIDC_ISSUER`; `/mcp` and existing tokens keep working.
 
-Disabling a person in the UI revokes all their sessions and tokens.
+Disabling a person in the UI revokes all their sessions and tokens and deletes their connections to services (an OAuth grant is also revoked at its provider); after being enabled again they connect again.
 
 ## Adding upstream servers
 

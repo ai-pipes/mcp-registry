@@ -19,12 +19,13 @@ const commitTimeout = 5 * time.Second
 const rollbackTimeout = 5 * time.Second
 
 // pgConnections is app.ConnectionStore on connections.connections (PgConnectionStore of the
-// TypeScript server). Every statement is the reference's, column for column.
+// TypeScript server). Every statement is the reference's, column for column, plus created_at
+// (migration 0012).
 type pgConnections struct{ pool *pgxpool.Pool }
 
 var _ app.ConnectionStore = (*pgConnections)(nil)
 
-const connectionColumns = `user_id::text, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at`
+const connectionColumns = `user_id::text, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at, created_at`
 
 // ms is a timestamp as the reference stores and reads one: a JavaScript Date has milliseconds, so
 // anything finer is cut (the domain compares milliseconds), in UTC and without a monotonic reading.
@@ -40,31 +41,32 @@ func msPtr(t *time.Time) *time.Time {
 
 func scanConnection(row pgx.Row) (*domain.Connection, error) {
 	var (
-		s               domain.Snapshot
-		kind, status    string
-		access, refresh []byte
-		expires         *time.Time
-		revokeURL       *string
-		updated         time.Time
+		s                domain.Snapshot
+		kind, status     string
+		access, refresh  []byte
+		expires          *time.Time
+		revokeURL        *string
+		updated, created time.Time
 	)
-	if err := row.Scan(&s.UserID, &s.Server, &kind, &access, &refresh, &expires, &status, &s.IssuedFor, &revokeURL, &updated); err != nil {
+	if err := row.Scan(&s.UserID, &s.Server, &kind, &access, &refresh, &expires, &status, &s.IssuedFor, &revokeURL, &updated, &created); err != nil {
 		return nil, err
 	}
 	s.Kind, s.Status = domain.Kind(kind), domain.Status(status)
 	s.Access = domain.NewSealed(access)
 	s.Refresh = domain.NewSealed(refresh) // none when NULL or empty
 	s.ExpiresAt, s.RevokeURL, s.UpdatedAt = msPtr(expires), revokeURL, ms(updated)
+	s.CreatedAt = created.UTC()
 	return domain.Restore(s), nil
 }
 
 const upsertSQL = `insert into connections.connections
-    (user_id, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    (user_id, server, kind, access, refresh, expires_at, status, issued_for, revoke_url, updated_at, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, coalesce($11::timestamptz, now()))
   on conflict (user_id, server) do update set
     kind = excluded.kind, access = excluded.access, refresh = excluded.refresh,
     expires_at = excluded.expires_at, status = excluded.status,
     issued_for = excluded.issued_for, revoke_url = excluded.revoke_url,
-    updated_at = excluded.updated_at`
+    updated_at = excluded.updated_at, created_at = excluded.created_at`
 
 func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	s := c.Snapshot()
@@ -80,8 +82,12 @@ func upsert(ctx context.Context, tx pgx.Tx, c *domain.Connection) error {
 	if s.RevokeURL != nil {
 		revoke = *s.RevokeURL
 	}
+	var created any // the aggregate's connect time, written back unchanged by refreshes and re-seals
+	if !s.CreatedAt.IsZero() {
+		created = s.CreatedAt.UTC()
+	}
 	_, err := tx.Exec(ctx, upsertSQL, s.UserID, s.Server, string(s.Kind), s.Access.Bytes(), refresh, expires,
-		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt))
+		string(s.Status), s.IssuedFor, revoke, ms(s.UpdatedAt), created)
 	return err
 }
 
@@ -189,6 +195,30 @@ func (s *pgConnections) Delete(ctx context.Context, userID, server string) (*dom
 		return nil, err
 	}
 	return *c, nil
+}
+
+// DeleteCreatedUpTo is one statement: the person's rows with created_at <= at are deleted and
+// returned, ordered by server (a data-modifying CTE: returning itself has no order).
+func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+	rows, err := s.pool.Query(ctx, `with removed as (delete from connections.connections
+      where user_id = $1 and created_at <= $2 returning *)
+      select `+connectionColumns+` from removed order by server`, userID, at.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*domain.Connection{}
+	for rows.Next() {
+		c, err := scanConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *pgConnections) ListKeys(ctx context.Context) ([]app.ConnectionKey, error) {

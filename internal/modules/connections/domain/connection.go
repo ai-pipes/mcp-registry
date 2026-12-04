@@ -124,6 +124,9 @@ type Snapshot struct {
 	Refresh   Sealed
 	ExpiresAt *time.Time
 	UpdatedAt time.Time
+	// CreatedAt is when the person connected (a reconnect is a new connection). Refreshes, expiry
+	// and re-seals keep it: it decides which connections a disabling removes.
+	CreatedAt time.Time
 }
 
 // OAuthConnect is the input of ConnectOAuth.
@@ -155,6 +158,7 @@ func ConnectOAuth(in OAuthConnect) *Connection {
 		UserID: in.UserID, Server: in.Server, IssuedFor: in.IssuedFor, RevokeURL: cloneStr(in.RevokeURL),
 		Kind: KindOAuth, Status: StatusReady, Access: cloneSealed(in.Tokens.Access),
 		Refresh: cloneSealed(in.Tokens.Refresh), ExpiresAt: cloneTime(in.Tokens.ExpiresAt), UpdatedAt: in.Now,
+		CreatedAt: in.Now,
 	}}
 }
 
@@ -162,7 +166,7 @@ func ConnectOAuth(in OAuthConnect) *Connection {
 func ConnectPAT(in PATConnect) *Connection {
 	return &Connection{s: Snapshot{
 		UserID: in.UserID, Server: in.Server, IssuedFor: in.IssuedFor, Kind: KindPAT, Status: StatusReady,
-		Access: cloneSealed(in.Token), UpdatedAt: in.Now,
+		Access: cloneSealed(in.Token), UpdatedAt: in.Now, CreatedAt: in.Now,
 	}}
 }
 
@@ -216,6 +220,13 @@ func (c *Connection) ExpiresAt() *time.Time { return cloneTime(c.s.ExpiresAt) }
 
 // UpdatedAt is when the credential last changed.
 func (c *Connection) UpdatedAt() time.Time { return c.s.UpdatedAt }
+
+// CreatedAt is when the person connected; refreshes, expiry and re-seals keep it.
+func (c *Connection) CreatedAt() time.Time { return c.s.CreatedAt }
+
+// CreatedUpTo reports whether the connection was made at or before at: such a connection belongs
+// to whatever happened to its person at at (a disabling removes it), a later one does not.
+func (c *Connection) CreatedUpTo(at time.Time) bool { return !c.s.CreatedAt.After(at) }
 
 // RevokeURL is the revoke URL in place at issue time, a copy; nil when none.
 func (c *Connection) RevokeURL() *string { return cloneStr(c.s.RevokeURL) }
