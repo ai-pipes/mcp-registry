@@ -76,6 +76,9 @@ const (
 	DevLoginLinksSetting Deviation = "login-links-setting"
 	// DevLogoutAll: POST /api/auth/logout-all ends every session of the signed-in person.
 	DevLogoutAll Deviation = "logout-all"
+	// DevHostCookiePrefix: with COOKIE_SECURE=true the session cookie is __Host-mcp_session and the
+	// login binding cookie __Secure-mcp_login.
+	DevHostCookiePrefix Deviation = "host-cookie-prefix"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -94,6 +97,7 @@ var AllDeviations = []DeviationInfo{
 	{DevTokenRotation, "rotate-token is an unknown command (exit 2) and POST /api/tokens/:id/rotate is 404 -> rotate-token <sub> --name <name> [--days D] [--grace-hours H] replaces the person's live tokens of that name by a new one (stdout: the new token alone; stderr: when the earlier ones stop working), which keep working for H hours (default 24, 0..720, never past their own expiry); no live token of that name is exit 1, --grace-hours outside 0..720 exit 2; the REST route does the same for one's own token (an admin also for a service account's) and answers 201 CreateTokenResponse, another person's token 404, graceHours outside 0..720 422; audited as token.rotate"},
 	{DevLoginLinksSetting, "GET /api/auth/methods answers {oidc} and LOGIN_LINKS is not read -> it answers {oidc, links}; LOGIN_LINKS=off (needs OIDC, else a startup error) makes POST /api/auth/link 404 not_found and the login-link command exit 1 with 'login links are disabled (LOGIN_LINKS=off)'"},
 	{DevLogoutAll, "POST /api/auth/logout-all is an unknown route (404) -> 204, every session of the person ends, the cookie is cleared, audit auth.logout_all; without a session 401"},
+	{DevHostCookiePrefix, "with COOKIE_SECURE=true the session cookie is mcp_session and the login binding cookie mcp_login -> __Host-mcp_session (Secure, Path=/, no Domain) and __Secure-mcp_login (Path=/api/auth); the old session name is not read, so everyone signs in once more; with COOKIE_SECURE=false the names are unchanged"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

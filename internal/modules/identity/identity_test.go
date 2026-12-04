@@ -201,19 +201,19 @@ func TestSessionPrincipal(t *testing.T) {
 		{"Authorization present even with a valid cookie", request(sess("sess1"), auth("Bearer sk_good")), ""},
 	}
 	for _, c := range cases {
-		p, ok, err := identity.New(s.deps).SessionPrincipal(c.req)
+		p, ok, err := identity.New(s.deps, identity.Options{}).SessionPrincipal(c.req)
 		if err != nil || ok != (c.want != "") || p.UserID != c.want {
 			t.Errorf("%s: %+v %v %v", c.name, p, ok, err)
 		}
 	}
-	if p, _, _ := identity.New(s.deps).SessionPrincipal(request(sess("sess1"))); p.Via != domain.ViaSession {
+	if p, _, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess("sess1"))); p.Via != domain.ViaSession {
 		t.Errorf("via = %q", p.Via)
 	}
 }
 
 func TestRequireSessionAndAdmin(t *testing.T) {
 	s := newSetup()
-	h := httpx.Chain(http.HandlerFunc(echo), identity.New(s.deps).RequireSession(), identity.RequireAdmin())
+	h := httpx.Chain(http.HandlerFunc(echo), identity.New(s.deps, identity.Options{}).RequireSession(), identity.RequireAdmin())
 	if r := serve(h, request(sess("sess1"))); r.StatusCode != 200 || body(r) != "u1/session/" {
 		t.Errorf("admin: %d", r.StatusCode)
 	}
@@ -236,7 +236,7 @@ func TestRequireSessionAndAdmin(t *testing.T) {
 
 func TestRequireBearerToken(t *testing.T) {
 	s := newSetup()
-	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
 	ok := func(v string) {
 		t.Helper()
 		if r := serve(h, request(auth(v))); r.StatusCode != 200 || body(r) != "u1/token/t1" {
@@ -289,7 +289,7 @@ func TestRequireBearerToken(t *testing.T) {
 
 func TestBearerGuardDescribesTheRefusal(t *testing.T) {
 	s := newSetup()
-	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
 
 	r := serve(h, request(auth("Bearer sk_expired")))
 	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"token expired"}}` ||
@@ -318,7 +318,7 @@ func TestIsUserEnabled(t *testing.T) {
 	s := newSetup()
 	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
 	for id, want := range map[string]bool{"u1": true, "u2": true, "u3": false, "gone": false} {
-		if got, err := identity.New(s.deps).IsUserEnabled(context.Background(), id); err != nil || got != want {
+		if got, err := identity.New(s.deps, identity.Options{}).IsUserEnabled(context.Background(), id); err != nil || got != want {
 			t.Errorf("%s: %v %v", id, got, err)
 		}
 	}
@@ -327,7 +327,7 @@ func TestIsUserEnabled(t *testing.T) {
 func TestIsUserActiveAdmin(t *testing.T) {
 	s := newSetup()
 	for id, want := range map[string]bool{"u1": true, "u2": false, "gone": false} {
-		if got, err := identity.New(s.deps).IsUserActiveAdmin(context.Background(), id); err != nil || got != want {
+		if got, err := identity.New(s.deps, identity.Options{}).IsUserActiveAdmin(context.Background(), id); err != nil || got != want {
 			t.Errorf("%s: %v %v", id, got, err)
 		}
 	}
@@ -340,12 +340,12 @@ func TestServiceAccountPrincipal(t *testing.T) {
 		"off": {ID: "off", Name: "Off", Role: domain.RoleMember, Kind: domain.KindService, Disabled: true},
 		"u1":  {ID: "u1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"g"}},
 	}
-	p, err := identity.New(s.deps).ServiceAccountPrincipal(context.Background(), "svc")
+	p, err := identity.New(s.deps, identity.Options{}).ServiceAccountPrincipal(context.Background(), "svc")
 	if err != nil || p.UserID != "svc" || len(p.Groups) != 1 || p.Groups[0] != "ops" {
 		t.Fatalf("%+v %v", p, err)
 	}
 	for _, id := range []string{"off", "u1", "gone"} {
-		_, err := identity.New(s.deps).ServiceAccountPrincipal(context.Background(), id)
+		_, err := identity.New(s.deps, identity.Options{}).ServiceAccountPrincipal(context.Background(), id)
 		if de, ok := kernel.AsDomainError(err); !ok || de.Code != "not_found" || err.Error() != "service account not found" {
 			t.Errorf("%s: %v", id, err)
 		}
@@ -375,18 +375,18 @@ const internalBody = `{"error":{"code":"internal","message":"Internal error"}}`
 func TestStoreFailuresAreNotAuthenticationFailures(t *testing.T) {
 	s := newSetup()
 	s.deps.Sessions = &failingSessions{}
-	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), identity.New(s.deps).RequireSession())
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), identity.New(s.deps, identity.Options{}).RequireSession())
 	r := serve(h, request(sess("sess1")))
 	if r.StatusCode != 500 || body(r) != internalBody || r.Header.Get("WWW-Authenticate") != "" {
 		t.Errorf("RequireSession: %d", r.StatusCode)
 	}
-	if _, ok, err := identity.New(s.deps).SessionPrincipal(request(sess("sess1"))); ok || err == nil {
+	if _, ok, err := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess("sess1"))); ok || err == nil {
 		t.Errorf("SessionPrincipal: ok=%v err=%v", ok, err)
 	}
 
 	s = newSetup()
 	s.deps.Tokens = failingTokens{}
-	h = httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps).RequireBearerToken())
+	h = httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
 	r = serve(h, request(auth("Bearer sk_good")))
 	if r.StatusCode != 500 || body(r) != internalBody || r.Header.Get("WWW-Authenticate") != "" {
 		t.Errorf("RequireBearerToken: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
@@ -406,14 +406,46 @@ func TestSessionIDLengthLimit(t *testing.T) {
 			IDHash: "h:" + id, UserID: "u1", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour),
 		}
 	}
-	if _, ok, _ := identity.New(s.deps).SessionPrincipal(request(sess(long))); ok || fs.finds != 0 {
+	if _, ok, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess(long))); ok || fs.finds != 0 {
 		t.Errorf("65 characters: ok=%v, store asked %d times", ok, fs.finds)
 	}
-	if _, ok := identity.SessionIDOf(request(sess(long))); ok {
+	if _, ok := identity.New(s.deps, identity.Options{}).SessionIDOf(request(sess(long))); ok {
 		t.Error("SessionIDOf accepted 65 characters")
 	}
-	if p, ok, _ := identity.New(s.deps).SessionPrincipal(request(sess(ok64))); !ok || p.UserID != "u1" {
+	if p, ok, _ := identity.New(s.deps, identity.Options{}).SessionPrincipal(request(sess(ok64))); !ok || p.UserID != "u1" {
 		t.Error("64 characters refused")
+	}
+}
+
+// With COOKIE_SECURE on the session is read only from __Host-mcp_session: the old name is not
+// accepted, so a cookie set by a sibling host or over plain http cannot stand in for it.
+func TestSessionIDOfReadsOnlyTheConfiguredName(t *testing.T) {
+	s := newSetup()
+	hostSess := func(v string) func(*http.Request) {
+		return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-mcp_session", Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
+	}
+	secure := identity.New(s.deps, identity.Options{CookieSecure: true})
+	plain := identity.New(s.deps, identity.Options{})
+	for _, c := range []struct {
+		name string
+		svc  *identity.Service
+		req  *http.Request
+		want bool
+	}{
+		{"secure, prefixed", secure, request(hostSess("sess1")), true},
+		{"secure, old name", secure, request(sess("sess1")), false},
+		{"plain, old name", plain, request(sess("sess1")), true},
+		{"plain, prefixed", plain, request(hostSess("sess1")), false},
+	} {
+		if id, ok := c.svc.SessionIDOf(c.req); ok != c.want || (ok && id != "sess1") {
+			t.Errorf("%s: %q %v", c.name, id, ok)
+		}
+		if _, ok, err := c.svc.SessionPrincipal(c.req); err != nil || ok != c.want {
+			t.Errorf("%s: principal %v %v", c.name, ok, err)
+		}
+	}
+	if !secure.CookieSecure() || plain.CookieSecure() {
+		t.Error("CookieSecure does not report the option")
 	}
 }
 

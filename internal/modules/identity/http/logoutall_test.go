@@ -3,6 +3,8 @@ package http_test
 import (
 	"net/http"
 	"testing"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 func TestLogoutAll(t *testing.T) {
@@ -22,7 +24,7 @@ func TestLogoutAll(t *testing.T) {
 		second, _ := e.signIn("ann", false)
 		other, _ := e.signIn("bob", false)
 		r := e.do("POST", "/api/auth/logout-all", "", withCookie(first))
-		c := cookieNamed(r, "mcp_session")
+		c := cookieNamed(r, identity.SessionCookieName(true))
 		if r.StatusCode != 204 || c == nil || c.Value != "" || c.MaxAge >= 0 {
 			t.Fatalf("%d %+v", r.StatusCode, c)
 		}

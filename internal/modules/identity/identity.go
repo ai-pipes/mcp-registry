@@ -30,12 +30,20 @@ const (
 	ViaToken   = domain.ViaToken
 )
 
-const (
-	// SessionCookieName is the web session cookie; identity/http sets and clears it under this name.
-	SessionCookieName = "mcp_session"
-	// MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
-	MaxSessionIDLength = 64
-)
+// MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
+const MaxSessionIDLength = 64
+
+// SessionCookieName is the web session cookie's name; identity/http sets and clears it under this
+// name and the session guards read only it. With COOKIE_SECURE on it is "__Host-mcp_session": a
+// browser accepts such a cookie only from a secure origin with Path=/ and without Domain, so a
+// sibling host or a plain-http answer cannot plant one. A browser refuses the prefix on a cookie
+// without Secure, so with COOKIE_SECURE off the name stays "mcp_session".
+func SessionCookieName(secure bool) string {
+	if secure {
+		return "__Host-mcp_session"
+	}
+	return "mcp_session"
+}
 
 type principalKey struct{}
 
@@ -52,10 +60,24 @@ func withPrincipal(r *http.Request, p Principal) *http.Request {
 // Service is identity's public surface for other modules and the composition: the guards of the
 // web API and of /mcp, and the admin check. It holds the module's dependencies privately, since
 // other modules cannot name identity's app.Deps. Build it once with New and share the instance.
-type Service struct{ d app.Deps }
+type Service struct {
+	d app.Deps
+	o Options
+}
+
+// Options configure the service.
+type Options struct {
+	// CookieSecure is COOKIE_SECURE: the Secure attribute of the cookies and the session cookie's
+	// name (SessionCookieName).
+	CookieSecure bool
+}
 
 // New builds the service over the module's dependencies.
-func New(d app.Deps) *Service { return &Service{d: d} }
+func New(d app.Deps, o Options) *Service { return &Service{d: d, o: o} }
+
+// CookieSecure is the COOKIE_SECURE the service was built with; identity/http sets its cookies by
+// it, so the setting has one source.
+func (s *Service) CookieSecure() bool { return s.o.CookieSecure }
 
 // EventUserDisabled is the outbox event written in the transaction that disables a person;
 // payload {userId, by, at} (at in RFC 3339 with nanoseconds, UTC).
@@ -68,9 +90,10 @@ func EventTypes() []string { return domain.EventTypes() }
 func hasAuthorization(r *http.Request) bool { return len(r.Header.Values("Authorization")) > 0 }
 
 // SessionIDOf is the session cookie's value unless it is absent, empty or longer than
-// MaxSessionIDLength (such a value is treated as absent and never looked up).
-func SessionIDOf(r *http.Request) (string, bool) {
-	c, err := r.Cookie(SessionCookieName)
+// MaxSessionIDLength (such a value is treated as absent and never looked up). Only the name of the
+// service's setting is read: with COOKIE_SECURE on, an "mcp_session" cookie counts as absent.
+func (s *Service) SessionIDOf(r *http.Request) (string, bool) {
+	c, err := r.Cookie(SessionCookieName(s.o.CookieSecure))
 	if err != nil || c.Value == "" || len(c.Value) > MaxSessionIDLength {
 		return "", false
 	}
@@ -84,7 +107,7 @@ func (s *Service) SessionPrincipal(r *http.Request) (Principal, bool, error) {
 	if hasAuthorization(r) {
 		return Principal{}, false, nil
 	}
-	id, ok := SessionIDOf(r)
+	id, ok := s.SessionIDOf(r)
 	if !ok {
 		return Principal{}, false, nil
 	}

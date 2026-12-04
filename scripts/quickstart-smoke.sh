@@ -180,7 +180,9 @@ cookie="$(grep -i '^set-cookie:' "$WORK/headers" | head -n 1 | sed -E 's/^[^:]+:
 grep -i '^set-cookie:' "$WORK/headers" | grep -qi 'httponly' || fail "session cookie is not HttpOnly"
 grep -i '^set-cookie:' "$WORK/headers" | grep -qi '; *secure' ||
   fail "session cookie is not Secure by default"
-echo "signed in (cookie: HttpOnly, Secure)"
+# COOKIE_SECURE is on by default, so the session cookie carries the __Host- prefix.
+[ "${cookie%%=*}" = "__Host-mcp_session" ] || fail "session cookie is not __Host-mcp_session by default"
+echo "signed in (cookie: __Host-mcp_session, HttpOnly, Secure)"
 
 step "GET /api/auth/me → admin"
 me="$(curl -fsS "${BASE_URL}/api/auth/me" -H @"$WORK/cookie.hdr")" || fail "GET /api/auth/me failed"

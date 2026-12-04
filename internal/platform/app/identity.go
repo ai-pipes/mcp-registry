@@ -94,7 +94,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		LinksDisabled: cfg.LoginLinks == "off",
 		SessionPolicy: sessionPolicyOf(cfg),
 	}
-	return identityWiring{rt: rt, deps: deps, service: identity.New(deps)}
+	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }
 
 // maxLoginAge is OIDC_MAX_LOGIN_AGE_DAYS as the use cases' rule; without OIDC the setting has no
@@ -110,7 +110,6 @@ func maxLoginAge(cfg config.Config) time.Duration {
 // pruning job and the first-start admin.
 func (w identityWiring) module() Module {
 	routes, prefixes := idhttp.Routes(w.service, w.deps, idhttp.Options{
-		CookieSecure:   w.rt.Config.CookieSecure,
 		OIDCConfigured: w.rt.Config.OIDC != nil,
 		Logger:         w.rt.Logger,
 	})

@@ -53,12 +53,14 @@ var (
 )
 
 // identityAssertSessionCookie checks the flags of the session cookie a sign-in sets, and that the value is
-// not the code that was spent (when given).
-func identityAssertSessionCookie(t *testing.T, r harness.Response, secure bool, spent string) *http.Cookie {
+// not the code that was spent (when given). secure is the stack's COOKIE_SECURE, which also decides
+// the cookie's name (sessionCookieName).
+func identityAssertSessionCookie(t *testing.T, s *harness.Stack, r harness.Response, secure bool, spent string) *http.Cookie {
 	t.Helper()
-	c := cookieNamed(r, "mcp_session")
+	name := sessionCookieName(s, secure)
+	c := cookieNamed(r, name)
 	if c == nil {
-		t.Fatalf("no mcp_session cookie (%d Set-Cookie headers)", len(r.Header.Values("Set-Cookie")))
+		t.Fatalf("no %s cookie (%d Set-Cookie headers)", name, len(r.Header.Values("Set-Cookie")))
 	}
 	if !identitySessionCookieValue.MatchString(c.Value) || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode ||
 		c.Path != "/" || c.Secure != secure || c.MaxAge != 0 || !c.Expires.IsZero() {
@@ -125,7 +127,7 @@ func TestIdentityOIDC(t *testing.T) {
 			t.Fatalf("callback: %d Location %q", cb.Status, cb.Header.Get("Location"))
 		}
 		leaked = append(leaked, a.Code, cookieNamed(cb, "mcp_session").Value)
-		identityAssertSessionCookie(t, cb, false, a.Code)
+		identityAssertSessionCookie(t, s, cb, false, a.Code)
 		// The binding is spent whatever the outcome: cleared with Max-Age=0 on the same path.
 		if cl := cookieNamed(cb, "mcp_login"); cl == nil || cl.Value != "" || cl.MaxAge >= 0 || cl.Path != "/api/auth" {
 			t.Fatalf("binding cookie after the callback: %s", cookieDesc(cl))
@@ -822,7 +824,7 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 
 	t.Run("once the provider is back, login works: binding cookie is Secure, scopes and claim are configured", func(t *testing.T) {
 		a := beginIDPLogin(t, s, idp, fakes.Claims{Sub: harness.Unique("staff"), Name: "Sam", Groups: []string{"staff"}, GroupsClaim: claim}, "/servers")
-		b := cookieNamed(a.Start, "mcp_login")
+		b := cookieNamed(a.Start, loginCookieName(s, true))
 		if b == nil || !b.Secure || !b.HttpOnly || b.SameSite != http.SameSiteLaxMode || b.Path != "/api/auth" || b.MaxAge != 600 {
 			t.Fatalf("binding cookie: %s", cookieDesc(b))
 		}
@@ -835,9 +837,9 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 		if cb.Status != 302 || cb.Header.Get("Location") != "/servers" {
 			t.Fatalf("callback: %d %q", cb.Status, cb.Header.Get("Location"))
 		}
-		sess := identityAssertSessionCookie(t, cb, true, a.Code)
+		sess := identityAssertSessionCookie(t, s, cb, true, a.Code)
 		var me meBody
-		a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: mcp_session="+sess.Value).JSON(t, "MeResponse", &me)
+		a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: "+sess.Name+"="+sess.Value).JSON(t, "MeResponse", &me)
 		if me.Role != "member" || !slices.Equal(me.Groups, []string{"staff"}) {
 			t.Fatalf("me: %+v", me)
 		}
@@ -850,9 +852,9 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 			a := beginIDPLogin(t, s, idp, c, "")
 			cb := a.Client.Do(t, "GET", a.Back, nil, "Cookie: "+a.Binding)
 			res := result{location: cb.Header.Get("Location")}
-			if sess := cookieNamed(cb, "mcp_session"); sess != nil {
+			if sess := cookieNamed(cb, sessionCookieName(s, true)); sess != nil {
 				var me meBody
-				a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: mcp_session="+sess.Value).JSON(t, "MeResponse", &me)
+				a.Client.Do(t, "GET", "/api/auth/me", nil, "Cookie: "+sess.Name+"="+sess.Value).JSON(t, "MeResponse", &me)
 				res.role = me.Role
 			}
 			return res
@@ -881,7 +883,44 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 		if resp.Status != 204 {
 			t.Fatalf("link: %d %s", resp.Status, resp.Body)
 		}
-		identityAssertSessionCookie(t, resp, true, code)
+		sess := identityAssertSessionCookie(t, s, resp, true, code)
+		// Only the name of the stack's setting opens the session (the Go client does not send a
+		// Secure cookie over http, so the Cookie header is written by hand).
+		me := func(name string) int {
+			return s.Anonymous().Do(t, "GET", "/api/auth/me", nil, "Cookie: "+name+"="+sess.Value).Status
+		}
+		if s.Fixed(harness.DevHostCookiePrefix) {
+			// Decided: __Host-mcp_session, which a browser accepts only with Secure, Path=/ and no
+			// Domain; the raw header is checked, since a browser drops a prefixed cookie that breaks
+			// the rule. The old name is not read with COOKIE_SECURE on.
+			var raw string
+			for _, line := range resp.Header.Values("Set-Cookie") {
+				if strings.HasPrefix(line, "__Host-mcp_session=") {
+					raw = line
+				}
+			}
+			if !strings.Contains(raw, "; Secure") || !strings.Contains(raw, "; Path=/;") || strings.Contains(strings.ToLower(raw), "domain=") {
+				t.Errorf("session Set-Cookie without Secure, Path=/ or with Domain: %d chars, flags %q", len(raw), cookieDesc(sess))
+			}
+			if got := me("__Host-mcp_session"); got != 200 {
+				t.Errorf("/me with __Host-mcp_session: %d, want 200", got)
+			}
+			if got := me("mcp_session"); got != 401 {
+				t.Errorf("/me with the old name mcp_session: %d, want 401", got)
+			}
+			out := s.Anonymous().Do(t, "POST", "/api/auth/logout", nil, "Cookie: __Host-mcp_session="+sess.Value)
+			if cl := cookieNamed(out, "__Host-mcp_session"); out.Status != 204 || cl == nil || cl.MaxAge >= 0 || !cl.Secure || cl.Path != "/" {
+				t.Errorf("logout: %d, clearing cookie %s", out.Status, cookieDesc(cl))
+			}
+		} else {
+			// Reference (2.1.0): the name is mcp_session whatever COOKIE_SECURE says.
+			if got := me("mcp_session"); got != 200 {
+				t.Errorf("/me with mcp_session: %d, want 200", got)
+			}
+			if got := me("__Host-mcp_session"); got != 401 {
+				t.Errorf("/me with __Host-mcp_session: %d, want 401", got)
+			}
+		}
 	})
 }
 
@@ -1031,7 +1070,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		if r.Status != 204 || len(r.Body) != 0 {
 			t.Fatalf("link: %d %q", r.Status, r.Body)
 		}
-		leaked = append(leaked, code, identityAssertSessionCookie(t, r, false, code).Value)
+		leaked = append(leaked, code, identityAssertSessionCookie(t, s, r, false, code).Value)
 		me := whoami(t, c)
 		if me.UserID != id || me.Role != "member" || !slices.Equal(me.Groups, []string{"mcp-users"}) {
 			t.Fatalf("me: %+v", me)
@@ -1220,7 +1259,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		annClient := s.Anonymous()
 		annCode := identityLinkFor(t, s, ann)
 		old := identityPostLink(t, annClient, annCode, identityForwarded(identityNextIP()))
-		oldCookie := identityAssertSessionCookie(t, old, false, annCode)
+		oldCookie := identityAssertSessionCookie(t, s, old, false, annCode)
 		leaked = append(leaked, annCode, oldCookie.Value)
 
 		rejected := identityPostLink(t, annClient, identityRandomLinkCode(), identityForwarded(identityNextIP()))
@@ -1233,7 +1272,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 
 		bobCode := identityLinkFor(t, s, bob)
 		replaced := identityPostLink(t, annClient, bobCode, identityForwarded(identityNextIP()))
-		newCookie := identityAssertSessionCookie(t, replaced, false, bobCode)
+		newCookie := identityAssertSessionCookie(t, s, replaced, false, bobCode)
 		leaked = append(leaked, bobCode, newCookie.Value)
 		if oldCookie.Value == newCookie.Value {
 			t.Fatal("the session id did not change")
@@ -1286,7 +1325,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 			sub := identityPerson(t, s, "sess")
 			code := identityLinkFor(t, s, sub)
 			c := s.Anonymous()
-			leaked = append(leaked, identityAssertSessionCookie(t, identityPostLink(t, c, code, identityForwarded(identityNextIP())), false, code).Value, code)
+			leaked = append(leaked, identityAssertSessionCookie(t, s, identityPostLink(t, c, code, identityForwarded(identityNextIP())), false, code).Value, code)
 			return c, identityUserID(t, s, sub)
 		}
 		status := func(c *harness.Client) int { return c.Do(t, "GET", "/api/auth/me", nil).Status }
