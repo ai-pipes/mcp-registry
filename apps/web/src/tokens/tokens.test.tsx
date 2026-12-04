@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, delay, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { TokenSummary } from '@mcp/contracts';
 import { server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -14,6 +14,12 @@ async function openDialog() {
   const dialog = await screen.findByRole('dialog');
   await view.user.type(within(dialog).getByLabelText('Name'), 'ci');
   return { ...view, dialog };
+}
+
+function rowOf(name: string): HTMLElement {
+  const row = screen.getByText(name).closest('tr');
+  if (row === null) throw new Error(`no row for ${name}`);
+  return row;
 }
 
 describe('TokensPage', () => {
@@ -177,23 +183,47 @@ describe('TokensPage', () => {
       expect(field.getAttribute('aria-describedby')).toBe(text.id);
     });
 
-    it('lists the expiry, an Expired badge and the expiring-soon banner', async () => {
-      const real = Date.now();
-      server.use(
-        http.get('/api/tokens', () =>
-          HttpResponse.json([
-            token('a', { expiresAt: new Date(real + 3 * day).toISOString() }),
-            token('b', { expiresAt: new Date(real + 10 * day).toISOString() }),
-            token('c', { expiresAt: new Date(real - day).toISOString() }),
-            token('d', { expiresAt: new Date(real + 60 * day).toISOString() }),
-          ]),
-        ),
-      );
-      renderWithApp(<TokensPage />, { route: '/tokens' });
-      expect(await screen.findByRole('columnheader', { name: 'Expires' })).toBeTruthy();
-      expect(screen.getByText('Expired')).toBeTruthy();
-      expect(screen.getAllByText('Active')).toHaveLength(3);
-      expect(screen.getByText(/2 tokens expire within 14 days/)).toBeTruthy();
+    describe('with a fixed clock', () => {
+      beforeEach(() => {
+        // Only Date is faked: msw and TanStack Query keep their real timers.
+        vi.useFakeTimers({ toFake: ['Date'], now });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('lists the expiry, an Expired badge and the expiring-soon banner', async () => {
+        const list = [
+          token('a', { expiresAt: inDays(3) }),
+          token('b', { expiresAt: inDays(10) }),
+          token('c', { expiresAt: inDays(-1) }),
+          token('d', { expiresAt: inDays(60) }),
+        ];
+        server.use(http.get('/api/tokens', () => HttpResponse.json(list)));
+        renderWithApp(<TokensPage />, { route: '/tokens' });
+        expect(await screen.findByRole('columnheader', { name: 'Expires' })).toBeTruthy();
+        const time = rowOf('tok-a').querySelector(`time[datetime="${inDays(3)}"]`);
+        expect(time).not.toBeNull();
+        expect(time?.textContent).toBeTruthy();
+        expect(within(rowOf('tok-c')).getByText('Expired')).toBeTruthy();
+        expect(screen.getAllByText('Active')).toHaveLength(3);
+        expect(screen.getByText(/2 tokens expire within 14 days/)).toBeTruthy();
+      });
+
+      it('reads Revoked, not Expired, for a revoked token whose expiry is past', async () => {
+        server.use(
+          http.get('/api/tokens', () =>
+            HttpResponse.json([
+              token('r', { expiresAt: inDays(-5), revokedAt: '2026-11-20T00:00:00Z' }),
+            ]),
+          ),
+        );
+        renderWithApp(<TokensPage />, { route: '/tokens' });
+        await screen.findByText('tok-r');
+        const row = within(rowOf('tok-r'));
+        expect(row.getByText('Revoked')).toBeTruthy();
+        expect(row.queryByText('Expired')).toBeNull();
+      });
     });
   });
 });
