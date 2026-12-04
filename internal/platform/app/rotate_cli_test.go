@@ -53,3 +53,32 @@ func TestRotateTokenChecksTheSuspensionBeforeRotating(t *testing.T) {
 		t.Fatalf("rotations %d, stdout %q", tokens.rotations, stdout.String())
 	}
 }
+
+// insertRecorder counts the tokens that reached the store.
+type insertRecorder struct {
+	idapp.TokenRepository
+	inserts int
+}
+
+func (r *insertRecorder) Insert(context.Context, idapp.NewToken) (*idapp.TokenRecord, error) {
+	r.inserts++
+	return &idapp.TokenRecord{}, nil
+}
+
+// create-token decides the suspension warning before it creates the token, as rotate-token does:
+// when the lookup fails the command fails with no token stored, never a stored token nobody saw.
+func TestCreateTokenChecksTheSuspensionBeforeCreating(t *testing.T) {
+	tokens := &insertRecorder{}
+	w := identityWiring{deps: idapp.Deps{
+		Users: lookupFailingUsers{}, Tokens: tokens, Clock: kernel.SystemClock{}, TokenMaxDays: 90,
+		Random: idinfra.NewCryptoRandom(), Hasher: idinfra.NewSHA256Hasher(),
+	}}
+	var stdout, stderr bytes.Buffer
+	err := w.createToken(context.Background(), CLIIO{Stdout: &stdout, Stderr: &stderr}, []string{"bot", "--name", "ci"})
+	if err == nil || !strings.Contains(err.Error(), "lookup failed") {
+		t.Fatalf("error = %v", err)
+	}
+	if tokens.inserts != 0 || stdout.Len() != 0 {
+		t.Fatalf("inserts %d, stdout %q", tokens.inserts, stdout.String())
+	}
+}

@@ -106,11 +106,13 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 	if err != nil {
 		return err
 	}
-	t, err := idapp.CreateToken(ctx, w.deps, principal, idapp.CreateTokenInput{Name: name, Days: days})
+	// The warning is decided before the token is created: once it is stored, nothing may fail
+	// before it is printed (a stored token nobody saw is a live credential no one holds).
+	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
 	if err != nil {
 		return err
 	}
-	warning, err := w.suspensionWarning(ctx, principal.UserID, p.positionals[0])
+	t, err := idapp.CreateToken(ctx, w.deps, principal, idapp.CreateTokenInput{Name: name, Days: days})
 	if err != nil {
 		return err
 	}
