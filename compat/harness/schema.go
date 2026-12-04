@@ -52,6 +52,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -76,14 +77,46 @@ var (
 // picks the directory from the prefix; the name itself stays a bare contract name (no path).
 const frozenPrefix = "2.1.0:"
 
-// frozenContracts is the one table of response contracts the next release changes, each with the
-// deviation that changes it. Response.JSON applies it: without that deviation selected (the
-// reference) the body must match the frozen 2.1.0 schema, with it the current one.
-var frozenContracts = map[string]Deviation{
-	"CreateTokenResponse": DevTokenExpiry,
-	"TokenSummary":        DevTokenExpiry,
-	"UserSummary":         DevSuspendOnRefusedLogin,
-	"AuthMethods":         DevLoginLinksSetting,
+// frozenContracts is the one table of response contracts the next release changes, each with every
+// deviation that shapes it: one that changes its fields, and one that adds a route serving it (a
+// body such a route returns already has the current fields). Response.JSON applies it: when NONE
+// of them is selected (the reference) the body must match the frozen 2.1.0 schema, else the
+// current one. A selection that picks some but not all of one contract's deviations is refused at
+// stack start (frozenSelectionProblem), since neither schema then describes every body.
+var frozenContracts = map[string][]Deviation{
+	// expiresAt; POST /api/tokens/:id/rotate and POST /api/users/:id/tokens serve it.
+	"CreateTokenResponse": {DevTokenExpiry, DevTokenRotation, DevServiceAccounts},
+	// expiresAt; GET /api/users/:id/tokens serves it.
+	"TokenSummary": {DevTokenExpiry, DevAdminListsTokens},
+	// accessSuspendedAt; kind and sub, and POST /api/users/service-accounts serves it.
+	"UserSummary": {DevSuspendOnRefusedLogin, DevServiceAccounts},
+	// links.
+	"AuthMethods": {DevLoginLinksSetting},
+}
+
+// frozenSelectionProblem refuses a selection that picks some but not all of the deviations of one
+// contract of table, naming the contract, the selected and the missing ids.
+func frozenSelectionProblem(fixed map[Deviation]bool, table map[string][]Deviation) error {
+	names := make([]string, 0, len(table))
+	for name := range table {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		var picked, missing []string
+		for _, d := range table[name] {
+			if fixed[d] {
+				picked = append(picked, string(d))
+			} else {
+				missing = append(missing, string(d))
+			}
+		}
+		if len(picked) > 0 && len(missing) > 0 {
+			return fmt.Errorf("%s: the response contract %s is shaped by %s together; the selection has %s but not %s (select all of them or none)",
+				FixedEnv, name, strings.Join(append(append([]string{}, picked...), missing...), ", "), strings.Join(picked, ", "), strings.Join(missing, ", "))
+		}
+	}
+	return nil
 }
 
 // ContractFor is name when the stack selects dev, else the frozen 2.1.0 form of name, for a
@@ -104,10 +137,16 @@ func contractFor(fixed map[Deviation]bool, name string) string {
 		return name
 	}
 	base, _ := strings.CutSuffix(name, "[]")
-	if dev, ok := frozenContracts[base]; ok && !fixed[dev] {
-		return frozenPrefix + name
+	devs, ok := frozenContracts[base]
+	if !ok {
+		return name
 	}
-	return name
+	for _, dev := range devs {
+		if fixed[dev] {
+			return name
+		}
+	}
+	return frozenPrefix + name
 }
 
 func schemasDir(frozen bool) string {

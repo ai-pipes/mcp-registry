@@ -140,13 +140,21 @@ func parseFixed(value string, registry []DeviationInfo) (map[Deviation]bool, err
 }
 
 // fixedFromEnv reads COMPAT_FIXED; boot fails on an invalid value. Unset is "all" (the default image
-// under test), set and empty is none (the reference).
+// under test), set and empty is none (the reference). A selection that picks only some of the
+// deviations shaping one frozen response contract is invalid too (frozenSelectionProblem).
 func fixedFromEnv() (map[Deviation]bool, error) {
 	value, set := os.LookupEnv(FixedEnv)
 	if !set {
 		value = "all"
 	}
-	return ParseFixed(value)
+	fixed, err := ParseFixed(value)
+	if err != nil {
+		return nil, err
+	}
+	if err := frozenSelectionProblem(fixed, frozenContracts); err != nil {
+		return nil, err
+	}
+	return fixed, nil
 }
 
 // Fixed reports whether the image under test is expected to show the decided behaviour of d
