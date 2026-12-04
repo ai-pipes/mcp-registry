@@ -440,7 +440,7 @@ func TestSecretsNeverPrint(t *testing.T) {
 		Tokens: domain.SealedTokens{Access: sealed(access), Refresh: sealed(refresh)},
 	})
 	snap := c.Snapshot()
-	pend := domain.NewPendingConnect(kernel.NewSecret(state), "u1", "gitea", kernel.NewSecret(verifier), fp, now)
+	pend := domain.NewPendingConnect(kernel.NewSecret(state), "u1", "gitea", kernel.NewSecret(verifier), fp, now, "")
 	pendSnap := domain.PendingSnapshot{State: kernel.NewSecret(state), UserID: "u1", Server: "gitea", CodeVerifier: kernel.NewSecret(verifier), IssuedFor: fp, ExpiresAt: now}
 	values := map[string]any{
 		"Sealed": sealed(access), "*Sealed": func() *domain.Sealed { s := sealed(access); return &s }(),
@@ -526,7 +526,7 @@ func TestPatParse(t *testing.T) {
 }
 
 func TestPendingConnect(t *testing.T) {
-	p := domain.NewPendingConnect(kernel.NewSecret("s"), "u1", "gitea", kernel.NewSecret("v"), fp, now)
+	p := domain.NewPendingConnect(kernel.NewSecret("s"), "u1", "gitea", kernel.NewSecret("v"), fp, now, "")
 	if !p.ExpiresAt().Equal(at(600_000)) {
 		t.Fatalf("expiry %v", p.ExpiresAt())
 	}
@@ -551,6 +551,38 @@ func TestPendingConnect(t *testing.T) {
 	}
 }
 
+// An attempt an admin started for a service account belongs to the account and is completed by
+// the admin; one with no starter (a NULL started_by) is the owner's own (ruling C10).
+func TestPendingConnectStartedBy(t *testing.T) {
+	own := domain.NewPendingConnect(kernel.NewSecret("s"), "u1", "gitea", kernel.NewSecret("v"), fp, now, "")
+	if own.StartedBy() != "u1" || own.OnBehalf() {
+		t.Errorf("own attempt: StartedBy %q, OnBehalf %v", own.StartedBy(), own.OnBehalf())
+	}
+	if !own.CanComplete("u1", now) || own.CanComplete("admin", now) {
+		t.Error("own attempt: only the owner completes it")
+	}
+	same := domain.NewPendingConnect(kernel.NewSecret("s"), "u1", "gitea", kernel.NewSecret("v"), fp, now, "u1")
+	if !reflect.DeepEqual(same, own) {
+		t.Error("a starter equal to the owner is the owner's own attempt")
+	}
+
+	admin := domain.NewPendingConnect(kernel.NewSecret("s"), "svc", "gitea", kernel.NewSecret("v"), fp, now, "admin")
+	if admin.UserID() != "svc" || admin.StartedBy() != "admin" || !admin.OnBehalf() {
+		t.Errorf("admin attempt: UserID %q, StartedBy %q, OnBehalf %v", admin.UserID(), admin.StartedBy(), admin.OnBehalf())
+	}
+	if !admin.CanComplete("admin", now) || admin.CanComplete("svc", now) || admin.CanComplete("other", now) || admin.CanComplete("admin", at(600_000)) {
+		t.Error("admin attempt: only the starting admin completes it, before expiry")
+	}
+	r := domain.RestorePendingConnect(domain.PendingSnapshot{State: kernel.NewSecret("s"), UserID: "svc", Server: "gitea", CodeVerifier: kernel.NewSecret("v"), IssuedFor: fp, ExpiresAt: at(600_000), StartedBy: "admin"})
+	if !reflect.DeepEqual(r, admin) {
+		t.Error("restore with a starter")
+	}
+	r = domain.RestorePendingConnect(domain.PendingSnapshot{State: kernel.NewSecret("s"), UserID: "u1", Server: "gitea", CodeVerifier: kernel.NewSecret("v"), IssuedFor: fp, ExpiresAt: at(600_000)})
+	if r.StartedBy() != "u1" || r.OnBehalf() {
+		t.Error("a stored attempt without a starter (NULL) is the owner's")
+	}
+}
+
 func TestErrors(t *testing.T) {
 	for _, c := range []struct {
 		err        error
@@ -561,6 +593,7 @@ func TestErrors(t *testing.T) {
 		{domain.ErrInvalidAuthKind("yt", domain.WhatPAT), "invalid_auth_kind", `server "yt" does not use personal access tokens`},
 		{domain.ErrInvalidState(), "invalid_state", "connect attempt is unknown or expired"},
 		{domain.ErrExchangeFailed(), "exchange_failed", "the provider rejected the authorization"},
+		{domain.ErrForbidden(), "forbidden", "admin only"},
 	} {
 		de, ok := kernel.AsDomainError(c.err)
 		if !ok || de.Code != c.code || c.err.Error() != c.text {

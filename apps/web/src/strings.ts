@@ -329,6 +329,10 @@ export const strings = {
     savingGroups: 'Saving…',
     groupsSavedToast: 'Groups saved',
     tokens: 'Tokens',
+    connections: 'Connections',
+    connectionsHint:
+      'Servers that need the account’s own credentials. Connect signs in at the provider in this browser: use the provider account the bot should act as.',
+    noConnections: 'None of the servers available to this account require credentials.',
     disableTitle: (name: string) => `Disable service account "${name}"?`,
     disableDescription:
       'Its tokens are revoked and its connections to services are deleted; after enabling it needs new tokens.',

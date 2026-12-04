@@ -273,7 +273,7 @@ func TestCompleteConnect(t *testing.T) {
 	t.Run("an attempt bound to a configuration without an OAuth client is not_found", func(t *testing.T) {
 		h := newHarness(t)
 		h.gitea().oauth = nil
-		h.pending.m["S"] = domain.NewPendingConnect(kernel.NewSecret("S"), "alice", "gitea", kernel.NewSecret("V"), h.fingerprintOf(h.gitea()), t0)
+		h.pending.m["S"] = domain.NewPendingConnect(kernel.NewSecret("S"), "alice", "gitea", kernel.NewSecret("V"), h.fingerprintOf(h.gitea()), t0, "")
 		_, err := app.CompleteConnect(ctx, h.d, app.CompleteConnectCommand{Principal: alice, State: kernel.NewSecret("S"), Code: kernel.NewSecret("c")})
 		if code(err) != "not_found" || len(h.oauth.exchanged()) != 0 {
 			t.Fatal(code(err))

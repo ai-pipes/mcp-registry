@@ -27,6 +27,8 @@ type (
 	PendingConnects = app.PendingConnects
 	// ServerDirectory is read access to the catalog's servers.
 	ServerDirectory = app.ServerDirectory
+	// Accounts looks up the service account an admin connects a server for (identity's root).
+	Accounts = app.Accounts
 	// OAuthClient is Authorization Code + PKCE against a provider.
 	OAuthClient = app.OAuthClient
 	// Pkce makes the random tokens and the challenge of the flow.
@@ -118,6 +120,7 @@ func New(d Deps) (*Service, error) {
 		{"Audit", d.Audit == nil},
 		{"Secrets", d.Secrets == nil},
 		{"People", d.People == nil},
+		{"Accounts", d.Accounts == nil},
 		{"RedirectURI", d.RedirectURI == ""},
 	} {
 		if c.nil {

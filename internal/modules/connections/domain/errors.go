@@ -19,6 +19,8 @@ const (
 	// CodeUnauthenticated: the person was disabled while the connect was under way (the session
 	// guard's answer to a disabled person's request).
 	CodeUnauthenticated = "unauthenticated"
+	// CodeForbidden: a member asked to manage a service account's connections (admins only).
+	CodeForbidden = "forbidden"
 )
 
 // What the server was expected to use, for ErrInvalidAuthKind's message.
@@ -50,6 +52,12 @@ func ErrExchangeFailed() error {
 // ErrUnauthenticated is the refusal of a connect whose person is no longer enabled.
 func ErrUnauthenticated() error {
 	return kernel.NewDomainError(CodeUnauthenticated, "sign in required")
+}
+
+// ErrForbidden is the refusal of a member managing a service account's connections: `admin only`,
+// the answer of the admin routes' guard.
+func ErrForbidden() error {
+	return kernel.NewDomainError(CodeForbidden, "admin only")
 }
 
 func errInvalidPAT() error {

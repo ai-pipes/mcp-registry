@@ -198,3 +198,40 @@ type vanishingGroups struct{ app.UserRepository }
 func (vanishingGroups) SetGroups(context.Context, string, []string) (bool, error) {
 	return false, nil
 }
+
+// ServiceAccountPrincipal is the principal connections judges a service account's servers by,
+// when an admin connects one for it: only an enabled service account has one.
+func TestServiceAccountPrincipal(t *testing.T) {
+	f := newFixture()
+	mia, _ := signIn(t, f, "mia", []string{"mcp-users"})
+	svc := serviceAccount(t, f, "CI Bot", "ops", "dev")
+	p, err := app.ServiceAccountPrincipal(ctx, f.Deps, svc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.UserID != svc.ID || p.Name != "CI Bot" || p.Role != domain.RoleMember || !slices.Equal(p.Groups, []string{"ops", "dev"}) || p.Via != domain.ViaSession || p.TokenID != "" {
+		t.Fatalf("principal = %+v", p)
+	}
+	for name, id := range map[string]string{"a person": mia.UserID, "an unknown id": "nobody"} {
+		_, err := app.ServiceAccountPrincipal(ctx, f.Deps, id)
+		if e := wantCode(t, err, domain.CodeNotFound); e.Message != "service account not found" {
+			t.Fatalf("%s: message %q", name, e.Message)
+		}
+	}
+	f.Store.userByID(svc.ID).Disabled = true
+	_, err = app.ServiceAccountPrincipal(ctx, f.Deps, svc.ID)
+	_ = wantCode(t, err, domain.CodeNotFound)
+
+	boom := errors.New("store down")
+	f.Deps.Users = failingFindByID{f.Deps.Users, boom}
+	if _, err := app.ServiceAccountPrincipal(ctx, f.Deps, svc.ID); !errors.Is(err, boom) {
+		t.Fatalf("a failed read: %v", err)
+	}
+}
+
+type failingFindByID struct {
+	app.UserRepository
+	err error
+}
+
+func (f failingFindByID) FindByID(context.Context, string) (*domain.User, error) { return nil, f.err }

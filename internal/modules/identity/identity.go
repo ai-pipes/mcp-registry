@@ -236,3 +236,10 @@ func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {
 	return app.IsUserActiveAdmin(ctx, s.d, userID)
 }
+
+// ServiceAccountPrincipal is the principal of an enabled service account (kind service, not
+// disabled), for an admin connecting a server on its behalf: connections judges the server by its
+// groups. Anything else is a not_found domain error `service account not found`.
+func (s *Service) ServiceAccountPrincipal(ctx context.Context, id string) (Principal, error) {
+	return app.ServiceAccountPrincipal(ctx, s.d, id)
+}

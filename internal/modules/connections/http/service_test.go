@@ -71,6 +71,7 @@ func TestNewRefusesMissingDependencies(t *testing.T) {
 		"Clock":       func(d *connections.Deps) { d.Clock = nil },
 		"Audit":       func(d *connections.Deps) { d.Audit = nil },
 		"People":      func(d *connections.Deps) { d.People = nil },
+		"Accounts":    func(d *connections.Deps) { d.Accounts = nil },
 		"RedirectURI": func(d *connections.Deps) { d.RedirectURI = "" },
 	} {
 		d := newEnv(t).deps

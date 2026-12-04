@@ -18,17 +18,37 @@ var (
 	errRandom       = errors.New("connections: no random token could be made")
 )
 
-// StartConnectCommand starts the OAuth connect of a person to a server.
+// StartConnectCommand starts the OAuth connect of an account to a server. Principal is the
+// account the connection is for (whose access to the server is judged); Actor is who acts: the
+// admin connecting a service account (ServiceAccountFor), empty for the account itself.
 type StartConnectCommand struct {
 	Principal Principal
 	Server    string
+	Actor     string
 }
 
-// StartConnect begins Authorization Code + PKCE (S256) for an oauth_user server the person may
-// use: it stores the attempt (one-time state, 10 minutes, owned by the person, bound to the
-// server's configuration fingerprint) and returns the provider URL to send the person to.
-// Refusals: not_found (unknown, not personal, closed, disabled, or the OAuth client is gone),
-// invalid_auth_kind (a pat_user server). No audit record.
+// actorOf is who acts in a command: its Actor, else the account itself.
+func actorOf(p Principal, actor string) string {
+	if actor == "" {
+		return p.UserID
+	}
+	return actor
+}
+
+// onBehalfMeta is the audit meta of a change an admin made to another account's connection:
+// {"userId": <the account>}; nil when the account acted itself.
+func onBehalfMeta(actor, owner string) map[string]any {
+	if actor == owner {
+		return nil
+	}
+	return map[string]any{"userId": owner}
+}
+
+// StartConnect begins Authorization Code + PKCE (S256) for an oauth_user server the account may
+// use: it stores the attempt (one-time state, 10 minutes, owned by the account, started by the
+// Actor, bound to the server's configuration fingerprint) and returns the provider URL to send the
+// browser to. Refusals: not_found (unknown, not personal, closed to the account, disabled, or the
+// OAuth client is gone), invalid_auth_kind (a pat_user server). No audit record.
 func StartConnect(ctx context.Context, d Deps, c StartConnectCommand) (string, error) {
 	server, err := usablePersonalServer(ctx, d.Servers, c.Principal, c.Server, catalog.AuthOAuthUser)
 	if err != nil {
@@ -46,7 +66,7 @@ func StartConnect(ctx context.Context, d Deps, c StartConnectCommand) (string, e
 	if err != nil {
 		return "", errRandom
 	}
-	pending := domain.NewPendingConnect(kernel.NewSecret(state), c.Principal.UserID, c.Server, kernel.NewSecret(verifier), fingerprint(cfg), d.Clock.Now())
+	pending := domain.NewPendingConnect(kernel.NewSecret(state), c.Principal.UserID, c.Server, kernel.NewSecret(verifier), fingerprint(cfg), d.Clock.Now(), actorOf(c.Principal, c.Actor))
 	if err := d.Pending.Insert(ctx, pending); err != nil {
 		return "", err
 	}
@@ -57,8 +77,8 @@ func StartConnect(ctx context.Context, d Deps, c StartConnectCommand) (string, e
 	return url, nil
 }
 
-// CompleteConnectCommand is the provider's callback for a person: the state and the code, both
-// secrets (kernel.Secret).
+// CompleteConnectCommand is the provider's callback for whoever started the attempt (a person, or
+// the admin connecting a service account): the state and the code, both secrets (kernel.Secret).
 type CompleteConnectCommand struct {
 	Principal Principal
 	State     kernel.Secret
@@ -81,59 +101,82 @@ func (CompleteConnectCommand) MarshalJSON() ([]byte, error) { return redactedJSO
 // MarshalText writes "[redacted]".
 func (CompleteConnectCommand) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
-// ConnectResult is the server a connect completed for.
-type ConnectResult struct{ Server string }
+// ConnectResult is the server a connect completed for. Account is the service account an admin
+// connected (empty for a person's own connect); it is set on a refusal too, once the attempt is
+// known to be the caller's, so the callback can send the admin back to the account's page.
+type ConnectResult struct {
+	Server  string
+	Account string
+}
 
-// CompleteConnect finishes the connect: the one-time state of this person, then the code is
-// exchanged for tokens, which are stored sealed (replacing any earlier connection) and audited
-// (connection.connect, no meta).
+// CompleteConnect finishes the connect: the one-time state of the caller, then the code is
+// exchanged for tokens, which are stored sealed for the attempt's account (replacing any earlier
+// connection) and audited (connection.connect by the caller; meta {"userId": <account>} when an
+// admin connected a service account, else none).
 //
-// The state is consumed atomically with the ownership check (PendingConnects.Consume), so of two
-// callbacks with one state exactly one exchanges. A callback by another person finds nothing and
-// leaves the starter's attempt untouched (decided deviation oauth-state-kept: the reference
-// consumed it); every other refusal below consumes it, as the reference does. Refusals, in order:
-// invalid_state (unknown, used, another person's, expired), not_found / invalid_auth_kind (the
-// server is no longer an OAuth server the person may use; the code is not exchanged),
-// invalid_state (the server configuration changed since the start; no exchange), not_found (the
-// OAuth client is gone), exchange_failed (the provider did not authorise: any error from the
-// exchange, a wrong client secret included; nothing is stored).
+// The state is consumed atomically with the starter check (PendingConnects.Consume), so of two
+// callbacks with one state exactly one exchanges. A callback by anyone but the starter (another
+// person, another admin, the service account itself) finds nothing and leaves the starter's
+// attempt untouched (decided deviation oauth-state-kept: the reference consumed it); every other
+// refusal below consumes it, as the reference does. Refusals, in order: invalid_state (unknown,
+// used, someone else's, expired), for an admin's attempt invalid_state (the caller is no longer an
+// enabled admin) and not_found (the service account is gone or disabled), not_found /
+// invalid_auth_kind (the server is no longer an OAuth server the account may use; the code is not
+// exchanged), invalid_state (the server configuration changed since the start; no exchange),
+// not_found (the OAuth client is gone), exchange_failed (the provider did not authorise: any error
+// from the exchange, a wrong client secret included; nothing is stored), unauthenticated (the
+// account was disabled around the write: storeForEnabled).
 func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (ConnectResult, error) {
 	pending, err := d.Pending.Consume(ctx, c.State.Reveal(), c.Principal.UserID)
 	if err != nil {
 		return ConnectResult{}, err
 	}
-	if pending == nil || !pending.CanComplete(c.Principal.UserID, d.Clock.Now()) {
+	if pending == nil {
 		return ConnectResult{}, domain.ErrInvalidState()
 	}
-	server, err := usablePersonalServer(ctx, d.Servers, c.Principal, pending.Server(), catalog.AuthOAuthUser)
+	var account string
+	if pending.OnBehalf() {
+		account = pending.UserID()
+	}
+	refuse := func(err error) (ConnectResult, error) { return ConnectResult{Account: account}, err }
+	if !pending.CanComplete(c.Principal.UserID, d.Clock.Now()) {
+		return refuse(domain.ErrInvalidState())
+	}
+	owner := c.Principal
+	if pending.OnBehalf() {
+		if owner, err = serviceAccountOf(ctx, d, c.Principal.UserID, pending.UserID()); err != nil {
+			return refuse(err)
+		}
+	}
+	server, err := usablePersonalServer(ctx, d.Servers, owner, pending.Server(), catalog.AuthOAuthUser)
 	if err != nil {
-		return ConnectResult{}, err
+		return refuse(err)
 	}
 	cfg := server.Config
 	issuedFor := fingerprint(cfg)
 	if !pending.StartedWithConfig(issuedFor) {
-		return ConnectResult{}, domain.ErrInvalidState()
+		return refuse(domain.ErrInvalidState())
 	}
 	if cfg.OAuth == nil {
-		return ConnectResult{}, domain.ErrNotFound(pending.Server())
+		return refuse(domain.ErrNotFound(pending.Server()))
 	}
 	// One read of the server judges the secret and its destination: if the server was moved since
 	// the configuration was read, neither the code nor a new secret goes to the old token URL
 	// (refused like any configuration change).
 	secret, moved, err := d.Servers.ClientSecretFor(ctx, cfg)
 	if err != nil {
-		return ConnectResult{}, fmt.Errorf("connections: read the OAuth client secret of %q: %w", pending.Server(), err)
+		return refuse(fmt.Errorf("connections: read the OAuth client secret of %q: %w", pending.Server(), err))
 	}
 	if moved {
-		return ConnectResult{}, domain.ErrInvalidState()
+		return refuse(domain.ErrInvalidState())
 	}
 	tokens, err := d.OAuth.ExchangeCode(ctx, *cfg.OAuth, secret, ExchangeInput{Code: c.Code, CodeVerifier: pending.CodeVerifier(), RedirectURI: d.RedirectURI})
 	if err != nil {
-		return ConnectResult{}, domain.ErrExchangeFailed()
+		return refuse(domain.ErrExchangeFailed())
 	}
 	sealed, err := sealTokens(d, tokens)
 	if err != nil {
-		return ConnectResult{}, err
+		return refuse(err)
 	}
 	var revokeURL *string
 	if cfg.OAuth.RevokeURL != nil {
@@ -141,17 +184,32 @@ func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (Con
 		revokeURL = &u
 	}
 	connection := domain.ConnectOAuth(domain.OAuthConnect{
-		UserID: c.Principal.UserID, Server: pending.Server(), Tokens: sealed,
+		UserID: pending.UserID(), Server: pending.Server(), Tokens: sealed,
 		IssuedFor: issuedFor, RevokeURL: revokeURL, Now: d.Clock.Now(),
 	})
-	// The person may have been disabled since the session guard let the callback in.
+	// The account may have been disabled since the session guard (or, for a service account, the
+	// lookup above) let the callback in.
 	if err := storeForEnabled(ctx, d, connection); err != nil {
-		return ConnectResult{}, err
+		return refuse(err)
 	}
-	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.connect", pending.Server(), nil); err != nil {
-		return ConnectResult{}, err
+	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.connect", pending.Server(), onBehalfMeta(c.Principal.UserID, pending.UserID())); err != nil {
+		return refuse(err)
 	}
-	return ConnectResult{Server: pending.Server()}, nil
+	return ConnectResult{Server: pending.Server(), Account: account}, nil
+}
+
+// serviceAccountOf is the service account an admin's attempt connects, for that admin at
+// completion: the admin must still be an enabled admin (invalid_state otherwise: the attempt is no
+// longer theirs to finish) and the account an enabled service account (not_found).
+func serviceAccountOf(ctx context.Context, d Deps, adminID, accountID string) (Principal, error) {
+	admin, err := d.People.IsUserActiveAdmin(ctx, adminID)
+	if err != nil {
+		return Principal{}, err
+	}
+	if !admin {
+		return Principal{}, domain.ErrInvalidState()
+	}
+	return d.Accounts.ServiceAccount(ctx, accountID)
 }
 
 func sealTokens(d Deps, t TokenSet) (domain.SealedTokens, error) {
@@ -236,11 +294,13 @@ func writeConnection(ctx context.Context, d Deps, c *domain.Connection) error {
 	})
 }
 
-// SavePATCommand stores a personal access token (a kernel.Secret).
+// SavePATCommand stores a personal access token (a kernel.Secret) for the account Principal;
+// Actor is the admin doing it for a service account (empty: the account itself).
 type SavePATCommand struct {
 	Principal Principal
 	Server    string
 	Token     kernel.Secret
+	Actor     string
 }
 
 // Format prints the server only, for every verb: Token is a secret.
@@ -259,10 +319,11 @@ func (SavePATCommand) MarshalJSON() ([]byte, error) { return redactedJSON, nil }
 // MarshalText writes "[redacted]".
 func (SavePATCommand) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
-// SavePAT stores a personal access token for a pat_user server the person may use, replacing any
+// SavePAT stores a personal access token for a pat_user server the account may use, replacing any
 // earlier connection (an OAuth one too). The server is checked first: not_found, invalid_auth_kind;
 // then the token (domain.ParsePAT: trimmed, a non-empty single line of at most 4096 UTF-16 units):
-// invalid_pat. Audit: connection.pat_saved, no meta.
+// invalid_pat. Audit: connection.pat_saved by the actor (meta {"userId": <account>} when an admin
+// saved it for a service account, else none).
 func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 	server, err := usablePersonalServer(ctx, d.Servers, c.Principal, c.Server, catalog.AuthPATUser)
 	if err != nil {
@@ -280,22 +341,26 @@ func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 		UserID: c.Principal.UserID, Server: c.Server, Token: domain.NewSealed(sealed),
 		IssuedFor: fingerprint(server.Config), Now: d.Clock.Now(),
 	})
-	// As in CompleteConnect: the person may have been disabled since the session guard.
+	// As in CompleteConnect: the account may have been disabled since the session guard.
 	if err := storeForEnabled(ctx, d, connection); err != nil {
 		return err
 	}
-	return record(ctx, d.Audit, c.Principal.UserID, "connection.pat_saved", c.Server, nil)
+	actor := actorOf(c.Principal, c.Actor)
+	return record(ctx, d.Audit, actor, "connection.pat_saved", c.Server, onBehalfMeta(actor, c.Principal.UserID))
 }
 
-// DisconnectCommand removes a person's connection.
+// DisconnectCommand removes the connection of the account Principal; Actor is the admin doing it
+// for a service account (empty: the account itself).
 type DisconnectCommand struct {
 	Principal Principal
 	Server    string
+	Actor     string
 }
 
 // Disconnect deletes the person's connection. It works even when the server is no longer usable:
 // one's own credentials can always be removed. Nothing stored: nothing happens (no audit, no
-// revoke). Otherwise the audit record (connection.disconnect, no meta) is written first; then, for
+// revoke). Otherwise the audit record (connection.disconnect by the actor; meta {"userId":
+// <account>} when an admin removed a service account's, else none) is written first; then, for
 // an OAuth connection whose server still has an OAuth client with the configuration it was issued
 // for and the revoke URL it was issued with (Connection.MayRevokeAt: a changed or newly added URL
 // gets nothing), the refresh token (else the access token) is revoked at the provider (RFC 7009:
@@ -310,7 +375,8 @@ func Disconnect(ctx context.Context, d Deps, c DisconnectCommand) error {
 	if removed == nil {
 		return nil
 	}
-	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.disconnect", c.Server, nil); err != nil {
+	actor := actorOf(c.Principal, c.Actor)
+	if err := record(ctx, d.Audit, actor, "connection.disconnect", c.Server, onBehalfMeta(actor, c.Principal.UserID)); err != nil {
 		return err
 	}
 	return revokeRemoved(ctx, d, removed)

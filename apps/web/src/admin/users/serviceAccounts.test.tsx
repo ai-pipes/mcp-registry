@@ -1,7 +1,8 @@
-import type { TokenSummary, UserSummary } from '@mcp/contracts';
+import type { ConnectionSummary, TokenSummary, UserSummary } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { redirectTo } from '@/lib/navigate.ts';
 import { server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { parseGroups } from './groups.ts';
@@ -35,7 +36,14 @@ const bot: UserSummary = {
   sub: 'svc-ci-bot',
 };
 
+vi.mock('@/lib/navigate.ts', () => ({ redirectTo: vi.fn() }));
+
 const SECRET = 'sk_abcdSECRETSECRET';
+
+const botConnections: ConnectionSummary[] = [
+  { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
+  { server: 'tracker', name: 'Tracker', authKind: 'pat_user', status: 'ready' },
+];
 
 function renderAccountPage() {
   return renderWithApp(<ServiceAccountPage />, {
@@ -125,6 +133,10 @@ describe('UsersPage with service accounts', () => {
 });
 
 describe('ServiceAccountPage', () => {
+  beforeEach(() => {
+    server.use(http.get('/api/users/s1/connections', () => HttpResponse.json([])));
+  });
+
   it('shows its sub, groups and tokens', async () => {
     const token: TokenSummary = {
       id: 't1',
@@ -243,5 +255,97 @@ describe('ServiceAccountPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(body).toEqual({ disabled: true }));
     expect(await screen.findByText('Service account disabled')).toBeTruthy();
+  });
+});
+
+function useBot() {
+  server.use(
+    http.get('/api/users', () => HttpResponse.json([bot])),
+    http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+    http.get('/api/users/s1/connections', () => HttpResponse.json(botConnections)),
+  );
+}
+
+describe('ServiceAccountPage connections', () => {
+  it('lists the account connections in their own section', async () => {
+    useBot();
+    renderAccountPage();
+    const section = await screen.findByRole('region', { name: 'Connections' });
+    expect(await within(section).findByText('Gitea')).toBeTruthy();
+    expect(within(section).getByText('Not connected')).toBeTruthy();
+    expect(within(section).getByText('Connected')).toBeTruthy();
+  });
+
+  it('"Connect" starts the account connect and sends the browser to the provider', async () => {
+    useBot();
+    let called = false;
+    server.use(
+      http.post('/api/users/s1/connections/gitea/start', () => {
+        called = true;
+        return HttpResponse.json({ url: 'https://idp.example.com/authorize?x=1' });
+      }),
+    );
+    const { user } = renderAccountPage();
+    await user.click(await screen.findByRole('button', { name: 'Connect Gitea' }));
+    await waitFor(() =>
+      expect(redirectTo).toHaveBeenCalledWith('https://idp.example.com/authorize?x=1'),
+    );
+    expect(called).toBe(true);
+  });
+
+  it('saves a token for a pat_user server and disconnects after confirmation', async () => {
+    useBot();
+    let body: unknown;
+    let deleted = false;
+    server.use(
+      http.put('/api/users/s1/connections/tracker/pat', async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete('/api/users/s1/connections/tracker', () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderAccountPage();
+    await user.type(await screen.findByLabelText('Token for Tracker'), 'bot-pat');
+    await user.click(screen.getByRole('button', { name: 'Save token for Tracker' }));
+    await waitFor(() => expect(body).toEqual({ token: 'bot-pat' }));
+    await user.click(screen.getByRole('button', { name: 'Disconnect Tracker' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(deleted).toBe(true));
+  });
+
+  it('?connected= after the callback shows a toast and cleans the query string', async () => {
+    useBot();
+    const { router } = renderWithApp(<ServiceAccountPage />, {
+      route: '/admin/service-accounts/s1?connected=gitea',
+      path: '/admin/service-accounts/:id',
+    });
+    expect(await screen.findByText('Gitea connected')).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('?error= after the callback shows the error text', async () => {
+    useBot();
+    const { router } = renderWithApp(<ServiceAccountPage />, {
+      route: '/admin/service-accounts/s1?error=exchange_failed',
+      path: '/admin/service-accounts/:id',
+    });
+    expect(
+      await screen.findByText('The provider did not accept the access code. Try again.'),
+    ).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('has no connections section for a disabled account', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...bot, disabled: true }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+    );
+    renderAccountPage();
+    expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull();
   });
 });

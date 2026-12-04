@@ -437,3 +437,32 @@ func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
 		t.Fatal("a token without expires_at was accepted")
 	}
 }
+
+// 0015 adds connections.pending.started_by: an attempt a 2.1 server left (no starter) reads as the
+// account's own, and the column takes an admin's id.
+func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, upTo(t, "0015_pending_started_by.sql")); err != nil {
+		t.Fatal(err)
+	}
+	const owner, admin = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	if _, err := pool.Exec(ctx, `insert into connections.pending (state, user_id, server, code_verifier, issued_for, expires_at)
+	  values ('old', $1, 'gitea', 'v', 'fp', now() + interval '10 minutes')`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0015_pending_started_by.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var startedBy *string
+	if err := pool.QueryRow(ctx, `select started_by::text from connections.pending where state = 'old'`).Scan(&startedBy); err != nil || startedBy != nil {
+		t.Fatalf("started_by of a 2.1 attempt: %v %v, want NULL", startedBy, err)
+	}
+	if _, err := pool.Exec(ctx, `insert into connections.pending (state, user_id, server, code_verifier, issued_for, expires_at, started_by)
+	  values ('new', $1, 'gitea', 'v', 'fp', now() + interval '10 minutes', $2)`, owner, admin); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from connections.pending where coalesce(started_by, user_id) = '`+admin+`'`); n != 1 {
+		t.Fatalf("attempts started by the admin: %d", n)
+	}
+}

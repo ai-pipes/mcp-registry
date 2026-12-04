@@ -74,8 +74,8 @@ func connectionsPaths(t *testing.T, e *wiringEnv) []httpx.Route {
 	t.Helper()
 	all := modules(bareRuntime(t))
 	composed := all[4].Routes
-	if len(composed) != 5 {
-		t.Fatalf("connections registers %d routes, want 5", len(composed))
+	if len(composed) != 9 {
+		t.Fatalf("connections registers %d routes, want 9", len(composed))
 	}
 	key := func(r httpx.Route) string { return r.Method + " " + r.Path }
 	var a, b []string
@@ -95,7 +95,10 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 	e := newWiringEnv(t)
 	withToken := func(q *http.Request) { q.Header.Set("Authorization", "Bearer sk_x") }
 	for _, r := range connectionsPaths(t, e) {
-		path := strings.ReplaceAll(r.Path, "{server}", "gitea")
+		path := strings.ReplaceAll(strings.ReplaceAll(r.Path, "{server}", "gitea"), "{id}", "00000000-0000-4000-8000-000000000001")
+		// A service account's connections are an admin's: identity's /api/users guard refuses a
+		// member before the route, and an admin passes it.
+		adminOnly := strings.HasPrefix(r.Path, "/api/users/")
 		do := func(mod func(*http.Request)) *httptest.ResponseRecorder {
 			return e.do(r.Method, path, `{}`, "198.51.100.1", mod)
 		}
@@ -121,8 +124,17 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 		if got := do(both); got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), tokenRefusal) {
 			t.Errorf("%s %s with a token and a session: %d %s, want 401 %q", r.Method, r.Path, got.Code, got.Body, tokenRefusal)
 		}
-		// Connections are everyone's: a member and an admin pass the guard (over empty stores a
-		// handler answers a not-found, a validation error or a list, never a refusal or a crash).
+		if adminOnly {
+			if got := do(sessionOf("mcp_session", memberCookie)); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "admin only") {
+				t.Errorf("%s %s as a member: %d %s, want 403 admin only", r.Method, r.Path, got.Code, got.Body)
+			}
+			if got := do(sessionOf("mcp_session", adminCookie)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
+				t.Errorf("%s %s as an admin: %d", r.Method, r.Path, got)
+			}
+			continue
+		}
+		// A person's own connections are everyone's: a member and an admin pass the guard (over empty
+		// stores a handler answers a not-found, a validation error or a list, never a refusal or a crash).
 		for _, c := range []string{memberCookie, adminCookie} {
 			if got := do(sessionOf("mcp_session", c)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
 				t.Errorf("%s %s with session %s: %d", r.Method, r.Path, c, got)
@@ -158,10 +170,18 @@ func TestConnectionsWiringFacts(t *testing.T) {
 	for name, v := range map[string]any{
 		"Connections": d.Connections, "Pending": d.Pending, "Servers": d.Servers, "OAuth": d.OAuth,
 		"Pkce": d.Pkce, "Box": d.Box, "Clock": d.Clock, "Audit": d.Audit, "service": e.con.service,
+		"Accounts": d.Accounts,
 	} {
 		if v == nil {
 			t.Errorf("%s is nil", name)
 		}
+	}
+	// The service accounts are identity's: the same identity service the routes are guarded by.
+	if a, ok := d.Accounts.(serviceAccounts); !ok || a.svc != e.w.service {
+		t.Errorf("Accounts = %#v, want identity's service", d.Accounts)
+	}
+	if _, err := d.Accounts.ServiceAccount(t.Context(), "00000000-0000-4000-8000-000000000001"); err == nil || err.Error() != "service account not found" {
+		t.Errorf("an unknown service account: %v", err)
 	}
 	// One service: the routes are built from its completed dependencies (the one single flight) and
 	// the catalog's credentials are bound to that same instance.

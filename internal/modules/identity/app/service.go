@@ -127,6 +127,21 @@ func CreateServiceAccountToken(ctx context.Context, deps Deps, p domain.Principa
 	return issueToken(ctx, deps, id, p.UserID, in, map[string]any{"for": id})
 }
 
+// ServiceAccountPrincipal is the principal of an enabled service account, as stored now: an admin
+// connects a server on its behalf and the connections module judges the server by its groups. Its
+// Via is ViaSession (the admin's session carries the request) and it has no token. An unknown id,
+// a person's or a disabled account's is not_found `service account not found`.
+func ServiceAccountPrincipal(ctx context.Context, deps Deps, id string) (domain.Principal, error) {
+	u, err := deps.Users.FindByID(ctx, id)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if !domain.IsServiceAccount(u) || u.Disabled {
+		return domain.Principal{}, errNoServiceAccount()
+	}
+	return domain.PrincipalOf(*u, domain.ViaSession, ""), nil
+}
+
 // kindOf is the stored kind of u; a row read without one is a person.
 func kindOf(u domain.User) domain.Kind {
 	if u.Kind == "" {

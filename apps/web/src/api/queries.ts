@@ -20,7 +20,16 @@ export const queryKeys = {
   tools: (slug: string) => ['servers', slug, 'tools'] as const,
   users: ['users'] as const,
   userTokens: (id: string) => ['users', id, 'tokens'] as const,
+  userConnections: (id: string) => ['users', id, 'connections'] as const,
 };
+
+/** An admin's view of one service account's connections. */
+export const useUserConnections = (id: string) =>
+  useQuery({
+    queryKey: queryKeys.userConnections(id),
+    queryFn: () =>
+      api.get(`/api/users/${encodeURIComponent(id)}/connections`, z.array(ConnectionSummary)),
+  });
 
 /** An admin's view of one person's (or service account's) tokens. */
 export const useUserTokens = (id: string) =>

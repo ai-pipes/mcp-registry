@@ -255,13 +255,14 @@ type ConnectionStore interface {
 type PendingConnects interface {
 	// Insert stores a started attempt.
 	Insert(ctx context.Context, p domain.PendingConnect) error
-	// Consume ATOMICALLY removes and returns the attempt with this state that userID started
-	// (Postgres: `delete ... where state = $1 and user_id = $2 returning *`), so of two concurrent
-	// callbacks with one state exactly one gets it. Nothing is removed, and nil is returned, when
-	// there is no such attempt or it belongs to another person: the starter can still complete it
-	// (the decided deviation oauth-state-kept). An expired attempt of userID is removed and
-	// returned; the use case then refuses it.
-	Consume(ctx context.Context, state, userID string) (*domain.PendingConnect, error)
+	// Consume ATOMICALLY removes and returns the attempt with this state that callerID started
+	// (PendingConnect.StartedBy; Postgres: `delete ... where state = $1 and coalesce(started_by,
+	// user_id) = $2 returning *`), so of two concurrent callbacks with one state exactly one gets
+	// it. Nothing is removed, and nil is returned, when there is no such attempt or another person
+	// started it (another admin, or the service account an admin connects): the starter can still
+	// complete it (the decided deviation oauth-state-kept). An expired attempt of callerID is
+	// removed and returned; the use case then refuses it.
+	Consume(ctx context.Context, state, callerID string) (*domain.PendingConnect, error)
 }
 
 // Pkce makes the random tokens and the challenge of Authorization Code + PKCE.
@@ -278,6 +279,18 @@ type Pkce interface {
 type People interface {
 	// IsUserEnabled reports whether the person exists and is not disabled, as stored now.
 	IsUserEnabled(ctx context.Context, userID string) (bool, error)
+	// IsUserActiveAdmin reports whether the person is an enabled, unsuspended admin, as stored
+	// now: an admin completing a service account's connect must still be one.
+	IsUserActiveAdmin(ctx context.Context, userID string) (bool, error)
+}
+
+// Accounts is identity's view of service accounts (over identity's root package): an admin
+// connects a server for one.
+type Accounts interface {
+	// ServiceAccount is the principal of an enabled service account (its groups decide which
+	// servers it may use); a not_found domain error (`service account not found`) for an unknown
+	// id, a person or a disabled account.
+	ServiceAccount(ctx context.Context, id string) (Principal, error)
 }
 
 // Deps is what the use cases need. The composition fills it.
@@ -300,6 +313,8 @@ type Deps struct {
 	// disabled stores nothing, and the identity.user_disabled handler removes everything of a
 	// person still disabled.
 	People People
+	// Accounts looks up the service account an admin connects a server for.
+	Accounts Accounts
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

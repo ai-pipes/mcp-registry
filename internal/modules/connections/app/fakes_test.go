@@ -435,13 +435,14 @@ func (p *fakePending) Insert(c context.Context, pc domain.PendingConnect) error 
 	return nil
 }
 
-func (p *fakePending) Consume(c context.Context, state, userID string) (*domain.PendingConnect, error) {
+// Consume is the store's `... where state = $1 and coalesce(started_by, user_id) = $2`.
+func (p *fakePending) Consume(c context.Context, state, callerID string) (*domain.PendingConnect, error) {
 	p.v.check(c, "pending.consume")
 	p.j.add("pending.consume")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pc, ok := p.m[state]
-	if !ok || pc.UserID() != userID {
+	if !ok || pc.StartedBy() != callerID {
 		return nil, nil
 	}
 	delete(p.m, state)
@@ -744,7 +745,8 @@ func (d *fakeDirectory) PersonalServersFor(c context.Context, p identity.Princip
 		if s.disabled {
 			continue
 		}
-		if len(s.groups) > 0 && !slices.ContainsFunc(s.groups, func(g string) bool { return slices.Contains(p.Groups, g) }) {
+		// As the catalog: an admin may use any active server.
+		if p.Role != identity.RoleAdmin && len(s.groups) > 0 && !slices.ContainsFunc(s.groups, func(g string) bool { return slices.Contains(p.Groups, g) }) {
 			continue
 		}
 		if s.kind != catalog.AuthOAuthUser && s.kind != catalog.AuthPATUser {
@@ -859,18 +861,22 @@ type harness struct {
 	audit   *fakeAudit
 	pkce    *fakePkce
 	people  *fakePeople
+	accts   *fakeAccounts
 }
 
-// fakePeople is identity's answer to "is this person enabled now": everyone is, unless disabled.
+// fakePeople is identity's answer to "is this person enabled now": everyone is, unless disabled;
+// and "is this person an enabled admin now": the ids in admins that are not disabled.
 type fakePeople struct {
 	mu       sync.Mutex
 	disabled map[string]bool
+	admins   map[string]bool
 	// err makes every check fail.
 	err error
 }
 
 func (p *fakePeople) disable(id string) { p.mu.Lock(); p.disabled[id] = true; p.mu.Unlock() }
 func (p *fakePeople) enable(id string)  { p.mu.Lock(); delete(p.disabled, id); p.mu.Unlock() }
+func (p *fakePeople) demote(id string)  { p.mu.Lock(); delete(p.admins, id); p.mu.Unlock() }
 
 func (p *fakePeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
 	p.mu.Lock()
@@ -881,13 +887,59 @@ func (p *fakePeople) IsUserEnabled(_ context.Context, id string) (bool, error) {
 	return !p.disabled[id], nil
 }
 
+func (p *fakePeople) IsUserActiveAdmin(_ context.Context, id string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return false, p.err
+	}
+	return p.admins[id] && !p.disabled[id], nil
+}
+
+// fakeAccounts is identity's ServiceAccountPrincipal: the enabled service accounts by id.
+type fakeAccounts struct {
+	mu       sync.Mutex
+	accounts map[string]identity.Principal
+	disabled map[string]bool
+	err      error
+	calls    int
+}
+
+func (a *fakeAccounts) ServiceAccount(_ context.Context, id string) (identity.Principal, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls++
+	if a.err != nil {
+		return identity.Principal{}, a.err
+	}
+	p, ok := a.accounts[id]
+	if !ok || a.disabled[id] {
+		return identity.Principal{}, kernel.NewDomainError("not_found", "service account not found")
+	}
+	return p, nil
+}
+
+func (a *fakeAccounts) disable(id string) { a.mu.Lock(); a.disabled[id] = true; a.mu.Unlock() }
+
+func adminWho(userID string) identity.Principal {
+	return identity.Principal{UserID: userID, Name: userID, Role: identity.RoleAdmin, Groups: []string{}, Via: identity.ViaSession}
+}
+
+var (
+	// root and root2 are admins; svc is a service account in the group bots.
+	root  = adminWho("root")
+	root2 = adminWho("root2")
+	svc   = who("svc", "bots")
+)
+
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	j, v := &journal{}, &violations{strict: true}
 	h := &harness{t: t, j: j, v: v, clock: &fakeClock{t: t0}, box: newBox(1)}
 	h.store = newStore(j, v)
 	h.store.now = h.clock.Now
-	h.people = &fakePeople{disabled: map[string]bool{}}
+	h.people = &fakePeople{disabled: map[string]bool{}, admins: map[string]bool{"root": true, "root2": true}}
+	h.accts = &fakeAccounts{accounts: map[string]identity.Principal{"svc": svc}, disabled: map[string]bool{}}
 	h.pending = newPending(j, v)
 	h.oauth = newOAuth(j, v)
 	h.dir = &fakeDirectory{j: j, v: v}
@@ -908,7 +960,7 @@ func newHarness(t *testing.T) *harness {
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
 		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
-		People: h.people, RedirectURI: "https://mcp.example.com/api/connections/callback",
+		People: h.people, Accounts: h.accts, RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h
 }

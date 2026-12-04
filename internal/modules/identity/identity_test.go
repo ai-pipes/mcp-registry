@@ -329,6 +329,25 @@ func TestIsUserActiveAdmin(t *testing.T) {
 	}
 }
 
+func TestServiceAccountPrincipal(t *testing.T) {
+	s := newSetup()
+	s.deps.Users = users{
+		"svc": {ID: "svc", Name: "CI", Role: domain.RoleMember, Kind: domain.KindService, Groups: []string{"ops"}},
+		"off": {ID: "off", Name: "Off", Role: domain.RoleMember, Kind: domain.KindService, Disabled: true},
+		"u1":  {ID: "u1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"g"}},
+	}
+	p, err := identity.New(s.deps).ServiceAccountPrincipal(context.Background(), "svc")
+	if err != nil || p.UserID != "svc" || len(p.Groups) != 1 || p.Groups[0] != "ops" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, id := range []string{"off", "u1", "gone"} {
+		_, err := identity.New(s.deps).ServiceAccountPrincipal(context.Background(), id)
+		if de, ok := kernel.AsDomainError(err); !ok || de.Code != "not_found" || err.Error() != "service account not found" {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+}
+
 var _ kernel.Clock = clock{}
 
 type failingSessions struct {

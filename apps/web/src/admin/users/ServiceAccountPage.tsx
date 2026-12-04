@@ -4,7 +4,7 @@ import { ArrowLeftIcon, PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '@/api/client.ts';
-import { queryKeys, useUsers, useUserTokens } from '@/api/queries.ts';
+import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -13,6 +13,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  ConnectionsTable,
+  useConnectCallback,
+  type ConnectionsTarget,
+} from '@/connections/ConnectionsTable.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
@@ -114,6 +119,40 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
   );
 }
 
+/**
+ * The account's connections (`/api/users/:id/connections`): the same table as `/connections`,
+ * managed by the admin. The OAuth callback returns here with `?connected=` or `?error=`.
+ */
+function ServiceAccountConnections({ account }: { account: UserSummary }) {
+  const connections = useUserConnections(account.id);
+  const [failure, setFailure] = useState<unknown>(null);
+  const callbackError = useConnectCallback(connections);
+  const target: ConnectionsTarget = {
+    base: `/api/users/${encodeURIComponent(account.id)}/connections`,
+    listKey: queryKeys.userConnections(account.id),
+  };
+  let body;
+  if (connections.isError) body = <ErrorAlert error={connections.error} />;
+  else if (connections.data === undefined) body = <Skeleton className="h-16 w-full" />;
+  else if (connections.data.length === 0)
+    body = <p className="text-muted-foreground">{t.noConnections}</p>;
+  else
+    body = <ConnectionsTable connections={connections.data} target={target} onError={setFailure} />;
+  return (
+    <section aria-labelledby={`${account.id}-connections`} className="flex flex-col gap-2">
+      <h2 id={`${account.id}-connections`} className="text-lg font-semibold">
+        {t.connections}
+      </h2>
+      <p className="text-sm text-muted-foreground">{t.connectionsHint}</p>
+      {callbackError !== null && (
+        <ErrorAlert title={strings.connections.errorTitle} message={callbackError} />
+      )}
+      {failure !== null && <ErrorAlert title={strings.connections.errorTitle} error={failure} />}
+      {body}
+    </section>
+  );
+}
+
 function DisableSwitch({ account }: { account: UserSummary }) {
   const setDisabled = useSetDisabled({ disabled: t.disabledToast, enabled: t.enabledToast });
   if (account.disabled) {
@@ -180,6 +219,7 @@ export function ServiceAccountPage() {
           </dl>
           <GroupsEditor key={formatGroups(account.groups)} account={account} />
           <ServiceAccountTokens account={account} />
+          {!account.disabled && <ServiceAccountConnections account={account} />}
         </>
       );
     }
