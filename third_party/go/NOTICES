@@ -1149,7 +1149,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
-golang.org/x/net v0.60.0 - BSD-3-Clause
+golang.org/x/net v0.63.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -1206,42 +1206,42 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ================================================================================
-golang.org/x/oauth2 v0.36.0 - BSD-3-Clause
+golang.org/x/oauth2 v0.38.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/sync v0.24.0 - BSD-3-Clause
+golang.org/x/sync v0.25.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/sys v0.49.0 - BSD-3-Clause
+golang.org/x/sys v0.50.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/term v0.47.0 - BSD-3-Clause
+golang.org/x/term v0.48.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/text v0.43.0 - BSD-3-Clause
+golang.org/x/text v0.44.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
 golang.org/x/time v0.15.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
 ================================================================================
 Go standard library and runtime (https://go.dev) - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.60.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.63.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.60.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.63.0 - BSD-3-Clause above
