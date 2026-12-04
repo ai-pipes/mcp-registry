@@ -1,9 +1,9 @@
-import { AuthMethods } from '@mcp/contracts';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
+import { useAuthMethods } from '@/api/queries.ts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -111,12 +111,7 @@ export function LinkLogin() {
 
   // The server may have sign-in links switched off (LOGIN_LINKS=off): then the code is dropped
   // without any request. A methods request that fails counts as links on; the server decides.
-  const methods = useQuery({
-    queryKey: ['auth', 'methods'],
-    queryFn: () => api.get('/api/auth/methods', AuthMethods),
-    retry: false,
-    enabled: phase === 'waiting',
-  });
+  const methods = useAuthMethods({ enabled: phase === 'waiting' });
   const linksOff = methods.data?.links === false;
 
   useEffect(() => {

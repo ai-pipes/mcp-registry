@@ -1,7 +1,5 @@
-import { AuthMethods } from '@mcp/contracts';
-import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { api } from '@/api/client.ts';
+import { useAuthMethods } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,11 +28,7 @@ export function LoginPage({ returnTo }: { returnTo: string }) {
   useSystemTheme();
   const [params] = useSearchParams();
   // No answer (yet, or failed) is treated as SSO: the button is the safe default.
-  const methods = useQuery({
-    queryKey: ['auth', 'methods'],
-    queryFn: () => api.get('/api/auth/methods', AuthMethods),
-    retry: false,
-  });
+  const methods = useAuthMethods();
   const code = params.get('loginError');
   const href = `/api/auth/login?returnTo=${encodeURIComponent(safeReturnTo(returnTo))}`;
   return (

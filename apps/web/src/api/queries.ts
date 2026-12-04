@@ -1,5 +1,6 @@
 import {
   AdminToolList,
+  AuthMethods,
   CatalogResponse,
   ConnectionSummary,
   ServerList,
@@ -12,6 +13,7 @@ import { z } from 'zod';
 import { api } from './client.ts';
 
 export const queryKeys = {
+  authMethods: ['auth', 'methods'] as const,
   tokens: ['tokens'] as const,
   connections: ['connections'] as const,
   catalog: ['catalog'] as const,
@@ -22,6 +24,18 @@ export const queryKeys = {
   userTokens: (id: string) => ['users', id, 'tokens'] as const,
   userConnections: (id: string) => ['users', id, 'connections'] as const,
 };
+
+/**
+ * The server's sign-in methods (public). No retry: the sign-in page and the link handler each treat
+ * a failed answer as their safe default. `enabled` lets a caller ask only when it needs the answer.
+ */
+export const useAuthMethods = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: queryKeys.authMethods,
+    queryFn: () => api.get('/api/auth/methods', AuthMethods),
+    retry: false,
+    enabled,
+  });
 
 /** An admin's view of one service account's connections. */
 export const useUserConnections = (id: string) =>
