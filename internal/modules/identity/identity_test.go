@@ -163,7 +163,7 @@ func auth(v string) func(*http.Request) {
 }
 
 func sess(v string) func(*http.Request) {
-	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "mcp_session", Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
+	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: identity.SessionCookieName(false), Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
 }
 
 func echo(w http.ResponseWriter, r *http.Request) {
@@ -422,7 +422,7 @@ func TestSessionIDLengthLimit(t *testing.T) {
 func TestSessionIDOfReadsOnlyTheConfiguredName(t *testing.T) {
 	s := newSetup()
 	hostSess := func(v string) func(*http.Request) {
-		return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-mcp_session", Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
+		return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: identity.SessionCookieName(true), Value: v}) } //nolint:gosec // G124: a request cookie, the attributes are the browser's
 	}
 	secure := identity.New(s.deps, identity.Options{CookieSecure: true})
 	plain := identity.New(s.deps, identity.Options{})

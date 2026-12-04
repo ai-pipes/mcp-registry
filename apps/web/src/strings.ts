@@ -54,7 +54,8 @@ export const strings = {
     /** Texts for server error codes that mean something to the person (fixed map). */
     codes: {
       server_conflict: 'This server was changed by someone else. Reload the page.',
-      service_account_exists: 'A service account with this name already exists.',
+      // The sub of the name is taken: by a service account, or by a person.
+      service_account_exists: 'This name is already in use. Choose another.',
     } as Record<string, string>,
   },
   login: {
@@ -86,6 +87,8 @@ export const strings = {
       invalid_link: 'This sign-in link is invalid, expired or already used. Create a new one.',
       rate_limited: 'Too many failed sign-in attempts. Wait a minute and try again.',
       oidc_not_configured: 'Single sign-on is not configured on this server.',
+      // POST /api/auth/link answers not_found only when LOGIN_LINKS=off.
+      not_found: 'Sign-in links are disabled on this server.',
       internal: 'Internal gateway error. Try signing in later.',
       unknown: 'Sign-in failed. Try again.',
     } as Record<string, string>,
@@ -355,6 +358,14 @@ export const strings = {
       'Its tokens are revoked and its connections to services are deleted; after enabling it needs new tokens.',
     disabledToast: 'Service account disabled',
     enabledToast: 'Service account enabled',
+    // The callback's codes that mean something else on an account's page: the admin's session is
+    // fine there (the callback found it), the account is what refused.
+    connectErrors: {
+      unauthenticated:
+        'The connection was not saved: the service account was disabled while it was being connected.',
+      not_found:
+        'The server is not available to this service account, or the account was disabled.',
+    },
   },
   calls: {
     title: 'Call log',

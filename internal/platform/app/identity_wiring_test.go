@@ -157,19 +157,19 @@ func TestComposedPlatformRoutesAreGuarded(t *testing.T) {
 		want               int
 	}{
 		{"audit without a session", "GET", "/api/audit", nil, http.StatusUnauthorized},
-		{"audit as a member", "GET", "/api/audit", cookie("mcp_session", memberCookie), http.StatusForbidden},
+		{"audit as a member", "GET", "/api/audit", cookie(sessionCookie, memberCookie), http.StatusForbidden},
 		{"audit with a token instead of a session", "GET", "/api/audit", func(r *http.Request) { r.Header.Set("Authorization", "Bearer sk_x") }, http.StatusUnauthorized},
 		{"audit, any method, without a session", "DELETE", "/api/audit", nil, http.StatusUnauthorized},
 		{"version without a session", "GET", "/api/version", nil, http.StatusUnauthorized},
-		{"version as a member", "GET", "/api/version", cookie("mcp_session", memberCookie), http.StatusOK},
-		{"version as an admin", "GET", "/api/version", cookie("mcp_session", adminCookie), http.StatusOK},
+		{"version as a member", "GET", "/api/version", cookie(sessionCookie, memberCookie), http.StatusOK},
+		{"version as an admin", "GET", "/api/version", cookie(sessionCookie, adminCookie), http.StatusOK},
 	}
 	for _, c := range cases {
 		if got := e.do(c.method, c.path, "", "198.51.100.1", c.mod).Code; got != c.want {
 			t.Errorf("%s: status %d, want %d", c.name, got, c.want)
 		}
 	}
-	if body := e.do("GET", "/api/version", "", "198.51.100.1", cookie("mcp_session", adminCookie)).Body.String(); body != `{"version":"9.9.9"}` {
+	if body := e.do("GET", "/api/version", "", "198.51.100.1", cookie(sessionCookie, adminCookie)).Body.String(); body != `{"version":"9.9.9"}` {
 		t.Errorf("version body %q", body)
 	}
 }
@@ -181,7 +181,7 @@ func TestOneServiceServesBothModules(t *testing.T) {
 	if e.w.service == nil {
 		t.Fatal("no service")
 	}
-	r := e.do("GET", "/api/auth/me", "", "198.51.100.1", cookie("mcp_session", adminCookie))
+	r := e.do("GET", "/api/auth/me", "", "198.51.100.1", cookie(sessionCookie, adminCookie))
 	if r.Code != http.StatusOK {
 		t.Fatalf("/api/auth/me: %d", r.Code)
 	}
@@ -213,7 +213,7 @@ func TestEachFailureSpendsItsOwnLimiter(t *testing.T) {
 		return ok && de.Code == domain.CodeRateLimited
 	}
 	callback := func(e *wiringEnv, ip, state string) int {
-		return e.do("GET", "/api/auth/callback?code=bad&state="+url.QueryEscape(state), "", ip, cookie("mcp_login", state)).Code
+		return e.do("GET", "/api/auth/callback?code=bad&state="+url.QueryEscape(state), "", ip, cookie(loginCookie, state)).Code
 	}
 
 	t.Run("link attempts: 10 per address, and they do not spend token checks", func(t *testing.T) {

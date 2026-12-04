@@ -43,7 +43,7 @@ func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccoun
 		return domain.User{}, err
 	}
 	if !created {
-		return domain.User{}, domain.Err(domain.CodeServiceAccountExists, `a service account named "`+name+`" already exists`)
+		return domain.User{}, errSubTaken(ctx, deps, name, sub)
 	}
 	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 		ActorID: in.OwnerID,
@@ -54,6 +54,16 @@ func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccoun
 		return domain.User{}, err
 	}
 	return user, nil
+}
+
+// errSubTaken refuses a service account whose sub is taken: by another service account (the
+// usual case, a repeated name), or by a person, which the text then does not call a service
+// account. A failed read of the holder gives the service account's text.
+func errSubTaken(ctx context.Context, deps Deps, name, sub string) *domain.Error {
+	if holder, err := deps.Users.FindBySub(ctx, sub); err == nil && holder != nil && !domain.IsServiceAccount(holder) {
+		return domain.Err(domain.CodeServiceAccountExists, `the name "`+name+`" is taken: its sub "`+sub+`" is already in use`)
+	}
+	return domain.Err(domain.CodeServiceAccountExists, `a service account named "`+name+`" already exists`)
 }
 
 // errNoServiceAccount answers an id that is not a service account: unknown, or a person.

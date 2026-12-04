@@ -254,7 +254,8 @@ func requireEnabled(ctx context.Context, d Deps, userID string) error {
 // commits after the check after the write is the event's: its handler sees the row. Whenever the
 // connection is not kept, its grant is revoked where Disconnect would revoke it (revokeRemoved, the
 // deleted row's tokens when it was renewed meanwhile; failures ignored; nothing for a PAT), also
-// when the check before the write fails or the delete after it fails. A disabled person is answered
+// when the check before the write fails, the write itself fails (lock, upsert or commit) or the
+// delete after it fails. A disabled person is answered
 // unauthenticated (the session guard's answer), a failed check with its error. Nothing here is
 // audited.
 func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
@@ -263,6 +264,10 @@ func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
 		return disabledAsUnauthenticated(err)
 	}
 	if err := writeConnection(ctx, d, c); err != nil {
+		// Not stored (the lock, the upsert or the commit failed): the grant the provider just issued
+		// would otherwise stay live with nobody holding it. A commit that did land but reported a
+		// failure leaves a row with a revoked token, which the next call expires (reconnect).
+		_ = revokeRemoved(ctx, d, c)
 		return err
 	}
 	checkErr := requireEnabled(ctx, d, c.UserID())

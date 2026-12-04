@@ -126,6 +126,35 @@ func TestServiceAccountRoutesAreForAdmins(t *testing.T) {
 	}
 }
 
+// A body that is not JSON (or not an object) is refused before any use case runs: for a member
+// the admin guard answers first, for an admin the decoder.
+func TestServiceAccountRoutesRefuseABrokenBody(t *testing.T) {
+	e := newEnv(t, false, true)
+	admin, _ := e.signIn("root", true)
+	member, _ := e.signIn("mia", false)
+	svc := e.serviceAccount("CI Bot")
+	e.f.Audit.Entries = nil
+	for _, path := range []struct{ method, path string }{
+		{"POST", "/api/users/service-accounts"},
+		{"PUT", "/api/users/" + svc.ID + "/groups"},
+		{"POST", "/api/users/" + svc.ID + "/tokens"},
+	} {
+		for _, c := range []struct{ body, msg string }{
+			{`{`, "body is not valid JSON"},
+			{`{"name":`, "body is not valid JSON"},
+			{`[]`, "invalid type"},
+			{`"x"`, "invalid type"},
+		} {
+			wantError(t, e.do(path.method, path.path, c.body, withCookie(member)), 403, "forbidden", "admin only")
+			wantError(t, e.do(path.method, path.path, c.body, withCookie(admin)), 422, "invalid_request", c.msg)
+		}
+	}
+	if len(e.f.Store.tokens) != 0 || len(e.f.Store.users) != 3 || len(e.f.Audit.Entries) != 0 ||
+		len(e.f.Store.userByID(svc.ID).Groups) != 0 {
+		t.Fatalf("a broken body wrote: users %d, tokens %d, audit %+v", len(e.f.Store.users), len(e.f.Store.tokens), e.f.Audit.Entries)
+	}
+}
+
 // serviceAccount creates a service account as the CLI does.
 func (e *env) serviceAccount(name string) domain.User {
 	e.t.Helper()

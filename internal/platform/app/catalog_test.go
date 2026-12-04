@@ -101,11 +101,11 @@ func TestEveryCatalogRouteOfTheComposedServerIsGuarded(t *testing.T) {
 		}
 		// A token next to a valid admin session is refused too (as in TypeScript: the web API
 		// takes the cookie alone).
-		both := func(q *http.Request) { sessionOf("mcp_session", adminCookie)(q); withToken(q) }
+		both := func(q *http.Request) { sessionOf(sessionCookie, adminCookie)(q); withToken(q) }
 		if got := do(both); got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), tokenRefusal) {
 			t.Errorf("%s %s with a token and an admin session: %d %s, want 401 %q", r.Method, r.Path, got.Code, got.Body, tokenRefusal)
 		}
-		member := do(sessionOf("mcp_session", memberCookie)).Code
+		member := do(sessionOf(sessionCookie, memberCookie)).Code
 		if isAdminRoute && member != http.StatusForbidden {
 			t.Errorf("%s %s as a member: %d, want 403", r.Method, r.Path, member)
 		}
@@ -114,7 +114,7 @@ func TestEveryCatalogRouteOfTheComposedServerIsGuarded(t *testing.T) {
 		}
 		// An admin passes the guards: whatever the handler answers over empty repositories
 		// (a not-found, a validation error, a list), it is neither a refusal nor a crash.
-		if got := do(sessionOf("mcp_session", adminCookie)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
+		if got := do(sessionOf(sessionCookie, adminCookie)).Code; got == http.StatusUnauthorized || got == http.StatusForbidden || got >= 500 {
 			t.Errorf("%s %s as an admin: %d", r.Method, r.Path, got)
 		}
 	}
@@ -132,7 +132,7 @@ func TestUnknownPathsUnderTheServersPrefixAreGuarded(t *testing.T) {
 	if got := e.do("GET", "/api/catalog/x", "", "198.51.100.1", nil).Code; got != http.StatusNotFound {
 		t.Errorf("GET /api/catalog/x without a session: %d, want 404", got)
 	}
-	if got := e.do("DELETE", "/api/servers/gitea", "", "198.51.100.1", sessionOf("mcp_session", memberCookie)).Code; got != http.StatusForbidden {
+	if got := e.do("DELETE", "/api/servers/gitea", "", "198.51.100.1", sessionOf(sessionCookie, memberCookie)).Code; got != http.StatusForbidden {
 		t.Errorf("DELETE /api/servers/gitea as a member: %d, want 403", got)
 	}
 }
@@ -140,7 +140,7 @@ func TestUnknownPathsUnderTheServersPrefixAreGuarded(t *testing.T) {
 // The platform's middleware covers the catalog routes: Origin and the body limit.
 func TestPlatformMiddlewareAppliesToCatalogRoutes(t *testing.T) {
 	e := newWiringEnv(t)
-	admin := sessionOf("mcp_session", adminCookie)
+	admin := sessionOf(sessionCookie, adminCookie)
 	foreign := func(r *http.Request) { admin(r); r.Header.Set("Origin", "https://evil.example") }
 	if got := e.do("POST", "/api/servers", `{}`, "198.51.100.1", foreign).Code; got != http.StatusForbidden {
 		t.Errorf("a foreign Origin: %d, want 403", got)

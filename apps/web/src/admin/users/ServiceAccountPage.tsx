@@ -4,6 +4,7 @@ import { ArrowLeftIcon, PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '@/api/client.ts';
+import { isApiError } from '@/api/errors.ts';
 import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -44,8 +45,11 @@ function useSetGroups(id: string) {
 function GroupsEditor({ account }: { account: UserSummary }) {
   const id = useId();
   const hintId = `${id}-hint`;
+  const errorId = `${id}-error`;
   const [text, setText] = useState(formatGroups(account.groups));
   const save = useSetGroups(account.id);
+  // A refused group (422) is shown under the field; other failures above the page's sections.
+  const refused = save.isError && isApiError(save.error) && save.error.status === 422;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -61,7 +65,8 @@ function GroupsEditor({ account }: { account: UserSummary }) {
           className="max-w-md"
           value={text}
           placeholder={t.groupsPlaceholder}
-          aria-describedby={hintId}
+          aria-invalid={refused || undefined}
+          aria-describedby={refused ? `${hintId} ${errorId}` : hintId}
           onChange={(e) => setText(e.target.value)}
         />
         <Button type="submit" variant="outline" disabled={save.isPending}>
@@ -71,7 +76,12 @@ function GroupsEditor({ account }: { account: UserSummary }) {
       <p id={hintId} className="text-sm text-muted-foreground">
         {t.groupsHint}
       </p>
-      {save.isError && <ErrorAlert error={save.error} />}
+      {refused && (
+        <p id={errorId} className="text-sm text-destructive">
+          {save.error.message}
+        </p>
+      )}
+      {save.isError && !refused && <ErrorAlert error={save.error} />}
     </form>
   );
 }
@@ -130,12 +140,17 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
 
 /**
  * The account's connections (`/api/users/:id/connections`): the same table as `/connections`,
- * managed by the admin. The OAuth callback returns here with `?connected=` or `?error=`.
+ * managed by the admin. The OAuth callback returns here with `?connected=` or `?error=`; for a
+ * disabled account (which has no connections to list) only that error is shown.
  */
 function ServiceAccountConnections({ account }: { account: UserSummary }) {
-  const connections = useUserConnections(account.id);
+  const connections = useUserConnections(account.id, { enabled: !account.disabled });
   const [failure, setFailure] = useState<unknown>(null);
-  const callbackError = useConnectCallback(connections);
+  const callbackError = useConnectCallback(connections, t.connectErrors);
+  const callbackAlert = callbackError !== null && (
+    <ErrorAlert title={strings.connections.errorTitle} message={callbackError} />
+  );
+  if (account.disabled) return callbackAlert;
   const target: ConnectionsTarget = {
     base: `/api/users/${encodeURIComponent(account.id)}/connections`,
     listKey: queryKeys.userConnections(account.id),
@@ -153,9 +168,7 @@ function ServiceAccountConnections({ account }: { account: UserSummary }) {
         {t.connections}
       </h2>
       <p className="text-sm text-muted-foreground">{t.connectionsHint}</p>
-      {callbackError !== null && (
-        <ErrorAlert title={strings.connections.errorTitle} message={callbackError} />
-      )}
+      {callbackAlert}
       {failure !== null && <ErrorAlert title={strings.connections.errorTitle} error={failure} />}
       {body}
     </section>
@@ -228,7 +241,7 @@ export function ServiceAccountPage() {
           </dl>
           <GroupsEditor key={formatGroups(account.groups)} account={account} />
           <ServiceAccountTokens account={account} />
-          {!account.disabled && <ServiceAccountConnections account={account} />}
+          <ServiceAccountConnections account={account} />
         </>
       );
     }

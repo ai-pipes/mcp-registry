@@ -152,6 +152,17 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 
 	now := deps.Clock.Now()
 	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now})
+	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
+		// A service account of this sub was created after FindBySub: refused as above, without
+		// its id (the read did not see it), with the sub instead.
+		if err := deps.Audit.Record(ctx, kernel.AuditEntry{
+			Action: "auth.login_failed",
+			Meta:   map[string]any{"reason": "service_account", "sub": claims.Sub},
+		}); err != nil {
+			return OIDCLoginResult{}, err
+		}
+		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
+	}
 	if err != nil {
 		return OIDCLoginResult{}, err
 	}
@@ -196,15 +207,24 @@ func suspendAccess(ctx context.Context, deps Deps, userID string) error {
 	})
 }
 
-// auditRestored records that a sign-in lifted a suspension; before is the person as read before
-// the sign-in's write cleared it (nil for a new person: nothing to restore).
+// auditRestored records that a sign-in (or create-user, via "cli") lifted a suspension; before is
+// the person as read before the write cleared it (nil for a new person: nothing to restore). A
+// sign-in is the person's own act (actor the person); create-user is the operator's, who has no
+// id: no actor, the person as the target.
 func auditRestored(ctx context.Context, deps Deps, before *domain.User, via string) error {
 	if !domain.IsAccessSuspended(before) {
 		return nil
 	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{
+	entry := kernel.AuditEntry{
 		ActorID: ptr(before.ID),
 		Action:  "auth.access_restored",
 		Meta:    map[string]any{"via": via},
-	})
+	}
+	if via == viaCLI {
+		entry.ActorID, entry.Target = nil, ptr(before.ID)
+	}
+	return deps.Audit.Record(ctx, entry)
 }
+
+// viaCLI is the via of what an operator's command did (create-user).
+const viaCLI = "cli"

@@ -55,6 +55,7 @@ OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRE
 - A database kept with a lost or replaced key makes the server refuse to start (the key check above; see the recovery steps in the README). With the quick start, losing the `secrets` volume while keeping `pgdata` also generates a new database password, so the app cannot connect to Postgres either.
 - Postgres is not published to the host; only the app is, and by default on `127.0.0.1` only (`BIND_ADDRESS=0.0.0.0` exposes it; do that only with a real `PUBLIC_URL` behind HTTPS).
 - The session cookie keeps the `Secure` flag by default. Chrome and Firefox accept it on `http://localhost`; Safari does not, and plain http on a LAN address needs `COOKIE_SECURE=false`. Run anything beyond localhost behind HTTPS.
+- With `COOKIE_SECURE=true` (the default) the cookies carry the browser-enforced prefixes: the session is `__Host-mcp_session` (only from a secure origin, `Path=/`, no `Domain`, so another host of the same site cannot set or overwrite it) and the sign-in binding `__Secure-mcp_login`. With `COOKIE_SECURE=false` they are `mcp_session` and `mcp_login`, without that protection. The server reads the session only under the name of the current setting, so switching the setting signs everyone out once; the sessions stored under the other name are not ended on the server (see the CHANGELOG of 2.2.1).
 
 ### Out of scope
 

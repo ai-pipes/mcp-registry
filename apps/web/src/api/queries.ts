@@ -38,9 +38,10 @@ export const useAuthMethods = ({ enabled = true }: { enabled?: boolean } = {}) =
   });
 
 /** An admin's view of one service account's connections. */
-export const useUserConnections = (id: string) =>
+export const useUserConnections = (id: string, { enabled = true }: { enabled?: boolean } = {}) =>
   useQuery({
     queryKey: queryKeys.userConnections(id),
+    enabled,
     queryFn: () =>
       api.get(`/api/users/${encodeURIComponent(id)}/connections`, z.array(ConnectionSummary)),
   });

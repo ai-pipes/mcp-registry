@@ -181,8 +181,12 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 		Action: "user.provision",
 		Target: ptr(user.ID),
-		Meta:   map[string]any{"via": "cli", "role": string(role), "created": created},
+		Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
 	}); err != nil {
+		return ProvisionResult{}, err
+	}
+	// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
+	if err := auditRestored(ctx, deps, existing, viaCLI); err != nil {
 		return ProvisionResult{}, err
 	}
 	return ProvisionResult{ID: user.ID, Role: user.Role, Created: created}, nil

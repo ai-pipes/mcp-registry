@@ -208,12 +208,18 @@ export function ConnectionsTable({
   );
 }
 
+const noTexts: Partial<Record<ConnectCallbackError, string>> = {};
+
 /**
  * The OAuth callback lands on the page with `?connected=<server>` or `?error=<code>`: a toast
  * naming a server the list knows (never the raw text of the URL) or the returned error text, shown
- * once; then the query string is cleared. Returns the error text to show.
+ * once; then the query string is cleared. Returns the error text to show. `texts` replaces the
+ * text of some codes on a page where they mean something else.
  */
-export function useConnectCallback(connections: UseQueryResult<ConnectionSummary[]>) {
+export function useConnectCallback(
+  connections: UseQueryResult<ConnectionSummary[]>,
+  texts: Partial<Record<ConnectCallbackError, string>> = noTexts,
+) {
   const [params, setParams] = useSearchParams();
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const connectedSlug = params.get('connected');
@@ -222,14 +228,24 @@ export function useConnectCallback(connections: UseQueryResult<ConnectionSummary
     if (connectedSlug === null && errorCode === null) return;
     if (errorCode !== null) {
       const known = ConnectCallbackError.safeParse(errorCode);
-      setCallbackError(t.errors[known.success ? known.data : 'exchange_failed']);
+      const code = known.success ? known.data : 'exchange_failed';
+      setCallbackError(texts[code] ?? t.errors[code]);
     }
     if (connectedSlug !== null) {
-      if (connections.isPending) return; // wait for the list to name the server
+      // Wait for the list to name the server, unless it is not read at all (a disabled account).
+      if (connections.isPending && connections.fetchStatus !== 'idle') return;
       const name = connections.data?.find((c) => c.server === connectedSlug)?.name;
       if (name !== undefined) notify.success(t.connected(name));
     }
     setParams({}, { replace: true });
-  }, [connectedSlug, errorCode, connections.data, connections.isPending, setParams]);
+  }, [
+    connectedSlug,
+    errorCode,
+    connections.data,
+    connections.isPending,
+    connections.fetchStatus,
+    setParams,
+    texts,
+  ]);
   return callbackError;
 }

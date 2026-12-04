@@ -51,4 +51,11 @@ describe('LoginPage', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Single sign-on is not configured on this server.');
   });
+
+  it('says sign-in links are disabled when the link was refused as not_found', async () => {
+    // POST /api/auth/link answers not_found only with LOGIN_LINKS=off.
+    renderWithApp(<LoginPage returnTo="/" />, { route: '/?loginError=not_found' });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Sign-in links are disabled on this server.');
+  });
 });
