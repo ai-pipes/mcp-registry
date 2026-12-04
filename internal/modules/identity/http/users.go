@@ -18,6 +18,8 @@ type userSummary struct {
 	LastLoginAt *string  `json:"lastLoginAt"`
 	// AccessSuspendedAt is when a refused sign-in suspended the person; null when it is not.
 	AccessSuspendedAt *string `json:"accessSuspendedAt"`
+	// Kind is "person" or "service" (a service account).
+	Kind string `json:"kind"`
 }
 
 type setDisabledRequest struct {
@@ -43,7 +45,7 @@ func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 		out = append(out, userSummary{
 			ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
 			Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
-			AccessSuspendedAt: isoPtr(u.AccessSuspendedAt),
+			AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

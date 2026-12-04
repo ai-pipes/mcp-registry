@@ -101,11 +101,20 @@ func TestFrozenSchemaRefusesTheNewField(t *testing.T) {
 	if harness.ValidateSchema("2.1.0:UserSummary", []byte(user+`,"accessSuspendedAt":null}`)) == nil {
 		t.Fatal("frozen UserSummary accepts accessSuspendedAt")
 	}
-	if err := harness.ValidateSchema("UserSummary", []byte(user+`,"accessSuspendedAt":"s"}`)); err != nil {
-		t.Fatalf("current UserSummary refuses accessSuspendedAt: %v", err)
+	if err := harness.ValidateSchema("UserSummary", []byte(user+`,"accessSuspendedAt":"s","kind":"service"}`)); err != nil {
+		t.Fatalf("current UserSummary refuses accessSuspendedAt and kind: %v", err)
 	}
-	if harness.ValidateSchema("UserSummary", []byte(user+`}`)) == nil {
+	if harness.ValidateSchema("UserSummary", []byte(user+`,"kind":"person"}`)) == nil {
 		t.Fatal("current UserSummary accepts a body without accessSuspendedAt")
+	}
+	if harness.ValidateSchema("UserSummary", []byte(user+`,"accessSuspendedAt":null}`)) == nil {
+		t.Fatal("current UserSummary accepts a body without kind")
+	}
+	if harness.ValidateSchema("UserSummary", []byte(user+`,"accessSuspendedAt":null,"kind":"robot"}`)) == nil {
+		t.Fatal("current UserSummary accepts kind robot")
+	}
+	if harness.ValidateSchema("2.1.0:UserSummary", []byte(user+`,"kind":"person"}`)) == nil {
+		t.Fatal("frozen UserSummary accepts kind")
 	}
 	for _, bad := range []string{"../schemas-2.1.0/TokenSummary", "2.1.0:../schemas/TokenSummary", "2.1.0:", "2.1.0:2.1.0:TokenSummary", "x:TokenSummary"} {
 		if harness.ValidateSchema(bad, []byte(`{}`)) == nil {

@@ -178,6 +178,72 @@ func TestUsers(t *testing.T) {
 	_ = b
 }
 
+func TestServiceAccounts(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	owner := newUser(t, a, "owner")
+	if owner.Kind != domain.KindPerson || owner.OwnerID != nil {
+		t.Fatalf("person = %+v", owner)
+	}
+	at := t0.Add(time.Minute)
+	svc, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{
+		Sub: "svc-ci-bot", Name: "CI Bot", Groups: []string{"ops"}, OwnerID: &owner.ID, At: at,
+	})
+	if err != nil || !created {
+		t.Fatalf("created = %v, err = %v", created, err)
+	}
+	if svc.Kind != domain.KindService || svc.OwnerID == nil || *svc.OwnerID != owner.ID || svc.Role != domain.RoleMember ||
+		svc.LastLoginAt != nil || svc.Email != nil || !svc.CreatedAt.Equal(at) || !reflect.DeepEqual(svc.Groups, []string{"ops"}) ||
+		svc.Disabled || svc.AccessSuspendedAt != nil {
+		t.Fatalf("service account = %+v", svc)
+	}
+	if got := must(a.Users.FindBySub(ctx, "svc-ci-bot")); got == nil || !reflect.DeepEqual(*got, svc) {
+		t.Fatalf("read back = %+v, want %+v", got, svc)
+	}
+	// From the CLI: no owner.
+	cli, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-deploy", Name: "deploy", Groups: []string{}, At: at})
+	if err != nil || !created || cli.OwnerID != nil || cli.Groups == nil {
+		t.Fatalf("cli = %+v, created %v, err %v", cli, created, err)
+	}
+	// A taken sub, by a service account or by a person: false, nothing written.
+	for _, sub := range []string{"svc-ci-bot", "owner"} {
+		_, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: sub, Name: "Other", At: at})
+		if err != nil || created {
+			t.Fatalf("%s: created = %v, err = %v", sub, created, err)
+		}
+	}
+	if got := must(a.Users.FindBySub(ctx, "owner")); got.Kind != domain.KindPerson || got.Name != owner.Name {
+		t.Fatalf("the person changed: %+v", got)
+	}
+	// A login upsert never turns a service account into a person.
+	_, err = a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: "svc-ci-bot", Name: "Mallory", Groups: []string{"admins"}}, Role: domain.RoleAdmin, At: at,
+	})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeServiceAccount {
+		t.Fatalf("upsert of a service account sub: %v", err)
+	}
+	if got := must(a.Users.FindBySub(ctx, "svc-ci-bot")); !reflect.DeepEqual(*got, svc) {
+		t.Fatalf("the upsert changed the service account: %+v", got)
+	}
+	// The kind is checked by the database; the owner is cleared when that row goes.
+	if _, err := pool.Exec(ctx, `update identity.users set kind = 'robot' where id = $1`, svc.ID); err == nil {
+		t.Fatal("kind 'robot' was accepted")
+	}
+	if _, err := pool.Exec(ctx, `delete from identity.users where id = $1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); got.OwnerID != nil {
+		t.Fatalf("owner_id after the owner was deleted = %v", *got.OwnerID)
+	}
+	if list := must(a.Users.List(ctx)); len(list) != 2 || list[0].Kind != domain.KindService {
+		t.Fatalf("list = %+v", list)
+	}
+	pool.Close()
+	if _, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-x", Name: "x", At: at}); err == nil {
+		t.Fatal("CreateServiceAccount on a closed pool must fail")
+	}
+}
+
 func newUserAt(t *testing.T, a Adapters, sub, name string, at time.Time) domain.User {
 	t.Helper()
 	u, err := a.Users.UpsertFromLogin(context.Background(), app.UpsertLogin{

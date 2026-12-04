@@ -19,18 +19,19 @@ type pgUserRepository struct{ pool *pgxpool.Pool }
 
 var _ app.UserRepository = (*pgUserRepository)(nil)
 
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at`
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
-	var role string
+	var role, kind string
 	var groups []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID)
 	if err != nil {
 		return domain.User{}, err
 	}
 	u.Role = domain.Role(role)
+	u.Kind = domain.Kind(kind)
 	u.Groups = domain.CopyGroups(groups)
 	u.CreatedAt = created.UTC()
 	u.LastLoginAt = utcPtr(u.LastLoginAt)
@@ -50,18 +51,43 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 }
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
-// created_at, and clears access_suspended_at in the same statement.
+// created_at, and clears access_suspended_at in the same statement. The row of a service account is
+// never updated (the use cases refuse its sub before; a service account created in between is
+// refused here): no row comes back, which is the service_account refusal.
 func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (domain.User, error) {
 	at := us(in.At)
-	return scanUser(r.pool.QueryRow(ctx, `
+	u, err := scanUser(r.pool.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
         set name = excluded.name, email = excluded.email, groups = excluded.groups,
             role = excluded.role, last_login_at = excluded.last_login_at,
             access_suspended_at = null
+        where identity.users.kind = 'person'
       returning `+userColumns,
 		in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
+	}
+	return u, err
+}
+
+// CreateServiceAccount inserts a service account unless its sub is taken; on a conflict nothing
+// is written and created is false.
+func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	u, err := scanUser(r.pool.QueryRow(ctx, `
+      insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, owner_id)
+      values ($1, $2, null, $3, 'member', $4, null, 'service', $5::uuid)
+      on conflict (oidc_sub) do nothing
+      returning `+userColumns,
+		in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, false, nil
+	}
+	if err != nil {
+		return domain.User{}, false, err
+	}
+	return u, true, nil
 }
 
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {

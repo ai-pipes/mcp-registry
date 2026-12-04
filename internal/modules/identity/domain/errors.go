@@ -18,6 +18,10 @@ const (
 	CodeInvalidInput   = "invalid_input"
 	CodeInvalidLink    = "invalid_link"    // a login link is unknown, already used or expired
 	CodeIDPUnavailable = "idp_unavailable" // the identity provider cannot be reached right now
+	// CodeServiceAccount refuses what only a person may do (sign in, be provisioned) for a service account.
+	CodeServiceAccount = "service_account"
+	// CodeServiceAccountExists refuses a service account whose sub is taken.
+	CodeServiceAccountExists = "service_account_exists"
 )
 
 // Error is a refusal of the identity module: a kernel domain error with an optional retry delay.

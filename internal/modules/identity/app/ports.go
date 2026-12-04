@@ -122,14 +122,29 @@ type UpsertLogin struct {
 	At     time.Time
 }
 
-// UserRepository stores people.
+// NewServiceAccount is a service account about to be stored: role member, never signed in.
+type NewServiceAccount struct {
+	Sub    string
+	Name   string
+	Groups []string
+	// OwnerID is the admin who creates it in the web UI; nil from the CLI.
+	OwnerID *string
+	At      time.Time
+}
+
+// UserRepository stores people and service accounts.
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role; it never
-	// touches Disabled. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
+	// touches Disabled, and it never changes a service account: that sub is a
+	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
 	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
 	UpsertFromLogin(ctx context.Context, in UpsertLogin) (domain.User, error)
+	// CreateServiceAccount stores a service account (kind service, role member, last login null,
+	// created at At). created is false, and nothing is written, when the sub is taken (by a person
+	// or by another service account).
+	CreateServiceAccount(ctx context.Context, in NewServiceAccount) (u domain.User, created bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
 	// SetDisabled reports whether the person exists. Only enabling uses it; disabling is DisableTx.

@@ -853,6 +853,19 @@ func TestUsers(t *testing.T) {
 	if s, _ := rows[0]["accessSuspendedAt"].(string); !isoMillis.MatchString(s) || rows[1]["accessSuspendedAt"] != nil {
 		t.Errorf("list after a suspension = %s", b)
 	}
+	if rows[0]["kind"] != "person" || rows[1]["kind"] != "person" {
+		t.Errorf("kind of people = %s", b)
+	}
+	if _, err := app.CreateServiceAccount(context.Background(), e.f.Deps, app.CreateServiceAccountInput{Name: "CI Bot"}); err != nil {
+		t.Fatal(err)
+	}
+	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
+	validList(t, "UserSummary", b)
+	rows = nil
+	_ = json.Unmarshal([]byte(b), &rows)
+	if len(rows) != 3 || rows[2]["kind"] != "service" || rows[2]["lastLoginAt"] != nil || rows[2]["role"] != "member" {
+		t.Errorf("list with a service account = %s", b)
+	}
 
 	wantError(t, e.do("POST", "/api/users/not-a-uuid/disabled", `{"disabled":true}`, withCookie(admin)), 404, "not_found", "user not found")
 	wantError(t, e.do("POST", "/api/users/not-a-uuid/disabled", `garbage`, withCookie(admin)), 404, "not_found", "user not found")

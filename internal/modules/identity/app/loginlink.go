@@ -23,7 +23,8 @@ type IssuedLink struct {
 	ExpiresAt time.Time
 }
 
-// IssueLoginLink issues a one-time sign-in link for an existing, enabled person. Only the code's
+// IssueLoginLink issues a one-time sign-in link for an existing, enabled person; a service account
+// is refused (service_account). Only the code's
 // hash is kept. At most one link per person stays live: an earlier one stops working.
 func IssueLoginLink(ctx context.Context, deps Deps, in IssueLoginLinkInput) (IssuedLink, error) {
 	user, err := deps.Users.FindBySub(ctx, in.Sub)
@@ -32,6 +33,9 @@ func IssueLoginLink(ctx context.Context, deps Deps, in IssueLoginLinkInput) (Iss
 	}
 	if user == nil {
 		return IssuedLink{}, domain.Err(domain.CodeNotFound, `no user with sub "`+in.Sub+`"`)
+	}
+	if domain.IsServiceAccount(user) {
+		return IssuedLink{}, domain.Err(domain.CodeServiceAccount, errServiceSignIn)
 	}
 	if user.Disabled {
 		return IssuedLink{}, domain.Err(domain.CodeDisabled, "account is disabled")
@@ -170,7 +174,8 @@ func LocalAdminEnabled(ctx context.Context, deps Deps) (bool, error) {
 }
 
 // BootstrapLocalAdmin is for a server without OIDC: it issues a link for local-admin, creating
-// that admin when there are no people at all (domain.NeedsBootstrapLink decides). It also issues a
+// that admin when there are no people at all (domain.NeedsBootstrapLink decides; service accounts
+// are not people). It also issues a
 // new link while local-admin is the only person and has never signed in, so a failed first start
 // cannot lock the install out. It returns the code, or issued=false when nothing is due or the
 // link could not be issued (that refusal is swallowed: the start continues). A failure of
@@ -181,11 +186,7 @@ func BootstrapLocalAdmin(ctx context.Context, deps Deps) (code string, issued bo
 	if err != nil {
 		return "", false, err
 	}
-	people := make([]domain.Person, 0, len(users))
-	for _, u := range users {
-		people = append(people, domain.Person{Sub: u.OIDCSub, Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt})
-	}
-	switch domain.NeedsBootstrapLink(people, LocalAdminSub) {
+	switch domain.NeedsBootstrapLink(domain.PeopleOf(users), LocalAdminSub) {
 	case domain.BootstrapNone:
 		return "", false, nil
 	case domain.BootstrapCreate:

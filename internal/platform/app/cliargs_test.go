@@ -75,6 +75,39 @@ func TestParseArgsRefusalsAreTheTextsOfNode(t *testing.T) {
 	}
 }
 
+// A list option is Node's {type: 'string', multiple: true}: every occurrence is kept in order, and
+// its refusals are those of a string option.
+func TestParseArgsListOptions(t *testing.T) {
+	spec := argSpec{Strings: []string{"name"}, Lists: []string{"group"}}
+	p, err := spec.parse([]string{"--group", "a", "--name", "n", "--group=b", "--group", "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p.lists["group"], []string{"a", "b", "a"}) || p.values["name"] != "n" {
+		t.Fatalf("parsed = %+v", p)
+	}
+	if _, given := p.values["group"]; given {
+		t.Fatal("a list option is also a string value")
+	}
+	if p, err := spec.parse([]string{"--name", "n"}); err != nil || p.lists["group"] != nil {
+		t.Fatalf("absent list = %+v, %v", p.lists, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--group"}, "Option '--group <value>' argument missing"},
+		{[]string{"--group", "a", "--group"}, "Option '--group <value>' argument missing"},
+		{[]string{"--group", "--name"}, "Option '--group' argument is ambiguous.\nDid you forget to specify the option argument for '--group'?\nTo specify an option argument starting with a dash use '--group=-XYZ'."},
+	} {
+		_, err := spec.parse(tc.args)
+		var ue *UsageErr
+		if !errors.As(err, &ue) || ue.Msg != tc.want {
+			t.Errorf("%v: %v\nwant %q", tc.args, err, tc.want)
+		}
+	}
+}
+
 func TestParseArgsCountsPositionalsBeforeRequiredOptions(t *testing.T) {
 	spec := argSpec{Strings: []string{"sub"}}
 	p, err := spec.parse([]string{"a", "b"})
@@ -105,6 +138,8 @@ func TestUsageNamesEveryCommandOfTheReference(t *testing.T) {
 		"create-user":  {Name: "create-user", Usage: "  create-user --x\n"},
 		"create-token": {Name: "create-token", Usage: "  create-token --x\n"},
 		"login-link":   {Name: "login-link", Usage: "  login-link --x\n"},
+		// Registered since 2.2.
+		"create-service-account": {Name: "create-service-account", Usage: "  create-service-account --x\n"},
 		// Registered since milestone 3: their pending entries are gone.
 		"create-server": {Name: "create-server", Usage: "  create-server --x\n"},
 		"sync":          {Name: "sync", Usage: "  sync --x\n"},

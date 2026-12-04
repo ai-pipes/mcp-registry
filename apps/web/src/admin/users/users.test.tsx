@@ -21,6 +21,7 @@ describe('UsersPage', () => {
             createdAt: '2026-10-01T10:00:00Z',
             lastLoginAt: null,
             accessSuspendedAt: null,
+            kind: 'person',
           },
         ]),
       ),
@@ -65,6 +66,7 @@ describe('UsersPage', () => {
             createdAt: '2026-10-01T10:00:00Z',
             lastLoginAt: null,
             accessSuspendedAt: null,
+            kind: 'person',
           },
         ]),
       ),
@@ -93,6 +95,7 @@ describe('UsersPage', () => {
       disabled: false,
       createdAt: '2026-10-01T10:00:00Z',
       lastLoginAt: '2026-10-02T10:00:00Z',
+      kind: 'person',
     };
     server.use(
       http.get('/api/users', () =>

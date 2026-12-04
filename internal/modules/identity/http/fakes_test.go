@@ -221,6 +221,23 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bo
 	return true, nil
 }
 
+// CreateServiceAccount inserts unless the sub is taken.
+func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	for _, u := range r.s.users {
+		if u.OIDCSub == in.Sub {
+			return domain.User{}, false, nil
+		}
+	}
+	r.s.nextID++
+	u := &domain.User{
+		ID: fmt.Sprintf("00000000-0000-4000-8000-1%011d", r.s.nextID), OIDCSub: in.Sub, Name: in.Name,
+		Groups: slices.Clone(in.Groups), Role: domain.RoleMember, CreatedAt: in.At,
+		Kind: domain.KindService, OwnerID: in.OwnerID,
+	}
+	r.s.users = append(r.s.users, u)
+	return *u, true, nil
+}
+
 type fakeTokens struct{ s *store }
 
 func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (*app.TokenRecord, error) {

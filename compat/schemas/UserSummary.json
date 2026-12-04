@@ -29,6 +29,13 @@
     "id": {
       "type": "string"
     },
+    "kind": {
+      "enum": [
+        "person",
+        "service"
+      ],
+      "type": "string"
+    },
     "lastLoginAt": {
       "type": [
         "string",
@@ -55,7 +62,8 @@
     "disabled",
     "createdAt",
     "lastLoginAt",
-    "accessSuspendedAt"
+    "accessSuspendedAt",
+    "kind"
   ],
   "type": "object"
 }

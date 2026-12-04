@@ -108,6 +108,7 @@ const stubs: Record<string, unknown> = {
       createdAt: '2026-10-01T10:00:00Z',
       lastLoginAt: null,
       accessSuspendedAt: null,
+      kind: 'person',
     },
   ],
   '/api/calls': [],

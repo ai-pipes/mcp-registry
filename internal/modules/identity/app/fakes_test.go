@@ -193,7 +193,7 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 	u := &domain.User{
 		ID: fmt.Sprintf("user-%d", r.s.nextID), OIDCSub: in.Claims.Sub, Name: in.Claims.Name,
 		Email: in.Claims.Email, Groups: slices.Clone(in.Claims.Groups), Role: in.Role,
-		CreatedAt: at, LastLoginAt: &at,
+		CreatedAt: at, LastLoginAt: &at, Kind: domain.KindPerson,
 	}
 	r.s.users = append(r.s.users, u)
 	return *u, nil
@@ -267,6 +267,24 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bo
 	}
 	u.AccessSuspendedAt = &at
 	return true, nil
+}
+
+// CreateServiceAccount inserts unless the sub is taken (then false, nothing changed).
+func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	for _, u := range r.s.users {
+		if u.OIDCSub == in.Sub {
+			return domain.User{}, false, nil
+		}
+	}
+	r.s.nextID++
+	r.s.calls = append(r.s.calls, "users.createServiceAccount")
+	u := &domain.User{
+		ID: fmt.Sprintf("user-%d", r.s.nextID), OIDCSub: in.Sub, Name: in.Name,
+		Groups: slices.Clone(in.Groups), Role: domain.RoleMember, CreatedAt: in.At,
+		Kind: domain.KindService, OwnerID: in.OwnerID,
+	}
+	r.s.users = append(r.s.users, u)
+	return *u, true, nil
 }
 
 type fakeTokens struct{ s *store }

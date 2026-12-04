@@ -55,6 +55,13 @@ func (r faultyUsers) SuspendAccess(c context.Context, id string, at time.Time) (
 	return r.UserRepository.SuspendAccess(c, id, at)
 }
 
+func (r faultyUsers) CreateServiceAccount(c context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	if err := r.f.at("users.CreateServiceAccount"); err != nil {
+		return domain.User{}, false, err
+	}
+	return r.UserRepository.CreateServiceAccount(c, in)
+}
+
 func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
 	if err := r.f.at("users.List"); err != nil {
 		return nil, err

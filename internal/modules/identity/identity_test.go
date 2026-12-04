@@ -51,6 +51,10 @@ func (u users) SuspendAccess(context.Context, string, time.Time) (bool, error) {
 	return false, nil
 }
 
+func (u users) CreateServiceAccount(context.Context, app.NewServiceAccount) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
+
 type sessions map[string]*app.SessionRecord
 
 func (s sessions) Insert(context.Context, app.SessionRecord) error { return nil }

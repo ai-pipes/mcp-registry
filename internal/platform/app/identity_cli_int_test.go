@@ -415,3 +415,79 @@ func TestCLICreateUserOnAnExistingPersonSetsLastLogin(t *testing.T) {
 		t.Error("last_login_at was not set")
 	}
 }
+
+func TestCLICreateServiceAccount(t *testing.T) {
+	e := newCLIEnv(t)
+	r := e.run("create-service-account", "--name", "CI Bot", "--group", "ops", "--group", "dev", "--group", "ops")
+	if r.code != 0 || r.stdout != "svc-ci-bot\n" || r.stderr != "" {
+		t.Fatalf("create: %+v", r)
+	}
+	id := e.text(`select id::text from identity.users where oidc_sub = 'svc-ci-bot'`)
+	if got := e.text(`select concat_ws('|', kind, role, name, array_to_string(groups, ','), coalesce(owner_id::text, 'null'), coalesce(last_login_at::text, 'null')) from identity.users where id = $1`, id); got != "service|member|CI Bot|ops,dev|null|null" {
+		t.Fatalf("row = %s", got)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.service_account_create' and actor_id is null and target = $1 and meta = '{"sub":"svc-ci-bot","groups":["ops","dev"]}'::jsonb`, id); n != 1 {
+		t.Errorf("audit rows: %d", n)
+	}
+
+	// A repeat of the name is an error, nothing is written.
+	r = e.run("create-service-account", "--name", "ci bot")
+	if r.code != 1 || r.stdout != "" || r.stderr != "error: service_account_exists: a service account named \"ci bot\" already exists\n" {
+		t.Fatalf("repeat: %+v", r)
+	}
+	if n := e.count(`select count(*) from identity.users`); n != 1 {
+		t.Fatalf("users = %d", n)
+	}
+
+	// Its first token through create-token.
+	r = e.ok("create-token", "svc-ci-bot", "--name", "ci")
+	if !goldToken.MatchString(r.stdout) || strings.Contains(r.stderr, "warning:") {
+		t.Fatalf("create-token: %+v", r)
+	}
+	if n := e.count(`select count(*) from identity.tokens where user_id = $1 and name = 'ci' and revoked_at is null`, id); n != 1 {
+		t.Fatalf("tokens = %d", n)
+	}
+
+	// It never signs in: no link, and create-user does not take its sub over.
+	r = e.run("login-link", "svc-ci-bot")
+	if r.code != 1 || r.stdout != "" || r.stderr != "error: service_account: service accounts cannot sign in\n" {
+		t.Fatalf("login-link: %+v", r)
+	}
+	r = e.run("create-user", "--sub", "svc-ci-bot", "--name", "Mallory", "--admin")
+	if r.code != 1 || r.stderr != "error: service_account: \"svc-ci-bot\" is a service account, not a person\n" || e.role("svc-ci-bot") != "member" {
+		t.Fatalf("create-user: %+v", r)
+	}
+	if n := e.count(`select count(*) from identity.login_links`); n != 0 {
+		t.Fatalf("links = %d", n)
+	}
+
+	// Refusals of the invocation (exit 2) and of the name (exit 1).
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"create-service-account"}, 2, "error: --name is required\n"},
+		{[]string{"create-service-account", "--name", ""}, 2, "error: --name is required\n"},
+		{[]string{"create-service-account", "stray", "--name", "x"}, 2, "error: expected 0 argument(s), got 1\n"},
+		{[]string{"create-service-account", "--name", "x", "--group"}, 2, "error: Option '--group <value>' argument missing\n"},
+		{[]string{"create-service-account", "--name", "!!!"}, 1, "error: invalid_input: service account name must contain a letter or digit\n"},
+		{[]string{"create-service-account", "--name", "x", "--group", strings.Repeat("g", 201)}, 1, "error: invalid_input: a group name has at most 200 characters\n"},
+	} {
+		r := e.run(c.args...)
+		if r.code != c.code || r.stdout != "" || !strings.HasPrefix(r.stderr, c.want) {
+			t.Errorf("%v: %+v", c.args, r)
+		}
+	}
+	if n := e.count(`select count(*) from identity.users`); n != 1 {
+		t.Fatalf("users after refusals = %d", n)
+	}
+	// The usage names it right after login-link.
+	usage := e.run("no-such-command").stderr
+	i := strings.Index(usage, "  login-link <sub>")
+	j := strings.Index(usage, "  create-service-account --name <name> [--group <group> ...]")
+	k := strings.Index(usage, "  create-server ")
+	if i < 0 || j < i || k < j {
+		t.Errorf("usage order: %s", usage)
+	}
+}

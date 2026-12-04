@@ -58,6 +58,11 @@ type User struct {
 	// attempt: their API tokens and web sessions are refused until the next successful sign-in
 	// (OIDC or a login link) clears it. Nil when access is not suspended.
 	AccessSuspendedAt *time.Time
+	// Kind is KindPerson or KindService (a service account, which never signs in).
+	Kind Kind
+	// OwnerID is the admin who created a service account in the web UI; nil for a person, for one
+	// created by the CLI, and once that admin is gone.
+	OwnerID *string
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.

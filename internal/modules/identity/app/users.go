@@ -20,6 +20,8 @@ type UserSummary struct {
 	LastLoginAt *time.Time
 	// AccessSuspendedAt is when a refused sign-in suspended the person's access; nil when it is not.
 	AccessSuspendedAt *time.Time
+	// Kind is person or service (a service account).
+	Kind domain.Kind
 }
 
 // RoleChoice is the role argument of ProvisionUser; see the constants.
@@ -47,7 +49,7 @@ func ListUsers(ctx context.Context, deps Deps, principal domain.Principal) ([]Us
 		out = append(out, UserSummary{
 			ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
 			Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
-			AccessSuspendedAt: u.AccessSuspendedAt,
+			AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u),
 		})
 	}
 	return out, nil
@@ -136,7 +138,8 @@ type ProvisionResult struct {
 
 // ProvisionUser is operator provisioning (CLI): it creates the person as their first OIDC login
 // would, with the login group or, with RoleAdmin, the admin group. It is idempotent by sub: an
-// existing person keeps their id, email and other groups, and a disabled person stays disabled.
+// existing person keeps their id, email and other groups, and a disabled person stays disabled. The
+// sub of a service account is refused (service_account).
 // Like the first login it stamps last_login_at with now, for an existing person too.
 func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (ProvisionResult, error) {
 	sub := kernel.JSTrim(in.Sub)
@@ -147,6 +150,9 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	existing, err := deps.Users.FindBySub(ctx, sub)
 	if err != nil {
 		return ProvisionResult{}, err
+	}
+	if domain.IsServiceAccount(existing) {
+		return ProvisionResult{}, domain.Err(domain.CodeServiceAccount, `"`+sub+`" is a service account, not a person`)
 	}
 	if existing != nil && existing.Disabled {
 		return ProvisionResult{}, domain.Err(domain.CodeDisabled, "account is disabled")

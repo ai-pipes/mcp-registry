@@ -219,6 +219,18 @@ claude mcp add --transport http mcp-registry https://mcp.example.com/mcp \
   --header "Authorization: Bearer sk_..."
 ```
 
+### Service accounts
+
+A CI job or a bot should not use a person's token. Create a service account for it and give it its own token:
+
+```sh
+docker compose exec app mcp-registry create-service-account --name "CI Bot" --group ops
+# prints its sub: svc-ci-bot
+docker compose exec app mcp-registry create-token svc-ci-bot --name ci
+```
+
+The sub is `svc-` plus the name in lower case with every other character turned into `-` (at most 50 characters after `svc-`), so a script can predict it; renaming the bot later keeps the old sub. A second account of the same name is refused (`service_account_exists`). A service account is a member with exactly the groups you give (`--group` may repeat; no login group is added), so it sees the servers open to all and those open to its groups. It never signs in: `login-link` refuses it, an OIDC sign-in with its sub is refused, and `create-user` does not take its sub over. Because it never signs in, `OIDC_MAX_LOGIN_AGE_DAYS` and the suspension after a refused sign-in do not apply to its tokens; they still expire (`API_TOKEN_MAX_DAYS`), and disabling it on the Users page revokes them.
+
 ## Configuration
 
 All settings are environment variables (see `.env.example`). An empty value (`KEY=`) counts as unset.
@@ -376,6 +388,7 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 | `create-user --sub <sub> --name <name> [--admin \| --member]`       | Create or update a person as a first login would. Idempotent by `sub`; an existing person keeps their role unless `--admin` (promote) or `--member` (demote) is given. |
 | `create-token <sub> --name <name> [--days <days>]`                  | Issue an `sk_` token and print the `claude mcp add` command. It expires after `<days>` days (default and maximum: `API_TOKEN_MAX_DAYS`).                               |
 | `login-link <sub>`                                                  | Print a one-time sign-in link (15 minutes) for an existing, enabled person. For servers without OIDC, or emergency access.                                             |
+| `create-service-account --name <name> [--group <group> ...]`        | Create a service account (see "Service accounts") and print its sub `svc-<name>`, the only stdout line. A name already taken is exit 1.                                |
 | `create-server --json <file> --as <admin-sub> [--secret-env <VAR>]` | Create a server and sync it. The secret comes from `<VAR>` or stdin. Exit code 1 when the first sync fails (the server stays created; run `sync` later).               |
 | `sync <slug> [--as <admin-sub>]`                                    | Sync a server's tools (without `--as`: as the scheduler).                                                                                                              |
 | `reindex`                                                           | Rebuild the search index (if `search_tools` misses a tool that is in the catalog); prints `reindexed <N> tool(s)`.                                                     |

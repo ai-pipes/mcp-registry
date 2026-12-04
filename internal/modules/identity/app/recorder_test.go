@@ -78,6 +78,11 @@ func (r recUsers) SuspendAccess(ctx context.Context, id string, at time.Time) (b
 	return r.UserRepository.SuspendAccess(ctx, id, at)
 }
 
+func (r recUsers) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+	r.s.add("users.createServiceAccount")
+	return r.UserRepository.CreateServiceAccount(ctx, in)
+}
+
 func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
 	r.s.add("users.touchLastLogin")
 	return r.UserRepository.TouchLastLogin(ctx, id, at)

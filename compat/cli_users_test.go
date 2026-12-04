@@ -551,3 +551,91 @@ func TestCLILoginLinkWithOIDC(t *testing.T) {
 		t.Fatalf("unknown person with OIDC configured: %d", u.Code)
 	}
 }
+
+// ---- create-service-account ----
+
+// TestCLIServiceAccount: sequential steps of one scenario (one service account, its token); run
+// the test as a whole. Decided service-accounts; the reference does not know the command.
+func TestCLIServiceAccount(t *testing.T) {
+	s := harness.Shared(t)
+	name := harness.Unique("CI Bot")
+	sub := "svc-" + strings.ReplaceAll(strings.ToLower(name), " ", "-")
+
+	r := s.CLI(t, "", "create-service-account", "--name", name, "--group", "ops")
+	if !s.Fixed(harness.DevServiceAccounts) {
+		if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, `error: unknown command "create-service-account"`) {
+			t.Fatalf("reference: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 0 {
+			t.Fatalf("the reference created %d row(s)", n)
+		}
+		return
+	}
+	if r.Code != 0 || r.Stdout != sub+"\n" || r.Stderr != "" {
+		t.Fatalf("create-service-account: %v", r)
+	}
+	var id, kind, role string
+	var groups []string
+	var owner, lastLogin *string
+	if err := s.DB.QueryRow(t.Context(), `select id::text, kind, role, groups, owner_id::text, last_login_at::text from identity.users where oidc_sub = $1`, sub).
+		Scan(&id, &kind, &role, &groups, &owner, &lastLogin); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "service" || role != "member" || !slices.Equal(groups, []string{"ops"}) || owner != nil || lastLogin != nil {
+		t.Fatalf("row: kind %s, role %s, groups %v, owner %v, last login %v", kind, role, groups, owner, lastLogin)
+	}
+	entries := cliAudit(t, s, "user.service_account_create", id)
+	if len(entries) != 1 || entries[0].ActorID != nil {
+		t.Fatalf("audit: %+v", entries)
+	}
+	cliMetaIs(t, entries[0], fmt.Sprintf(`{"groups":["ops"],"sub":%q}`, sub))
+
+	t.Run("a repeat of the name is exit 1, nothing is written", func(t *testing.T) {
+		r := s.CLI(t, "", "create-service-account", "--name", name)
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != fmt.Sprintf("error: service_account_exists: a service account named %q already exists\n", name) {
+			t.Fatalf("repeat: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.users where oidc_sub = $1`, sub); n != 1 {
+			t.Fatalf("%d rows", n)
+		}
+	})
+
+	t.Run("create-token gives it a token that opens /mcp", func(t *testing.T) {
+		r := cliOK(t, s, "", "create-token", sub, "--name", "ci")
+		token := strings.SplitN(r.Stdout, "\n", 2)[0]
+		if !strings.HasPrefix(token, "sk_") {
+			t.Fatalf("create-token stdout: %q", harness.Redact(r.Stdout))
+		}
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools) {
+			t.Fatalf("tools of the service account's session: %v", names)
+		}
+	})
+
+	t.Run("it never signs in: login-link is exit 1, no link is stored", func(t *testing.T) {
+		r := s.CLI(t, "", "login-link", sub)
+		if r.Code != 1 || r.Stdout != "" || r.Stderr != "error: service_account: service accounts cannot sign in\n" {
+			t.Fatalf("login-link: %v", r)
+		}
+		if n := countSQL(t, s, `select count(*) from identity.login_links where user_id = $1::uuid`, id); n != 0 {
+			t.Fatalf("%d link(s) stored", n)
+		}
+	})
+
+	t.Run("an admin sees it as kind service in the users list", func(t *testing.T) {
+		admin := cliSignIn(t, s, harness.Unique("cli-svc-admin"), "Svc Admin", true)
+		var users []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		}
+		admin.Do(t, "GET", "/api/users", nil).JSON(t, "UserSummary[]", &users)
+		listed := false
+		for _, u := range users {
+			if u.ID == id {
+				listed = u.Kind == "service"
+			}
+		}
+		if !listed {
+			t.Fatal("the service account is not listed as kind service")
+		}
+	})
+}

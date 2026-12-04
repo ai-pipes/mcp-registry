@@ -28,6 +28,10 @@ func (w identityWiring) commands() []CLICommand {
       Print a one-time sign-in link (valid 15 minutes) for an existing, enabled person. For a
       server without OIDC_*, or emergency access.
 `, Guard: GuardWarn, Run: w.loginLink},
+		{Name: "create-service-account", Usage: `  create-service-account --name <name> [--group <group> ...]
+      Create a service account (a bot or CI job that never signs in) with exactly the given
+      groups; prints its sub (svc-<name>), for create-token <sub>. A taken name is an error.
+`, Guard: GuardWarn, Run: w.createServiceAccount},
 	}
 }
 
@@ -131,6 +135,28 @@ func (w identityWiring) tokenDays(p parsedArgs) (int, error) {
 		return 0, UsageError(fmt.Sprintf("--days must be an integer from %d to %d", lo, hi))
 	}
 	return n, nil
+}
+
+// createServiceAccount is `create-service-account --name <name> [--group <group> ...]`: exactly one
+// line on stdout, the new account's sub. Created from the CLI it has no owner.
+func (w identityWiring) createServiceAccount(ctx context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{Strings: []string{"name"}, Lists: []string{"group"}}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(0); err != nil {
+		return err
+	}
+	name, err := p.required("name")
+	if err != nil {
+		return err
+	}
+	u, err := idapp.CreateServiceAccount(ctx, w.deps, idapp.CreateServiceAccountInput{Name: name, Groups: p.lists["group"]})
+	if err != nil {
+		return err
+	}
+	out(cio, u.OIDCSub)
+	return nil
 }
 
 // loginLink is `login-link <sub>`: exactly one line on stdout, the link.

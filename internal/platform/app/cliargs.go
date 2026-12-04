@@ -13,12 +13,16 @@ import (
 type argSpec struct {
 	Strings []string
 	Bools   []string
+	// Lists are string options that may repeat (Node's multiple: true): every value is kept.
+	Lists []string
 }
 
-// parsedArgs is what parse found. A repeated option keeps its last value.
+// parsedArgs is what parse found. A repeated option keeps its last value; a list option keeps
+// every value in order (nil when absent).
 type parsedArgs struct {
 	values      map[string]string
 	flags       map[string]bool
+	lists       map[string][]string
 	positionals []string
 }
 
@@ -27,7 +31,7 @@ func isOptionLike(arg string) bool { return len(arg) > 1 && strings.HasPrefix(ar
 // parse refuses what Node's strict parser refuses, as a UsageError. Only the shape of those
 // messages is pinned by the compatibility suite; the wording follows Node's.
 func (s argSpec) parse(args []string) (parsedArgs, error) {
-	p := parsedArgs{values: map[string]string{}, flags: map[string]bool{}}
+	p := parsedArgs{values: map[string]string{}, flags: map[string]bool{}, lists: map[string][]string{}}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -37,7 +41,7 @@ func (s argSpec) parse(args []string) (parsedArgs, error) {
 		case strings.HasPrefix(arg, "--"):
 			name, value, hasValue := strings.Cut(arg[2:], "=")
 			switch {
-			case slices.Contains(s.Strings, name):
+			case slices.Contains(s.Strings, name) || slices.Contains(s.Lists, name):
 				if !hasValue {
 					rest := args[i+1:]
 					if len(rest) == 0 {
@@ -51,7 +55,11 @@ func (s argSpec) parse(args []string) (parsedArgs, error) {
 					value = rest[0]
 					i++
 				}
-				p.values[name] = value
+				if slices.Contains(s.Lists, name) {
+					p.lists[name] = append(p.lists[name], value)
+				} else {
+					p.values[name] = value
+				}
 			case slices.Contains(s.Bools, name):
 				if hasValue {
 					return p, UsageError("Option '--" + name + "' does not take an argument")

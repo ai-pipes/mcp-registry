@@ -70,6 +70,8 @@ export const UserSummary = z.object({
   lastLoginAt: z.string().nullable(),
   /** When a refused sign-in suspended the person's tokens and sessions; null when not suspended. */
   accessSuspendedAt: z.string().nullable(),
+  /** `service`: a service account, which never signs in and acts only through its API tokens. */
+  kind: z.enum(['person', 'service']),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 

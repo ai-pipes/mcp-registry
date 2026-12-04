@@ -1,0 +1,62 @@
+package app
+
+import (
+	"context"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+)
+
+// errServiceSignIn is the refusal of a sign-in (a login link, an OIDC login) of a service account.
+const errServiceSignIn = "service accounts cannot sign in"
+
+// CreateServiceAccountInput is a service account to create: its name (the sub is derived from it,
+// domain.ServiceSub), its groups exactly as given (domain.ServiceGroups) and the admin who creates
+// it (nil from the CLI).
+type CreateServiceAccountInput struct {
+	Name    string
+	Groups  []string
+	OwnerID *string
+}
+
+// CreateServiceAccount creates a service account: a member that never signs in and acts only
+// through its API tokens (create-token <sub>). A taken sub is service_account_exists: two bots of
+// one name are almost always a typo, so a repeat is an error, not idempotent. The creation is
+// audited as user.service_account_create with the owner as the actor.
+func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccountInput) (domain.User, error) {
+	name := kernel.JSTrim(in.Name)
+	sub, derr := domain.ServiceSub(name)
+	if derr != nil {
+		return domain.User{}, derr
+	}
+	groups, derr := domain.ServiceGroups(in.Groups)
+	if derr != nil {
+		return domain.User{}, derr
+	}
+	user, created, err := deps.Users.CreateServiceAccount(ctx, NewServiceAccount{
+		Sub: sub, Name: name, Groups: groups, OwnerID: in.OwnerID, At: deps.Clock.Now(),
+	})
+	if err != nil {
+		return domain.User{}, err
+	}
+	if !created {
+		return domain.User{}, domain.Err(domain.CodeServiceAccountExists, `a service account named "`+name+`" already exists`)
+	}
+	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
+		ActorID: in.OwnerID,
+		Action:  "user.service_account_create",
+		Target:  ptr(user.ID),
+		Meta:    map[string]any{"sub": sub, "groups": domain.CopyGroups(groups)},
+	}); err != nil {
+		return domain.User{}, err
+	}
+	return user, nil
+}
+
+// kindOf is the stored kind of u; a row read without one is a person.
+func kindOf(u domain.User) domain.Kind {
+	if u.Kind == "" {
+		return domain.KindPerson
+	}
+	return u.Kind
+}

@@ -70,8 +70,10 @@ type OIDCLoginResult struct {
 // returned without audit and without the limiter; any other exchange failure is audited as
 // exchange_failed only while the callback limiter allows, and is reported as invalid_state; a
 // successful exchange never touches the limiter. A policy refusal or a disabled person is
-// audited before the refusal is returned. The sub is looked up before the group policy: a policy
-// refusal of a known person suspends their access (suspendAccess) before the refusal is audited,
+// audited before the refusal is returned. The sub of a service account is refused right after the
+// lookup, before the group policy (auth.login_failed, reason service_account), so it is never
+// suspended. The sub is looked up before the group policy: a policy refusal of a known person
+// suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
 // when the person read before the upsert was suspended.
 func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput) (OIDCLoginResult, error) {
@@ -109,6 +111,18 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	existing, err := deps.Users.FindBySub(ctx, claims.Sub)
 	if err != nil {
 		return OIDCLoginResult{}, err
+	}
+	// A service account never signs in, whatever groups the provider sends for its sub: refused
+	// before the group check, so a refusal never suspends it either.
+	if domain.IsServiceAccount(existing) {
+		if err := deps.Audit.Record(ctx, kernel.AuditEntry{
+			Action: "auth.login_failed",
+			Target: ptr(existing.ID),
+			Meta:   map[string]any{"reason": "service_account"},
+		}); err != nil {
+			return OIDCLoginResult{}, err
+		}
+		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
 	}
 	role, ok := domain.AccessFor(claims.Groups, deps.Policy)
 	if !ok {
