@@ -2,9 +2,8 @@ package http
 
 import (
 	"net/http"
-	"net/url"
-	"strings"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
@@ -14,7 +13,7 @@ import (
 // that path after the well-known name (/.well-known/<name><path>), as both RFCs require.
 
 const (
-	wellKnownResource = "/.well-known/oauth-protected-resource"
+	wellKnownResource = app.WellKnownProtectedResource
 	wellKnownAS       = "/.well-known/oauth-authorization-server"
 	// resourceName is the human-readable name of the protected resource.
 	resourceName = "mcp-registry"
@@ -47,18 +46,9 @@ type authorizationServerMetadata struct {
 	AuthorizationResponseIssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
-// issuerPath is the escaped path of the issuer (PUBLIC_URL) without trailing slashes, "" for none.
-func issuerPath(issuer string) string {
-	u, err := url.Parse(issuer)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(u.EscapedPath(), "/")
-}
-
 // wellKnownRoutes are the three metadata documents, each with its CORS preflight.
 func (h *handlers) wellKnownRoutes() []httpx.Route {
-	path := issuerPath(h.d.OAuthIssuer)
+	path := app.IssuerPath(h.d.OAuthIssuer)
 	prm := protectedResourceMetadata{
 		Resource:               h.d.OAuthResource,
 		AuthorizationServers:   []string{h.d.OAuthIssuer},
@@ -89,7 +79,7 @@ func (h *handlers) wellKnownRoutes() []httpx.Route {
 		v    any
 	}{
 		{wellKnownResource + path, prm},
-		{wellKnownResource + path + "/mcp", prm},
+		{app.ResourceMetadataPath(h.d.OAuthIssuer), prm}, // the document /mcp's challenge names
 		{wellKnownAS + path, as},
 	} {
 		routes = append(routes,

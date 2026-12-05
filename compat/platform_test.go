@@ -372,7 +372,7 @@ func TestPlatformBearerNeverOpensTheWebAPI(t *testing.T) {
 	})
 	t.Run("a bad token on /mcp is 401 with a challenge", func(t *testing.T) {
 		r := anon.Do(t, "GET", "/mcp", nil, "Authorization: Bearer sk_nope")
-		if r.Status != 401 || r.Header.Get("Www-Authenticate") != "Bearer" {
+		if r.Status != 401 || r.Header.Get("Www-Authenticate") != mcpChallenge(s, "invalid_token", "") {
 			t.Fatalf("%d %v %s", r.Status, r.Header, r.Body)
 		}
 	})

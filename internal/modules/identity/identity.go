@@ -29,6 +29,7 @@ const (
 	RoleMember = domain.RoleMember
 	ViaSession = domain.ViaSession
 	ViaToken   = domain.ViaToken
+	ViaOAuth   = domain.ViaOAuth
 )
 
 // MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
@@ -55,8 +56,9 @@ func PrincipalOf(r *http.Request) (Principal, bool) {
 }
 
 // withPrincipal stores p for PrincipalOf and sets the audit context's Via by the way p
-// authenticated (session or token), so the audit records of the request say how it came in; the
-// request's access record names the person and the token (httpx.SetLogIdentity).
+// authenticated (session, sk_ token or OAuth access token), so the audit records of the request say
+// how it came in; the request's access record names the person and the token (httpx.SetLogIdentity:
+// the sk_ token's id, or the OAuth chain's id for an oat_ token).
 func withPrincipal(r *http.Request, p Principal) *http.Request {
 	httpx.SetLogIdentity(r, p.UserID, p.TokenID)
 	ctx := context.WithValue(r.Context(), principalKey{}, p)
@@ -65,10 +67,14 @@ func withPrincipal(r *http.Request, p Principal) *http.Request {
 
 // auditVia is the audit context's name of a way of authenticating.
 func auditVia(v Via) string {
-	if v == ViaToken {
+	switch v {
+	case ViaToken:
 		return kernel.AuditViaToken
+	case ViaOAuth:
+		return kernel.AuditViaOAuth
+	default:
+		return kernel.AuditViaSession
 	}
-	return kernel.AuditViaSession
 }
 
 // Service is identity's public surface for other modules and the composition: the guards of the
@@ -217,23 +223,27 @@ func equalFoldASCII(a, b string) bool {
 	return true
 }
 
-// RequireBearerToken is the guard of /mcp: "Authorization: Bearer sk_..." is the only credential,
-// the cookie is ignored. A missing or malformed header is 401 unauthenticated and is not counted by
-// the failed-attempts limiter; a bad token is 401 invalid_token (both with WWW-Authenticate:
-// Bearer; an expired token or one the upgrade to 2.2 revoked adds error and error_description, see
-// bearerChallenge); a refused client address is 429 rate_limited with one Retry-After and no
-// WWW-Authenticate (decided deviation token-429-retry-after). The client address is
-// httpx.ClientIPOf.
+// RequireBearerToken is the guard of /mcp: "Authorization: Bearer <token>" is the only credential,
+// the cookie is ignored. An oat_ value is an OAuth access token (app.AuthenticateOAuthAccess),
+// anything else an sk_ token (app.AuthenticateToken); both refuse through the one failed-attempts
+// limiter. A missing or malformed header is 401 unauthenticated and is not counted by the limiter;
+// a bad token is 401 invalid_token. Both carry WWW-Authenticate (see challenge); a refused client
+// address is 429 rate_limited with one Retry-After and no WWW-Authenticate (decided deviation
+// token-429-retry-after). The client address is httpx.ClientIPOf.
 func (s *Service) RequireBearerToken() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r.Header.Get("Authorization"))
 			if !ok {
-				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.Header().Set("WWW-Authenticate", s.challenge(nil))
 				httpx.WriteError(w, "unauthenticated", "bearer token required")
 				return
 			}
-			p, err := app.AuthenticateToken(r.Context(), s.d, token, httpx.ClientIPOf(r))
+			authenticate := app.AuthenticateToken
+			if strings.HasPrefix(token, domain.AccessTokenPrefix) {
+				authenticate = app.AuthenticateOAuthAccess
+			}
+			p, err := authenticate(r.Context(), s.d, token, httpx.ClientIPOf(r))
 			if err != nil {
 				de, isDomain := domain.AsError(err)
 				switch {
@@ -243,7 +253,7 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 					w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
 					httpx.WriteError(w, de.Code, de.Message)
 				default:
-					w.Header().Set("WWW-Authenticate", bearerChallenge(de))
+					w.Header().Set("WWW-Authenticate", s.challenge(de))
 					httpx.WriteError(w, de.Code, de.Message)
 				}
 				return
@@ -253,16 +263,42 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 	}
 }
 
-// bearerChallenge is the WWW-Authenticate value of a refused token: the plain "Bearer", or with an
-// error and its description (RFC 6750 section 3) when the refusal carries one (an expired token, one
-// the upgrade revoked). The description is a quoted-string (RFC 7235): '\' and '"' are escaped.
-func bearerChallenge(de *domain.Error) string {
-	if de.Challenge == "" {
+// challenge is /mcp's WWW-Authenticate value; refused is nil when no token was presented.
+//
+// With MCP_OAUTH=off it is 2.3.0's, byte for byte: the plain "Bearer", or for a refusal that carries
+// a description `Bearer error="<code>", error_description="<text>"` (RFC 6750 section 3).
+//
+// With OAuth on (decided deviation mcp-oauth) it points the client at the protected-resource
+// metadata (RFC 9728 section 5.1) in a fixed order: resource_metadata, scope, then for a refused
+// token error (always) and error_description (when the refusal carries one):
+//
+//	Bearer resource_metadata="<url>", scope="mcp"[, error="<code>"[, error_description="<text>"]]
+//
+// Every value is a quoted-string (RFC 7235): '\' and '"' are escaped.
+func (s *Service) challenge(refused *domain.Error) string {
+	var params []string
+	if s.d.OAuthEnabled {
+		params = append(params,
+			`resource_metadata="`+quoted(app.ResourceMetadataURL(s.d.OAuthIssuer))+`"`,
+			`scope="`+domain.OAuthScope+`"`)
+		if refused != nil {
+			params = append(params, `error="`+quoted(refused.Code)+`"`)
+		}
+	}
+	if refused != nil && refused.Challenge != "" {
+		if !s.d.OAuthEnabled {
+			params = append(params, `error="`+quoted(refused.Code)+`"`)
+		}
+		params = append(params, `error_description="`+quoted(refused.Challenge)+`"`)
+	}
+	if len(params) == 0 {
 		return "Bearer"
 	}
-	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(de.Challenge)
-	return `Bearer error="` + de.Code + `", error_description="` + esc + `"`
+	return "Bearer " + strings.Join(params, ", ")
 }
+
+// quoted escapes v for a quoted-string (RFC 7235): a backslash before '\' and '"'.
+func quoted(v string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) }
 
 // IsUserEnabled reports whether the person exists and is not disabled, as stored now: connections
 // asks it right before storing a connection and when it handles identity.user_disabled.

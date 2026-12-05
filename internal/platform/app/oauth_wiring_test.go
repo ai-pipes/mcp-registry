@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,5 +126,29 @@ func TestNoCORSOnMCPOrTheAPI(t *testing.T) {
 	}
 	if r := e.do("OPTIONS", "/oauth/token", "", "198.51.100.1", foreign); r.Code != http.StatusNoContent || r.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Errorf("OPTIONS /oauth/token: %d %v", r.Code, r.Header())
+	}
+}
+
+// The wired /mcp guard's 401 names the protected-resource metadata the same server serves, with
+// PUBLIC_URL's path inserted after the well-known name; with MCP_OAUTH=off it is the plain Bearer.
+func TestMCPChallengeNamesTheServedMetadata(t *testing.T) {
+	e := newWiringEnvWith(t, oauthOn("https://gateway.example/gw"), t.TempDir())
+	guard := func(e *wiringEnv) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		e.w.service.RequireBearerToken()(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("POST", "/mcp", nil))
+		return w
+	}
+	r := guard(e)
+	const want = `Bearer resource_metadata="https://gateway.example/.well-known/oauth-protected-resource/gw/mcp", scope="mcp"`
+	if r.Code != http.StatusUnauthorized || r.Header().Get("WWW-Authenticate") != want {
+		t.Fatalf("/mcp: %d %q, want %q", r.Code, r.Header().Get("WWW-Authenticate"), want)
+	}
+	doc := e.do("GET", "/.well-known/oauth-protected-resource/gw/mcp", "", "198.51.100.1", nil)
+	if doc.Code != http.StatusOK || !strings.Contains(doc.Body.String(), `"resource":"https://gateway.example/gw/mcp"`) {
+		t.Fatalf("metadata: %d %s", doc.Code, doc.Body)
+	}
+	off := newWiringEnvWith(t, func(c *config.Config) { c.MCPOAuth = "off" }, t.TempDir())
+	if r := guard(off); r.Code != http.StatusUnauthorized || r.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("off: %d %q", r.Code, r.Header().Get("WWW-Authenticate"))
 	}
 }

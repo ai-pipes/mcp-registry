@@ -569,3 +569,155 @@ func TestRootConstantsEqualTheDomainValues(t *testing.T) {
 		t.Fatalf("%v %v", r, v)
 	}
 }
+
+// --- OAuth access tokens on /mcp ---
+
+// oauthStore answers FindAccess from a map of hashes; the other methods are never reached here.
+type oauthStore struct {
+	app.OAuthStore
+	rows map[string]*app.AccessRow
+}
+
+func (o oauthStore) FindAccess(_ context.Context, h string) (*app.AccessRow, error) {
+	return o.rows[h], nil
+}
+
+const prmRoot = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+
+// withOAuth turns OAuth on for the setup's deps at issuer (PUBLIC_URL without trailing slashes).
+func withOAuth(s *setup, issuer string) {
+	s.deps.OAuthEnabled = true
+	s.deps.OAuthIssuer = issuer
+	s.deps.OAuthResource = issuer + "/mcp"
+	s.deps.OAuth = oauthStore{rows: map[string]*app.AccessRow{
+		"h:oat_good":    {GrantID: "g1", UserID: "u1", Resource: issuer + "/mcp", ExpiresAt: now.Add(time.Hour)},
+		"h:oat_other":   {GrantID: "g2", UserID: "u1", Resource: "https://elsewhere.example/mcp", ExpiresAt: now.Add(time.Hour)},
+		"h:oat_expired": {GrantID: "g3", UserID: "u1", Resource: issuer + "/mcp", ExpiresAt: now},
+	}}
+}
+
+func bearerHandler(s *setup) http.Handler {
+	return httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
+}
+
+func TestBearerAcceptsAnOAuthAccessToken(t *testing.T) {
+	s := newSetup()
+	withOAuth(s, "https://mcp.example.com")
+	svc := identity.New(s.deps, identity.Options{})
+	var got kernel.AuditContext
+	var principal identity.Principal
+	seen := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = kernel.AuditContextOf(r.Context())
+		principal, _ = identity.PrincipalOf(r)
+	})
+	var buf strings.Builder
+	h := httpx.Chain(seen, httpx.RequestID(slog.New(slog.NewJSONHandler(&buf, nil))), httpx.ClientIP(false, 1), svc.RequireBearerToken())
+	req := request(auth("Bearer oat_good"))
+	req.RemoteAddr = "192.0.2.9:1"
+	if r := serve(h, req); r.StatusCode != 200 {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	if principal.UserID != "u1" || principal.Via != identity.ViaOAuth || principal.TokenID != "g1" {
+		t.Errorf("principal = %+v", principal)
+	}
+	if got.Via != kernel.AuditViaOAuth {
+		t.Errorf("audit via = %q, want %q", got.Via, kernel.AuditViaOAuth)
+	}
+	line := buf.String()
+	if !strings.Contains(line, `"userId":"u1"`) || !strings.Contains(line, `"tokenId":"g1"`) || strings.Contains(line, "oat_good") {
+		t.Errorf("access record %s", line)
+	}
+	// sk_ tokens keep working beside it.
+	if r := serve(bearerHandler(s), request(auth("Bearer sk_good"))); r.StatusCode != 200 || body(r) != "u1/token/t1" {
+		t.Errorf("sk_ with OAuth on: %d", r.StatusCode)
+	}
+}
+
+func TestBearerRefusesATokenForAnotherResource(t *testing.T) {
+	s := newSetup()
+	withOAuth(s, "https://mcp.example.com")
+	r := serve(bearerHandler(s), request(auth("Bearer oat_other")))
+	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` ||
+		r.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+prmRoot+`", scope="mcp", error="invalid_token"` {
+		t.Errorf("another resource: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+	if len(s.limiter.hits) != 1 {
+		t.Errorf("refusal not counted: %v", s.limiter.hits)
+	}
+	// The same token with OAuth off is an unknown token: the 2.3.0 challenge.
+	s.deps.OAuthEnabled = false
+	r = serve(bearerHandler(s), request(auth("Bearer oat_good")))
+	if r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Errorf("OAuth off: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+}
+
+func TestMissingTokenPointsAtTheMetadata(t *testing.T) {
+	for _, c := range []struct{ issuer, prm string }{
+		{"https://mcp.example.com", prmRoot},
+		{"https://mcp.example.com:8443/gw/x", "https://mcp.example.com:8443/.well-known/oauth-protected-resource/gw/x/mcp"},
+		{"https://mcp.example.com/g%20w", "https://mcp.example.com/.well-known/oauth-protected-resource/g%20w/mcp"},
+	} {
+		s := newSetup()
+		withOAuth(s, c.issuer)
+		for _, v := range []string{"", "Basic abc", "Bearer"} {
+			var opts []func(*http.Request)
+			if v != "" {
+				opts = append(opts, auth(v))
+			}
+			r := serve(bearerHandler(s), request(opts...))
+			if want := `Bearer resource_metadata="` + c.prm + `", scope="mcp"`; r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != want ||
+				body(r) != `{"error":{"code":"unauthenticated","message":"bearer token required"}}` {
+				t.Errorf("%s %q: %d %q, want %q", c.issuer, v, r.StatusCode, r.Header.Get("WWW-Authenticate"), want)
+			}
+		}
+		if len(s.limiter.hits) != 0 {
+			t.Errorf("requests without a token were counted: %v", s.limiter.hits)
+		}
+	}
+}
+
+func TestRefusedTokenKeepsErrorAndAddsMetadata(t *testing.T) {
+	s := newSetup()
+	withOAuth(s, "https://mcp.example.com")
+	prefix := `Bearer resource_metadata="` + prmRoot + `", scope="mcp", `
+	for _, c := range []struct{ token, want string }{
+		{"sk_unknown", prefix + `error="invalid_token"`},
+		{"oat_unknown", prefix + `error="invalid_token"`},
+		{"sk_expired", prefix + `error="invalid_token", error_description="token expired"`},
+		{"oat_expired", prefix + `error="invalid_token", error_description="token expired"`},
+		{"sk_upgraded", prefix + `error="invalid_token", error_description="token revoked by the upgrade to 2.2: create a new one at https://mcp.example/\"tokens\\"`},
+	} {
+		r := serve(bearerHandler(s), request(auth("Bearer "+c.token)))
+		if r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != c.want {
+			t.Errorf("%s: %d %q, want %q", c.token, r.StatusCode, r.Header.Get("WWW-Authenticate"), c.want)
+		}
+	}
+	// 429 keeps no WWW-Authenticate.
+	s.limiter.allow, s.limiter.after = false, 5
+	r := serve(bearerHandler(s), request(auth("Bearer oat_unknown")))
+	if r.StatusCode != 429 || len(r.Header.Values("WWW-Authenticate")) != 0 || r.Header.Get("Retry-After") != "5" {
+		t.Errorf("limited: %d %v", r.StatusCode, r.Header)
+	}
+}
+
+func TestChallengeUnchangedWhenOAuthOff(t *testing.T) {
+	s := newSetup()
+	withOAuth(s, "https://mcp.example.com")
+	s.deps.OAuthEnabled = false
+	for _, c := range []struct{ header, want string }{
+		{"", "Bearer"},
+		{"Bearer sk_unknown", "Bearer"},
+		{"Bearer oat_good", "Bearer"},
+		{"Bearer sk_expired", `Bearer error="invalid_token", error_description="token expired"`},
+	} {
+		var opts []func(*http.Request)
+		if c.header != "" {
+			opts = append(opts, auth(c.header))
+		}
+		r := serve(bearerHandler(s), request(opts...))
+		if r.StatusCode != 401 || r.Header.Values("WWW-Authenticate")[0] != c.want || len(r.Header.Values("WWW-Authenticate")) != 1 {
+			t.Errorf("%q: %d %v", c.header, r.StatusCode, r.Header.Values("WWW-Authenticate"))
+		}
+	}
+}

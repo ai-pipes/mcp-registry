@@ -17,7 +17,7 @@ package compat_test
 // task report.
 //
 // Already covered elsewhere (cross-references):
-//   - without a token or with a bad token -> 401 `WWW-Authenticate: Bearer`, a foreign Host with no
+//   - without a token or with a bad token -> 401 with the challenge of mcpChallenge, a foreign Host with no
 //     token -> 403: platform_test.go (TestPlatformSecurityHeaders, TestPlatformBearerNeverOpensTheWebAPI),
 //     identity_test.go (rate limits of bad tokens);
 //   - a disabled person's token and a revoked token -> 401: identity_test.go (TestIdentityNoOIDC,
@@ -52,6 +52,34 @@ const (
 	mcpInstruction = "This server is a gateway to the user's services (git hosting, issue tracker and others). When a task needs one of them, call search_tools with a short description of the action, then describe_tool for the chosen tool, then call_tool. If nothing fits, continue without them. If a tool needs a connection, tell the user the link from the error."
 	mcpBudget      = 8000 // characters of tools/list plus instructions
 )
+
+// mcpChallenge is the WWW-Authenticate value /mcp answers a refused request with. code is "" for a
+// request without a usable Authorization header, else the refusal's error code (invalid_token);
+// description is the refusal's error_description, "" when it carries none.
+//
+// The reference (2.3.0) answers the plain "Bearer", or `Bearer error="<code>",
+// error_description="<description>"` when the refusal is described. Decided deviation mcp-oauth
+// (MCP_OAUTH=auto, the default): every 401 points at the protected-resource metadata of /mcp
+// (RFC 9728 section 5.1), a refused token adds its error and, when described, its description:
+// `Bearer resource_metadata="<PUBLIC_URL origin>/.well-known/oauth-protected-resource/mcp",
+// scope="mcp"[, error="<code>"[, error_description="<description>"]]`.
+func mcpChallenge(s *harness.Stack, code, description string) string {
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
+	if s.Fixed(harness.DevMCPOAuth) {
+		v := `Bearer resource_metadata="` + s.BaseURL + `/.well-known/oauth-protected-resource/mcp", scope="mcp"`
+		if code != "" {
+			v += `, error="` + code + `"`
+		}
+		if description != "" {
+			v += `, error_description="` + esc(description) + `"`
+		}
+		return v
+	}
+	if description == "" {
+		return "Bearer"
+	}
+	return `Bearer error="` + code + `", error_description="` + esc(description) + `"`
+}
 
 // mcpSupported are the revisions of the initialize handshake the image speaks; a request for an
 // unknown one is answered with one of them.
@@ -382,8 +410,21 @@ func TestMCPGuards(t *testing.T) {
 		if r.Status != 401 {
 			t.Fatalf("status %d, want 401: %s", r.Status, r.Body)
 		}
-		if got := r.Header.Get("Www-Authenticate"); got != "Bearer" {
-			t.Fatalf("WWW-Authenticate = %q, want %q", got, "Bearer")
+		if got, want := r.Header.Get("Www-Authenticate"), mcpChallenge(s, "", ""); got != want {
+			t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
+		}
+		if s.Fixed(harness.DevMCPOAuth) {
+			// The challenge names a document the gateway serves: the metadata of this resource.
+			doc := anon.Do(t, "GET", "/.well-known/oauth-protected-resource/mcp", nil)
+			var prm struct {
+				Resource             string   `json:"resource"`
+				AuthorizationServers []string `json:"authorization_servers"`
+				ScopesSupported      []string `json:"scopes_supported"`
+			}
+			if doc.Status != 200 || json.Unmarshal(doc.Body, &prm) != nil || prm.Resource != s.BaseURL+"/mcp" ||
+				!slices.Equal(prm.AuthorizationServers, []string{s.BaseURL}) || !slices.Equal(prm.ScopesSupported, []string{"mcp"}) {
+				t.Fatalf("resource metadata: %d %s", doc.Status, doc.Body)
+			}
 		}
 		// Control: the same request with a token is served.
 		if ok := mcpPost(t, led, anon, token, listBody); ok.Status != 200 {
@@ -471,7 +512,7 @@ func TestMCPGuards(t *testing.T) {
 
 	t.Run("a session cookie is not a credential of /mcp", func(t *testing.T) {
 		r := person.Do(t, "POST", "/mcp", listBody, mcpJSON, mcpAccept)
-		if r.Status != 401 || r.Header.Get("Www-Authenticate") != "Bearer" {
+		if r.Status != 401 || r.Header.Get("Www-Authenticate") != mcpChallenge(s, "", "") {
 			t.Fatalf("a session cookie on /mcp: %d %s", r.Status, r.Body)
 		}
 	})

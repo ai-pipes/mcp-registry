@@ -15,6 +15,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 var (
@@ -94,6 +95,19 @@ func TestSessionCallLogsNoToken(t *testing.T) {
 	}
 	if h.log.entries[0].TokenID != "" {
 		t.Fatalf("token %q", h.log.entries[0].TokenID)
+	}
+}
+
+// An OAuth access token's principal carries its chain's id in TokenID; the call log's token_id is
+// an sk_ token's id only, so it stays empty (NULL).
+func TestOAuthCallLogsNoToken(t *testing.T) {
+	h := newHarness()
+	h.alice.Via, h.alice.TokenID = identity.ViaOAuth, "grant-1"
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if h.log.entries[0].TokenID != "" || h.log.entries[0].UserID != "u-alice" {
+		t.Fatalf("entry %+v", h.log.entries[0])
 	}
 }
 
