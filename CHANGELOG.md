@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `ALLOW_EE_DOWNGRADE` (`false` by default, or `true`; any other value stops the start). The core edition refuses to start (one `fatal` record, exit 1; the CLI exits 1 with the same text) on a database whose enterprise restrictions are active, `this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them`; with `true` it starts and logs one `warn` record. No restriction exists in 2.5.0, so nothing changes for a core installation (README, "Editions").
+
 ### Changed
 
 - **Migration sets.** Applied migrations are now kept by set: the core's files are `NNNN_name.sql`, another edition's are `<set>_NNNN_name.sql` (lower-case letters, e.g. `ee_0001_platform.sql`). The core skips the recorded migrations of a set it does not ship instead of refusing the database as "migrated by a newer version"; a recorded name that is not in a set the build ships, or that has the shape of no set, is still refused. No migration is added, so going back from 2.5.0 to 2.4.0 stays as cheap as before, but a database that another edition migrated can only be started by the core from 2.5.0 on (2.4.0 refuses it).

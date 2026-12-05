@@ -22,7 +22,7 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds one deviation, decided against 2.4.0: migration-sets. The earlier ones are
+// The registry holds two deviations, decided against 2.4.0: migration-sets and ee-downgrade-guard. The earlier ones are
 // the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -51,11 +51,17 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevMigrationSets,
 		Description: "a database holding another edition's migration (ee_0001_platform.sql): the reference refuses it as migrated by a newer version (exit 1, one fatal record) -> the image under test starts and leaves the row alone",
 	},
+	{
+		ID:          DevEEDowngradeGuard,
+		Description: "a database whose enterprise restrictions are active (ee_platform.restrictions.active): the reference does not look at the table and starts -> the image under test refuses (exit 1, one fatal record) unless ALLOW_EE_DOWNGRADE=true, then starts with one warn record",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
 const (
 	DevMigrationSets Deviation = "migration-sets"
+	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
+	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

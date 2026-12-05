@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -271,6 +272,35 @@ func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.P
 	return 0
 }
 
+// The texts of the enterprise-downgrade guard (decided ee-downgrade-guard).
+const (
+	msgEERestrictions     = "this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them"
+	msgEEDowngradeAllowed = "ALLOW_EE_DOWNGRADE=true: starting without the enterprise edition's restrictions"
+)
+
+// eeGuard refuses a start of the core on a database whose enterprise restrictions are active,
+// unless allow is set (then it logs one warning). It does nothing when a set named ee is passed:
+// that build enforces the restrictions itself. refused means the reason is logged (fatal).
+func eeGuard(ctx context.Context, allow bool, sets []migrate.Set, pool *pgxpool.Pool, logger *slog.Logger) (refused bool, err error) {
+	if hasEESet(sets) {
+		return false, nil
+	}
+	active, err := migrate.EERestrictionsActive(context.WithoutCancel(ctx), pool)
+	if err != nil || !active {
+		return false, err
+	}
+	if allow {
+		logger.Warn(msgEEDowngradeAllowed)
+		return false, nil
+	}
+	logging.Fatal(logger, msgEERestrictions)
+	return true, nil
+}
+
+func hasEESet(sets []migrate.Set) bool {
+	return slices.ContainsFunc(sets, func(s migrate.Set) bool { return s.Name == "ee" })
+}
+
 // startOutcome is the result of prepare.
 type startOutcome int
 
@@ -305,6 +335,12 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 		applied = []string{}
 	}
 	logger.Info("migrations applied", "applied", applied)
+	if refused, err := eeGuard(ctx, o.Config.AllowEEDowngrade, o.MigrationSets, pool, logger); err != nil || refused {
+		if err != nil {
+			logging.Fatal(logger, "enterprise restrictions check failed", logging.ErrAttr(err))
+		}
+		return startRefused
+	}
 
 	verdict, err := crypto.Verify(context.WithoutCancel(ctx), pool, crypto.NewKeys(o.Config.SecretsKey.Reveal(), o.Config.SecretsKeyOld.Reveal()))
 	if err != nil {

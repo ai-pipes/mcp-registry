@@ -800,3 +800,26 @@ func TestOAuthMaxSessionDays(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowEEDowngradeIsStrict(t *testing.T) {
+	for _, c := range []struct {
+		set  bool
+		val  string
+		want bool
+	}{{false, "", false}, {true, "", false}, {true, "false", false}, {true, "true", true}} {
+		e := baseEnv(t)
+		if c.set {
+			e = e.with("ALLOW_EE_DOWNGRADE", c.val)
+		}
+		got, err := config.Load(e, noFiles)
+		if err != nil || got.AllowEEDowngrade != c.want {
+			t.Fatalf("%+v: %v %v", c, err, got.AllowEEDowngrade)
+		}
+	}
+	for _, bad := range []string{"yes", "TRUE", "1", " true"} {
+		_, err := config.Load(baseEnv(t).with("ALLOW_EE_DOWNGRADE", bad), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "ALLOW_EE_DOWNGRADE: must be true or false") {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+}

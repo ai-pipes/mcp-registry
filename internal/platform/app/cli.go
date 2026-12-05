@@ -192,6 +192,18 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	}
 
 	logger := logging.New(cliLogLevel(cfg.LogLevel), o.Stderr)
+	if !hasEESet(o.MigrationSets) {
+		active, err := migrate.EERestrictionsActive(context.WithoutCancel(ctx), pool)
+		if err != nil {
+			return fail("cannot read the enterprise restrictions")
+		}
+		if active {
+			if !cfg.AllowEEDowngrade {
+				return fail(msgEERestrictions)
+			}
+			logger.Warn(msgEEDowngradeAllowed)
+		}
+	}
 	rt, err := newRuntime(cfg, logger, pool, o.Version)
 	if err != nil {
 		return fail("cannot build the runtime")
