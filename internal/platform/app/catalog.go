@@ -53,7 +53,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 	creds := &lateSyncCredentials{identity: id.service}
 	deps := catalog.Deps{
 		Servers: repos.Servers, Tools: repos.Tools,
-		Box: rt.Box, Clock: rt.Clock, Audit: rt.Audit,
+		Box: rt.Box, Clock: rt.Clock,
 		Upstream:         client,
 		Credentials:      creds,
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),

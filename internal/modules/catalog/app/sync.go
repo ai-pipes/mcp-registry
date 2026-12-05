@@ -43,10 +43,11 @@ type SyncOutcome struct {
 // Order of steps: the attempt's start time is read first (before the admin check; a slower, older
 // attempt never overwrites a newer one); admin check; the server must exist and be active
 // (not_found `active server "<slug>" not found`, nothing recorded); credentials; tools/list;
-// on failure: the sync state with the failure text, then the audit record, then the error; on
-// success: a second clock reading, the tool snapshot (tools and their events, one transaction),
-// then the sync state (start time, error cleared, the admin remembered as the sync owner), then
-// the audit record. On any failure the tools are untouched and last_sync_error says why.
+// on failure: the sync state with the failure text and its audit record (one transaction), then
+// the error; on success: a second clock reading, the tool snapshot (tools and their events, one
+// transaction), then the sync state (start time, error cleared, the admin remembered as the sync
+// owner) with the audit record (one transaction). On any failure the tools are untouched and
+// last_sync_error says why.
 //
 // The error is a kernel.DomainError for what is expected: forbidden, not_found, needs_connection
 // (the admin must connect the server; HTTP 400) and sync_failed (message: the failure text;
@@ -84,28 +85,34 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		startedBy = &id
 	}
 	scheduler := cmd.Principal == nil
-	audit := func(meta map[string]any) error {
+	syncAudit := func(meta map[string]any) []kernel.AuditEntry {
 		if scheduler {
 			meta["via"] = viaScheduler
 			slug := server.Slug()
-			if err := deps.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{Action: "server.sync", Target: &slug, Meta: meta}); err != nil {
-				// Nobody is waiting for this run: the sync's result stands, the missing record is logged.
-				logError(deps, "scheduled sync audit not written", "server", slug, "err", kernel.ErrorLabel(err))
-			}
-			return nil
+			return []kernel.AuditEntry{{Action: "server.sync", Target: &slug, Meta: meta}}
 		}
-		return record(ctx, deps, *cmd.Principal, "server.sync", server.Slug(), meta)
+		return []kernel.AuditEntry{auditOf(*cmd.Principal, "server.sync", server.Slug(), meta)}
+	}
+	// saveState writes the sync state with its audit records in one transaction.
+	saveState := func(ctx context.Context, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
+		err := deps.Servers.SaveSyncState(ctx, server.Slug(), rec, audit)
+		if _, refusal := kernel.AsDomainError(err); err == nil || refusal || !scheduler || len(audit) == 0 {
+			return err
+		}
+		// Nobody is waiting for a scheduled run: its result stands without the record, whose miss
+		// is logged (by label, never the error text).
+		logError(deps, "scheduled sync audit not written", "server", server.Slug(), "err", kernel.ErrorLabel(err))
+		return deps.Servers.SaveSyncState(ctx, server.Slug(), rec, nil)
 	}
 	previousError := server.LastSyncError()
 	fail := func(ctx context.Context, failure domain.SyncFailure) (SyncCounts, *kernel.DomainError, error) {
-		if err := deps.Servers.SaveSyncState(ctx, server.Slug(), domain.SyncFailureRecord(failure, startedAt)); err != nil {
-			return SyncCounts{}, nil, err
-		}
+		var audit []kernel.AuditEntry
 		// A scheduled run repeating the failure already on record tells nobody anything new.
 		if !scheduler || domain.ScheduledFailureIsNew(previousError, failure) {
-			if err := audit(map[string]any{"error": string(failure)}); err != nil {
-				return SyncCounts{}, nil, err
-			}
+			audit = syncAudit(map[string]any{"error": string(failure)})
+		}
+		if err := saveState(ctx, domain.SyncFailureRecord(failure, startedAt), audit); err != nil {
+			return SyncCounts{}, nil, err
 		}
 		code := domain.CodeSyncFailed
 		if failure == domain.FailureNeedsConnection {
@@ -153,13 +160,14 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	if err != nil {
 		return SyncCounts{}, nil, err
 	}
-	if err := deps.Servers.SaveSyncState(ctx, server.Slug(), domain.SyncSuccess(startedBy, startedAt)); err != nil {
-		return SyncCounts{}, nil, err
-	}
 	changedOnly := withoutRefs(applied.ChangedRefs, applied.AddedRefs)
 	counts := SyncCounts{Added: len(applied.AddedRefs), Changed: len(changedOnly), Removed: len(applied.RemovedRefs)}
 	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 {
-		return counts, nil, nil // nothing to tell: a scheduled run that changed nothing leaves no trace
+		// Nothing to tell: a scheduled run that changed nothing leaves no trace beyond its state.
+		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt), nil); err != nil {
+			return SyncCounts{}, nil, err
+		}
+		return counts, nil, nil
 	}
 	meta := map[string]any{"added": counts.Added, "changed": counts.Changed, "removed": counts.Removed}
 	if scheduler {
@@ -172,7 +180,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	if len(skipped) > 0 {
 		meta["skipped"] = skipped[:min(len(skipped), domain.SyncAuditNameLimit)]
 	}
-	if err := audit(meta); err != nil {
+	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt), syncAudit(meta)); err != nil {
 		return SyncCounts{}, nil, err
 	}
 	if scheduler && deps.Logger != nil {
@@ -290,7 +298,7 @@ func SyncServerRecordingFailure(ctx context.Context, deps Deps, cmd SyncCommand)
 		return SyncCounts{}, err
 	}
 	logError(deps, "catalog sync failed", "server", cmd.Slug, "err", kernel.ErrorLabel(err))
-	if stateErr := deps.Servers.SaveSyncState(ctx, cmd.Slug, domain.SyncFailureRecord(domain.FailureInternal, startedAt)); stateErr != nil {
+	if stateErr := deps.Servers.SaveSyncState(ctx, cmd.Slug, domain.SyncFailureRecord(domain.FailureInternal, startedAt), nil); stateErr != nil {
 		logError(deps, "sync state not saved", "server", cmd.Slug, "err", kernel.ErrorLabel(stateErr))
 	}
 	return SyncCounts{}, kernel.NewDomainError(CodeInternal, domain.SyncFailureText(domain.FailureInternal))

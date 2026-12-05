@@ -9,6 +9,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
@@ -21,8 +22,9 @@ const uniqueViolation = "23505"
 // pgServers is app.ServerRepository on catalog.servers.
 type pgServers struct {
 	pool *pgxpool.Pool
-	// afterEvents, when set, runs inside the transaction right after the events were appended; a
-	// test uses it to fail or to look at the database at that moment. nil in production.
+	// afterEvents, when set, runs inside the transaction right after the events and the audit
+	// records were appended; a test uses it to fail or to look at the database at that moment.
+	// nil in production.
 	afterEvents func() error
 }
 
@@ -94,8 +96,8 @@ func (r *pgServers) List(ctx context.Context) ([]app.ServerListing, error) {
 	return out, rows.Err()
 }
 
-// Create: the insert (version defaults to 0) and the events in one transaction.
-func (r *pgServers) Create(ctx context.Context, s *domain.Server, events []kernel.Event) error {
+// Create: the insert (version defaults to 0), the events and the audit records in one transaction.
+func (r *pgServers) Create(ctx context.Context, s *domain.Server, eff kernel.Effects) error {
 	auth, err := encodeAuth(s.Auth())
 	if err != nil {
 		return err
@@ -113,7 +115,7 @@ func (r *pgServers) Create(ctx context.Context, s *domain.Server, events []kerne
 			us(s.CreatedAt()), us(s.UpdatedAt())); err != nil {
 			return err
 		}
-		return r.appendEvents(ctx, tx, events)
+		return r.appendEffects(ctx, tx, eff)
 	})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == uniqueViolation {
@@ -122,11 +124,16 @@ func (r *pgServers) Create(ctx context.Context, s *domain.Server, events []kerne
 	return err
 }
 
-func (r *pgServers) appendEvents(ctx context.Context, tx pgx.Tx, events []kernel.Event) error {
-	if err := checkEventTypes(events); err != nil {
+// appendEffects writes the events and the audit records on tx, never on another connection: a
+// failure of either rolls the change back.
+func (r *pgServers) appendEffects(ctx context.Context, tx pgx.Tx, eff kernel.Effects) error {
+	if err := checkEventTypes(eff.Events); err != nil {
 		return err
 	}
-	if err := outbox.Append(ctx, tx, events); err != nil {
+	if err := outbox.Append(ctx, tx, eff.Events); err != nil {
+		return err
+	}
+	if err := auditlog.Append(ctx, tx, eff.Audit); err != nil {
 		return err
 	}
 	if r.afterEvents != nil {
@@ -142,8 +149,9 @@ func (r *pgServers) appendEvents(ctx context.Context, tx pgx.Tx, events []kernel
 // Postgres re-checks the version on the row as that transaction left it. Synchronisation state
 // is not the aggregate's to change here. The secret is written only when the aggregate changed
 // it (SecretChanged): a key-rotation re-seal (compare-and-set, no version bump) since the read
-// is kept.
-func (r *pgServers) Save(ctx context.Context, s *domain.Server, events []kernel.Event) error {
+// is kept. The events and the audit records go in the same transaction; a refused write writes
+// neither.
+func (r *pgServers) Save(ctx context.Context, s *domain.Server, eff kernel.Effects) error {
 	auth, err := encodeAuth(s.Auth())
 	if err != nil {
 		return err
@@ -178,30 +186,35 @@ func (r *pgServers) Save(ctx context.Context, s *domain.Server, events []kernel.
 				return err
 			}
 		}
-		return r.appendEvents(ctx, tx, events)
+		return r.appendEffects(ctx, tx, eff)
 	})
 }
 
 // SaveSyncState is one UPDATE; the guard is in its own WHERE, so Postgres re-checks it on the
 // locked row and overlapping runs cannot slip past each other. Both sides of the comparison are
-// stored at microsecond precision.
-func (r *pgServers) SaveSyncState(ctx context.Context, slug string, rec domain.SyncRecord) error {
+// stored at microsecond precision. The audit records go in the same transaction, also when the
+// guard left the row as it was (the attempt happened); an unknown server writes nothing.
+func (r *pgServers) SaveSyncState(ctx context.Context, slug string, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
 	started := us(rec.StartedAt)
-	tag, err := r.pool.Exec(ctx, `update catalog.servers set
-        last_sync_at = $2, last_sync_error = $3, sync_user_id = coalesce($4::uuid, sync_user_id)
-      where slug = $1 and (last_sync_at is null or last_sync_at <= $2)`, slug, started, rec.Error, rec.SyncedBy)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 1 {
-		return nil
-	}
-	var exists int
-	err = r.pool.QueryRow(ctx, `select 1 from catalog.servers where slug = $1`, slug).Scan(&exists)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domainErr(domain.CodeNotFound, "server %q not found", slug)
-	}
-	return err
+	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `update catalog.servers set
+          last_sync_at = $2, last_sync_error = $3, sync_user_id = coalesce($4::uuid, sync_user_id)
+        where slug = $1 and (last_sync_at is null or last_sync_at <= $2)`, slug, started, rec.Error, rec.SyncedBy)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			var exists int
+			err := tx.QueryRow(ctx, `select 1 from catalog.servers where slug = $1`, slug).Scan(&exists)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domainErr(domain.CodeNotFound, "server %q not found", slug)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return auditlog.Append(ctx, tx, audit)
+	})
 }
 
 func (r *pgServers) ReplaceSealedSecret(ctx context.Context, slug string, old, next []byte) (bool, error) {

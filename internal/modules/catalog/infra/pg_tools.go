@@ -9,6 +9,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
@@ -90,8 +91,9 @@ func (r *pgTools) appendEvents(ctx context.Context, tx pgx.Tx, events []kernel.E
 	return nil
 }
 
-// Save writes the hidden flag (nothing else is the admin's to change) and the events.
-func (r *pgTools) Save(ctx context.Context, t *domain.Tool, events []kernel.Event) error {
+// Save writes the hidden flag (nothing else is the admin's to change), the events and the audit
+// records, in one transaction.
+func (r *pgTools) Save(ctx context.Context, t *domain.Tool, eff kernel.Effects) error {
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `update catalog.tools set hidden = $3 where server = $1 and name = $2`, t.Server(), t.Name(), t.Hidden())
 		if err != nil {
@@ -100,7 +102,10 @@ func (r *pgTools) Save(ctx context.Context, t *domain.Tool, events []kernel.Even
 		if tag.RowsAffected() != 1 {
 			return domainErr(domain.CodeNotFound, "tool %q not found", t.Ref())
 		}
-		return r.appendEvents(ctx, tx, events)
+		if err := auditlog.Append(ctx, tx, eff.Audit); err != nil {
+			return err
+		}
+		return r.appendEvents(ctx, tx, eff.Events)
 	})
 }
 

@@ -101,12 +101,12 @@ func withAuth(a domain.AuthMode) func(*domain.NewServerParams) {
 
 func create(t *testing.T, r Repos, s *domain.Server) {
 	t.Helper()
-	mustOK(t, r.Servers.Create(context.Background(), s, s.PullEvents()))
+	mustOK(t, r.Servers.Create(context.Background(), s, kernel.Effects{Events: s.PullEvents()}))
 }
 
 func save(t *testing.T, r Repos, s *domain.Server) error {
 	t.Helper()
-	return r.Servers.Save(context.Background(), s, s.PullEvents())
+	return r.Servers.Save(context.Background(), s, kernel.Effects{Events: s.PullEvents()})
 }
 
 func load(t *testing.T, r Repos, slug string) *domain.Server {
@@ -238,7 +238,7 @@ func TestCreateWritesItsEventsAndAKeyedDuplicateWritesNone(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	dup := newServer(t, "gitea")
-	err := r.Servers.Create(context.Background(), dup, dup.PullEvents())
+	err := r.Servers.Create(context.Background(), dup, kernel.Effects{Events: dup.PullEvents()})
 	wantCode(t, err, domain.CodeServerExists, `server "gitea" already exists`)
 	if n := len(outboxRows(t, pool)); n != 1 {
 		t.Fatalf("outbox has %d rows", n)
@@ -346,7 +346,7 @@ func TestAChangeOfAuthKindClearsTheStoredSecretOnSave(t *testing.T) {
 func TestSaveOfAnUnknownServerIsNotFound(t *testing.T) {
 	_, r := setup(t)
 	s := newServer(t, "ghost")
-	wantCode(t, r.Servers.Save(context.Background(), s, nil), domain.CodeNotFound, `server "ghost" not found`)
+	wantCode(t, r.Servers.Save(context.Background(), s, kernel.Effects{}), domain.CodeNotFound, `server "ghost" not found`)
 }
 
 func TestSaveSyncState(t *testing.T) {
@@ -354,20 +354,20 @@ func TestSaveSyncState(t *testing.T) {
 	pool, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	clearOutbox(t, pool)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1), nil))
 	got := load(t, r, "gitea")
 	if got.Name() != "Gitea" || got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil ||
 		got.SyncUserID() == nil || *got.SyncUserID() != adminA || !got.UpdatedAt().Equal(t0) || got.Version() != 0 {
 		t.Fatalf("%+v", got)
 	}
 	// a later failure and a scheduler success keep the admin
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureNeedsConnection, t2)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureNeedsConnection, t2), nil))
 	got = load(t, r, "gitea")
 	if got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t2) || got.LastSyncError() == nil ||
 		*got.LastSyncError() != "An administrator needs to connect this server" || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2), nil))
 	if got = load(t, r, "gitea"); got.LastSyncError() != nil || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
@@ -382,15 +382,15 @@ func TestSaveSyncStateIgnoresAnOlderAttempt(t *testing.T) {
 	ctx := context.Background()
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1)))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0)))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0), nil))
 	got := load(t, r, "gitea")
 	if !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil || *got.SyncUserID() != adminB {
 		t.Fatalf("%+v", got)
 	}
 	// an equal start is accepted
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1), nil))
 	if load(t, r, "gitea").LastSyncError() == nil {
 		t.Fatal("an equal start must be written")
 	}
@@ -401,10 +401,10 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	started := time.Date(2026, 10, 30, 10, 0, 0, 123456789, time.UTC)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started), nil))
 	// the same instant again: with nanoseconds kept in one place and truncated in the other, this
 	// would look older than the stored value
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, started)))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, started), nil))
 	got := load(t, r, "gitea")
 	if got.LastSyncError() == nil || !got.LastSyncAt().Equal(started.Truncate(time.Microsecond)) {
 		t.Fatalf("%v %v", got.LastSyncAt(), got.LastSyncError())
@@ -413,7 +413,7 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 
 func TestSaveSyncStateOfAnUnknownServerIsNotFound(t *testing.T) {
 	_, r := setup(t)
-	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0)), domain.CodeNotFound, `server "nope" not found`)
+	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0), nil), domain.CodeNotFound, `server "nope" not found`)
 }
 
 func TestReplaceSealedSecretIsCompareAndSetAndQuiet(t *testing.T) {
@@ -451,7 +451,7 @@ func TestListIsOrderedBySlugAndCountsVisibleToolsOnly(t *testing.T) {
 	hidden := mustTool(t, r, "alpha", "b")
 	_, err = hidden.SetHidden(true, t1)
 	mustOK(t, err)
-	mustOK(t, r.Tools.Save(ctx, hidden, hidden.PullEvents()))
+	mustOK(t, r.Tools.Save(ctx, hidden, kernel.Effects{Events: hidden.PullEvents()}))
 	_, err = r.Tools.ApplySnapshot(ctx, "alpha", []domain.ToolSnapshot{snap("a"), snap("b")}, t1) // c removed
 	mustOK(t, err)
 	list, err := r.Servers.List(ctx)
@@ -482,7 +482,7 @@ func TestEventsAreInvisibleUntilCommitAndRolledBackWithTheChange(t *testing.T) {
 			return nil
 		}}
 		s := newServer(t, "one")
-		mustOK(t, repo.Create(ctx, s, s.PullEvents()))
+		mustOK(t, repo.Create(ctx, s, kernel.Effects{Events: s.PullEvents()}))
 		if seen != 0 || len(outboxRows(t, pool)) != 1 {
 			t.Fatalf("seen %d, after %d", seen, len(outboxRows(t, pool)))
 		}
@@ -491,7 +491,7 @@ func TestEventsAreInvisibleUntilCommitAndRolledBackWithTheChange(t *testing.T) {
 		clearOutbox(t, pool)
 		repo := &pgServers{pool: pool, afterEvents: func() error { return boom }}
 		s := newServer(t, "two")
-		if err := repo.Create(ctx, s, s.PullEvents()); !errors.Is(err, boom) {
+		if err := repo.Create(ctx, s, kernel.Effects{Events: s.PullEvents()}); !errors.Is(err, boom) {
 			t.Fatal(err)
 		}
 		var n int
@@ -511,7 +511,7 @@ func TestEventsAreInvisibleUntilCommitAndRolledBackWithTheChange(t *testing.T) {
 		l.SetStatus(domain.StatusDisabled, t1)
 		l.ClearSecret(t1)
 		repo := &pgServers{pool: pool, afterEvents: func() error { return boom }}
-		if err := repo.Save(ctx, l, l.PullEvents()); !errors.Is(err, boom) {
+		if err := repo.Save(ctx, l, kernel.Effects{Events: l.PullEvents()}); !errors.Is(err, boom) {
 			t.Fatal(err)
 		}
 		got := load(t, good, "three")
@@ -530,7 +530,7 @@ func TestEventsAreInvisibleUntilCommitAndRolledBackWithTheChange(t *testing.T) {
 		_, err = tool.SetHidden(true, t1)
 		mustOK(t, err)
 		repo := &pgTools{pool: pool, afterEvents: func() error { return boom }}
-		if err := repo.Save(ctx, tool, tool.PullEvents()); !errors.Is(err, boom) {
+		if err := repo.Save(ctx, tool, kernel.Effects{Events: tool.PullEvents()}); !errors.Is(err, boom) {
 			t.Fatal(err)
 		}
 		if mustTool(t, good, "four", "a").Hidden() || len(outboxRows(t, pool)) != 0 {
@@ -849,7 +849,7 @@ func TestHiddenSurvivesSyncRemovalAndReturn(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
-	mustOK(t, r.Tools.Save(ctx, a, a.PullEvents()))
+	mustOK(t, r.Tools.Save(ctx, a, kernel.Effects{Events: a.PullEvents()}))
 	if got := outboxTypes(t, pool); !slices.Equal(got, []string{"catalog.tools_changed"}) {
 		t.Fatalf("%v", got)
 	}
@@ -857,7 +857,7 @@ func TestHiddenSurvivesSyncRemovalAndReturn(t *testing.T) {
 		t.Fatal("not hidden")
 	}
 	clearOutbox(t, pool)
-	mustOK(t, r.Tools.Save(ctx, a, a.PullEvents())) // already hidden: nothing new
+	mustOK(t, r.Tools.Save(ctx, a, kernel.Effects{Events: a.PullEvents()})) // already hidden: nothing new
 	if len(outboxRows(t, pool)) != 0 {
 		t.Fatal("events for nothing")
 	}
@@ -889,7 +889,7 @@ func TestToolSaveOfAGoneToolIsNotFound(t *testing.T) {
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	ghost := domain.RehydrateTool(domain.ToolState{ToolSnapshot: snap("ghost"), Server: "gitea", SyncedAt: t0})
-	wantCode(t, r.Tools.Save(context.Background(), ghost, nil), domain.CodeNotFound, `tool "gitea.ghost" not found`)
+	wantCode(t, r.Tools.Save(context.Background(), ghost, kernel.Effects{}), domain.CodeNotFound, `tool "gitea.ghost" not found`)
 }
 
 func TestApplySnapshotForAnUnknownServerIsNotFound(t *testing.T) {
@@ -1167,7 +1167,7 @@ func TestAnUnlistedEventTypeRollsTheWholeChangeBack(t *testing.T) {
 	bad := []kernel.Event{{Type: domain.EventServerChanged, Payload: map[string]any{"server": "gitea"}}, {Type: "catalog.unlisted"}}
 
 	s := newServer(t, "gitea")
-	if err := r.Servers.Create(ctx, s, bad); err == nil {
+	if err := r.Servers.Create(ctx, s, kernel.Effects{Events: bad}); err == nil {
 		t.Fatal("Create accepted an unlisted event type")
 	}
 	var n int
@@ -1183,7 +1183,7 @@ func TestAnUnlistedEventTypeRollsTheWholeChangeBack(t *testing.T) {
 	loaded := load(t, r, "gitea")
 	_, err := loaded.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t1)
 	mustOK(t, err)
-	if err := r.Servers.Save(ctx, loaded, bad); err == nil {
+	if err := r.Servers.Save(ctx, loaded, kernel.Effects{Events: bad}); err == nil {
 		t.Fatal("Save accepted an unlisted event type")
 	}
 	if got := load(t, r, "gitea"); got.Name() == "Gitea 2" {

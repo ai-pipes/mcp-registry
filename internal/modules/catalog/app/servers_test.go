@@ -205,7 +205,7 @@ func TestUpdateServer(t *testing.T) {
 			if _, err := other.Update(domain.Changes{Name: domain.Some("Theirs")}, t0); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.servers.Save(ctx, other, other.PullEvents()); err != nil {
+			if err := h.servers.Save(ctx, other, kernel.Effects{Events: other.PullEvents()}); err != nil {
 				t.Fatal(err)
 			}
 			h.clean()
@@ -651,8 +651,8 @@ type cancelAfterSave struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelAfterSave) Save(ctx context.Context, s *domain.Server, ev []kernel.Event) error {
-	err := c.fakeServers.Save(ctx, s, ev)
+func (c cancelAfterSave) Save(ctx context.Context, s *domain.Server, eff kernel.Effects) error {
+	err := c.fakeServers.Save(ctx, s, eff)
 	c.cancel()
 	return err
 }

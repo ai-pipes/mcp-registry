@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - Migration `0016_audit_context.sql`: the columns `ip`, `request_id` and `via` and three indexes on `platform.audit_log` (by time, by actor, by action). Existing records keep their content. Going back to 2.2.x needs the dump taken before the upgrade (README, "Going back").
+- The catalog writes its audit records (`server.*`, `tool.hide`/`tool.unhide`, `server.sync`) in the transaction of the change they describe. A failed audit write still fails the request (HTTP 500, CLI exit 1) but now undoes the change instead of leaving it in place without its record; a scheduled synchronisation still keeps its result and logs `scheduled sync audit not written`.
 
 ## [2.2.1] - 2026-12-04
 
