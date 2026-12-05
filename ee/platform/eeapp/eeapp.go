@@ -16,7 +16,7 @@ func Edition() app.Edition {
 	return app.Edition{
 		Name:          "ee",
 		Extensions:    extensions,
-		MigrationSets: []migrate.Set{{Name: "ee", Files: migrations.FS}},
+		MigrationSets: []migrate.Set{{Name: migrate.EESet, Files: migrations.FS}},
 	}
 }
 

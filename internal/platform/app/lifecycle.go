@@ -40,7 +40,7 @@ const msgNoOutboxWorker = "outbox worker not started: no handler is registered"
 // editionOf is the edition the `starting` record names: the binary's, the core when it names none.
 func editionOf(o Options) string {
 	if o.Edition == "" {
-		return "core"
+		return migrate.CoreSet
 	}
 	return o.Edition
 }
@@ -286,27 +286,35 @@ const (
 	msgEEDowngradeAllowed = "ALLOW_EE_DOWNGRADE=true: starting without the enterprise edition's restrictions"
 )
 
-// eeGuard refuses a start of the core on a database whose enterprise restrictions are active,
-// unless allow is set (then it logs one warning). It does nothing when a set named ee is passed:
-// that build enforces the restrictions itself. refused means the reason is logged (fatal).
-func eeGuard(ctx context.Context, allow bool, sets []migrate.Set, pool *pgxpool.Pool, logger *slog.Logger) (refused bool, err error) {
+// eeVerdict is the guard's answer for one start.
+type eeVerdict int
+
+const (
+	eeOK     eeVerdict = iota // nothing to say: an ee build, or no active restrictions
+	eeWarn                    // restrictions are active and ALLOW_EE_DOWNGRADE=true: start, with a warning
+	eeRefuse                  // restrictions are active: do not start
+)
+
+// eeGuardVerdict judges a start of the core on a database whose enterprise restrictions may be
+// active. It runs before any migration (the query reads to_regclass, so it works on a database
+// with no schema yet): a refused core applies nothing. A set named ee passed means that build
+// enforces the restrictions itself, so the answer is eeOK. The server and the CLI both use it.
+func eeGuardVerdict(ctx context.Context, pool *pgxpool.Pool, sets []migrate.Set, allow bool) (eeVerdict, error) {
 	if hasEESet(sets) {
-		return false, nil
+		return eeOK, nil
 	}
 	active, err := migrate.EERestrictionsActive(context.WithoutCancel(ctx), pool)
 	if err != nil || !active {
-		return false, err
+		return eeOK, err
 	}
 	if allow {
-		logger.Warn(msgEEDowngradeAllowed)
-		return false, nil
+		return eeWarn, nil
 	}
-	logging.Fatal(logger, msgEERestrictions)
-	return true, nil
+	return eeRefuse, nil
 }
 
 func hasEESet(sets []migrate.Set) bool {
-	return slices.ContainsFunc(sets, func(s migrate.Set) bool { return s.Name == "ee" })
+	return slices.ContainsFunc(sets, func(s migrate.Set) bool { return s.Name == migrate.EESet })
 }
 
 // startOutcome is the result of prepare.
@@ -318,11 +326,22 @@ const (
 	startCancelled              // ctx was cancelled while waiting for the migration lock
 )
 
-// prepare applies the migrations and checks the secrets key. ctx cancels only the wait for the
+// prepare judges the enterprise restrictions (before anything is applied), applies the
+// migrations and checks the secrets key. ctx cancels only the wait for the
 // migration lock (migrate.Run does not let it interrupt the files it applies); the key check is
 // not interrupted.
 func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.Pool) startOutcome {
-	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: "core", Files: migrations.FS}}, o.MigrationSets...)...)
+	switch v, err := eeGuardVerdict(ctx, pool, o.MigrationSets, o.Config.AllowEEDowngrade); {
+	case err != nil:
+		logging.Fatal(logger, "enterprise restrictions check failed", logging.ErrAttr(err))
+		return startRefused
+	case v == eeRefuse:
+		logging.Fatal(logger, msgEERestrictions)
+		return startRefused
+	case v == eeWarn:
+		logger.Warn(msgEEDowngradeAllowed)
+	}
+	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return startCancelled
@@ -343,12 +362,6 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 		applied = []string{}
 	}
 	logger.Info("migrations applied", "applied", applied)
-	if refused, err := eeGuard(ctx, o.Config.AllowEEDowngrade, o.MigrationSets, pool, logger); err != nil || refused {
-		if err != nil {
-			logging.Fatal(logger, "enterprise restrictions check failed", logging.ErrAttr(err))
-		}
-		return startRefused
-	}
 
 	verdict, err := crypto.Verify(context.WithoutCancel(ctx), pool, crypto.NewKeys(o.Config.SecretsKey.Reveal(), o.Config.SecretsKeyOld.Reveal()))
 	if err != nil {

@@ -47,3 +47,46 @@ func TestTheEEBuildAppliesItsSet(t *testing.T) {
 		t.Fatalf("restrictions active = %v (%v), want false", active, err)
 	}
 }
+
+// TestTheCoreTakesOverAnEEDatabase: the enterprise entry migrates a database, then the core entry
+// runs on the same database (restrictions off): it is not refused, applies nothing new and leaves
+// the ee set's row where it is.
+func TestTheCoreTakesOverAnEEDatabase(t *testing.T) {
+	url := pgtest.StartURL(t)
+	env := map[string]string{
+		"DATABASE_URL": url,
+		"PUBLIC_URL":   "http://localhost:3000",
+		"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+	}
+	ctx := context.Background()
+	ed := eeapp.Edition()
+	ed.Version = "9.9.9-test"
+	var out, errOut bytes.Buffer
+	if code := entry.Run(ctx, ed, []string{"no-such-command"}, env, strings.NewReader(""), &out, &errOut); code != 2 {
+		t.Fatalf("ee: exit %d, want 2: %s", code, errOut.String())
+	}
+
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	names := func() string {
+		var s string
+		if err := pool.QueryRow(ctx, "select string_agg(name, ',' order by name) from platform.schema_migrations").Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := names()
+
+	out.Reset()
+	errOut.Reset()
+	core := entry.Edition{Name: "core", Version: "9.9.9-test"}
+	if code := entry.Run(ctx, core, []string{"no-such-command"}, env, strings.NewReader(""), &out, &errOut); code != 2 {
+		t.Fatalf("core: exit %d, want 2 (not refused): %s", code, errOut.String())
+	}
+	if after := names(); after != before || !strings.Contains(after, "ee_0001_platform.sql") {
+		t.Fatalf("migrations changed or lost the ee row:\nbefore %s\nafter  %s", before, after)
+	}
+}

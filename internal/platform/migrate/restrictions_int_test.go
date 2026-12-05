@@ -23,6 +23,20 @@ func TestRestrictionsAreInactiveWithoutTheTable(t *testing.T) {
 	}
 }
 
+// The guard runs before the first migration, so the query must work on a database with no schema.
+func TestRestrictionsQueryWorksBeforeAnyMigration(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	var migrated bool
+	if err := pool.QueryRow(ctx, `select to_regclass('platform.schema_migrations') is not null`).Scan(&migrated); err != nil || migrated {
+		t.Fatalf("the database is already migrated (%v, %v)", migrated, err)
+	}
+	active, err := migrate.EERestrictionsActive(ctx, pool)
+	if err != nil || active {
+		t.Fatalf("active %v, err %v", active, err)
+	}
+}
+
 func TestRestrictionsFollowTheRow(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()

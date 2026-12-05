@@ -154,8 +154,9 @@ type CLIOptions struct {
 }
 
 // RunCLI runs one operator command and returns the exit code: 0 done, 1 the operation failed
-// (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts: the
-// configuration (already loaded by the caller), the pool, the migrations, then the command is
+// (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts, with
+// the enterprise guard added: the configuration (already loaded by the caller), the pool, the
+// enterprise downgrade guard (core only; before any migration), the migrations, then the command is
 // looked up (an unknown one is exit 2 with the usage), the key guard (read-only; a mismatch is one
 // `warning:` line on stderr and the command still runs), and the command. The CLI never starts the
 // HTTP server, the outbox worker, the scheduler or FirstStart, and closes the pool before it
@@ -181,7 +182,17 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	}
 	defer pool.Close()
 
-	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: "core", Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
+	logger := logging.New(cliLogLevel(cfg.LogLevel), o.Stderr)
+	switch v, err := eeGuardVerdict(ctx, pool, o.MigrationSets, cfg.AllowEEDowngrade); {
+	case err != nil:
+		return fail("cannot read the enterprise restrictions")
+	case v == eeRefuse:
+		return fail(msgEERestrictions)
+	case v == eeWarn:
+		logger.Warn(msgEEDowngradeAllowed)
+	}
+
+	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
 		var badSet *migrate.SetError
@@ -191,19 +202,6 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		return fail("migrations failed")
 	}
 
-	logger := logging.New(cliLogLevel(cfg.LogLevel), o.Stderr)
-	if !hasEESet(o.MigrationSets) {
-		active, err := migrate.EERestrictionsActive(context.WithoutCancel(ctx), pool)
-		if err != nil {
-			return fail("cannot read the enterprise restrictions")
-		}
-		if active {
-			if !cfg.AllowEEDowngrade {
-				return fail(msgEERestrictions)
-			}
-			logger.Warn(msgEEDowngradeAllowed)
-		}
-	}
 	rt, err := newRuntime(cfg, logger, pool, o.Version)
 	if err != nil {
 		return fail("cannot build the runtime")

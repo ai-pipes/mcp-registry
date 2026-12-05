@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 )
@@ -116,5 +118,49 @@ func TestTheCLIRefusesActiveRestrictions(t *testing.T) {
 	})
 	if code != 0 || !strings.Contains(errOut.String(), msgEEDowngradeAllowed) {
 		t.Fatalf("code %d, stderr %q", code, errOut.String())
+	}
+}
+
+// A refused core applies nothing: the guard runs before the first migration.
+func TestARefusedCoreAppliesNoMigration(t *testing.T) {
+	url := pgtest.StartURL(t)
+	restrictionsOn(t, url)
+
+	cfg := baseConfig(url, newKey(t))
+	cfg.Port = freePort(t)
+	in := launch(t, cfg, nil)
+	if code := in.exit(); code != 1 {
+		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
+	}
+	if fatal := fatalRecords(t, in); len(fatal) != 1 || fatal[0]["msg"] != msgEERestrictions {
+		t.Fatalf("fatal records: %v", fatal)
+	}
+	assertNothingMigrated(t, url)
+
+	var calls stubCalls
+	r := runCLI(t, url, newKey(t), &calls, "no-such-command")
+	if r.code != 1 || r.stderr != "error: "+msgEERestrictions+"\n" {
+		t.Fatalf("a mistyped command on a restricted database: %+v", r)
+	}
+	assertNothingMigrated(t, url)
+}
+
+func assertNothingMigrated(t *testing.T, url string) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var present bool
+	if err := pool.QueryRow(ctx, `select to_regclass('platform.schema_migrations') is not null`).Scan(&present); err != nil {
+		t.Fatal(err)
+	}
+	if present {
+		var n int
+		if err := pool.QueryRow(ctx, `select count(*) from platform.schema_migrations`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%d migrations applied by a refused start (%v)", n, err)
+		}
 	}
 }

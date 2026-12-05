@@ -23,6 +23,9 @@ const lockKey = 727002
 // CoreSet is the name of the set every build ships first.
 const CoreSet = "core"
 
+// EESet is the name of the enterprise edition's set.
+const EESet = "ee"
+
 var (
 	coreFile   = regexp.MustCompile(`^\d{4}_.+\.sql$`)
 	setNameRe  = regexp.MustCompile(`^[a-z]+$`)
@@ -113,10 +116,11 @@ func (e *MigrationError) Error() string {
 func (e *MigrationError) Unwrap() error { return e.Err }
 
 // Run applies every migration file of the sets (each read at its root, in the order given, the
-// first being core) that platform.schema_migrations does not list, in name order, and returns the names it applied. A session advisory lock on one
-// dedicated connection spans the whole run; each file runs in its own transaction together with
-// its bookkeeping row, so a failed file leaves nothing behind. When the run fails, applied lists
-// the files that were committed before it.
+// first being core) that platform.schema_migrations does not list, in name order, and returns
+// the names it applied. A session advisory lock on one dedicated connection spans the whole run;
+// each file runs in its own transaction together with its bookkeeping row, so a failed file
+// leaves nothing behind. When the run fails, applied lists the files that were committed before
+// it.
 //
 // ctx cancels the wait for a connection and for the advisory lock (another server is migrating):
 // Run then returns an error that wraps ctx's, having applied nothing. Once the lock is held the
