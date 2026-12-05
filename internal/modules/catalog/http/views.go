@@ -48,8 +48,9 @@ type oauthDTO struct {
 }
 
 type accessDTO struct {
-	Kind   string   `json:"kind"`
-	Groups []string `json:"groups,omitempty"`
+	Kind   string    `json:"kind"`
+	Groups *[]string `json:"groups,omitempty"` // present (possibly empty) for kind groups
+	Users  []string  `json:"users,omitempty"`  // only when someone is named
 }
 
 // orderedParams is a JSON object whose members keep the order of the list.
@@ -98,7 +99,11 @@ func toServerDTO(v app.ServerView) serverDTO {
 		Status: string(v.Status), LastSyncError: v.LastSyncError, ToolCount: v.ToolCount,
 	}
 	if v.Access.Kind == domain.AccessGroups {
-		d.Access.Groups = append([]string{}, v.Access.Groups...)
+		groups := append([]string{}, v.Access.Groups...)
+		d.Access.Groups = &groups
+		if len(v.Access.Users) > 0 {
+			d.Access.Users = append([]string{}, v.Access.Users...)
+		}
 	}
 	if v.LastSyncAt != nil {
 		s := iso(*v.LastSyncAt)

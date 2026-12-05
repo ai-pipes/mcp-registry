@@ -8,6 +8,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	cathttp "github.com/ai-pipes/mcp-registry/internal/modules/catalog/http"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
@@ -56,6 +57,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		Box: rt.Box, Clock: rt.Clock,
 		Upstream:         client,
 		Credentials:      creds,
+		People:           catalogPeople{id.service},
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
 		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
@@ -64,6 +66,14 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
 	}
+}
+
+// catalogPeople is the catalog's People port over identity's root: which user ids name a stored
+// person or service account, for an access that grants a server to people by id.
+type catalogPeople struct{ svc *identity.Service }
+
+func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, error) {
+	return p.svc.ExistingUsers(ctx, ids)
 }
 
 // module is what the catalog adds to the server: its routes with identity's guards, and the

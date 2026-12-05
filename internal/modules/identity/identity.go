@@ -270,6 +270,13 @@ func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error
 	return app.IsUserEnabled(ctx, s.d, userID)
 }
 
+// ExistingUsers returns the ids that name a stored person or service account (disabled ones
+// too), in the order given: the catalog refuses to grant a server to an unknown id. Every id must
+// be a UUID (the catalog checks that first).
+func (s *Service) ExistingUsers(ctx context.Context, ids []string) ([]string, error) {
+	return app.ExistingUsers(ctx, s.d, ids)
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an
 // admin's behalf without a session, such as scheduled catalog sync.
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {

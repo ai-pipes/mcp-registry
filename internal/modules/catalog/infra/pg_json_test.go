@@ -92,11 +92,39 @@ func TestAccessJSONShapes(t *testing.T) {
 	}{
 		{domain.Access{Kind: domain.AccessAll}, `{"kind":"all"}`},
 		{domain.Access{Kind: domain.AccessGroups, Groups: []string{"dev", "ops"}}, `{"kind":"groups","groups":["dev","ops"]}`},
+		{domain.Access{Kind: domain.AccessGroups, Groups: []string{"dev"}, Users: []string{}}, `{"kind":"groups","groups":["dev"]}`},
+		{domain.Access{Kind: domain.AccessGroups, Groups: []string{}, Users: []string{"u1", "u2"}}, `{"kind":"groups","groups":[],"users":["u1","u2"]}`},
 	} {
 		got, err := encodeAccess(c.in)
 		if err != nil || string(got) != c.want {
 			t.Fatalf("got %s (%v), want %s", got, err, c.want)
 		}
+	}
+}
+
+// People round-trip; a row written without them (every row of 2.2) reads with no people (nil), so
+// it compares equal to what the domain makes of an access without people.
+func TestStoredAccessWithoutUsersReadsAsBefore(t *testing.T) {
+	in := domain.Access{Kind: domain.AccessGroups, Groups: []string{}, Users: []string{"u1"}}
+	raw, err := encodeAccess(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := decodeAccess(raw)
+	if err != nil || !reflect.DeepEqual(out, in) {
+		t.Fatalf("round trip: %+v (%v)", out, err)
+	}
+	old, err := decodeAccess([]byte(`{"kind":"groups","groups":["dev"]}`))
+	if err != nil || !reflect.DeepEqual(old, domain.Access{Kind: domain.AccessGroups, Groups: []string{"dev"}}) {
+		t.Fatalf("2.2 row: %+v (%v)", old, err)
+	}
+	empty, err := decodeAccess([]byte(`{"kind":"groups","groups":["dev"],"users":[]}`))
+	if err != nil || empty.Users != nil {
+		t.Fatalf("empty people: %+v (%v)", empty, err)
+	}
+	all, err := decodeAccess([]byte(`{"kind":"all","users":["u1"]}`))
+	if err != nil || !reflect.DeepEqual(all, domain.Access{Kind: domain.AccessAll}) {
+		t.Fatalf("all: %+v (%v)", all, err)
 	}
 }
 

@@ -95,6 +95,13 @@ type SyncCredentials interface {
 	PersonalSecret(ctx context.Context, server ServerCallTarget, userID string) (PersonalCredential, error)
 }
 
+// People answers which user ids name an existing person or service account (identity's), for an
+// access that grants a server to people by id. Existing returns the subset of ids that exist (any
+// order); an unexpected failure is the error.
+type People interface {
+	Existing(ctx context.Context, ids []string) ([]string, error)
+}
+
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
 // record per scheduled synchronisation that changed something. Fields carry no secrets and no
 // error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
@@ -109,6 +116,8 @@ type Deps struct {
 	Tools   ToolRepository
 	Box     kernel.SecretBox
 	Clock   kernel.Clock
+	// People checks the people an access names (create and update).
+	People People
 
 	// Synchronisation only.
 	Upstream    kernel.UpstreamClient

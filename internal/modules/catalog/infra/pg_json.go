@@ -174,10 +174,12 @@ func decodeAuth(raw []byte) (domain.AuthMode, error) {
 	return m, nil
 }
 
-// accessJSON is `Access`: `{kind:'all'}` or `{kind:'groups', groups:[...]}`.
+// accessJSON is `Access`: `{kind:'all'}` or `{kind:'groups', groups:[...], users?:[...]}`;
+// users is written only when someone is named, so a row without people is what 2.2 wrote.
 type accessJSON struct {
 	Kind   string   `json:"kind"`
 	Groups []string `json:"groups,omitempty"`
+	Users  []string `json:"users,omitempty"`
 }
 
 func encodeAccess(a domain.Access) ([]byte, error) {
@@ -193,7 +195,8 @@ func encodeAccess(a domain.Access) ([]byte, error) {
 	return json.Marshal(struct {
 		Kind   string   `json:"kind"`
 		Groups []string `json:"groups"`
-	}{string(a.Kind), groups})
+		Users  []string `json:"users,omitempty"`
+	}{string(a.Kind), groups, a.Users})
 }
 
 func decodeAccess(raw []byte) (domain.Access, error) {
@@ -209,7 +212,11 @@ func decodeAccess(raw []byte) (domain.Access, error) {
 		if g == nil {
 			g = []string{}
 		}
-		return domain.Access{Kind: domain.AccessGroups, Groups: g}, nil
+		var users []string
+		if len(j.Users) > 0 {
+			users = j.Users
+		}
+		return domain.Access{Kind: domain.AccessGroups, Groups: g, Users: users}, nil
 	default:
 		return domain.Access{}, fmt.Errorf("stored access has unknown kind %q", j.Kind)
 	}
