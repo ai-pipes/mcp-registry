@@ -127,7 +127,19 @@ const stubs: Record<string, unknown> = {
   ],
   '/api/users/s1/tokens': [],
   '/api/calls': [],
-  '/api/audit': [],
+  '/api/audit': [
+    {
+      id: '7',
+      at: '2026-10-30T10:00:00.000Z',
+      actorId: 'u1',
+      action: 'server.create',
+      target: 'gitea',
+      meta: {},
+      ip: '203.0.113.7',
+      requestId: 'req-7f3a',
+      via: 'session',
+    },
+  ],
 };
 
 const pages: [path: string, heading: string][] = [
@@ -173,3 +185,32 @@ for (const [path, heading] of pages) {
     expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
   });
 }
+
+// The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
+// filling the date filters must not trip the policy either.
+test('/admin/audit opens a row tooltip and takes dates under the strict CSP', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) =>
+      window.cspViolations.push({
+        directive: e.effectiveDirective,
+        blockedURI: e.blockedURI,
+        sourceFile: e.sourceFile,
+      }),
+    );
+  });
+  await page.route('**/api/**', async (route) => {
+    const body = stubs[new URL(route.request().url()).pathname];
+    await (body === undefined
+      ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } })
+      : route.fulfill({ json: body }));
+  });
+  await page.goto('/admin/audit');
+  await page.getByRole('cell', { name: 'server.create' }).hover();
+  await expect(page.getByText('Request ID: req-7f3a')).toBeVisible();
+  await page.getByLabel('From').fill('2026-12-01T09:30');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/from=2026-12-01T/);
+  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
+  expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+});
