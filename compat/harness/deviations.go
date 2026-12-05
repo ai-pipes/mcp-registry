@@ -22,19 +22,20 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds one deviation, decided against 2.4.0: migration-sets. The rest: the twelve deviations decided against 1.x (create-user-keeps-role,
-// create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
-// request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
-// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four 2.1.0 decided
-// against 2.0.1 (csp-base-uri-form-action, scheduler-sync-audit, concurrent-call-limit,
-// reserved-header-names), the fifteen 2.2.0 decided against 2.1.0 (scheduler-sync-failure-once,
-// reserved-transport-headers, token-expiry, tokens-revoked-by-upgrade, migrations-2-2,
-// foreign-token-not-found, admin-lists-tokens, disable-deletes-connections,
-// suspend-on-refused-login, max-login-age, service-accounts, token-rotation, login-links-setting,
-// logout-all, host-cookie-prefix), the seven 2.3.0 decided against 2.2.1 (migrations-2-3,
-// audit-context, audit-login-changes, local-groups, access-users, ready-live-probes,
-// metrics-endpoint) and the two 2.4.0 decided against 2.3.0 (mcp-oauth, migrations-2-4) are the
-// reference behaviour, which the scenarios judge strictly.
+// The registry holds one deviation, decided against 2.4.0: migration-sets. The earlier ones are
+// the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
+// 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
+// reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
+// oidc-binding-kept, vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four
+// 2.1.0 decided against 2.0.1 (csp-base-uri-form-action, scheduler-sync-audit,
+// concurrent-call-limit, reserved-header-names), the fifteen 2.2.0 decided against 2.1.0
+// (scheduler-sync-failure-once, reserved-transport-headers, token-expiry,
+// tokens-revoked-by-upgrade, migrations-2-2, foreign-token-not-found, admin-lists-tokens,
+// disable-deletes-connections, suspend-on-refused-login, max-login-age, service-accounts,
+// token-rotation, login-links-setting, logout-all, host-cookie-prefix), the seven 2.3.0 decided
+// against 2.2.1 (migrations-2-3, audit-context, audit-login-changes, local-groups, access-users,
+// ready-live-probes, metrics-endpoint) and the two 2.4.0 decided against 2.3.0 (mcp-oauth,
+// migrations-2-4).
 type Deviation string
 
 // DeviationInfo is one registry entry.

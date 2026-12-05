@@ -3,6 +3,7 @@
 package compat_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,8 +30,17 @@ func TestPlatformIgnoresAnotherEditionsMigrations(t *testing.T) {
 		if fatal := recordsAt(recs, "fatal"); len(fatal) != 0 {
 			t.Fatalf("fatal records on a database with another edition's migration: %v", fatal)
 		}
-		if got := countSQL(t, s, "select count(*) from platform.schema_migrations"); got != len(before)+1 {
-			t.Fatalf("%d migrations recorded, want %d: the start applied or removed something", got, len(before)+1)
+		if n := countSQL(t, s, "select count(*) from platform.schema_migrations where name = $1", editionRow); n != 1 {
+			t.Fatalf("the row %s is not kept untouched: %d rows by that name", editionRow, n)
+		}
+		var core []string
+		for _, name := range migrationNames(t, s) {
+			if name != editionRow {
+				core = append(core, name)
+			}
+		}
+		if !slices.Equal(core, before) {
+			t.Fatalf("the core migrations changed: %v, want %v", core, before)
 		}
 		return
 	}

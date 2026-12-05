@@ -291,9 +291,10 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 		}
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
+		var badSet *migrate.SetError
 		switch {
-		case errors.As(err, &newer), errors.As(err, &failed):
-			// Both texts are written for the operator and carry no data.
+		case errors.As(err, &newer), errors.As(err, &failed), errors.As(err, &badSet):
+			// These texts are written for the operator and carry no data.
 			logging.Fatal(logger, err.Error())
 		default:
 			logging.Fatal(logger, "migrations failed", logging.ErrAttr(err))

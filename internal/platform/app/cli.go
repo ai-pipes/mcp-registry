@@ -184,7 +184,8 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: "core", Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
-		if errors.As(err, &newer) || errors.As(err, &failed) {
+		var badSet *migrate.SetError
+		if errors.As(err, &newer) || errors.As(err, &failed) || errors.As(err, &badSet) {
 			return fail(err.Error()) // written for the operator, carries no data
 		}
 		return fail("migrations failed")

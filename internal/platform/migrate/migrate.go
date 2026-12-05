@@ -112,8 +112,8 @@ func (e *MigrationError) Error() string {
 
 func (e *MigrationError) Unwrap() error { return e.Err }
 
-// Run applies every migration file of the sets (each read at its root, in the order given, the first being core) that platform.schema_migrations
-// does not list, in name order, and returns the names it applied. A session advisory lock on one
+// Run applies every migration file of the sets (each read at its root, in the order given, the
+// first being core) that platform.schema_migrations does not list, in name order, and returns the names it applied. A session advisory lock on one
 // dedicated connection spans the whole run; each file runs in its own transaction together with
 // its bookkeeping row, so a failed file leaves nothing behind. When the run fails, applied lists
 // the files that were committed before it.
