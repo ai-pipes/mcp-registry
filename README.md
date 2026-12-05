@@ -7,7 +7,7 @@ A self-hosted MCP gateway: one MCP endpoint for your AI agents (Claude Code and 
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.3.0/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.4.0/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -25,7 +25,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.3.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.4.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -653,7 +653,7 @@ Releases follow [semantic versioning](https://semver.org); changes are listed in
 - **Environment variables:** names and meaning. New ones may be added. The defaults of tuning values (`SEARCH_MIN_SIMILARITY`, `SYNC_INTERVAL_HOURS`, `CALL_LOG_RETENTION_DAYS`, `UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_MAX_BODY_BYTES`) may change in a minor release, with a changelog entry. Embeddings stay 384-dimensional for all of 2.x.
 - **CLI:** command names, arguments and exit codes (0 success, 1 operation failed, 2 bad invocation). Output text is for people and may change, except that `create-token` prints the token on the first line of stdout (the second line is the `claude mcp add` command, the reminder goes to stderr) and `login-link` prints the link as the only line on stdout.
 - **`/mcp`:** Streamable HTTP at `/mcp` with `Authorization: Bearer sk_...`; the four tools `list_servers`, `search_tools`, `describe_tool`, `call_tool`; their input and output fields are not removed or changed in meaning (new optional fields may appear); the `<server>.<tool>` ref format.
-- **OAuth for MCP clients (from the release that adds it):** the metadata paths `/.well-known/oauth-protected-resource` (with `/mcp`, and with the path of `PUBLIC_URL` inserted) and `/.well-known/oauth-authorization-server`, which RFC 9728 and RFC 8414 fix; the `resource_metadata` and `scope="mcp"` parameters of the 401 challenge from `/mcp`; the variables `MCP_OAUTH` and `OAUTH_MAX_SESSION_DAYS`. The endpoints under `/oauth/` (`register`, `authorize`, `token`, `revoke`) are not a promise: clients read them from the metadata, so they may move within that prefix. Route the whole `/oauth/` prefix to the gateway, not the four paths one by one.
+- **OAuth for MCP clients (from 2.4.0):** the metadata paths `/.well-known/oauth-protected-resource` (with `/mcp`, and with the path of `PUBLIC_URL` inserted) and `/.well-known/oauth-authorization-server`, which RFC 9728 and RFC 8414 fix; the `resource_metadata` and `scope="mcp"` parameters of the 401 challenge from `/mcp`; the variables `MCP_OAUTH` and `OAUTH_MAX_SESSION_DAYS`. The endpoints under `/oauth/` (`register`, `authorize`, `token`, `revoke`) are not a promise: clients read them from the metadata, so they may move within that prefix. Route the whole `/oauth/` prefix to the gateway, not the four paths one by one.
 - **URLs registered outside the gateway:** `<PUBLIC_URL>/api/auth/callback` and `<PUBLIC_URL>/api/connections/callback`; `/healthz` answers 200 with the body `ok`.
 - **Probes (from 2.3.0):** `GET /readyz` and `GET /livez` on the main port, with the meaning described under [Probes](#probes).
 - **Metrics (from 2.3.0):** the `METRICS_PORT` variable and the names and labels of the `mcp_registry_*` metrics listed under [Metrics](#metrics). New metrics and label values may be added; none is renamed or removed within 2.x.
@@ -730,7 +730,7 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Going back
 
-**From the next release.** It adds the migration `0019_oauth.sql` (OAuth for MCP clients): once it has started on a database, 2.3.0 refuses it. Going back to 2.3.0 means restoring the dump taken before the upgrade, as below.
+**From 2.4.0.** 2.4.0 adds the migration `0019_oauth.sql` (OAuth for MCP clients): once it has started on a database, 2.3.0 refuses it. Going back to 2.3.0 means restoring the dump taken before the upgrade, as below.
 
 **From 2.3.0.** 2.3.0 adds the migrations `0016_audit_context.sql` (the request context of audit records), `0017_call_request_id.sql` (the request id of call log rows) and `0018_local_groups.sql` (local groups): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.
 
