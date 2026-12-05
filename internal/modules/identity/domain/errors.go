@@ -24,6 +24,12 @@ const (
 	CodeServiceAccountExists = "service_account_exists"
 	// CodeGroupExists refuses a local group whose name is taken.
 	CodeGroupExists = "group_exists"
+
+	// OAuth error codes of RFC 6749 / 7591 / 8707, spelled as the RFCs do.
+	CodeInvalidRedirectURI    = "invalid_redirect_uri"
+	CodeInvalidClientMetadata = "invalid_client_metadata"
+	CodeInvalidScope          = "invalid_scope"
+	CodeInvalidTarget         = "invalid_target"
 )
 
 // Error is a refusal of the identity module: a kernel domain error with an optional retry delay.
