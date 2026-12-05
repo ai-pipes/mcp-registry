@@ -402,11 +402,11 @@ func TestCompleteOIDCLoginValidCodeSignsInWhileTheLimiterIsLockedAndIsNotCounted
 	if len(f.CallbackLimit.Hits) != 0 {
 		t.Fatalf("hits = %v", f.CallbackLimit.Hits)
 	}
-	if got := f.Audit.Entries; len(got) != 1 || got[0].Action != "auth.login" {
+	if got := f.Audit.Entries; len(got) != 2 || got[0].Action != "user.create" || got[1].Action != "auth.login" {
 		t.Fatalf("audit = %+v", got)
 	}
 	want := []string{
-		"pending.consume", "oidc.exchange", "users.findBySub", "users.upsertFromLogin",
+		"pending.consume", "oidc.exchange", "users.findBySub", "users.upsertFromLogin", "tx:user.create",
 		"sessions.insert", "tx:auth.login",
 	}
 	if !slices.Equal(seq.Calls, want) {

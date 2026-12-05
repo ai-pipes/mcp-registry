@@ -88,7 +88,7 @@ func (r recUsers) FindBySub(ctx context.Context, sub string) (*domain.User, erro
 	return r.UserRepository.FindBySub(ctx, sub)
 }
 
-func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
+func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	r.s.add("users.upsertFromLogin")
 	return r.UserRepository.UpsertFromLogin(ctx, in, txFor(r.s, audit))
 }
@@ -173,7 +173,7 @@ type recLimiter struct {
 	s    *sequence
 }
 
-func (r recLimiter) Hit(key string) (bool, int) {
+func (r recLimiter) Hit(key string) (bool, int, bool) {
 	r.s.add(r.name)
 	return r.RateLimiter.Hit(key)
 }

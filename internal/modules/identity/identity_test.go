@@ -37,8 +37,8 @@ func (u users) FindByID(_ context.Context, id string) (*domain.User, error) {
 	return nil, nil
 }
 func (u users) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
-func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[domain.User]) (domain.User, error) {
-	return domain.User{}, nil
+func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
+	return app.UpsertedUser{}, nil
 }
 func (u users) List(context.Context) ([]domain.User, error) { return nil, nil }
 func (u users) SetDisabled(context.Context, string, bool, []kernel.AuditEntry) (bool, error) {
@@ -121,7 +121,10 @@ type limiter struct {
 	after int
 }
 
-func (l *limiter) Hit(k string) (bool, int) { l.hits = append(l.hits, k); return l.allow, l.after }
+func (l *limiter) Hit(k string) (bool, int, bool) {
+	l.hits = append(l.hits, k)
+	return l.allow, l.after, false
+}
 func (l *limiter) Check(string) (bool, int) { return l.allow, l.after }
 
 type clock struct{}
