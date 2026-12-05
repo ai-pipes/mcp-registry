@@ -62,6 +62,9 @@ const (
 	DevAccessUsers Deviation = "access-users"
 	// DevReadyLiveProbes: GET /readyz and GET /livez are the orchestrator's probes on the main port.
 	DevReadyLiveProbes Deviation = "ready-live-probes"
+	// DevMetricsEndpoint: with METRICS_PORT set, GET /metrics on that port serves the Prometheus
+	// metrics.
+	DevMetricsEndpoint Deviation = "metrics-endpoint"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -72,6 +75,7 @@ var AllDeviations = []DeviationInfo{
 	{DevLocalGroups, "/api/groups is an unknown path, create-user --group is a bad invocation (exit 2) and a group name local:<x> from the identity provider's claim or among a service account's groups counts like any group -> admins manage local groups under /api/groups (GET list with members, POST {name} 201 or 409 group_exists, DELETE /{id} 204, PUT /{id}/members {userIds} 204, GET /known; a member 403), create-user --group local:<name> adds the person (creating the group), a member's local groups are among their groups (server access, /api/auth/me), and local: names from the claim or a service account's groups are dropped (PUT /api/users/:id/groups with one is 422)"},
 	{DevAccessUsers, "a server's access is all or {kind: groups, groups: 1-100 names}: access.users in a body is ignored and groups [] is 422 invalid_request access.groups -> access.users (at most 100 user ids, UUIDs, repeats dropped, stored in lower case) also grants the server to those people, groups may then be empty, an id nobody has is 422 invalid_access `unknown user <id>`, the views list users only when someone is named, and a named member sees and calls the server like a member of one of its groups"},
 	{DevReadyLiveProbes, "/readyz and /livez are paths of the web UI (the shell with Accept text/html, else the plain 404) -> GET and HEAD /readyz answer \"ok\" 200 or \"fail\" 503 (the database within 1 s, and fail from the start of a shutdown), /livez always \"ok\" 200, both text/plain with the security headers, and neither they nor their subpaths are ever the shell"},
+	{DevMetricsEndpoint, "METRICS_PORT is not a setting: nothing listens on it -> with METRICS_PORT set a second listener serves GET /metrics there in the Prometheus text format, without authentication (mcp_registry_build_info{version}, mcp_registry_calls_total{server,outcome} and the other mcp_registry_* series, go_* and process_*), and the main port does not serve metrics"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

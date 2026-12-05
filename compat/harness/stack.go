@@ -107,6 +107,9 @@ type Options struct {
 	// ContainerPort is the port the app listens on inside its container (PORT is set to it); the
 	// published host port maps to it. 0 = 3000, the image's default.
 	ContainerPort int
+	// ExtraPorts are more ports of the app container, each published on 127.0.0.1 at a free host
+	// port (METRICS_PORT); Stack.PortURL names the address of one.
+	ExtraPorts []int
 
 	testName string // set by Start, StartExpectingExit and Shared: names the log file of COMPAT_LOG_DIR
 }
@@ -124,10 +127,11 @@ type Stack struct {
 	cli     string
 	image   string
 	port    int
-	cport   int      // the port the app listens on inside the container
-	host    string   // host part of BaseURL
-	hosts   []string // docker --add-host values given by Options.ExtraHosts
-	dns     string   // the app's docker --dns value (the address of Options.Egress), "" = none
+	cport   int         // the port the app listens on inside the container
+	extra   map[int]int // Options.ExtraPorts: container port -> published host port
+	host    string      // host part of BaseURL
+	hosts   []string    // docker --add-host values given by Options.ExtraHosts
+	dns     string      // the app's docker --dns value (the address of Options.Egress), "" = none
 	env     map[string]string
 	files   map[string][]byte  // placed by PutFile: path inside the container -> content
 	fixed   map[Deviation]bool // the deviations COMPAT_FIXED selects (see deviations.go)
@@ -293,6 +297,15 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 	if s.port, err = freePort(); err != nil {
 		return s, fmt.Errorf("free port: %w", err)
 	}
+	if len(o.ExtraPorts) > 0 {
+		s.extra = map[int]int{}
+		for _, cport := range o.ExtraPorts {
+			s.extra[cport] = 0
+		}
+		if err = s.pickExtraPorts(); err != nil {
+			return s, fmt.Errorf("free port: %w", err)
+		}
+	}
 	s.network = "compat-" + s.id
 	s.dbName = s.network + "-db"
 	s.app = s.network + "-app"
@@ -419,7 +432,32 @@ func (s *Stack) startAppOnAFreePort() error {
 		s.port = port
 		s.BaseURL = fmt.Sprintf("http://%s:%d", s.host, port)
 		s.env["PUBLIC_URL"] = s.BaseURL
+		if err := s.pickExtraPorts(); err != nil {
+			return err
+		}
 	}
+}
+
+// pickExtraPorts gives every port of Options.ExtraPorts a new free host port.
+func (s *Stack) pickExtraPorts() error {
+	for cport := range s.extra {
+		port, err := freePort()
+		if err != nil {
+			return err
+		}
+		s.extra[cport] = port
+	}
+	return nil
+}
+
+// PortURL is http://127.0.0.1:<host port> for a container port given in Options.ExtraPorts. A port
+// not given there is a bug of the scenario: it panics.
+func (s *Stack) PortURL(cport int) string {
+	port, ok := s.extra[cport]
+	if !ok {
+		panic(fmt.Sprintf("harness: container port %d is not in Options.ExtraPorts", cport))
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port)
 }
 
 // appArgs builds the docker arguments that run (or, with create, only create) the app container;
@@ -438,6 +476,14 @@ func (s *Stack) appArgs(verb, image string, env map[string]string) []string {
 	args = append(args, "--name", s.app, "--network", s.network,
 		"--add-host", "host.docker.internal:host-gateway",
 		"-p", fmt.Sprintf("127.0.0.1:%d:%d", s.port, s.cport))
+	cports := make([]int, 0, len(s.extra))
+	for cport := range s.extra {
+		cports = append(cports, cport)
+	}
+	sort.Ints(cports)
+	for _, cport := range cports {
+		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", s.extra[cport], cport))
+	}
 	for _, h := range s.hosts {
 		args = append(args, "--add-host", h)
 	}

@@ -5,7 +5,7 @@
 #   → CLI: create-user (admin), create-token, create-server (shared_secret; the secret on stdin)
 #     and sync → MCP over HTTP with the token: search_tools → describe_tool → call_tool
 #   → the upstream got the secret header on every request, the client and the app logs never
-#     saw the secret → docker compose down -v.
+#     saw the secret → GET /metrics on METRICS_PORT counts the call → docker compose down -v.
 # Runs as its own compose project with its own env file and port, so it never touches a
 # deployment started from .env in the same checkout. With SMOKE_IMAGE=<image> the app runs from
 # that prebuilt image (scripts/smoke.prebuilt.compose.yml) instead of being built here; the image
@@ -49,6 +49,7 @@ OIDC_CLIENT_ID=smoke
 OIDC_CLIENT_SECRET=smoke
 LOG_LEVEL=info
 ALLOWED_HOSTS=app
+METRICS_PORT=9464
 EOF2
 
 FILES=(-f docker-compose.yml -f scripts/smoke.compose.yml)
@@ -200,3 +201,14 @@ grep -q 'request tools/call authorized=true' <<<"$upstream_log" ||
 compose logs --no-color app | grep -qF "$SMOKE_UPSTREAM_SECRET" &&
   fail "the app logs contain the upstream secret"
 echo "upstream: every request carried the key; app logs: no secret"
+
+step "metrics: GET http://app:9464/metrics from the upstream's container (the port is not published)"
+# The upstream image has no curl: bash's /dev/tcp sends the one HTTP/1.0 request.
+metrics="$(compose exec -T upstream bash -c 'exec 3<>/dev/tcp/app/9464 &&
+  printf "GET /metrics HTTP/1.0\r\nHost: app\r\n\r\n" >&3 && cat <&3')" ||
+  fail "nothing answers on METRICS_PORT"
+grep -q '^HTTP/1\.[01] 200' <<<"$metrics" || fail "GET /metrics did not answer 200"
+grep -q '^mcp_registry_build_info{version="[^"]*"} 1' <<<"$metrics" || fail "no mcp_registry_build_info"
+grep -q '^mcp_registry_calls_total{outcome="ok",server="smoke"} [1-9]' <<<"$metrics" ||
+  fail "the call_tool of the smoke is not counted in mcp_registry_calls_total"
+echo "metrics: build info and the smoke's call counted"

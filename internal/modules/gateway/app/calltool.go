@@ -57,20 +57,25 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 		server, tool = s, t
 	}
 	outcome := domain.OutcomeTransportError
-	res, err := guarded(call, d, c)
+	// reached is the slug of the catalog server the call got to: the metrics' server label is never
+	// a name the agent typed (an unknown server would add a series per name).
+	var reached string
+	res, err := guarded(call, d, c, &reached)
 	if err == nil {
 		outcome = res.outcome
 	}
+	elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
 	entry := CallLogEntry{
 		UserID:     c.Principal.UserID,
 		TokenID:    c.Principal.TokenID,
 		Server:     domain.BoundName(server),
 		Tool:       domain.BoundName(tool),
 		StartedAt:  startedAt,
-		DurationMs: max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt).Milliseconds()),
+		DurationMs: elapsed.Milliseconds(),
 		Outcome:    outcome,
 		RequestID:  kernel.AuditContextOf(ctx).RequestID,
 	}
+	kernel.MetricsOr(d.Metrics).CallFinished(reached, string(outcome), elapsed)
 	record(call, d, entry)
 	if err != nil {
 		return domain.ToolResult{}, err
@@ -98,6 +103,7 @@ func record(call context.Context, d Deps, e CallLogEntry) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(call), logWriteBound)
 	defer cancel()
 	if err := d.CallLog.Record(wctx, e); err != nil {
+		kernel.MetricsOr(d.Metrics).CallLogWriteFailed()
 		d.Logger.Error("gateway: call log record failed", "err", kernel.ErrorLabel(err), "server", e.Server, "tool", e.Tool, "outcome", string(e.Outcome))
 	}
 }
@@ -110,16 +116,17 @@ func (errCallPanicked) Error() string { return "gateway: call_tool panicked" }
 
 // guarded is run with a panic turned into errCallPanicked, so that the row is written as the
 // reference's finally writes it (transport_error) and the caller answers Internal error.
-func guarded(ctx context.Context, d Deps, c CallToolCommand) (res ended, err error) {
+func guarded(ctx context.Context, d Deps, c CallToolCommand, reached *string) (res ended, err error) {
 	defer func() {
 		if recover() != nil {
 			res, err = ended{}, errCallPanicked{}
 		}
 	}()
-	return run(ctx, d, c)
+	return run(ctx, d, c, reached)
 }
 
-func run(ctx context.Context, d Deps, c CallToolCommand) (ended, error) {
+// run sets *reached to the slug of the catalog server once the tool and its server are found.
+func run(ctx context.Context, d Deps, c CallToolCommand, reached *string) (ended, error) {
 	tool, ok, err := d.Catalog.ToolFor(ctx, c.Principal, c.Ref)
 	if err != nil {
 		return ended{}, err
@@ -135,6 +142,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand) (ended, error) {
 	if server == nil {
 		return failed(domain.OutcomeDeniedNotFound, domain.TextNotFound(c.Ref)), nil
 	}
+	*reached = server.Slug
 	args := c.Arguments
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
@@ -148,6 +156,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand) (ended, error) {
 	if d.Concurrency != nil {
 		release, ok := d.Concurrency.Acquire(c.Principal.UserID)
 		if !ok {
+			kernel.MetricsOr(d.Metrics).LimiterHit(kernel.LimiterConcurrency)
 			return failed(domain.OutcomeDeniedQuota, domain.TextTooManyCalls(d.Concurrency.Limit())), nil
 		}
 		defer release()
@@ -163,6 +172,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand) (ended, error) {
 			return ended{}, err
 		}
 		if !fits {
+			kernel.MetricsOr(d.Metrics).LimiterHit(kernel.LimiterQuota)
 			return failed(domain.OutcomeDeniedQuota, domain.TextQuota(server.Name, resetAt)), nil
 		}
 	}
@@ -247,6 +257,9 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 	raw, err := d.Upstream.CallTool(ctx, target, tool, args)
 	if err != nil {
 		ue, isUpstream := kernel.AsUpstreamError(err)
+		if isUpstream {
+			kernel.MetricsOr(d.Metrics).UpstreamError(server.Slug, string(ue.Kind))
+		}
 		if !isUpstream {
 			if ctx.Err() != nil {
 				// The call's context is detached from the client's: only the shutdown ends it (its

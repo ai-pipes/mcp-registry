@@ -120,6 +120,9 @@ type Runtime struct {
 	Audit   kernel.AuditLog // the Postgres audit log (platform.audit_log)
 	Box     kernel.SecretBox
 	Version string
+	// Metrics is what the modules count for `/metrics` (METRICS_PORT); kernel.NoMetrics when the
+	// port is not set and for the CLI.
+	Metrics kernel.Metrics
 	// CallsContext is cancelled when the server starts to shut down: the gateway's calls in
 	// flight end then (and write their `transport_error` row, which needs the pool, so the pool
 	// is closed only after the requests have drained). Nil for the CLI, which runs no calls.
@@ -139,7 +142,7 @@ func newRuntime(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, vers
 	}
 	return Runtime{
 		Config: cfg, Pool: pool, Logger: logger, Clock: kernel.SystemClock{},
-		Audit: audit.NewPgAuditLog(pool), Box: box, Version: version,
+		Audit: audit.NewPgAuditLog(pool), Box: box, Version: version, Metrics: kernel.NoMetrics,
 	}, nil
 }
 

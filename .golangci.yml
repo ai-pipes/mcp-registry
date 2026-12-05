@@ -58,6 +58,17 @@ linters:
           deny:
             - pkg: github.com/modelcontextprotocol
               desc: deps-only-in-infra, the MCP SDK is allowed in infra and http only
+        # prometheus-outside-metrics: the Prometheus client only in internal/platform/metrics, which
+        # the modules reach through kernel.Metrics. go-arch-lint holds the module layers to it; this
+        # rule also covers the composition, which may use any other vendor.
+        prometheus-only-in-metrics:
+          list-mode: lax
+          files:
+            - '**/internal/**'
+            - '!**/internal/platform/metrics/**'
+          deny:
+            - pkg: github.com/prometheus
+              desc: prometheus-outside-metrics, report through kernel.Metrics (internal/platform/metrics)
   exclusions:
     rules:
       # internal/archtest runs the pinned linters and writes fixtures into temp directories.

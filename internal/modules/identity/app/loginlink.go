@@ -145,6 +145,7 @@ func rejectLink(ctx context.Context, deps Deps, ip, reason string, consumed *con
 		}
 	}
 	if allowed, retryAfterSec, _ := deps.LinkLimiter.Hit(ip); !allowed {
+		kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterLinkLogin)
 		return domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfterSec)
 	}
 	if reason == domain.CodeDisabled {

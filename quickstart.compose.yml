@@ -118,6 +118,8 @@ services:
       EMBEDDER_MODEL: ${EMBEDDER_MODEL:-}
       SEARCH_MIN_SIMILARITY: ${SEARCH_MIN_SIMILARITY:-}
       LOG_LEVEL: ${LOG_LEVEL:-}
+      # Not published by this file: Prometheus scrapes it inside a network of its own (README, "Metrics").
+      METRICS_PORT: ${METRICS_PORT:-}
     volumes:
       - secrets:/secrets:ro
     ports:
