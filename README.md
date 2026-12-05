@@ -779,4 +779,4 @@ Architecture, layer rules, the compatibility suite and conventions: [CONTRIBUTIN
 
 ## License
 
-mcp-registry is licensed under the [MIT License](./LICENSE), Copyright (c) 2026 Aleksandr Melnik. Contributions are accepted under the [Contributor License Agreement](./CLA.md) (see [CONTRIBUTING.md](./CONTRIBUTING.md)). The licence does not cover the name "mcp-registry" or its logo.
+mcp-registry is licensed under the [MIT License](./LICENSE), Copyright (c) 2026 Aleksandr Melnik. The MIT licence covers everything in this repository except `ee/` and `apps/web/src/ee/`, which are under their own licence, [`ee/LICENSE`](./ee/LICENSE). Contributions are accepted under the [Contributor License Agreement](./CLA.md) (see [CONTRIBUTING.md](./CONTRIBUTING.md)). The licence does not cover the name "mcp-registry" or its logo.

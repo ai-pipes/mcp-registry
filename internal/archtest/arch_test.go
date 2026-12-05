@@ -434,6 +434,10 @@ var goRuleFixtures = []struct {
 		v, err := ImpureDomainImports("testdata/" + f)
 		return len(v), err
 	}},
+	{"domain-is-pure (standard library, enterprise modules)", "ee-domain-stdlib", "domain-stdlib-allowed", func(f string) (int, error) {
+		v, err := EEImpureDomainImports("testdata/" + f)
+		return len(v), err
+	}},
 	{"schema ownership", "schema-foreign", "schema-allowed", func(f string) (int, error) {
 		v, err := ForeignSchemaRefs("testdata/" + f)
 		return len(v), err

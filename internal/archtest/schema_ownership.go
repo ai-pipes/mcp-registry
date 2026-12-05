@@ -28,8 +28,9 @@ type Violation struct {
 
 var (
 	// The schemas of the modules: the core's five and the enterprise edition's (ee_<module>, and
-	// ee_platform, the edition's cross-cutting tables). platform.* is everyone's.
-	schemaRef = regexp.MustCompile(`\b(identity|catalog|connections|search|gateway|ee_[a-z]+)\.[a-z_]+\b`)
+	// ee_platform, the edition's cross-cutting tables; a module's name may hold underscores).
+	// platform.* is everyone's.
+	schemaRef = regexp.MustCompile(`\b(identity|catalog|connections|search|gateway|ee_[a-z_]+)\.[a-z_]+\b`)
 	// sqlWord marks a literal as SQL. Without it `catalog.tools_changed` (an event name) would
 	// look like a table of the catalog schema.
 	sqlWord = regexp.MustCompile(`(?i)\b(select|insert|update|delete|from|join|into)\b`)
