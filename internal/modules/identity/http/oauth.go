@@ -34,7 +34,7 @@ const (
 	consentErrorPage = "/consent/error"
 	// codeServerError is the OAuth error of an unexpected failure.
 	codeServerError = "server_error"
-	// maxRequestIDLen bounds the request id of the consent API's path (the id is 43 characters).
+	// maxRequestIDLen bounds the request id the consent API reads (an issued id has 43 characters).
 	maxRequestIDLen = 128
 )
 
@@ -57,8 +57,10 @@ func (h *handlers) oauthRoutes() ([]httpx.Route, []httpx.Prefix) {
 	}
 	routes = append(routes,
 		httpx.Route{Method: "GET", Path: "/oauth/authorize", Handler: fn(h.authorize)},
-		httpx.Route{Method: "GET", Path: "/api/oauth/requests/{id}", Handler: fn(h.readAuthorization)},
-		httpx.Route{Method: "POST", Path: "/api/oauth/requests/{id}/decision", Handler: fn(h.decideAuthorization)},
+		// HEAD would otherwise be served by the GET route and store a request nobody decides.
+		httpx.Route{Method: "HEAD", Path: "/oauth/authorize", Handler: fn(onlyGET)},
+		httpx.Route{Method: "POST", Path: "/api/oauth/authorization", Handler: fn(h.readAuthorization)},
+		httpx.Route{Method: "POST", Path: "/api/oauth/authorization/decision", Handler: fn(h.decideAuthorization)},
 		httpx.Route{Method: "GET", Path: "/api/oauth/grants", Handler: fn(h.listGrants)},
 		httpx.Route{Method: "DELETE", Path: "/api/oauth/grants/{id}", Handler: fn(h.revokeGrant)},
 	)
@@ -216,6 +218,12 @@ func (h *handlers) authorize(w http.ResponseWriter, r *http.Request) {
 	redirect(w, consentPage+"?request="+url.QueryEscape(id.Reveal()))
 }
 
+// onlyGET refuses a HEAD of the authorization endpoint: 405, Allow: GET, nothing stored.
+func onlyGET(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodGet)
+	w.WriteHeader(http.StatusMethodNotAllowed)
+}
+
 // repeated reports whether a parameter of q appears more than once.
 func repeated(q url.Values) bool {
 	for _, v := range q {
@@ -343,9 +351,17 @@ type authorizationView struct {
 	Scope        string  `json:"scope"`
 }
 
+// authorizationReadRequest is AuthorizationReadRequest of the contracts. The request id is a
+// secret (only its SHA-256 is stored): it travels in the body, never in a path or query, which the
+// access log and proxies record.
+type authorizationReadRequest struct {
+	Request *string `json:"request"`
+}
+
 // decisionRequest is DecisionRequest of the contracts.
 type decisionRequest struct {
-	Allow *bool `json:"allow"`
+	Request *string `json:"request"`
+	Allow   *bool   `json:"allow"`
 }
 
 // decisionResponse is DecisionResponse of the contracts: where the browser goes next.
@@ -369,10 +385,15 @@ func nullable(s string) *string {
 	return &s
 }
 
-// requestID is the {id} of the consent API as a secret; false (and the route's 404) for one longer
-// than any id the server issues.
-func requestID(w http.ResponseWriter, r *http.Request) (kernel.Secret, bool) {
-	id := httpx.PathParam(r, "id")
+// requestIDOf validates the request id of a consent API body (422 when missing); an id longer than
+// any the server issues is the same not_found as an unknown one. ok is false once answered.
+func requestIDOf(w http.ResponseWriter, r *http.Request, f *httpx.Fields, raw *string) (kernel.Secret, bool) {
+	f.Check(raw != nil && *raw != "", "request", "is required")
+	if err := f.Err(); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return kernel.Secret{}, false
+	}
+	id := *raw
 	if len(id) > maxRequestIDLen {
 		httpx.WriteError(w, domain.CodeNotFound, "authorization request not found or expired")
 		return kernel.Secret{}, false
@@ -380,13 +401,20 @@ func requestID(w http.ResponseWriter, r *http.Request) (kernel.Secret, bool) {
 	return kernel.NewSecret(id), true
 }
 
-// readAuthorization is GET /api/oauth/requests/{id}: what the consent page shows.
+// readAuthorization is POST /api/oauth/authorization {request}: what the consent page shows
+// (never cached).
 func (h *handlers) readAuthorization(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.principal(w, r)
 	if !ok {
 		return
 	}
-	id, ok := requestID(w, r)
+	var body authorizationReadRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	var f httpx.Fields
+	id, ok := requestIDOf(w, r, &f, body.Request)
 	if !ok {
 		return
 	}
@@ -395,19 +423,16 @@ func (h *handlers) readAuthorization(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteDomainError(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, authorizationView{
 		ClientName: v.ClientName, ClientURI: nullable(v.ClientURI), RedirectHost: v.RedirectHost, Scope: v.Scope,
 	})
 }
 
-// decideAuthorization is POST /api/oauth/requests/{id}/decision: the body (422), then the
-// decision; the answer carries the client's redirect URI with the code (never cached).
+// decideAuthorization is POST /api/oauth/authorization/decision {request, allow}: the body (422),
+// then the decision; the answer carries the client's redirect URI with the code (never cached).
 func (h *handlers) decideAuthorization(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.principal(w, r)
-	if !ok {
-		return
-	}
-	id, ok := requestID(w, r)
 	if !ok {
 		return
 	}
@@ -418,8 +443,8 @@ func (h *handlers) decideAuthorization(w http.ResponseWriter, r *http.Request) {
 	}
 	var f httpx.Fields
 	allow := f.Bool("allow", body.Allow)
-	if err := f.Err(); err != nil {
-		httpx.WriteDomainError(w, r, err)
+	id, ok := requestIDOf(w, r, &f, body.Request)
+	if !ok {
 		return
 	}
 	to, err := app.DecideAuthorization(r.Context(), h.d, p, id, allow)

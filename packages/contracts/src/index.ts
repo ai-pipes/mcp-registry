@@ -62,6 +62,7 @@ export {
 } from './calls.ts';
 export { AuditEntry, AuditList, AuditQuery } from './audit.ts';
 export {
+  AuthorizationReadRequest,
   AuthorizationView,
   DecisionRequest,
   DecisionResponse,

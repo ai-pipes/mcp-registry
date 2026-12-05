@@ -115,7 +115,7 @@ func (e *oauthEnv) codeFor(redirect string, session *http.Cookie) (clientID, cod
 	e.t.Helper()
 	clientID = e.registerClient(redirect)
 	id := e.authorize(clientID, redirect)
-	r := e.do("POST", "/api/oauth/requests/"+id+"/decision", `{"allow":true}`, withCookie(session))
+	r := e.do("POST", "/api/oauth/authorization/decision", `{"request":"`+id+`","allow":true}`, withCookie(session))
 	if r.StatusCode != http.StatusOK {
 		e.t.Fatalf("decision: %d %s", r.StatusCode, bodyOf(e.t, r))
 	}
@@ -299,22 +299,32 @@ func TestTheFlowOverHTTP(t *testing.T) {
 	clientID := e.registerClient("http://127.0.0.1/cb")
 	id := e.authorize(clientID, "http://127.0.0.1:7000/cb")
 
-	r := e.do("GET", "/api/oauth/requests/"+id, "", withCookie(ann))
+	r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`, withCookie(ann))
 	b := bodyOf(t, r)
-	if r.StatusCode != 200 || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp"}` {
+	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp"}` {
 		t.Fatalf("view: %d %s", r.StatusCode, b)
 	}
 	valid(t, "AuthorizationView", b)
-	if r := e.do("GET", "/api/oauth/requests/"+id, ""); r.StatusCode != http.StatusUnauthorized {
+	if r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`); r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("view without a session: %d", r.StatusCode)
 	}
-	if r := e.do("GET", "/api/oauth/requests/nope", "", withCookie(ann)); r.StatusCode != http.StatusNotFound {
-		t.Errorf("unknown request: %d", r.StatusCode)
+	for _, body := range []string{`{"request":"nope"}`, `{"request":"` + strings.Repeat("x", 200) + `"}`} {
+		if r := e.do("POST", "/api/oauth/authorization", body, withCookie(ann)); r.StatusCode != http.StatusNotFound {
+			t.Errorf("unknown request %.20s: %d", body, r.StatusCode)
+		}
 	}
-	if r := e.do("POST", "/api/oauth/requests/"+id+"/decision", `{}`, withCookie(ann)); r.StatusCode != http.StatusUnprocessableEntity {
-		t.Errorf("decision without allow: %d", r.StatusCode)
+	if r := e.do("POST", "/api/oauth/authorization/decision", `{"request":"nope","allow":true}`, withCookie(ann)); r.StatusCode != http.StatusNotFound {
+		t.Errorf("decision on an unknown request: %d", r.StatusCode)
 	}
-	r = e.do("POST", "/api/oauth/requests/"+id+"/decision", `{"allow":true}`, withCookie(ann))
+	for _, body := range []string{`{}`, `{"allow":true}`, `{"request":"` + id + `"}`} {
+		if r := e.do("POST", "/api/oauth/authorization/decision", body, withCookie(ann)); r.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("decision %s: %d", body, r.StatusCode)
+		}
+	}
+	if r := e.do("POST", "/api/oauth/authorization", `{}`, withCookie(ann)); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("view without a request: %d", r.StatusCode)
+	}
+	r = e.do("POST", "/api/oauth/authorization/decision", `{"request":"`+id+`","allow":true}`, withCookie(ann))
 	b = bodyOf(t, r)
 	valid(t, "DecisionResponse", b)
 	var dec struct {
@@ -323,7 +333,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 	_ = json.Unmarshal([]byte(b), &dec)
 	to, _ := url.Parse(dec.RedirectTo)
 	code := to.Query().Get("code")
-	if r.StatusCode != 200 || to.Host != "127.0.0.1:7000" || !strings.HasPrefix(code, "oac_") || to.Query().Get("state") != "st-1" {
+	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || to.Host != "127.0.0.1:7000" || !strings.HasPrefix(code, "oac_") || to.Query().Get("state") != "st-1" {
 		t.Fatalf("decision: %d %s", r.StatusCode, b)
 	}
 
@@ -399,8 +409,8 @@ func TestTheFlowOverHTTP(t *testing.T) {
 func TestConsentAPINeedsASession(t *testing.T) {
 	e := newOAuthEnv(t, "https://mcp.example.com")
 	for _, c := range []struct{ method, path, body string }{
-		{"GET", "/api/oauth/requests/x", ""},
-		{"POST", "/api/oauth/requests/x/decision", `{"allow":true}`},
+		{"POST", "/api/oauth/authorization", `{"request":"x"}`},
+		{"POST", "/api/oauth/authorization/decision", `{"request":"x","allow":true}`},
 		{"GET", "/api/oauth/grants", ""},
 		{"DELETE", "/api/oauth/grants/00000000-0000-4000-8000-400000000001", ""},
 		{"GET", "/api/oauth/unknown", ""},
@@ -512,7 +522,7 @@ func TestCORSOnlyWhereDecided(t *testing.T) {
 		{"OPTIONS", "/oauth/authorize"},
 		{"GET", "/api/oauth/grants"},
 		{"OPTIONS", "/api/oauth/grants"},
-		{"OPTIONS", "/api/oauth/requests/x/decision"},
+		{"OPTIONS", "/api/oauth/authorization/decision"},
 	} {
 		r := e.do(c.method, c.path, "", withCookie(ann), withHeader("Origin", "http://localhost:6274"))
 		if r.Header.Get("Access-Control-Allow-Origin") != "" || r.Header.Get("Access-Control-Allow-Methods") != "" {
@@ -546,5 +556,55 @@ func TestOAuthOffRegistersNothing(t *testing.T) {
 	}
 	if r := e.do("POST", "/oauth/register", `{}`); r.StatusCode != http.StatusNotFound {
 		t.Errorf("POST /oauth/register: %d", r.StatusCode)
+	}
+}
+
+// The consent request id is a secret (stored hashed): it travels in the body, never in a path or
+// query, so the access log (which records the path) never holds it.
+func TestConsentRequestIDNeverReachesTheAccessLog(t *testing.T) {
+	e := newOAuthEnv(t, "https://mcp.example.com")
+	ann, _ := e.signIn("ann", false)
+	clientID := e.registerClient("http://127.0.0.1/cb")
+	id := e.authorize(clientID, "http://127.0.0.1/cb")
+	e.logs.Reset()
+	if r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`, withCookie(ann)); r.StatusCode != 200 {
+		t.Fatalf("view: %d", r.StatusCode)
+	}
+	if r := e.do("POST", "/api/oauth/authorization/decision", `{"request":"`+id+`","allow":false}`, withCookie(ann)); r.StatusCode != 200 {
+		t.Fatalf("decision: %d", r.StatusCode)
+	}
+	logs := e.logs.String()
+	if n := strings.Count(logs, `"msg":"request"`); n != 2 {
+		t.Fatalf("%d access records, want 2:\n%s", n, logs)
+	}
+	if strings.Contains(logs, id) {
+		t.Errorf("the request id is in the log:\n%s", logs)
+	}
+}
+
+// HEAD of the authorization endpoint is refused (405, Allow: GET) and stores no request.
+func TestHeadAuthorizeStoresNothing(t *testing.T) {
+	e := newOAuthEnv(t, "https://mcp.example.com")
+	clientID := e.registerClient("http://127.0.0.1/cb")
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {"http://127.0.0.1/cb"},
+		"code_challenge": {"b-" + verifier}, "code_challenge_method": {"S256"},
+	}
+	r := e.do("HEAD", "/oauth/authorize?"+q.Encode(), "")
+	if r.StatusCode != http.StatusMethodNotAllowed || r.Header.Get("Allow") != "GET" || r.Header.Get("Location") != "" {
+		t.Errorf("HEAD: %d %v", r.StatusCode, r.Header)
+	}
+	if len(e.oauth.requests) != 0 {
+		t.Errorf("HEAD stored %d requests", len(e.oauth.requests))
+	}
+}
+
+// A PUBLIC_URL path with a percent-escape: the router matches the escaped request path, so the
+// document is found at the inserted path as a client writes it from the issuer.
+func TestWellKnownWithAnEscapedPath(t *testing.T) {
+	e := newOAuthEnv(t, "https://mcp.example.com/g%20w")
+	r := e.do("GET", "/.well-known/oauth-authorization-server/g%20w", "")
+	if got := jsonOf(t, r); r.StatusCode != 200 || got["issuer"] != "https://mcp.example.com/g%20w" {
+		t.Errorf("%d %v", r.StatusCode, got)
 	}
 }

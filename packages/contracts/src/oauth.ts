@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-/** `GET /api/oauth/requests/:id`: what the consent page shows of a pending authorization. */
+/**
+ * `POST /api/oauth/authorization`: the pending authorization the consent page shows. The request
+ * id (from `/consent?request=`) is a secret, sent in the body so no access or proxy log holds it.
+ */
+export const AuthorizationReadRequest = z.object({ request: z.string().min(1) });
+export type AuthorizationReadRequest = z.infer<typeof AuthorizationReadRequest>;
+
+/** The answer of `POST /api/oauth/authorization`. Unknown or expired: 404 `not_found`. */
 export const AuthorizationView = z.object({
   /** The name the client registered with (`MCP client` when it gave none). */
   clientName: z.string(),
@@ -12,8 +19,8 @@ export const AuthorizationView = z.object({
 });
 export type AuthorizationView = z.infer<typeof AuthorizationView>;
 
-/** `POST /api/oauth/requests/:id/decision` */
-export const DecisionRequest = z.object({ allow: z.boolean() });
+/** `POST /api/oauth/authorization/decision` */
+export const DecisionRequest = z.object({ request: z.string().min(1), allow: z.boolean() });
 export type DecisionRequest = z.infer<typeof DecisionRequest>;
 
 /** The client's redirect URI with the code (or `error=access_denied`), state and issuer. */

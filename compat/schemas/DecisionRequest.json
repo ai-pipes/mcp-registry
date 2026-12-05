@@ -4,9 +4,14 @@
   "properties": {
     "allow": {
       "type": "boolean"
+    },
+    "request": {
+      "minLength": 1,
+      "type": "string"
     }
   },
   "required": [
+    "request",
     "allow"
   ],
   "type": "object"
