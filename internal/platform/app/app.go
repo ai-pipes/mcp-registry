@@ -50,6 +50,9 @@ const (
 type Options struct {
 	Config  config.Config
 	Version string
+	// Edition is the binary's edition ("core" or "ee"), the `edition` of the `starting` record;
+	// empty means "core".
+	Edition string
 	// WebRoot is the built UI; empty means /app/web.
 	WebRoot string
 	// Logger receives every record; nil means a JSON logger on stdout at Config.LogLevel.

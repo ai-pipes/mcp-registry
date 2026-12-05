@@ -37,6 +37,14 @@ const (
 // msgNoOutboxWorker is new in the Go server (the TypeScript one always runs its worker).
 const msgNoOutboxWorker = "outbox worker not started: no handler is registered"
 
+// editionOf is the edition the `starting` record names: the binary's, the core when it names none.
+func editionOf(o Options) string {
+	if o.Edition == "" {
+		return "core"
+	}
+	return o.Edition
+}
+
 func newStdoutLogger(level string) *slog.Logger { return logging.New(level, os.Stdout) }
 
 // Run starts the server and blocks until it has stopped. ctx is cancelled to stop it (the entry
@@ -53,7 +61,7 @@ func Run(ctx context.Context, o Options) int {
 	cfg := o.Config
 
 	// First record of every start: a failed start shows which version failed.
-	logger.Info("starting", "version", o.Version)
+	logger.Info("starting", "version", o.Version, "edition", editionOf(o))
 	if cfg.SecretsKeyOld.IsSet() {
 		logger.Warn(msgKeyOldSet)
 	}
