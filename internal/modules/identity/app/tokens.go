@@ -38,28 +38,25 @@ func CreateToken(ctx context.Context, deps Deps, principal domain.Principal, in 
 	return createToken(ctx, deps, principal.UserID, principal.UserID, in, nil)
 }
 
-// createToken issues a token for ownerID with an ordinary insert and audits token.create with
+// createToken issues a token for ownerID with an ordinary insert and audits token.create (in the insert's transaction) with
 // actorID as the actor. extraMeta is added to the audit meta (name, prefix and expiresAt are always
 // there).
 func createToken(ctx context.Context, deps Deps, ownerID, actorID string, in CreateTokenInput, extraMeta map[string]any) (CreatedToken, error) {
-	t, stored, err := issueToken(ctx, deps, ownerID, in, deps.Tokens.Insert)
+	store := func(ctx context.Context, t NewToken) (*TokenRecord, error) {
+		return deps.Tokens.Insert(ctx, t, func(stored TokenRecord) []kernel.AuditEntry {
+			meta := map[string]any{"name": in.Name, "prefix": t.Prefix, "expiresAt": isoMillis(t.ExpiresAt)}
+			for k, v := range extraMeta {
+				meta[k] = v
+			}
+			return []kernel.AuditEntry{{ActorID: ptr(actorID), Action: "token.create", Target: ptr(stored.ID), Meta: meta}}
+		})
+	}
+	t, stored, err := issueToken(ctx, deps, ownerID, in, store)
 	if err != nil {
 		return CreatedToken{}, err
 	}
 	if !stored { // the owner was disabled (or removed) after the caller's checks
 		return CreatedToken{}, domain.Err(domain.CodeForbidden, "account is disabled")
-	}
-	meta := map[string]any{"name": in.Name, "prefix": t.Prefix, "expiresAt": isoMillis(t.ExpiresAt)}
-	for k, v := range extraMeta {
-		meta[k] = v
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(actorID),
-		Action:  "token.create",
-		Target:  ptr(t.ID),
-		Meta:    meta,
-	}); err != nil {
-		return CreatedToken{}, err
 	}
 	return t, nil
 }
@@ -149,14 +146,11 @@ func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id 
 	if token.RevokedAt != nil {
 		return nil // idempotent: nothing changed, nothing to audit
 	}
-	if err := deps.Tokens.Revoke(ctx, token.ID, deps.Clock.Now()); err != nil {
-		return err
-	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{
+	return deps.Tokens.Revoke(ctx, token.ID, deps.Clock.Now(), []kernel.AuditEntry{{
 		ActorID: ptr(principal.UserID),
 		Action:  "token.revoke",
 		Target:  ptr(token.ID),
-	})
+	}})
 }
 
 // AuthenticateToken checks an sk_ token presented by client ip. Failures (wrong shape, unknown,

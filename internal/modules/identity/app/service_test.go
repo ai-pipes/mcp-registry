@@ -115,7 +115,7 @@ func TestTheFakeUpsertNeverChangesAServiceAccount(t *testing.T) {
 	serviceAccount(t, f, "CI Bot")
 	_, err := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "svc-ci-bot", Name: "Mallory"}, Role: domain.RoleAdmin, At: f.Clock.Now(),
-	})
+	}, nil)
 	_ = wantCode(t, err, domain.CodeServiceAccount)
 	if got := f.Store.users[0]; got.Name != "CI Bot" || got.Role != domain.RoleMember || got.LastLoginAt != nil {
 		t.Fatalf("service account changed: %+v", got)

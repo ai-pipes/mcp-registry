@@ -205,9 +205,8 @@ func TestRotateTokenStoreFailures(t *testing.T) {
 			t.Fatalf("%s: %v", fault, err)
 		}
 	}
-	d := f.Deps
-	d.Audit = failingAction{f.Audit, "token.rotate"}
-	if _, err := app.RotateTokenByName(ctx, d, alice, in); !errors.Is(err, errBoom) {
+	f.Audit.FailAction = "token.rotate"
+	if _, err := app.RotateTokenByName(ctx, f.Deps, alice, in); !errors.Is(err, errBoom) {
 		t.Fatalf("audit: %v", err)
 	}
 }

@@ -29,7 +29,7 @@ func TestDisablingAndConnectingAreDatedOnTheDatabaseClock(t *testing.T) {
 	email := "dana@example.com"
 	dana, err := ids.Users.UpsertFromLogin(ctx, idapp.UpsertLogin{
 		Claims: iddomain.OIDCClaims{Sub: "dana", Name: "Dana", Email: &email}, Role: iddomain.RoleMember, At: ahead.T,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestDisablingAndConnectingAreDatedOnTheDatabaseClock(t *testing.T) {
 		}
 	}
 	connect("before", ahead.T) // a process clock years ahead of the database's
-	if found, err := ids.Users.DisableTx(ctx, dana.ID, "admin", ahead.T); err != nil || !found {
+	if found, err := ids.Users.DisableTx(ctx, dana.ID, "admin", ahead.T, nil); err != nil || !found {
 		t.Fatalf("DisableTx = %v, %v", found, err)
 	}
 	connect("after", time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)) // a process clock years behind

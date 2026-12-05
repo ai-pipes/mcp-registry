@@ -5,10 +5,12 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -48,10 +50,23 @@ const insertTokenSQL = `
 // disabled and inserts nothing (nil). An insert that locked first makes the disable's update wait
 // until the token is committed, so the revoke that follows the update (a later statement, a fresh
 // snapshot) sees and revokes it. Either way no live token remains on a disabled account. Also nil
-// for an unknown owner.
-func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.TokenRecord, error) {
-	return one(scanToken(r.pool.QueryRow(ctx, insertTokenSQL,
-		t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+// for an unknown owner. The audit records built from the stored row are written in the insert's
+// transaction, so the share lock is held until they commit too; nothing stored, no records.
+func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken, audit app.AuditFor[app.TokenRecord]) (*app.TokenRecord, error) {
+	var rec *app.TokenRecord
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		rec, err = one(scanToken(tx.QueryRow(ctx, insertTokenSQL,
+			t.UserID, t.Name, t.Prefix, t.Hash, us(t.CreatedAt), us(t.ExpiresAt))))
+		if err != nil || rec == nil {
+			return err
+		}
+		return appendAudit(ctx, tx, audit, *rec)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
 }
 
 // Rotate runs in one transaction, taking the locks in the order DisableTx takes them (the owner row,
@@ -59,8 +74,10 @@ func (r *pgTokenRepository) Insert(ctx context.Context, t app.NewToken) (*app.To
 // (an unknown or disabled owner stores nothing; a disabled owner has no live tokens after
 // DisableTx in any case), then the owner's live tokens of that name FOR UPDATE. No live token
 // stores nothing. Each one's expiry becomes domain.RotationDeadline (never later than it was),
-// then the new token is inserted with the owner check of Insert. A failure rolls all of it back.
-func (r *pgTokenRepository) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+// then the new token is inserted with the owner check of Insert and the audit records built from
+// what was stored are written (token.rotate). A failure (a failed audit insert included) rolls all
+// of it back.
+func (r *pgTokenRepository) Rotate(ctx context.Context, in app.RotateTokens, audit app.AuditFor[app.RotatedTokens]) (app.RotatedTokens, error) {
 	if !isUUID(in.New.UserID) {
 		return app.RotatedTokens{}, nil
 	}
@@ -118,7 +135,10 @@ func (r *pgTokenRepository) Rotate(ctx context.Context, in app.RotateTokens) (ap
 			return err
 		}
 		out = app.RotatedTokens{Record: rec, Replaced: len(found), OldUntil: us(until)}
-		return nil
+		if rec == nil {
+			return nil
+		}
+		return appendAudit(ctx, tx, audit, out)
 	})
 	if err != nil {
 		return app.RotatedTokens{}, err
@@ -154,8 +174,12 @@ func (r *pgTokenRepository) ListByUser(ctx context.Context, userID string) ([]ap
 	return out, rows.Err()
 }
 
-func (r *pgTokenRepository) Revoke(ctx context.Context, id string, at time.Time) error {
-	_, err := r.pool.Exec(ctx, `update identity.tokens set revoked_at = $1 where id = $2 and revoked_at is null`, us(at), id)
+// Revoke sets revoked_at unless it is set; only a revoke that set it writes the audit records, in
+// its transaction.
+func (r *pgTokenRepository) Revoke(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+	_, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where id = $2 and revoked_at is null`, us(at), id)
+	})
 	return err
 }
 

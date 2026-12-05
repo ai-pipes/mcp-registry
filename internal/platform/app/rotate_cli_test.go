@@ -31,7 +31,7 @@ type rotationRecorder struct {
 	rotations int
 }
 
-func (r *rotationRecorder) Rotate(context.Context, idapp.RotateTokens) (idapp.RotatedTokens, error) {
+func (r *rotationRecorder) Rotate(context.Context, idapp.RotateTokens, idapp.AuditFor[idapp.RotatedTokens]) (idapp.RotatedTokens, error) {
 	r.rotations++
 	return idapp.RotatedTokens{}, nil
 }
@@ -60,7 +60,7 @@ type insertRecorder struct {
 	inserts int
 }
 
-func (r *insertRecorder) Insert(context.Context, idapp.NewToken) (*idapp.TokenRecord, error) {
+func (r *insertRecorder) Insert(context.Context, idapp.NewToken, idapp.AuditFor[idapp.TokenRecord]) (*idapp.TokenRecord, error) {
 	r.inserts++
 	return &idapp.TokenRecord{}, nil
 }

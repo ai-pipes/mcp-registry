@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func signIn(t *testing.T, f *fixture, sub string, groups []string) (domain.Princ
 	}
 	u, err := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: sub, Name: sub, Groups: groups}, Role: role, At: f.Clock.Now(),
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func signIn(t *testing.T, f *fixture, sub string, groups []string) (domain.Princ
 	if err := f.Deps.Sessions.Insert(ctx, app.SessionRecord{
 		IDHash: f.Deps.Hasher.Hex(sessionID), UserID: u.ID, CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: domain.DefaultSessionPolicy.Expiry(now),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, err := app.AuthenticateSession(ctx, f.Deps, sessionID)
@@ -393,7 +394,7 @@ func TestAuthenticateTokenFailuresAreAllCounted(t *testing.T) {
 	disabledOwner := member("")
 	d, _ := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "dis", Name: "dis", Groups: []string{"mcp-users"}}, Role: domain.RoleMember, At: f.Clock.Now(),
-	})
+	}, nil)
 	disabledOwner.UserID = d.ID
 	dt, _ := app.CreateToken(ctx, f.Deps, disabledOwner, app.CreateTokenInput{Name: "dis"})
 	f.Store.users[1].Disabled = true
@@ -659,8 +660,8 @@ func TestSetDisabledEndsEverythingAndEnablingRestoresNothing(t *testing.T) {
 }
 
 // TestSetDisabledUsesOneTransaction: disabling is the repository's one transaction (flag,
-// sessions, links, tokens and the identity.user_disabled event), then the audit record; enabling
-// is the plain flag update.
+// sessions, links, tokens, the identity.user_disabled event and the record user.disable);
+// enabling is the plain flag update with its record. Deps.Audit.Record is not called.
 func TestSetDisabledUsesOneTransaction(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
@@ -681,8 +682,9 @@ func TestSetDisabledUsesOneTransaction(t *testing.T) {
 	if d.userID != bob.UserID || d.by != root.UserID || !d.at.Equal(f.Clock.Now()) {
 		t.Fatalf("DisableTx(%+v), want user %s by %s at %v", d, bob.UserID, root.UserID, f.Clock.Now())
 	}
-	if d.auditsBefore != 0 || len(f.Audit.Actions("user.disable")) != 1 {
-		t.Fatalf("audit before the transaction %d, after %+v", d.auditsBefore, f.Audit.Entries)
+	want := []kernel.AuditEntry{{ActorID: ptr(root.UserID), Action: "user.disable", Target: ptr(bob.UserID), Meta: map[string]any{"disabled": true}}}
+	if w := f.lastWrite(t); w.Op != "users.disableTx" || !reflect.DeepEqual(w.Audit, want) || len(f.Audit.Recorded) != 0 {
+		t.Fatalf("write %+v, recorded outside it %+v", w, f.Audit.Recorded)
 	}
 
 	f.Store.calls = nil
@@ -873,7 +875,7 @@ func TestProvisionUserKeepsEmailOfExistingPerson(t *testing.T) {
 	if _, err := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "e", Name: "E", Email: ptr("e@x.io"), Groups: []string{"mcp-users"}},
 		Role:   domain.RoleMember, At: f.Clock.Now(),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	provision(t, f, "e", "E", app.RoleMember)
@@ -959,14 +961,10 @@ func TestActAsUnknownSub(t *testing.T) {
 	}
 }
 
-type failingAudit struct{ err error }
-
-func (a failingAudit) Record(context.Context, kernel.AuditEntry) error { return a.err }
-
 func TestStoreAndAuditFailuresAreNotDomainErrors(t *testing.T) {
 	f := newFixture()
 	boom := errors.New("boom")
-	f.Deps.Audit = failingAudit{boom}
+	f.Audit.Fail = boom
 	_, err := app.ProvisionUser(ctx, f.Deps, app.ProvisionInput{Sub: "a", Name: "A"})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)

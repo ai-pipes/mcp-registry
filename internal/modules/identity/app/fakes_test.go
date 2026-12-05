@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -82,30 +83,45 @@ func (r *fakeRandom) Base64URL(nBytes int) (string, error) {
 	return fmt.Sprintf("r%d-%s", r.n, strings.Repeat("x", nBytes)), nil
 }
 
+// fakeAudit is the audit log: Entries holds every record in the order written, whether through
+// Record (also kept in Recorded) or in a fake repository's transaction (store.commit). Fail fails
+// every write of a record, FailAction only those of one action; a repository write that carried a
+// failing record is not applied (the rollback).
 type fakeAudit struct {
-	Entries []kernel.AuditEntry
-	Fail    error
+	Entries    []kernel.AuditEntry
+	Recorded   []kernel.AuditEntry
+	Fail       error
+	FailAction string
 }
 
-func (a *fakeAudit) Record(_ context.Context, e kernel.AuditEntry) error {
-	if a.Fail != nil {
+func (a *fakeAudit) fails(entries ...kernel.AuditEntry) error {
+	if len(entries) > 0 && a.Fail != nil {
 		return a.Fail
 	}
-	a.Entries = append(a.Entries, e)
+	for _, e := range entries {
+		if a.FailAction != "" && e.Action == a.FailAction {
+			return errBoom
+		}
+	}
 	return nil
 }
 
-// failingAction fails the records of one action and passes every other one through.
-type failingAction struct {
-	kernel.AuditLog
-	action string
+func (a *fakeAudit) Record(_ context.Context, e kernel.AuditEntry) error {
+	if err := a.fails(e); err != nil {
+		return err
+	}
+	a.Entries = append(a.Entries, e)
+	a.Recorded = append(a.Recorded, e)
+	return nil
 }
 
-func (a failingAction) Record(ctx context.Context, e kernel.AuditEntry) error {
-	if e.Action == a.action {
-		return errBoom
+// recordedActions are the actions written through Record, outside any repository write.
+func (a *fakeAudit) recordedActions() []string {
+	out := []string{}
+	for _, e := range a.Recorded {
+		out = append(out, e.Action)
 	}
-	return a.AuditLog.Record(ctx, e)
+	return out
 }
 
 func (a *fakeAudit) Actions(action string) []kernel.AuditEntry {
@@ -128,17 +144,56 @@ type store struct {
 	pending  map[string]app.PendingLogin
 	links    map[string]app.LoginLinkRecord
 	calls    []string // repository calls that change state, in order
-	// disables records each DisableTx; disableErr makes it fail; audit is the fixture's audit log
-	// (DisableTx notes how many records it held when it ran).
+	// disables records each DisableTx; disableErr makes it fail; audit is the fixture's audit log,
+	// which every write appends its records to (commit).
 	disables   []disableCall
 	disableErr error
 	audit      *fakeAudit
+	// writes are the repository writes that took audit records, in order, with what they carried
+	// (a write that wrote nothing, or was rolled back, is not listed).
+	writes []txWrite
 }
 
 type disableCall struct {
-	userID, by   string
-	at           time.Time
-	auditsBefore int
+	userID, by string
+	at         time.Time
+}
+
+// txWrite is one committed repository write and the audit records written in its transaction.
+type txWrite struct {
+	Op    string
+	Audit []kernel.AuditEntry
+}
+
+// commit ends a fake write's transaction: its audit records are written as auditlog.Append would
+// write them on the write's transaction. A failure is the write's error, and the caller must then
+// leave its change unapplied (the rollback).
+func (s *store) commit(op string, entries []kernel.AuditEntry) error {
+	if s.audit != nil {
+		if err := s.audit.fails(entries...); err != nil {
+			return err
+		}
+		s.audit.Entries = append(s.audit.Entries, entries...)
+	}
+	s.writes = append(s.writes, txWrite{Op: op, Audit: entries})
+	return nil
+}
+
+// lastWrite is the latest committed repository write that took audit records.
+func (f *fixture) lastWrite(t *testing.T) txWrite {
+	t.Helper()
+	if len(f.Store.writes) == 0 {
+		t.Fatal("no repository write")
+	}
+	return f.Store.writes[len(f.Store.writes)-1]
+}
+
+// auditOf is what an AuditFor gives for v; nil without one.
+func auditOf[T any](audit app.AuditFor[T], v T) []kernel.AuditEntry {
+	if audit == nil {
+		return nil
+	}
+	return audit(v)
 }
 
 func newStore() *store {
@@ -178,7 +233,7 @@ func (r fakeUsers) FindBySub(_ context.Context, sub string) (*domain.User, error
 	return nil, nil
 }
 
-func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domain.User, error) {
+func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
 	at := in.At
 	for _, u := range r.s.users {
 		if u.OIDCSub == in.Claims.Sub {
@@ -186,19 +241,27 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin) (domai
 			if u.Kind == domain.KindService {
 				return domain.User{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 			}
-			u.Name, u.Email, u.Role = in.Claims.Name, in.Claims.Email, in.Role
-			u.Groups = slices.Clone(in.Claims.Groups)
-			u.LastLoginAt = &at
-			u.AccessSuspendedAt = nil
+			next := *u
+			next.Name, next.Email, next.Role = in.Claims.Name, in.Claims.Email, in.Role
+			next.Groups = slices.Clone(in.Claims.Groups)
+			next.LastLoginAt = &at
+			next.AccessSuspendedAt = nil
+			if err := r.s.commit("users.upsertFromLogin", auditOf(audit, next)); err != nil {
+				return domain.User{}, err
+			}
+			*u = next
 			return *u, nil
 		}
 	}
-	r.s.nextID++
 	u := &domain.User{
-		ID: fmt.Sprintf("user-%d", r.s.nextID), OIDCSub: in.Claims.Sub, Name: in.Claims.Name,
+		ID: fmt.Sprintf("user-%d", r.s.nextID+1), OIDCSub: in.Claims.Sub, Name: in.Claims.Name,
 		Email: in.Claims.Email, Groups: slices.Clone(in.Claims.Groups), Role: in.Role,
 		CreatedAt: at, LastLoginAt: &at, Kind: domain.KindPerson,
 	}
+	if err := r.s.commit("users.upsertFromLogin", auditOf(audit, *u)); err != nil {
+		return domain.User{}, err
+	}
+	r.s.nextID++
 	r.s.users = append(r.s.users, u)
 	return *u, nil
 }
@@ -211,10 +274,13 @@ func (r fakeUsers) List(context.Context) ([]domain.User, error) {
 	return out, nil
 }
 
-func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (bool, error) {
+func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil {
 		return false, nil
+	}
+	if err := r.s.commit("users.setDisabled", audit); err != nil {
+		return false, err
 	}
 	u.Disabled = disabled
 	r.s.calls = append(r.s.calls, "users.setDisabled")
@@ -222,18 +288,22 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool) (boo
 }
 
 // SetGroups replaces the groups of a service account only, as the store's "where kind = 'service'".
-func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string) (bool, error) {
+func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil || u.Kind != domain.KindService {
 		return false, nil
+	}
+	if err := r.s.commit("users.setGroups", audit); err != nil {
+		return false, err
 	}
 	u.Groups = slices.Clone(groups)
 	r.s.calls = append(r.s.calls, "users.setGroups")
 	return true, nil
 }
 
-// DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens and the event.
-func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (bool, error) {
+// DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens, the event
+// and the audit records.
+func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
 	if r.s.disableErr != nil {
 		return false, r.s.disableErr
 	}
@@ -241,12 +311,11 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (b
 	if u == nil {
 		return false, nil
 	}
-	audits := 0
-	if r.s.audit != nil {
-		audits = len(r.s.audit.Entries)
+	if err := r.s.commit("users.disableTx", audit); err != nil {
+		return false, err
 	}
 	r.s.calls = append(r.s.calls, "users.disableTx")
-	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now, auditsBefore: audits})
+	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now})
 	u.Disabled = true
 	for k, sess := range r.s.sessions {
 		if sess.UserID == id {
@@ -267,7 +336,10 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time) (b
 	return true, nil
 }
 
-func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) error {
+func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+	if err := r.s.commit("users.touchLastLogin", audit); err != nil {
+		return err
+	}
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
 		u.AccessSuspendedAt = nil
@@ -275,53 +347,76 @@ func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time) er
 	return nil
 }
 
-func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time) (bool, error) {
+func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil || u.AccessSuspendedAt != nil {
 		return false, nil
+	}
+	if err := r.s.commit("users.suspendAccess", audit); err != nil {
+		return false, err
 	}
 	u.AccessSuspendedAt = &at
 	return true, nil
 }
 
 // CreateServiceAccount inserts unless the sub is taken (then false, nothing changed).
-func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
 	for _, u := range r.s.users {
 		if u.OIDCSub == in.Sub {
 			return domain.User{}, false, nil
 		}
 	}
-	r.s.nextID++
-	r.s.calls = append(r.s.calls, "users.createServiceAccount")
 	u := &domain.User{
-		ID: fmt.Sprintf("user-%d", r.s.nextID), OIDCSub: in.Sub, Name: in.Name,
+		ID: fmt.Sprintf("user-%d", r.s.nextID+1), OIDCSub: in.Sub, Name: in.Name,
 		Groups: slices.Clone(in.Groups), Role: domain.RoleMember, CreatedAt: in.At,
 		Kind: domain.KindService, OwnerID: in.OwnerID,
 	}
+	if err := r.s.commit("users.createServiceAccount", auditOf(audit, *u)); err != nil {
+		return domain.User{}, false, err
+	}
+	r.s.nextID++
+	r.s.calls = append(r.s.calls, "users.createServiceAccount")
 	r.s.users = append(r.s.users, u)
 	return *u, true, nil
 }
 
 type fakeTokens struct{ s *store }
 
-func (r fakeTokens) Insert(_ context.Context, t app.NewToken) (*app.TokenRecord, error) {
-	if u := r.s.userByID(t.UserID); u == nil || u.Disabled {
+func (r fakeTokens) Insert(_ context.Context, t app.NewToken, audit app.AuditFor[app.TokenRecord]) (*app.TokenRecord, error) {
+	rec, ok := r.newRecord(t)
+	if !ok {
 		return nil, nil // as the store: no token for an unknown or disabled owner
 	}
-	r.s.nextID++
-	rec := &app.TokenRecord{
-		ID: fmt.Sprintf("tok-%d", r.s.nextID), UserID: t.UserID, Name: t.Name, Prefix: t.Prefix,
-		Hash: t.Hash, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
+	if err := r.s.commit("tokens.insert", auditOf(audit, *rec)); err != nil {
+		return nil, err
 	}
+	return r.store(rec), nil
+}
+
+// newRecord is the row an insert of t would store (false: an unknown or disabled owner).
+func (r fakeTokens) newRecord(t app.NewToken) (*app.TokenRecord, bool) {
+	if u := r.s.userByID(t.UserID); u == nil || u.Disabled {
+		return nil, false
+	}
+	return &app.TokenRecord{
+		ID: fmt.Sprintf("tok-%d", r.s.nextID+1), UserID: t.UserID, Name: t.Name, Prefix: t.Prefix,
+		Hash: t.Hash, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
+	}, true
+}
+
+func (r fakeTokens) store(rec *app.TokenRecord) *app.TokenRecord {
+	r.s.nextID++
 	r.s.tokens = append(r.s.tokens, rec)
 	c := *rec
-	return &c, nil
+	return &c
 }
 
 // Rotate mirrors the store: the live tokens of the owner with the new token's name get the domain
-// deadline, then the new token is inserted; nothing changes without a live one.
-func (r fakeTokens) Rotate(ctx context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
-	if u := r.s.userByID(in.New.UserID); u == nil || u.Disabled {
+// deadline, then the new token is inserted and the audit records written; nothing changes without
+// a live one, and nothing when the audit write fails.
+func (r fakeTokens) Rotate(_ context.Context, in app.RotateTokens, audit app.AuditFor[app.RotatedTokens]) (app.RotatedTokens, error) {
+	rec, ok := r.newRecord(in.New)
+	if !ok {
 		return app.RotatedTokens{}, nil
 	}
 	var live []*app.TokenRecord
@@ -333,16 +428,22 @@ func (r fakeTokens) Rotate(ctx context.Context, in app.RotateTokens) (app.Rotate
 	if len(live) == 0 {
 		return app.RotatedTokens{}, nil
 	}
-	out := app.RotatedTokens{Replaced: len(live)}
-	for _, t := range live {
-		t.ExpiresAt = domain.RotationDeadline(t.ExpiresAt, in.Now, in.Grace)
-		if t.ExpiresAt.After(out.OldUntil) {
-			out.OldUntil = t.ExpiresAt
+	out := app.RotatedTokens{Replaced: len(live), Record: rec}
+	cuts := make([]time.Time, len(live))
+	for i, t := range live {
+		cuts[i] = domain.RotationDeadline(t.ExpiresAt, in.Now, in.Grace)
+		if cuts[i].After(out.OldUntil) {
+			out.OldUntil = cuts[i]
 		}
 	}
-	rec, err := r.Insert(ctx, in.New)
-	out.Record = rec
-	return out, err
+	if err := r.s.commit("tokens.rotate", auditOf(audit, out)); err != nil {
+		return app.RotatedTokens{}, err
+	}
+	for i, t := range live {
+		t.ExpiresAt = cuts[i]
+	}
+	out.Record = r.store(rec)
+	return out, nil
 }
 
 func (r fakeTokens) find(match func(*app.TokenRecord) bool) *app.TokenRecord {
@@ -373,10 +474,13 @@ func (r fakeTokens) ListByUser(_ context.Context, userID string) ([]app.TokenRec
 	return out, nil
 }
 
-func (r fakeTokens) Revoke(_ context.Context, id string, at time.Time) error {
+func (r fakeTokens) Revoke(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
 	r.s.calls = append(r.s.calls, "tokens.revoke")
 	for _, t := range r.s.tokens {
 		if t.ID == id && t.RevokedAt == nil {
+			if err := r.s.commit("tokens.revoke", audit); err != nil {
+				return err
+			}
 			t.RevokedAt = &at
 		}
 	}
@@ -404,7 +508,10 @@ func (r fakeTokens) Touch(_ context.Context, id string, at time.Time) error {
 
 type fakeSessions struct{ s *store }
 
-func (r fakeSessions) Insert(_ context.Context, rec app.SessionRecord) error {
+func (r fakeSessions) Insert(_ context.Context, rec app.SessionRecord, audit []kernel.AuditEntry) error {
+	if err := r.s.commit("sessions.insert", audit); err != nil {
+		return err
+	}
 	r.s.sessions[rec.IDHash] = &rec
 	return nil
 }
@@ -424,16 +531,31 @@ func (r fakeSessions) Touch(_ context.Context, h string, at time.Time) error {
 	return nil
 }
 
-func (r fakeSessions) Delete(_ context.Context, h string) error {
+func (r fakeSessions) Delete(_ context.Context, h string, audit []kernel.AuditEntry) error {
+	if r.s.sessions[h] == nil {
+		return nil
+	}
+	if err := r.s.commit("sessions.delete", audit); err != nil {
+		return err
+	}
 	delete(r.s.sessions, h)
 	return nil
 }
 
-func (r fakeSessions) DeleteByUser(_ context.Context, userID string) error {
-	r.s.calls = append(r.s.calls, "sessions.deleteByUser")
+// LogoutAll deletes the person's sessions and sign-in links with the audit records, all or nothing.
+func (r fakeSessions) LogoutAll(_ context.Context, userID string, audit []kernel.AuditEntry) error {
+	if err := r.s.commit("sessions.logoutAll", audit); err != nil {
+		return err
+	}
+	r.s.calls = append(r.s.calls, "sessions.logoutAll")
 	for h, rec := range r.s.sessions {
 		if rec.UserID == userID {
 			delete(r.s.sessions, h)
+		}
+	}
+	for h, l := range r.s.links {
+		if l.UserID == userID {
+			delete(r.s.links, h)
 		}
 	}
 	return nil
@@ -468,10 +590,23 @@ func (r fakePending) Consume(_ context.Context, state string) (*app.PendingLogin
 
 type fakeLinks struct{ s *store }
 
-func (r fakeLinks) Insert(_ context.Context, l app.LoginLinkRecord) error {
+// Issue replaces the person's links by l, with the audit records, all or nothing.
+func (r fakeLinks) Issue(_ context.Context, l app.LoginLinkRecord, audit []kernel.AuditEntry) error {
+	if err := r.s.commit("links.issue", audit); err != nil {
+		return err
+	}
+	r.s.calls = append(r.s.calls, "links.issue")
+	for h, old := range r.s.links {
+		if old.UserID == l.UserID {
+			delete(r.s.links, h)
+		}
+	}
 	r.s.links[l.CodeHash] = l
 	return nil
 }
+
+// insert puts a link in place directly (a test's setup; the use cases issue through Issue).
+func (r fakeLinks) insert(l app.LoginLinkRecord) { r.s.links[l.CodeHash] = l }
 
 func (r fakeLinks) Consume(_ context.Context, h string) (*app.LoginLinkRecord, error) {
 	l, ok := r.s.links[h]
@@ -480,16 +615,6 @@ func (r fakeLinks) Consume(_ context.Context, h string) (*app.LoginLinkRecord, e
 		return nil, nil
 	}
 	return &l, nil
-}
-
-func (r fakeLinks) DeleteByUser(_ context.Context, userID string) error {
-	r.s.calls = append(r.s.calls, "links.deleteByUser")
-	for h, l := range r.s.links {
-		if l.UserID == userID {
-			delete(r.s.links, h)
-		}
-	}
-	return nil
 }
 
 func (r fakeLinks) DeleteExpired(_ context.Context, now time.Time) (int, error) {

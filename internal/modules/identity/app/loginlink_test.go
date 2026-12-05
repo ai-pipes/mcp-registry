@@ -116,12 +116,12 @@ func TestIssueLoginLinkReplacesTheEarlierLink(t *testing.T) {
 	}
 }
 
-func TestIssueLoginLinkDeletesTheOldLinkBeforeInserting(t *testing.T) {
+func TestIssueLoginLinkReplacesTheOldLinkWithItsRecordInOneWrite(t *testing.T) {
 	f := newFixture()
 	person(t, f, "alice", false)
 	seq := f.record()
 	issue(t, f, "alice")
-	want := []string{"users.findBySub", "links.deleteByUser", "links.insert", "audit:auth.link_issued"}
+	want := []string{"users.findBySub", "links.issue", "tx:auth.link_issued"}
 	if !slices.Equal(seq.Calls, want) {
 		t.Fatalf("calls = %v, want %v", seq.Calls, want)
 	}
@@ -194,7 +194,7 @@ func TestCompleteLinkLoginSuccessOrderAndNoLimiter(t *testing.T) {
 	if _, err := redeem(f, link.Code.Reveal(), "9.9.9.9"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"links.consume", "users.findById", "sessions.insert", "users.touchLastLogin", "audit:auth.login"}
+	want := []string{"links.consume", "users.findById", "sessions.insert", "tx:auth.login", "users.touchLastLogin"}
 	if !slices.Equal(seq.Calls, want) {
 		t.Fatalf("calls = %v, want %v", seq.Calls, want)
 	}
@@ -548,11 +548,11 @@ type failingUsers struct {
 	upsertErr, listErr error
 }
 
-func (u failingUsers) UpsertFromLogin(ctx2 context.Context, in app.UpsertLogin) (domain.User, error) {
+func (u failingUsers) UpsertFromLogin(ctx2 context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
 	if u.upsertErr != nil {
 		return domain.User{}, u.upsertErr
 	}
-	return u.UserRepository.UpsertFromLogin(ctx2, in)
+	return u.UserRepository.UpsertFromLogin(ctx2, in, audit)
 }
 
 func (u failingUsers) List(ctx2 context.Context) ([]domain.User, error) {
@@ -646,8 +646,7 @@ func TestLoginCodeAndLinkSessionAre32RandomBytes(t *testing.T) {
 func TestBootstrapLocalAdminLinkStoreFailureIsReturned(t *testing.T) {
 	boom := errors.New("db down")
 	for name, fl := range map[string]func(app.LoginLinkRepository) failingLinks{
-		"insert": func(l app.LoginLinkRepository) failingLinks { return failingLinks{l, boom, nil} },
-		"delete": func(l app.LoginLinkRepository) failingLinks { return failingLinks{l, nil, boom} },
+		"issue": func(l app.LoginLinkRepository) failingLinks { return failingLinks{l, boom} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture()

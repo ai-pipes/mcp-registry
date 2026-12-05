@@ -38,20 +38,19 @@ func CreateServiceAccount(ctx context.Context, deps Deps, in CreateServiceAccoun
 	}
 	user, created, err := deps.Users.CreateServiceAccount(ctx, NewServiceAccount{
 		Sub: sub, Name: name, Groups: groups, OwnerID: in.OwnerID, At: deps.Clock.Now(),
+	}, func(stored domain.User) []kernel.AuditEntry {
+		return []kernel.AuditEntry{{
+			ActorID: in.OwnerID,
+			Action:  "user.service_account_create",
+			Target:  ptr(stored.ID),
+			Meta:    map[string]any{"sub": sub, "groups": domain.CopyGroups(groups)},
+		}}
 	})
 	if err != nil {
 		return domain.User{}, err
 	}
 	if !created {
 		return domain.User{}, errSubTaken(ctx, deps, name, sub)
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: in.OwnerID,
-		Action:  "user.service_account_create",
-		Target:  ptr(user.ID),
-		Meta:    map[string]any{"sub": sub, "groups": domain.CopyGroups(groups)},
-	}); err != nil {
-		return domain.User{}, err
 	}
 	return user, nil
 }
@@ -111,19 +110,19 @@ func SetServiceAccountGroups(ctx context.Context, deps Deps, p domain.Principal,
 	if derr != nil {
 		return derr
 	}
-	found, err := deps.Users.SetGroups(ctx, id, clean)
+	found, err := deps.Users.SetGroups(ctx, id, clean, []kernel.AuditEntry{{
+		ActorID: ptr(p.UserID),
+		Action:  "user.groups_set",
+		Target:  ptr(id),
+		Meta:    map[string]any{"groups": domain.CopyGroups(clean)},
+	}})
 	if err != nil {
 		return err
 	}
 	if !found { // no longer a service account when the write ran
 		return errNoServiceAccount()
 	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(p.UserID),
-		Action:  "user.groups_set",
-		Target:  ptr(id),
-		Meta:    map[string]any{"groups": domain.CopyGroups(clean)},
-	})
+	return nil
 }
 
 // CreateServiceAccountToken issues an sk_ token for a service account, by an admin (how the web UI

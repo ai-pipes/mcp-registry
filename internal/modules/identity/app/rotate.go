@@ -63,7 +63,7 @@ func RotateTokenByID(ctx context.Context, deps Deps, principal domain.Principal,
 }
 
 // rotate issues the new token through issueToken, storing it in the rotation's transaction, and
-// audits token.rotate with the principal as the actor.
+// audits token.rotate (the principal the actor) in that same transaction.
 func rotate(ctx context.Context, deps Deps, principal domain.Principal, ownerID string, in RotateTokenInput) (RotatedToken, error) {
 	if derr := domain.CheckRotationGrace(in.Grace); derr != nil {
 		return RotatedToken{}, derr
@@ -71,7 +71,17 @@ func rotate(ctx context.Context, deps Deps, principal domain.Principal, ownerID 
 	var rotated RotatedTokens
 	store := func(ctx context.Context, t NewToken) (*TokenRecord, error) {
 		var err error
-		rotated, err = deps.Tokens.Rotate(ctx, RotateTokens{New: t, Now: t.CreatedAt, Grace: in.Grace})
+		rotated, err = deps.Tokens.Rotate(ctx, RotateTokens{New: t, Now: t.CreatedAt, Grace: in.Grace},
+			func(stored RotatedTokens) []kernel.AuditEntry {
+				return []kernel.AuditEntry{{
+					ActorID: ptr(principal.UserID),
+					Action:  "token.rotate",
+					Target:  ptr(stored.Record.ID),
+					Meta: map[string]any{
+						"name": in.Name, "prefix": t.Prefix, "replaced": stored.Replaced, "graceHours": int(in.Grace / time.Hour),
+					},
+				}}
+			})
 		return rotated.Record, err
 	}
 	t, stored, err := issueToken(ctx, deps, ownerID, CreateTokenInput{Name: in.Name, Days: in.Days}, store)
@@ -80,16 +90,6 @@ func rotate(ctx context.Context, deps Deps, principal domain.Principal, ownerID 
 	}
 	if !stored {
 		return RotatedToken{}, domain.Err(domain.CodeNotFound, `no live token named "`+in.Name+`"`)
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(principal.UserID),
-		Action:  "token.rotate",
-		Target:  ptr(t.ID),
-		Meta: map[string]any{
-			"name": in.Name, "prefix": t.Prefix, "replaced": rotated.Replaced, "graceHours": int(in.Grace / time.Hour),
-		},
-	}); err != nil {
-		return RotatedToken{}, err
 	}
 	return RotatedToken{CreatedToken: t, Replaced: rotated.Replaced, OldUntil: rotated.OldUntil}, nil
 }

@@ -49,7 +49,7 @@ func TestNotAllowedSuspendsAnExistingPerson(t *testing.T) {
 	}
 	want := []string{
 		"pending.consume", "oidc.exchange", "users.findBySub", "users.suspendAccess",
-		"audit:auth.access_suspended:not_allowed", "audit:auth.login_failed:not_allowed",
+		"tx:auth.access_suspended:not_allowed", "audit:auth.login_failed:not_allowed",
 	}
 	if !slices.Equal(seq.Calls, want) {
 		t.Fatalf("calls = %v, want %v", seq.Calls, want)
@@ -345,7 +345,7 @@ func TestSuspensionFailuresPropagate(t *testing.T) {
 			if via == "link" {
 				link = issue(t, f, "sub-1")
 			}
-			f.Deps.Audit = failingAction{f.Audit, "auth.access_restored"}
+			f.Audit.FailAction = "auth.access_restored"
 			var err error
 			if via == "oidc" {
 				_, _, err = oidcLogin(t, f, claims("mcp-users"), "/")

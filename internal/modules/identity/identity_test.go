@@ -37,30 +37,38 @@ func (u users) FindByID(_ context.Context, id string) (*domain.User, error) {
 	return nil, nil
 }
 func (u users) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
-func (u users) UpsertFromLogin(context.Context, app.UpsertLogin) (domain.User, error) {
+func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[domain.User]) (domain.User, error) {
 	return domain.User{}, nil
 }
-func (u users) List(context.Context) ([]domain.User, error)             { return nil, nil }
-func (u users) SetDisabled(context.Context, string, bool) (bool, error) { return false, nil }
-func (u users) SetGroups(context.Context, string, []string) (bool, error) {
-	return false, nil
-}
-func (u users) TouchLastLogin(context.Context, string, time.Time) error { return nil }
-func (u users) DisableTx(context.Context, string, string, time.Time) (bool, error) {
+func (u users) List(context.Context) ([]domain.User, error) { return nil, nil }
+func (u users) SetDisabled(context.Context, string, bool, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 
-func (u users) SuspendAccess(context.Context, string, time.Time) (bool, error) {
+func (u users) SetGroups(context.Context, string, []string, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 
-func (u users) CreateServiceAccount(context.Context, app.NewServiceAccount) (domain.User, bool, error) {
+func (u users) TouchLastLogin(context.Context, string, time.Time, []kernel.AuditEntry) error {
+	return nil
+}
+
+func (u users) DisableTx(context.Context, string, string, time.Time, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
+func (u users) SuspendAccess(context.Context, string, time.Time, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
+func (u users) CreateServiceAccount(context.Context, app.NewServiceAccount, app.AuditFor[domain.User]) (domain.User, bool, error) {
 	return domain.User{}, false, nil
 }
 
 type sessions map[string]*app.SessionRecord
 
-func (s sessions) Insert(context.Context, app.SessionRecord) error { return nil }
+func (s sessions) Insert(context.Context, app.SessionRecord, []kernel.AuditEntry) error { return nil }
+
 func (s sessions) FindByHash(_ context.Context, h string) (*app.SessionRecord, error) {
 	if x := s[h]; x != nil {
 		c := *x
@@ -68,16 +76,16 @@ func (s sessions) FindByHash(_ context.Context, h string) (*app.SessionRecord, e
 	}
 	return nil, nil
 }
-func (s sessions) Touch(context.Context, string, time.Time) error { return nil }
-func (s sessions) Delete(context.Context, string) error           { return nil }
-func (s sessions) DeleteByUser(context.Context, string) error     { return nil }
+func (s sessions) Touch(context.Context, string, time.Time) error               { return nil }
+func (s sessions) Delete(context.Context, string, []kernel.AuditEntry) error    { return nil }
+func (s sessions) LogoutAll(context.Context, string, []kernel.AuditEntry) error { return nil }
 func (s sessions) DeleteDead(context.Context, domain.SessionCutoffs) (int, error) {
 	return 0, nil
 }
 
 type tokens []*app.TokenRecord
 
-func (t tokens) Insert(context.Context, app.NewToken) (*app.TokenRecord, error) {
+func (t tokens) Insert(context.Context, app.NewToken, app.AuditFor[app.TokenRecord]) (*app.TokenRecord, error) {
 	return &app.TokenRecord{}, nil
 }
 
@@ -90,14 +98,16 @@ func (t tokens) FindByHash(_ context.Context, h string) (*app.TokenRecord, error
 	return nil, nil
 }
 
-func (t tokens) Rotate(context.Context, app.RotateTokens) (app.RotatedTokens, error) {
+func (t tokens) Rotate(context.Context, app.RotateTokens, app.AuditFor[app.RotatedTokens]) (app.RotatedTokens, error) {
 	return app.RotatedTokens{}, nil
 }
-func (t tokens) FindByID(context.Context, string) (*app.TokenRecord, error)    { return nil, nil }
-func (t tokens) ListByUser(context.Context, string) ([]app.TokenRecord, error) { return nil, nil }
-func (t tokens) Revoke(context.Context, string, time.Time) error               { return nil }
-func (t tokens) RevokeAllByUser(context.Context, string, time.Time) error      { return nil }
-func (t tokens) Touch(context.Context, string, time.Time) error                { return nil }
+
+func (t tokens) FindByID(context.Context, string) (*app.TokenRecord, error) { return nil, nil }
+
+func (t tokens) ListByUser(context.Context, string) ([]app.TokenRecord, error)        { return nil, nil }
+func (t tokens) Revoke(context.Context, string, time.Time, []kernel.AuditEntry) error { return nil }
+func (t tokens) RevokeAllByUser(context.Context, string, time.Time) error             { return nil }
+func (t tokens) Touch(context.Context, string, time.Time) error                       { return nil }
 
 type hasher struct{}
 

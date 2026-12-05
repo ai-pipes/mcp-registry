@@ -72,18 +72,25 @@ type SetDisabledInput struct {
 // SetDisabled sets the disabled flag of a person. Disabling is one transaction (Users.DisableTx):
 // the flag, every session and pending login link ended, every token revoked and the event
 // identity.user_disabled written to the outbox, on which connections deletes the person's
-// connections. Enabling restores nothing. The change is audited after the commit, even when
-// nothing changed (disabling a disabled person writes the event again; its handler is idempotent).
+// connections. Enabling restores nothing. The record user.disable is written in the transaction
+// of the change, even when nothing changed (disabling a disabled person writes the event again;
+// its handler is idempotent); an unknown person writes neither.
 func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if denied := domain.DisableDenial(in.Principal, in.UserID, in.Disabled); denied != nil {
 		return denied
 	}
+	audit := []kernel.AuditEntry{{
+		ActorID: ptr(in.Principal.UserID),
+		Action:  "user.disable",
+		Target:  ptr(in.UserID),
+		Meta:    map[string]any{"disabled": in.Disabled},
+	}}
 	var found bool
 	var err error
 	if in.Disabled {
-		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now())
+		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now(), audit)
 	} else {
-		found, err = deps.Users.SetDisabled(ctx, in.UserID, false)
+		found, err = deps.Users.SetDisabled(ctx, in.UserID, false, audit)
 	}
 	if err != nil {
 		return err
@@ -91,12 +98,7 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if !found {
 		return domain.Err(domain.CodeNotFound, "user not found")
 	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(in.Principal.UserID),
-		Action:  "user.disable",
-		Target:  ptr(in.UserID),
-		Meta:    map[string]any{"disabled": in.Disabled},
-	})
+	return nil
 }
 
 // IsUserEnabled reports whether the person exists and is not disabled, as stored now (another
@@ -169,24 +171,20 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	if existing != nil {
 		email = existing.Email
 	}
+	created := existing == nil
 	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
 		Role:   role,
 		At:     deps.Clock.Now(),
+	}, func(stored domain.User) []kernel.AuditEntry {
+		// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
+		return withRestored([]kernel.AuditEntry{{
+			Action: "user.provision",
+			Target: ptr(stored.ID),
+			Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
+		}}, existing, viaCLI)
 	})
 	if err != nil {
-		return ProvisionResult{}, err
-	}
-	created := existing == nil
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		Action: "user.provision",
-		Target: ptr(user.ID),
-		Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
-	}); err != nil {
-		return ProvisionResult{}, err
-	}
-	// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
-	if err := auditRestored(ctx, deps, existing, viaCLI); err != nil {
 		return ProvisionResult{}, err
 	}
 	return ProvisionResult{ID: user.ID, Role: user.Role, Created: created}, nil

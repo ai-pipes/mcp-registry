@@ -17,6 +17,31 @@ type sequence struct{ Calls []string }
 
 func (s *sequence) add(c string) { s.Calls = append(s.Calls, c) }
 
+// tx lists the audit records a repository write takes, right after the write itself, as
+// "tx:<action>[:<reason>]", and passes them on.
+func (s *sequence) tx(entries []kernel.AuditEntry) []kernel.AuditEntry {
+	for _, e := range entries {
+		s.add("tx:" + auditLabel(e))
+	}
+	return entries
+}
+
+// txFor is tx for the records an AuditFor builds, listed when the repository builds them.
+func txFor[T any](s *sequence, audit app.AuditFor[T]) app.AuditFor[T] {
+	if audit == nil {
+		return nil
+	}
+	return func(v T) []kernel.AuditEntry { return s.tx(audit(v)) }
+}
+
+func auditLabel(e kernel.AuditEntry) string {
+	label := e.Action
+	if reason, ok := e.Meta["reason"].(string); ok {
+		label += ":" + reason
+	}
+	return label
+}
+
 // record wraps the ports of f.Deps that the login use cases order their effects around, so a test
 // can compare the exact sequence of calls. Audit records show as "audit:<action>[:<reason>]".
 func (f *fixture) record() *sequence {
@@ -43,14 +68,9 @@ func (r recLinks) Consume(ctx context.Context, h string) (*app.LoginLinkRecord, 
 	return r.LoginLinkRepository.Consume(ctx, h)
 }
 
-func (r recLinks) DeleteByUser(ctx context.Context, id string) error {
-	r.s.add("links.deleteByUser")
-	return r.LoginLinkRepository.DeleteByUser(ctx, id)
-}
-
-func (r recLinks) Insert(ctx context.Context, l app.LoginLinkRecord) error {
-	r.s.add("links.insert")
-	return r.LoginLinkRepository.Insert(ctx, l)
+func (r recLinks) Issue(ctx context.Context, l app.LoginLinkRecord, audit []kernel.AuditEntry) error {
+	r.s.add("links.issue")
+	return r.LoginLinkRepository.Issue(ctx, l, r.s.tx(audit))
 }
 
 type recUsers struct {
@@ -68,24 +88,28 @@ func (r recUsers) FindBySub(ctx context.Context, sub string) (*domain.User, erro
 	return r.UserRepository.FindBySub(ctx, sub)
 }
 
-func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (domain.User, error) {
+func (r recUsers) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
 	r.s.add("users.upsertFromLogin")
-	return r.UserRepository.UpsertFromLogin(ctx, in)
+	return r.UserRepository.UpsertFromLogin(ctx, in, txFor(r.s, audit))
 }
 
-func (r recUsers) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+func (r recUsers) SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (bool, error) {
 	r.s.add("users.suspendAccess")
-	return r.UserRepository.SuspendAccess(ctx, id, at)
+	changed, err := r.UserRepository.SuspendAccess(ctx, id, at, audit)
+	if changed && err == nil {
+		r.s.tx(audit)
+	}
+	return changed, err
 }
 
-func (r recUsers) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+func (r recUsers) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
 	r.s.add("users.createServiceAccount")
-	return r.UserRepository.CreateServiceAccount(ctx, in)
+	return r.UserRepository.CreateServiceAccount(ctx, in, txFor(r.s, audit))
 }
 
-func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
+func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
 	r.s.add("users.touchLastLogin")
-	return r.UserRepository.TouchLastLogin(ctx, id, at)
+	return r.UserRepository.TouchLastLogin(ctx, id, at, r.s.tx(audit))
 }
 
 type recSessions struct {
@@ -93,14 +117,14 @@ type recSessions struct {
 	s *sequence
 }
 
-func (r recSessions) Insert(ctx context.Context, rec app.SessionRecord) error {
+func (r recSessions) Insert(ctx context.Context, rec app.SessionRecord, audit []kernel.AuditEntry) error {
 	r.s.add("sessions.insert")
-	return r.SessionRepository.Insert(ctx, rec)
+	return r.SessionRepository.Insert(ctx, rec, r.s.tx(audit))
 }
 
-func (r recSessions) DeleteByUser(ctx context.Context, id string) error {
-	r.s.add("sessions.deleteByUser")
-	return r.SessionRepository.DeleteByUser(ctx, id)
+func (r recSessions) LogoutAll(ctx context.Context, id string, audit []kernel.AuditEntry) error {
+	r.s.add("sessions.logoutAll")
+	return r.SessionRepository.LogoutAll(ctx, id, r.s.tx(audit))
 }
 
 type recPending struct {
@@ -139,11 +163,7 @@ type recAudit struct {
 }
 
 func (r recAudit) Record(ctx context.Context, e kernel.AuditEntry) error {
-	label := "audit:" + e.Action
-	if reason, ok := e.Meta["reason"].(string); ok {
-		label += ":" + reason
-	}
-	r.s.add(label)
+	r.s.add("audit:" + auditLabel(e))
 	return r.AuditLog.Record(ctx, e)
 }
 
@@ -183,22 +203,15 @@ func wantSizes(t *testing.T, r *sizedRandom, want ...int) {
 	}
 }
 
-// failingLinks fails the named link-store calls.
+// failingLinks fails the issue of a link.
 type failingLinks struct {
 	app.LoginLinkRepository
-	insertErr, deleteErr error
+	issueErr error
 }
 
-func (l failingLinks) Insert(ctx context.Context, rec app.LoginLinkRecord) error {
-	if l.insertErr != nil {
-		return l.insertErr
+func (l failingLinks) Issue(ctx context.Context, rec app.LoginLinkRecord, audit []kernel.AuditEntry) error {
+	if l.issueErr != nil {
+		return l.issueErr
 	}
-	return l.LoginLinkRepository.Insert(ctx, rec)
-}
-
-func (l failingLinks) DeleteByUser(ctx context.Context, id string) error {
-	if l.deleteErr != nil {
-		return l.deleteErr
-	}
-	return l.LoginLinkRepository.DeleteByUser(ctx, id)
+	return l.LoginLinkRepository.Issue(ctx, rec, audit)
 }

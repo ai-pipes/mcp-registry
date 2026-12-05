@@ -8,9 +8,11 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -53,10 +55,14 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
 // created_at, and clears access_suspended_at in the same statement. The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
-// refused here): no row comes back, which is the service_account refusal.
-func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin) (domain.User, error) {
+// refused here): no row comes back, which is the service_account refusal, and nothing is written.
+// The audit records built from the stored row go in the same transaction.
+func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
 	at := us(in.At)
-	u, err := scanUser(r.pool.QueryRow(ctx, `
+	var u domain.User
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
@@ -65,25 +71,44 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
             access_suspended_at = null
         where identity.users.kind = 'person'
       returning `+userColumns,
-		in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.User{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
+			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
+		}
+		if err != nil {
+			return err
+		}
+		return appendAudit(ctx, tx, audit, u)
+	})
+	if err != nil {
+		return domain.User{}, err
 	}
-	return u, err
+	return u, nil
 }
 
 // CreateServiceAccount inserts a service account unless its sub is taken; on a conflict nothing
-// is written and created is false. The conflict is the unique constraint on identity.users.oidc_sub
-// (0002_identity.sql), one namespace for people and service accounts: a person's sub is taken too,
-// and two concurrent creations of one name store one row.
-func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
-	u, err := scanUser(r.pool.QueryRow(ctx, `
+// is written (no audit record either) and created is false. The conflict is the unique constraint
+// on identity.users.oidc_sub (0002_identity.sql), one namespace for people and service accounts: a
+// person's sub is taken too, and two concurrent creations of one name store one row.
+func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
+	var u domain.User
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, owner_id)
       values ($1, $2, null, $3, 'member', $4, null, 'service', $5::uuid)
       on conflict (oidc_sub) do nothing
       returning `+userColumns,
-		in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID))
-	if errors.Is(err, pgx.ErrNoRows) {
+			in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNothingStored
+		}
+		if err != nil {
+			return err
+		}
+		return appendAudit(ctx, tx, audit, u)
+	})
+	if errors.Is(err, errNothingStored) {
 		return domain.User{}, false, nil
 	}
 	if err != nil {
@@ -93,16 +118,14 @@ func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewS
 }
 
 // SetGroups replaces the groups of a service account; a person's row is never written (where kind
-// = 'service'), so found is false for a person as for an unknown id.
-func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []string) (bool, error) {
+// = 'service'), so found is false for a person as for an unknown id, and no record is written.
+func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
-	tag, err := r.pool.Exec(ctx, `update identity.users set groups = $2 where id = $1 and kind = 'service'`, id, domain.CopyGroups(groups))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.users set groups = $2 where id = $1 and kind = 'service'`, id, domain.CopyGroups(groups))
+	})
 }
 
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
@@ -122,24 +145,25 @@ func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
-func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled bool) (bool, error) {
+// SetDisabled updates the flag and writes the audit records in one transaction; an unknown person
+// writes neither.
+func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
-	tag, err := r.pool.Exec(ctx, `update identity.users set disabled = $1 where id = $2`, disabled, id)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.users set disabled = $1 where id = $2`, disabled, id)
+	})
 }
 
 // DisableTx is the whole of disabling in one transaction: the flag, the person's sessions and login
-// links, their live tokens (revoked_at of earlier revocations stays) and the identity.user_disabled
-// event in platform.outbox. An unknown person writes nothing; any failure rolls all of it back. The
+// links, their live tokens (revoked_at of earlier revocations stays), the identity.user_disabled
+// event in platform.outbox and the audit records (user.disable) in platform.audit_log. An unknown
+// person writes nothing; any failure (a failed audit insert included) rolls all of it back. The
 // event's at is the database's now() of this transaction, the clock connections.created_at is
 // written with, so connections compares the two on one clock (now, the process clock, dates the
 // token revocations as before).
-func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time) (bool, error) {
+func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
@@ -162,7 +186,10 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
 			return err
 		}
-		return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
+		if err := outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)}); err != nil {
+			return err
+		}
+		return auditlog.Append(ctx, tx, audit)
 	})
 	if errors.Is(err, errNotFound) {
 		return false, nil
@@ -173,24 +200,26 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 	return true, nil
 }
 
-// TouchLastLogin records a sign-in and lifts a suspension in the same statement.
-func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time) error {
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement, with the audit
+// records in its transaction.
+func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
 	if !isUUID(id) {
 		return nil
 	}
-	_, err := r.pool.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
-	return err
+	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
+		return err
+	})
 }
 
 // SuspendAccess sets access_suspended_at only when it is not set yet, so a repeated refusal keeps
-// the first time and reports changed=false.
-func (r *pgUserRepository) SuspendAccess(ctx context.Context, id string, at time.Time) (bool, error) {
+// the first time and reports changed=false; only the suspension that changed the row writes the
+// audit records (auth.access_suspended), in its transaction.
+func (r *pgUserRepository) SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
-	tag, err := r.pool.Exec(ctx, `update identity.users set access_suspended_at = $2 where id = $1 and access_suspended_at is null`, id, us(at))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.users set access_suspended_at = $2 where id = $1 and access_suspended_at is null`, id, us(at))
+	})
 }

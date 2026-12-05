@@ -6,6 +6,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,10 +20,17 @@ type pgLoginLinkRepository struct {
 
 var _ app.LoginLinkRepository = (*pgLoginLinkRepository)(nil)
 
-func (r *pgLoginLinkRepository) Insert(ctx context.Context, l app.LoginLinkRecord) error {
-	_, err := r.pool.Exec(ctx, `insert into identity.login_links (code_hash, user_id, created_at, expires_at)
+// Issue deletes the person's earlier links, inserts l and writes the audit records, in one
+// transaction: a person never has two live links, and the record commits with the link.
+func (r *pgLoginLinkRepository) Issue(ctx context.Context, l app.LoginLinkRecord, audit []kernel.AuditEntry) error {
+	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, l.UserID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `insert into identity.login_links (code_hash, user_id, created_at, expires_at)
       values ($1, $2, $3, $4)`, l.CodeHash, l.UserID, us(l.CreatedAt), us(l.ExpiresAt))
-	return err
+		return err
+	})
 }
 
 // Consume is a single delete ... returning, so concurrent callers give the row to exactly one.
@@ -33,11 +41,6 @@ func (r *pgLoginLinkRepository) Consume(ctx context.Context, codeHash string) (*
       returning code_hash, user_id::text, created_at, expires_at`, codeHash).Scan(&l.CodeHash, &l.UserID, &created, &exp)
 	l.CreatedAt, l.ExpiresAt = created.UTC(), exp.UTC()
 	return one(l, err)
-}
-
-func (r *pgLoginLinkRepository) DeleteByUser(ctx context.Context, userID string) error {
-	_, err := r.pool.Exec(ctx, `delete from identity.login_links where user_id = $1`, userID)
-	return err
 }
 
 // DeleteExpired deletes in batches of r.batch rows, one statement each, until a batch comes short;
