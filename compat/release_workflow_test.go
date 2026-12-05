@@ -5,6 +5,8 @@ package compat_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,9 +19,17 @@ import (
 //   - the workflow grants contents: read and nothing else; its triggers are exactly push (only
 //     tags: ['v*']), workflow_dispatch and pull_request (no pull_request_target, workflow_call,
 //     workflow_run, schedule or anything else that could run it with other privileges or inputs);
-//   - only the publishing jobs (push-digest, publish) have a write permission, and that one is
-//     packages: write; each of them runs only if the event is a push of a tag and needs the test
-//     job; every other job has no permissions key or contents: read (scopes set to none allowed);
+//   - only the publishing jobs (push-digest, publish) have a write permission: packages: write for
+//     both, and id-token: write and attestations: write (the OIDC token Sigstore certifies, the
+//     attestations GitHub stores) for publish alone; each of them runs only if the event is a push
+//     of a tag and needs the test job; every other job has no permissions key or contents: read
+//     (scopes set to none allowed);
+//   - publish signs (cosign, keyless), attests the build provenance and attests an SPDX SBOM of the
+//     one list digest its tag check recorded, after that check, and verifies them; nothing outside
+//     the publishing jobs signs or attests, and an SBOM action there gets no token;
+//   - every leg of the test job scans its candidate with Grype and fails on a critical
+//     vulnerability with a fix available, before it records what it tested;
+//   - every action of every workflow is pinned by a full commit SHA with its version in a comment;
 //   - nothing outside the publishing jobs (workflow-level env, defaults and the rest, every other
 //     job with its env, defaults and steps) mentions a secret or the workflow token, or pushes an
 //     image;
@@ -34,6 +44,13 @@ const releaseWorkflowPath = "../.github/workflows/release.yml"
 
 // publishingJobs are the only jobs that may hold packages: write.
 var publishingJobs = []string{"push-digest", "publish"}
+
+// writeScopes are the write permissions each publishing job may hold: both push, only publish signs
+// and attests (id-token mints the OIDC token Sigstore certifies, attestations stores them at GitHub).
+var writeScopes = map[string][]string{
+	"push-digest": {"packages"},
+	"publish":     {"attestations", "id-token", "packages"},
+}
 
 // nativeRunners pairs each platform with the GitHub-hosted runner of that architecture.
 var nativeRunners = map[string]string{"linux/amd64": "ubuntu-latest", "linux/arm64": "ubuntu-24.04-arm"}
@@ -118,8 +135,8 @@ func releaseWorkflowProblems(raw []byte) []string {
 				case !publishing:
 					add("job %s has permission %s: %v; a job other than %v gets at most contents: read", name, scope, value, publishingJobs)
 				case value == "read":
-				case scope != "packages" || value != "write":
-					add("job %s has permission %s: %v; only %v may hold a write permission, and only packages: write", name, scope, value, publishingJobs)
+				case value != "write" || !slices.Contains(writeScopes[name], scope):
+					add("job %s has permission %s: %v; its write permissions are at most %v", name, scope, value, writeScopes[name])
 				}
 			}
 		default:
@@ -156,6 +173,9 @@ func releaseWorkflowProblems(raw []byte) []string {
 				add("%s pushes to a registry: only %v may", label, publishingJobs)
 			}
 			uses, _ := step["uses"].(string)
+			if !publishing {
+				problems = append(problems, rehearsalStepProblems(label, run, uses, step)...)
+			}
 			if !strings.HasPrefix(uses, "docker/build-push-action@") {
 				continue
 			}
@@ -177,7 +197,246 @@ func releaseWorkflowProblems(raw []byte) []string {
 	} else {
 		add("release.yml has no push-digest job")
 	}
+	problems = append(problems, oidcProblems(jobs)...)
+	problems = append(problems, signingProblems(jobs)...)
+	problems = append(problems, scanProblems(jobs)...)
+	problems = append(problems, pinnedActionProblems(text)...)
 	return slices.Compact(problems)
+}
+
+// signingJob is the one job that signs and attests, and the only one that may mint an OIDC token.
+const signingJob = "publish"
+
+// oidcProblems: id-token and attestations are held by signingJob alone, as write.
+func oidcProblems(jobs map[string]any) []string {
+	var problems []string
+	for _, name := range sortedKeys(jobs) {
+		job, _ := jobs[name].(map[string]any)
+		perms, _ := job["permissions"].(map[string]any)
+		for _, scope := range []string{"id-token", "attestations"} {
+			value, held := perms[scope]
+			switch {
+			case name == signingJob && value != "write":
+				problems = append(problems, fmt.Sprintf("job %s has %s: %v, want write (it signs and attests)", name, scope, value))
+			case name != signingJob && held && value != "none":
+				problems = append(problems, fmt.Sprintf("job %s has %s: %v; only %s may mint an OIDC token or write an attestation", name, scope, value, signingJob))
+			}
+		}
+	}
+	if _, ok := jobs[signingJob]; !ok {
+		problems = append(problems, "release.yml has no "+signingJob+" job")
+	}
+	return problems
+}
+
+// rehearsalStepProblems judges a step of a job that is not a publishing job (it runs in every
+// rehearsal): it signs and attests nothing, and an SBOM action gets no token (the action defaults
+// its github-token input to the workflow token, which it needs only to upload).
+func rehearsalStepProblems(label, run, uses string, step map[string]any) []string {
+	var problems []string
+	for _, cmd := range []string{"cosign sign", "cosign attest"} {
+		if strings.Contains(run, cmd) {
+			problems = append(problems, fmt.Sprintf("%s runs %s: only %s signs or attests", label, cmd, signingJob))
+		}
+	}
+	if strings.HasPrefix(uses, "actions/attest") {
+		problems = append(problems, fmt.Sprintf("%s uses %s: only %s attests", label, uses, signingJob))
+	}
+	if strings.HasPrefix(uses, "anchore/sbom-action@") {
+		with, _ := step["with"].(map[string]any)
+		if token, ok := with["github-token"]; !ok || token != "" {
+			problems = append(problems, fmt.Sprintf("%s hands the SBOM action a token (github-token: %v); set github-token: '' outside the publishing jobs", label, with["github-token"]))
+		}
+		if fmt.Sprint(with["upload-artifact"]) != "false" {
+			problems = append(problems, fmt.Sprintf("%s uploads the SBOM (upload-artifact: %v); set upload-artifact: false", label, with["upload-artifact"]))
+		}
+	}
+	return problems
+}
+
+// stepsOf returns a job's steps as maps.
+func stepsOf(job map[string]any) []map[string]any {
+	raw, _ := job["steps"].([]any)
+	steps := make([]map[string]any, 0, len(raw))
+	for _, s := range raw {
+		step, _ := s.(map[string]any)
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// signingProblems: publish records the list digest in the step that checks every tag, and only
+// after it installs cosign, signs "$IMAGE@$LIST_DIGEST", builds an SPDX SBOM of image@digest,
+// attests the build provenance and the SBOM for that digest (pushed to the registry) and verifies
+// the signature; all of them name the same digest, the step output of the tag check.
+func signingProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	job, _ := jobs[signingJob].(map[string]any)
+	steps := stepsOf(job)
+
+	check, listRef := -1, ""
+	for i, step := range steps {
+		run, _ := step["run"].(string)
+		if !strings.Contains(run, "check-release-manifest.sh") {
+			continue
+		}
+		id, _ := step["id"].(string)
+		if id == "" || !strings.Contains(run, `echo "list_digest=$first" >> "$GITHUB_OUTPUT"`) {
+			add("job %s: the step that checks every tag must have an id and record the list digest every tag names (list_digest=$first)", signingJob)
+			continue
+		}
+		check, listRef = i, "${{ steps."+id+".outputs.list_digest }}"
+	}
+	if check < 0 {
+		add("job %s checks no tag's manifest list, so there is no list digest to sign", signingJob)
+		return problems
+	}
+	image := "${{ steps.image.outputs.name }}"
+
+	found := map[string]int{}
+	note := func(what string, i int) {
+		if _, seen := found[what]; !seen {
+			found[what] = i
+		}
+	}
+	sbomFile := ""
+	for i, step := range steps {
+		uses, _ := step["uses"].(string)
+		run, _ := step["run"].(string)
+		with, _ := step["with"].(map[string]any)
+		env, _ := step["env"].(map[string]any)
+		listEnv := env["LIST_DIGEST"] == listRef && env["IMAGE"] == image
+		switch {
+		case strings.HasPrefix(uses, "sigstore/cosign-installer@"):
+			note("cosign-installer", i)
+		case strings.Contains(run, "cosign sign"):
+			if !listEnv || !strings.Contains(run, `cosign sign --yes "$IMAGE@$LIST_DIGEST"`) {
+				add("job %s signs something other than the list digest: want cosign sign --yes \"$IMAGE@$LIST_DIGEST\" with IMAGE %s and LIST_DIGEST %s", signingJob, image, listRef)
+				continue
+			}
+			note("cosign sign", i)
+		case strings.Contains(run, "cosign verify"):
+			if listEnv && strings.Contains(run, `cosign verify "$IMAGE@$LIST_DIGEST"`) {
+				note("cosign verify", i)
+			}
+		case strings.HasPrefix(uses, "anchore/sbom-action@"):
+			if with["image"] != image+"@"+listRef || with["format"] != "spdx-json" {
+				add("job %s builds an SBOM of %v as %v, want %s@%s as spdx-json", signingJob, with["image"], with["format"], image, listRef)
+				continue
+			}
+			sbomFile, _ = with["output-file"].(string)
+			note("sbom", i)
+		case strings.HasPrefix(uses, "actions/attest-build-provenance@"), strings.HasPrefix(uses, "actions/attest@"):
+			what := "provenance"
+			if strings.HasPrefix(uses, "actions/attest@") {
+				what = "sbom attestation"
+				if sbomFile == "" || with["sbom-path"] != sbomFile {
+					add("job %s attests the SBOM at %v, want the file the SBOM step wrote before it (%q)", signingJob, with["sbom-path"], sbomFile)
+					continue
+				}
+			}
+			if with["subject-name"] != image || with["subject-digest"] != listRef || fmt.Sprint(with["push-to-registry"]) != "true" {
+				add("job %s attests the %s for %v@%v (push-to-registry %v), want %s@%s pushed to the registry", signingJob, what, with["subject-name"], with["subject-digest"], with["push-to-registry"], image, listRef)
+				continue
+			}
+			note(what, i)
+		}
+	}
+	for _, what := range []string{"cosign-installer", "cosign sign", "sbom", "provenance", "sbom attestation", "cosign verify"} {
+		i, ok := found[what]
+		switch {
+		case !ok:
+			add("job %s has no %s step for the list digest", signingJob, what)
+		case i < check:
+			add("job %s runs its %s step before the tag check that records the list digest", signingJob, what)
+		}
+	}
+	install, okInstall := found["cosign-installer"]
+	sign, okSign := found["cosign sign"]
+	verify, okVerify := found["cosign verify"]
+	if okInstall && okSign && okVerify && (install > sign || sign > verify) {
+		add("job %s must install cosign, then sign, then verify", signingJob)
+	}
+	return problems
+}
+
+// recordStepName is the test job's last step: only a leg that passed everything records what it tested.
+const recordStepName = "Record the tested layers and configuration"
+
+// scanProblems: every leg of the test job scans mcp-registry:rc with Grype (anchore/scan-action),
+// failing on a critical vulnerability with a fix available, before it records what it tested, and
+// a later step that runs even when the scan failed writes the scan's report to the job summary.
+func scanProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	job, _ := jobs["test"].(map[string]any)
+	steps := stepsOf(job)
+	scan, record, report := -1, -1, ""
+	for i, step := range steps {
+		uses, _ := step["uses"].(string)
+		if step["name"] == recordStepName {
+			record = i
+		}
+		if !strings.HasPrefix(uses, "anchore/scan-action@") {
+			continue
+		}
+		with, _ := step["with"].(map[string]any)
+		want := map[string]string{"image": "mcp-registry:rc", "fail-build": "true", "severity-cutoff": "critical", "only-fixed": "true"}
+		ok := true
+		for _, key := range sortedKeys(want) {
+			if fmt.Sprint(with[key]) != want[key] {
+				add("job test scans with %s: %v, want %s", key, with[key], want[key])
+				ok = false
+			}
+		}
+		if ok {
+			scan = i
+			report, _ = with["output-file"].(string)
+		}
+	}
+	if scan < 0 {
+		add("job test scans no candidate with anchore/scan-action (image mcp-registry:rc, fail-build, critical, only-fixed)")
+		return problems
+	}
+	if record < 0 || record != len(steps)-1 || scan > record {
+		add("job test must scan before its last step %q", recordStepName)
+	}
+	summarised := false
+	if file := strings.TrimPrefix(report, "${{ runner.temp }}/"); file != report && file != "" {
+		for _, step := range steps[scan+1:] {
+			run, _ := step["run"].(string)
+			cond, _ := step["if"].(string)
+			summarised = summarised || (strings.Contains(cond, "!cancelled()") &&
+				strings.Contains(run, `"$RUNNER_TEMP/`+file+`"`) && strings.Contains(run, "$GITHUB_STEP_SUMMARY"))
+		}
+	}
+	if !summarised {
+		add("job test does not write the scan's report (output-file %q under ${{ runner.temp }}) to $GITHUB_STEP_SUMMARY in a step that runs when the scan failed", report)
+	}
+	return problems
+}
+
+// pinnedUses is a `uses:` line pinned by a full commit SHA with the version in a comment.
+var (
+	usesLine   = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(.*)$`)
+	pinnedUses = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # v\d`)
+)
+
+// pinnedActionProblems: every action a workflow uses is pinned by a full commit SHA (a tag or a
+// branch can be moved under the workflow) with its version in a comment for people and Dependabot.
+func pinnedActionProblems(text string) []string {
+	var problems []string
+	for n, line := range strings.Split(text, "\n") {
+		m := usesLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		if !pinnedUses.MatchString(m[1]) {
+			problems = append(problems, fmt.Sprintf("line %d uses %q: pin every action by its full commit SHA with the version in a comment (owner/repo@<40 hex> # vX.Y.Z)", n+1, strings.TrimSpace(m[1])))
+		}
+	}
+	return problems
 }
 
 // licenceLabel is the OCI label every published image carries.
@@ -296,6 +555,56 @@ func TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds(t *testing.T)
 	}
 }
 
+// releaseJobs parses the real release workflow's jobs.
+func releaseJobs(t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(releaseWorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf map[string]any
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _ := wf["jobs"].(map[string]any)
+	return jobs
+}
+
+func TestOnlyPublishMayMintAnOIDCToken(t *testing.T) {
+	if problems := oidcProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
+func TestPublishSignsAndAttestsTheListDigest(t *testing.T) {
+	if problems := signingProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
+func TestEveryLegScansTheImage(t *testing.T) {
+	if problems := scanProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
+// Every workflow, not only the release: an action is code that runs with the job's token.
+func TestEveryWorkflowActionIsPinnedBySHA(t *testing.T) {
+	files, err := filepath.Glob("../.github/workflows/*.y*ml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflow files found (%v)", err)
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := pinnedActionProblems(string(raw)); len(problems) > 0 {
+			t.Errorf("%s:\n  %s", file, strings.Join(problems, "\n  "))
+		}
+	}
+}
+
 // Each mutation of the real file must be refused, with a reason that names what changed. A
 // mutation whose text is not found exactly once fails the test, so none of them can silently
 // stop mutating anything when the workflow is edited.
@@ -321,10 +630,154 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 			reason: "the workflow permissions are",
 		},
 		{
-			name:   "a publishing job gets another write permission",
-			old:    "    timeout-minutes: 30\n    permissions:\n      contents: read\n      packages: write\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1\n      - name: The image name in lowercase",
-			new:    "    timeout-minutes: 30\n    permissions:\n      contents: read\n      packages: write\n      id-token: write\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1\n      - name: The image name in lowercase",
-			reason: "job publish has permission id-token: write",
+			name:   "push-digest may mint an OIDC token",
+			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_amd64:",
+			new:    "    permissions:\n      contents: read\n      packages: write\n      id-token: write\n    outputs:\n      digest_amd64:",
+			reason: "job push-digest has permission id-token: write; its write permissions are at most [packages]",
+		},
+		{
+			name:   "push-digest may write attestations",
+			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_amd64:",
+			new:    "    permissions:\n      contents: read\n      packages: write\n      attestations: write\n    outputs:\n      digest_amd64:",
+			reason: "only publish may mint an OIDC token or write an attestation",
+		},
+		{
+			name:   "the test job may mint an OIDC token",
+			old:    "  test:\n    name: test (${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.arch }})\n    permissions:\n      contents: read\n      id-token: write\n",
+			reason: "job test has id-token: write; only publish may mint an OIDC token",
+		},
+		{
+			name:   "the rehearsal's assembly may mint an OIDC token",
+			old:    "  assemble:\n    needs: test\n",
+			new:    "  assemble:\n    needs: test\n    permissions:\n      id-token: write\n",
+			reason: "job assemble has permission id-token: write",
+		},
+		{
+			name:   "publish gets contents: write",
+			old:    "      contents: read\n      packages: write\n      id-token: write\n",
+			new:    "      contents: write\n      packages: write\n      id-token: write\n",
+			reason: "job publish has permission contents: write",
+		},
+		{
+			name:   "publish gets artifact-metadata: write",
+			old:    "      id-token: write\n      attestations: write\n",
+			new:    "      id-token: write\n      attestations: write\n      artifact-metadata: write\n",
+			reason: "job publish has permission artifact-metadata: write",
+		},
+		{
+			name:   "publish can no longer mint an OIDC token",
+			old:    "      id-token: write\n      attestations: write\n",
+			new:    "      attestations: write\n",
+			reason: "job publish has id-token: <nil>, want write",
+		},
+		{
+			name:   "the tag check no longer records the list digest",
+			old:    "          echo \"list_digest=$first\" >> \"$GITHUB_OUTPUT\"\n",
+			new:    "",
+			reason: "record the list digest every tag names",
+		},
+		{
+			name:   "publish signs a tag instead of the list digest",
+			old:    "cosign sign --yes \"$IMAGE@$LIST_DIGEST\"",
+			new:    "cosign sign --yes \"$IMAGE:latest\"",
+			reason: "signs something other than the list digest",
+		},
+		{
+			name:   "publish signs nothing",
+			old:    "      - name: Sign the manifest list (cosign, keyless)\n        env:\n          IMAGE: ${{ steps.image.outputs.name }}\n          LIST_DIGEST: ${{ steps.list.outputs.list_digest }}\n        run: cosign sign --yes \"$IMAGE@$LIST_DIGEST\"\n",
+			new:    "",
+			reason: "job publish has no cosign sign step",
+		},
+		{
+			name:   "the provenance names a platform digest",
+			old:    "attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2\n        with:\n          subject-name: ${{ steps.image.outputs.name }}\n          subject-digest: ${{ steps.list.outputs.list_digest }}\n",
+			new:    "attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2\n        with:\n          subject-name: ${{ steps.image.outputs.name }}\n          subject-digest: ${{ needs.push-digest.outputs.digest_amd64 }}\n",
+			reason: "attests the provenance for",
+		},
+		{
+			name:   "the SBOM attestation stays off the registry",
+			old:    "          sbom-path: ${{ runner.temp }}/sbom.spdx.json\n          push-to-registry: true\n",
+			new:    "          sbom-path: ${{ runner.temp }}/sbom.spdx.json\n          push-to-registry: false\n",
+			reason: "attests the sbom attestation for",
+		},
+		{
+			name:   "the SBOM attestation takes another file",
+			old:    "          sbom-path: ${{ runner.temp }}/sbom.spdx.json\n",
+			new:    "          sbom-path: sbom.json\n",
+			reason: "attests the SBOM at sbom.json",
+		},
+		{
+			name:   "the published SBOM describes a tag",
+			old:    "          image: ${{ steps.image.outputs.name }}@${{ steps.list.outputs.list_digest }}\n",
+			new:    "          image: ${{ steps.image.outputs.name }}:latest\n",
+			reason: "builds an SBOM of ${{ steps.image.outputs.name }}:latest",
+		},
+		{
+			name:   "publish no longer verifies the signature",
+			old:    "cosign verify \"$IMAGE@$LIST_DIGEST\"",
+			new:    "cosign verify \"$IMAGE:latest\"",
+			reason: "job publish has no cosign verify step",
+		},
+		{
+			name:   "the rehearsal signs",
+			old:    "        run: cosign version\n",
+			new:    "        run: cosign sign --yes \"$IMAGE@sha256:0\"\n",
+			reason: "runs cosign sign: only publish signs or attests",
+		},
+		{
+			name:   "the rehearsal attests",
+			old:    "      - name: The SBOM is SPDX and lists packages\n",
+			new:    "      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2\n        with:\n          subject-path: x\n      - name: The SBOM is SPDX and lists packages\n",
+			reason: "only publish attests",
+		},
+		{
+			name:   "the rehearsal's SBOM action gets the workflow token",
+			old:    "          github-token: ''\n",
+			new:    "",
+			reason: "hands the SBOM action a token",
+		},
+		{
+			name:   "the rehearsal uploads its SBOM",
+			old:    "          github-token: ''\n          upload-artifact: false\n",
+			new:    "          github-token: ''\n          upload-artifact: true\n",
+			reason: "uploads the SBOM (upload-artifact: true)",
+		},
+		{
+			name:   "the scan no longer fails the leg",
+			old:    "          fail-build: true\n",
+			new:    "          fail-build: false\n",
+			reason: "job test scans with fail-build: false, want true",
+		},
+		{
+			name:   "the scan reports any critical vulnerability, fixed or not",
+			old:    "          only-fixed: true\n",
+			new:    "          only-fixed: false\n",
+			reason: "job test scans with only-fixed: false, want true",
+		},
+		{
+			name:   "the scan looks at another image",
+			old:    "          image: mcp-registry:rc\n",
+			new:    "          image: debian:bookworm-slim\n",
+			reason: "job test scans with image: debian:bookworm-slim",
+		},
+		{
+			name:   "the scan's report is lost when it fails",
+			old:    "        if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}\n",
+			new:    "",
+			reason: "does not write the scan's report",
+		},
+		{
+			name:   "an action is pinned by a tag",
+			old:    "uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3",
+			new:    "uses: anchore/scan-action@v7.4.3",
+			reason: "uses \"anchore/scan-action@v7.4.3\": pin every action",
+		},
+		{
+			name:   "an action pin loses its version comment",
+			old:    "uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n      - name: Sign",
+			new:    "uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab\n      - name: Sign",
+			reason: "pin every action by its full commit SHA with the version in a comment",
 		},
 		{
 			name:   "publish loses its tag-push condition",

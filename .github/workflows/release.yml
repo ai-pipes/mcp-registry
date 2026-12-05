@@ -6,15 +6,22 @@
 # QEMU, no --platform; compat/release_workflow_test.go, run by make go-verify, keeps it so).
 # Jobs:
 #   test (matrix, contents: read, every event): checks, the candidate built and loaded into the local
-#     Docker, its --version, both smokes against it, then its layers (rootfs diff_ids) and its
-#     security-relevant configuration (user, entrypoint, command, environment...) as job outputs.
+#     Docker, its --version, a Grype scan of it (fails on a critical vulnerability with a fix
+#     available, the report in the job summary), both smokes against it, then its layers (rootfs
+#     diff_ids) and its security-relevant configuration (user, entrypoint, command, environment...)
+#     as job outputs.
 #   push-digest (same matrix, tag push only, packages: write): rebuilds the candidate on the same
 #     kind of runner from the cache scope the test leg exported, pushes it by digest (no tag) and
 #     fails unless the pushed image has exactly the tested layers and configuration.
-#   publish (tag push only, packages: write): merges the two digests into one manifest list under the
-#     semver tags and fails unless every tag points at a list of exactly those two images.
-#   assemble (every event except a tag push, contents: read): the rehearsal's dry assembly.
-# Only push-digest and publish have packages: write, and they run only on a tag push.
+#   publish (tag push only, packages: write, id-token: write, attestations: write): merges the two
+#     digests into one manifest list under the semver tags and fails unless every tag points at a
+#     list of exactly those two images; then signs that list digest with cosign (keyless: Sigstore
+#     certifies the workflow's OIDC token), attests GitHub's build provenance and an SPDX SBOM of it
+#     (both pushed to the registry next to the image) and verifies all three as the README does.
+#   assemble (every event except a tag push, contents: read): the rehearsal's dry assembly, and the
+#     SBOM step on the reference image (nothing signed, attested or uploaded).
+# Only push-digest and publish have packages: write, only publish can mint an OIDC token or write an
+# attestation, and both run only on a tag push.
 # Any event other than a tag push is a rehearsal: a manual run (workflow_dispatch, any branch) or a
 # pull request that touches the release path. It builds and tests everything on both architectures,
 # the version check only needs a non-empty version, the ancestry check is skipped and the manifest
@@ -171,6 +178,32 @@ jobs:
           os_arch="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' mcp-registry:rc)"
           echo "expected=$expected actual=$actual platform=$os_arch"
           [ -n "$expected" ] && [ "$actual" = "$expected" ] && [ "$os_arch" = "linux/$ARCH" ]
+      # Grype on the candidate, read from the local Docker (the vulnerability database is fetched
+      # fresh on every run, no token involved): a critical vulnerability with a fix available fails
+      # the leg, so neither a rehearsal nor a release goes on with one; the rest is only reported.
+      - name: Scan the image for vulnerabilities (Grype)
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: mcp-registry:rc
+          fail-build: true
+          severity-cutoff: critical
+          only-fixed: true
+          output-format: table
+          output-file: ${{ runner.temp }}/grype.txt
+      # Also when the scan failed: the summary shows what failed it.
+      - name: The vulnerability report in the job summary
+        if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          {
+            echo "### Grype, linux/$ARCH (fails on critical with a fix available)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/grype.txt" 2>/dev/null || echo "(no report was written)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       # Prebuilt-image mode: nothing is built for the app and the image is not removed (the test
       # upstream and the Go MCP client of smoke.sh are built from this tree, target smoke-go).
       - name: Smoke test, quick start (prebuilt image)
@@ -313,7 +346,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   # One manifest list over the two pushed digests, under every semver tag; then each tag must name a
-  # list of exactly the two images push-digest pushed and checked.
+  # list of exactly the two images push-digest pushed and checked. Only then, on that list digest:
+  # the cosign signature, the build provenance and the SBOM attestation, and their verification.
+  # id-token: write lets the job mint the OIDC token Sigstore certifies (keyless signing, no key is
+  # stored anywhere); attestations: write stores the attestations at GitHub. No other job holds
+  # either (compat/release_workflow_test.go).
   publish:
     needs: [test, push-digest]
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -322,6 +359,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -357,6 +396,7 @@ jobs:
           [ "${#args[@]}" -gt 0 ] || { echo "::error::no tags to publish"; exit 1; }
           docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST_AMD64" "$IMAGE@$DIGEST_ARM64"
       - name: Every tag names a list of exactly the two pushed images
+        id: list
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           MANIFEST_AMD64: ${{ needs.push-digest.outputs.manifest_amd64 }}
@@ -374,6 +414,56 @@ jobs:
             [ "$digest" = "$first" ] || { echo "::error::$tag names $digest, the first tag $first"; exit 1; }
           done <<<"$TAGS"
           [ -n "$first" ] || { echo "::error::no tag was checked"; exit 1; }
+          echo "list_digest=$first" >> "$GITHUB_OUTPUT"
+      # From here on everything names the one list digest every tag was just checked to name.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the manifest list (cosign, keyless)
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          LIST_DIGEST: ${{ steps.list.outputs.list_digest }}
+        run: cosign sign --yes "$IMAGE@$LIST_DIGEST"
+      # syft reads the list from the registry and takes this runner's platform (linux/amd64); the
+      # arm64 image is built from the same inputs and carries the same packages.
+      - name: The SBOM of the published image (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.image.outputs.name }}@${{ steps.list.outputs.list_digest }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      # No storage record (it would need artifact-metadata: write).
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.list.outputs.list_digest }}
+          push-to-registry: true
+          create-storage-record: false
+      # actions/attest with sbom-path (actions/attest-sbom is deprecated in its favour and wraps it).
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.list.outputs.list_digest }}
+          sbom-path: ${{ runner.temp }}/sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      # What an operator runs (README, "Verifying the image"), with the exact identity of this run.
+      - name: The signature and both attestations verify
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          LIST_DIGEST: ${{ steps.list.outputs.list_digest }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cosign verify "$IMAGE@$LIST_DIGEST" \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          gh attestation verify "oci://$IMAGE@$LIST_DIGEST" -R "$REPO"
+          spdx="$(jq -r '.spdxVersion' "$RUNNER_TEMP/sbom.spdx.json")"
+          [[ "$spdx" =~ ^SPDX-[0-9.]+$ ]] || { echo "::error::the SBOM has no SPDX version ('$spdx')"; exit 1; }
+          gh attestation verify "oci://$IMAGE@$LIST_DIGEST" -R "$REPO" --predicate-type "https://spdx.dev/Document/v${spdx#SPDX-}"
 
   # Rehearsal only: the parts of publishing that need no registry write. The test job's per-architecture
   # outputs arrive (what push-digest compares with), and a manifest list is assembled with --dry-run
@@ -384,7 +474,10 @@ jobs:
   # canonical configuration, and the registry path push-digest reads (the platform image's config by
   # digest through the same filter) yields one for both platforms of the reference image, and for its
   # amd64 image it equals what the test job's path (docker image inspect after a pull) reads. What it
-  # cannot rehearse is the comparison with an image this run built and pushed.
+  # cannot rehearse is the comparison with an image this run built and pushed. Of the supply-chain
+  # steps it runs what needs no OIDC token and writes nothing: the cosign installer and the SBOM
+  # action on the reference list (no token handed to it, nothing uploaded); the signature and the
+  # attestations need publish's id-token: write and are left to a tag run.
   assemble:
     needs: test
     if: github.event_name != 'push'
@@ -414,6 +507,7 @@ jobs:
           echo "amd64: $LAYERS_AMD64 $CONFIG_AMD64"
           echo "arm64: $LAYERS_ARM64 $CONFIG_ARM64"
       - name: Dry assembly of a manifest list from the reference image
+        id: reference
         run: |
           ref="$(make -s print-reference-image)"
           repo="${ref%@*}"
@@ -448,3 +542,26 @@ jobs:
             echo "::error::the manifest check accepted swapped digests"
             exit 1
           fi
+          # The list by digest, as publish names the list it published.
+          echo "ref=$repo@${ref#*@}" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The cosign installer works (nothing is signed in a rehearsal)
+        run: cosign version
+      # The SBOM step of publish on the reference list; the token input is emptied (the action
+      # defaults it to the workflow token, which it needs only to upload, and nothing is uploaded).
+      - name: The SBOM of the reference image (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.reference.outputs.ref }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom.spdx.json
+          github-token: ''
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The SBOM is SPDX and lists packages
+        run: |
+          spdx="$(jq -r '.spdxVersion' "$RUNNER_TEMP/sbom.spdx.json")"
+          packages="$(jq '.packages | length' "$RUNNER_TEMP/sbom.spdx.json")"
+          echo "SBOM: $spdx, $packages packages"
+          [[ "$spdx" =~ ^SPDX-[0-9.]+$ ]] && [ "$packages" -gt 0 ] ||
+            { echo "::error::the reference SBOM is not an SPDX document with packages"; exit 1; }
