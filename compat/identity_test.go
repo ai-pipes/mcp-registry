@@ -326,7 +326,7 @@ func TestIdentityOIDC(t *testing.T) {
 		refuse(t)
 		r := identityMCPInitialize(t, s.Anonymous(), token)
 		const text = "access suspended: sign in to the web UI to restore it"
-		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != mcpChallenge(s, "invalid_token", text) {
 			t.Fatalf("the token of a suspended person: %d %q", r.Status, got)
 		}
 		var body struct {
@@ -1475,7 +1475,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		}
 		ip := identityNextIP()
 		bad := identityMCPInitialize(t, anon, token, identityForwarded(ip))
-		if bad.Status != 401 || errorCode(t, bad) != "invalid_token|invalid token" || bad.Header.Get("Www-Authenticate") != "Bearer" {
+		if bad.Status != 401 || errorCode(t, bad) != "invalid_token|invalid token" || bad.Header.Get("Www-Authenticate") != mcpChallenge(s, "invalid_token", "") {
 			t.Fatalf("revoked token: %d %v %s", bad.Status, bad.Header, bad.Body)
 		}
 		var after []struct {
@@ -1764,7 +1764,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 		// Requests without a token are not failed checks: they never count.
 		for i := 0; i < 40; i++ {
 			r := anon.Do(t, "GET", "/mcp", nil, identityForwarded(ip))
-			if r.Status != 401 || errorCode(t, r) != "unauthenticated|bearer token required" || r.Header.Get("Www-Authenticate") != "Bearer" {
+			if r.Status != 401 || errorCode(t, r) != "unauthenticated|bearer token required" || r.Header.Get("Www-Authenticate") != mcpChallenge(s, "", "") {
 				t.Fatalf("no token %d: %d %s", i, r.Status, r.Body)
 			}
 		}
@@ -1778,7 +1778,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 				bad = fmt.Sprintf("nope-%d", i)
 			}
 			r := anon.Do(t, "GET", "/mcp", nil, identityForwarded(ip), "Authorization: Bearer "+bad)
-			if r.Status != 401 || errorCode(t, r) != "invalid_token|invalid token" || r.Header.Get("Www-Authenticate") != "Bearer" {
+			if r.Status != 401 || errorCode(t, r) != "invalid_token|invalid token" || r.Header.Get("Www-Authenticate") != mcpChallenge(s, "invalid_token", "") {
 				t.Fatalf("failure %d: %d %v %s", i, r.Status, r.Header, r.Body)
 			}
 		}
@@ -2000,7 +2000,7 @@ func TestIdentityMaxLoginAge(t *testing.T) {
 		}
 		execSQL(t, s, `update identity.users set last_login_at = now() - interval '2 days' where id = $1::uuid`, me.UserID)
 		r := identityMCPInitialize(t, s.Anonymous(), token)
-		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="`+text+`"` {
+		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != mcpChallenge(s, "invalid_token", text) {
 			t.Fatalf("the token of a person with an old sign-in: %d %q", r.Status, got)
 		}
 		var body struct {

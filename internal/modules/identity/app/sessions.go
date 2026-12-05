@@ -48,13 +48,19 @@ func AuthenticateSession(ctx context.Context, deps Deps, sessionID string) (*dom
 	return &p, nil
 }
 
-// PruneExpiredSessions is the daily housekeeping: it deletes expired login links, then dead
-// sessions (past the idle or the absolute limit). A dead session or link is refused anyway; this only
-// keeps the tables from growing. It returns the number of deleted sessions (links are not counted).
+// PruneExpiredSessions is the daily housekeeping: it deletes expired login links, the dead OAuth
+// state (OAuthStore.Prune, when OAuth is wired), then dead sessions (past the idle or the absolute
+// limit). Anything dead is refused anyway; this only keeps the tables from growing. It returns the
+// number of deleted sessions (nothing else is counted).
 func PruneExpiredSessions(ctx context.Context, deps Deps) (int, error) {
 	now := deps.Clock.Now()
 	if _, err := deps.LoginLinks.DeleteExpired(ctx, now); err != nil {
 		return 0, err
+	}
+	if deps.OAuth != nil {
+		if err := deps.OAuth.Prune(ctx, now, deps.OAuthMaxSession); err != nil {
+			return 0, err
+		}
 	}
 	return deps.Sessions.DeleteDead(ctx, deps.sessionPolicy().DeadCutoffs(now))
 }

@@ -33,8 +33,26 @@ import (
 // suspend-on-refused-login, max-login-age, service-accounts, token-rotation, login-links-setting,
 // logout-all, host-cookie-prefix) and the seven 2.3.0 decided against 2.2.1 (migrations-2-3,
 // audit-context, audit-login-changes, local-groups, access-users, ready-live-probes,
-// metrics-endpoint) are the reference behaviour, which the scenarios judge strictly.
+// metrics-endpoint) are the reference behaviour, which the scenarios judge strictly. The registry
+// holds the deviations decided against 2.3.0: mcp-oauth and migrations-2-4.
 type Deviation string
+
+// The deviations decided against 2.3.0.
+const (
+	// DevMCPOAuth: the gateway is the OAuth authorization server of its own /mcp (MCP_OAUTH=auto,
+	// the default): /mcp accepts oat_ access tokens and every 401 of /mcp points at the
+	// protected-resource metadata, `Bearer resource_metadata="<origin>/.well-known/
+	// oauth-protected-resource/mcp", scope="mcp"`, a refused token adding error (and
+	// error_description when described). The metadata documents under /.well-known/oauth-*, the
+	// endpoints /oauth/{register,authorize,token,revoke} and the consent API exist (TestMCPOAuth);
+	// MCP_OAUTH=off answers as the reference.
+	DevMCPOAuth Deviation = "mcp-oauth"
+	// DevMigrations24: this tree adds the migration 0019_oauth.sql, which 2.3.0 lacks. The image under
+	// test applies exactly it to a database 2.3.0 left (upgrade, forward hand-over), and 2.3.0
+	// refuses a database the image under test migrated (exit 1, one fatal record): going back
+	// means restoring the dump taken before the upgrade.
+	DevMigrations24 Deviation = "migrations-2-4"
+)
 
 // DeviationInfo is one registry entry.
 type DeviationInfo struct {
@@ -43,9 +61,13 @@ type DeviationInfo struct {
 	Description string
 }
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// AllDeviations lists every deviation; a test checks that each is used by a scenario.
+var AllDeviations = []DeviationInfo{
+	{DevMigrations24, "the image under test applies no migration to a database 2.3.0 left, and 2.3.0 takes over a database the image under test created -> " +
+		"the image under test applies exactly the migrations of this tree 2.3.0 lacks (0019_oauth.sql), and 2.3.0 refuses a database it migrated (exit 1, one fatal record)"},
+	{DevMCPOAuth, "/mcp's 401 is the plain Bearer challenge (error and error_description for a described refusal) and only sk_ tokens open it -> " +
+		"the challenge names resource_metadata (<origin>/.well-known/oauth-protected-resource<path>/mcp) and scope=\"mcp\", a refused token adds error=\"invalid_token\"; oat_ access tokens open /mcp; /.well-known/oauth-* and /oauth/* (404, or the UI shell for a browser's GET of /oauth/*) are the authorization server's metadata and endpoints"},
+}
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"

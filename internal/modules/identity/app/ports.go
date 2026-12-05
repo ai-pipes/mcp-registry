@@ -325,6 +325,164 @@ type GroupRepository interface {
 	KnownGroups(ctx context.Context, limit int) ([]string, error)
 }
 
+// OAuthClient is a dynamically registered MCP client (RFC 7591): a public client, no secret.
+type OAuthClient struct {
+	ID           string
+	Name         string
+	ClientURI    string // empty: none
+	RedirectURIs []string
+	// ApplicationType is native or web (RFC 7591 / OpenID Connect registration).
+	ApplicationType string
+	CreatedAt       time.Time
+	// LastGrantedAt is the last time a person allowed it; nil: never (Prune removes it after
+	// domain.UnusedClientTTL).
+	LastGrantedAt *time.Time
+}
+
+// OAuthRequest is a started authorization (/oauth/authorize) waiting for the person's decision,
+// keyed by the SHA-256 of its random id. State is the client's own value, echoed back (unset: the
+// client sent none); the code challenge is public.
+type OAuthRequest struct {
+	ClientID      string
+	RedirectURI   string
+	State         kernel.Secret
+	CodeChallenge string
+	Scope         string
+	Resource      string
+	ExpiresAt     time.Time
+}
+
+// OAuthCode is an issued authorization code, keyed by its SHA-256 (the value itself is never
+// stored): the request's fields and the person who allowed it.
+type OAuthCode struct {
+	Hash          string
+	ClientID      string
+	UserID        string
+	RedirectURI   string
+	CodeChallenge string
+	Scope         string
+	Resource      string
+	ExpiresAt     time.Time
+}
+
+// OAuthGrant is a chain of tokens one person gave one client: started by redeeming a code, extended
+// by every refresh, ended by revocation (RevokedAt set).
+type OAuthGrant struct {
+	ID        string
+	UserID    string
+	ClientID  string
+	Scope     string
+	Resource  string
+	StartedAt time.Time
+	RevokedAt *time.Time
+}
+
+// TokenPair is an access and a refresh token about to be stored: the values (handed to the client,
+// never stored) and their SHA-256 hex hashes (stored). The refresh token lives as long as its chain.
+type TokenPair struct {
+	Access          kernel.Secret
+	Refresh         kernel.Secret
+	AccessHash      string
+	RefreshHash     string
+	AccessExpiresAt time.Time
+}
+
+// RefreshRow is what the store knows about a presented refresh token: the token's use and its
+// chain (RevokedAt is the chain's).
+type RefreshRow struct {
+	GrantID   string
+	UserID    string
+	ClientID  string
+	Scope     string
+	Resource  string
+	StartedAt time.Time
+	UsedAt    *time.Time
+	RevokedAt *time.Time
+}
+
+// RefreshOutcome is what OAuthStore.Refresh did: the verdict ("" when no such refresh token
+// exists), the chain as it is after the refresh, and the new pair (only for domain.RefreshRotate).
+type RefreshOutcome struct {
+	Verdict domain.RefreshVerdict
+	Grant   OAuthGrant
+	Pair    *TokenPair
+}
+
+// AccessRow is a stored access token with its chain. StartedAt is the chain's start, judged
+// against the maximum session (domain.ChainTooOld).
+type AccessRow struct {
+	GrantID      string
+	UserID       string
+	Resource     string
+	ExpiresAt    time.Time
+	StartedAt    time.Time
+	GrantRevoked bool
+}
+
+// GrantSummary is a live chain as the person's Tokens page lists it. LastUsedAt is the last refresh
+// of the chain, its start when it was never refreshed.
+type GrantSummary struct {
+	ID         string
+	ClientName string
+	ClientURI  string
+	StartedAt  time.Time
+	LastUsedAt time.Time
+}
+
+// OAuthStore stores the OAuth authorization server's state (identity.oauth_*). Token and code
+// values never reach it, only their hashes. Each write takes its audit records and writes them in
+// its own transaction (a failed audit insert rolls the write back and is its error).
+type OAuthStore interface {
+	// RegisterClient stores a registered client and returns its id.
+	RegisterClient(ctx context.Context, c domain.ClientRegistration) (clientID string, err error)
+	// FindClient returns nil for an unknown (or malformed) id.
+	FindClient(ctx context.Context, id string) (*OAuthClient, error)
+	// SaveRequest stores a started authorization under the SHA-256 of its id and, in the same
+	// statement, deletes the requests expired at now (never an unexpired one), so anonymous starts
+	// leave at most the starts of one AuthRequestTTL behind.
+	SaveRequest(ctx context.Context, idHash string, r OAuthRequest, now time.Time) error
+	// FindRequest returns the request while it has not expired at now; nil otherwise.
+	FindRequest(ctx context.Context, idHash string, now time.Time) (*OAuthRequest, error)
+	// Decide consumes the request; allow=true also stores the code and stamps last_granted_at.
+	// It reports false, and writes nothing (no audit either), when the request is gone (decided
+	// already, or pruned) or expired at now. code is required when allow is true.
+	Decide(ctx context.Context, idHash string, now time.Time, allow bool, code *OAuthCode, audit []kernel.AuditEntry) (bool, error)
+	// Redeem consumes the code and creates the grant with its first token pair, one transaction.
+	// A code is strictly one-time: whatever the outcome, the code is consumed (of two concurrent
+	// redemptions exactly one gets it, the other nil). nil, and no grant, when the code is unknown
+	// or already redeemed; an expired code, or one whose person is gone or disabled, creates nothing
+	// (nil). issue gets the code (to check client, redirect URI and PKCE) and makes the pair; its
+	// error creates nothing, still consumes the code and is Redeem's error. A failure of the store
+	// itself rolls back (the code stays). audit is called with the stored grant.
+	Redeem(ctx context.Context, codeHash string, now time.Time, issue func(OAuthCode) (TokenPair, error), audit kernel.AuditFor[OAuthGrant]) (*OAuthGrant, error)
+	// Refresh locks the refresh row for update, judges it with judge, and rotates or revokes the chain.
+	// The chain row is locked first, then the token row, so two refreshes of one token run one after
+	// the other and the second sees the first's used_at. By verdict: RefreshRotate marks the token
+	// used at now and stores the pair issue makes (an error from issue rolls back and is returned);
+	// RefreshReused and RefreshChainTooOld revoke the chain at now (its access tokens are deleted:
+	// FindAccess finds none of them); RefreshRevoked and RefreshExpired write nothing. audit is
+	// called with the outcome whenever something was written. An unknown token (or an access
+	// token's hash) answers the zero outcome (Verdict ""): judge and audit are not called.
+	Refresh(ctx context.Context, refreshHash string, now time.Time, judge func(RefreshRow) domain.RefreshVerdict, issue func() (TokenPair, error), audit kernel.AuditFor[RefreshOutcome]) (RefreshOutcome, error)
+	// FindAccess returns the access token with its chain; nil when unknown (a refresh token's hash
+	// included) or its chain was revoked (revoking deletes the chain's access tokens).
+	FindAccess(ctx context.Context, accessHash string) (*AccessRow, error)
+	// RevokeByToken revokes the chain of the token (access or refresh) when it belongs to clientID
+	// (RFC 7009); an unknown token, another client's or an already revoked chain writes nothing.
+	// audit is called with the revoked chain.
+	RevokeByToken(ctx context.Context, tokenHash, clientID string, audit kernel.AuditFor[OAuthGrant]) error
+	// ListGrants returns the person's live chains, newest first: not revoked and started after
+	// now - maxSession (no age limit when maxSession <= 0).
+	ListGrants(ctx context.Context, userID string, now time.Time, maxSession time.Duration) ([]GrantSummary, error)
+	// RevokeGrant revokes one live chain of the person; false, and nothing written (no audit
+	// either), when there is no such live chain of theirs.
+	RevokeGrant(ctx context.Context, userID, grantID string, audit []kernel.AuditEntry) (bool, error)
+	// Prune deletes, in batches: expired requests, codes and access tokens, chains revoked or
+	// started at or before now - maxSession (with their tokens; no age limit when maxSession <= 0),
+	// and clients never granted that were registered domain.UnusedClientTTL or more before now.
+	Prune(ctx context.Context, now time.Time, maxSession time.Duration) error
+}
+
 // Deps is everything the identity use cases need.
 type Deps struct {
 	Users UserRepository
@@ -334,18 +492,37 @@ type Deps struct {
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
 	LoginLinks    LoginLinkRepository
-	OIDC          OIDCProvider
-	Policy        domain.GroupPolicy
-	Hasher        Hasher
-	Random        Random
-	TokenLimiter  RateLimiter
-	LinkLimiter   RateLimiter
+	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
+	OAuth OAuthStore
+	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
+	// are pruned. 0: no age limit.
+	OAuthMaxSession time.Duration
+	// OAuthEnabled is MCP_OAUTH=auto: the gateway is the authorization server of its own /mcp.
+	// Off, every OAuth use case refuses (not_found; an oat_ token is an invalid token).
+	OAuthEnabled bool
+	// OAuthResource is the gateway's resource (RFC 8707), <PUBLIC_URL>/mcp: the audience of every
+	// access token.
+	OAuthResource string
+	// OAuthIssuer is the authorization server's issuer, <PUBLIC_URL>: the iss of every
+	// authorization response (RFC 9207).
+	OAuthIssuer string
+	// RegisterLimiter counts client registrations per client IP (every one, not only failures).
+	RegisterLimiter RateLimiter
+	// TokenEndpointLimiter counts failed token requests per client IP.
+	TokenEndpointLimiter RateLimiter
+	OIDC                 OIDCProvider
+	Policy               domain.GroupPolicy
+	Hasher               Hasher
+	Random               Random
+	TokenLimiter         RateLimiter
+	LinkLimiter          RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
 	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past
 	// domain.TokenLockAuditLimit per window a lock is not recorded. Nil records every lock.
 	TokenLockAuditLimiter RateLimiter
-	// Metrics counts the refusals of the limiters above (token_auth, link_login, callback_audit). Nil
+	// Metrics counts the refusals of the limiters above (token_auth, link_login, callback_audit,
+	// oauth_register, oauth_token). Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
 	// Audit records only what goes with no write of the use case (auth.login_failed,

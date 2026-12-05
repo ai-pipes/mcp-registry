@@ -12,6 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
+import { ConnectedClients } from './ConnectedClients.tsx';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
 import { TokenTable, expiringSoon, isLive } from './TokenTable.tsx';
@@ -78,6 +79,7 @@ export function TokensPage() {
       <p className="text-sm text-muted-foreground">{t.hint}</p>
       {body}
       {rotation.dialog}
+      <ConnectedClients />
       <div className="flex flex-col gap-2 border-t pt-4">
         <p className="text-sm text-muted-foreground">{t.signOutEverywhereDescription}</p>
         <div>

@@ -64,6 +64,8 @@ type Config struct {
 	OIDCScopes               string
 	OIDCGroupsClaim          string
 	LoginLinks               string // "auto" | "off"
+	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	OAuthMaxSessionDays      int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours        int
 	SyncMaxTools             int
 	CallLogRetentionDays     int
@@ -123,6 +125,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
+	cfg.MCPOAuth = mcpOAuthVar(set, &c)
+	cfg.OAuthMaxSessionDays = intVar(set, "OAUTH_MAX_SESSION_DAYS", 30, 1, 365, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
 	cfg.SyncMaxTools = intVar(set, "SYNC_MAX_TOOLS", 2000, 1, 100000, &c)
@@ -280,6 +284,19 @@ func loginLinksVar(set map[string]string, hasOIDC bool, c *issues) string {
 	}
 	if !hasOIDC {
 		c.add("LOGIN_LINKS", "LOGIN_LINKS=off needs OIDC: nobody could sign in")
+	}
+	return v
+}
+
+// mcpOAuthVar: MCP_OAUTH is auto (default) or off, exactly, as LOGIN_LINKS.
+func mcpOAuthVar(set map[string]string, c *issues) string {
+	v, ok := set["MCP_OAUTH"]
+	if !ok || v == "auto" {
+		return "auto"
+	}
+	if v != "off" {
+		c.add("MCP_OAUTH", "must be auto or off")
+		return "auto"
 	}
 	return v
 }

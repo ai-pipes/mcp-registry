@@ -414,7 +414,7 @@ func TestCLICreateToken(t *testing.T) {
 		}
 		execSQL(t, s, `update identity.tokens set expires_at = now() - interval '1 second' where hash = $1`, hex.EncodeToString(sum[:]))
 		r2 := identityMCPInitialize(t, s.Anonymous(), short)
-		if got := r2.Header.Get("WWW-Authenticate"); r2.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+		if got := r2.Header.Get("WWW-Authenticate"); r2.Status != 401 || got != mcpChallenge(s, "invalid_token", "token expired") {
 			t.Fatalf("an expired token: %d %q", r2.Status, got)
 		}
 		var body struct {
@@ -466,7 +466,7 @@ func TestCLIRotateToken(t *testing.T) {
 		}
 		execSQL(t, s, `update identity.tokens set expires_at = expires_at - interval '2 hours 1 second' where hash = $1`, tokenHash(old))
 		r := identityMCPInitialize(t, s.Anonymous(), old)
-		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != `Bearer error="invalid_token", error_description="token expired"` {
+		if got := r.Header.Get("WWW-Authenticate"); r.Status != 401 || got != mcpChallenge(s, "invalid_token", "token expired") {
 			t.Fatalf("after the window: %d %q", r.Status, got)
 		}
 		if r := identityMCPInitialize(t, s.Anonymous(), fresh); r.Status != 200 {

@@ -82,7 +82,7 @@ func signalName(ctx context.Context) string {
 // (1 MiB, and MCP_MAX_BODY_BYTES for /mcp), client address, CSRF; then the probes (/healthz,
 // /readyz, /livez), the modules' routes (with their prefix middleware), the static files, the SPA
 // shell and the not-found answer, in that order. A path under /api, /mcp or a probe never reaches
-// the shell. pool may be nil (then /healthz and /readyz answer 503); draining reports that the
+// the shell, nor one under /oauth or /.well-known while MCP_OAUTH is on. pool may be nil (then /healthz and /readyz answer 503); draining reports that the
 // shutdown has begun (/readyz answers 503 from then on), nil is never draining.
 func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining func() bool) http.Handler {
 	probes := map[string]http.Handler{
@@ -90,7 +90,8 @@ func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot
 		"/readyz":  httpx.Readyz(pool, draining),
 		"/livez":   httpx.Livez(),
 	}
-	rest := httpx.Static(webRoot, httpx.SPAFallback(webRoot, httpx.NotFound()))
+	extra := oauthReserved(cfg)
+	rest := httpx.Static(webRoot, httpx.SPAFallback(webRoot, httpx.NotFound(), extra...), extra...)
 	// The router is not net/http's mux on purpose: that would answer 405 for another method on a
 	// known path and redirect non-clean paths (//x, /a/../b), where the TypeScript server answers
 	// its ordinary not-found. Whatever the router does not serve goes to the static files.

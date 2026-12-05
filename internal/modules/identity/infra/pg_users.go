@@ -179,8 +179,9 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 }
 
 // DisableTx is the whole of disabling in one transaction: the flag, the person's sessions and login
-// links, their live tokens (revoked_at of earlier revocations stays), the identity.user_disabled
-// event in platform.outbox and the audit records (user.disable) in platform.audit_log. An unknown
+// links, their live tokens (revoked_at of earlier revocations stays), their OAuth chains and codes
+// (deleted), the identity.user_disabled event in platform.outbox and the audit records
+// (user.disable) in platform.audit_log. An unknown
 // person writes nothing; any failure (a failed audit insert included) rolls all of it back. The
 // event's at is the database's now() of this transaction, the clock connections.created_at is
 // written with, so connections compares the two on one clock (now, the process clock, dates the
@@ -206,6 +207,16 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 			return err
 		}
 		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
+			return err
+		}
+		// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
+		// unredeemed codes: the person's row is locked (by the update above) before either, the
+		// order Redeem takes them in too. A Redeem that locked the person first has committed its
+		// chain by now, so this delete sees it.
+		if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
 			return err
 		}
 		if err := outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)}); err != nil {

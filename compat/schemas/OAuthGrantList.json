@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "additionalProperties": false,
+    "properties": {
+      "clientName": {
+        "type": "string"
+      },
+      "clientUri": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "id": {
+        "type": "string"
+      },
+      "lastUsedAt": {
+        "type": "string"
+      },
+      "startedAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "clientName",
+      "clientUri",
+      "startedAt",
+      "lastUsedAt"
+    ],
+    "type": "object"
+  },
+  "type": "array"
+}

@@ -13,6 +13,7 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 	"kernel.DomainError.Code":                         "an error code (a fixed identifier), not an OAuth code",
 	"modules/catalog/app.SyncOutcome.Code":            "an error code of a synchronisation",
 	"modules/connections/app.TokenEndpointError.Code": "the OAuth error code the token endpoint answered (invalid_grant...), not a token",
+	"modules/identity/app.AuthorizeError.Code":        "the OAuth error code of a refused authorization request (invalid_request...), not an authorization code",
 	"modules/gateway/http.zodIssue.Code":              "a validation issue code of the wire format",
 	"platform/app.failedSync.Code":                    "an error code in a log record",
 	"modules/connections/http.patRequest.Token": "the wire DTO the PAT body is decoded into; wrapped into a kernel.Secret as soon as " +
@@ -21,6 +22,10 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"as soon as it is validated, never kept or printed",
 	"modules/identity/http.createTokenResponse.Token": "the wire DTO of the one response that shows a created token, filled by an " +
 		"explicit Reveal and written at once",
+	"modules/identity/http.tokenResponseBody.AccessToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +
+		"the client its access token, filled by an explicit Reveal and written at once",
+	"modules/identity/http.tokenResponseBody.RefreshToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +
+		"the client its refresh token, filled by an explicit Reveal and written at once",
 	"modules/identity/infra/oidctest.Provider.ClientSecret": "the fake identity provider of the tests and the browser flows (test support)",
 	"modules/identity/infra/oidctest.Grant.Nonce":           "the fake identity provider of the tests (test support)",
 	"modules/identity/infra/oidctest.Tamper.Nonce":          "the fake identity provider of the tests (test support)",

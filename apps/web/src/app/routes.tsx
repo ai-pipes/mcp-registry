@@ -12,6 +12,8 @@ import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
+import { ConsentPage } from '@/oauth/ConsentPage.tsx';
+import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { strings } from '@/strings.ts';
 import { Layout } from './Layout.tsx';
@@ -31,9 +33,12 @@ export const routes: RouteObject[] = [
     children: [
       // `/login#link=<code>` is handled by LinkLogin; without a fragment there is nothing to do here.
       { path: 'login', element: <Navigate to="/catalog" replace /> },
+      // The server's refusals before any sign-in (`/consent/error?code=`): no session needed.
+      { path: 'consent/error', element: <OAuthErrorPage /> },
       {
         element: <RequireAuth />,
         children: [
+          { path: 'consent', element: <ConsentPage /> },
           {
             element: <Layout />,
             children: [

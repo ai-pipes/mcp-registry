@@ -11,6 +11,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 // logWriteBound is how long the call-log write may take after the call itself.
@@ -67,7 +68,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 	elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
 	entry := CallLogEntry{
 		UserID:     c.Principal.UserID,
-		TokenID:    c.Principal.TokenID,
+		TokenID:    loggedTokenID(c.Principal),
 		Server:     domain.BoundName(server),
 		Tool:       domain.BoundName(tool),
 		StartedAt:  startedAt,
@@ -81,6 +82,15 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 		return domain.ToolResult{}, err
 	}
 	return res.result, nil
+}
+
+// loggedTokenID is the call log's token_id: the sk_ token's id, empty (NULL) for a session and for
+// an OAuth access token, whose principal carries its chain's id, not a token of identity.tokens.
+func loggedTokenID(p Principal) string {
+	if p.Via != identity.ViaToken {
+		return ""
+	}
+	return p.TokenID
 }
 
 // detach is a context that outlives the request's but ends with base.

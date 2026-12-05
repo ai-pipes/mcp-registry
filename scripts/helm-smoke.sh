@@ -3,7 +3,8 @@
 #   helm lint and the schema's refusals → kind cluster → the image under test loaded into it →
 #   Postgres with pgvector (deploy/helm/ci/postgres.yaml, pinned by digest) and the Secret
 #   (secrets-key, pg-password) → helm install --wait → the pod runs as uid 1000 with a read-only
-#   root filesystem → /livez, /readyz and /metrics through kubectl port-forward → the operator
+#   root filesystem → /livez, /readyz and /metrics through kubectl port-forward → the OAuth
+#   protected-resource metadata (/.well-known/oauth-protected-resource/mcp) through the Service → the operator
 #   CLI through kubectl exec (create-user, create-token) → tools/list on /mcp with the token →
 #   helm upgrade with a new env value (MODEL_DIR on an empty directory: text-only search) while
 #   /readyz is asked through the Service from inside the cluster every quarter second: every
@@ -299,6 +300,18 @@ start_port_forward
 metrics="$(curl -fsS "http://localhost:${METRICS_LOCAL_PORT}/metrics")" || fail "GET /metrics on the metrics port failed"
 grep -q '^mcp_registry_build_info{' <<<"$metrics" || fail "/metrics has no mcp_registry_build_info"
 echo "livez: ok; readyz: ok; metrics: mcp_registry_build_info"
+
+step "the OAuth protected-resource metadata through the Service"
+# From the Postgres pod, as the rollout poll below: one HTTP/1.0 request to the Service, the whole
+# answer. MCP_OAUTH is auto by default, so the document names <publicUrl>/mcp.
+# shellcheck disable=SC2016 # expanded by the pod's bash
+prm_req='exec 3<>/dev/tcp/mcp-registry/3000 && printf "GET /.well-known/oauth-protected-resource/mcp HTTP/1.0\r\nHost: mcp-registry\r\n\r\n" >&3 && cat <&3'
+prm="$(kubectl -n "$NS" exec deploy/postgres -- timeout 5 bash -c "$prm_req" | tr -d '\r')" ||
+  fail "GET /.well-known/oauth-protected-resource/mcp through the Service failed"
+head -n 1 <<<"$prm" | grep -q ' 200 ' || fail "the protected-resource metadata did not answer 200: $(head -n 1 <<<"$prm")"
+grep -qi '^content-type: application/json' <<<"$prm" || fail "the protected-resource metadata is not JSON"
+grep -qF "\"resource\":\"${BASE_URL}/mcp\"" <<<"$prm" || fail "the protected-resource metadata does not name ${BASE_URL}/mcp"
+echo "/.well-known/oauth-protected-resource/mcp: 200 JSON, resource ${BASE_URL}/mcp"
 
 step "the operator CLI through kubectl exec: create-user, create-token"
 kubectl -n "$NS" exec "$DEPLOY" -- "${CLI[@]}" create-user --sub smoke --name Smoke --admin >/dev/null
