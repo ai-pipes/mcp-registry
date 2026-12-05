@@ -1,0 +1,148 @@
+import { screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { routes } from '@/app/routes.tsx';
+import { strings } from '@/strings.ts';
+import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { renderWithApp } from '../../test/setup.ts';
+
+const followed = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/navigate.ts', async (orig) => ({
+  ...(await orig<typeof import('@/lib/navigate.ts')>()),
+  followClientRedirect: followed,
+}));
+
+const me = { userId: 'u1', name: 'Anna', role: 'member', groups: [] };
+const view = {
+  clientName: 'Claude',
+  clientUri: 'https://claude.ai',
+  redirectHost: 'claude.ai',
+  scope: 'mcp',
+};
+const signedIn = http.get('/api/auth/me', () => HttpResponse.json(me));
+const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'));
+
+describe('consent page', () => {
+  const bodies: unknown[] = [];
+  beforeEach(() => {
+    followed.mockClear();
+    bodies.length = 0;
+    sessionStorage.clear();
+  });
+  function serve(readResponse: () => Response = () => HttpResponse.json(view)) {
+    server.use(
+      signedIn,
+      http.post('/api/oauth/authorization', async ({ request }) => {
+        bodies.push(await request.json());
+        return readResponse();
+      }),
+      http.post('/api/oauth/authorization/decision', async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ redirectTo: 'https://claude.ai/cb?code=c' });
+      }),
+    );
+  }
+
+  it('shows the client, its site, the redirect host and the account', async () => {
+    serve();
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    expect(await screen.findByRole('heading', { name: 'Claude wants to connect' })).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'https://claude.ai' });
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(screen.getByText(strings.oauth.redirectsTo('claude.ai'))).toBeTruthy();
+    expect(screen.getByText('Signed in as Anna')).toBeTruthy();
+    expect(screen.getByText(strings.oauth.scope)).toBeTruthy();
+    expect(bodies).toEqual([{ request: 'r1' }]);
+  });
+
+  it('does not make a link of a site that is not https', async () => {
+    serve(() => HttpResponse.json({ ...view, clientUri: 'http://evil.example' }));
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    await screen.findByText('http://evil.example');
+    expect(screen.queryByRole('link', { name: 'http://evil.example' })).toBeNull();
+  });
+
+  it('Allow sends the decision and follows redirectTo', async () => {
+    serve();
+    const { user, queryClient } = renderWithApp(routes, { route: '/consent?request=r1' });
+    await user.click(await screen.findByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(followed).toHaveBeenCalledWith('https://claude.ai/cb?code=c'));
+    expect(bodies).toEqual([{ request: 'r1' }, { request: 'r1', allow: true }]);
+    // the request id is in no query key
+    const keys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(keys).not.toContain('r1');
+  });
+
+  it('Deny sends allow=false and follows redirectTo too', async () => {
+    serve();
+    const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
+    await user.click(await screen.findByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(followed).toHaveBeenCalled());
+    expect(bodies[1]).toEqual({ request: 'r1', allow: false });
+  });
+
+  it('says so when the request expired', async () => {
+    serve(() => errorResponse(404, 'not_found'));
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    expect(await screen.findByText(strings.oauth.expired)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+  });
+
+  it('shows a text and does not redirect when the decision is forbidden', async () => {
+    serve();
+    server.use(
+      http.post('/api/oauth/authorization/decision', () => errorResponse(403, 'forbidden')),
+    );
+    const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
+    await user.click(await screen.findByRole('button', { name: 'Allow' }));
+    expect(await screen.findByText(strings.oauth.forbidden)).toBeTruthy();
+    expect(followed).not.toHaveBeenCalled();
+  });
+
+  it('a signed-out visitor sees sign-in, with the request kept for OIDC and for a link', async () => {
+    server.use(signedOut);
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
+    expect(link.getAttribute('href')).toBe(
+      `/api/auth/login?returnTo=${encodeURIComponent('/consent?request=r1')}`,
+    );
+    await waitFor(() => expect(sessionStorage.getItem('mcp.oauthRequest')).toBe('r1'));
+  });
+
+  it('after a link sign-in the person lands on the consent page and the key is cleared', async () => {
+    sessionStorage.setItem('mcp.oauthRequest', 'r1');
+    let session = false;
+    serve();
+    server.use(
+      http.get('/api/auth/me', () =>
+        session ? HttpResponse.json(me) : errorResponse(401, 'unauthenticated'),
+      ),
+      http.post('/api/auth/link', () => {
+        session = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
+    expect(await screen.findByRole('button', { name: 'Allow' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/consent');
+    expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
+    expect(bodies[0]).toEqual({ request: 'r1' });
+  });
+});
+
+describe('consent error page', () => {
+  it.each([
+    ['invalid_client', 'This client is not registered here. Reconnect it from your MCP client.'],
+    ['nonsense', 'The connection could not be completed. Reconnect it from your MCP client.'],
+  ])('shows the text of %s', async (code, text) => {
+    server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));
+    renderWithApp(routes, { route: `/consent/error?code=${code}` });
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+});

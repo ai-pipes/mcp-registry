@@ -152,6 +152,46 @@ export const strings = {
     signOutEverywhereDescription:
       'Every browser session of your account, this one included, ends now. API tokens keep working.',
   },
+  oauth: {
+    consentTitle: (client: string) => `${client} wants to connect`,
+    consentFallbackTitle: 'Connect a client',
+    site: 'Site',
+    redirectsTo: (host: string) => `After you decide, you will be sent to ${host}.`,
+    signedInAs: (name: string) => `Signed in as ${name}`,
+    scope: 'Use the tools of this gateway on your behalf',
+    allow: 'Allow',
+    deny: 'Deny',
+    working: 'Working…',
+    expired: 'This request expired. Start the connection again in your client.',
+    forbidden: 'This account cannot connect MCP clients.',
+    failed: 'Something went wrong. Try again.',
+    errorTitle: 'Connection failed',
+    errorBack: 'Go to the gateway',
+    errors: {
+      invalid_request:
+        'The request from the client is malformed. Reconnect it from your MCP client.',
+      invalid_client: 'This client is not registered here. Reconnect it from your MCP client.',
+      invalid_redirect_uri:
+        'The client asked to return to an address it did not register. Reconnect it from your MCP client.',
+      server_error: 'The gateway could not process the request. Try again in a moment.',
+      unknown: 'The connection could not be completed. Reconnect it from your MCP client.',
+    } as Record<string, string>,
+    clients: {
+      title: 'Connected clients',
+      hint: 'MCP clients you allowed to use the gateway on your behalf (for example Claude).',
+      empty: 'No connected clients',
+      emptyHint: 'Clients you allow through the consent page appear here.',
+      name: 'Client',
+      connected: 'Connected',
+      lastUsed: 'Last used',
+      actions: 'Actions',
+      revoke: 'Revoke',
+      revokeTitle: 'Revoke client?',
+      revokeDescription: (name: string) =>
+        `${name} will stop working: its access and refresh tokens are revoked.`,
+      revokedToast: 'Client revoked',
+    },
+  },
   connections: {
     title: 'Connections',
     hint: 'Servers that need your personal credentials.',

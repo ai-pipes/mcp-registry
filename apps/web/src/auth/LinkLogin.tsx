@@ -7,6 +7,7 @@ import { useAuthMethods } from '@/api/queries.ts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { takeRequest } from '@/oauth/pendingRequest.ts';
 import { useSystemTheme } from '@/lib/useSystemTheme.ts';
 import { strings } from '@/strings.ts';
 import { reloadSession, useAuth } from './AuthProvider.tsx';
@@ -92,7 +93,10 @@ export function LinkLogin() {
       } catch {
         // ignored on purpose
       }
-      finish('/catalog');
+      // A connection started in an MCP client goes on with its consent page; a request that
+      // expired meanwhile is answered there.
+      const request = takeRequest();
+      finish(request === null ? '/catalog' : `/consent?request=${encodeURIComponent(request)}`);
       return;
     }
     // Another tab may have signed in meanwhile: a session that exists now wins, silently.
