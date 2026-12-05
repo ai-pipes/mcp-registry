@@ -450,6 +450,33 @@ func TestEventWithoutHandlerIsMarkedProcessed(t *testing.T) {
 	}
 }
 
+// Handlers and the sweep run with the audit context's Via set to system: what they audit says the
+// gateway did it on its own.
+func TestHandlersAndSweepsRunWithTheSystemAuditVia(t *testing.T) {
+	pool := fresh(t)
+	appendEvents(t, pool, ev("t", 1))
+	handled, swept := make(chan string, 1), make(chan string, 1)
+	timers := newFakeTimers()
+	stop := startWorker(WorkerOptions{
+		Pool: pool, Interval: time.Hour,
+		Handlers: map[string]Handler{"t": func(ctx context.Context, _ map[string]any) error {
+			handled <- kernel.AuditContextOf(ctx).Via
+			return nil
+		}},
+		Sweep: &Sweep{Every: time.Hour, Run: func(ctx context.Context) error {
+			swept <- kernel.AuditContextOf(ctx).Via
+			return nil
+		}},
+	}, timers.clock())
+	defer stopWorker(t, stop)
+	if via := recv(t, handled, "the handler"); via != kernel.AuditViaSystem {
+		t.Errorf("handler via = %q", via)
+	}
+	if via := recv(t, swept, "the sweep"); via != kernel.AuditViaSystem {
+		t.Errorf("sweep via = %q", via)
+	}
+}
+
 func TestPanickingHandlerIsAFailedHandler(t *testing.T) {
 	pool := fresh(t)
 	ctx := context.Background()

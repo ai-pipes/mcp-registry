@@ -22,7 +22,8 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided against 1.x (create-user-keeps-role,
+// The registry holds the deviations decided against 2.2.1 (below). The twelve deviations decided
+// against 1.x (create-user-keeps-role,
 // create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
 // request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
 // vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four 2.1.0 decided
@@ -32,6 +33,8 @@ import (
 // foreign-token-not-found, admin-lists-tokens, disable-deletes-connections,
 // suspend-on-refused-login, max-login-age, service-accounts, token-rotation, login-links-setting,
 // logout-all, host-cookie-prefix) are the reference behaviour, which the scenarios judge strictly.
+// A response contract a deviation changes is judged on the reference branch by the frozen 2.2.1
+// schema (contract.go).
 type Deviation string
 
 // DeviationInfo is one registry entry.
@@ -41,9 +44,20 @@ type DeviationInfo struct {
 	Description string
 }
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// The deviations decided against 2.2.1.
+const (
+	// DevMigrations23: 2.3 adds migrations, so 2.2 refuses a database 2.3 has started on.
+	DevMigrations23 Deviation = "migrations-2-3"
+	// DevAuditContext: audit records carry the request context (ip, requestId, via) and GET
+	// /api/audit filters by actor, action, from and to.
+	DevAuditContext Deviation = "audit-context"
+)
+
+// AllDeviations lists every deviation; a test checks that each is used by a scenario.
+var AllDeviations = []DeviationInfo{
+	{DevMigrations23, "the image under test applies no migration to a 2.2.1 database, and 2.2.1 starts on a database it left -> 0016_audit_context.sql (and later 2.3 files) are applied, and 2.2.1 refuses such a database with exit 1 and one fatal record (going back needs the dump taken before the upgrade)"},
+	{DevAuditContext, "GET /api/audit answers id, at, actorId, action, target and meta per record and ignores actor, action, from and to -> every record also has ip, requestId and via (null where there is none; an admin's REST action has via session and the client's address), actor (a UUID), action (exact, at most 100 characters), from and to (inclusive, ISO date-times with an offset, to not before from) filter the list, a bad one is 422 invalid_request"},
+}
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"
@@ -85,15 +99,37 @@ func parseFixed(value string, registry []DeviationInfo) (map[Deviation]bool, err
 }
 
 // fixedFromEnv reads COMPAT_FIXED; boot fails on an invalid value. Unset is "all" (the default image
-// under test), set and empty is none (the reference).
+// under test), set and empty is none (the reference). A selection that picks only some of the
+// deviations shaping one frozen response contract is invalid too (frozenSelectionProblem).
 func fixedFromEnv() (map[Deviation]bool, error) {
 	value, set := os.LookupEnv(FixedEnv)
 	if !set {
 		value = "all"
 	}
-	return ParseFixed(value)
+	fixed, err := ParseFixed(value)
+	if err != nil {
+		return nil, err
+	}
+	if err := frozenSelectionProblem(fixed, frozenContracts); err != nil {
+		return nil, err
+	}
+	return fixed, nil
 }
 
 // Fixed reports whether the image under test is expected to show the decided behaviour of d
 // instead of the reference one (COMPAT_FIXED is "all" or lists d). It is false for the reference image.
 func (s *Stack) Fixed(d Deviation) bool { return s.fixed[d] }
+
+// servingFixed is the selection that describes the image the stack runs now: COMPAT_FIXED while it
+// runs the image under test, none while it runs another image (the reference or an upgrade source
+// started with Options.Image, which behave as 2.2.1). A nil stack (a client built by hand in an
+// internal test) gives nil: nothing is frozen.
+func (s *Stack) servingFixed() map[Deviation]bool {
+	if s == nil {
+		return nil
+	}
+	if s.image != DefaultImage() {
+		return map[Deviation]bool{}
+	}
+	return s.fixed
+}

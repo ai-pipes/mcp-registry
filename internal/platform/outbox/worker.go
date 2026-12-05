@@ -90,7 +90,8 @@ func startWorker(o WorkerOptions, clk clock) func(ctx context.Context) error {
 		clk.outcomeTimeout = defaultOutcomeTimeout
 	}
 	w := &worker{o: o, clk: clk}
-	ctx, cancel := context.WithCancel(context.Background())
+	// Handlers and sweeps act on their own: what they audit has Via system.
+	ctx, cancel := context.WithCancel(kernel.WithAuditVia(context.Background(), kernel.AuditViaSystem))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

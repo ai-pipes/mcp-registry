@@ -484,6 +484,16 @@ docker compose -p mcp-registry -f quickstart.compose.yml run --rm app mcp-regist
 
 `alter user` prints `ALTER ROLE`; the app then connects, and the second command ends the key mismatch loop. Do not use `down -v`: it deletes the data too.
 
+### Audit log
+
+Admins read the audit log on the Audit page or through `GET /api/audit` (session only, newest first). It records what people and the gateway did: server, tool, token, connection and user changes, sign-ins and refused sign-ins, scheduled syncs that failed or changed tools, CLI operations such as key rotation. Each record has `id`, `at`, `actorId` (null for the gateway itself), `action`, `target` and `meta` (never a secret value), and since 2.3.0 the request context it was written in:
+
+- `ip`: the client address of the HTTP request (behind `TRUST_PROXY`, the `X-Forwarded-For` hop by the same rule as the rate limiters); null outside a request (CLI, scheduler, outbox handlers).
+- `requestId`: the request's `X-Request-Id`, the same value as `reqId` in the access log, so a record leads to its log lines.
+- `via`: how the request came in: `session` (the web UI), `token` (an `sk_` token on `/mcp`), `cli`, `scheduler` or `system` (the gateway on its own: outbox handlers, start hooks); null for an anonymous request such as a sign-in or an OAuth callback.
+
+Records written before 2.3.0 have all three null. The query takes `actor` (a person's id), `action` (exact), `from` and `to` (inclusive, ISO date-times with an offset, e.g. `2026-12-05T00:00:00Z`), `before` (an id, to page back) and `limit` (1-500, default 100); the filters combine, and a bad value is a 422 naming the parameter. Records are kept for good unless `AUDIT_RETENTION_DAYS` is set; it removes the client addresses with the records.
+
 ### Things to know
 
 - **OAuth providers must be on HTTPS and on the same registrable domain as the gateway** (e.g. `git.example.com` and `mcp.example.com`). The session cookie is `SameSite=Strict`, so the browser does not send it on the redirect back from a provider on another site, and the connection fails with `error=unauthenticated`.
@@ -552,6 +562,8 @@ There are no down migrations, so a backup is the way back. In the commands below
 3. **Start with the key you have been using.** The first start with a version that has the key check records it; a different key later stops the server (see "Recovering from a key mismatch"). Migrations run at startup under a lock; check `docker compose logs app` for the `starting` record with the new version and for `listening`.
 
 ### Going back
+
+**From 2.3.0.** 2.3.0 adds the migration `0016_audit_context.sql` (the request context of audit records): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.
 
 **Within 2.0.x and 2.1.x.** No 2.0.x or 2.1.x release adds a migration, so an earlier one starts on a database a later one has used, with the same key, and keeps its people, tokens, sessions, connections and catalog. It holds as long as no release with a migration has run on the database; take the backup anyway. Start the older image as in "Upgrading", step 2, with its tag.
 

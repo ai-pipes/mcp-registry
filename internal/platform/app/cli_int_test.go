@@ -36,6 +36,7 @@ type stubCalls struct {
 	runtimeErr                error
 	oldSealed                 []byte // opened through rt.Box by the stub command when set
 	oldOpened                 string
+	via                       string // the audit context's Via the last command ran with
 }
 
 // useRuntime exercises what the module got while the pool is still open: the box, the audit log.
@@ -60,7 +61,8 @@ func (c *stubCalls) useRuntime() error {
 func (c *stubCalls) module(rt Runtime) []Module {
 	c.rt = rt
 	cmd := func(name string, guard KeyGuard, run func(cio CLIIO) error) CLICommand {
-		return CLICommand{Name: name, Guard: guard, Run: func(_ context.Context, cio CLIIO, args []string) error {
+		return CLICommand{Name: name, Guard: guard, Run: func(ctx context.Context, cio CLIIO, args []string) error {
+			c.via = kernel.AuditContextOf(ctx).Via
 			c.args = append(c.args, args)
 			c.order = append(c.order, name)
 			return run(cio)
@@ -129,6 +131,19 @@ func TestCLIDispatchesToAModuleCommandWithItsIO(t *testing.T) {
 		t.Errorf("the CLI ran FirstStart=%d jobs=%d handlers=%d", calls.firstStart, calls.jobs, calls.handled)
 	}
 	eventuallyNoConnections(t, url)
+}
+
+// A command runs with the audit context's Via set to cli: what it audits says it came from the
+// operator's command line.
+func TestRunCLISetsViaCLI(t *testing.T) {
+	url := pgtest.StartURL(t)
+	var calls stubCalls
+	if r := runCLI(t, url, newKey(t), &calls, "stub"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if calls.via != kernel.AuditViaCLI {
+		t.Fatalf("via = %q, want %q", calls.via, kernel.AuditViaCLI)
+	}
 }
 
 // The one place that maps what a command returns.

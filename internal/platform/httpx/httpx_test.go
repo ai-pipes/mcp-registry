@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
@@ -512,6 +513,46 @@ func TestClientIP(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// ClientIP puts the resolved client address and the request id into the audit context of the
+// request (kernel.AuditContextOf), by the rule of ClientIPOf: behind TRUST_PROXY the
+// X-Forwarded-For hop, else the peer. Via stays for the guards to set.
+func TestAuditContextCarriesTheClientIPAndRequestID(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		trust bool
+		xff   string
+		want  string
+	}{
+		{"the peer", false, "203.0.113.1", "192.0.2.7"},
+		{"behind a trusted proxy", true, "203.0.113.1", "203.0.113.1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got kernel.AuditContext
+			var id string
+			h := httpx.Chain(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got, id = kernel.AuditContextOf(r.Context()), httpx.RequestIDOf(r)
+			}), httpx.RequestID(logging.New("error", io.Discard)), httpx.ClientIP(c.trust, 1))
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr = "192.0.2.7:5555"
+			r.Header.Set("X-Forwarded-For", c.xff)
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			if want := (kernel.AuditContext{IP: c.want, RequestID: id}); got != want || id == "" {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+	// Without RequestID in front, the address alone.
+	var got kernel.AuditContext
+	h := httpx.Chain(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = kernel.AuditContextOf(r.Context()) }),
+		httpx.ClientIP(false, 1))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "192.0.2.8:1"
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got != (kernel.AuditContext{IP: "192.0.2.8"}) {
+		t.Fatalf("without a request id: %+v", got)
 	}
 }
 

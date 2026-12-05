@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
@@ -178,8 +179,9 @@ func runFirstStart(ctx context.Context, logger *slog.Logger, funcs []func(contex
 }
 
 // runHooks runs funcs in order; a panic is logged as msg (error level, call frames) and the next
-// one runs.
+// one runs. They run with the audit context's Via set to system (the gateway acting on its own).
 func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Context), msg string) {
+	ctx = kernel.WithAuditVia(ctx, kernel.AuditViaSystem)
 	for _, f := range funcs {
 		func() {
 			defer func() {

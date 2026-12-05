@@ -180,6 +180,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"netguard-leaf (http imports netguard)", "http-imports-netguard", "catalog-http", modPath + "platform/netguard"},
 	{"netguard-leaf (module root imports netguard)", "root-imports-netguard", "catalog-root", modPath + "platform/netguard"},
 	{"netguard-leaf (netguard imports a leaf)", "netguard-imports-leaf", "platform-netguard", modPath + "platform/logging"},
+	// auditlog-leaf: the transactional audit writer is for the infra layers (next to outbox.Append)
+	// and the composition; it imports nothing of the project but kernel.
+	{"auditlog-leaf (the writer imports a module)", "auditlog-imports-module", "platform-auditlog", modPath + "modules/catalog"},
+	{"auditlog-leaf (app imports the writer)", "app-imports-auditlog", "catalog-app", modPath + "platform/auditlog"},
 	// upstream-client-injected: the upstream client is imported by no module layer (the composition
 	// injects it as kernel.UpstreamClient) and imports no module.
 	{"upstream-client-injected (infra imports the client)", "infra-imports-upstream", "catalog-infra", modPath + "platform/upstream"},

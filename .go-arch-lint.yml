@@ -22,7 +22,7 @@
 #                           which does not make a cycle: a root never imports its http or infra
 #   migrations-only-platform  migrations (the embedded SQL files) is imported only by
 #                           the composition (platform) and the test-support package pgtest
-#   platform-leaves         the leaves platform-{httpx,outbox,logging,db} (internal/platform/...) are
+#   platform-leaves         the leaves platform-{httpx,outbox,auditlog,logging,db} (internal/platform/...) are
 #                           what a module's http and infra layers may import from platform; domain
 #                           and app never; the leaves import neither modules nor the composition
 #   layer-self-dependency   every layer lists itself: an external test package (package domain_test)
@@ -33,12 +33,17 @@
 #                           may import; domain, app, http and module roots never; it imports nothing
 #                           of the project but itself (kernel, as a common component, is allowed)
 #
+#   auditlog-leaf           platform-auditlog (internal/platform/auditlog, auditlog.Append: audit records
+#                           written in the transaction of the change, as outbox.Append writes events)
+#                           is a leaf the infra layers may import; domain, app, http and module roots
+#                           never; it imports kernel and pgx only
+#
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
 #                           kernel.UpstreamClient interface. It imports kernel and the MCP SDK, which
 #                           the composition and this package are the only code to use today
 #
-# Platform components: the leaves (httpx, outbox, logging, db, netguard), migrate and pgtest (support),
+# Platform components: the leaves (httpx, outbox, auditlog, logging, db, netguard), migrate and pgtest (support),
 # upstream (the client of upstream MCP servers) and `platform`, the composition (everything else in
 # internal/platform), which may depend on anything.
 # The components do not overlap; a package of internal/platform that no component lists is reported
@@ -111,6 +116,10 @@ components:
     in: platform/httpx/**
   platform-outbox:
     in: platform/outbox/**
+  # The audit records of a change, written in its transaction (auditlog.Append); the composition's
+  # audit log (platform/audit) delegates to it.
+  platform-auditlog:
+    in: platform/auditlog/**
   platform-logging:
     in: platform/logging/**
   platform-db:
@@ -211,6 +220,12 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
+  platform-auditlog:
+    mayDependOn:
+      - platform-auditlog
+      - platform-pgtest
+    canUse:
+      - pgx
   platform-db:
     mayDependOn:
       - platform-db
@@ -269,6 +284,7 @@ deps:
       - search-root
       - gateway-root
       - platform-outbox
+      - platform-auditlog
       - platform-db
       - platform-logging
       - platform-netguard
@@ -319,6 +335,7 @@ deps:
       - search-root
       - gateway-root
       - platform-outbox
+      - platform-auditlog
       - platform-db
       - platform-logging
       - platform-netguard
@@ -369,6 +386,7 @@ deps:
       - search-root
       - gateway-root
       - platform-outbox
+      - platform-auditlog
       - platform-db
       - platform-logging
       - platform-netguard
@@ -419,6 +437,7 @@ deps:
       - connections-root
       - gateway-root
       - platform-outbox
+      - platform-auditlog
       - platform-db
       - platform-logging
       - platform-netguard
@@ -472,6 +491,7 @@ deps:
       - connections-root
       - search-root
       - platform-outbox
+      - platform-auditlog
       - platform-db
       - platform-logging
       - platform-netguard

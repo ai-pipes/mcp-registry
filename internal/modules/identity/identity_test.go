@@ -234,6 +234,34 @@ func TestRequireSessionAndAdmin(t *testing.T) {
 	}
 }
 
+// The guards set the audit context's Via by the way the request authenticated, keeping the address
+// and the request id ClientIP put there.
+func TestGuardsSetTheAuditVia(t *testing.T) {
+	s := newSetup()
+	svc := identity.New(s.deps, identity.Options{})
+	var got kernel.AuditContext
+	seen := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = kernel.AuditContextOf(r.Context()) })
+	for _, c := range []struct {
+		name  string
+		guard httpx.Middleware
+		req   *http.Request
+		want  string
+	}{
+		{"session", svc.RequireSession(), request(sess("sess1")), kernel.AuditViaSession},
+		{"token", svc.RequireBearerToken(), request(auth("Bearer sk_good")), kernel.AuditViaToken},
+	} {
+		got = kernel.AuditContext{}
+		h := httpx.Chain(seen, httpx.RequestID(quiet), httpx.ClientIP(false, 1), c.guard)
+		c.req.RemoteAddr = "192.0.2.9:1"
+		if r := serve(h, c.req); r.StatusCode != 200 {
+			t.Fatalf("%s: %d", c.name, r.StatusCode)
+		}
+		if got.Via != c.want || got.IP != "192.0.2.9" || got.RequestID == "" {
+			t.Errorf("%s: %+v, want via %q with the address and the request id", c.name, got, c.want)
+		}
+	}
+}
+
 func TestRequireBearerToken(t *testing.T) {
 	s := newSetup()
 	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())

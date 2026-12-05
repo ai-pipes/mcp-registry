@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
 
@@ -80,6 +81,22 @@ func TestFirstRunIsImmediateAndNextWaitsEveryAfterTheRunEnded(t *testing.T) {
 	}
 	r.fire <- time.Time{}
 	recv(t, started, "second run")
+	if err := stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A job runs with the audit context's Via set to scheduler: what it audits says it came from the
+// schedule.
+func TestJobsRunWithTheSchedulerAuditVia(t *testing.T) {
+	got := make(chan string, 1)
+	stop := start(nil, []Job{{Name: "j", Run: func(ctx context.Context) error {
+		got <- kernel.AuditContextOf(ctx).Via
+		return nil
+	}}}, newFakeTimers().newTimer)
+	if via := recv(t, got, "the run"); via != kernel.AuditViaScheduler {
+		t.Fatalf("via = %q", via)
+	}
 	if err := stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}

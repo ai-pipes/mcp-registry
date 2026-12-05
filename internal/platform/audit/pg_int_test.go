@@ -52,6 +52,24 @@ func TestRecord(t *testing.T) {
 	}
 }
 
+// Record is its own transaction through auditlog.Append: one row, with the request context of ctx.
+func TestRecordStillWritesOneRow(t *testing.T) {
+	pool := pgtest.StartMigrated(t)
+	ctx := kernel.WithAuditContext(context.Background(), kernel.AuditContext{IP: "198.51.100.4", RequestID: "r2", Via: kernel.AuditViaToken})
+	if err := audit.NewPgAuditLog(pool).Record(ctx, kernel.AuditEntry{Action: "a.record"}); err != nil {
+		t.Fatal(err)
+	}
+	var ip, requestID, via, meta string
+	var n int
+	if err := pool.QueryRow(ctx, `select host(ip), request_id, via, meta::text, (select count(*) from platform.audit_log)
+		from platform.audit_log where action = 'a.record'`).Scan(&ip, &requestID, &via, &meta, &n); err != nil {
+		t.Fatal(err)
+	}
+	if ip != "198.51.100.4" || requestID != "r2" || via != "token" || meta != "{}" || n != 1 {
+		t.Fatalf("a.record: ip=%q request_id=%q via=%q meta=%s, %d rows", ip, requestID, via, meta, n)
+	}
+}
+
 func TestAuditPruneDeletesOlderRecords(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.StartMigrated(t)

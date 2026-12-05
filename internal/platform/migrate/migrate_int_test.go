@@ -466,3 +466,41 @@ func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
 		t.Fatalf("attempts started by the admin: %d", n)
 	}
 }
+
+// 0016 adds the request context to platform.audit_log (ip, request_id, via) and its indexes: a
+// record written before it reads with NULL in the new columns, and via takes only the known ways.
+func TestAuditContextMigrationKeepsOldRows(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, upTo(t, "0016_audit_context.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, meta) values ('old.record', '{"via":"scheduler"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0016_audit_context.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var ip, requestID, via *string
+	var meta string
+	if err := pool.QueryRow(ctx, `select ip::text, request_id, via, meta::text from platform.audit_log where action = 'old.record'`).
+		Scan(&ip, &requestID, &via, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if ip != nil || requestID != nil || via != nil || meta != `{"via": "scheduler"}` {
+		t.Fatalf("an old record after 0016: ip=%v request_id=%v via=%v meta=%s", ip, requestID, via, meta)
+	}
+	for _, v := range []string{"session", "token", "cli", "scheduler", "system"} {
+		if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via, ip, request_id) values ('new', $1, '2001:db8::1', 'r')`, v); err != nil {
+			t.Errorf("via %q refused: %v", v, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('new', 'other')`); err == nil {
+		t.Error("an unknown via was accepted")
+	}
+	for _, idx := range []string{"audit_log_at_idx", "audit_log_actor_idx", "audit_log_action_idx"} {
+		if n := count(t, pool, `select count(*) from pg_indexes where schemaname = 'platform' and indexname = '`+idx+`'`); n != 1 {
+			t.Errorf("index %s: %d", idx, n)
+		}
+	}
+}
