@@ -3,6 +3,8 @@ import {
   AuthMethods,
   CatalogResponse,
   ConnectionSummary,
+  KnownGroups,
+  LocalGroupList,
   ServerList,
   ServerView,
   TokenSummary,
@@ -23,6 +25,8 @@ export const queryKeys = {
   users: ['users'] as const,
   userTokens: (id: string) => ['users', id, 'tokens'] as const,
   userConnections: (id: string) => ['users', id, 'connections'] as const,
+  groups: ['groups'] as const,
+  knownGroups: ['groups', 'known'] as const,
 };
 
 /**
@@ -84,4 +88,13 @@ export const useUsers = () =>
   useQuery({
     queryKey: queryKeys.users,
     queryFn: () => api.get('/api/users', z.array(UserSummary)),
+  });
+/** The local groups with their members (admin). */
+export const useGroups = () =>
+  useQuery({ queryKey: queryKeys.groups, queryFn: () => api.get('/api/groups', LocalGroupList) });
+/** The group names worth suggesting in the server form: local ones and those people have (admin). */
+export const useKnownGroups = () =>
+  useQuery({
+    queryKey: queryKeys.knownGroups,
+    queryFn: () => api.get('/api/groups/known', KnownGroups),
   });

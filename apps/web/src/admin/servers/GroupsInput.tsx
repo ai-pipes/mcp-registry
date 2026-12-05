@@ -1,0 +1,118 @@
+import { useRef, type KeyboardEvent } from 'react';
+import { useKnownGroups } from '@/api/queries.ts';
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from '@/components/ui/combobox';
+import { strings } from '@/strings.ts';
+
+const t = strings.form;
+
+export interface GroupsInputProps {
+  /** The id of the input, for its `<Label htmlFor>`. */
+  id: string;
+  /** The groups picked, in order. */
+  value: string[];
+  onChange: (groups: string[]) => void;
+  /** The text typed in the input (a group not added yet). */
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  invalid?: true | undefined;
+  describedBy?: string | undefined;
+}
+
+/**
+ * The groups of a server's access, as chips: suggestions from `GET /api/groups/known` (local
+ * groups and the groups people have), and any other name typed and added with Enter or by picking
+ * "Add …", since an IdP group may have no member the gateway knows yet.
+ */
+export function GroupsInput({
+  id,
+  value,
+  onChange,
+  draft,
+  onDraftChange,
+  invalid,
+  describedBy,
+}: GroupsInputProps) {
+  const known = useKnownGroups();
+  const anchor = useComboboxAnchor();
+  const highlighted = useRef<string | undefined>(undefined);
+  const typed = draft.trim();
+  const listed = [...new Set([...(known.data ?? []), ...value])];
+  const items = typed === '' || listed.includes(typed) ? listed : [...listed, typed];
+
+  function addTyped() {
+    if (!value.includes(typed)) onChange([...value, typed]);
+    onDraftChange('');
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    // Enter with nothing highlighted adds what was typed (and never submits the form).
+    if (e.key !== 'Enter' || highlighted.current !== undefined || typed === '') return;
+    e.preventDefault();
+    addTyped();
+  }
+
+  return (
+    <Combobox
+      multiple
+      items={items}
+      value={value}
+      onValueChange={(next: string[]) => {
+        onChange(next);
+        onDraftChange('');
+      }}
+      inputValue={draft}
+      onInputValueChange={(next, details) => {
+        // The combobox clears the input when the list closes (a click elsewhere, Tab, Escape):
+        // what was typed is kept as a group rather than lost. Picking an item clears it as well,
+        // and typing it away is just typing.
+        const cleared = details.reason !== 'item-press' && details.reason !== 'input-change';
+        if (next === '' && typed !== '' && cleared) addTyped();
+        else onDraftChange(next);
+      }}
+      onItemHighlighted={(item: string | undefined) => {
+        highlighted.current = item;
+      }}
+    >
+      <ComboboxChips ref={anchor}>
+        <ComboboxValue>
+          {(picked: string[]) => (
+            <>
+              {picked.map((g) => (
+                <ComboboxChip key={g} removeLabel={t.removeGroup(g)}>
+                  {g}
+                </ComboboxChip>
+              ))}
+              <ComboboxChipsInput
+                id={id}
+                placeholder={picked.length === 0 ? t.groupsPlaceholder : ''}
+                maxLength={200}
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                onKeyDown={onKeyDown}
+              />
+            </>
+          )}
+        </ComboboxValue>
+      </ComboboxChips>
+      <ComboboxContent anchor={anchor}>
+        <ComboboxList>
+          {(g: string) => (
+            <ComboboxItem key={g} value={g}>
+              {listed.includes(g) ? g : t.useGroup(g)}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  );
+}

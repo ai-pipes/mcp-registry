@@ -126,6 +126,15 @@ const stubs: Record<string, unknown> = {
     },
   ],
   '/api/users/s1/tokens': [],
+  '/api/groups': [
+    {
+      id: 'g1',
+      name: 'local:ops',
+      members: [{ id: 'u1', name: 'Anna', kind: 'person' }],
+      createdAt: '2026-12-01T10:00:00Z',
+    },
+  ],
+  '/api/groups/known': ['local:ops', 'mcp-users'],
   '/api/calls': [],
   '/api/audit': [
     {
@@ -152,6 +161,7 @@ const pages: [path: string, heading: string][] = [
   ['/admin/servers/gitea', 'Gitea'],
   ['/admin/users', 'Users'],
   ['/admin/service-accounts/s1', 'CI Bot'],
+  ['/admin/groups', 'Groups'],
   ['/admin/calls', 'Call log'],
   ['/admin/audit', 'Audit'],
 ];
@@ -211,6 +221,42 @@ test('/admin/audit opens a row tooltip and takes dates under the strict CSP', as
   await page.getByLabel('From').fill('2026-12-01T09:30');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page).toHaveURL(/from=2026-12-01T/);
+  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
+  expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+});
+
+// The group and people pickers are Base UI Combobox popups positioned by script: opening them in
+// the server form and in the members dialog must not trip the policy either.
+test('the group and people pickers open under the strict CSP', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) =>
+      window.cspViolations.push({
+        directive: e.effectiveDirective,
+        blockedURI: e.blockedURI,
+        sourceFile: e.sourceFile,
+      }),
+    );
+  });
+  await page.route('**/api/**', async (route) => {
+    const body = stubs[new URL(route.request().url()).pathname];
+    await (body === undefined
+      ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } })
+      : route.fulfill({ json: body }));
+  });
+  await page.goto('/admin/servers/gitea');
+  await page.getByRole('radio', { name: 'Groups and people only' }).click();
+  await page.getByRole('combobox', { name: 'Groups' }).fill('mcp');
+  await expect(page.getByRole('option', { name: 'mcp-users' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'People' }).fill('CI');
+  await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.goto('/admin/groups');
+  await page.getByRole('button', { name: 'Members' }).click();
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Members' }).fill('CI');
+  await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
   expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
   expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
 });

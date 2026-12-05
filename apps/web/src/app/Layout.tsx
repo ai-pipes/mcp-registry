@@ -8,6 +8,7 @@ import {
   ServerIcon,
   ShieldIcon,
   UsersIcon,
+  UsersRoundIcon,
   type LucideIcon,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -32,6 +33,7 @@ const MEMBER_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
 const ADMIN_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/admin/servers', label: strings.nav.servers, icon: ServerIcon },
   { to: '/admin/users', label: strings.nav.users, icon: UsersIcon },
+  { to: '/admin/groups', label: strings.nav.groups, icon: UsersRoundIcon },
   { to: '/admin/calls', label: strings.nav.calls, icon: ScrollTextIcon },
   { to: '/admin/audit', label: strings.nav.audit, icon: ShieldIcon },
 ];

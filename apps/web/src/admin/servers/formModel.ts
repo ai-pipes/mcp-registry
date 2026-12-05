@@ -25,7 +25,12 @@ export interface FormState {
   params: { key: string; value: string }[];
   secret: string;
   accessKind: 'all' | 'groups';
-  groups: string;
+  /** The groups picked, in order. */
+  groups: string[];
+  /** A group name still typed in the groups input: saved with the others. */
+  groupsDraft: string;
+  /** The people (and service accounts) granted by id. */
+  users: string[];
   timeoutMs: string;
   dailyLimit: string;
 }
@@ -46,6 +51,7 @@ export type FieldName =
   | 'params'
   | 'secret'
   | 'groups'
+  | 'users'
   | 'timeoutMs'
   | 'dailyLimit';
 
@@ -65,6 +71,7 @@ const FIELD_NAMES: readonly FieldName[] = [
   'scopes',
   'secret',
   'groups',
+  'users',
   'timeoutMs',
   'dailyLimit',
 ];
@@ -96,7 +103,9 @@ export function initialState(server?: ServerView): FormState {
     })),
     secret: '',
     accessKind: server?.access.kind ?? 'all',
-    groups: server?.access.kind === 'groups' ? server.access.groups.join(', ') : '',
+    groups: server?.access.kind === 'groups' ? [...server.access.groups] : [],
+    groupsDraft: '',
+    users: server?.access.kind === 'groups' ? [...(server.access.users ?? [])] : [],
     timeoutMs: String(server?.timeoutMs ?? 120_000),
     dailyLimit: server?.dailyLimit === null || !server ? '' : String(server.dailyLimit),
   };
@@ -127,6 +136,18 @@ export function secretResetReason(
 
 const words = (s: string) => s.split(/[\s,]+/).filter((w) => w !== '');
 
+/** The groups picked plus the one still typed, without repeats. */
+function groupsOf(f: FormState): string[] {
+  const draft = f.groupsDraft.trim();
+  return draft === '' || f.groups.includes(draft) ? f.groups : [...f.groups, draft];
+}
+
+function accessOf(f: FormState): unknown {
+  if (f.accessKind === 'all') return { kind: 'all' };
+  // `users` only when someone is named: a server without people reads back as before.
+  return { kind: 'groups', groups: groupsOf(f), ...(f.users.length > 0 ? { users: f.users } : {}) };
+}
+
 function authOf(f: FormState): unknown {
   if (f.kind === 'none') return { kind: 'none' };
   const header = { header: f.header, template: f.template };
@@ -149,6 +170,7 @@ function authOf(f: FormState): unknown {
 }
 
 function describeIssue(issue: ZodIssue): string {
+  if (issue.code === 'custom' && issue.path.at(-1) === 'groups') return strings.form.accessEmpty;
   if (issue.code === 'too_small' && issue.minimum === 1) return strings.form.required;
   if (issue.code === 'too_small') return strings.form.tooSmall;
   if (issue.code === 'too_big') return strings.form.tooBig;
@@ -179,7 +201,7 @@ export function build(f: FormState, mode: 'create' | 'edit'): Built {
     description: f.description.trim(),
     url: f.url.trim(),
     auth: authOf(f),
-    access: f.accessKind === 'all' ? { kind: 'all' } : { kind: 'groups', groups: words(f.groups) },
+    access: accessOf(f),
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
   };
@@ -205,6 +227,11 @@ export function serverErrorField(
   const prefix = /^([\w.]+): /.exec(message);
   const fromPath = prefix ? fieldOf(prefix[1]!.split('.')) : undefined;
   if (fromPath) return { field: fromPath, text: message.slice(prefix![0].length) };
+  if (code === 'invalid_access') {
+    // `unknown user <id>`, `invalid user id "..."`, `list at most 100 people`
+    if (/\b(user|people)\b/i.test(message)) return { field: 'users', text: message };
+    return { field: 'groups', text: message };
+  }
   if (code === 'invalid_auth') {
     // Before the word tests: a header name may itself contain "secret" or "template".
     if (message.startsWith('header name ')) return { field: 'header', text: message };
