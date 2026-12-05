@@ -78,6 +78,30 @@ describe('consent page', () => {
     expect(keys).not.toContain('r1');
   });
 
+  it.each(['javascript:alert(1)', 'myapp://cb'])(
+    'does not navigate to %s and shows a generic text',
+    async (target) => {
+      serve();
+      server.use(
+        http.post('/api/oauth/authorization/decision', () =>
+          HttpResponse.json({ redirectTo: target }),
+        ),
+      );
+      // the real helper refuses these (navigate.test.ts); the mock throws as it does
+      followed.mockImplementation((url: string) => {
+        if (!/^https?:\/\//i.test(url)) throw new Error('refused');
+      });
+      const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
+      await user.click(await screen.findByRole('button', { name: 'Allow' }));
+      expect(
+        await screen.findByText(
+          'The connection could not be completed. Reconnect it from your MCP client.',
+        ),
+      ).toBeTruthy();
+      followed.mockReset();
+    },
+  );
+
   it('Deny sends allow=false and follows redirectTo too', async () => {
     serve();
     const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
@@ -112,6 +136,13 @@ describe('consent page', () => {
       `/api/auth/login?returnTo=${encodeURIComponent('/consent?request=r1')}`,
     );
     await waitFor(() => expect(sessionStorage.getItem('mcp.oauthRequest')).toBe('r1'));
+  });
+
+  it('the SSO link carries the request in returnTo', async () => {
+    server.use(signedOut);
+    renderWithApp(routes, { route: '/consent?request=abc' });
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
+    expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2Fconsent%3Frequest%3Dabc');
   });
 
   it('after a link sign-in the person lands on the consent page and the key is cleared', async () => {

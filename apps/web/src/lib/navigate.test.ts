@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { redirectTo } from './navigate.ts';
+import { followClientRedirect, redirectTo } from './navigate.ts';
 
 describe('redirectTo', () => {
   it.each(['javascript:alert(1)', 'data:text/html,x', '/relative', '//host'])(
@@ -8,4 +8,17 @@ describe('redirectTo', () => {
       expect(() => redirectTo(url)).toThrow();
     },
   );
+});
+
+describe('followClientRedirect', () => {
+  it.each([
+    'javascript:alert(1)',
+    'myapp://cb',
+    'data:text/html,x',
+    '/relative',
+    '//host',
+    'https://',
+  ])('refuses %s', (url) => {
+    expect(() => followClientRedirect(url)).toThrow();
+  });
 });

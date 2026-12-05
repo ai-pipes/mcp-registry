@@ -62,7 +62,7 @@ export function ConsentPage() {
   const errorOf = (e: unknown) => {
     if (isApiError(e) && e.status === 404) return t.expired;
     if (isApiError(e) && e.status === 403) return t.forbidden;
-    return t.failed;
+    return t.errors['unknown'] ?? t.failed;
   };
 
   let body;
