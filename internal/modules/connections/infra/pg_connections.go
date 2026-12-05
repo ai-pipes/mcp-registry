@@ -5,14 +5,18 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// commitTimeout bounds what runs after the callback of WithLock returned a write: the upsert and
-// the commit. They run on a context that outlives the caller's cancellation (see WithLock).
+// commitTimeout bounds what runs after the callback of WithLock returned a write: the upsert, the
+// audit insert and the commit. They run on a context that outlives the caller's cancellation (see
+// WithLock).
 const commitTimeout = 5 * time.Second
 
 // rollbackTimeout bounds a rollback, which also runs detached.
@@ -20,7 +24,8 @@ const rollbackTimeout = 5 * time.Second
 
 // pgConnections is app.ConnectionStore on connections.connections (PgConnectionStore of the
 // TypeScript server). Every statement is the reference's, column for column, plus created_at
-// (migration 0012).
+// (migration 0012). The audit records of a change are written in the change's transaction
+// (auditlog.Append on its tx): never through a second pool connection, never without the change.
 type pgConnections struct{ pool *pgxpool.Pool }
 
 var _ app.ConnectionStore = (*pgConnections)(nil)
@@ -118,21 +123,8 @@ func (s *pgConnections) Get(ctx context.Context, userID, server string) (*domain
 }
 
 func (s *pgConnections) ListForUser(ctx context.Context, userID string) ([]*domain.Connection, error) {
-	rows, err := s.pool.Query(ctx, `select `+connectionColumns+` from connections.connections
-      where user_id = $1 order by server`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []*domain.Connection{}
-	for rows.Next() {
-		c, err := scanConnection(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return scanAll(s.pool.Query(ctx, `select `+connectionColumns+` from connections.connections
+      where user_id = $1 order by server`, userID))
 }
 
 var errWrongKey = errors.New("the connection to write is not the locked one")
@@ -147,8 +139,9 @@ var errWrongKey = errors.New("the connection to write is not the locked one")
 // has returned, the write and the commit run on a context detached from ctx's cancellation with
 // their own timeout: the write may store what a provider answered (asked before this lock), such
 // as a rotated one-time refresh token, and a caller that gave up in the meantime must not roll that
-// token's storage back. An error from fn, a write
-// for another key, or a panic rolls back (also detached).
+// token's storage back. The audit records fn returned are inserted after the write in the same
+// transaction (and on the same connection), so a failed insert rolls the write back. An error from
+// fn, a write for another key, a failed audit insert or a panic rolls back (also detached).
 func (s *pgConnections) WithLock(ctx context.Context, userID, server string, fn app.LockedFunc) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -171,7 +164,7 @@ func (s *pgConnections) WithLock(ctx context.Context, userID, server string, fn 
 	if cur != nil {
 		current = *cur
 	}
-	write, err := fn(ctx, current)
+	write, audit, err := fn(ctx, current)
 	if err != nil {
 		return err
 	}
@@ -185,6 +178,9 @@ func (s *pgConnections) WithLock(ctx context.Context, userID, server string, fn 
 			return err
 		}
 	}
+	if err := auditlog.Append(cctx, tx, audit); err != nil {
+		return err
+	}
 	done = true
 	if err := tx.Commit(cctx); err != nil {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
@@ -195,43 +191,68 @@ func (s *pgConnections) WithLock(ctx context.Context, userID, server string, fn 
 	return nil
 }
 
-func (s *pgConnections) Delete(ctx context.Context, userID, server string) (*domain.Connection, error) {
-	c, err := one(scanConnection(s.pool.QueryRow(ctx, `delete from connections.connections
-      where user_id = $1 and server = $2 returning `+connectionColumns, userID, server)))
-	if err != nil || c == nil {
-		return nil, err
-	}
-	return *c, nil
+// Delete is one statement and, when it removed the row, the audit records, in one transaction.
+func (s *pgConnections) Delete(ctx context.Context, userID, server string, audit []kernel.AuditEntry) (*domain.Connection, error) {
+	return s.deleteOne(ctx, audit, `user_id = $1 and server = $2`, userID, server)
 }
 
 // DeleteCreatedUpTo is one statement: the person's rows with created_at <= at are deleted and
-// returned, ordered by server.
-func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
-	return s.deleteReturning(ctx, `user_id = $1 and created_at <= $2`, userID, at.UTC())
+// returned, ordered by server; their audit records follow in the same transaction.
+func (s *pgConnections) DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, audit, `user_id = $1 and created_at <= $2`, userID, at.UTC())
 }
 
 // DeleteIfCreatedAt is one statement: the row is deleted, and returned, only while its created_at
-// is exactly createdAt (renewals and re-seals keep it; a concurrent reconnect's row has another).
-func (s *pgConnections) DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
-	removed, err := s.deleteReturning(ctx, `user_id = $1 and server = $2 and created_at = $3`, userID, server, createdAt.UTC())
+// is exactly createdAt (renewals and re-seals keep it; a concurrent reconnect's row has another);
+// the audit records follow in the same transaction when it was.
+func (s *pgConnections) DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time, audit []kernel.AuditEntry) (*domain.Connection, error) {
+	return s.deleteOne(ctx, audit, `user_id = $1 and server = $2 and created_at = $3`, userID, server, createdAt.UTC())
+}
+
+// DeleteForUser is one statement: every row of the person is deleted and returned, ordered by
+// server; their audit records follow in the same transaction.
+func (s *pgConnections) DeleteForUser(ctx context.Context, userID string, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
+	return s.deleteReturning(ctx, audit, `user_id = $1`, userID)
+}
+
+// deleteOne is deleteReturning for a where that names at most one row, with fixed records.
+func (s *pgConnections) deleteOne(ctx context.Context, audit []kernel.AuditEntry, where string, args ...any) (*domain.Connection, error) {
+	removed, err := s.deleteReturning(ctx, func([]*domain.Connection) []kernel.AuditEntry { return audit }, where, args...)
 	if err != nil || len(removed) == 0 {
 		return nil, err
 	}
 	return removed[0], nil
 }
 
-// DeleteForUser is one statement: every row of the person is deleted and returned, ordered by
-// server.
-func (s *pgConnections) DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error) {
-	return s.deleteReturning(ctx, `user_id = $1`, userID)
+// deleteReturning deletes the rows matching where and returns them ordered by server (a
+// data-modifying CTE: returning itself has no order), then, when it removed any, writes what audit
+// builds from them, in one transaction: a failed audit insert keeps the rows. where is a constant
+// of this file.
+func (s *pgConnections) deleteReturning(ctx context.Context, audit kernel.AuditFor[[]*domain.Connection], where string, args ...any) ([]*domain.Connection, error) {
+	var out []*domain.Connection
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		removed, err := scanAll(tx.Query(ctx, `with removed as (delete from connections.connections
+      where `+where+` returning *)
+      select `+connectionColumns+` from removed order by server`, args...))
+		if err != nil {
+			return err
+		}
+		if len(removed) > 0 && audit != nil {
+			if err := auditlog.Append(ctx, tx, audit(removed)); err != nil {
+				return err
+			}
+		}
+		out = removed
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// deleteReturning deletes the rows matching where and returns them ordered by server (a
-// data-modifying CTE: returning itself has no order). where is a constant of this file.
-func (s *pgConnections) deleteReturning(ctx context.Context, where string, args ...any) ([]*domain.Connection, error) {
-	rows, err := s.pool.Query(ctx, `with removed as (delete from connections.connections
-      where `+where+` returning *)
-      select `+connectionColumns+` from removed order by server`, args...)
+// scanAll reads every connection of rows (closing them).
+func scanAll(rows pgx.Rows, err error) ([]*domain.Connection, error) {
 	if err != nil {
 		return nil, err
 	}

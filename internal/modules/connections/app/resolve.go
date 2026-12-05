@@ -119,10 +119,10 @@ func ResolveForSending(ctx context.Context, d Deps, q ResolveQuery, to ServerCon
 //
 // Order: connection, server config (outside any lock) -> plan -> `use` and `expired` answer at
 // once -> otherwise the shared renewal: client secret (before any lock), a short lock that decides,
-// the provider call with no lock held, a short lock that writes, the audit record after the
-// commit.
+// the provider call with no lock held, a short lock that writes; an expiry's audit record goes in
+// the transaction of the lock that writes the expiry.
 //
-// The error is for unexpected failures (a store, a stored token no key opens, the audit log); the
+// The error is for unexpected failures (a store, a stored token no key opens, the audit insert); the
 // answers a caller acts on are CredentialFailure values with a nil error. A caller whose ctx ends
 // while it waits for a renewal returns ctx.Err() and the renewal goes on without it.
 func resolve(ctx context.Context, d Deps, q ResolveQuery, expect ServerConfig) (CredentialResult, error) {
@@ -170,7 +170,8 @@ type renewal struct {
 	forceRefresh bool
 }
 
-// locked is what a lock callback decided; the audit record is written after the commit.
+// locked is what a lock callback decided; an expiry (expired set) writes its audit record in the
+// lock's transaction with the expired row (expiryAudit).
 type locked struct {
 	result  CredentialResult
 	expired domain.ExpiryReason
@@ -225,7 +226,9 @@ type answer struct {
 //     expired it first); a row that is gone stores nothing; otherwise the answer is written, a
 //     refusal expires the row, and no answer uses the row's token while it is valid.
 //
-// The client secret is read before step 1 and the audit record is written after step 3.
+// The client secret is read before step 1. An expiry decided in step 1 or step 3 writes its
+// connection.expired record in that step's transaction, on the lock's own database connection
+// (never a second pooled one), so the record commits or rolls back with the expiry.
 func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, error) {
 	var secret ClientSecret
 	if in.cfg.OAuth != nil {
@@ -246,11 +249,11 @@ func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, 
 	// Step 1.
 	var out locked
 	var ask *asking
-	err := d.Connections.WithLock(ctx, user, server, func(_ context.Context, current *domain.Connection) (*domain.Connection, error) {
+	err := d.Connections.WithLock(ctx, user, server, func(_ context.Context, current *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		var write *domain.Connection
 		var err error
 		out, ask, write, err = decideRenewal(env, in, current)
-		return write, err
+		return write, expiryAudit(user, server, out.expired), err
 	})
 	if err != nil {
 		return CredentialResult{}, err
@@ -265,18 +268,13 @@ func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, 
 		// Step 3.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleBound)
 		defer cancel()
-		err = d.Connections.WithLock(sctx, user, server, func(_ context.Context, current *domain.Connection) (*domain.Connection, error) {
+		err = d.Connections.WithLock(sctx, user, server, func(_ context.Context, current *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 			var write *domain.Connection
 			var err error
 			out, write, err = settleRenewal(env, in, *ask, got, current)
-			return write, err
+			return write, expiryAudit(user, server, out.expired), err
 		})
 		if err != nil {
-			return CredentialResult{}, err
-		}
-	}
-	if out.expired != "" {
-		if err := recordExpired(ctx, d.Audit, user, server, out.expired); err != nil {
 			return CredentialResult{}, err
 		}
 	}
@@ -453,9 +451,13 @@ func refreshTokens(ctx context.Context, env lockEnv, cfg ServerConfig, sealedRef
 	return tokens, nil
 }
 
-// recordExpired writes the audit record of an expiry: connection.expired with meta.reason.
-func recordExpired(ctx context.Context, log kernel.AuditLog, userID, server string, reason domain.ExpiryReason) error {
-	return record(ctx, log, userID, "connection.expired", server, map[string]any{"reason": string(reason)})
+// expiryAudit is the audit record of an expiry, written with it: connection.expired by the person,
+// meta.reason. No reason, no record.
+func expiryAudit(userID, server string, reason domain.ExpiryReason) []kernel.AuditEntry {
+	if reason == "" {
+		return nil
+	}
+	return []kernel.AuditEntry{auditOf(by(userID), "connection.expired", server, map[string]any{"reason": string(reason)})}
 }
 
 // MarkExpiredCommand names a connection upstream rejected.
@@ -467,23 +469,15 @@ type MarkExpiredCommand struct {
 // MarkExpired turns a ready connection expired because upstream rejected its credential: a PAT at
 // once, an OAuth token whose just-refreshed replacement was rejected too (the gateway decides
 // which: this use case only records the fact). An unknown or already expired connection is left
-// alone and writes nothing. Audit: connection.expired, reason rejected_upstream, after the commit.
+// alone and writes nothing. Audit: connection.expired, reason rejected_upstream, in the expiry's
+// transaction.
 func MarkExpired(ctx context.Context, d Deps, c MarkExpiredCommand) error {
-	changed := false
 	clock := d.Clock
-	err := d.Connections.WithLock(ctx, c.UserID, c.Server, func(_ context.Context, current *domain.Connection) (*domain.Connection, error) {
+	return d.Connections.WithLock(ctx, c.UserID, c.Server, func(_ context.Context, current *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		if current == nil || current.Status() == domain.StatusExpired {
-			return nil, nil
+			return nil, nil, nil
 		}
 		current.Expire(clock.Now())
-		changed = true
-		return current, nil
+		return current, expiryAudit(c.UserID, c.Server, domain.ReasonRejectedUpstream), nil
 	})
-	if err != nil {
-		return err
-	}
-	if changed {
-		return recordExpired(ctx, d.Audit, c.UserID, c.Server, domain.ReasonRejectedUpstream)
-	}
-	return nil
 }

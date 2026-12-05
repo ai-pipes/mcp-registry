@@ -81,7 +81,9 @@ func (b box) Open(sealed []byte) (string, error) {
 	return string(plain), nil
 }
 
+// memStore keeps rows; the audit records of a change go into audit with it (its transaction).
 type memStore struct {
+	audit       *audit
 	mu          sync.Mutex
 	rows        map[string]domain.Snapshot
 	failGet     error
@@ -128,9 +130,13 @@ func (s *memStore) WithLock(ctx context.Context, u, srv string, fn app.LockedFun
 	s.locks++
 	s.mu.Unlock()
 	cur, _ := s.Get(ctx, u, srv)
-	w, err := fn(ctx, cur)
-	if err != nil || w == nil {
+	w, records, err := fn(ctx, cur)
+	if err != nil {
 		return err
+	}
+	s.audit.add(records)
+	if w == nil {
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,7 +153,7 @@ func (s *memStore) WithLock(ctx context.Context, u, srv string, fn app.LockedFun
 	return nil
 }
 
-func (s *memStore) Delete(_ context.Context, u, srv string) (*domain.Connection, error) {
+func (s *memStore) Delete(_ context.Context, u, srv string, records []kernel.AuditEntry) (*domain.Connection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failDelete != nil {
@@ -158,10 +164,11 @@ func (s *memStore) Delete(_ context.Context, u, srv string) (*domain.Connection,
 		return nil, nil
 	}
 	delete(s.rows, u+"\x00"+srv)
+	s.audit.add(records)
 	return domain.Restore(r), nil
 }
 
-func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) ([]*domain.Connection, error) {
+func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time, records kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []*domain.Connection{}
@@ -172,21 +179,24 @@ func (s *memStore) DeleteCreatedUpTo(_ context.Context, u string, at time.Time) 
 		}
 	}
 	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	if len(out) > 0 && records != nil {
+		s.audit.add(records(out))
+	}
 	return out, nil
 }
 
-func (s *memStore) DeleteIfCreatedAt(ctx context.Context, u, srv string, createdAt time.Time) (*domain.Connection, error) {
+func (s *memStore) DeleteIfCreatedAt(ctx context.Context, u, srv string, createdAt time.Time, records []kernel.AuditEntry) (*domain.Connection, error) {
 	s.mu.Lock()
 	r, ok := s.rows[u+"\x00"+srv]
 	s.mu.Unlock()
 	if !ok || !r.CreatedAt.Equal(createdAt) {
 		return nil, nil
 	}
-	return s.Delete(ctx, u, srv)
+	return s.Delete(ctx, u, srv, records)
 }
 
-func (s *memStore) DeleteForUser(ctx context.Context, u string) ([]*domain.Connection, error) {
-	return s.DeleteCreatedUpTo(ctx, u, time.Unix(1<<40, 0))
+func (s *memStore) DeleteForUser(ctx context.Context, u string, records kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
+	return s.DeleteCreatedUpTo(ctx, u, time.Unix(1<<40, 0), records)
 }
 
 func (s *memStore) ListKeys(context.Context) ([]app.ConnectionKey, error) {
@@ -268,11 +278,13 @@ type audit struct {
 	list []string
 }
 
-func (a *audit) Record(_ context.Context, e kernel.AuditEntry) error {
+// add keeps the actions of records a store wrote with its change.
+func (a *audit) add(records []kernel.AuditEntry) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.list = append(a.list, e.Action)
-	return nil
+	for _, e := range records {
+		a.list = append(a.list, e.Action)
+	}
 }
 
 func (a *audit) actions() []string {
@@ -420,11 +432,12 @@ const redirectURI = "https://gw.example.com/api/connections/callback"
 
 func newEnv(t testing.TB) *env {
 	t.Helper()
+	records := &audit{}
 	e := &env{
-		store:   &memStore{rows: map[string]domain.Snapshot{}},
+		store:   &memStore{rows: map[string]domain.Snapshot{}, audit: records},
 		pending: &memPending{m: map[string]domain.PendingConnect{}},
 		oauth:   &oauth{},
-		audit:   &audit{},
+		audit:   records,
 		dir: &directory{servers: []app.PersonalServer{
 			serverOf("gitea", "Gitea", catalog.AuthOAuthUser),
 			serverOf("tracker", "Tracker", catalog.AuthPATUser),
@@ -434,7 +447,7 @@ func newEnv(t testing.TB) *env {
 	}
 	e.deps = app.Deps{
 		Connections: e.store, Pending: e.pending, Servers: e.dir, OAuth: e.oauth, Pkce: &counterPkce{},
-		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Audit: e.audit, Secrets: plainSecrets{}, People: e.people, Accounts: accounts{}, RedirectURI: redirectURI,
+		Box: box{1}, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: fixedClock{}, Secrets: plainSecrets{}, People: e.people, Accounts: accounts{}, RedirectURI: redirectURI,
 	}
 	session := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

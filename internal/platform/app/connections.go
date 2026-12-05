@@ -46,7 +46,6 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Pkce:        coninfra.NewPkce(),
 		Box:         rt.Box,
 		Clock:       rt.Clock,
-		Audit:       rt.Audit,
 		Secrets:     coninfra.ConstantTimeSecrets{},
 		People:      id.service,
 		Accounts:    serviceAccounts{id.service},

@@ -91,7 +91,7 @@ func TestResolveRefreshesAheadAndStoresSealed(t *testing.T) {
 	}
 }
 
-func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditAfter(t *testing.T) {
+func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditInTheWritingLock(t *testing.T) {
 	h := newHarness(t)
 
 	// success: config read, then the secret (one read judges it and its destination), then the
@@ -107,7 +107,7 @@ func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditAfter(t *testing.T)
 		t.Fatalf("success sequence:\n got %v\nwant %v", got, want)
 	}
 
-	// refresh rejected: the audit record follows the end of the lock
+	// refresh rejected: the audit record goes in the writing lock's transaction, after the write
 	h.seedOAuth(tp(at(-1000)), "R1", "alice")
 	h.j.reset()
 	h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
@@ -116,12 +116,12 @@ func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditAfter(t *testing.T)
 	if r, err := h.resolve("alice", "gitea"); err != nil || r.Failure != app.FailureExpired {
 		t.Fatal(r.Failure, err)
 	}
-	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.end", "oauth.refresh", "lock.begin", "lock.write", "lock.end", "audit:connection.expired"}
+	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.end", "oauth.refresh", "lock.begin", "lock.write", "audit:connection.expired", "lock.end"}
 	if got := h.j.all(); !slices.Equal(got, want) {
 		t.Fatalf("rejected sequence:\n got %v\nwant %v", got, want)
 	}
 
-	// config changed: nothing is sent to the provider, the expiry is audited after the lock
+	// config changed: nothing is sent to the provider, the expiry is audited in its lock
 	h.seedOAuth(tp(at(3_600_000)), "R1", "alice")
 	h.moveGitea()
 	h.oauth.mu.Lock()
@@ -131,7 +131,7 @@ func TestResolveSequenceConfigBeforeLocksProviderBetweenAuditAfter(t *testing.T)
 	if r, err := h.resolve("alice", "gitea"); err != nil || r.Failure != app.FailureExpired {
 		t.Fatal(r.Failure, err)
 	}
-	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.write", "lock.end", "audit:connection.expired"}
+	want = []string{"store.get", "servers.config", "servers.client_secret", "lock.begin", "lock.write", "audit:connection.expired", "lock.end"}
 	if got := h.j.all(); !slices.Equal(got, want) {
 		t.Fatalf("config-changed sequence:\n got %v\nwant %v", got, want)
 	}
@@ -711,9 +711,9 @@ func TestResolveAuditErrorPropagates(t *testing.T) {
 	if _, err := h.resolve("alice", "gitea"); err == nil {
 		t.Fatal("no error")
 	}
-	// The expiry itself was committed before the audit.
-	if h.status("alice", "gitea") != domain.StatusExpired {
-		t.Fatal("not expired")
+	// The record goes in the expiry's transaction: a failed insert rolls the expiry back.
+	if h.status("alice", "gitea") != domain.StatusReady {
+		t.Fatal("expired without its record")
 	}
 }
 

@@ -148,11 +148,10 @@ type NewServiceAccount struct {
 	At      time.Time
 }
 
-// AuditFor builds the audit records of a write from what the write stored (an id the store
-// assigns, a count it found). The repository calls it inside the write's transaction, after the
-// write, and appends what it returns there (auditlog.Append on the same transaction): the records
-// commit or roll back with the change. It is not called when nothing was stored; nil is no records.
-type AuditFor[T any] func(stored T) []kernel.AuditEntry
+// AuditFor builds the audit records of a write from what the write stored (kernel.AuditFor: the
+// repository calls it inside the write's transaction, after the write, and appends what it returns
+// there with auditlog.Append; not called when nothing was stored).
+type AuditFor[T any] = kernel.AuditFor[T]
 
 // Every method below that changes state takes the audit records of the change (a slice, or an
 // AuditFor when they name what the store assigns) and writes them in the transaction of the

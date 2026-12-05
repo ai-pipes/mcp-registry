@@ -58,7 +58,7 @@ func (*memConnections) ListForUser(context.Context, string) ([]*condomain.Connec
 	return nil, nil
 }
 
-func (*memConnections) Delete(context.Context, string, string) (*condomain.Connection, error) {
+func (*memConnections) Delete(context.Context, string, string, []kernel.AuditEntry) (*condomain.Connection, error) {
 	return nil, nil
 }
 
@@ -185,7 +185,7 @@ func TestConnectionsWiringFacts(t *testing.T) {
 	}
 	for name, v := range map[string]any{
 		"Connections": d.Connections, "Pending": d.Pending, "Servers": d.Servers, "OAuth": d.OAuth,
-		"Pkce": d.Pkce, "Box": d.Box, "Clock": d.Clock, "Audit": d.Audit, "service": e.con.service,
+		"Pkce": d.Pkce, "Box": d.Box, "Clock": d.Clock, "service": e.con.service,
 		"Accounts": d.Accounts,
 	} {
 		if v == nil {

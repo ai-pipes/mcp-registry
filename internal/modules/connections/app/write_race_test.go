@@ -30,8 +30,15 @@ func (h *harness) disableAndHandleBeforeTheWrite() {
 	}
 }
 
+// removedByCheck is the audit trail of a connect whose check after the write removed its row: the
+// connect's own record (written with the row) and the removal's (written with the delete).
+func removedByCheck(action, server string) string {
+	return "alice|" + action + "|" + server + "|null\n" +
+		"|connection.disconnect|" + server + `|{"userId":"alice","via":"connect_check"}` + "\n"
+}
+
 // The check after the write sees the disable: the row it wrote is removed, the grant revoked, the
-// answer unauthenticated, nothing audited.
+// answer unauthenticated; the trail shows the connect and its removal.
 func TestAConnectWrittenAfterTheEventWasHandledIsRemoved(t *testing.T) {
 	t.Run("OAuth", func(t *testing.T) {
 		h := newHarness(t)
@@ -42,7 +49,7 @@ func TestAConnectWrittenAfterTheEventWasHandledIsRemoved(t *testing.T) {
 		if code(err) != "unauthenticated" || h.store.size() != 0 {
 			t.Fatalf("err = %v, rows %d", err, h.store.size())
 		}
-		if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) || len(h.audit.all()) != 0 {
+		if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) || h.audit.text() != removedByCheck("connection.connect", "gitea") {
 			t.Fatalf("revoked %v, audit %s", got, h.audit.text())
 		}
 	})
@@ -50,7 +57,7 @@ func TestAConnectWrittenAfterTheEventWasHandledIsRemoved(t *testing.T) {
 		h := newHarness(t)
 		h.disableAndHandleBeforeTheWrite()
 		err := app.SavePAT(ctx, h.d, app.SavePATCommand{Principal: alice, Server: "yt", Token: kernel.NewSecret("perm:xyz")})
-		if code(err) != "unauthenticated" || h.store.size() != 0 || len(h.audit.all()) != 0 {
+		if code(err) != "unauthenticated" || h.store.size() != 0 || h.audit.text() != removedByCheck("connection.pat_saved", "yt") {
 			t.Fatalf("err = %v, rows %d, audit %s", err, h.store.size(), h.audit.text())
 		}
 	})
@@ -64,7 +71,7 @@ func TestAConnectWrittenAfterTheEventWasHandledIsRemoved(t *testing.T) {
 		if err == nil || code(err) == "unauthenticated" || h.store.size() != 0 {
 			t.Fatalf("err = %v, rows %d", err, h.store.size())
 		}
-		if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) || len(h.audit.all()) != 0 {
+		if got := h.oauth.revoked(); !reflect.DeepEqual(got, []string{"R1"}) || h.audit.text() != removedByCheck("connection.connect", "gitea") {
 			t.Fatalf("revoked %v, audit %s", got, h.audit.text())
 		}
 	})
