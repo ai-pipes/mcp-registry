@@ -11,7 +11,11 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
+	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	"github.com/ai-pipes/mcp-registry/internal/platform/audit"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
@@ -152,15 +156,66 @@ func newRuntime(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, vers
 // (it reads the catalog through the catalog's public API), then connections (the catalog's
 // synchronisation reads personal credentials through it: the catalog is built first and bound to
 // the connections service afterwards), then the gateway (the call log, `/mcp`; it needs all of
-// them). Tests pick modules by name or position from the end of the list: append, never insert.
-func modules(rt Runtime) []Module {
+// them), then the extensions. Tests pick modules by name or position from the end of the list: append, never insert.
+func modules(rt Runtime, ext ...Extension) []Module {
+	mods, _ := buildModules(rt, ext)
+	return mods
+}
+
+// Core is the services of the five core modules, the very pointers the core's own wiring holds,
+// handed to an Extension so that it can use what the modules publish (identity's session guards,
+// the catalog, ...). It carries no more than the modules' public surface.
+type Core struct {
+	Identity    *identity.Service
+	Catalog     *catalog.Service
+	Connections *connections.Service
+	Search      *search.Service
+	Gateway     *gateway.Service
+}
+
+// Extension builds one more module on top of the core: a second edition's code, linked into the
+// binary by its own entry point. It gets the same Runtime as the core modules (so it must stay as
+// cheap: no I/O, no goroutines) and the core's services. Its module is merged after the core's
+// (after the key commands), in the order the extensions are passed, and it may not register a
+// command, a route or a prefix a module before it already holds (assemble refuses a repeat).
+type Extension func(rt Runtime, core Core) Module
+
+// wirings are the core modules' wirings of one Runtime.
+type wirings struct {
+	id   identityWiring
+	cat  catalogWiring
+	con  connectionsWiring
+	srch searchWiring
+	gw   gatewayWiring
+	keys keysWiring
+}
+
+func newWirings(rt Runtime) wirings {
 	id := newIdentityWiring(rt)
 	cat := newCatalogWiring(rt, id)
 	con := newConnectionsWiring(rt, id, cat)
 	srch := newSearchWiring(rt, cat)
 	gw := newGatewayWiring(rt, id, cat, con, srch)
 	keys := newKeysWiring(rt, cat, con)
-	return []Module{id.module(), platformModule(rt, id), cat.module(), srch.module(), con.module(), gw.module(), keys.module()}
+	return wirings{id: id, cat: cat, con: con, srch: srch, gw: gw, keys: keys}
+}
+
+func (w wirings) core() Core {
+	return Core{Identity: w.id.service, Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.gw.service}
+}
+
+// buildModules is modules with the wirings it built, for the tests that compare pointers.
+func buildModules(rt Runtime, ext []Extension) ([]Module, wirings) {
+	w := newWirings(rt)
+	mods := []Module{w.id.module(), platformModule(rt, w.id), w.cat.module(), w.srch.module(), w.con.module(), w.gw.module(), w.keys.module()}
+	return appendExtensions(mods, rt, w.core(), ext), w
+}
+
+func appendExtensions(mods []Module, rt Runtime, core Core, ext []Extension) []Module {
+	for _, e := range ext {
+		mods = append(mods, e(rt, core))
+	}
+	return mods
 }
 
 // platformModule is the platform's own REST routes, guarded with identity's session checks:
@@ -225,12 +280,17 @@ func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.
 	}
 }
 
-// modulesOf is the module list for rt: the default, or the test seam.
-func modulesOf(seam func(Runtime) []Module, rt Runtime) []Module {
-	if seam != nil {
-		return seam(rt)
+// modulesOf is the module list for rt: the default, or the test seam, then the extensions. With the
+// seam the extensions get the Core of the real wirings, which are built beside the seam's list.
+func modulesOf(seam func(Runtime) []Module, rt Runtime, ext []Extension) []Module {
+	if seam == nil {
+		return modules(rt, ext...)
 	}
-	return modules(rt)
+	mods := seam(rt)
+	if len(ext) == 0 {
+		return mods
+	}
+	return appendExtensions(mods, rt, newWirings(rt).core(), ext)
 }
 
 // assembled is the merge of the modules.
@@ -245,6 +305,7 @@ type assembled struct {
 	beforeServing []func(ctx context.Context)
 	closers       []func(ctx context.Context) error
 	commands      map[string]CLICommand
+	commandOrder  []string // the names in registration order (the usage text of extensions)
 }
 
 // assemble merges the modules in order. A second registration of an outbox event type or of a
@@ -253,7 +314,21 @@ func assemble(mods []Module) (assembled, error) {
 	a := assembled{handlers: map[string]outbox.Handler{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
+	seenRoutes, seenPrefixes := map[string]bool{}, map[string]bool{}
 	for _, m := range mods {
+		for _, r := range m.Routes {
+			key := r.Method + " " + r.Path
+			if seenRoutes[key] {
+				return assembled{}, fmt.Errorf("route %s is registered twice", key)
+			}
+			seenRoutes[key] = true
+		}
+		for _, p := range m.Prefixes {
+			if seenPrefixes[p.Path] {
+				return assembled{}, fmt.Errorf("prefix %s is registered twice", p.Path)
+			}
+			seenPrefixes[p.Path] = true
+		}
 		emitted = append(emitted, m.Emits...)
 		sweeps = append(sweeps, m.Sweeps...)
 		a.routes = append(a.routes, m.Routes...)
@@ -274,9 +349,10 @@ func assemble(mods []Module) (assembled, error) {
 		a.closers = append(a.closers, m.Closers...)
 		for _, c := range m.Commands {
 			if _, dup := a.commands[c.Name]; dup {
-				return assembled{}, fmt.Errorf("command %q is registered by two modules", c.Name)
+				return assembled{}, fmt.Errorf("command %q is registered twice", c.Name)
 			}
 			a.commands[c.Name] = c
+			a.commandOrder = append(a.commandOrder, c.Name)
 		}
 	}
 	if err := checkHandlerTable(a.handlers, emitted); err != nil {

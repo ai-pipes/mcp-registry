@@ -29,7 +29,11 @@ var usageOrder = []string{
 // usageFor is the usage text of the registered commands: a header, then each command's Usage entry
 // in usageOrder. With no command at all it is the text of the server before the operator commands
 // arrived.
-func usageFor(cmds map[string]CLICommand) string {
+func usageFor(cmds map[string]CLICommand) string { return usageOrdered(cmds, nil) }
+
+// usageOrdered is usageFor where the commands outside usageOrder (an extension's) follow in the
+// order they were registered (the assembled list), or by name when that order is not given.
+func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 	if len(cmds) == 0 {
 		return "Usage: mcp-registry\n       mcp-registry --version\n" +
 			"  Without a command the server starts. Operator commands arrive in a later release.\n"
@@ -43,12 +47,20 @@ func usageFor(cmds map[string]CLICommand) string {
 		}
 	}
 	var rest []string
-	for n := range cmds {
-		if !slices.Contains(usageOrder, n) {
-			rest = append(rest, n)
+	if registered != nil {
+		for _, n := range registered {
+			if !slices.Contains(usageOrder, n) {
+				rest = append(rest, n)
+			}
 		}
+	} else {
+		for n := range cmds {
+			if !slices.Contains(usageOrder, n) {
+				rest = append(rest, n)
+			}
+		}
+		slices.Sort(rest)
 	}
-	slices.Sort(rest)
 	for _, n := range rest {
 		b.WriteString(cmds[n].Usage)
 	}
@@ -131,6 +143,9 @@ type CLIOptions struct {
 	Stdout, Stderr io.Writer
 	Env            map[string]string // the process environment, for commands that read a variable
 
+	// Extensions: see Options.Extensions.
+	Extensions []Extension
+
 	// Seam for tests in this package.
 	modules func(Runtime) []Module // replaces modules (a stub module); nil means modules
 }
@@ -177,7 +192,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	if err != nil {
 		return fail("cannot build the runtime")
 	}
-	asm, err := assemble(modulesOf(o.modules, rt))
+	asm, err := assemble(modulesOf(o.modules, rt, o.Extensions))
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -193,7 +208,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 			// The name is printed raw between double quotes, as the TypeScript template string does.
 			reason = `unknown command "` + name + `"`
 		}
-		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageFor(asm.commands))
+		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageOrdered(asm.commands, asm.commandOrder))
 		return 2
 	}
 
@@ -215,7 +230,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		stdin = strings.NewReader("")
 	}
 	cio := CLIIO{Stdin: stdin, Stdout: o.Stdout, Stderr: o.Stderr, Env: o.Env, Terminal: terminalOf(stdin)}
-	return runCommand(ctx, command, cio, args, logger, usageFor(asm.commands))
+	return runCommand(ctx, command, cio, args, logger, usageOrdered(asm.commands, asm.commandOrder))
 }
 
 // closeModules runs the modules' closers after a command; a failure is logged and does not change

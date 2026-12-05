@@ -101,7 +101,7 @@ func Run(ctx context.Context, o Options) int {
 	if cfg.MetricsPort > 0 {
 		reg, rt.Metrics = metrics.New(o.Version, pool)
 	}
-	asm, err := assemble(modulesOf(o.modules, rt))
+	asm, err := assemble(modulesOf(o.modules, rt, o.Extensions))
 	if err != nil {
 		// The text names an event type or a command, never data.
 		logging.Fatal(logger, err.Error())

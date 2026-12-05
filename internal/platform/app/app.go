@@ -54,6 +54,10 @@ type Options struct {
 	// Logger receives every record; nil means a JSON logger on stdout at Config.LogLevel.
 	Logger *slog.Logger
 
+	// Extensions are the modules a second edition adds to the core's: merged after the core's, in
+	// this order. cmd/mcp-registry passes none.
+	Extensions []Extension
+
 	// Seams for tests in this package.
 	listener        net.Listener           // used instead of listening on 0.0.0.0:Config.Port
 	metricsListener net.Listener           // used instead of listening on 0.0.0.0:Config.MetricsPort

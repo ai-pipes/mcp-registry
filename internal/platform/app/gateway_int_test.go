@@ -53,7 +53,7 @@ func newGwEnv(t *testing.T) *gwEnv {
 func newGwEnvWith(t *testing.T, edit func(*config.Config), opts func(*Options)) *gwEnv {
 	t.Helper()
 	url := pgtest.StartURL(t)
-	rs := startRealOpts(t, url, newKey(t), edit, modules, opts)
+	rs := startRealOpts(t, url, newKey(t), edit, func(rt Runtime) []Module { return modules(rt) }, opts)
 	return &gwEnv{conEnv: &conEnv{t: t, rs: rs, url: url}, tokens: map[string]string{}}
 }
 
