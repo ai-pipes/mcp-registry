@@ -111,8 +111,8 @@ type ConnectResult struct {
 
 // CompleteConnect finishes the connect: the one-time state of the caller, then the code is
 // exchanged for tokens, which are stored sealed for the attempt's account (replacing any earlier
-// connection) and audited (connection.connect by the caller; meta {"userId": <account>} when an
-// admin connected a service account, else none).
+// connection) and audited in the write's transaction (connection.connect by the caller; meta
+// {"userId": <account>} when an admin connected a service account, else none).
 //
 // The state is consumed atomically with the starter check (PendingConnects.Consume), so of two
 // callbacks with one state exactly one exchanges. A callback by anyone but the starter (another
@@ -189,10 +189,8 @@ func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (Con
 	})
 	// The account may have been disabled since the session guard (or, for a service account, the
 	// lookup above) let the callback in.
-	if err := storeForEnabled(ctx, d, connection); err != nil {
-		return refuse(err)
-	}
-	if err := record(ctx, d.Audit, c.Principal.UserID, "connection.connect", pending.Server(), onBehalfMeta(c.Principal.UserID, pending.UserID())); err != nil {
+	connected := auditOf(by(c.Principal.UserID), "connection.connect", pending.Server(), onBehalfMeta(c.Principal.UserID, pending.UserID()))
+	if err := storeForEnabled(ctx, d, connection, connected); err != nil {
 		return refuse(err)
 	}
 	return ConnectResult{Server: pending.Server(), Account: account}, nil
@@ -243,30 +241,34 @@ func requireEnabled(ctx context.Context, d Deps, userID string) error {
 	return nil
 }
 
-// storeForEnabled stores a new connection only for a person who is enabled both right before the
-// write and right after it committed (asked outside the lock). The check before keeps a disabled
-// person's connection from being written; the check after catches a disable that committed, and
-// whose identity.user_disabled event was handled (finding nothing), between that check and the
-// write. The check after fails closed: a disabled person or a failed check deletes the row this
-// call wrote, named by the creation time the store gave it (Connection.Stored), so the same
-// connection is found after a renewal or a re-seal (they keep it) and a concurrent reconnect's row
-// (a new one) is not this call's to remove: its own check after its write judges it. A disable that
-// commits after the check after the write is the event's: its handler sees the row. Whenever the
-// connection is not kept, its grant is revoked where Disconnect would revoke it (revokeRemoved, the
-// deleted row's tokens when it was renewed meanwhile; failures ignored; nothing for a PAT), also
-// when the check before the write fails, the write itself fails (lock, upsert or commit) or the
-// delete after it fails. A disabled person is answered
-// unauthenticated (the session guard's answer), a failed check with its error. Nothing here is
-// audited.
-func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
+// storeForEnabled stores a new connection, with its audit record (connection.connect or
+// connection.pat_saved) in the write's transaction, only for a person who is enabled both right
+// before the write and right after it committed (asked outside the lock). The check before keeps a
+// disabled person's connection, and its record, from being written; the check after catches a
+// disable that committed, and whose identity.user_disabled event was handled (finding nothing),
+// between that check and the write. The check after fails closed: a disabled person or a failed
+// check deletes the row this call wrote, named by the creation time the store gave it
+// (Connection.Stored), so the same connection is found after a renewal or a re-seal (they keep it)
+// and a concurrent reconnect's row (a new one) is not this call's to remove: its own check after
+// its write judges it. That delete writes connection.disconnect in its own transaction (no actor;
+// meta {via: connect_check, userId}), so the trail never shows a connection that was not kept
+// without its removal. A disable that commits after the check after the write is the event's: its
+// handler sees the row (and writes its own connection.disconnect). Whenever the connection is not
+// kept, its grant is revoked where Disconnect would revoke it (revokeRemoved, the deleted row's
+// tokens when it was renewed meanwhile; failures ignored; nothing for a PAT), also when the check
+// before the write fails, the write itself fails (lock, upsert, audit insert or commit: nothing is
+// stored, no record) or the delete after it fails. A disabled person is answered unauthenticated
+// (the session guard's answer), a failed check with its error.
+func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection, record kernel.AuditEntry) error {
 	if err := requireEnabled(ctx, d, c.UserID()); err != nil {
 		_ = revokeRemoved(ctx, d, c)
 		return disabledAsUnauthenticated(err)
 	}
-	if err := writeConnection(ctx, d, c); err != nil {
-		// Not stored (the lock, the upsert or the commit failed): the grant the provider just issued
-		// would otherwise stay live with nobody holding it. A commit that did land but reported a
-		// failure leaves a row with a revoked token, which the next call expires (reconnect).
+	if err := writeConnection(ctx, d, c, []kernel.AuditEntry{record}); err != nil {
+		// Not stored (the lock, the upsert, the audit insert or the commit failed): the grant the
+		// provider just issued would otherwise stay live with nobody holding it. A commit that did
+		// land but reported a failure leaves a row with a revoked token, which the next call expires
+		// (reconnect).
 		_ = revokeRemoved(ctx, d, c)
 		return err
 	}
@@ -274,7 +276,8 @@ func storeForEnabled(ctx context.Context, d Deps, c *domain.Connection) error {
 	if checkErr == nil {
 		return nil
 	}
-	removed, derr := d.Connections.DeleteIfCreatedAt(ctx, c.UserID(), c.Server(), c.CreatedAt())
+	removedByCheck := auditOf(nil, "connection.disconnect", c.Server(), map[string]any{"via": "connect_check", "userId": c.UserID()})
+	removed, derr := d.Connections.DeleteIfCreatedAt(ctx, c.UserID(), c.Server(), c.CreatedAt(), []kernel.AuditEntry{removedByCheck})
 	if removed == nil {
 		removed = c
 	}
@@ -292,10 +295,11 @@ func disabledAsUnauthenticated(err error) error {
 	return err
 }
 
-// writeConnection stores the connection under its lock, replacing any earlier row for the pair.
-func writeConnection(ctx context.Context, d Deps, c *domain.Connection) error {
-	return d.Connections.WithLock(ctx, c.UserID(), c.Server(), func(context.Context, *domain.Connection) (*domain.Connection, error) {
-		return c, nil
+// writeConnection stores the connection under its lock, replacing any earlier row for the pair,
+// and its audit records in the same transaction.
+func writeConnection(ctx context.Context, d Deps, c *domain.Connection, audit []kernel.AuditEntry) error {
+	return d.Connections.WithLock(ctx, c.UserID(), c.Server(), func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return c, audit, nil
 	})
 }
 
@@ -328,7 +332,7 @@ func (SavePATCommand) MarshalText() ([]byte, error) { return []byte(redacted), n
 // earlier connection (an OAuth one too). The server is checked first: not_found, invalid_auth_kind;
 // then the token (domain.ParsePAT: trimmed, a non-empty single line of at most 4096 UTF-16 units):
 // invalid_pat. Audit: connection.pat_saved by the actor (meta {"userId": <account>} when an admin
-// saved it for a service account, else none).
+// saved it for a service account, else none), in the write's transaction.
 func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 	server, err := usablePersonalServer(ctx, d.Servers, c.Principal, c.Server, catalog.AuthPATUser)
 	if err != nil {
@@ -347,11 +351,8 @@ func SavePAT(ctx context.Context, d Deps, c SavePATCommand) error {
 		IssuedFor: fingerprint(server.Config), Now: d.Clock.Now(),
 	})
 	// As in CompleteConnect: the account may have been disabled since the session guard.
-	if err := storeForEnabled(ctx, d, connection); err != nil {
-		return err
-	}
 	actor := actorOf(c.Principal, c.Actor)
-	return record(ctx, d.Audit, actor, "connection.pat_saved", c.Server, onBehalfMeta(actor, c.Principal.UserID))
+	return storeForEnabled(ctx, d, connection, auditOf(by(actor), "connection.pat_saved", c.Server, onBehalfMeta(actor, c.Principal.UserID)))
 }
 
 // DisconnectCommand removes the connection of the account Principal; Actor is the admin doing it
@@ -365,7 +366,8 @@ type DisconnectCommand struct {
 // Disconnect deletes the person's connection. It works even when the server is no longer usable:
 // one's own credentials can always be removed. Nothing stored: nothing happens (no audit, no
 // revoke). Otherwise the audit record (connection.disconnect by the actor; meta {"userId":
-// <account>} when an admin removed a service account's, else none) is written first; then, for
+// <account>} when an admin removed a service account's, else none) is written in the delete's
+// transaction; then, for
 // an OAuth connection whose server still has an OAuth client with the configuration it was issued
 // for and the revoke URL it was issued with (Connection.MayRevokeAt: a changed or newly added URL
 // gets nothing), the refresh token (else the access token) is revoked at the provider (RFC 7009:
@@ -373,16 +375,14 @@ type DisconnectCommand struct {
 // delete and the audit are done by then, so a client secret or stored token no key opens is an
 // error that leaves the row deleted.
 func Disconnect(ctx context.Context, d Deps, c DisconnectCommand) error {
-	removed, err := d.Connections.Delete(ctx, c.Principal.UserID, c.Server)
+	actor := actorOf(c.Principal, c.Actor)
+	disconnected := auditOf(by(actor), "connection.disconnect", c.Server, onBehalfMeta(actor, c.Principal.UserID))
+	removed, err := d.Connections.Delete(ctx, c.Principal.UserID, c.Server, []kernel.AuditEntry{disconnected})
 	if err != nil {
 		return err
 	}
 	if removed == nil {
 		return nil
-	}
-	actor := actorOf(c.Principal, c.Actor)
-	if err := record(ctx, d.Audit, actor, "connection.disconnect", c.Server, onBehalfMeta(actor, c.Principal.UserID)); err != nil {
-		return err
 	}
 	return revokeRemoved(ctx, d, removed)
 }

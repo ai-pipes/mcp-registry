@@ -184,12 +184,15 @@ func mustSeal(t testing.TB, b kernel.SecretBox, plain string) domain.Sealed {
 }
 
 // fakeStore keeps snapshots like a database: WithLock holds one mutex per key while the callback
-// runs, and the callback receives a context tagged with lockMark.
+// runs, and the callback receives a context tagged with lockMark. The audit records of a change are
+// written into audit (the database's audit table) in the change's "transaction": a failing insert
+// (audit.err) applies nothing.
 type fakeStore struct {
-	j   *journal
-	v   *violations
-	mu  sync.Mutex
-	row map[string]domain.Snapshot
+	j     *journal
+	v     *violations
+	audit *fakeAudit
+	mu    sync.Mutex
+	row   map[string]domain.Snapshot
 	// locks are the per-key mutexes.
 	locks map[string]*sync.Mutex
 	// beforeRead runs after the lock is taken and before the row is read.
@@ -206,8 +209,8 @@ type fakeStore struct {
 	seq int
 }
 
-func newStore(j *journal, v *violations) *fakeStore {
-	return &fakeStore{j: j, v: v, row: map[string]domain.Snapshot{}, locks: map[string]*sync.Mutex{}}
+func newStore(j *journal, v *violations, audit *fakeAudit) *fakeStore {
+	return &fakeStore{j: j, v: v, audit: audit, row: map[string]domain.Snapshot{}, locks: map[string]*sync.Mutex{}}
 }
 
 // put stores c as the database would: a new connection gets the store's time (one microsecond
@@ -273,7 +276,7 @@ func (s *fakeStore) ListForUser(c context.Context, userID string) ([]*domain.Con
 	return out, nil
 }
 
-func (s *fakeStore) Delete(c context.Context, userID, server string) (*domain.Connection, error) {
+func (s *fakeStore) Delete(c context.Context, userID, server string, audit []kernel.AuditEntry) (*domain.Connection, error) {
 	s.v.check(c, "store.delete")
 	s.j.add("store.delete")
 	if s.afterOp != nil {
@@ -285,32 +288,50 @@ func (s *fakeStore) Delete(c context.Context, userID, server string) (*domain.Co
 	if !ok {
 		return nil, nil
 	}
+	if err := s.audit.inTx(c, audit); err != nil {
+		return nil, err
+	}
 	delete(s.row, key(userID, server))
 	return domain.Restore(r), nil
 }
 
+// deleteWhere removes the rows match picks, by server, with what audit builds from them in the
+// same "transaction" (nothing is removed when the audit insert fails).
+func (s *fakeStore) deleteWhere(c context.Context, match func(domain.Snapshot) bool, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*domain.Connection{}
+	var keys []string
+	for k, r := range s.row {
+		if match(r) {
+			out = append(out, domain.Restore(r))
+			keys = append(keys, k)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
+	if len(out) > 0 && audit != nil {
+		if err := s.audit.inTx(c, audit(out)); err != nil {
+			return nil, err
+		}
+	}
+	for _, k := range keys {
+		delete(s.row, k)
+	}
+	return out, nil
+}
+
 // DeleteCreatedUpTo removes the person's connections made at or before at and returns them by server.
-func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.Time) ([]*domain.Connection, error) {
+func (s *fakeStore) DeleteCreatedUpTo(c context.Context, userID string, at time.Time, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
 	s.v.check(c, "store.delete_up_to")
 	s.j.add("store.delete_up_to")
 	if s.failDeleteUpTo != nil {
 		return nil, s.failDeleteUpTo
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := []*domain.Connection{}
-	for k, r := range s.row {
-		if c := domain.Restore(r); r.UserID == userID && c.CreatedUpTo(at) {
-			out = append(out, c)
-			delete(s.row, k)
-		}
-	}
-	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
-	return out, nil
+	return s.deleteWhere(c, func(r domain.Snapshot) bool { return r.UserID == userID && domain.Restore(r).CreatedUpTo(at) }, audit)
 }
 
 // DeleteIfCreatedAt removes the connection only while its creation time is createdAt.
-func (s *fakeStore) DeleteIfCreatedAt(c context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error) {
+func (s *fakeStore) DeleteIfCreatedAt(c context.Context, userID, server string, createdAt time.Time, audit []kernel.AuditEntry) (*domain.Connection, error) {
 	s.v.check(c, "store.delete_if_created_at")
 	s.j.add("store.delete_if_created_at")
 	s.mu.Lock()
@@ -319,28 +340,21 @@ func (s *fakeStore) DeleteIfCreatedAt(c context.Context, userID, server string, 
 	if !ok || !r.CreatedAt.Equal(createdAt) {
 		return nil, nil
 	}
+	if err := s.audit.inTx(c, audit); err != nil {
+		return nil, err
+	}
 	delete(s.row, key(userID, server))
 	return domain.Restore(r), nil
 }
 
 // DeleteForUser removes every connection of the person and returns them by server.
-func (s *fakeStore) DeleteForUser(c context.Context, userID string) ([]*domain.Connection, error) {
+func (s *fakeStore) DeleteForUser(c context.Context, userID string, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error) {
 	s.v.check(c, "store.delete_for_user")
 	s.j.add("store.delete_for_user")
 	if s.failDeleteUpTo != nil {
 		return nil, s.failDeleteUpTo
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := []*domain.Connection{}
-	for k, r := range s.row {
-		if r.UserID == userID {
-			out = append(out, domain.Restore(r))
-			delete(s.row, k)
-		}
-	}
-	slices.SortFunc(out, func(a, b *domain.Connection) int { return strings.Compare(a.Server(), b.Server()) })
-	return out, nil
+	return s.deleteWhere(c, func(r domain.Snapshot) bool { return r.UserID == userID }, audit)
 }
 
 func (s *fakeStore) ListKeys(c context.Context) ([]app.ConnectionKey, error) {
@@ -399,18 +413,24 @@ func (s *fakeStore) WithLock(c context.Context, userID, server string, fn app.Lo
 	if r, ok := s.snap(userID, server); ok {
 		current = domain.Restore(r)
 	}
-	write, err := fn(context.WithValue(c, lockMark{}, true), current)
+	write, audit, err := fn(context.WithValue(c, lockMark{}, true), current)
 	if err != nil {
 		return err
 	}
-	if write == nil {
-		return nil
-	}
-	if write.UserID() != userID || write.Server() != server {
+	if write != nil && (write.UserID() != userID || write.Server() != server) {
 		return errors.New("fakeStore: the callback wrote another key")
 	}
-	s.j.add("lock.write")
-	s.put(write)
+	if write != nil {
+		s.j.add("lock.write")
+	}
+	// As the Postgres store: the records after the write, in its transaction, on a context detached
+	// from the caller's cancellation; a failed insert rolls the write back.
+	if err := s.audit.inTx(context.WithoutCancel(c), audit); err != nil {
+		return err
+	}
+	if write != nil {
+		s.put(write)
+	}
 	return nil
 }
 
@@ -493,31 +513,35 @@ func (p *fakePkce) RandomToken() (string, error) {
 
 func (p *fakePkce) Challenge(verifier string) string { return "S256(" + verifier + ")" }
 
-// fakeAudit keeps the records.
+// fakeAudit is the database's audit table: the store writes a change's records into it in the
+// change's transaction (inTx). It is not a port: this module has no kernel.AuditLog.
 type fakeAudit struct {
 	j    *journal
-	v    *violations
 	mu   sync.Mutex
 	list []kernel.AuditEntry
-	err  error
-	// ctxs are the contexts of the calls; cancelled counts calls made with an already-done one.
-	ctxs      []context.Context
+	// err makes every insert fail (the store then applies nothing).
+	err error
+	// cancelled counts inserts made with an already-done context.
 	cancelled int
 }
 
-func (a *fakeAudit) Record(c context.Context, e kernel.AuditEntry) error {
-	a.v.check(c, "audit")
-	a.j.add("audit:" + e.Action)
+// inTx inserts the records of a change (journalled as audit:<action>), or fails with err.
+func (a *fakeAudit) inTx(c context.Context, entries []kernel.AuditEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.ctxs = append(a.ctxs, c)
 	if c.Err() != nil {
 		a.cancelled++
 	}
 	if a.err != nil {
 		return a.err
 	}
-	a.list = append(a.list, e)
+	for _, e := range entries {
+		a.j.add("audit:" + e.Action)
+	}
+	a.list = append(a.list, entries...)
 	return nil
 }
 
@@ -936,14 +960,14 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	j, v := &journal{}, &violations{strict: true}
 	h := &harness{t: t, j: j, v: v, clock: &fakeClock{t: t0}, box: newBox(1)}
-	h.store = newStore(j, v)
+	h.audit = &fakeAudit{j: j}
+	h.store = newStore(j, v, h.audit)
 	h.store.now = h.clock.Now
 	h.people = &fakePeople{disabled: map[string]bool{}, admins: map[string]bool{"root": true, "root2": true}}
 	h.accts = &fakeAccounts{accounts: map[string]identity.Principal{"svc": svc}, disabled: map[string]bool{}}
 	h.pending = newPending(j, v)
 	h.oauth = newOAuth(j, v)
 	h.dir = &fakeDirectory{j: j, v: v}
-	h.audit = &fakeAudit{j: j, v: v}
 	h.pkce = &fakePkce{}
 	oa := giteaClient
 	h.dir.servers = []*fakeServer{
@@ -959,7 +983,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	h.d = app.Deps{
 		Connections: h.store, Pending: h.pending, Servers: h.dir, OAuth: h.oauth, Pkce: h.pkce,
-		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Audit: h.audit, Secrets: plainSecrets{},
+		Box: h.box, Flights: app.NewSingleFlight[app.CredentialResult](), Clock: h.clock, Secrets: plainSecrets{},
 		People: h.people, Accounts: h.accts, RedirectURI: "https://mcp.example.com/api/connections/callback",
 	}
 	return h

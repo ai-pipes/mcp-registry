@@ -59,9 +59,9 @@ func ResealConnections(ctx context.Context, store ConnectionStore, from, to kern
 
 func resealOne(ctx context.Context, store ConnectionStore, from, to kernel.SecretBox, k ConnectionKey) (resealOutcome, error) {
 	outcome := resealGone
-	err := store.WithLock(ctx, k.UserID, k.Server, func(_ context.Context, c *domain.Connection) (*domain.Connection, error) {
+	err := store.WithLock(ctx, k.UserID, k.Server, func(_ context.Context, c *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		if c == nil {
-			return nil, nil
+			return nil, nil, nil
 		}
 		access := c.AccessToken()
 		refresh := c.RefreshToken()
@@ -77,14 +77,14 @@ func resealOne(ctx context.Context, store ConnectionStore, from, to kernel.Secre
 			switch p.Kind {
 			case kernel.ResealUnreadable:
 				outcome = resealFailed
-				return nil, nil
+				return nil, nil, nil
 			case kernel.ResealResealed:
 				allCurrent = false
 			}
 		}
 		if allCurrent {
 			outcome = resealCurrent
-			return nil, nil
+			return nil, nil, nil
 		}
 		newAccess, newRefresh := access, refresh
 		if a.Kind == kernel.ResealResealed {
@@ -94,10 +94,10 @@ func resealOne(ctx context.Context, store ConnectionStore, from, to kernel.Secre
 			newRefresh = domain.NewSealed(r.Sealed.Reveal())
 		}
 		if err := c.ReplaceSealed(newAccess, newRefresh); err != nil {
-			return nil, fmt.Errorf("connections: re-seal %s/%s: %w", k.UserID, k.Server, err)
+			return nil, nil, fmt.Errorf("connections: re-seal %s/%s: %w", k.UserID, k.Server, err)
 		}
 		outcome = resealDone
-		return c, nil
+		return c, nil, nil
 	})
 	return outcome, err
 }

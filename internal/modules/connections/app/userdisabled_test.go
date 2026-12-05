@@ -180,9 +180,17 @@ func TestOnUserDisabledReturnsStoreAndAuditFailures(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "audit down") {
 			t.Fatalf("err = %v", err)
 		}
-		// Every removed connection is still revoked: the rows are gone, a retry finds nothing.
-		if h.store.size() != 0 || len(h.oauth.revoked()) != 1 {
+		// The records go in the delete's transaction: a failed insert keeps the rows, nothing is
+		// revoked, and the outbox's retry deletes, records and revokes them.
+		if h.store.size() != 2 || len(h.oauth.revoked()) != 0 {
 			t.Fatalf("rows %d, revoked %v", h.store.size(), h.oauth.revoked())
+		}
+		h.audit.err = nil
+		if err := app.OnUserDisabled(ctx, h.d, disabledPayload("alice", at(1000))); err != nil {
+			t.Fatal(err)
+		}
+		if h.store.size() != 0 || len(h.oauth.revoked()) != 1 || len(h.audit.all()) != 2 {
+			t.Fatalf("rows %d, revoked %v, audit %s", h.store.size(), h.oauth.revoked(), h.audit.text())
 		}
 	})
 }
