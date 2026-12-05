@@ -256,14 +256,27 @@ func normaliseAccess(a domain.Access) (domain.Access, []Issue) {
 		return a, nil
 	}
 	issues := []Issue{}
-	if n := len(a.Groups); n < 1 || n > maxGroups {
+	// Without people the groups are 1..100, as before people existed; with people 0..100.
+	switch n := len(a.Groups); {
+	case len(a.Users) == 0 && (n < 1 || n > maxGroups):
 		issues = append(issues, Issue{Path: "access.groups", Message: "must have 1-" + strconv.Itoa(maxGroups) + " items"})
-	} else {
+	case n > maxGroups:
+		issues = append(issues, Issue{Path: "access.groups", Message: "must have at most " + strconv.Itoa(maxGroups) + " items"})
+	default:
 		for i, g := range a.Groups {
 			issues = append(issues, lengthIssue("access.groups."+strconv.Itoa(i), g, 1, maxGroupLen)...)
 		}
 	}
-	return domain.Access{Kind: a.Kind, Groups: slices.Clone(a.Groups)}, issues
+	if n := len(a.Users); n > domain.MaxAccessUsers {
+		issues = append(issues, Issue{Path: "access.users", Message: "must have at most " + strconv.Itoa(domain.MaxAccessUsers) + " items"})
+	} else {
+		for i, u := range a.Users {
+			if !domain.IsUserID(u) {
+				issues = append(issues, Issue{Path: "access.users." + strconv.Itoa(i), Message: "must be a UUID"})
+			}
+		}
+	}
+	return domain.Access{Kind: a.Kind, Groups: slices.Clone(a.Groups), Users: slices.Clone(a.Users)}, issues
 }
 
 // runeLen is the length zod's string min and max count: code points (zod 4), not UTF-16 units. The

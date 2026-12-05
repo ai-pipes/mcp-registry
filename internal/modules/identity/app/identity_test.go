@@ -748,6 +748,27 @@ func TestSetDisabledGuards(t *testing.T) {
 	}
 }
 
+// ExistingUsers names the ids that are stored people or service accounts, disabled ones included,
+// in the order given and without repeats.
+func TestExistingUsers(t *testing.T) {
+	f := newFixture()
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.ExistingUsers(ctx, f.Deps, []string{"ghost", bob.UserID, root.UserID, bob.UserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{bob.UserID, root.UserID}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got, err := app.ExistingUsers(ctx, f.Deps, nil); err != nil || len(got) != 0 {
+		t.Fatalf("none: %v %v", got, err)
+	}
+}
+
 func TestIsUserEnabled(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})

@@ -369,7 +369,12 @@ func (s *shape) access(parent *node) domain.Access {
 		case domain.AccessAll:
 			return all
 		case domain.AccessGroups:
-			return domain.Access{Kind: domain.AccessGroups, Groups: s.strList(n.member("groups"), "access.groups", 100)}
+			a := domain.Access{Kind: domain.AccessGroups, Groups: s.strList(n.member("groups"), "access.groups", 100)}
+			// users is optional: absent is nobody, null is not an array.
+			if users := n.member("users"); users != nil {
+				a.Users = s.strList(users, "access.users", domain.MaxAccessUsers)
+			}
+			return a
 		}
 	}
 	s.add("access.kind", "must be one of all, groups")
@@ -405,7 +410,7 @@ var (
 	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "slug", "secret"}
 	authOrder   = []string{"kind", "oauth", "header", "template"}
 	oauthOrder  = []string{"authorizeUrl", "tokenUrl", "revokeUrl", "clientId", "scopes", "extraAuthorizeParams"}
-	accessOrder = []string{"kind", "groups"}
+	accessOrder = []string{"kind", "groups", "users"}
 )
 
 func indexOf(order []string, seg string) int {
@@ -453,7 +458,7 @@ func rankOf(path string) []int {
 		case "access":
 			rank = append(rank, indexOf(accessOrder, seg))
 			scope = "leaf"
-			if seg == "groups" {
+			if seg == "groups" || seg == "users" {
 				scope = "list"
 			}
 		case "list":

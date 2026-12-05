@@ -433,6 +433,28 @@ type harness struct {
 	clock   *clock
 	journal *journal
 	outbox  *[]kernel.Event
+	people  *fakePeople
+}
+
+// fakePeople knows the ids in known; err fails every lookup.
+type fakePeople struct {
+	known map[string]bool
+	err   error
+	asked [][]string
+}
+
+func (p *fakePeople) Existing(_ context.Context, ids []string) ([]string, error) {
+	p.asked = append(p.asked, append([]string{}, ids...))
+	if p.err != nil {
+		return nil, p.err
+	}
+	out := []string{}
+	for _, id := range ids {
+		if p.known[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func newHarness() *harness {
@@ -448,12 +470,13 @@ func newHarness() *harness {
 		return ok
 	}
 	clk := &clock{t: t0}
+	people := &fakePeople{known: map[string]bool{}}
 	return &harness{
 		deps: app.Deps{
-			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk,
+			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk, People: people,
 			MaxResponseBytes: 1234, MaxTools: 2000,
 		},
-		servers: servers, tools: tools, audit: audit, clock: clk, journal: j, outbox: outbox,
+		servers: servers, tools: tools, audit: audit, clock: clk, journal: j, outbox: outbox, people: people,
 	}
 }
 

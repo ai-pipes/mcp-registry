@@ -37,6 +37,9 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
+	if err := checkPeople(ctx, deps, server.Access(), domain.Access{}); err != nil {
+		return ServerView{}, err
+	}
 	if cmd.Secret.IsSet() {
 		if err := storeSecret(deps, server, cmd.Secret.Reveal(), now); err != nil {
 			return ServerView{}, err
@@ -94,12 +97,16 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
+	before := server.Access()
 	cleared, err := server.Update(domain.Changes{
 		Name: domain.Some(fields.Name), Description: domain.Some(fields.Description), URL: domain.Some(fields.URL),
 		Auth: domain.Some(fields.Auth), Access: domain.Some(fields.Access), TimeoutMs: domain.Some(*fields.TimeoutMs),
 		DailyLimit: domain.Some(fields.DailyLimit),
 	}, deps.Clock.Now())
 	if err != nil {
+		return ServerView{}, err
+	}
+	if err := checkPeople(ctx, deps, server.Access(), before); err != nil {
 		return ServerView{}, err
 	}
 	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.update", server.Slug(), map[string]any{"fields": append([]string{}, updateFields...)})}

@@ -337,6 +337,21 @@ var people = map[string]identity.Principal{
 	"dev":    {UserID: "00000000-0000-4000-8000-000000000003", Name: "Dev", Role: identity.RoleMember, Groups: []string{"dev"}},
 }
 
+// knownPeople knows the ids of people.
+type knownPeople struct{}
+
+func (knownPeople) Existing(_ context.Context, ids []string) ([]string, error) {
+	out := []string{}
+	for _, id := range ids {
+		for _, p := range people {
+			if p.UserID == id {
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
+}
+
 func testGuards() cathttp.Guards {
 	return cathttp.Guards{
 		Session: func(next http.Handler) http.Handler {
@@ -401,6 +416,7 @@ func newEnv(t *testing.T) *env {
 	e.deps = app.Deps{
 		Servers: servers, Tools: tools, Box: fakeBox{}, Clock: &fixedClock{t: t0},
 		Upstream: e.upstream, Credentials: noCredentials{}, MaxResponseBytes: 1 << 20, MaxTools: 2000,
+		People: knownPeople{},
 	}
 	e.rebuild()
 	return e

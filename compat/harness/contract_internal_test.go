@@ -28,7 +28,9 @@ func TestContractForPicksTheFrozenSchema(t *testing.T) {
 		{reference.fixed, "AuditEntry[]", "2.2.1:AuditEntry[]"},
 		{reference.fixed, "AuditList", "2.2.1:AuditList"},
 		{reference.fixed, "2.2.1:AuditList", "2.2.1:AuditList"},
-		{reference.fixed, "ServerView", "ServerView"},
+		{reference.fixed, "CatalogResponse", "CatalogResponse"},
+		{reference.fixed, "ServerView", "2.2.1:ServerView"},
+		{map[Deviation]bool{DevAccessUsers: true}, "ServerList", "ServerList"},
 		{nil, "AuditList", "AuditList"},
 	}
 	for _, c := range cases {
@@ -87,6 +89,26 @@ func TestContractForPicksTheFrozenSchema(t *testing.T) {
 	if ValidateSchema("AuditEntry", []byte(old+`,"ip":null,"requestId":null,"via":"elsewhere"}`)) == nil {
 		t.Error("the current AuditEntry accepts an unknown via")
 	}
+	// The frozen ServerView is 2.2.1's: groups only, at least one; the current one also takes people.
+	view := func(access string) []byte {
+		return []byte(`{"slug":"s","name":"n","description":"","url":"https://x.example","auth":{"kind":"none"},"secretSet":false,"access":` + access +
+			`,"timeoutMs":1000,"dailyLimit":null,"status":"active","lastSyncAt":null,"lastSyncError":null,"toolCount":0}`)
+	}
+	const person = `"0b9f7c1e-2d4a-4c6b-9e8f-1a2b3c4d5e6f"`
+	if err := ValidateSchema("2.2.1:ServerView", view(`{"kind":"groups","groups":["dev"]}`)); err != nil {
+		t.Errorf("the frozen ServerView refuses a 2.2.1 view: %v", err)
+	}
+	for _, access := range []string{`{"kind":"groups","groups":["dev"],"users":[` + person + `]}`, `{"kind":"groups","groups":[]}`} {
+		if ValidateSchema("2.2.1:ServerView", view(access)) == nil {
+			t.Errorf("the frozen ServerView accepts %s", access)
+		}
+	}
+	if err := ValidateSchema("ServerView", view(`{"kind":"groups","groups":[],"users":[`+person+`]}`)); err != nil {
+		t.Errorf("the current ServerView refuses people: %v", err)
+	}
+	if ValidateSchema("ServerView", view(`{"kind":"groups","groups":[],"users":["bob"]}`)) == nil {
+		t.Error("the current ServerView accepts a person who is not a UUID")
+	}
 	// A frozen name that tries to leave the schema directories is refused.
 	for _, bad := range []string{"2.2.1:", "2.2.1:../schemas/AuditList", "2.2.1:2.2.1:AuditList"} {
 		if _, err := compileSchema(bad); err == nil || !strings.Contains(err.Error(), "invalid schema name") {
@@ -101,6 +123,8 @@ func TestFrozenContractsListEveryDeviationThatShapesThem(t *testing.T) {
 	want := map[string][]Deviation{
 		"AuditEntry": {DevAuditContext},
 		"AuditList":  {DevAuditContext},
+		"ServerView": {DevAccessUsers},
+		"ServerList": {DevAccessUsers},
 	}
 	if len(frozenContracts) != len(want) {
 		t.Fatalf("frozenContracts: %v, want %v", frozenContracts, want)

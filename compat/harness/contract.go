@@ -27,6 +27,9 @@ var frozenContracts = map[string][]Deviation{
 	// ip, requestId and via.
 	"AuditEntry": {DevAuditContext},
 	"AuditList":  {DevAuditContext},
+	// access.users, and access.groups may be empty when people are named.
+	"ServerView": {DevAccessUsers},
+	"ServerList": {DevAccessUsers},
 }
 
 // frozenSelectionProblem refuses a selection that picks some but not all of the deviations of one

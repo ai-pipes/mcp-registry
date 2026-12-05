@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -109,6 +110,25 @@ func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) 
 		return false, err
 	}
 	return u != nil && !u.Disabled, nil
+}
+
+// ExistingUsers returns the ids of ids that name a stored person or service account (disabled
+// ones too), in the order given, each once: the catalog checks the people a server is granted to.
+func ExistingUsers(ctx context.Context, deps Deps, ids []string) ([]string, error) {
+	out := []string{}
+	for _, id := range ids {
+		if slices.Contains(out, id) {
+			continue
+		}
+		u, err := deps.Users.FindByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if u != nil {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // IsUserActiveAdmin reports whether the person is still an enabled admin (role as of their last
