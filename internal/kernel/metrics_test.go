@@ -35,8 +35,11 @@ func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {
 
 // The limiter label values are stable surface within 2.x.
 func TestLimiterLabelsAreStable(t *testing.T) {
-	got := []string{kernel.LimiterTokenAuth, kernel.LimiterLinkLogin, kernel.LimiterCallbackAudit, kernel.LimiterConcurrency, kernel.LimiterQuota}
-	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota"}
+	got := []string{
+		kernel.LimiterTokenAuth, kernel.LimiterLinkLogin, kernel.LimiterCallbackAudit, kernel.LimiterConcurrency, kernel.LimiterQuota,
+		kernel.LimiterOAuthRegister, kernel.LimiterOAuthToken,
+	}
+	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota", "oauth_register", "oauth_token"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("limiter %d = %q, want %q", i, got[i], want[i])

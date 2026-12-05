@@ -33,6 +33,10 @@ const (
 	LimiterConcurrency = "concurrency"
 	// LimiterQuota: a server's daily limit per person.
 	LimiterQuota = "quota"
+	// LimiterOAuthRegister: OAuth client registrations (/oauth/register) per client address.
+	LimiterOAuthRegister = "oauth_register"
+	// LimiterOAuthToken: failed requests to the OAuth token endpoint per client address.
+	LimiterOAuthToken = "oauth_token" //nolint:gosec // G101: a metric label value, not a credential
 )
 
 // NoMetrics counts nothing: the metrics of a process without METRICS_PORT, of the CLI and of tests.

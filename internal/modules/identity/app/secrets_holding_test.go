@@ -26,5 +26,11 @@ func TestSecretCarryingTypesAreUnprintableHoweverHeld(t *testing.T) {
 	secrettest.AssertUnprintable(t, "OAuthRequest", app.OAuthRequest{ClientID: "c", State: kernel.NewSecret(oauthState), CodeChallenge: "ch"}, more)
 	secrettest.AssertUnprintable(t, "TokenPair", app.TokenPair{Access: kernel.NewSecret(oat), Refresh: kernel.NewSecret(ort), AccessHash: "a", RefreshHash: "r"}, more)
 	secrettest.AssertUnprintable(t, "RefreshOutcome", app.RefreshOutcome{Pair: &app.TokenPair{Access: kernel.NewSecret(oat), Refresh: kernel.NewSecret(ort)}}, more)
+	const oac, verifierValue = "oac_ZZ-auth-code-0011", "ZZ-oauth-verifier-012"
+	oauth := secrettest.Strings(t, oauthState, oat, ort, oac, verifierValue)
+	secrettest.AssertUnprintable(t, "AuthorizeInput", app.AuthorizeInput{ClientID: "c", State: kernel.NewSecret(oauthState), CodeChallenge: "ch"}, oauth)
+	secrettest.AssertUnprintable(t, "CodeExchangeInput", app.CodeExchangeInput{ClientID: "c", Code: kernel.NewSecret(oac), CodeVerifier: kernel.NewSecret(verifierValue)}, oauth)
+	secrettest.AssertUnprintable(t, "RefreshInput", app.RefreshInput{ClientID: "c", RefreshToken: kernel.NewSecret(ort)}, oauth)
+	secrettest.AssertUnprintable(t, "TokenResponse", app.TokenResponse{Access: kernel.NewSecret(oat), Refresh: kernel.NewSecret(ort), ExpiresIn: 3600, Scope: "mcp"}, oauth)
 	secrettest.AssertUnprintable(t, "CreatedToken", app.CreatedToken{ID: "1", Token: kernel.NewSecret(skValue), Prefix: "sk_ZZ"}, forbidden)
 }

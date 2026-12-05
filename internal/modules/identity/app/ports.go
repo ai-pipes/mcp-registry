@@ -493,18 +493,32 @@ type Deps struct {
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
 	// are pruned. 0: no age limit.
 	OAuthMaxSession time.Duration
-	OIDC            OIDCProvider
-	Policy          domain.GroupPolicy
-	Hasher          Hasher
-	Random          Random
-	TokenLimiter    RateLimiter
-	LinkLimiter     RateLimiter
+	// OAuthEnabled is MCP_OAUTH=auto: the gateway is the authorization server of its own /mcp.
+	// Off, every OAuth use case refuses (not_found; an oat_ token is an invalid token).
+	OAuthEnabled bool
+	// OAuthResource is the gateway's resource (RFC 8707), <PUBLIC_URL>/mcp: the audience of every
+	// access token.
+	OAuthResource string
+	// OAuthIssuer is the authorization server's issuer, <PUBLIC_URL>: the iss of every
+	// authorization response (RFC 9207).
+	OAuthIssuer string
+	// RegisterLimiter counts client registrations per client IP (every one, not only failures).
+	RegisterLimiter RateLimiter
+	// TokenEndpointLimiter counts failed token requests per client IP.
+	TokenEndpointLimiter RateLimiter
+	OIDC                 OIDCProvider
+	Policy               domain.GroupPolicy
+	Hasher               Hasher
+	Random               Random
+	TokenLimiter         RateLimiter
+	LinkLimiter          RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
 	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past
 	// domain.TokenLockAuditLimit per window a lock is not recorded. Nil records every lock.
 	TokenLockAuditLimiter RateLimiter
-	// Metrics counts the refusals of the limiters above (token_auth, link_login, callback_audit). Nil
+	// Metrics counts the refusals of the limiters above (token_auth, link_login, callback_audit,
+	// oauth_register, oauth_token). Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
 	// Audit records only what goes with no write of the use case (auth.login_failed,

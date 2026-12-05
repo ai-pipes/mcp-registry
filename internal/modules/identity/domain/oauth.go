@@ -179,15 +179,8 @@ func ResolveResource(requested, own string) (string, error) {
 // VerifyPKCE checks a PKCE verifier (RFC 7636): 43 to 128 characters of the unreserved alphabet whose
 // S256 transform, given by s256, equals the challenge.
 func VerifyPKCE(challenge, verifier string, s256 func(string) string) bool {
-	if len(verifier) < pkceVerifierMinLen || len(verifier) > pkceVerifierMaxLen || challenge == "" {
+	if challenge == "" || !unreservedOfLength(verifier, pkceVerifierMinLen, pkceVerifierMaxLen) {
 		return false
-	}
-	for i := 0; i < len(verifier); i++ {
-		c := verifier[i]
-		unreserved := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
-		if !unreserved {
-			return false
-		}
 	}
 	return s256(verifier) == challenge
 }
@@ -214,14 +207,14 @@ type RefreshState struct {
 }
 
 // JudgeRefresh decides in order: revoked, already used (a replay), the chain older than the maximum
-// session, else rotate. A refresh token has no lifetime of its own beyond its chain's.
+// session (none when MaxSession <= 0), else rotate. A refresh token has no lifetime of its own beyond its chain's.
 func JudgeRefresh(t RefreshState, now time.Time) RefreshVerdict {
 	switch {
 	case t.RevokedAt != nil:
 		return RefreshRevoked
 	case t.UsedAt != nil:
 		return RefreshReused
-	case !now.Before(t.ChainStartedAt.Add(t.MaxSession)):
+	case t.MaxSession > 0 && !now.Before(t.ChainStartedAt.Add(t.MaxSession)):
 		return RefreshChainTooOld
 	}
 	return RefreshRotate

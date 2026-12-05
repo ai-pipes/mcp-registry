@@ -17,10 +17,11 @@ const (
 // Via says how a Principal authenticated.
 type Via string
 
-// How a principal authenticated: a web session or an API token.
+// How a principal authenticated: a web session, an API token or an OAuth access token.
 const (
 	ViaSession Via = "session"
 	ViaToken   Via = "token"
+	ViaOAuth   Via = "oauth"
 )
 
 // Principal is who is making a request: a person with a session, or the owner of an sk_ token.
@@ -32,7 +33,8 @@ type Principal struct {
 	// account's own), then the local groups they are a member of; never nil.
 	Groups []string
 	Via    Via
-	// TokenID is set (non-empty) when Via is ViaToken.
+	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id) or ViaOAuth (the id of
+	// the OAuth chain, the grant).
 	TokenID string
 }
 
@@ -176,7 +178,7 @@ func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	return nil
 }
 
-// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken. Its
+// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken or ViaOAuth. Its
 // groups are EffectiveGroups: a reserved local: name stored among the provider's groups (a row
 // written before the rule) never counts, only a membership does.
 func PrincipalOf(u User, via Via, tokenID string) Principal {

@@ -13,6 +13,7 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 	"kernel.DomainError.Code":                         "an error code (a fixed identifier), not an OAuth code",
 	"modules/catalog/app.SyncOutcome.Code":            "an error code of a synchronisation",
 	"modules/connections/app.TokenEndpointError.Code": "the OAuth error code the token endpoint answered (invalid_grant...), not a token",
+	"modules/identity/app.AuthorizeError.Code":        "the OAuth error code of a refused authorization request (invalid_request...), not an authorization code",
 	"modules/gateway/http.zodIssue.Code":              "a validation issue code of the wire format",
 	"platform/app.failedSync.Code":                    "an error code in a log record",
 	"modules/connections/http.patRequest.Token": "the wire DTO the PAT body is decoded into; wrapped into a kernel.Secret as soon as " +

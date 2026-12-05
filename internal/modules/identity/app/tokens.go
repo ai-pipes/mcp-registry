@@ -165,23 +165,8 @@ func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id 
 // Error.Challenge); every other refusal is the generic invalid token. The failure that locks the
 // ip out is recorded once, as auth.token_ip_locked (recordTokenIPLock).
 func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
-	// reject counts the failure; challenge is the description the refusal carries ("" for the
-	// generic invalid token).
 	reject := func(challenge string) (domain.Principal, error) {
-		allowed, retryAfter, lockedNow := deps.TokenLimiter.Hit(ip)
-		if lockedNow {
-			if err := recordTokenIPLock(ctx, deps, ip, retryAfter); err != nil {
-				return domain.Principal{}, err
-			}
-		}
-		if !allowed {
-			kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterTokenAuth)
-			return domain.Principal{}, domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
-		}
-		if challenge != "" {
-			return domain.Principal{}, domain.ErrTokenRefused(challenge)
-		}
-		return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
+		return domain.Principal{}, rejectBearer(ctx, deps, ip, challenge)
 	}
 
 	if !domain.LooksLikeToken(token) {
@@ -224,6 +209,26 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 		}
 	}
 	return domain.PrincipalOf(*user, domain.ViaToken, record.ID), nil
+}
+
+// rejectBearer refuses a bearer token (sk_ or oat_) presented by ip and counts the failure with
+// the TokenLimiter; challenge is the description the refusal carries ("" for the generic invalid
+// token). Past the address's budget the answer is rate_limited with the delay.
+func rejectBearer(ctx context.Context, deps Deps, ip, challenge string) error {
+	allowed, retryAfter, lockedNow := deps.TokenLimiter.Hit(ip)
+	if lockedNow {
+		if err := recordTokenIPLock(ctx, deps, ip, retryAfter); err != nil {
+			return err
+		}
+	}
+	if !allowed {
+		kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterTokenAuth)
+		return domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
+	}
+	if challenge != "" {
+		return domain.ErrTokenRefused(challenge)
+	}
+	return domain.Err(domain.CodeInvalidToken, "invalid token")
 }
 
 // recordTokenIPLock records that the token limiter has just locked ip out for retryAfterSec

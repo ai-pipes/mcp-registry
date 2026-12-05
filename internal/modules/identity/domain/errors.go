@@ -26,10 +26,16 @@ const (
 	CodeGroupExists = "group_exists"
 
 	// OAuth error codes of RFC 6749 / 7591 / 8707, spelled as the RFCs do.
-	CodeInvalidRedirectURI    = "invalid_redirect_uri"
-	CodeInvalidClientMetadata = "invalid_client_metadata"
-	CodeInvalidScope          = "invalid_scope"
-	CodeInvalidTarget         = "invalid_target"
+	CodeInvalidRedirectURI      = "invalid_redirect_uri"
+	CodeInvalidClientMetadata   = "invalid_client_metadata"
+	CodeInvalidScope            = "invalid_scope"
+	CodeInvalidTarget           = "invalid_target"
+	CodeInvalidRequest          = "invalid_request"
+	CodeInvalidGrant            = "invalid_grant"
+	CodeInvalidClient           = "invalid_client"
+	CodeUnsupportedGrantType    = "unsupported_grant_type"
+	CodeUnsupportedResponseType = "unsupported_response_type"
+	CodeAccessDenied            = "access_denied"
 )
 
 // Error is a refusal of the identity module: a kernel domain error with an optional retry delay.
