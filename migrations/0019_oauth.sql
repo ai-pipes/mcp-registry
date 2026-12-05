@@ -55,6 +55,8 @@ create table identity.oauth_tokens (
   used_at timestamptz
 );
 
+-- Each insert of a request first deletes the expired ones (SaveRequest), by this index.
+create index oauth_requests_expires_idx on identity.oauth_requests (expires_at);
 create index oauth_codes_user_idx on identity.oauth_codes (user_id);
 create index oauth_grants_user_idx on identity.oauth_grants (user_id);
 create index oauth_grants_client_idx on identity.oauth_grants (client_id);

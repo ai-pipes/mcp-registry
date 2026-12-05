@@ -92,9 +92,14 @@ func (o *fakeOAuth) FindClient(_ context.Context, id string) (*app.OAuthClient, 
 	return nil, nil
 }
 
-func (o *fakeOAuth) SaveRequest(_ context.Context, idHash string, r app.OAuthRequest) error {
+func (o *fakeOAuth) SaveRequest(_ context.Context, idHash string, r app.OAuthRequest, now time.Time) error {
 	if err := o.call("saveRequest"); err != nil {
 		return err
+	}
+	for h, q := range o.requests {
+		if !now.Before(q.ExpiresAt) {
+			delete(o.requests, h)
+		}
 	}
 	o.requests[idHash] = r
 	return nil
@@ -111,12 +116,12 @@ func (o *fakeOAuth) FindRequest(_ context.Context, idHash string, now time.Time)
 	return &r, nil
 }
 
-func (o *fakeOAuth) Decide(_ context.Context, idHash string, allow bool, code *app.OAuthCode, audit []kernel.AuditEntry) (bool, error) {
+func (o *fakeOAuth) Decide(_ context.Context, idHash string, now time.Time, allow bool, code *app.OAuthCode, audit []kernel.AuditEntry) (bool, error) {
 	if err := o.call("decide"); err != nil {
 		return false, err
 	}
 	r, ok := o.requests[idHash]
-	if !ok {
+	if !ok || !now.Before(r.ExpiresAt) {
 		return false, nil
 	}
 	if allow && code == nil {
@@ -236,14 +241,14 @@ func (o *fakeOAuth) RevokeByToken(_ context.Context, tokenHash, clientID string,
 	return nil
 }
 
-func (o *fakeOAuth) ListGrants(_ context.Context, userID string) ([]app.GrantSummary, error) {
+func (o *fakeOAuth) ListGrants(_ context.Context, userID string, now time.Time, maxSession time.Duration) ([]app.GrantSummary, error) {
 	if err := o.call("listGrants"); err != nil {
 		return nil, err
 	}
 	var out []app.GrantSummary
 	for i := len(o.grants) - 1; i >= 0; i-- {
 		g := o.grants[i]
-		if g.UserID == userID && g.RevokedAt == nil {
+		if g.UserID == userID && g.RevokedAt == nil && (maxSession <= 0 || g.StartedAt.After(now.Add(-maxSession))) {
 			c := o.clients[g.ClientID]
 			out = append(out, app.GrantSummary{ID: g.ID, ClientName: c.Name, ClientURI: c.ClientURI, StartedAt: g.StartedAt, LastUsedAt: g.StartedAt})
 		}

@@ -176,10 +176,11 @@ func StartAuthorization(ctx context.Context, deps Deps, in AuthorizeInput) (kern
 	if rerr != nil {
 		return kernel.Secret{}, rerr
 	}
+	now := deps.Clock.Now()
 	if err := deps.OAuth.SaveRequest(ctx, deps.Hasher.Hex(id), OAuthRequest{
 		ClientID: client.ID, RedirectURI: redirect, State: in.State, CodeChallenge: in.CodeChallenge,
-		Scope: scope, Resource: resource, ExpiresAt: deps.Clock.Now().Add(domain.AuthRequestTTL),
-	}); err != nil {
+		Scope: scope, Resource: resource, ExpiresAt: now.Add(domain.AuthRequestTTL),
+	}, now); err != nil {
 		return kernel.Secret{}, err
 	}
 	return kernel.NewSecret(id), nil
@@ -294,7 +295,7 @@ func DecideAuthorization(ctx context.Context, deps Deps, p domain.Principal, req
 	} else {
 		params.Set("error", domain.CodeAccessDenied)
 	}
-	decided, err := deps.OAuth.Decide(ctx, hash, allow, code, []kernel.AuditEntry{entry})
+	decided, err := deps.OAuth.Decide(ctx, hash, now, allow, code, []kernel.AuditEntry{entry})
 	if err != nil {
 		return "", err
 	}
@@ -602,13 +603,17 @@ func AuthenticateOAuthAccess(ctx context.Context, deps Deps, token, ip string) (
 
 // RevokeOAuthToken revokes the chain of an access or refresh token on its client's request (RFC
 // 7009): an unknown token, another client's or an already revoked chain answers nil and writes
-// nothing. Audited as oauth.revoke (no actor, reason client).
+// nothing. A request without a client_id is invalid_request: a public client identifies itself
+// (RFC 7009 section 2.1 with RFC 6749 section 2.3). Audited as oauth.revoke (no actor, reason client).
 func RevokeOAuthToken(ctx context.Context, deps Deps, token, clientID string) error {
 	if !oauthOn(deps) {
 		return errOAuthOff()
 	}
 	if token == "" {
 		return domain.Err(domain.CodeInvalidRequest, "token is required")
+	}
+	if clientID == "" {
+		return domain.Err(domain.CodeInvalidRequest, "client_id is required")
 	}
 	if !domain.LooksLikeOAuthValue(token, domain.AccessTokenPrefix) && !domain.LooksLikeOAuthValue(token, domain.RefreshTokenPrefix) {
 		return nil
@@ -623,7 +628,7 @@ func ListOAuthGrants(ctx context.Context, deps Deps, p domain.Principal) ([]Gran
 	if !oauthOn(deps) {
 		return nil, errOAuthOff()
 	}
-	gs, err := deps.OAuth.ListGrants(ctx, p.UserID)
+	gs, err := deps.OAuth.ListGrants(ctx, p.UserID, deps.Clock.Now(), deps.OAuthMaxSession)
 	if err != nil {
 		return nil, err
 	}

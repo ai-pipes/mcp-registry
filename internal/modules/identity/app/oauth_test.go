@@ -407,7 +407,7 @@ func TestDecisionOfAVanishedRequest(t *testing.T) {
 
 type vanishingDecide struct{ *fakeOAuth }
 
-func (vanishingDecide) Decide(context.Context, string, bool, *app.OAuthCode, []kernel.AuditEntry) (bool, error) {
+func (vanishingDecide) Decide(context.Context, string, time.Time, bool, *app.OAuthCode, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 
@@ -857,6 +857,31 @@ func TestRevokeOAuthToken(t *testing.T) {
 	}
 	err := app.RevokeOAuthToken(ctx, o.Deps, "", c.ClientID)
 	_ = wantCode(t, err, domain.CodeInvalidRequest)
+	// A public client identifies itself: no client_id is refused, whatever the token.
+	for _, token := range []string{"oat_unknown", "garbage"} {
+		err = app.RevokeOAuthToken(ctx, o.Deps, token, "")
+		if e := wantCode(t, err, domain.CodeInvalidRequest); e.Message != "client_id is required" {
+			t.Fatalf("message %q", e.Message)
+		}
+	}
+}
+
+// A chain started a maximum session ago can no longer be refreshed and is not listed.
+func TestListOAuthGrantsLeavesOutChainsPastTheMaxSession(t *testing.T) {
+	o := newOAuthFixture()
+	_, p, _ := o.tokens(t)
+	o.Clock.Advance(o.Deps.OAuthMaxSession - time.Second)
+	if gs, err := app.ListOAuthGrants(ctx, o.Deps, p); err != nil || len(gs) != 1 {
+		t.Fatalf("before the limit %+v %v", gs, err)
+	}
+	o.Clock.Advance(time.Second)
+	if gs, err := app.ListOAuthGrants(ctx, o.Deps, p); err != nil || gs == nil || len(gs) != 0 {
+		t.Fatalf("at the limit %#v %v", gs, err)
+	}
+	o.Deps.OAuthMaxSession = 0
+	if gs, err := app.ListOAuthGrants(ctx, o.Deps, p); err != nil || len(gs) != 1 {
+		t.Fatalf("without a maximum session %+v %v", gs, err)
+	}
 }
 
 func TestListAndRevokeOAuthGrants(t *testing.T) {

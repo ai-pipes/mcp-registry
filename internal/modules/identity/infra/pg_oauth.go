@@ -58,16 +58,21 @@ func (r *pgOAuthStore) FindClient(ctx context.Context, id string) (*app.OAuthCli
 	return one(c, err)
 }
 
-func (r *pgOAuthStore) SaveRequest(ctx context.Context, idHash string, q app.OAuthRequest) error {
+// SaveRequest deletes the requests expired at now (oauth_requests_expires_idx; never an unexpired
+// one, which would let an anonymous caller cancel other people's sign-ins) and inserts the new one,
+// in one statement: anonymous starts of GET /oauth/authorize leave at most one AuthRequestTTL of
+// requests behind, as identity.oidc_pending does, whatever Prune's schedule.
+func (r *pgOAuthStore) SaveRequest(ctx context.Context, idHash string, q app.OAuthRequest, now time.Time) error {
 	var state *string
 	if q.State.IsSet() {
 		s := q.State.Reveal()
 		state = &s
 	}
-	_, err := r.pool.Exec(ctx, `insert into identity.oauth_requests
+	_, err := r.pool.Exec(ctx, `with expired as (delete from identity.oauth_requests where expires_at <= $9)
+      insert into identity.oauth_requests
       (id, client_id, redirect_uri, state, code_challenge, scope, resource, expires_at)
       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		idHash, q.ClientID, q.RedirectURI, state, q.CodeChallenge, q.Scope, q.Resource, us(q.ExpiresAt))
+		idHash, q.ClientID, q.RedirectURI, state, q.CodeChallenge, q.Scope, q.Resource, us(q.ExpiresAt), us(now))
 	return err
 }
 
@@ -85,16 +90,17 @@ func (r *pgOAuthStore) FindRequest(ctx context.Context, idHash string, now time.
 	return one(q, err)
 }
 
-// Decide deletes the request (one statement, so two decisions give it to exactly one), and for
+// Decide deletes the request while it is unexpired at now (one statement, so two decisions give it
+// to exactly one; an expired one is left for the next SaveRequest or Prune), and for
 // allow stores the code and stamps the request's client, then writes the audit records, in one
 // transaction.
-func (r *pgOAuthStore) Decide(ctx context.Context, idHash string, allow bool, code *app.OAuthCode, audit []kernel.AuditEntry) (bool, error) {
+func (r *pgOAuthStore) Decide(ctx context.Context, idHash string, now time.Time, allow bool, code *app.OAuthCode, audit []kernel.AuditEntry) (bool, error) {
 	if allow && code == nil {
 		return false, errors.New("oauth: an allowed decision without its code")
 	}
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var clientID string
-		err := tx.QueryRow(ctx, `delete from identity.oauth_requests where id = $1 returning client_id::text`, idHash).Scan(&clientID)
+		err := tx.QueryRow(ctx, `delete from identity.oauth_requests where id = $1 and expires_at > $2 returning client_id::text`, idHash, us(now)).Scan(&clientID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNothingStored
 		}
@@ -360,16 +366,22 @@ func (r *pgOAuthStore) RevokeByToken(ctx context.Context, tokenHash, clientID st
 	return err
 }
 
-func (r *pgOAuthStore) ListGrants(ctx context.Context, userID string) ([]app.GrantSummary, error) {
+// ListGrants leaves out a chain started a maximum session ago (sessionCutoff): it can no longer be
+// refreshed and Prune removes it.
+func (r *pgOAuthStore) ListGrants(ctx context.Context, userID string, now time.Time, maxSession time.Duration) ([]app.GrantSummary, error) {
 	out := []app.GrantSummary{}
 	if !isUUID(userID) {
 		return out, nil
 	}
+	var cutoff *time.Time
+	if at, ok := sessionCutoff(now, maxSession); ok {
+		cutoff = &at
+	}
 	rows, err := r.pool.Query(ctx, `select g.id::text, c.name, coalesce(c.client_uri, ''), g.started_at,
         coalesce((select max(t.used_at) from identity.oauth_tokens t where t.grant_id = g.id), g.started_at)
       from identity.oauth_grants g join identity.oauth_clients c on c.id = g.client_id
-      where g.user_id = $1 and g.revoked_at is null
-      order by g.started_at desc, g.id`, userID)
+      where g.user_id = $1 and g.revoked_at is null and ($2::timestamptz is null or g.started_at > $2)
+      order by g.started_at desc, g.id`, userID, usPtr(cutoff))
 	if err != nil {
 		return nil, err
 	}

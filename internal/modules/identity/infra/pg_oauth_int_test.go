@@ -64,10 +64,10 @@ func (f oauthFixture) code(hash string, expires time.Time) *app.OAuthCode {
 func (f oauthFixture) issueCode(t *testing.T, reqHash, codeHash string, expires time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.a.OAuth.SaveRequest(ctx, reqHash, f.request(t0.Add(domain.AuthRequestTTL))); err != nil {
+	if err := f.a.OAuth.SaveRequest(ctx, reqHash, f.request(t0.Add(domain.AuthRequestTTL)), t0); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.a.OAuth.Decide(ctx, reqHash, true, f.code(codeHash, expires), nil); err != nil || !ok {
+	if ok, err := f.a.OAuth.Decide(ctx, reqHash, t0, true, f.code(codeHash, expires), nil); err != nil || !ok {
 		t.Fatalf("decide: %v %v", ok, err)
 	}
 }
@@ -128,12 +128,12 @@ func TestOAuthClientsAndRequests(t *testing.T) {
 		}
 	}
 
-	if err := f.a.OAuth.SaveRequest(ctx, "req-a", f.request(t0.Add(time.Minute))); err != nil {
+	if err := f.a.OAuth.SaveRequest(ctx, "req-a", f.request(t0.Add(time.Minute)), t0); err != nil {
 		t.Fatal(err)
 	}
 	noState := f.request(t0.Add(time.Minute))
 	noState.State = kernel.Secret{}
-	if err := f.a.OAuth.SaveRequest(ctx, "req-b", noState); err != nil {
+	if err := f.a.OAuth.SaveRequest(ctx, "req-b", noState, t0); err != nil {
 		t.Fatal(err)
 	}
 	r := must(f.a.OAuth.FindRequest(ctx, "req-a", t0))
@@ -155,14 +155,14 @@ func TestOAuthClientsAndRequests(t *testing.T) {
 func TestDecideConsumesTheRequest(t *testing.T) {
 	ctx := context.Background()
 	f := newOAuthFixture(t)
-	if err := f.a.OAuth.SaveRequest(ctx, "req-deny", f.request(t0.Add(time.Minute))); err != nil {
+	if err := f.a.OAuth.SaveRequest(ctx, "req-deny", f.request(t0.Add(time.Minute)), t0); err != nil {
 		t.Fatal(err)
 	}
 	deny := records(auditEntry(&f.u.ID, "oauth.deny", f.client))
-	if ok := must(f.a.OAuth.Decide(ctx, "req-deny", false, nil, deny)); !ok {
+	if ok := must(f.a.OAuth.Decide(ctx, "req-deny", t0, false, nil, deny)); !ok {
 		t.Fatal("deny found no request")
 	}
-	if ok := must(f.a.OAuth.Decide(ctx, "req-deny", false, nil, deny)); ok {
+	if ok := must(f.a.OAuth.Decide(ctx, "req-deny", t0, false, nil, deny)); ok {
 		t.Fatal("a request was decided twice")
 	}
 	if c := must(f.a.OAuth.FindClient(ctx, f.client)); c.LastGrantedAt != nil {
@@ -172,14 +172,14 @@ func TestDecideConsumesTheRequest(t *testing.T) {
 		t.Fatalf("a denial stored %d codes", n)
 	}
 
-	if err := f.a.OAuth.SaveRequest(ctx, "req-allow", f.request(t0.Add(time.Minute))); err != nil {
+	if err := f.a.OAuth.SaveRequest(ctx, "req-allow", f.request(t0.Add(time.Minute)), t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.a.OAuth.Decide(ctx, "req-allow", true, nil, nil); err == nil {
+	if _, err := f.a.OAuth.Decide(ctx, "req-allow", t0, true, nil, nil); err == nil {
 		t.Fatal("allow without a code was accepted")
 	}
 	grant := records(auditEntry(&f.u.ID, "oauth.grant", f.client))
-	if ok := must(f.a.OAuth.Decide(ctx, "req-allow", true, f.code("code-1", t0.Add(time.Minute)), grant)); !ok {
+	if ok := must(f.a.OAuth.Decide(ctx, "req-allow", t0, true, f.code("code-1", t0.Add(time.Minute)), grant)); !ok {
 		t.Fatal("allow found no request")
 	}
 	if r := must(f.a.OAuth.FindRequest(ctx, "req-allow", t0)); r != nil {
@@ -193,6 +193,92 @@ func TestDecideConsumesTheRequest(t *testing.T) {
 	}
 	if got := auditActions(t, f.pool); !slices.Equal(got, []string{"oauth.deny", "oauth.grant"}) {
 		t.Fatalf("audit %v", got)
+	}
+}
+
+// SaveRequest deletes the requests expired at its now with the insert (anonymous starts of
+// /oauth/authorize stay bounded between prunes), never an unexpired one.
+func TestSaveRequestDropsExpiredRequests(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	for name, exp := range map[string]time.Time{"r-gone": t0.Add(-time.Second), "r-edge": t0, "r-stays": t0.Add(time.Second)} {
+		if err := f.a.OAuth.SaveRequest(ctx, name, f.request(exp), t0.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_requests`); n != 3 {
+		t.Fatalf("requests before %d", n)
+	}
+	if err := f.a.OAuth.SaveRequest(ctx, "r-new", f.request(t0.Add(domain.AuthRequestTTL)), t0); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := f.pool.Query(ctx, `select id from identity.oauth_requests order by id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, id)
+	}
+	if rows.Err() != nil {
+		t.Fatal(rows.Err())
+	}
+	if !slices.Equal(left, []string{"r-new", "r-stays"}) {
+		t.Fatalf("requests after %v", left)
+	}
+}
+
+// A request expired at the decision's now is not decided: no code, no audit, and it is left for
+// the cleanup.
+func TestDecideRefusesAnExpiredRequest(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	if err := f.a.OAuth.SaveRequest(ctx, "req-old", f.request(t0.Add(time.Minute)), t0); err != nil {
+		t.Fatal(err)
+	}
+	grant := records(auditEntry(&f.u.ID, "oauth.grant", f.client))
+	if ok := must(f.a.OAuth.Decide(ctx, "req-old", t0.Add(time.Minute), true, f.code("code-old", t0.Add(2*time.Minute)), grant)); ok {
+		t.Fatal("an expired request was decided")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_codes`); n != 0 {
+		t.Fatalf("codes %d", n)
+	}
+	if got := auditActions(t, f.pool); len(got) != 0 {
+		t.Fatalf("audit %v", got)
+	}
+	if c := must(f.a.OAuth.FindClient(ctx, f.client)); c.LastGrantedAt != nil {
+		t.Fatal("an expired request stamped last_granted_at")
+	}
+}
+
+// ListGrants leaves out a chain started a maximum session ago or earlier (it can no longer be
+// refreshed); without a maximum (0) every live chain is listed.
+func TestListGrantsLeavesOutChainsOlderThanTheMaxSession(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	old := f.redeemed(t, "old")
+	young := f.redeemed(t, "young")
+	maxSession := 30 * 24 * time.Hour
+	sqlExec(t, f.pool, `update identity.oauth_grants set started_at = $2 where id = $1`, old.ID, t0.Add(-maxSession))
+	ids := func(l []app.GrantSummary) []string {
+		out := []string{}
+		for _, g := range l {
+			out = append(out, g.ID)
+		}
+		return out
+	}
+	if got := ids(must(f.a.OAuth.ListGrants(ctx, f.u.ID, t0, maxSession))); !slices.Equal(got, []string{young.ID}) {
+		t.Fatalf("with a maximum session %v (old %s)", got, old.ID)
+	}
+	if got := ids(must(f.a.OAuth.ListGrants(ctx, f.u.ID, t0.Add(-time.Microsecond), maxSession))); !slices.Equal(got, []string{young.ID, old.ID}) {
+		t.Fatalf("just before the limit %v", got)
+	}
+	if got := ids(must(f.a.OAuth.ListGrants(ctx, f.u.ID, t0, 0))); !slices.Equal(got, []string{young.ID, old.ID}) {
+		t.Fatalf("without a maximum session %v", got)
 	}
 }
 
@@ -497,13 +583,13 @@ func TestRevokeByTokenAndRevokeGrant(t *testing.T) {
 	if _, err := f.a.OAuth.Refresh(ctx, "refresh-two", t0.Add(2*time.Minute), judgeAt(24*time.Hour), func() (app.TokenPair, error) { return pairOf("three"), nil }, nil); err != nil {
 		t.Fatal(err)
 	}
-	list := must(f.a.OAuth.ListGrants(ctx, f.u.ID))
+	list := must(f.a.OAuth.ListGrants(ctx, f.u.ID, t0, 0))
 	if len(list) != 1 || list[0].ID != g2.ID || list[0].ClientName != "Claude Code" || list[0].ClientURI != "https://example.com" ||
 		!list[0].StartedAt.Equal(t0) || !list[0].LastUsedAt.Equal(t0.Add(2*time.Minute)) {
 		t.Fatalf("grants %+v (revoked %s)", list, g.ID)
 	}
 	stranger := newUser(t, f.a, "oauth-stranger")
-	if l := must(f.a.OAuth.ListGrants(ctx, stranger.ID)); l == nil || len(l) != 0 {
+	if l := must(f.a.OAuth.ListGrants(ctx, stranger.ID, t0, 0)); l == nil || len(l) != 0 {
 		t.Fatalf("a stranger's grants %+v", l)
 	}
 	revoke := records(auditEntry(&f.u.ID, "oauth.revoke", g2.ID))
@@ -518,7 +604,7 @@ func TestRevokeByTokenAndRevokeGrant(t *testing.T) {
 	if ok := must(f.a.OAuth.RevokeGrant(ctx, f.u.ID, g2.ID, revoke)); ok {
 		t.Fatal("a chain was revoked twice")
 	}
-	if l := must(f.a.OAuth.ListGrants(ctx, f.u.ID)); len(l) != 0 {
+	if l := must(f.a.OAuth.ListGrants(ctx, f.u.ID, t0, 0)); len(l) != 0 {
 		t.Fatalf("grants after revocation %+v", l)
 	}
 	if acc := must(f.a.OAuth.FindAccess(ctx, "access-three")); acc != nil {
@@ -589,14 +675,15 @@ func TestOAuthPruneDeletesWhatIsDeadInBatches(t *testing.T) {
 	// Five expired access tokens on the live chain, one live; expired requests and codes, live ones.
 	sqlExec(t, f.pool, `insert into identity.oauth_tokens (hash, grant_id, kind, expires_at)
 		select 'old-' || g, $1::uuid, 'access', $2::timestamptz from generate_series(1, 5) g`, live.ID, t0)
+	f.issueCode(t, "req-c1", "c-old", t0)
+	f.issueCode(t, "req-c2", "c-live", t0.Add(time.Hour))
+	// Saved at a time none of them has expired yet, so SaveRequest's own cleanup leaves them to Prune.
 	for i, exp := range []time.Time{t0, t0.Add(-time.Second), t0.Add(time.Hour)} {
 		r := f.request(exp)
-		if err := f.a.OAuth.SaveRequest(ctx, []string{"r-old-1", "r-old-2", "r-live"}[i], r); err != nil {
+		if err := f.a.OAuth.SaveRequest(ctx, []string{"r-old-1", "r-old-2", "r-live"}[i], r, t0.Add(-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.issueCode(t, "req-c1", "c-old", t0)
-	f.issueCode(t, "req-c2", "c-live", t0.Add(time.Hour))
 
 	s := &pgOAuthStore{pool: f.pool, batch: 2}
 	if err := s.Prune(ctx, t0, 0); err != nil {
@@ -640,10 +727,10 @@ func TestOAuthAuditInTheSameTransaction(t *testing.T) {
 	f := oauthFixture{pool: pool, a: a, u: newUser(t, setupA, "oauth-one-conn")}
 	f.client = f.register(t, "One")
 	rec := records(auditEntry(nil, "oauth.x", ""))
-	if err := a.OAuth.SaveRequest(ctx, "req-1", f.request(t0.Add(time.Minute))); err != nil {
+	if err := a.OAuth.SaveRequest(ctx, "req-1", f.request(t0.Add(time.Minute)), t0); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := a.OAuth.Decide(ctx, "req-1", true, f.code("code-1", t0.Add(time.Minute)), rec); err != nil || !ok {
+	if ok, err := a.OAuth.Decide(ctx, "req-1", t0, true, f.code("code-1", t0.Add(time.Minute)), rec); err != nil || !ok {
 		t.Fatalf("decide %v %v", ok, err)
 	}
 	g, err := a.OAuth.Redeem(ctx, "code-1", t0, issuing(pairOf("one")), func(app.OAuthGrant) []kernel.AuditEntry { return rec })
@@ -662,10 +749,10 @@ func TestOAuthAuditInTheSameTransaction(t *testing.T) {
 	}
 
 	failAuditInserts(t, pool)
-	if err := a.OAuth.SaveRequest(ctx, "req-2", f.request(t0.Add(time.Minute))); err != nil {
+	if err := a.OAuth.SaveRequest(ctx, "req-2", f.request(t0.Add(time.Minute)), t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.OAuth.Decide(ctx, "req-2", true, f.code("code-2", t0.Add(time.Minute)), rec); err == nil {
+	if _, err := a.OAuth.Decide(ctx, "req-2", t0, true, f.code("code-2", t0.Add(time.Minute)), rec); err == nil {
 		t.Fatal("a failed audit insert did not fail the decision")
 	}
 	if r := must(a.OAuth.FindRequest(ctx, "req-2", t0)); r == nil {
@@ -679,7 +766,7 @@ func TestOAuthAuditInTheSameTransaction(t *testing.T) {
 	// chain is created and the code stays (it is consumed only by a redemption that commits: a
 	// success, an expiry, a refused person or an issue refusal; a failure of the store is none).
 	sqlExec(t, pool, `alter table platform.audit_log disable trigger fail_audit`)
-	if ok, err := a.OAuth.Decide(ctx, "req-2", true, f.code("code-2", t0.Add(time.Minute)), nil); err != nil || !ok {
+	if ok, err := a.OAuth.Decide(ctx, "req-2", t0, true, f.code("code-2", t0.Add(time.Minute)), nil); err != nil || !ok {
 		t.Fatalf("decide %v %v", ok, err)
 	}
 	sqlExec(t, pool, `alter table platform.audit_log enable trigger fail_audit`)
@@ -740,12 +827,12 @@ func TestRedeemAndDisableNeverDeadlock(t *testing.T) {
 	for i := range 50 {
 		u := newUser(t, f.a, fmt.Sprintf("race-%d", i))
 		req, code := fmt.Sprintf("req-race-%d", i), fmt.Sprintf("code-race-%d", i)
-		if err := f.a.OAuth.SaveRequest(ctx, req, f.request(t0.Add(time.Minute))); err != nil {
+		if err := f.a.OAuth.SaveRequest(ctx, req, f.request(t0.Add(time.Minute)), t0); err != nil {
 			t.Fatal(err)
 		}
 		c := f.code(code, t0.Add(time.Minute))
 		c.UserID = u.ID
-		if ok, err := f.a.OAuth.Decide(ctx, req, true, c, nil); err != nil || !ok {
+		if ok, err := f.a.OAuth.Decide(ctx, req, t0, true, c, nil); err != nil || !ok {
 			t.Fatalf("decide %v %v", ok, err)
 		}
 		start := make(chan struct{})

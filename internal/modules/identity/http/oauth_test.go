@@ -377,7 +377,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 	// Revocation: 200 whatever the token.
 	for _, v := range []url.Values{
 		{"token": {"oat_unknown"}, "client_id": {clientID}},
-		{"token": {"garbage"}},
+		{"token": {"garbage"}, "client_id": {clientID}},
 		{"token": {next["access_token"].(string)}, "client_id": {"00000000-0000-4000-8000-399999999999"}},
 	} {
 		if r := e.form("/oauth/revoke", v); r.StatusCode != 200 {
@@ -480,11 +480,17 @@ func TestRevokeRefusesOnlyAMalformedRequest(t *testing.T) {
 		{"no token", "client_id=x", "application/x-www-form-urlencoded"},
 		{"JSON", `{"token":"oat_x"}`, "application/json"},
 		{"a repeated token", "token=oat_a&token=oat_b", "application/x-www-form-urlencoded"},
+		{"no client_id", "token=oat_x", "application/x-www-form-urlencoded"},
+		{"an empty client_id", "token=oat_x&client_id=", "application/x-www-form-urlencoded"},
 	} {
 		r := e.do("POST", "/oauth/revoke", c.body, withHeader("Content-Type", c.contentType))
 		if got := jsonOf(t, r); r.StatusCode != 400 || got["error"] != "invalid_request" {
 			t.Errorf("%s: %d %v", c.name, r.StatusCode, got)
 		}
+	}
+	r := e.form("/oauth/revoke", url.Values{"token": {"oat_x"}})
+	if got := jsonOf(t, r); got["error_description"] != "client_id is required" {
+		t.Errorf("no client_id: %v", got)
 	}
 }
 

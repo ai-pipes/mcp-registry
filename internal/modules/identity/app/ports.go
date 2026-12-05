@@ -435,15 +435,16 @@ type OAuthStore interface {
 	RegisterClient(ctx context.Context, c domain.ClientRegistration) (clientID string, err error)
 	// FindClient returns nil for an unknown (or malformed) id.
 	FindClient(ctx context.Context, id string) (*OAuthClient, error)
-	// SaveRequest stores a started authorization under the SHA-256 of its id.
-	SaveRequest(ctx context.Context, idHash string, r OAuthRequest) error
+	// SaveRequest stores a started authorization under the SHA-256 of its id and, in the same
+	// statement, deletes the requests expired at now (never an unexpired one), so anonymous starts
+	// leave at most the starts of one AuthRequestTTL behind.
+	SaveRequest(ctx context.Context, idHash string, r OAuthRequest, now time.Time) error
 	// FindRequest returns the request while it has not expired at now; nil otherwise.
 	FindRequest(ctx context.Context, idHash string, now time.Time) (*OAuthRequest, error)
 	// Decide consumes the request; allow=true also stores the code and stamps last_granted_at.
 	// It reports false, and writes nothing (no audit either), when the request is gone (decided
-	// already, or pruned); the caller judges expiry with FindRequest first. code is required when
-	// allow is true.
-	Decide(ctx context.Context, idHash string, allow bool, code *OAuthCode, audit []kernel.AuditEntry) (bool, error)
+	// already, or pruned) or expired at now. code is required when allow is true.
+	Decide(ctx context.Context, idHash string, now time.Time, allow bool, code *OAuthCode, audit []kernel.AuditEntry) (bool, error)
 	// Redeem consumes the code and creates the grant with its first token pair, one transaction.
 	// A code is strictly one-time: whatever the outcome, the code is consumed (of two concurrent
 	// redemptions exactly one gets it, the other nil). nil, and no grant, when the code is unknown
@@ -468,8 +469,9 @@ type OAuthStore interface {
 	// (RFC 7009); an unknown token, another client's or an already revoked chain writes nothing.
 	// audit is called with the revoked chain.
 	RevokeByToken(ctx context.Context, tokenHash, clientID string, audit kernel.AuditFor[OAuthGrant]) error
-	// ListGrants returns the person's live chains, newest first.
-	ListGrants(ctx context.Context, userID string) ([]GrantSummary, error)
+	// ListGrants returns the person's live chains, newest first: not revoked and started after
+	// now - maxSession (no age limit when maxSession <= 0).
+	ListGrants(ctx context.Context, userID string, now time.Time, maxSession time.Duration) ([]GrantSummary, error)
 	// RevokeGrant revokes one live chain of the person; false, and nothing written (no audit
 	// either), when there is no such live chain of theirs.
 	RevokeGrant(ctx context.Context, userID, grantID string, audit []kernel.AuditEntry) (bool, error)

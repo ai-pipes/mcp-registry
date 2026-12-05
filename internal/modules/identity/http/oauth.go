@@ -323,7 +323,7 @@ func (h *handlers) token(w http.ResponseWriter, r *http.Request) {
 }
 
 // revoke is POST /oauth/revoke (RFC 7009): 200 for any token, known or not, of this client or
-// not; only a request without a token or with a malformed form is refused.
+// not; a request without a token or a client_id, or with a malformed form, is refused.
 func (h *handlers) revoke(w http.ResponseWriter, r *http.Request) {
 	v, err := readForm(r)
 	if err == nil && v.Get("token") == "" {
