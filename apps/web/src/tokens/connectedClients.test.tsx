@@ -36,4 +36,37 @@ describe('Connected clients', () => {
     await waitFor(() => expect(deleted).toEqual(['g1']));
     expect(await screen.findByText('No connected clients')).toBeTruthy();
   });
+
+  it('shows nothing when OAuth is off (404), not an error', async () => {
+    let asked = false;
+    server.use(
+      http.get('/api/tokens', () => HttpResponse.json([])),
+      http.get('/api/oauth/grants', () => {
+        asked = true;
+        return HttpResponse.json(
+          { error: { code: 'not_found', message: 'OAuth for MCP clients is off' } },
+          { status: 404 },
+        );
+      }),
+    );
+    renderWithApp(<TokensPage />, { route: '/tokens' });
+    await waitFor(() => expect(asked).toBe(true));
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Connected clients' })).toBeNull(),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Tokens', level: 1 })).toBeTruthy();
+  });
+
+  it('still shows an error other than 404', async () => {
+    server.use(
+      http.get('/api/tokens', () => HttpResponse.json([])),
+      http.get('/api/oauth/grants', () =>
+        HttpResponse.json({ error: { code: 'forbidden', message: 'nope' } }, { status: 403 }),
+      ),
+    );
+    renderWithApp(<TokensPage />, { route: '/tokens' });
+    expect(await screen.findByRole('heading', { name: 'Connected clients' })).toBeTruthy();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
 });
