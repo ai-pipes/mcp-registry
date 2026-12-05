@@ -376,6 +376,26 @@ func TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine(t *te
 	}
 }
 
+// Options.ExtraPorts are published on 127.0.0.1 too, each at its own host port, which PortURL names.
+func TestAppArgsPublishTheExtraPortsOnTheLoopback(t *testing.T) {
+	s := &Stack{app: "compat-x-app", network: "compat-x", id: "x", port: 4321, cport: 3000, extra: map[int]int{9464: 5555, 9100: 5556}}
+	line := strings.Join(s.appArgs("run", "img", nil), " ")
+	for _, want := range []string{"-p 127.0.0.1:4321:3000 -p 127.0.0.1:5556:9100 -p 127.0.0.1:5555:9464 "} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the arguments lack %q: %q", want, line)
+		}
+	}
+	if got := s.PortURL(9464); got != "http://127.0.0.1:5555" {
+		t.Errorf("PortURL(9464) = %q", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("PortURL of a port not in ExtraPorts did not panic")
+		}
+	}()
+	_ = s.PortURL(1234)
+}
+
 func TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver(t *testing.T) {
 	s := &Stack{app: "compat-x-app", network: "compat-x", id: "x", port: 4321, cport: 3000, cli: "mcp-registry"}
 	if line := strings.Join(s.appArgs("run", "img", nil), " "); strings.Contains(line, "--dns") {

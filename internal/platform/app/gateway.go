@@ -45,6 +45,7 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 		PublicURL:        strings.TrimRight(rt.Config.PublicURL, "/"),
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
 		BaseContext:      rt.CallsContext,
+		Metrics:          rt.Metrics,
 	}
 	// MCP_MAX_CONCURRENT_PER_USER: 0 is no cap, so no limiter at all.
 	if n := rt.Config.MCPMaxConcurrentPerUser; n > 0 {

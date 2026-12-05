@@ -75,3 +75,27 @@ func TestTheGatewayCapsCallsInFlightPerPersonFromTheConfiguration(t *testing.T) 
 		t.Fatalf("limiter %T, want *infra.ConcurrencyLimiter with limit 3", gw.deps.Concurrency)
 	}
 }
+
+// countingMetrics is a kernel.Metrics with an identity.
+type countingMetrics struct {
+	kernel.Metrics
+	id int
+}
+
+// The gateway and identity count into the process's one Runtime.Metrics (the registry METRICS_PORT
+// serves); nothing builds its own.
+func TestTheModulesCountIntoTheRuntimesMetrics(t *testing.T) {
+	rt := bareRuntime(t)
+	m := &countingMetrics{Metrics: kernel.NoMetrics, id: 1}
+	rt.Metrics = m
+	id := newIdentityWiring(rt)
+	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 3})
+	con := newConnectionsWiring(rt, id, cat)
+	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
+	if gw.deps.Metrics != kernel.Metrics(m) {
+		t.Errorf("the gateway's metrics are %T, not Runtime.Metrics", gw.deps.Metrics)
+	}
+	if id.deps.Metrics != kernel.Metrics(m) {
+		t.Errorf("identity's metrics are %T, not Runtime.Metrics", id.deps.Metrics)
+	}
+}

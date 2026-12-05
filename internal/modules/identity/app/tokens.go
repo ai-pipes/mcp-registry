@@ -175,6 +175,7 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 			}
 		}
 		if !allowed {
+			kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterTokenAuth)
 			return domain.Principal{}, domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
 		}
 		if challenge != "" {

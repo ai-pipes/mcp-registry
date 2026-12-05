@@ -38,12 +38,17 @@
 #                           is a leaf the infra layers may import; domain, app, http and module roots
 #                           never; it imports kernel and pgx only
 #
+#   prometheus-outside-metrics  the Prometheus client is used by platform-metrics (internal/platform/
+#                           metrics) alone; no module layer imports platform-metrics (the composition
+#                           hands it to the modules as kernel.Metrics). depguard (.golangci.yml) also
+#                           keeps the composition from importing the client
+#
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
 #                           kernel.UpstreamClient interface. It imports kernel and the MCP SDK, which
 #                           the composition and this package are the only code to use today
 #
-# Platform components: the leaves (httpx, outbox, auditlog, logging, db, netguard), migrate and pgtest (support),
+# Platform components: the leaves (httpx, outbox, auditlog, logging, db, netguard), metrics, migrate and pgtest (support),
 # upstream (the client of upstream MCP servers) and `platform`, the composition (everything else in
 # internal/platform), which may depend on anything.
 # The components do not overlap; a package of internal/platform that no component lists is reported
@@ -97,6 +102,10 @@ vendors:
       - github.com/santhosh-tekuri/jsonschema/v6/**
   testcontainers:
     in: github.com/testcontainers/**
+  # The Prometheus client (and its own modules): platform-metrics only. depguard holds the
+  # composition to it as well (platform has anyVendorDeps).
+  prometheus:
+    in: github.com/prometheus/**
 
 components:
   kernel:
@@ -124,6 +133,11 @@ components:
     in: platform/logging/**
   platform-db:
     in: platform/db/**
+  # The Prometheus metrics (kernel.Metrics and the /metrics handler): the only importer of the
+  # Prometheus client. Not a leaf: no module layer imports it; the composition hands it to the
+  # modules as kernel.Metrics. It reads the outbox's pending rows through platform-outbox.
+  platform-metrics:
+    in: platform/metrics/**
   # The address check of UPSTREAM_DENY_PRIVATE (a net.Dialer Control): the infra layers' and the
   # upstream client's, standard library only.
   platform-netguard:
@@ -235,6 +249,14 @@ deps:
   platform-netguard:
     mayDependOn:
       - platform-netguard
+  platform-metrics:
+    mayDependOn:
+      - platform-metrics
+      - platform-outbox
+      - platform-pgtest
+    canUse:
+      - pgx
+      - prometheus
   platform-upstream:
     mayDependOn:
       - platform-upstream

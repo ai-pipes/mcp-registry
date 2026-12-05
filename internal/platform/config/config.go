@@ -43,6 +43,7 @@ type OIDCClient struct {
 // Config is the validated configuration.
 type Config struct {
 	Port                     int
+	MetricsPort              int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
 	DatabaseURL              Secret // may carry a password
 	DatabasePassword         Secret // from PGPASSWORD_FILE; the zero value when unset
 	DBPoolMax                int32
@@ -98,6 +99,10 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	var cfg Config
 
 	cfg.Port = portVar(set, &c)
+	cfg.MetricsPort = intVar(set, "METRICS_PORT", 0, 1, 65535, &c)
+	if cfg.MetricsPort != 0 && cfg.MetricsPort == cfg.Port {
+		c.add("METRICS_PORT", "must differ from PORT")
+	}
 	cfg.DatabaseURL = NewSecret(requiredVar(set, "DATABASE_URL", &c))
 	if pw, ok := fromFile(set, "PGPASSWORD", readFile, &c); ok {
 		cfg.DatabasePassword = NewSecret(pw)
