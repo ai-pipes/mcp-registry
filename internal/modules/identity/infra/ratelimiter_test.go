@@ -34,7 +34,7 @@ func (c *stepClock) add(ms int64) {
 
 func expectHit(t *testing.T, l *Limiter, key string, allowed bool, retry int) {
 	t.Helper()
-	a, r := l.Hit(key)
+	a, r, _ := l.Hit(key)
 	if a != allowed || r != retry {
 		t.Fatalf("Hit(%q) = (%v, %d), want (%v, %d)", key, a, r, allowed, retry)
 	}
@@ -58,9 +58,34 @@ func TestLimiterAllowsLimitHitsThenLocks(t *testing.T) {
 	c.set(60_000) // window passed but still locked
 	expectHit(t, l, "k", false, 60)
 	c.set(120_001)
-	a, _ := l.Hit("k")
+	a, _, _ := l.Hit("k")
 	if !a {
 		t.Fatal("lock should have ended")
+	}
+}
+
+// lockedNow marks only the hit that locks the key: not the allowed ones before it, not the refused
+// ones while the lock lasts, and again the hit that locks it the next time.
+func TestLimiterReportsTheHitThatLocks(t *testing.T) {
+	c := newStepClock()
+	l := NewLimiter(2, 60, 60, c)
+	var locked []int
+	hit := func(n int) {
+		for i := 0; i < n; i++ {
+			if _, _, now := l.Hit("k"); now {
+				locked = append(locked, i)
+			}
+		}
+	}
+	hit(5)
+	if len(locked) != 1 || locked[0] != 2 {
+		t.Fatalf("lockedNow at hits %v, want only the third", locked)
+	}
+	locked = nil
+	c.set(60_001)
+	hit(3)
+	if len(locked) != 1 || locked[0] != 2 {
+		t.Fatalf("after the lock ended: lockedNow at hits %v, want only the third", locked)
 	}
 }
 
@@ -78,7 +103,7 @@ func TestLimiterKeysAreIndependentAndResetClears(t *testing.T) {
 	l := NewLimiter(1, 60, 60, newStepClock())
 	expectHit(t, l, "a", true, 0)
 	expectHit(t, l, "b", true, 0)
-	if a, _ := l.Hit("a"); a {
+	if a, _, _ := l.Hit("a"); a {
 		t.Fatal("a should be locked")
 	}
 	l.Reset("a")
@@ -113,10 +138,10 @@ func TestLimiterIsBoundedAndEvictsOldest(t *testing.T) {
 		t.Fatalf("size = %d, want 100", l.Size())
 	}
 	l.Hit("k109")
-	if a, _ := l.Hit("k109"); a {
+	if a, _, _ := l.Hit("k109"); a {
 		t.Fatal("k109 should be at its limit")
 	}
-	if a, _ := l.Hit("k0"); !a {
+	if a, _, _ := l.Hit("k0"); !a {
 		t.Fatal("k0 was evicted and must start fresh")
 	}
 }
@@ -211,7 +236,7 @@ func TestLimiterIsSafeForConcurrentUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 10; i++ {
-				if a, _ := l.Hit("shared"); a {
+				if a, _, _ := l.Hit("shared"); a {
 					mu.Lock()
 					allowed++
 					mu.Unlock()

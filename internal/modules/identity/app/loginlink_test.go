@@ -548,9 +548,9 @@ type failingUsers struct {
 	upsertErr, listErr error
 }
 
-func (u failingUsers) UpsertFromLogin(ctx2 context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
+func (u failingUsers) UpsertFromLogin(ctx2 context.Context, in app.UpsertLogin, audit app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	if u.upsertErr != nil {
-		return domain.User{}, u.upsertErr
+		return app.UpsertedUser{}, u.upsertErr
 	}
 	return u.UserRepository.UpsertFromLogin(ctx2, in, audit)
 }

@@ -57,9 +57,9 @@ type fakeLimiter struct {
 	Hits       []string
 }
 
-func (l *fakeLimiter) Hit(key string) (bool, int) {
+func (l *fakeLimiter) Hit(key string) (bool, int, bool) {
 	l.Hits = append(l.Hits, key)
-	return !l.Deny, l.RetryAfter
+	return !l.Deny, l.RetryAfter, false
 }
 func (l *fakeLimiter) Check(string) (bool, int) { return !l.Deny, l.RetryAfter }
 
@@ -176,7 +176,7 @@ func (r fakeUsers) FindBySub(_ context.Context, sub string) (*domain.User, error
 	return nil, nil
 }
 
-func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
+func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	at := in.At
 	for _, u := range r.s.users {
 		if u.OIDCSub == in.Claims.Sub {
@@ -185,11 +185,11 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 			next.Groups = slices.Clone(in.Claims.Groups)
 			next.LastLoginAt = &at
 			next.AccessSuspendedAt = nil
-			if err := r.s.commit(auditOf(audit, next)); err != nil {
-				return domain.User{}, err
+			if err := r.s.commit(auditOf(audit, app.UpsertedUser{User: next})); err != nil {
+				return app.UpsertedUser{}, err
 			}
 			*u = next
-			return *u, nil
+			return app.UpsertedUser{User: *u}, nil
 		}
 	}
 	u := &domain.User{
@@ -197,12 +197,12 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 		Email: in.Claims.Email, Groups: slices.Clone(in.Claims.Groups), Role: in.Role,
 		CreatedAt: at, LastLoginAt: &at,
 	}
-	if err := r.s.commit(auditOf(audit, *u)); err != nil {
-		return domain.User{}, err
+	if err := r.s.commit(auditOf(audit, app.UpsertedUser{User: *u, Inserted: true})); err != nil {
+		return app.UpsertedUser{}, err
 	}
 	r.s.nextID++
 	r.s.users = append(r.s.users, u)
-	return *u, nil
+	return app.UpsertedUser{User: *u, Inserted: true}, nil
 }
 
 func (r fakeUsers) List(context.Context) ([]domain.User, error) {

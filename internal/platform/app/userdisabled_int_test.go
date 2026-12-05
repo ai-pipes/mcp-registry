@@ -27,12 +27,13 @@ func TestDisablingAndConnectingAreDatedOnTheDatabaseClock(t *testing.T) {
 	ahead := kernel.FixedClock{T: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)}
 	ids := idinfra.NewPg(pool, ahead)
 	email := "dana@example.com"
-	dana, err := ids.Users.UpsertFromLogin(ctx, idapp.UpsertLogin{
+	upserted, err := ids.Users.UpsertFromLogin(ctx, idapp.UpsertLogin{
 		Claims: iddomain.OIDCClaims{Sub: "dana", Name: "Dana", Email: &email}, Role: iddomain.RoleMember, At: ahead.T,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dana := upserted.User
 	store := coninfra.NewPg(pool).Connections
 	connect := func(server string, processNow time.Time) {
 		c := condomain.ConnectPAT(condomain.PATConnect{UserID: dana.ID, Server: server, Token: condomain.NewSealed([]byte("sealed")), IssuedFor: "fp", Now: processNow})
