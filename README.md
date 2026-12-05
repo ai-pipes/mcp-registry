@@ -171,7 +171,15 @@ curl http://localhost:3000/healthz   # ok
 
 The port stays closed until the embedding model is loaded (a couple of seconds, at most 2 minutes), so `curl` right after `up` can be refused. Wait until `docker compose ps` shows the app as `healthy`, or retry.
 
-Compose runs the app and `pgvector/pgvector:pg17`; Postgres is not published. Migrations run on startup. A prebuilt image is published to `ghcr.io/ai-pipes/mcp-registry` for tagged releases.
+Compose runs the app and `pgvector/pgvector:pg17` (pinned by the digest of its multi-arch index, so every start runs the same Postgres image; Dependabot proposes new digests); Postgres is not published. Migrations run on startup. A prebuilt image is published to `ghcr.io/ai-pipes/mcp-registry` for tagged releases.
+
+Both compose files (`docker-compose.yml` and `quickstart.compose.yml`) harden the containers:
+
+- **app**: `read_only: true` (the server keeps its state in Postgres and logs to stdout; nothing it runs, the embedding model included, writes to its filesystem, so there is no `tmpfs`), `cap_drop: [ALL]` (it runs as uid 1000 and listens on port 3000, which needs no capability) and `no-new-privileges:true` (no setuid binary can raise a process's privileges; the image also strips the setuid bits). A compromised process cannot change the image's files, plant something that survives a restart in the container, or gain root.
+- **db**: `no-new-privileges:true`. Postgres keeps its capabilities and a writable filesystem: its entrypoint takes ownership of the data directory and drops from root to `postgres`, and the server writes `/var/run/postgresql`.
+- **init** (quick start only): `cap_drop: [ALL]` and `no-new-privileges:true`. It runs as root in a volume root owns, so writing and `chmod`-ing its own files needs no capability.
+
+If you add mounts of your own to the app (for example a file to read with `create-server --json`), mount them read-only; pass a file to the CLI on stdin instead (`--json /dev/stdin`, see [A server with a shared key](#a-server-with-a-shared-key-shared_secret)).
 
 ### Probes
 
@@ -433,9 +441,11 @@ For an MCP server protected by one API key: auth mode `shared_secret`, header e.
 Servers can also be created from a JSON file (`ServerInput` in `packages/contracts/src/servers.ts`); the secret is read from stdin or an environment variable, never from the command line:
 
 ```sh
-docker compose exec -T app mcp-registry create-server --json /path/in/container/server.json \
-  --as <admin-sub> --secret-env UPSTREAM_KEY
+docker compose exec -T -e UPSTREAM_KEY app mcp-registry create-server --json /dev/stdin \
+  --as <admin-sub> --secret-env UPSTREAM_KEY < server.json
 ```
+
+The app's filesystem is read-only, so the file arrives on stdin; `-e UPSTREAM_KEY` hands your shell's value of the variable to the command (and only to it).
 
 ## Operations
 

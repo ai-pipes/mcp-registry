@@ -8,6 +8,11 @@ services:
     # The server stops within 10 s of SIGTERM (requests in flight finish first); Docker's default
     # wait is also 10 s, so give it a margin before the kill.
     stop_grace_period: 15s
+    # The server writes nothing to its filesystem (state is in Postgres, logs go to stdout), runs as
+    # uid 1000 and needs no Linux capability; no setuid binary can raise its privileges.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     env_file: ${ENV_FILE:-.env}
     environment:
       # The container always listens on 3000; PORT in .env picks the host port below.
@@ -22,8 +27,12 @@ services:
         condition: service_healthy
 
   db:
-    image: pgvector/pgvector:pg17
+    # Pinned by the digest of its multi-arch index (Dependabot's docker-compose entry proposes new ones).
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     restart: unless-stopped
+    # Not read-only and with its capabilities: the entrypoint chowns the data directory and drops
+    # from root to `postgres`, and Postgres writes /var/run/postgresql.
+    security_opt: ['no-new-privileges:true']
     environment:
       POSTGRES_USER: mcp
       POSTGRES_DB: mcp

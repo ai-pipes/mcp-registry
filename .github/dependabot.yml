@@ -34,6 +34,14 @@ updates:
       # updates (1.27.x), move to the next Go release (1.28) by hand together with go.mod and CI.
       - dependency-name: golang
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
+  # The compose files' Postgres image (docker-compose.yml, quickstart.compose.yml), pinned by the
+  # digest of the multi-arch index of pgvector/pgvector:pg17: Dependabot proposes new digests of
+  # that tag. compat/harness/stack.go (dbImage) and internal/platform/pgtest (image) pin the same
+  # digest as Go constants (not watched): change them in the same PR.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
   # The root Go module: the server, the compat suite and the tools.
   # A bump of a module the server links stays red (tools/notices tests in make go-verify) until a
   # maintainer pushes regenerated notices to the PR: `go run ./tools/notices go` (CONTRIBUTING.md,

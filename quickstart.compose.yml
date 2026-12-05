@@ -31,10 +31,15 @@ name: mcp-registry
 
 services:
   init:
-    image: pgvector/pgvector:pg17
+    # Pinned by the digest of its multi-arch index (Dependabot's docker-compose entry proposes new ones).
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     restart: 'no'
     # Runs as root to write the volume. Files are 0444 (readable by `postgres` and by the app's
     # user (uid 1000), writable by nobody) in a 0755 directory; existing files are never touched.
+    # It needs no capability: root owns the volume's directory and the files it writes, so the
+    # writes and chmods are an owner's (no DAC_OVERRIDE, FOWNER or CHOWN).
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     entrypoint: ['/bin/sh', '-ec']
     command:
       - |
@@ -53,8 +58,11 @@ services:
       - secrets:/secrets
 
   db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     restart: unless-stopped
+    # Not read-only and with its capabilities: the entrypoint chowns the data directory and drops
+    # from root to `postgres`, and Postgres writes /var/run/postgresql.
+    security_opt: ['no-new-privileges:true']
     environment:
       POSTGRES_USER: mcp
       POSTGRES_DB: mcp
@@ -78,6 +86,11 @@ services:
     # The server stops within 10 s of SIGTERM (requests in flight finish first); Docker's default
     # wait is also 10 s, so give it a margin before the kill.
     stop_grace_period: 15s
+    # The server writes nothing to its filesystem (state is in Postgres, logs go to stdout), runs as
+    # uid 1000 and needs no Linux capability; no setuid binary can raise its privileges.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     environment:
       PORT: '3000'
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}

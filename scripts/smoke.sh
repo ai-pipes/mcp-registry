@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of the docker compose deployment:
 #   build and start (app + Postgres + a fake upstream MCP server, scripts/smoke.compose.yml)
-#   → /healthz = ok → the image's HEALTHCHECK reports healthy → the UI at / with its CSP → container checks
-#   → CLI: create-user (admin), create-token, create-server (shared_secret; the secret on stdin)
+#   → /healthz = ok → the image's HEALTHCHECK reports healthy → the UI at / with its CSP → container
+#     checks (non-root, read-only root filesystem, no capabilities, no-new-privileges, db unpublished)
+#   → CLI: create-user (admin), create-token, create-server (shared_secret; JSON on stdin, the
+#     secret through --secret-env)
 #     and sync → MCP over HTTP with the token: search_tools → describe_tool → call_tool
 #   → the upstream got the secret header on every request, the client and the app logs never
-#     saw the secret → GET /metrics on METRICS_PORT counts the call → docker compose down -v.
+#     saw the secret → GET /metrics on METRICS_PORT counts the call → the embedder loaded on the
+#     read-only filesystem → docker compose down -v.
 # Runs as its own compose project with its own env file and port, so it never touches a
 # deployment started from .env in the same checkout. With SMOKE_IMAGE=<image> the app runs from
 # that prebuilt image (scripts/smoke.prebuilt.compose.yml) instead of being built here; the image
@@ -32,7 +35,7 @@ TOOL_REF="smoke.echo"
 read -r -a CLI <<<"${SMOKE_CLI:-mcp-registry}"
 [ "${#CLI[@]}" -gt 0 ] || { echo "SMOKE_CLI is empty" >&2; exit 2; }
 
-# The upstream's shared key: it reaches the app only through the CLI's stdin.
+# The upstream's shared key: it reaches the app only through the environment of the one CLI command.
 SMOKE_UPSTREAM_SECRET="$(openssl rand -hex 24)"
 export SMOKE_UPSTREAM_SECRET
 
@@ -139,6 +142,16 @@ step "container checks"
 uid="$(compose exec -T app id -u)"
 [ "$uid" != "0" ] || fail "app runs as root"
 echo "app uid: ${uid}"
+app_id="$(compose ps -q app)"
+[ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$app_id")" = "true" ] || fail "the app's root filesystem is writable"
+# /tmp is the one place uid 1000 could write on a writable root filesystem.
+compose exec -T app sh -c ': > /tmp/probe' 2>/dev/null && fail "the app could write to /tmp"
+[ "$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$app_id")" = '["ALL"]' ] || fail "the app keeps Linux capabilities"
+[ "$(compose exec -T app sh -c 'grep ^CapEff /proc/1/status' | tr -d '\r' | awk '{print $2}')" = "0000000000000000" ] ||
+  fail "the app process has effective capabilities"
+docker inspect -f '{{json .HostConfig.SecurityOpt}}' "$app_id" | grep -q 'no-new-privileges:true' ||
+  fail "the app does not set no-new-privileges"
+echo "app: read-only root filesystem, no capabilities, no-new-privileges"
 # `compose port` prints nothing, ":0" or (newer Compose) "invalid IP:0" for an unpublished port;
 # `docker port` lists every published port of the container, so it must be empty.
 db_port="$(compose port db 5432 2>/dev/null || true)"
@@ -165,13 +178,14 @@ printf '%s\n' "$token_output" | sed -n '2p' |
 echo "token: ${SMOKE_TOKEN:0:10}… (connect command printed)"
 export SMOKE_TOKEN
 
-step "CLI: create-server (shared_secret, secret on stdin) and sync"
+step "CLI: create-server (shared_secret, JSON on stdin, secret through --secret-env) and sync"
 server_json='{"slug":"smoke","name":"Smoke upstream","description":"Fake upstream of the smoke test",
   "url":"http://upstream:8080/mcp","access":{"kind":"all"},
   "auth":{"kind":"shared_secret","header":"X-Smoke-Key","template":"Key {secret}"}}'
-printf '%s' "$server_json" | compose exec -T app sh -c 'cat > /tmp/smoke-server.json'
-created="$(printf '%s' "$SMOKE_UPSTREAM_SECRET" |
-  cli create-server --json /tmp/smoke-server.json --as smoke-admin 2>&1)" ||
+# The app's filesystem is read-only, so the JSON arrives on stdin and the secret through
+# --secret-env (-e NAME passes this shell's value to the command only, never an argument).
+created="$(printf '%s' "$server_json" | compose exec -T -e SMOKE_UPSTREAM_SECRET app "${CLI[@]}" \
+  create-server --json /dev/stdin --as smoke-admin --secret-env SMOKE_UPSTREAM_SECRET 2>&1)" ||
   fail "create-server failed: ${created}"
 echo "$created"
 grep -qF "$SMOKE_UPSTREAM_SECRET" <<<"$created" && fail "create-server printed the secret"
@@ -212,3 +226,9 @@ grep -q '^mcp_registry_build_info{version="[^"]*"} 1' <<<"$metrics" || fail "no 
 grep -q '^mcp_registry_calls_total{outcome="ok",server="smoke"} [1-9]' <<<"$metrics" ||
   fail "the call_tool of the smoke is not counted in mcp_registry_calls_total"
 echo "metrics: build info and the smoke's call counted"
+
+step "the read-only app loaded its embedding model (nothing it needs writes to its filesystem)"
+app_log="$(compose logs --no-color app)"
+grep -q 'local embedder unavailable' <<<"$app_log" && fail "the local embedder did not load on the read-only filesystem"
+grep -qiE 'read-only file system|EROFS' <<<"$app_log" && fail "the app log reports a write to its read-only filesystem"
+echo "embedder: loaded; no write refused in the app log"
