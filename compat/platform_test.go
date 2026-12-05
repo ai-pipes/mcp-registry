@@ -121,11 +121,19 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 		t.Fatalf("index.html references no /assets/*.js file: %q", index.Body)
 	}
 
+	// Decided ready-live-probes: the probes answer 200; on the reference they are unknown paths
+	// (the plain 404 without Accept text/html).
+	probeStatus := 404
+	if s.Fixed(harness.DevReadyLiveProbes) {
+		probeStatus = 200
+	}
 	cases := []struct {
 		name   string
 		req    func() harness.Response
 		status int
 	}{
+		{"readyz", func() harness.Response { return anon.Do(t, "GET", "/readyz", nil) }, probeStatus},
+		{"livez", func() harness.Response { return anon.Do(t, "GET", "/livez", nil) }, probeStatus},
 		// Every response carries X-Request-Id, the foreign-Host refusal on /mcp included
 		// (request-id-on-refusals; 1.x sent none there).
 		{"index", func() harness.Response { return index }, 200},
@@ -184,6 +192,59 @@ func TestPlatformHealthz(t *testing.T) {
 	assertMediaType(t, "healthz", r.Header.Get("Content-Type"), "text/plain", "utf-8")
 	if t.Failed() {
 		t.FailNow()
+	}
+}
+
+// TestPlatformProbes judges the orchestrator's probes (decided ready-live-probes). It runs on the
+// shared stack after a sign-in, like TestPlatformHealthz, so a stall right after the boot has ended
+// before the probes are asserted strictly. The failing sides of /readyz (the database down, a
+// shutdown begun) cannot be produced on a shared stack: the Go tests judge them
+// (internal/platform/httpx/probes_int_test.go, TestReadyzFailsOnceTheShutdownBegins in
+// internal/platform/app).
+func TestPlatformProbes(t *testing.T) {
+	s := harness.Shared(t)
+	s.Admin(t)
+	anon := s.Anonymous()
+	const html = "Accept: text/html"
+	for _, probe := range []string{"/readyz", "/livez"} {
+		t.Run(probe, func(t *testing.T) {
+			plain := anon.Do(t, "GET", probe, nil)
+			withHTML := anon.Do(t, "GET", probe, nil, html)
+			head := anon.Do(t, "HEAD", probe, nil)
+			sub := anon.Do(t, "GET", probe+"/x", nil, html)
+			post := anon.Do(t, "POST", probe, nil)
+			assertSecurityHeaders(t, probe, plain)
+			assertSecurityHeaders(t, probe+" with Accept text/html", withHTML)
+			if post.Status != 404 || string(post.Body) != "Not found" {
+				t.Errorf("POST %s: %d %.100q", probe, post.Status, post.Body)
+			}
+			if !s.Fixed(harness.DevReadyLiveProbes) {
+				// The reference: a path of the web UI, the shell with Accept text/html (a subpath
+				// too), the plain 404 without.
+				if plain.Status != 404 || string(plain.Body) != "Not found" {
+					t.Errorf("GET %s: %d %.100q", probe, plain.Status, plain.Body)
+				}
+				for what, r := range map[string]harness.Response{probe: withHTML, probe + "/x": sub} {
+					if r.Status != 200 || !strings.Contains(string(r.Body), `<div id="root">`) {
+						t.Errorf("GET %s with Accept text/html: %d %.100q", what, r.Status, r.Body)
+					}
+					assertMediaType(t, what, r.Header.Get("Content-Type"), "text/html", "utf-8")
+				}
+				return
+			}
+			for what, r := range map[string]harness.Response{"GET": plain, "GET with Accept text/html": withHTML} {
+				if r.Status != 200 || string(r.Body) != "ok" {
+					t.Errorf("%s %s: %d %.100q", what, probe, r.Status, r.Body)
+				}
+				assertMediaType(t, what+" "+probe, r.Header.Get("Content-Type"), "text/plain", "utf-8")
+			}
+			if head.Status != 200 || len(head.Body) != 0 {
+				t.Errorf("HEAD %s: %d, %d body bytes", probe, head.Status, len(head.Body))
+			}
+			if sub.Status != 404 || string(sub.Body) != "Not found" {
+				t.Errorf("GET %s/x with Accept text/html: %d %.100q, want the plain 404, never the shell", probe, sub.Status, sub.Body)
+			}
+		})
 	}
 }
 

@@ -58,6 +58,8 @@ const (
 	// DevLocalGroups: local groups (/api/groups, create-user --group); a local: name from the
 	// identity provider or among a service account's groups is not a group.
 	DevLocalGroups Deviation = "local-groups"
+	// DevReadyLiveProbes: GET /readyz and GET /livez are the orchestrator's probes on the main port.
+	DevReadyLiveProbes Deviation = "ready-live-probes"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -66,6 +68,7 @@ var AllDeviations = []DeviationInfo{
 	{DevAuditContext, "GET /api/audit answers id, at, actorId, action, target and meta per record and ignores actor, action, from and to -> every record also has ip, requestId and via (null where there is none; an admin's REST action has via session and the client's address), actor (a UUID), action (exact, at most 100 characters), from and to (inclusive, ISO date-times with an offset, to not before from) filter the list, a bad one is 422 invalid_request"},
 	{DevAuditLoginChanges, "an OIDC sign-in writes auth.login (and auth.access_restored) only, and a token lockout writes nothing -> the first sign-in also writes user.create (actor and target the person, meta {sub, via: oidc}), a later one user.role_changed {from, to} and user.groups_changed {added, removed} (sorted, at most 50 names a side, truncated: true when cut) when they changed, in the sign-in's transaction, and the failed sk_ check that locks an address out writes auth.token_ip_locked (no actor or target, the address as ip, meta {retryAfterSec}), at most 60 a minute per process"},
 	{DevLocalGroups, "/api/groups is an unknown path, create-user --group is a bad invocation (exit 2) and a group name local:<x> from the identity provider's claim or among a service account's groups counts like any group -> admins manage local groups under /api/groups (GET list with members, POST {name} 201 or 409 group_exists, DELETE /{id} 204, PUT /{id}/members {userIds} 204, GET /known; a member 403), create-user --group local:<name> adds the person (creating the group), a member's local groups are among their groups (server access, /api/auth/me), and local: names from the claim or a service account's groups are dropped (PUT /api/users/:id/groups with one is 422)"},
+	{DevReadyLiveProbes, "/readyz and /livez are paths of the web UI (the shell with Accept text/html, else the plain 404) -> GET and HEAD /readyz answer \"ok\" 200 or \"fail\" 503 (the database within 1 s, and fail from the start of a shutdown), /livez always \"ok\" 200, both text/plain with the security headers, and neither they nor their subpaths are ever the shell"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

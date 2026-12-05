@@ -129,7 +129,7 @@ func TestModuleRoutesAndPrefixesAreServedBeforeStaticFilesAndTheShell(t *testing
 			w.Header().Set("X-Param", httpx.PathParam(r, "id"))
 		})},
 		{Method: "GET", Path: "/hello.txt", Handler: say("route")},
-	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}})
+	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}}, nil)
 
 	for _, tc := range []struct {
 		method, path string

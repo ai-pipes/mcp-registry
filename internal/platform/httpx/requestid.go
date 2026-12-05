@@ -22,6 +22,9 @@ type reqState struct {
 	id     string
 	ip     string
 	logger *slog.Logger
+	// userID and tokenID name who made the request once a guard has resolved it
+	// (SetLogIdentity); empty for an anonymous request.
+	userID, tokenID string
 }
 
 func stateOf(r *http.Request) *reqState {
@@ -35,6 +38,16 @@ func RequestIDOf(r *http.Request) string {
 		return s.id
 	}
 	return ""
+}
+
+// SetLogIdentity names the person (and the sk_ token, empty for a session) behind the request in
+// its access record. The identity guards call it once they have resolved the principal; the slot
+// is created by RequestID, so a request derived with WithContext still reaches it. Outside that
+// middleware it does nothing. The ids are database ids, never a credential.
+func SetLogIdentity(r *http.Request, userID, tokenID string) {
+	if s := stateOf(r); s != nil {
+		s.userID, s.tokenID = userID, tokenID
+	}
 }
 
 func newRequestID() string {
@@ -111,7 +124,8 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // RequestID assigns each request a UUID (header X-Request-Id on every response, also refusals)
 // and writes one access log record per request after the response: message "request", fields
-// reqId, method, path (URL path only), status, ms, ip. Headers, query strings and bodies never
+// reqId, method, path (URL path only), status, ms, ip, userId and tokenId (SetLogIdentity; empty
+// for an anonymous request, tokenId also for a session). Headers, query strings and bodies never
 // reach the log. A panic in the handlers further in is logged (the type and the call frames, never the value or the message) and
 // answered with a 500 "internal" carrying only the security headers and the request id; when the
 // response has already started the connection is aborted instead (a clean end would look like a
@@ -145,6 +159,8 @@ func RequestID(logger *slog.Logger) Middleware {
 					"status", rec.status,
 					"ms", int64(time.Since(start).Seconds()*1000+0.5),
 					"ip", st.ip,
+					"userId", st.userID,
+					"tokenId", st.tokenID,
 				)
 				if abort {
 					panic(http.ErrAbortHandler)

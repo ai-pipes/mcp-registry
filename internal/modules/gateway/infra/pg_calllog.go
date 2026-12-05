@@ -26,17 +26,22 @@ var _ app.CallLog = (*pgCallLog)(nil)
 
 // Record inserts one row. started_at has millisecond precision (the reference stores a JavaScript
 // Date; the REST cursor round-trips through a three-decimal string, so a finer stored value would
-// skip or repeat rows), duration_ms is an integer of at least zero, a session has no token (NULL).
+// skip or repeat rows), duration_ms is an integer of at least zero, a session has no token (NULL),
+// a call without a request id has none (NULL).
 func (l *pgCallLog) Record(ctx context.Context, e app.CallLogEntry) error {
-	var token any
-	if e.TokenID != "" {
-		token = e.TokenID
-	}
 	_, err := l.pool.Exec(ctx, `insert into gateway.calls
-      (user_id, token_id, server, tool, started_at, duration_ms, outcome)
-    values ($1, $2, $3, $4, $5, $6, $7)`,
-		e.UserID, token, e.Server, e.Tool, ms(e.StartedAt), durationMs(e.DurationMs), string(e.Outcome))
+      (user_id, token_id, server, tool, started_at, duration_ms, outcome, request_id)
+    values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		e.UserID, nullIfEmpty(e.TokenID), e.Server, e.Tool, ms(e.StartedAt), durationMs(e.DurationMs), string(e.Outcome), nullIfEmpty(e.RequestID))
 	return err
+}
+
+// nullIfEmpty is NULL for "" and the text otherwise.
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // durationMs fits the integer column: never negative, never beyond int32.
@@ -58,7 +63,7 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		return "$" + strconv.Itoa(len(args))
 	}
 	sb.WriteString(`select id::text as id, user_id::text, token_id::text, server, tool,
-      started_at, duration_ms, outcome
+      started_at, duration_ms, outcome, request_id
     from gateway.calls
     where true`)
 	if f.UserID != nil {
@@ -91,10 +96,11 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		var (
 			r       app.CallRecord
 			token   *string
+			reqID   *string
 			started time.Time
 			outcome string
 		)
-		if err := rows.Scan(&r.ID, &r.UserID, &token, &r.Server, &r.Tool, &started, &r.DurationMs, &outcome); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &token, &r.Server, &r.Tool, &started, &r.DurationMs, &outcome, &reqID); err != nil {
 			return nil, err
 		}
 		o, ok := domain.ParseOutcome(outcome)
@@ -104,6 +110,9 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		r.Outcome = o
 		if token != nil {
 			r.TokenID = *token
+		}
+		if reqID != nil {
+			r.RequestID = *reqID
 		}
 		r.StartedAt = ms(started)
 		out = append(out, r)

@@ -612,7 +612,32 @@ func TestGatewayCall(t *testing.T) {
 		}
 		rows.Close()
 		slices.Sort(cols)
-		if want := []string{"duration_ms", "id", "outcome", "server", "started_at", "token_id", "tool", "user_id"}; !slices.Equal(cols, want) {
+		want := []string{"duration_ms", "id", "outcome", "server", "started_at", "token_id", "tool", "user_id"}
+		if s.Fixed(harness.DevMigrations23) {
+			// 0017_call_request_id.sql: each row names the HTTP request of its call, a distinct
+			// request id per call (an id, never an argument).
+			want = []string{"duration_ms", "id", "outcome", "request_id", "server", "started_at", "token_id", "tool", "user_id"}
+			ids := map[string]bool{}
+			rows, err := s.DB.Query(t.Context(), `select coalesce(request_id, '') from gateway.calls where server = $1 order by id`, e.slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if !requestID.MatchString(id) {
+					t.Errorf("a call log row has the request id %q", id)
+				}
+				ids[id] = true
+			}
+			rows.Close()
+			if len(ids) != 3 {
+				t.Errorf("three calls carry %d distinct request ids", len(ids))
+			}
+		}
+		if !slices.Equal(cols, want) {
 			t.Fatalf("gateway.calls has the columns %v, want %v", cols, want)
 		}
 		got := gwRows(t, s, e.slug)

@@ -127,7 +127,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(rt.Config, rt.Logger, nil, t.TempDir(), asm.routes, asm.prefixes)
+	h := handler(rt.Config, rt.Logger, nil, t.TempDir(), asm.routes, asm.prefixes, nil)
 	return &wiringEnv{w: w, c: cw, con: cn, h: h, audit: au, logs: logs}
 }
 

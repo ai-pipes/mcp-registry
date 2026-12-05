@@ -55,8 +55,10 @@ func PrincipalOf(r *http.Request) (Principal, bool) {
 }
 
 // withPrincipal stores p for PrincipalOf and sets the audit context's Via by the way p
-// authenticated (session or token), so the audit records of the request say how it came in.
+// authenticated (session or token), so the audit records of the request say how it came in; the
+// request's access record names the person and the token (httpx.SetLogIdentity).
 func withPrincipal(r *http.Request, p Principal) *http.Request {
+	httpx.SetLogIdentity(r, p.UserID, p.TokenID)
 	ctx := context.WithValue(r.Context(), principalKey{}, p)
 	return r.WithContext(kernel.WithAuditVia(ctx, auditVia(p.Via)))
 }
@@ -114,7 +116,8 @@ func (s *Service) SessionIDOf(r *http.Request) (string, bool) {
 
 // SessionPrincipal is the person behind the session cookie, for routes that answer a missing
 // session with a redirect rather than 401 (provider callbacks). A request carrying an
-// Authorization header gets no principal. err is a store failure, which is not "signed out".
+// Authorization header gets no principal. err is a store failure, which is not "signed out". The
+// person found is named in the request's access record, as by the guards.
 func (s *Service) SessionPrincipal(r *http.Request) (Principal, bool, error) {
 	if hasAuthorization(r) {
 		return Principal{}, false, nil
@@ -127,6 +130,7 @@ func (s *Service) SessionPrincipal(r *http.Request) (Principal, bool, error) {
 	if err != nil || p == nil {
 		return Principal{}, false, err
 	}
+	httpx.SetLogIdentity(r, p.UserID, p.TokenID)
 	return *p, true, nil
 }
 

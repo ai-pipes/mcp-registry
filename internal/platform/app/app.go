@@ -31,9 +31,12 @@ const (
 	// restBodyLimit caps request bodies of everything except /mcp.
 	restBodyLimit = 1 << 20
 	// The TypeScript server sets neither; a Go server without them is open to slow clients. There
-	// is no read or write timeout: /mcp carries large bodies and long responses.
+	// is no read or write timeout: /mcp carries large bodies and long responses. The idle timeout
+	// is above the 60 s of the common load balancers (AWS ALB, nginx's keepalive_timeout): a
+	// balancer must close an idle keep-alive connection before the server does, or a request it
+	// sends on a connection the server is closing fails.
 	readHeaderTimeout = 10 * time.Second
-	idleTimeout       = 60 * time.Second
+	idleTimeout       = 75 * time.Second
 	// Node's default header limit; Go's default is 1 MiB.
 	maxHeaderBytes = 16 << 10
 	// connectTimeout is the Node client's default connect timeout.
@@ -73,21 +76,26 @@ func signalName(ctx context.Context) string {
 }
 
 // handler assembles the HTTP handler: request id and access log, security headers, body limit
-// (1 MiB, and MCP_MAX_BODY_BYTES for /mcp), client address, CSRF; then /healthz, the modules'
-// routes (with their prefix middleware), the static files, the SPA shell and the not-found
-// answer, in that order. A path under /api or /mcp never reaches the shell.
-// pool may be nil (then /healthz answers 503).
-func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix) http.Handler {
-	health := httpx.Healthz(pool)
+// (1 MiB, and MCP_MAX_BODY_BYTES for /mcp), client address, CSRF; then the probes (/healthz,
+// /readyz, /livez), the modules' routes (with their prefix middleware), the static files, the SPA
+// shell and the not-found answer, in that order. A path under /api, /mcp or a probe never reaches
+// the shell. pool may be nil (then /healthz and /readyz answer 503); draining reports that the
+// shutdown has begun (/readyz answers 503 from then on), nil is never draining.
+func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining func() bool) http.Handler {
+	probes := map[string]http.Handler{
+		"/healthz": httpx.Healthz(pool),
+		"/readyz":  httpx.Readyz(pool, draining),
+		"/livez":   httpx.Livez(),
+	}
 	rest := httpx.Static(webRoot, httpx.SPAFallback(webRoot, httpx.NotFound()))
 	// The router is not net/http's mux on purpose: that would answer 405 for another method on a
 	// known path and redirect non-clean paths (//x, /a/../b), where the TypeScript server answers
 	// its ordinary not-found. Whatever the router does not serve goes to the static files.
 	modulesRouter := httpx.NewRouter(routes, prefixes, rest)
-	// Only GET (and HEAD) /healthz is the probe.
+	// Only GET (and HEAD) of a probe's exact path is the probe.
 	mux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			health.ServeHTTP(w, r)
+		if probe, ok := probes[r.URL.Path]; ok && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			probe.ServeHTTP(w, r)
 			return
 		}
 		modulesRouter.ServeHTTP(w, r)
@@ -99,6 +107,22 @@ func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot
 		httpx.ClientIP(cfg.TrustProxy, cfg.TrustProxyHops),
 		httpx.CSRF(cfg.PublicURL),
 	)
+}
+
+// newHTTPServer is the main listener's server: the header and idle timeouts, Node's header limit,
+// `OPTIONS *` through the chain and net/http's own messages as records of the platform logger.
+func newHTTPServer(h http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		// `OPTIONS *` goes through the chain like every request instead of net/http's bare 200
+		// without the security headers and request id.
+		DisableGeneralOptionsHandler: true,
+		// net/http's own messages stay JSON lines of the platform logger.
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
 }
 
 func isMCP(path string) bool { return path == "/mcp" || strings.HasPrefix(path, "/mcp/") }

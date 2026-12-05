@@ -97,6 +97,26 @@ func TestSessionCallLogsNoToken(t *testing.T) {
 	}
 }
 
+// The row names the HTTP request the call came in on (the request id of the audit context the
+// chain put on the request), also for a refused call; without one the field stays empty.
+func TestCallLogStoresTheRequestIDOfTheContext(t *testing.T) {
+	h := newHarness()
+	ctx := kernel.WithAuditContext(context.Background(), kernel.AuditContext{IP: "192.0.2.1", RequestID: "req-1"})
+	if _, err := h.call(ctx, "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(ctx, "gitea.no_such_tool", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.log.entries) != 3 || h.log.entries[0].RequestID != "req-1" || h.log.entries[1].RequestID != "req-1" ||
+		h.log.entries[1].Outcome != domain.OutcomeDeniedNotFound || h.log.entries[2].RequestID != "" {
+		t.Fatalf("rows %+v", h.log.entries)
+	}
+}
+
 func TestToolNamesWithDotsSplitAtTheFirstDot(t *testing.T) {
 	h := newHarness()
 	h.addTool("gitea", "issues.create")
