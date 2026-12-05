@@ -349,7 +349,9 @@ A sign-in the provider refuses suspends a person who already exists: when their 
 
 ## Adding upstream servers
 
-Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, the prefix of its tool refs, cannot be changed later), a URL, an auth mode, access (everyone or a list of groups), a call timeout and an optional daily limit per person.
+Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, the prefix of its tool refs, cannot be changed later), a URL, an auth mode, access (everyone, or a list of groups and of people), a call timeout and an optional daily limit per person.
+
+**Access.** `{"kind": "all"}` opens a server to everyone who may sign in. `{"kind": "groups", "groups": ["dev", "local:ops"], "users": ["<user id>", ...]}` opens it to the members of those groups (from the identity provider, or [local groups](#local-groups)) and to the people named by their user id (people and service accounts, at most 100; the ids are those of `GET /api/users`). `users` is optional and `groups` may be empty when someone is named, so a server can be granted to one person without a group for them. An id nobody has is refused (`invalid_access` `unknown user <id>`). Admins may use every active server, and nobody a disabled one.
 
 | Auth mode       | Credentials                                                                                                       |
 | --------------- | ----------------------------------------------------------------------------------------------------------------- |

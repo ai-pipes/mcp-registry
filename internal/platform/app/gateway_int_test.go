@@ -990,3 +990,36 @@ func TestTheArgumentValidatorIsOneForTheWholeProcess(t *testing.T) {
 		t.Fatalf("%d warnings for one schema over three calls, want 1", n)
 	}
 }
+
+// A server granted to one member by id is listed to and callable by that member through /mcp, and
+// another member is told it does not exist; an id nobody has is refused when the server is saved.
+func TestAServerGrantedToAPersonIsCallableByThemOnly(t *testing.T) {
+	g := newGwEnv(t)
+	alice := g.admin("alice")
+	g.member("bob")
+	g.member("carol")
+	tokB, tokC := g.token("bob", domain.RoleMember), g.token("carol", domain.RoleMember)
+	bobID := adminID(t, g.rs, "bob")
+	up := newMCPFake(t, "echo")
+	serve(up, "RESULT-MARKER-named")
+
+	const ghost = "11111111-2222-4333-8444-555555555555"
+	body := serverBody("named", up.url(), map[string]any{"kind": "none"})
+	body["access"] = map[string]any{"kind": "groups", "groups": []string{}, "users": []string{ghost}}
+	if status, _, raw := alice.do("POST", "/api/servers", body); status != 422 || !strings.Contains(raw, "unknown user "+ghost) {
+		t.Fatalf("unknown person: %d %s", status, raw)
+	}
+	body["access"] = map[string]any{"kind": "groups", "groups": []string{}, "users": []string{bobID}}
+	if status, _, raw := alice.do("POST", "/api/servers", body); status != 201 || !strings.Contains(raw, `"users":["`+bobID+`"]`) {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	if r := g.callTool(tokB, "named.echo", `{}`); r.IsError || !strings.Contains(r.Text, "RESULT-MARKER-named") {
+		t.Fatalf("bob: %+v", r)
+	}
+	if r := g.callTool(tokC, "named.echo", `{}`); !r.IsError || strings.Contains(r.Raw, "RESULT-MARKER-named") {
+		t.Fatalf("carol: %+v", r)
+	}
+	if n := g.calls("named", "denied:not_found"); n != 1 {
+		t.Fatalf("denied:not_found rows: %d", n)
+	}
+}

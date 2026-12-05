@@ -78,7 +78,7 @@ func TestNewServerValidation(t *testing.T) {
 		{"limit 0", func(p *domain.NewServerParams) { p.DailyLimit = ptr(0) }, "invalid_server", "daily limit must be a positive integer or empty"},
 		{"limit negative", func(p *domain.NewServerParams) { p.DailyLimit = ptr(-1) }, "invalid_server", "daily limit must be a positive integer or empty"},
 		{"auth", func(p *domain.NewServerParams) { p.Auth = sharedMode("X", "no placeholder") }, "invalid_auth", "header template must contain {secret} and be a single line"},
-		{"access", func(p *domain.NewServerParams) { p.Access = groupsAccess() }, "invalid_access", "list at least one non-empty group"},
+		{"access", func(p *domain.NewServerParams) { p.Access = groupsAccess() }, "invalid_access", "list at least one group or person"},
 	}
 	for _, c := range bad {
 		p := baseParams()

@@ -32,10 +32,17 @@ export type AuthInput = z.infer<typeof AuthInput>;
 
 export const AccessInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }),
-  z.object({
-    kind: z.literal('groups'),
-    groups: z.array(z.string().min(1).max(200)).min(1).max(100),
-  }),
+  z
+    .object({
+      kind: z.literal('groups'),
+      groups: z.array(z.string().min(1).max(200)).max(100),
+      /** People granted by user id; present in a view only when someone is named. */
+      users: z.array(z.uuid()).max(100).optional(),
+    })
+    .refine((a) => a.groups.length + (a.users?.length ?? 0) >= 1, {
+      message: 'list at least one group or person',
+      path: ['groups'],
+    }),
 ]);
 export type AccessInput = z.infer<typeof AccessInput>;
 

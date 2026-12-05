@@ -58,6 +58,12 @@ func TestBodyIssuesComeInSchemaOrder(t *testing.T) {
 		{"group of the wrong type", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":["a",null]}}`, "access.groups.1: expected a string"},
 		{"group limit before the array's", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":["` + long(201) + `"]}}`, "access.groups.0: must be 1-200 characters"},
 		{"too many groups", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":[` + strings.Repeat(`"g",`, 100) + `"g"]}}`, "access.groups: must have 1-100 items"},
+		{"users not an array", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":["g"],"users":"u"}}`, "access.users: expected an array"},
+		{"users null", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":["g"],"users":null}}`, "access.users: expected an array"},
+		{"user of the wrong type", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":["g"],"users":[1]}}`, "access.users.0: expected a string"},
+		{"user not a uuid", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":[],"users":["bob"]}}`, "access.users.0: must be a UUID"},
+		{"groups before users", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","users":["bob"],"groups":[1]}}`, "access.groups.0: expected a string"},
+		{"neither groups nor users", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"groups","groups":[],"users":[]}}`, "access.groups: must have 1-100 items"},
 		// numbers
 		{"timeout true", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"all"},"timeoutMs":true}`, "timeoutMs: expected a number"},
 		{"daily limit a fraction", `{"name":"x","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"all"},"dailyLimit":1.5}`, "dailyLimit: expected an integer"},
