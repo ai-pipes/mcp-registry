@@ -106,6 +106,8 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 			}); err != nil {
 				return OIDCLoginResult{}, err
 			}
+		} else {
+			kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterCallbackAudit)
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeInvalidState, "the identity provider rejected the login")
 	}

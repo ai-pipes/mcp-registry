@@ -1,0 +1,54 @@
+package kernel
+
+import "time"
+
+// Metrics is the narrow port through which the modules report what the Prometheus metrics count
+// (implemented by internal/platform/metrics, the only package that imports the Prometheus client).
+// Every label is an enumerated value or the slug of a server found in the catalog: never a person,
+// a token, an argument or a name an agent typed (the number of series must stay bounded).
+type Metrics interface {
+	// CallFinished counts one call_tool and its duration. server is the slug of the catalog server
+	// the call reached, "" when the tool was not found (denied:not_found); outcome is the
+	// CallOutcome written to the call log.
+	CallFinished(server, outcome string, d time.Duration)
+	// UpstreamError counts one failed request to an upstream (kind is the UpstreamErrorKind).
+	UpstreamError(server, kind string)
+	// LimiterHit counts one request a limiter refused, or one audit record it held back (one of the
+	// Limiter* values).
+	LimiterHit(limiter string)
+	// CallLogWriteFailed counts one call-log row that could not be written.
+	CallLogWriteFailed()
+}
+
+// The values of LimiterHit's label. They are stable within 2.x (the metric names and labels are
+// part of the stable surface): add new ones, never rename.
+const (
+	// LimiterTokenAuth: failed sk_ checks per client address on /mcp.
+	LimiterTokenAuth = "token_auth"
+	// LimiterLinkLogin: failed sign-in link redemptions per client address.
+	LimiterLinkLogin = "link_login"
+	// LimiterCallbackAudit: failed OIDC code exchanges past the audited number per client address.
+	LimiterCallbackAudit = "callback_audit"
+	// LimiterConcurrency: a person's call_tool calls in flight (MCP_MAX_CONCURRENT_PER_USER).
+	LimiterConcurrency = "concurrency"
+	// LimiterQuota: a server's daily limit per person.
+	LimiterQuota = "quota"
+)
+
+// NoMetrics counts nothing: the metrics of a process without METRICS_PORT, of the CLI and of tests.
+var NoMetrics Metrics = noMetrics{}
+
+// MetricsOr is m, or NoMetrics when m is nil.
+func MetricsOr(m Metrics) Metrics {
+	if m == nil {
+		return NoMetrics
+	}
+	return m
+}
+
+type noMetrics struct{}
+
+func (noMetrics) CallFinished(string, string, time.Duration) {}
+func (noMetrics) UpstreamError(string, string)               {}
+func (noMetrics) LimiterHit(string)                          {}
+func (noMetrics) CallLogWriteFailed()                        {}

@@ -17,6 +17,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
@@ -94,6 +95,12 @@ func Run(ctx context.Context, o Options) int {
 	callsCtx, cancelCalls := context.WithCancel(context.Background())
 	defer cancelCalls()
 	rt.CallsContext = callsCtx
+	// METRICS_PORT: the modules count into the registry its listener serves; without it they count
+	// into kernel.NoMetrics.
+	var reg *metrics.Registry
+	if cfg.MetricsPort > 0 {
+		reg, rt.Metrics = metrics.New(o.Version, pool)
+	}
 	asm, err := assemble(modulesOf(o.modules, rt))
 	if err != nil {
 		// The text names an event type or a command, never data.
@@ -129,6 +136,27 @@ func Run(ctx context.Context, o Options) int {
 		return 1
 	}
 
+	stops := []func(context.Context) error{stopWorker, stopScheduler}
+	var metricsServed chan error
+	if reg != nil {
+		mln, err := metricsListenerOf(o, cfg.MetricsPort)
+		if err != nil {
+			logging.Fatal(logger, "cannot listen on METRICS_PORT "+strconv.Itoa(cfg.MetricsPort), logging.ErrAttr(err))
+			_ = ln.Close()
+			limit, cancel := context.WithTimeout(context.Background(), shutdownLimitOf(o))
+			defer cancel()
+			_ = stopAllThenClose(limit, stops, asm.closers)
+			pool.Close()
+			return 1
+		}
+		msrv := newMetricsServer(reg, logger)
+		metricsServed = make(chan error, 1)
+		go func() { metricsServed <- msrv.Serve(mln) }()
+		// The metrics listener stops with the main one, in the same shutdown.
+		stops = append(stops, msrv.Shutdown)
+		logger.Info("metrics listening", "port", mln.Addr().(*net.TCPAddr).Port)
+	}
+
 	// draining turns /readyz to 503 as the first step of the shutdown.
 	var draining atomic.Bool
 	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load), logger)
@@ -144,9 +172,13 @@ func Run(ctx context.Context, o Options) int {
 		// Serve returns before Shutdown only when the listener broke.
 		logger.Error("server stopped unexpectedly", logging.ErrAttr(err))
 		exit = 1
+	case err := <-metricsServed:
+		// Nil (no METRICS_PORT) blocks for good; otherwise as the main listener.
+		logger.Error("metrics server stopped unexpectedly", logging.ErrAttr(err))
+		exit = 1
 	}
 
-	return shutdown(o, logger, srv, pool, &draining, cancelCalls, []func(context.Context) error{stopWorker, stopScheduler}, asm.closers, exit)
+	return shutdown(o, logger, srv, pool, &draining, cancelCalls, stops, asm.closers, exit)
 }
 
 // databasePassword is the PGPASSWORD_FILE value for db.Open, nil when unset.

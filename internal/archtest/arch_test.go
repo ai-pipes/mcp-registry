@@ -189,6 +189,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"upstream-client-injected (infra imports the client)", "infra-imports-upstream", "catalog-infra", modPath + "platform/upstream"},
 	{"upstream-client-injected (http imports the client)", "http-imports-upstream", "catalog-http", modPath + "platform/upstream"},
 	{"upstream-client-injected (the client imports a module)", "upstream-imports-module", "platform-upstream", modPath + "modules/catalog"},
+	// prometheus-outside-metrics: the Prometheus client is internal/platform/metrics' alone (depguard
+	// holds the composition to it too, TestDepguardKeepsPrometheusInMetrics).
+	{"prometheus-outside-metrics", "prometheus-outside-metrics", "gateway-infra", "github.com/prometheus/client_golang/prometheus"},
+	{"prometheus-outside-metrics (infra imports the metrics package)", "infra-imports-metrics", "catalog-infra", modPath + "platform/metrics"},
 	// layer-self-dependency: a layer may import itself, nothing else follows from it.
 	{"layer-self-dependency (domain still may not import its own app)", "domain-imports-own-app", "catalog-domain", modPath + "modules/catalog/app"},
 	{"layer-self-dependency (an external test package is still checked)", "external-test-imports-app", "catalog-domain", modPath + "modules/catalog/app"},
@@ -310,9 +314,35 @@ func TestDepguardDeniesTheEmbedderLibraries(t *testing.T) {
 	}
 }
 
+// TestDepguardKeepsPrometheusInMetrics is the second line of prometheus-outside-metrics, and the
+// only one for the composition (go-arch-lint lets platform use any vendor): a module's infra and
+// the composition importing the Prometheus client are refused, internal/platform/metrics is not.
+func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
+	for _, fixture := range []string{"prometheus-outside-metrics", "prometheus-in-composition"} {
+		t.Run(fixture, func(t *testing.T) { depguardDenies(t, fixture, "github.com/prometheus/client_golang/prometheus") })
+	}
+	t.Run("prometheus-in-metrics", func(t *testing.T) {
+		if issues := depguardIssues(t, "prometheus-in-metrics"); len(issues) != 0 {
+			t.Fatalf("internal/platform/metrics may import the Prometheus client, got %+v", issues)
+		}
+	})
+}
+
 // depguardDenies runs the repository's .golangci.yml (depguard only) on a fixture and wants exactly
 // one issue, about the import pkg.
 func depguardDenies(t *testing.T, fixture, pkg string) {
+	t.Helper()
+	issues := depguardIssues(t, fixture)
+	if len(issues) != 1 || issues[0].FromLinter != "depguard" || !strings.Contains(issues[0].Text, "'"+pkg+"'") {
+		t.Fatalf("want exactly one depguard issue about %s, got %+v; a rule without a failing fixture does not count", pkg, issues)
+	}
+}
+
+type lintIssue struct{ FromLinter, Text string }
+
+// depguardIssues runs the repository's .golangci.yml (depguard only) on a fixture and returns what
+// it reports.
+func depguardIssues(t *testing.T, fixture string) []lintIssue {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), readFile(t, filepath.Join(repoRoot, "go.mod")))
@@ -326,20 +356,17 @@ func depguardDenies(t *testing.T, fixture, pkg string) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("depguard accepted the fixture (err=%v); a rule without a failing fixture does not count\n%s", err, stdout.String())
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("golangci-lint did not run: %v\n%s", err, stderr.String())
 	}
-	var rep struct {
-		Issues []struct {
-			FromLinter, Text string
-		}
+	var rep struct{ Issues []lintIssue }
+	if jerr := json.Unmarshal(stdout.Bytes(), &rep); jerr != nil {
+		t.Fatalf("unexpected output (%v):\n%s\n%s", jerr, stdout.String(), stderr.String())
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-		t.Fatalf("unexpected output (%v):\n%s\n%s", err, stdout.String(), stderr.String())
+	if (err == nil) != (len(rep.Issues) == 0) {
+		t.Fatalf("golangci-lint exit (%v) and issues disagree: %+v\n%s", err, rep.Issues, stderr.String())
 	}
-	if len(rep.Issues) != 1 || rep.Issues[0].FromLinter != "depguard" || !strings.Contains(rep.Issues[0].Text, "'"+pkg+"'") {
-		t.Fatalf("want exactly one depguard issue about %s, got %+v", pkg, rep.Issues)
-	}
+	return rep.Issues
 }
 
 // goRuleFixtures are the rules this package checks in Go (not through go-arch-lint), each with a

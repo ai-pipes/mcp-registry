@@ -57,6 +57,9 @@ const (
 	DevAuditLoginChanges Deviation = "audit-login-changes"
 	// DevReadyLiveProbes: GET /readyz and GET /livez are the orchestrator's probes on the main port.
 	DevReadyLiveProbes Deviation = "ready-live-probes"
+	// DevMetricsEndpoint: with METRICS_PORT set, GET /metrics on that port serves the Prometheus
+	// metrics.
+	DevMetricsEndpoint Deviation = "metrics-endpoint"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
@@ -65,6 +68,7 @@ var AllDeviations = []DeviationInfo{
 	{DevAuditContext, "GET /api/audit answers id, at, actorId, action, target and meta per record and ignores actor, action, from and to -> every record also has ip, requestId and via (null where there is none; an admin's REST action has via session and the client's address), actor (a UUID), action (exact, at most 100 characters), from and to (inclusive, ISO date-times with an offset, to not before from) filter the list, a bad one is 422 invalid_request"},
 	{DevAuditLoginChanges, "an OIDC sign-in writes auth.login (and auth.access_restored) only, and a token lockout writes nothing -> the first sign-in also writes user.create (actor and target the person, meta {sub, via: oidc}), a later one user.role_changed {from, to} and user.groups_changed {added, removed} (sorted, at most 50 names a side, truncated: true when cut) when they changed, in the sign-in's transaction, and the failed sk_ check that locks an address out writes auth.token_ip_locked (no actor or target, the address as ip, meta {retryAfterSec}), at most 60 a minute per process"},
 	{DevReadyLiveProbes, "/readyz and /livez are paths of the web UI (the shell with Accept text/html, else the plain 404) -> GET and HEAD /readyz answer \"ok\" 200 or \"fail\" 503 (the database within 1 s, and fail from the start of a shutdown), /livez always \"ok\" 200, both text/plain with the security headers, and neither they nor their subpaths are ever the shell"},
+	{DevMetricsEndpoint, "METRICS_PORT is not a setting: nothing listens on it -> with METRICS_PORT set a second listener serves GET /metrics there in the Prometheus text format, without authentication (mcp_registry_build_info{version}, mcp_registry_calls_total{server,outcome} and the other mcp_registry_* series, go_* and process_*), and the main port does not serve metrics"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

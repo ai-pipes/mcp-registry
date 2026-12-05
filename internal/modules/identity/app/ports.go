@@ -286,6 +286,9 @@ type Deps struct {
 	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past
 	// domain.TokenLockAuditLimit per window a lock is not recorded. Nil records every lock.
 	TokenLockAuditLimiter RateLimiter
+	// Metrics counts the refusals of the limiters above (token_auth, link_login, callback_audit). Nil
+	// means kernel.NoMetrics.
+	Metrics kernel.Metrics
 	// Audit records only what goes with no write of the use case (auth.login_failed,
 	// auth.token_ip_locked); every write
 	// hands its records to the repository.

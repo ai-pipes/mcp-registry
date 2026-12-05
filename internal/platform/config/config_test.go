@@ -483,6 +483,51 @@ func TestLoadAcceptsTheShippedEnvExample(t *testing.T) {
 	}
 }
 
+func TestMetricsPortIsOptional(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  env
+		want int
+	}{
+		{"unset means no metrics listener", baseEnv(t), 0},
+		{"empty counts as unset", baseEnv(t).with("METRICS_PORT", ""), 0},
+		{"the lower bound", baseEnv(t).with("METRICS_PORT", "1"), 1},
+		{"the usual port", baseEnv(t).with("METRICS_PORT", "9464"), 9464},
+		{"the upper bound", baseEnv(t).with("METRICS_PORT", "65535"), 65535},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Load(tc.env, noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.MetricsPort != tc.want {
+				t.Fatalf("MetricsPort = %d, want %d", c.MetricsPort, tc.want)
+			}
+		})
+	}
+}
+
+func TestMetricsPortIsRefusedOutOfRangeOrEqualToPort(t *testing.T) {
+	for _, tc := range []struct {
+		name, msg string
+		env       env
+	}{
+		{"0", "must be an integer from 1 to 65535", baseEnv(t).with("METRICS_PORT", "0")},
+		{"65536", "must be an integer from 1 to 65535", baseEnv(t).with("METRICS_PORT", "65536")},
+		{"not a number", "must be an integer from 1 to 65535", baseEnv(t).with("METRICS_PORT", "metrics")},
+		{"the default PORT", "must differ from PORT", baseEnv(t).with("METRICS_PORT", "3000")},
+		{"an explicit PORT", "must differ from PORT", baseEnv(t).with("PORT", "8080", "METRICS_PORT", "8080")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, noFiles)
+			issues := issueOf(err)
+			if len(issues) != 1 || issues[0].Name != "METRICS_PORT" || issues[0].Message != tc.msg {
+				t.Fatalf("issues = %+v, want one METRICS_PORT: %s", issues, tc.msg)
+			}
+		})
+	}
+}
+
 func TestAuditRetentionDaysIsOptional(t *testing.T) {
 	for _, tc := range []struct {
 		name string

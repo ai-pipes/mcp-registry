@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -54,6 +56,7 @@ type Options struct {
 
 	// Seams for tests in this package.
 	listener        net.Listener           // used instead of listening on 0.0.0.0:Config.Port
+	metricsListener net.Listener           // used instead of listening on 0.0.0.0:Config.MetricsPort
 	modules         func(Runtime) []Module // replaces modules (a stub module); nil means modules
 	shutdownTimeout time.Duration          // replaces shutdownLimit when > 0
 	callsGrace      time.Duration          // replaces callsGrace when > 0
@@ -123,6 +126,34 @@ func newHTTPServer(h http.Handler, logger *slog.Logger) *http.Server {
 		// net/http's own messages stay JSON lines of the platform logger.
 		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+}
+
+// newMetricsServer is the METRICS_PORT listener's server: GET (and HEAD) of `/metrics` and nothing
+// else (404), no authentication (the port must not be published beyond the scraper's network), the
+// header timeout of the main listener.
+func newMetricsServer(reg *metrics.Registry, logger *slog.Logger) *http.Server {
+	scrape := reg.Handler()
+	return &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/metrics" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+				http.NotFound(w, r)
+				return
+			}
+			scrape.ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+}
+
+// metricsListenerOf is the test seam, or a listener on 0.0.0.0:port.
+func metricsListenerOf(o Options, port int) (net.Listener, error) {
+	if o.metricsListener != nil {
+		return o.metricsListener, nil
+	}
+	return net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(port))
 }
 
 func isMCP(path string) bool { return path == "/mcp" || strings.HasPrefix(path, "/mcp/") }

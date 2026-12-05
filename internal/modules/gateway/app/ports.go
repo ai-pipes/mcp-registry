@@ -150,6 +150,9 @@ type Deps struct {
 	Secrets     SecretComparer
 	// Concurrency caps a person's calls in flight (MCP_MAX_CONCURRENT_PER_USER). Nil means no cap.
 	Concurrency ConcurrencyLimiter
+	// Metrics counts the calls, upstream errors, limiter refusals and failed call-log writes. Nil
+	// means kernel.NoMetrics.
+	Metrics kernel.Metrics
 
 	// PublicURL is PUBLIC_URL; trailing slashes are removed where it is put into a text.
 	PublicURL string
