@@ -49,12 +49,11 @@ func load(ctx context.Context, deps Deps, slug string) (*domain.Server, error) {
 	return server, nil
 }
 
-// record writes one audit record about the acting person. The change it describes is already
-// committed, so a cancelled request must not lose the record: it is written under a context that
-// ignores the caller's cancellation.
-func record(ctx context.Context, deps Deps, p Principal, action, target string, meta map[string]any) error {
+// auditOf is one audit record about the acting person. The use case hands it to the repository
+// with the change (kernel.Effects), which writes both in one transaction.
+func auditOf(p Principal, action, target string, meta map[string]any) kernel.AuditEntry {
 	actor, tgt := p.UserID, target
-	return deps.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{ActorID: &actor, Action: action, Target: &tgt, Meta: meta})
+	return kernel.AuditEntry{ActorID: &actor, Action: action, Target: &tgt, Meta: meta}
 }
 
 // viewWithCount is the view of the server with its current visible tool count.

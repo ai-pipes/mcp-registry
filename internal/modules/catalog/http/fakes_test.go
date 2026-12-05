@@ -44,6 +44,7 @@ func (c *fixedClock) Now() time.Time { return c.t }
 // fakeServers keeps servers like the Postgres repository: Save writes only at the version the
 // aggregate was read at.
 type fakeServers struct {
+	audit *fakeAudit
 	mu    sync.Mutex
 	rows  map[string]domain.ServerState
 	tools *fakeTools
@@ -96,7 +97,7 @@ func (r *fakeServers) List(context.Context) ([]app.ServerListing, error) {
 	return out, nil
 }
 
-func (r *fakeServers) Create(_ context.Context, s *domain.Server, _ []kernel.Event) error {
+func (r *fakeServers) Create(_ context.Context, s *domain.Server, eff kernel.Effects) error {
 	if err := nulErr(s.Slug(), s.Name(), s.Description(), s.URL()); err != nil {
 		return err
 	}
@@ -106,10 +107,11 @@ func (r *fakeServers) Create(_ context.Context, s *domain.Server, _ []kernel.Eve
 		return kernel.NewDomainError(domain.CodeServerExists, `server "`+s.Slug()+`" already exists`)
 	}
 	r.rows[s.Slug()] = stateOf(s, 0)
+	r.audit.add(eff.Audit)
 	return nil
 }
 
-func (r *fakeServers) Save(_ context.Context, s *domain.Server, _ []kernel.Event) error {
+func (r *fakeServers) Save(_ context.Context, s *domain.Server, eff kernel.Effects) error {
 	if err := nulErr(s.Slug()); err != nil {
 		return err
 	}
@@ -131,10 +133,11 @@ func (r *fakeServers) Save(_ context.Context, s *domain.Server, _ []kernel.Event
 		next.SealedSecret = stored.SealedSecret
 	}
 	r.rows[s.Slug()] = next
+	r.audit.add(eff.Audit)
 	return nil
 }
 
-func (r *fakeServers) SaveSyncState(_ context.Context, slug string, rec domain.SyncRecord) error {
+func (r *fakeServers) SaveSyncState(_ context.Context, slug string, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
 	if err := nulErr(slug); err != nil {
 		return err
 	}
@@ -148,6 +151,7 @@ func (r *fakeServers) SaveSyncState(_ context.Context, slug string, rec domain.S
 	s.ApplySync(rec)
 	st.LastSyncAt, st.LastSyncError, st.SyncUserID = s.LastSyncAt(), s.LastSyncError(), s.SyncUserID()
 	r.rows[slug] = st
+	r.audit.add(audit)
 	return nil
 }
 
@@ -163,8 +167,9 @@ func (r *fakeServers) row(slug string) (domain.ServerState, bool) {
 }
 
 type fakeTools struct {
-	mu   sync.Mutex
-	rows map[string]domain.ToolState
+	audit *fakeAudit
+	mu    sync.Mutex
+	rows  map[string]domain.ToolState
 	// exists says whether a server is stored (ApplySnapshot refuses an unknown one).
 	exists func(string) bool
 }
@@ -218,7 +223,7 @@ func (r *fakeTools) ListByServer(_ context.Context, server string) ([]*domain.To
 	return r.list(server), nil
 }
 
-func (r *fakeTools) Save(_ context.Context, t *domain.Tool, _ []kernel.Event) error {
+func (r *fakeTools) Save(_ context.Context, t *domain.Tool, eff kernel.Effects) error {
 	if err := nulErr(t.Server(), t.Name()); err != nil {
 		return err
 	}
@@ -228,6 +233,7 @@ func (r *fakeTools) Save(_ context.Context, t *domain.Tool, _ []kernel.Event) er
 		return kernel.NewDomainError(domain.CodeNotFound, `tool "`+t.Ref()+`" not found`)
 	}
 	r.rows[toolKey(t.Server(), t.Name())] = toolStateOf(t)
+	r.audit.add(eff.Audit)
 	return nil
 }
 
@@ -259,16 +265,16 @@ func (fakeBox) Open(sealed []byte) (string, error) {
 	return string(plain), err
 }
 
+// fakeAudit is the audit table behind the fake repositories: a write adds the records it carries.
 type fakeAudit struct {
 	mu      sync.Mutex
 	entries []kernel.AuditEntry
 }
 
-func (a *fakeAudit) Record(_ context.Context, e kernel.AuditEntry) error {
+func (a *fakeAudit) add(entries []kernel.AuditEntry) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entries = append(a.entries, e)
-	return nil
+	a.entries = append(a.entries, entries...)
 }
 
 func (a *fakeAudit) actions() []string {
@@ -387,12 +393,13 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	tools := &fakeTools{rows: map[string]domain.ToolState{}}
-	servers := &fakeServers{rows: map[string]domain.ServerState{}, tools: tools}
+	audit := &fakeAudit{}
+	tools := &fakeTools{rows: map[string]domain.ToolState{}, audit: audit}
+	servers := &fakeServers{rows: map[string]domain.ServerState{}, tools: tools, audit: audit}
 	tools.exists = func(slug string) bool { _, ok := servers.row(slug); return ok }
-	e := &env{t: t, servers: servers, tools: tools, audit: &fakeAudit{}, upstream: &fakeUpstream{}, logs: &bytes.Buffer{}}
+	e := &env{t: t, servers: servers, tools: tools, audit: audit, upstream: &fakeUpstream{}, logs: &bytes.Buffer{}}
 	e.deps = app.Deps{
-		Servers: servers, Tools: tools, Box: fakeBox{}, Clock: &fixedClock{t: t0}, Audit: e.audit,
+		Servers: servers, Tools: tools, Box: fakeBox{}, Clock: &fixedClock{t: t0},
 		Upstream: e.upstream, Credentials: noCredentials{}, MaxResponseBytes: 1 << 20, MaxTools: 2000,
 	}
 	e.rebuild()

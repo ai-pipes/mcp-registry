@@ -42,16 +42,12 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 			return ServerView{}, err
 		}
 	}
-	if err := deps.Servers.Create(ctx, server, server.PullEvents()); err != nil {
-		return ServerView{}, err
-	}
-	if err := record(ctx, deps, cmd.Principal, "server.create", server.Slug(), map[string]any{"auth": string(server.Auth().Kind)}); err != nil {
-		return ServerView{}, err
-	}
+	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.create", server.Slug(), map[string]any{"auth": string(server.Auth().Kind)})}
 	if server.SecretSet() {
-		if err := record(ctx, deps, cmd.Principal, "server.secret_set", server.Slug(), nil); err != nil {
-			return ServerView{}, err
-		}
+		audit = append(audit, auditOf(cmd.Principal, "server.secret_set", server.Slug(), nil))
+	}
+	if err := deps.Servers.Create(ctx, server, kernel.Effects{Events: server.PullEvents(), Audit: audit}); err != nil {
+		return ServerView{}, err
 	}
 	return toServerView(server, 0), nil
 }
@@ -106,16 +102,12 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
-	if err := deps.Servers.Save(ctx, server, server.PullEvents()); err != nil {
-		return ServerView{}, err
-	}
-	if err := record(ctx, deps, cmd.Principal, "server.update", server.Slug(), map[string]any{"fields": append([]string{}, updateFields...)}); err != nil {
-		return ServerView{}, err
-	}
+	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.update", server.Slug(), map[string]any{"fields": append([]string{}, updateFields...)})}
 	if cleared {
-		if err := record(ctx, deps, cmd.Principal, "server.secret_clear", server.Slug(), nil); err != nil {
-			return ServerView{}, err
-		}
+		audit = append(audit, auditOf(cmd.Principal, "server.secret_clear", server.Slug(), nil))
+	}
+	if err := deps.Servers.Save(ctx, server, kernel.Effects{Events: server.PullEvents(), Audit: audit}); err != nil {
+		return ServerView{}, err
 	}
 	return viewWithCount(ctx, deps, server)
 }
@@ -153,10 +145,7 @@ func SetSecret(ctx context.Context, deps Deps, cmd SetSecretCommand) error {
 		}
 		action = "server.secret_set"
 	}
-	if err := deps.Servers.Save(ctx, server, server.PullEvents()); err != nil {
-		return err
-	}
-	return record(ctx, deps, cmd.Principal, action, server.Slug(), nil)
+	return deps.Servers.Save(ctx, server, kernel.Effects{Events: server.PullEvents(), Audit: []kernel.AuditEntry{auditOf(cmd.Principal, action, server.Slug(), nil)}})
 }
 
 // SetStatusCommand enables or disables a server.
@@ -182,8 +171,8 @@ func SetStatus(ctx context.Context, deps Deps, cmd SetStatusCommand) error {
 	if !server.SetStatus(cmd.Status, deps.Clock.Now()) {
 		return nil
 	}
-	if err := deps.Servers.Save(ctx, server, server.PullEvents()); err != nil {
-		return err
-	}
-	return record(ctx, deps, cmd.Principal, "server.status", server.Slug(), map[string]any{"status": string(cmd.Status)})
+	return deps.Servers.Save(ctx, server, kernel.Effects{
+		Events: server.PullEvents(),
+		Audit:  []kernel.AuditEntry{auditOf(cmd.Principal, "server.status", server.Slug(), map[string]any{"status": string(cmd.Status)})},
+	})
 }

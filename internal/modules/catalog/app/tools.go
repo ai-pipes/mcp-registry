@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
 
@@ -36,12 +37,9 @@ func SetToolHidden(ctx context.Context, deps Deps, cmd SetToolHiddenCommand) err
 	if err != nil || !changed {
 		return err
 	}
-	if err := deps.Tools.Save(ctx, tool, tool.PullEvents()); err != nil {
-		return err
-	}
 	action := "tool.unhide"
 	if cmd.Hidden {
 		action = "tool.hide"
 	}
-	return record(ctx, deps, cmd.Principal, action, tool.Ref(), nil)
+	return deps.Tools.Save(ctx, tool, kernel.Effects{Events: tool.PullEvents(), Audit: []kernel.AuditEntry{auditOf(cmd.Principal, action, tool.Ref(), nil)}})
 }

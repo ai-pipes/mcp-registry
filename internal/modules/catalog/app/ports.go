@@ -20,28 +20,31 @@ type ServerListing struct {
 	ToolCount int
 }
 
-// ServerRepository stores servers. Every operation that changes a server and produces events
-// takes the events with it and writes both in ONE transaction: the use case cannot save the
-// aggregate and forget (or double-write) its events. Edits are written only at the version the
-// aggregate was read at.
+// ServerRepository stores servers. Every operation that changes a server takes its effects (the
+// outbox events and the audit records) with it and writes all of them in ONE transaction: the use
+// case cannot save the aggregate and forget (or double-write) its events or its audit, and a
+// failed audit insert rolls the change back. Edits are written only at the version the aggregate
+// was read at.
 type ServerRepository interface {
 	// FindBySlug returns the server as stored (nil, nil when there is none). Reading takes no lock.
 	FindBySlug(ctx context.Context, slug string) (*domain.Server, error)
 	// List returns every server ordered by slug, with its visible tool count from the same query.
 	List(ctx context.Context) ([]ServerListing, error)
-	// Create inserts a new server (version 0) and appends the events to the outbox, in one
-	// transaction. A taken slug is the domain error server_exists.
-	Create(ctx context.Context, server *domain.Server, events []kernel.Event) error
-	// Save writes an edit and appends the events to the outbox, in one transaction, only if the
+	// Create inserts a new server (version 0), appends the events to the outbox and the audit
+	// records to the audit log, in one transaction. A taken slug is the domain error server_exists.
+	Create(ctx context.Context, server *domain.Server, eff kernel.Effects) error
+	// Save writes an edit, its events and its audit records, in one transaction, only if the
 	// stored version is still the one the aggregate was read at (and bumps it); otherwise nothing
-	// is written and the error is the domain's server_conflict (not_found when the server is
-	// gone). The secret is written only when the aggregate changed it (Server.SecretChanged).
-	// Synchronisation state is never written by Save.
-	Save(ctx context.Context, server *domain.Server, events []kernel.Event) error
+	// is written (no audit record either) and the error is the domain's server_conflict
+	// (not_found when the server is gone). The secret is written only when the aggregate changed
+	// it (Server.SecretChanged). Synchronisation state is never written by Save.
+	Save(ctx context.Context, server *domain.Server, eff kernel.Effects) error
 	// SaveSyncState writes only the synchronisation state, atomically, by the rule of
 	// Server.ApplySync: an attempt that started before the stored last_sync_at changes nothing,
-	// and sync_user_id changes only when the record names SyncedBy. not_found for an unknown server.
-	SaveSyncState(ctx context.Context, slug string, record domain.SyncRecord) error
+	// and sync_user_id changes only when the record names SyncedBy. The audit records are
+	// written in the same transaction, also when the guard leaves the row as it is. not_found
+	// (nothing written) for an unknown server.
+	SaveSyncState(ctx context.Context, slug string, record domain.SyncRecord, audit []kernel.AuditEntry) error
 	// ReplaceSealedSecret swaps the sealed secret only while it still equals old
 	// (compare-and-set), touching nothing else: no updated_at, no version, no events. false when
 	// it changed meanwhile or the server is gone.
@@ -62,9 +65,10 @@ type ToolRepository interface {
 	Find(ctx context.Context, server, name string) (*domain.Tool, error)
 	// ListByServer returns every stored tool of the server, removed ones included, ordered by name.
 	ListByServer(ctx context.Context, server string) ([]*domain.Tool, error)
-	// Save persists the tool's hidden flag and appends the events (the tool's own, drained by the
-	// use case) to the outbox in one transaction. not_found when the tool is gone.
-	Save(ctx context.Context, tool *domain.Tool, events []kernel.Event) error
+	// Save persists the tool's hidden flag, appends the events (the tool's own, drained by the
+	// use case) to the outbox and the audit records to the audit log, in one transaction.
+	// not_found (nothing written) when the tool is gone.
+	Save(ctx context.Context, tool *domain.Tool, eff kernel.Effects) error
 	// ApplySnapshot, in ONE transaction: locks the server row (not_found when unknown), reads
 	// its stored tools, reconciles them with the snapshot (domain.ReconcileTools), writes the
 	// result and appends the reconciliation's events to the outbox. The events are produced
@@ -105,7 +109,6 @@ type Deps struct {
 	Tools   ToolRepository
 	Box     kernel.SecretBox
 	Clock   kernel.Clock
-	Audit   kernel.AuditLog
 
 	// Synchronisation only.
 	Upstream    kernel.UpstreamClient

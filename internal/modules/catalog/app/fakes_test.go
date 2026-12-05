@@ -51,7 +51,15 @@ type serverWrite struct {
 	Slug          string
 	ReadVersion   int64
 	Events        []kernel.Event
+	Audit         []kernel.AuditEntry
 	SecretWritten bool
+}
+
+// syncStateWrite is one SaveSyncState with the audit records that came with it.
+type syncStateWrite struct {
+	Slug   string
+	Record domain.SyncRecord
+	Audit  []kernel.AuditEntry
 }
 
 // fakeServers keeps servers like the Postgres repository: Save writes only at the version the
@@ -60,10 +68,12 @@ type fakeServers struct {
 	j      *journal
 	tools  *fakeTools
 	outbox *[]kernel.Event
+	audit  *fakeAudit
 
-	mu     sync.Mutex
-	rows   map[string]domain.ServerState
-	writes []serverWrite
+	mu         sync.Mutex
+	rows       map[string]domain.ServerState
+	writes     []serverWrite
+	syncWrites []syncStateWrite
 	// beforeSave runs inside Save before the version check (to let "someone else" write first).
 	beforeSave func(slug string)
 	// replaceHook runs at the start of ReplaceSealedSecret.
@@ -113,7 +123,7 @@ func (r *fakeServers) List(context.Context) ([]app.ServerListing, error) {
 	return out, nil
 }
 
-func (r *fakeServers) Create(ctx context.Context, s *domain.Server, events []kernel.Event) error {
+func (r *fakeServers) Create(ctx context.Context, s *domain.Server, eff kernel.Effects) error {
 	if err := ctx.Err(); err != nil { // as Postgres would: a done context writes nothing
 		return err
 	}
@@ -122,14 +132,18 @@ func (r *fakeServers) Create(ctx context.Context, s *domain.Server, events []ker
 	if _, taken := r.rows[s.Slug()]; taken {
 		return kernel.NewDomainError(domain.CodeServerExists, `server "`+s.Slug()+`" already exists`)
 	}
+	if err := r.audit.failure(eff.Audit); err != nil { // the transaction rolls back: nothing stays
+		return err
+	}
 	r.j.add("servers.create:" + s.Slug())
 	r.rows[s.Slug()] = state(s, 0)
-	*r.outbox = append(*r.outbox, events...)
-	r.writes = append(r.writes, serverWrite{Op: "create", Slug: s.Slug(), Events: events, SecretWritten: s.SecretChanged()})
+	*r.outbox = append(*r.outbox, eff.Events...)
+	r.writes = append(r.writes, serverWrite{Op: "create", Slug: s.Slug(), Events: eff.Events, Audit: eff.Audit, SecretWritten: s.SecretChanged()})
+	r.audit.add(eff.Audit)
 	return nil
 }
 
-func (r *fakeServers) Save(_ context.Context, s *domain.Server, events []kernel.Event) error {
+func (r *fakeServers) Save(_ context.Context, s *domain.Server, eff kernel.Effects) error {
 	if r.beforeSave != nil {
 		r.beforeSave(s.Slug())
 	}
@@ -142,6 +156,9 @@ func (r *fakeServers) Save(_ context.Context, s *domain.Server, events []kernel.
 	if stored.Version != s.Version() {
 		return kernel.NewDomainError(domain.CodeServerConflict, `server "`+s.Slug()+`" was changed meanwhile; reload it and try again`)
 	}
+	if err := r.audit.failure(eff.Audit); err != nil {
+		return err
+	}
 	r.j.add("servers.save:" + s.Slug())
 	next := state(s, stored.Version+1)
 	next.LastSyncAt, next.LastSyncError, next.SyncUserID = stored.LastSyncAt, stored.LastSyncError, stored.SyncUserID
@@ -149,12 +166,13 @@ func (r *fakeServers) Save(_ context.Context, s *domain.Server, events []kernel.
 		next.SealedSecret = stored.SealedSecret
 	}
 	r.rows[s.Slug()] = next
-	*r.outbox = append(*r.outbox, events...)
-	r.writes = append(r.writes, serverWrite{Op: "save", Slug: s.Slug(), ReadVersion: s.Version(), Events: events, SecretWritten: s.SecretChanged()})
+	*r.outbox = append(*r.outbox, eff.Events...)
+	r.writes = append(r.writes, serverWrite{Op: "save", Slug: s.Slug(), ReadVersion: s.Version(), Events: eff.Events, Audit: eff.Audit, SecretWritten: s.SecretChanged()})
+	r.audit.add(eff.Audit)
 	return nil
 }
 
-func (r *fakeServers) SaveSyncState(ctx context.Context, slug string, rec domain.SyncRecord) error {
+func (r *fakeServers) SaveSyncState(ctx context.Context, slug string, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -167,12 +185,24 @@ func (r *fakeServers) SaveSyncState(ctx context.Context, slug string, rec domain
 	if !ok {
 		return kernel.NewDomainError(domain.CodeNotFound, `server "`+slug+`" not found`)
 	}
+	if err := r.audit.failure(audit); err != nil {
+		return err
+	}
 	r.j.add("servers.syncstate:" + slug)
 	s := domain.RehydrateServer(st)
 	s.ApplySync(rec)
 	st.LastSyncAt, st.LastSyncError, st.SyncUserID = s.LastSyncAt(), s.LastSyncError(), s.SyncUserID()
 	r.rows[slug] = st
+	r.syncWrites = append(r.syncWrites, syncStateWrite{Slug: slug, Record: rec, Audit: audit})
+	r.audit.add(audit)
 	return nil
+}
+
+// syncStates is every SaveSyncState written since the last clean.
+func (r *fakeServers) syncStates() []syncStateWrite {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.syncWrites)
 }
 
 func (r *fakeServers) ReplaceSealedSecret(_ context.Context, slug string, old, next []byte) (bool, error) {
@@ -213,6 +243,7 @@ func (r *fakeServers) setRow(slug string, f func(*domain.ServerState)) {
 type fakeTools struct {
 	j      *journal
 	outbox *[]kernel.Event
+	audit  *fakeAudit
 	exists func(slug string) bool
 
 	mu     sync.Mutex
@@ -224,6 +255,7 @@ type toolWrite struct {
 	Op     string // "save" | "apply"
 	Server string
 	Events []kernel.Event
+	Audit  []kernel.AuditEntry
 }
 
 func toolKey(server, name string) string { return server + "\x00" + name }
@@ -269,16 +301,20 @@ func (r *fakeTools) ListByServer(_ context.Context, server string) ([]*domain.To
 	return r.list(server), nil
 }
 
-func (r *fakeTools) Save(_ context.Context, t *domain.Tool, events []kernel.Event) error {
+func (r *fakeTools) Save(_ context.Context, t *domain.Tool, eff kernel.Effects) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.rows[toolKey(t.Server(), t.Name())]; !ok {
 		return kernel.NewDomainError(domain.CodeNotFound, `tool "`+t.Ref()+`" not found`)
 	}
+	if err := r.audit.failure(eff.Audit); err != nil {
+		return err
+	}
 	r.j.add("tools.save:" + t.Ref())
 	r.rows[toolKey(t.Server(), t.Name())] = toolState(t)
-	*r.outbox = append(*r.outbox, events...)
-	r.writes = append(r.writes, toolWrite{Op: "save", Server: t.Server(), Events: events})
+	*r.outbox = append(*r.outbox, eff.Events...)
+	r.writes = append(r.writes, toolWrite{Op: "save", Server: t.Server(), Events: eff.Events, Audit: eff.Audit})
+	r.audit.add(eff.Audit)
 	return nil
 }
 
@@ -324,26 +360,32 @@ func (b fakeBox) Open(sealed []byte) (string, error) {
 	return string(plain), err
 }
 
+// fakeAudit is the audit table behind the fake repositories: a write that carries records adds
+// them here (journal "audit:<action>") in the same step as its change.
 type fakeAudit struct {
 	j       *journal
 	mu      sync.Mutex
 	entries []kernel.AuditEntry
-	// fail, if set, makes Record fail.
+	// fail, if set, makes every write that carries audit records fail whole, as a failed insert
+	// rolls the transaction back.
 	fail error
 }
 
-func (a *fakeAudit) Record(ctx context.Context, e kernel.AuditEntry) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// failure is the error a write carrying entries meets (nil without entries or without fail).
+func (a *fakeAudit) failure(entries []kernel.AuditEntry) error {
+	if len(entries) == 0 {
+		return nil
 	}
-	if a.fail != nil {
-		return a.fail
-	}
+	return a.fail
+}
+
+func (a *fakeAudit) add(entries []kernel.AuditEntry) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.j.add("audit:" + e.Action)
-	a.entries = append(a.entries, e)
-	return nil
+	for _, e := range entries {
+		a.j.add("audit:" + e.Action)
+		a.entries = append(a.entries, e)
+	}
 }
 
 func (a *fakeAudit) actions() []string {
@@ -396,19 +438,19 @@ type harness struct {
 func newHarness() *harness {
 	j := &journal{}
 	outbox := &[]kernel.Event{}
-	tools := &fakeTools{j: j, outbox: outbox, rows: map[string]domain.ToolState{}}
-	servers := &fakeServers{j: j, tools: tools, outbox: outbox, rows: map[string]domain.ServerState{}}
+	audit := &fakeAudit{j: j}
+	tools := &fakeTools{j: j, outbox: outbox, audit: audit, rows: map[string]domain.ToolState{}}
+	servers := &fakeServers{j: j, tools: tools, outbox: outbox, audit: audit, rows: map[string]domain.ServerState{}}
 	tools.exists = func(slug string) bool {
 		servers.mu.Lock()
 		defer servers.mu.Unlock()
 		_, ok := servers.rows[slug]
 		return ok
 	}
-	audit := &fakeAudit{j: j}
 	clk := &clock{t: t0}
 	return &harness{
 		deps: app.Deps{
-			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk, Audit: audit,
+			Servers: servers, Tools: tools, Box: fakeBox{id: "k1"}, Clock: clk,
 			MaxResponseBytes: 1234, MaxTools: 2000,
 		},
 		servers: servers, tools: tools, audit: audit, clock: clk, journal: j, outbox: outbox,
@@ -430,6 +472,7 @@ func (h *harness) clean() {
 	h.journal.reset()
 	h.servers.mu.Lock()
 	h.servers.writes = nil
+	h.servers.syncWrites = nil
 	h.servers.mu.Unlock()
 	h.tools.mu.Lock()
 	h.tools.writes = nil

@@ -289,7 +289,7 @@ func TestStatusMapping(t *testing.T) {
 			// Someone else saves between this request's read and write.
 			s, _ := e.servers.FindBySlug(context.Background(), slug)
 			s.SetStatus(domain.StatusDisabled, t0)
-			if err := e.servers.Save(context.Background(), s, nil); err != nil {
+			if err := e.servers.Save(context.Background(), s, kernel.Effects{}); err != nil {
 				t.Fatal(err)
 			}
 		}
