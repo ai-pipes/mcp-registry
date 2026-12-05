@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Upgrade notes
+
+1. **The migration `0019_oauth.sql` ends the cheap rollback to 2.3.0.** It adds the OAuth tables (`identity.oauth_*`) and the audit `via` value `oauth`; once this release has started on a database, 2.3.0 refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back (README, "Going back"). API tokens, sessions and connections are kept.
+2. **New public paths: `/.well-known/oauth-*` and `/oauth/*`.** With `MCP_OAUTH=auto` (the default) the gateway serves OAuth metadata and endpoints there; a reverse proxy in front of it must route both to the gateway. With a path in `PUBLIC_URL` (`https://example.com/gw`), the metadata is at the root of the host (`/.well-known/oauth-protected-resource/gw/mcp`, `/.well-known/oauth-authorization-server/gw`), and that host-root `/.well-known/oauth-*` must reach the gateway too. Until 2.3.0 these paths were a 404 (a browser's `GET /oauth/*` got the web UI's shell).
+3. **`MCP_OAUTH=off` keeps the 2.3.0 behaviour**: no metadata, no endpoints, the paths answer as before and `/mcp` sends the plain `Bearer` challenge.
+
+### Added
+
+- MCP clients sign in through OAuth without an `sk_` token (README, "Sign in from an MCP client"). The gateway is the OAuth 2.1 authorization server of its own `/mcp`: protected-resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp` (and without `/mcp`), authorization server metadata (RFC 8414) at `/.well-known/oauth-authorization-server`, anonymous dynamic client registration (RFC 7591) at `POST /oauth/register` (public clients only; redirect addresses on the loopback interface over `http` or anywhere over `https`), the authorization code flow with PKCE S256 at `GET /oauth/authorize` and `POST /oauth/token` (`iss` in the redirect, RFC 9207; `resource` checked, RFC 8707; the one scope `mcp`), and revocation (RFC 7009) at `POST /oauth/revoke`. The metadata, registration, token and revocation endpoints allow cross-origin requests without credentials (`Access-Control-Allow-Origin: *`). Access tokens (`oat_`) live one hour; refresh tokens (`ort_`) are single-use and rotate on every refresh, and presenting a spent one revokes the whole chain; a chain lives at most `OAUTH_MAX_SESSION_DAYS` days. Only the SHA-256 of a token, code or request is stored. `/mcp` accepts `oat_` tokens as it accepts `sk_` tokens (the same person, servers and checks), and every 401 of `/mcp` now carries `WWW-Authenticate: Bearer resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource/mcp", scope="mcp"` (with `error="invalid_token"` for a refused token).
+- New variables `MCP_OAUTH` (`auto`, the default, or `off`; any other value stops the start) and `OAUTH_MAX_SESSION_DAYS` (1-365, default 30).
+- Web UI: a consent page (`/consent`) names the client, the person signed in and the host the client returns to, with **Allow** and **Deny**; signing in from there (OIDC or a sign-in link) comes back to it. The Tokens page lists the person's **Connected clients** (name, connected since, last used) with **Revoke**.
+- Audit records `oauth.grant` and `oauth.deny` (the person's decision, the client as target), `oauth.revoke` (from the Tokens page by the person, or with no actor and `meta.reason`: `client` through `/oauth/revoke`, `max_session`, or the person's state such as `disabled`) and `oauth.refresh_reuse`; the audit `via` value `oauth` for a request made with an `oat_` token. Client registration is not audited.
+- Metric label values `oauth_register` (client registrations per address, 20 a minute) and `oauth_token` (failed token requests per address, 30 a minute) of `mcp_registry_limiter_hits_total`.
+
+### Changed
+
+- Disabling a person also deletes their OAuth clients' chains and pending codes, in the same transaction.
+
 ## [2.3.0] - 2026-12-05
 
 ### Upgrade notes

@@ -57,6 +57,17 @@ It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) a
 | `resources`                               | `{}`                                                |                                                                                                                                                          |
 | `nodeSelector`, `tolerations`, `affinity` | `{}`, `[]`, `{}`                                    |                                                                                                                                                          |
 
+## OAuth for MCP clients
+
+The gateway signs MCP clients in through OAuth by default (`MCP_OAUTH: auto`, project README, "Sign in from an MCP client"). Its metadata and endpoints are `/.well-known/oauth-*` and `/oauth/*` of the `publicUrl` host: the chart's Ingress routes `/` of each host, so they reach the pod; routing of your own (another Ingress, a gateway in front) must pass them too. To keep agents on `sk_` tokens only:
+
+```yaml
+env:
+  MCP_OAUTH: 'off'
+  # or keep it on and shorten how long a client stays signed in (days, 1-365, default 30):
+  # OAUTH_MAX_SESSION_DAYS: '7'
+```
+
 Not configurable on purpose: one replica (2.x runs one process), the probes (`startupProbe` on `/livez` for up to 180 s, `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`), the 5 s `preStop` pause and the 20 s grace period, and the security context (uid and gid 1000, non-root, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, no capabilities).
 
 ## Development
