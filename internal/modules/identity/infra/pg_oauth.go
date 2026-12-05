@@ -321,10 +321,11 @@ func (r *pgOAuthStore) Refresh(ctx context.Context, refreshHash string, now time
 func (r *pgOAuthStore) FindAccess(ctx context.Context, accessHash string) (*app.AccessRow, error) {
 	var a app.AccessRow
 	var exp time.Time
-	err := r.pool.QueryRow(ctx, `select g.id::text, g.user_id::text, g.resource, t.expires_at, g.revoked_at is not null
+	var started time.Time
+	err := r.pool.QueryRow(ctx, `select g.id::text, g.user_id::text, g.resource, t.expires_at, g.started_at, g.revoked_at is not null
       from identity.oauth_tokens t join identity.oauth_grants g on g.id = t.grant_id
-      where t.hash = $1 and t.kind = 'access'`, accessHash).Scan(&a.GrantID, &a.UserID, &a.Resource, &exp, &a.GrantRevoked)
-	a.ExpiresAt = exp.UTC()
+      where t.hash = $1 and t.kind = 'access'`, accessHash).Scan(&a.GrantID, &a.UserID, &a.Resource, &exp, &started, &a.GrantRevoked)
+	a.ExpiresAt, a.StartedAt = exp.UTC(), started.UTC()
 	return one(a, err)
 }
 

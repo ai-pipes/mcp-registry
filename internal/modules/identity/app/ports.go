@@ -408,12 +408,14 @@ type RefreshOutcome struct {
 	Pair    *TokenPair
 }
 
-// AccessRow is a stored access token with its chain.
+// AccessRow is a stored access token with its chain. StartedAt is the chain's start, judged
+// against the maximum session (domain.ChainTooOld).
 type AccessRow struct {
 	GrantID      string
 	UserID       string
 	Resource     string
 	ExpiresAt    time.Time
+	StartedAt    time.Time
 	GrantRevoked bool
 }
 

@@ -216,7 +216,7 @@ func (o *fakeOAuth) FindAccess(_ context.Context, accessHash string) (*app.Acces
 		return nil, nil
 	}
 	g := o.grant(t.grantID)
-	return &app.AccessRow{GrantID: g.ID, UserID: g.UserID, Resource: g.Resource, ExpiresAt: t.expiresAt, GrantRevoked: g.RevokedAt != nil}, nil
+	return &app.AccessRow{GrantID: g.ID, UserID: g.UserID, Resource: g.Resource, ExpiresAt: t.expiresAt, StartedAt: g.StartedAt, GrantRevoked: g.RevokedAt != nil}, nil
 }
 
 func (o *fakeOAuth) RevokeByToken(_ context.Context, tokenHash, clientID string, audit kernel.AuditFor[app.OAuthGrant]) error {
@@ -248,7 +248,7 @@ func (o *fakeOAuth) ListGrants(_ context.Context, userID string, now time.Time, 
 	var out []app.GrantSummary
 	for i := len(o.grants) - 1; i >= 0; i-- {
 		g := o.grants[i]
-		if g.UserID == userID && g.RevokedAt == nil && (maxSession <= 0 || g.StartedAt.After(now.Add(-maxSession))) {
+		if g.UserID == userID && g.RevokedAt == nil && !domain.ChainTooOld(g.StartedAt, now, maxSession) {
 			c := o.clients[g.ClientID]
 			out = append(out, app.GrantSummary{ID: g.ID, ClientName: c.Name, ClientURI: c.ClientURI, StartedAt: g.StartedAt, LastUsedAt: g.StartedAt})
 		}

@@ -796,6 +796,11 @@ func TestAccessTokenRefusals(t *testing.T) {
 			o.Clock.Advance(2 * time.Minute)
 		}, domain.RejectText(domain.RejectLoginTooOld, "")},
 		"gone": {func(o *oauthFixture, p domain.Principal, _ *string) { o.person(p.UserID).ID = "user-gone" }, ""},
+		// The access token still lives (one hour), its chain no longer: refused as an expired one.
+		"chain past the maximum session": {func(o *oauthFixture, _ domain.Principal, _ *string) {
+			o.Deps.OAuthMaxSession = 10 * time.Minute
+			o.Clock.Advance(10 * time.Minute)
+		}, "token expired"},
 	} {
 		o := newOAuthFixture()
 		_, p, tr := o.tokens(t)
@@ -809,6 +814,22 @@ func TestAccessTokenRefusals(t *testing.T) {
 		if len(o.TokenLimiter.Hits) != 1 {
 			t.Errorf("%s: hits %v", name, o.TokenLimiter.Hits)
 		}
+	}
+}
+
+// Within the maximum session, and with no maximum at all, a live access token of an old chain works.
+func TestAccessTokenOfAChainWithinTheMaxSession(t *testing.T) {
+	o := newOAuthFixture()
+	_, _, tr := o.tokens(t)
+	o.Deps.OAuthMaxSession = 10 * time.Minute
+	o.Clock.Advance(10*time.Minute - time.Second)
+	if _, err := app.AuthenticateOAuthAccess(ctx, o.Deps, tr.Access.Reveal(), "198.51.100.4"); err != nil {
+		t.Fatalf("within the maximum session: %v", err)
+	}
+	o.Clock.Advance(time.Second)
+	o.Deps.OAuthMaxSession = 0
+	if _, err := app.AuthenticateOAuthAccess(ctx, o.Deps, tr.Access.Reveal(), "198.51.100.4"); err != nil {
+		t.Fatalf("without a maximum session: %v", err)
 	}
 }
 

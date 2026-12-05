@@ -580,7 +580,9 @@ func AuthenticateOAuthAccess(ctx context.Context, deps Deps, token, ip string) (
 		return reject("")
 	}
 	now := deps.Clock.Now()
-	if !now.Before(row.ExpiresAt) {
+	// A chain past the maximum session is over even while its last access token lives: the
+	// person's list no longer shows it, so nothing it issued may still work.
+	if !now.Before(row.ExpiresAt) || domain.ChainTooOld(row.StartedAt, now, deps.OAuthMaxSession) {
 		return reject(domain.RejectText(domain.RejectExpired, deps.TokensURL))
 	}
 	user, err := deps.Users.FindByID(ctx, row.UserID)

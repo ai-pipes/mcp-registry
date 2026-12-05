@@ -206,6 +206,13 @@ type RefreshState struct {
 	MaxSession     time.Duration
 }
 
+// ChainTooOld reports whether a chain started at startedAt has outlived the maximum session at now
+// (started at or before now - maxSession; never when maxSession <= 0). Its refresh revokes it, its
+// access tokens are refused and the person's list leaves it out.
+func ChainTooOld(startedAt, now time.Time, maxSession time.Duration) bool {
+	return maxSession > 0 && !now.Before(startedAt.Add(maxSession))
+}
+
 // JudgeRefresh decides in order: revoked, already used (a replay), the chain older than the maximum
 // session (none when MaxSession <= 0), else rotate. A refresh token has no lifetime of its own beyond its chain's.
 func JudgeRefresh(t RefreshState, now time.Time) RefreshVerdict {
@@ -214,7 +221,7 @@ func JudgeRefresh(t RefreshState, now time.Time) RefreshVerdict {
 		return RefreshRevoked
 	case t.UsedAt != nil:
 		return RefreshReused
-	case t.MaxSession > 0 && !now.Before(t.ChainStartedAt.Add(t.MaxSession)):
+	case ChainTooOld(t.ChainStartedAt, now, t.MaxSession):
 		return RefreshChainTooOld
 	}
 	return RefreshRotate

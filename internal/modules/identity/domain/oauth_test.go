@@ -238,6 +238,21 @@ func TestJudgeRefreshOrder(t *testing.T) {
 			t.Errorf("%s: got %q want %q", name, got, c.want)
 		}
 	}
+	for name, c := range map[string]struct {
+		started time.Time
+		max     time.Duration
+		want    bool
+	}{
+		"fresh":            {fresh, maxSession, false},
+		"exactly max":      {now.Add(-maxSession), maxSession, true},
+		"one ns under":     {now.Add(-maxSession + 1), maxSession, false},
+		"no maximum":       {now.Add(-10 * maxSession), 0, false},
+		"negative maximum": {now.Add(-10 * maxSession), -time.Hour, false},
+	} {
+		if got := domain.ChainTooOld(c.started, now, c.max); got != c.want {
+			t.Errorf("ChainTooOld %s: got %v", name, got)
+		}
+	}
 	_ = domain.RefreshExpired // reserved for a stored expiry; JudgeRefresh never returns it
 }
 

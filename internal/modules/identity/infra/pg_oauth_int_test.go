@@ -282,6 +282,21 @@ func TestListGrantsLeavesOutChainsOlderThanTheMaxSession(t *testing.T) {
 	}
 }
 
+// FindAccess returns the chain's start with the token, so authentication can refuse a chain past
+// the maximum session while its last access token lives.
+func TestFindAccessReturnsTheChainStart(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	g := f.redeemed(t, "one")
+	started := t0.Add(-29 * 24 * time.Hour).Add(123 * time.Microsecond)
+	sqlExec(t, f.pool, `update identity.oauth_grants set started_at = $2 where id = $1`, g.ID, started)
+	a := must(f.a.OAuth.FindAccess(ctx, "access-one"))
+	if a == nil || a.GrantID != g.ID || a.UserID != f.u.ID || !a.StartedAt.Equal(started) || a.StartedAt.Location() != time.UTC ||
+		!a.ExpiresAt.Equal(t0.Add(domain.AccessTokenTTL)) || a.GrantRevoked {
+		t.Fatalf("access %+v", a)
+	}
+}
+
 func TestRedeemIsOneTime(t *testing.T) {
 	ctx := context.Background()
 	f := newOAuthFixture(t)
