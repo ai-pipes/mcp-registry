@@ -140,6 +140,34 @@ grep -qE '^ +PUBLIC_URL: http://localhost:38081$' <<<"$cfg" || fail "PORT withou
 grep -qE '^ +host_ip: 0\.0\.0\.0$' <<<"$cfg" || fail "BIND_ADDRESS did not change the published address"
 echo "config: pass-through, 127.0.0.1 by default, PUBLIC_URL follows PORT, default image"
 
+step "hardening of the rendered configuration"
+# One service's block of the rendered file: from "  <name>:" to the next key at the same depth.
+service() { awk -v s="  $1:" '$0 == s { on = 1; next } on && /^  [^ ]/ { exit } on && /^[^ ]/ { exit } on' <<<"$2"; }
+cfg="$(rendered)"
+app_cfg="$(service app "$cfg")"
+db_cfg="$(service db "$cfg")"
+init_cfg="$(service init "$cfg")"
+[ -n "$app_cfg" ] && [ -n "$db_cfg" ] && [ -n "$init_cfg" ] || fail "the rendered file lacks the app, db or init service"
+# A key at service depth (four spaces), not a volume's `read_only` (deeper).
+grep -qE '^    read_only: true$' <<<"$app_cfg" || fail "the app's root filesystem is not read-only"
+for svc in app init; do
+  block="$(service "$svc" "$cfg")"
+  grep -qE '^    cap_drop:$' <<<"$block" && grep -qE '^      - ALL$' <<<"$block" ||
+    fail "the ${svc} service does not drop every capability"
+  grep -qE '^    cap_add:' <<<"$block" && fail "the ${svc} service adds capabilities back"
+done
+for svc in app db init; do
+  grep -qE '^      - no-new-privileges:true$' <<<"$(service "$svc" "$cfg")" ||
+    fail "the ${svc} service does not set no-new-privileges"
+done
+pg_image_re='^    image: pgvector/pgvector:pg17@sha256:[0-9a-f]{64}$'
+grep -qE "$pg_image_re" <<<"$db_cfg" || fail "the db image is not pinned by digest"
+grep -qE "$pg_image_re" <<<"$init_cfg" || fail "the init image is not pinned by digest"
+DB_IMAGE="$(grep -E "$pg_image_re" <<<"$db_cfg" | sed -E 's/^ +image: //')"
+[ "$(grep -E "$pg_image_re" <<<"$init_cfg" | sed -E 's/^ +image: //')" = "$DB_IMAGE" ] ||
+  fail "init and db run different Postgres images"
+echo "config: app read-only, no capabilities (app, init), no-new-privileges (all), Postgres by digest"
+
 if [ -n "$BUILD_IMAGE" ]; then
   step "docker build (${IMAGE})"
   docker build -q -t "$IMAGE" . >/dev/null
@@ -252,7 +280,7 @@ new_key="$(openssl rand -base64 32)"
 [ "$new_key" != "$old_key" ] || fail "new key equals the old one"
 # One-off container on the same volume; init's image has a shell and runs as root.
 printf '%s\n' "$new_key" |
-  docker run --rm -i -v "${PROJECT}_secrets:/secrets" --entrypoint sh pgvector/pgvector:pg17 \
+  docker run --rm -i -v "${PROJECT}_secrets:/secrets" --entrypoint sh "$DB_IMAGE" \
     -c 'cat > /secrets/secrets_key'
 compose up -d
 deadline=$((SECONDS + MISMATCH_TIMEOUT))
