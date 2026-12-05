@@ -504,3 +504,28 @@ func TestAuditContextMigrationKeepsOldRows(t *testing.T) {
 		}
 	}
 }
+
+// 0017 adds the request id to the call log: a row written before reads NULL there, a new one
+// keeps its id.
+func TestCallRequestIDMigrationKeepsOldRows(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, upTo(t, "0017_call_request_id.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into gateway.calls (user_id, server, tool, started_at, duration_ms, outcome)
+      values ('00000000-0000-4000-8000-000000000001', 'old', 'echo', now(), 1, 'ok')`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0017_call_request_id.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var requestID *string
+	if err := pool.QueryRow(ctx, `select request_id from gateway.calls where server = 'old'`).Scan(&requestID); err != nil || requestID != nil {
+		t.Fatalf("an old row after 0017: request_id=%v err=%v", requestID, err)
+	}
+	if _, err := pool.Exec(ctx, `insert into gateway.calls (user_id, server, tool, started_at, duration_ms, outcome, request_id)
+      values ('00000000-0000-4000-8000-000000000001', 'new', 'echo', now(), 1, 'ok', 'r-1')`); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -2,6 +2,7 @@ package httpx_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +18,8 @@ import (
 )
 
 const publicURL = "http://localhost:3000"
+
+type whoKey struct{}
 
 // required mirrors compat/platform_test.go securityHeaders.
 var required = map[string]string{
@@ -68,6 +71,11 @@ func newApp(t *testing.T, trustProxy bool, hops int) *app {
 	})
 	mux.HandleFunc("GET /api/panic-string", func(_ http.ResponseWriter, _ *http.Request) {
 		panic("secret-token-in-panic")
+	})
+	mux.HandleFunc("GET /api/who", func(w http.ResponseWriter, r *http.Request) {
+		// A guard sets the identity on a derived request: the record still sees it.
+		httpx.SetLogIdentity(r.WithContext(context.WithValue(r.Context(), whoKey{}, 1)), "user-1", "token-1")
+		_, _ = w.Write([]byte("hi"))
 	})
 	mux.HandleFunc("GET /api/plain", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("hi"))
@@ -204,7 +212,7 @@ func TestAccessLogRecord(t *testing.T) {
 	}
 	r := recs[0]
 	if r["msg"] != "request" || r["reqId"] != id || r["method"] != "GET" || r["path"] != "/api/plain" ||
-		r["status"] != float64(200) || r["ip"] != "192.0.2.7" {
+		r["status"] != float64(200) || r["ip"] != "192.0.2.7" || r["userId"] != "" || r["tokenId"] != "" {
 		t.Fatalf("record: %v", r)
 	}
 	if ms, ok := r["ms"].(float64); !ok || ms < 0 || ms != float64(int64(ms)) {
@@ -218,6 +226,18 @@ func TestAccessLogRecord(t *testing.T) {
 	if s := a.log.String(); strings.Contains(s, "sk_secret-token") || strings.Contains(s, "probe=") || strings.Contains(s, "abc123") || strings.Contains(s, "zzz") {
 		t.Fatalf("log leaks request data: %s", s)
 	}
+}
+
+// The identity a guard resolved (SetLogIdentity) is named by the request's access record.
+func TestAccessLogNamesTheIdentityAGuardSet(t *testing.T) {
+	a := newApp(t, false, 1)
+	a.do("GET", "/api/who", nil)
+	recs := logRecords(t, a.log)
+	if len(recs) != 1 || recs[0]["userId"] != "user-1" || recs[0]["tokenId"] != "token-1" {
+		t.Fatalf("records: %v", recs)
+	}
+	// Outside RequestID there is no slot: nothing happens.
+	httpx.SetLogIdentity(httptest.NewRequest("GET", "/", nil), "user-1", "token-1")
 }
 
 func TestAccessLogCoversRefusalsOfLaterMiddleware(t *testing.T) {

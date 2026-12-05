@@ -78,6 +78,8 @@ type agentReply struct {
 	Text    string
 	IsError bool
 	Raw     string
+	// RequestID is the X-Request-Id of the /mcp response.
+	RequestID string
 }
 
 // callTool sends one `tools/call` of call_tool over /mcp. args is the raw JSON object of the
@@ -108,7 +110,9 @@ func mcpCallTool(t *testing.T, base, tok, ref, args string) agentReply {
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(res.Body)
-	return parseAgentReply(t, res.StatusCode, raw)
+	reply := parseAgentReply(t, res.StatusCode, raw)
+	reply.RequestID = res.Header.Get("X-Request-Id")
+	return reply
 }
 
 func parseAgentReply(t *testing.T, status int, raw []byte) agentReply {
@@ -251,6 +255,10 @@ func TestGatewayOnTheComposedServer(t *testing.T) {
 			}
 			if g.calls(k.slug, "ok") != 1 {
 				t.Fatalf("%s: no `ok` row in the call log", k.slug)
+			}
+			// The row names the request the call came in on.
+			if got.RequestID == "" || queryInt(t, g.url, `select count(*)::int from gateway.calls where server = $1 and outcome = 'ok' and request_id = $2`, k.slug, got.RequestID) != 1 {
+				t.Fatalf("%s: the `ok` row does not carry the request id %q", k.slug, got.RequestID)
 			}
 		}
 	})

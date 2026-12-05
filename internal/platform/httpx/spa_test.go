@@ -161,14 +161,14 @@ func TestWhenTheShellIsNotServed(t *testing.T) {
 	}
 }
 
-// compat: "/api, /mcp and /healthz are never the shell".
+// compat: "/api, /mcp and /healthz are never the shell" (and /readyz, /livez: decided ready-live-probes).
 func TestReservedPathsAreNeverTheShell(t *testing.T) {
 	h := handler(site(t))
 	api := get(h, "GET", "/api/unknown", html)
 	if api.Code != 404 || errorOf(t, api) != "not_found|not found" || !strings.HasPrefix(api.Header().Get("Content-Type"), "application/json") {
 		t.Errorf("/api/unknown: %d %s", api.Code, api.Body)
 	}
-	for _, p := range []string{"/api", "/mcp", "/mcp/sub", "/healthz", "/healthz/x", "/api/x"} {
+	for _, p := range []string{"/api", "/mcp", "/mcp/sub", "/healthz", "/healthz/x", "/readyz", "/readyz/x", "/livez", "/livez/x", "/api/x"} {
 		if w := get(h, "GET", p, html); strings.Contains(w.Body.String(), `<div id="root">`) {
 			t.Errorf("%s served the shell", p)
 		}

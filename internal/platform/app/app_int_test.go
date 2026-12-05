@@ -13,11 +13,13 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,8 +296,10 @@ func TestCleanStartAndStop(t *testing.T) {
 		t.Errorf("listening: %v (port %s)", recs[4], port)
 	}
 
-	if code, body, _ := get(t, in.base+"/healthz"); code != 200 || body != "ok" {
-		t.Fatalf("/healthz: %d %q", code, body)
+	for _, probe := range []string{"/healthz", "/readyz", "/livez"} {
+		if code, body, _ := get(t, in.base+probe); code != 200 || body != "ok" {
+			t.Fatalf("%s: %d %q", probe, code, body)
+		}
 	}
 
 	if code := in.stop("SIGINT"); code != 0 {
@@ -483,6 +487,41 @@ func TestInFlightRequestCompletesOnShutdown(t *testing.T) {
 	}
 	if _, _, err := fetch(in.base + "/healthz"); err == nil {
 		t.Fatal("the server still accepts connections after stopped")
+	}
+}
+
+// Review point 4 of the 2.3.0 plan: readiness is off before anything stops (the listener, the
+// worker, the scheduler), so a load balancer takes traffic away while requests drain; the
+// database still answers, so only draining can explain the 503.
+func TestReadyzFailsOnceTheShutdownBegins(t *testing.T) {
+	pool := pgtest.Start(t)
+	var draining atomic.Bool
+	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, draining.Load)
+	ready := func() (int, string) {
+		w := do(h, httptest.NewRequest("GET", "/readyz", nil))
+		return w.Code, w.Body.String()
+	}
+	if code, body := ready(); code != 200 || body != "ok" {
+		t.Fatalf("before the shutdown: %d %q", code, body)
+	}
+	var (
+		mu      sync.Mutex
+		answers []string
+	)
+	probeWhileStopping := func(context.Context) error {
+		code, body := ready()
+		live := do(h, httptest.NewRequest("GET", "/livez", nil))
+		mu.Lock()
+		answers = append(answers, fmt.Sprintf("readyz %d %s, livez %d", code, body, live.Code))
+		mu.Unlock()
+		return nil
+	}
+	srv := newHTTPServer(h, discardLogger())
+	if exit := shutdown(Options{}, discardLogger(), srv, pool, &draining, func() {}, []func(context.Context) error{probeWhileStopping}, []func(context.Context) error{probeWhileStopping}, 0); exit != 0 {
+		t.Fatalf("exit %d", exit)
+	}
+	if want := []string{"readyz 503 fail, livez 200", "readyz 503 fail, livez 200"}; !slices.Equal(answers, want) {
+		t.Fatalf("while stopping: %q, want %q", answers, want)
 	}
 }
 

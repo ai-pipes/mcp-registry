@@ -15,8 +15,8 @@ const (
 	shellCache     = "no-cache"
 )
 
-// reserved are the prefixes that are never the web UI: the API, the MCP endpoint, the probe.
-var reserved = []string{"/api", "/mcp", "/healthz"}
+// reserved are the prefixes that are never the web UI: the API, the MCP endpoint, the probes.
+var reserved = []string{"/api", "/mcp", "/healthz", "/readyz", "/livez"}
 
 func isReserved(p string) bool {
 	for _, r := range reserved {

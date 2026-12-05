@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
@@ -28,7 +31,7 @@ func testConfig() config.Config {
 func testHandler(t *testing.T, routes []httpx.Route, prefixes ...httpx.Prefix) http.Handler {
 	t.Helper()
 	cfg := config.Config{PublicURL: "http://localhost:3000", TrustProxyHops: 1, MCPMaxBodyBytes: testMCPLimit}
-	return handler(cfg, discardLogger(), nil, t.TempDir(), routes, prefixes)
+	return handler(cfg, discardLogger(), nil, t.TempDir(), routes, prefixes, nil)
 }
 
 func do(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -102,6 +105,79 @@ func TestHealthzIsGetOnly(t *testing.T) {
 		if w.Code != 404 || w.Body.String() != "Not found" {
 			t.Errorf("%s %s: %d %q, want the plain 404", tc.method, tc.path, w.Code, w.Body)
 		}
+	}
+}
+
+// compat: TestPlatformProbes (decided ready-live-probes). /livez answers without a database,
+// /readyz asks it (no pool here: fail) and says fail while draining; only GET and HEAD of the
+// exact paths are the probes.
+func TestProbesAreGetOnly(t *testing.T) {
+	var draining bool
+	cfg := testConfig()
+	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, func() bool { return draining })
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		body         string
+	}{
+		{"GET", "/livez", 200, "ok"},
+		{"HEAD", "/livez", 200, "ok"}, // net/http drops the body of a HEAD answer itself
+		{"GET", "/readyz", 503, "fail"},
+		{"HEAD", "/readyz", 503, "fail"},
+		{"POST", "/livez", 404, "Not found"},
+		{"POST", "/readyz", 404, "Not found"},
+		{"GET", "/livez/x", 404, "Not found"},
+		{"GET", "/readyz/", 404, "Not found"},
+	} {
+		w := do(h, httptest.NewRequest(tc.method, tc.path, nil))
+		if w.Code != tc.code || w.Body.String() != tc.body {
+			t.Errorf("%s %s: %d %q, want %d %q", tc.method, tc.path, w.Code, w.Body, tc.code, tc.body)
+		}
+		if tc.code != 404 && (w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("X-Request-Id") == "" || w.Header().Get("Content-Security-Policy") == "") {
+			t.Errorf("%s %s: headers %v", tc.method, tc.path, w.Header())
+		}
+	}
+	draining = true
+	if w := do(h, httptest.NewRequest("GET", "/livez", nil)); w.Code != 200 {
+		t.Errorf("livez while draining: %d", w.Code)
+	}
+}
+
+// The probes and their subpaths are never the web UI's shell, whatever the Accept header says.
+func TestProbesAreNotTheSPAShell(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<shell>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/livez", 200, "ok"},
+		{"/readyz", 503, "fail"},
+		{"/livez/x", 404, "Not found"},
+		{"/readyz/x", 404, "Not found"},
+		{"/catalog", 200, "<shell>"}, // control
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Header.Set("Accept", "text/html")
+		if w := do(h, r); w.Code != tc.code || w.Body.String() != tc.body {
+			t.Errorf("%s: %d %q, want %d %q", tc.path, w.Code, w.Body, tc.code, tc.body)
+		}
+	}
+}
+
+// Behind a load balancer the server must not close an idle connection before the balancer does:
+// 75 s is above the 60 s idle timeout of the common balancers (AWS ALB, nginx's keepalive_timeout).
+func TestServerTimeouts(t *testing.T) {
+	srv := newHTTPServer(http.NotFoundHandler(), discardLogger())
+	if srv.IdleTimeout != 75*time.Second || srv.ReadHeaderTimeout != 10*time.Second || srv.MaxHeaderBytes != 16<<10 {
+		t.Fatalf("idle %v, read header %v, max header bytes %d", srv.IdleTimeout, srv.ReadHeaderTimeout, srv.MaxHeaderBytes)
+	}
+	if srv.ReadTimeout != 0 || srv.WriteTimeout != 0 || !srv.DisableGeneralOptionsHandler || srv.ErrorLog == nil {
+		t.Fatalf("read %v, write %v, options handler disabled %v", srv.ReadTimeout, srv.WriteTimeout, srv.DisableGeneralOptionsHandler)
 	}
 }
 
@@ -186,7 +262,7 @@ func TestChainOrderAndClientAddress(t *testing.T) {
 				w.Header().Set("X-Seen-Ip", httpx.ClientIPOf(r))
 			})},
 			{Method: "POST", Path: "/api/stub/post", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })},
-		}, nil)
+		}, nil, nil)
 		wantIP := peer
 		if trust {
 			wantIP = forwarded
