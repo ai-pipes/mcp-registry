@@ -18,7 +18,7 @@ func insertToken(t *testing.T, a Adapters, userID, name, hashSeed string, exp ti
 	t.Helper()
 	rec := must(a.Tokens.Insert(context.Background(), app.NewToken{
 		UserID: userID, Name: name, Prefix: "sk_" + hashSeed, Hash: strings.Repeat(hashSeed, 64), CreatedAt: t0, ExpiresAt: exp,
-	}))
+	}, nil))
 	if rec == nil {
 		t.Fatal("insert stored nothing")
 	}
@@ -45,13 +45,13 @@ func TestRotateTouchesOnlyThisOwnersTokensOfThisName(t *testing.T) {
 	other := insertToken(t, a, owner.ID, "other", "b", exp)
 	strangers := insertToken(t, a, stranger.ID, "ci", "c", exp)
 	revoked := insertToken(t, a, owner.ID, "ci", "d", exp)
-	if err := a.Tokens.Revoke(ctx, revoked.ID, t0); err != nil {
+	if err := a.Tokens.Revoke(ctx, revoked.ID, t0, nil); err != nil {
 		t.Fatal(err)
 	}
 	expired := insertToken(t, a, owner.ID, "ci", "e", t0.Add(time.Minute))
 
 	now := t0.Add(time.Hour)
-	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "f", now, 2*time.Hour))
+	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "f", now, 2*time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRotateNeverExtendsAnOldToken(t *testing.T) {
 	now := t0.Add(time.Hour)
 	soon := insertToken(t, a, owner.ID, "ci", "a", now.Add(30*time.Minute))
 	late := insertToken(t, a, owner.ID, "ci", "b", now.Add(10*day))
-	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "c", now, 24*time.Hour))
+	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "c", now, 24*time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestRotateNeverExtendsAnOldToken(t *testing.T) {
 		t.Fatalf("a later expiry was not cut: %v", g.ExpiresAt)
 	}
 	// Window 0: a second rotation stops the earlier ones at once and leaves the latest stop time now.
-	got, err = a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "d", now, 0))
+	got, err = a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "d", now, 0), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +110,12 @@ func TestRotateWithoutALiveTokenInsertsNothing(t *testing.T) {
 	owner := newUser(t, a, "rot-none")
 	expired := insertToken(t, a, owner.ID, "ci", "a", t0.Add(time.Minute))
 	revoked := insertToken(t, a, owner.ID, "ci", "b", t0.Add(day))
-	if err := a.Tokens.Revoke(ctx, revoked.ID, t0); err != nil {
+	if err := a.Tokens.Revoke(ctx, revoked.ID, t0, nil); err != nil {
 		t.Fatal(err)
 	}
 	now := t0.Add(time.Hour)
 	for _, name := range []string{"ci", "unknown"} {
-		got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, name, "c", now, time.Hour))
+		got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, name, "c", now, time.Hour), nil)
 		if err != nil || got.Record != nil || got.Replaced != 0 {
 			t.Fatalf("%s: %+v, %v", name, got, err)
 		}
@@ -128,15 +128,15 @@ func TestRotateWithoutALiveTokenInsertsNothing(t *testing.T) {
 	}
 	// A disabled owner (whose tokens DisableTx revoked; here only the flag is set) stores nothing.
 	live := insertToken(t, a, owner.ID, "live", "d", t0.Add(day))
-	must(a.Users.SetDisabled(ctx, owner.ID, true))
-	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "live", "e", now, time.Hour))
+	must(a.Users.SetDisabled(ctx, owner.ID, true, nil))
+	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "live", "e", now, time.Hour), nil)
 	if err != nil || got.Record != nil {
 		t.Fatalf("disabled owner: %+v, %v", got, err)
 	}
 	if g := must(a.Tokens.FindByID(ctx, live.ID)); !g.ExpiresAt.Equal(t0.Add(day)) {
 		t.Fatalf("the disabled owner's token changed: %+v", g)
 	}
-	got, err = a.Tokens.Rotate(ctx, rotation(noSuchID, "ci", "f", now, time.Hour))
+	got, err = a.Tokens.Rotate(ctx, rotation(noSuchID, "ci", "f", now, time.Hour), nil)
 	if err != nil || got.Record != nil {
 		t.Fatalf("unknown owner: %+v, %v", got, err)
 	}
@@ -148,7 +148,7 @@ func TestRotateFailingInsertChangesNothing(t *testing.T) {
 	owner := newUser(t, a, "rot-fail")
 	old := insertToken(t, a, owner.ID, "ci", "a", t0.Add(day))
 	// The new token's hash collides with the old one's: the insert fails, the cut is rolled back.
-	if _, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "a", t0, 0)); err == nil {
+	if _, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "ci", "a", t0, 0), nil); err == nil {
 		t.Fatal("a duplicate hash must fail")
 	}
 	if g := must(a.Tokens.FindByID(ctx, old.ID)); !g.ExpiresAt.Equal(t0.Add(day)) {

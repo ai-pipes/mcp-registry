@@ -32,19 +32,19 @@ func newDisableFixture(t *testing.T) disableFixture {
 	h := func(c string) string { return strings.Repeat(c, 64) }
 	for i, id := range []string{f.u.ID, f.o.ID} {
 		c := string(rune('1' + i))
-		if err := a.Sessions.Insert(ctx, app.SessionRecord{IDHash: h(c), UserID: id, CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(time.Hour)}); err != nil {
+		if err := a.Sessions.Insert(ctx, app.SessionRecord{IDHash: h(c), UserID: id, CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(time.Hour)}, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.LoginLinks.Insert(ctx, app.LoginLinkRecord{CodeHash: h(c), UserID: id, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}); err != nil {
+		if err := a.LoginLinks.Issue(ctx, app.LoginLinkRecord{CodeHash: h(c), UserID: id, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.live = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.u.ID, Name: "live", Prefix: "sk_a", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
-	f.old = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.u.ID, Name: "old", Prefix: "sk_b", Hash: h("b"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
-	if err := a.Tokens.Revoke(ctx, f.old.ID, t0.Add(time.Minute)); err != nil {
+	f.live = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.u.ID, Name: "live", Prefix: "sk_a", Hash: h("a"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, nil))
+	f.old = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.u.ID, Name: "old", Prefix: "sk_b", Hash: h("b"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, nil))
+	if err := a.Tokens.Revoke(ctx, f.old.ID, t0.Add(time.Minute), nil); err != nil {
 		t.Fatal(err)
 	}
-	f.other = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.o.ID, Name: "other", Prefix: "sk_c", Hash: h("c"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}))
+	f.other = must(a.Tokens.Insert(ctx, app.NewToken{UserID: f.o.ID, Name: "other", Prefix: "sk_c", Hash: h("c"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, nil))
 	return f
 }
 
@@ -110,7 +110,7 @@ func TestDisablingWritesTheEventInTheSameTransaction(t *testing.T) {
 	const admin = "11111111-2222-4333-8444-555555555555"
 
 	before := f.dbNow(t)
-	found, err := f.a.Users.DisableTx(ctx, f.u.ID, admin, at)
+	found, err := f.a.Users.DisableTx(ctx, f.u.ID, admin, at, nil)
 	if err != nil || !found {
 		t.Fatalf("DisableTx = %v, %v", found, err)
 	}
@@ -143,7 +143,7 @@ func TestDisablingWritesTheEventInTheSameTransaction(t *testing.T) {
 
 	// Nobody to disable: not found and nothing written (a malformed id never reaches the database).
 	for _, id := range []string{noSuchID, "not-a-uuid"} {
-		if found, err := f.a.Users.DisableTx(ctx, id, admin, at); found || err != nil {
+		if found, err := f.a.Users.DisableTx(ctx, id, admin, at, nil); found || err != nil {
 			t.Fatalf("DisableTx(%s) = %v, %v", id, found, err)
 		}
 	}
@@ -164,7 +164,7 @@ func TestDisableTxRollsBackOnFailure(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `alter table platform.outbox rename to outbox_moved_away`); err != nil {
 		t.Fatal(err)
 	}
-	found, err := f.a.Users.DisableTx(ctx, f.u.ID, "admin", at)
+	found, err := f.a.Users.DisableTx(ctx, f.u.ID, "admin", at, nil)
 	if err == nil || !strings.Contains(err.Error(), "outbox") {
 		t.Fatalf("DisableTx with no outbox = %v, %v; want the outbox error", found, err)
 	}
@@ -179,7 +179,7 @@ func TestDisableTxRollsBackOnFailure(t *testing.T) {
 	}
 
 	// The same call with the outbox in place goes through, the non-uuid admin in the event.
-	if found, err := f.a.Users.DisableTx(ctx, f.u.ID, "admin", at); err != nil || !found {
+	if found, err := f.a.Users.DisableTx(ctx, f.u.ID, "admin", at, nil); err != nil || !found {
 		t.Fatalf("DisableTx = %v, %v", found, err)
 	}
 	if ev := f.events(t); len(ev) != 1 || ev[0].Payload["by"] != "admin" {

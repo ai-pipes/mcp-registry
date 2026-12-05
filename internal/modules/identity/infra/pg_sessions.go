@@ -7,6 +7,8 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,10 +22,14 @@ type pgSessionRepository struct {
 
 var _ app.SessionRepository = (*pgSessionRepository)(nil)
 
-func (r *pgSessionRepository) Insert(ctx context.Context, s app.SessionRecord) error {
-	_, err := r.pool.Exec(ctx, `insert into identity.sessions (id_hash, user_id, created_at, last_seen_at, expires_at)
+// Insert stores the session and writes the audit records (the sign-in's auth.login) in one
+// transaction.
+func (r *pgSessionRepository) Insert(ctx context.Context, s app.SessionRecord, audit []kernel.AuditEntry) error {
+	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `insert into identity.sessions (id_hash, user_id, created_at, last_seen_at, expires_at)
       values ($1, $2, $3, $4, $5)`, s.IDHash, s.UserID, us(s.CreatedAt), us(s.LastSeenAt), us(s.ExpiresAt))
-	return err
+		return err
+	})
 }
 
 func (r *pgSessionRepository) FindByHash(ctx context.Context, idHash string) (*app.SessionRecord, error) {
@@ -40,14 +46,25 @@ func (r *pgSessionRepository) Touch(ctx context.Context, idHash string, at time.
 	return err
 }
 
-func (r *pgSessionRepository) Delete(ctx context.Context, idHash string) error {
-	_, err := r.pool.Exec(ctx, `delete from identity.sessions where id_hash = $1`, idHash)
+// Delete removes one session; the audit records are written in the same transaction, only when a
+// session was removed.
+func (r *pgSessionRepository) Delete(ctx context.Context, idHash string, audit []kernel.AuditEntry) error {
+	_, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `delete from identity.sessions where id_hash = $1`, idHash)
+	})
 	return err
 }
 
-func (r *pgSessionRepository) DeleteByUser(ctx context.Context, userID string) error {
-	_, err := r.pool.Exec(ctx, `delete from identity.sessions where user_id = $1`, userID)
-	return err
+// LogoutAll deletes every session and every pending sign-in link of the person and writes the
+// audit records, in one transaction.
+func (r *pgSessionRepository) LogoutAll(ctx context.Context, userID string, audit []kernel.AuditEntry) error {
+	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, userID)
+		return err
+	})
 }
 
 // DeleteDead deletes in batches of r.batch rows, one statement each, until a batch comes short;

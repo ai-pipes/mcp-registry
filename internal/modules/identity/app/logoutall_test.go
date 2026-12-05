@@ -17,7 +17,7 @@ func TestLogoutAllEndsEverySession(t *testing.T) {
 	if err := f.Deps.Sessions.Insert(ctx, app.SessionRecord{
 		IDHash: f.Deps.Hasher.Hex("second"), UserID: p.UserID, CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: domain.DefaultSessionPolicy.Expiry(now),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.LogoutAll(ctx, f.Deps, p); err != nil {
@@ -47,7 +47,7 @@ func TestConfiguredSessionPolicyIsUsed(t *testing.T) {
 	}
 }
 
-func TestLogoutAllCancelsPendingLoginLinksBeforeEndingSessions(t *testing.T) {
+func TestLogoutAllCancelsPendingLoginLinksWithTheSessionsInOneWrite(t *testing.T) {
 	f := newFixture()
 	person(t, f, "alice", false)
 	link := issue(t, f, "alice")
@@ -56,7 +56,7 @@ func TestLogoutAllCancelsPendingLoginLinksBeforeEndingSessions(t *testing.T) {
 	if err := app.LogoutAll(ctx, f.Deps, p); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"links.deleteByUser", "sessions.deleteByUser", "audit:auth.logout_all"}
+	want := []string{"sessions.logoutAll", "tx:auth.logout_all"}
 	if !slices.Equal(seq.Calls, want) {
 		t.Fatalf("calls = %v, want %v", seq.Calls, want)
 	}

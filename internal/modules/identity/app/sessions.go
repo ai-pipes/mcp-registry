@@ -14,23 +14,14 @@ func Logout(ctx context.Context, deps Deps, sessionID string) error {
 	if err != nil || session == nil {
 		return err
 	}
-	if err := deps.Sessions.Delete(ctx, idHash); err != nil {
-		return err
-	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{ActorID: ptr(session.UserID), Action: "auth.logout"})
+	return deps.Sessions.Delete(ctx, idHash, []kernel.AuditEntry{{ActorID: ptr(session.UserID), Action: "auth.logout"}})
 }
 
 // LogoutAll ends every session of a person, the current one included, cancels their pending
-// sign-in links (so a link issued earlier cannot open a new session) and audits it. Tokens and
-// connections are untouched.
+// sign-in links (so a link issued earlier cannot open a new session) and audits it, in one
+// transaction. Tokens and connections are untouched.
 func LogoutAll(ctx context.Context, deps Deps, p domain.Principal) error {
-	if err := deps.LoginLinks.DeleteByUser(ctx, p.UserID); err != nil {
-		return err
-	}
-	if err := deps.Sessions.DeleteByUser(ctx, p.UserID); err != nil {
-		return err
-	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{ActorID: ptr(p.UserID), Action: "auth.logout_all"})
+	return deps.Sessions.LogoutAll(ctx, p.UserID, []kernel.AuditEntry{{ActorID: ptr(p.UserID), Action: "auth.logout_all"}})
 }
 
 // AuthenticateSession returns the principal of a live session, or nil when the session is unknown,
@@ -44,7 +35,7 @@ func AuthenticateSession(ctx context.Context, deps Deps, sessionID string) (*dom
 	}
 	now := deps.Clock.Now()
 	if !deps.sessionPolicy().Alive(session.LastSeenAt, session.ExpiresAt, now) {
-		return nil, deps.Sessions.Delete(ctx, idHash)
+		return nil, deps.Sessions.Delete(ctx, idHash, nil)
 	}
 	user, err := deps.Users.FindByID(ctx, session.UserID)
 	if err != nil || user == nil || user.Disabled || domain.IsAccessSuspended(user) {

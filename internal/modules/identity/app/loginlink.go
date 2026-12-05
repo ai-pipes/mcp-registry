@@ -44,24 +44,18 @@ func IssueLoginLink(ctx context.Context, deps Deps, in IssueLoginLinkInput) (Iss
 		return IssuedLink{}, domain.Err(domain.CodeDisabled, "account is disabled")
 	}
 	now := deps.Clock.Now()
-	if err := deps.LoginLinks.DeleteByUser(ctx, user.ID); err != nil {
-		return IssuedLink{}, err
-	}
 	random, err := deps.Random.Base64URL(32)
 	if err != nil {
 		return IssuedLink{}, err
 	}
 	code := domain.NewLoginCode(random)
 	expiresAt := domain.LoginLinkExpiry(now)
-	if err := deps.LoginLinks.Insert(ctx, LoginLinkRecord{
+	if err := deps.LoginLinks.Issue(ctx, LoginLinkRecord{
 		CodeHash:  deps.Hasher.Hex(code),
 		UserID:    user.ID,
 		CreatedAt: now,
 		ExpiresAt: expiresAt,
-	}); err != nil {
-		return IssuedLink{}, err
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{Action: "auth.link_issued", Target: ptr(user.ID)}); err != nil {
+	}, []kernel.AuditEntry{{Action: "auth.link_issued", Target: ptr(user.ID)}}); err != nil {
 		return IssuedLink{}, err
 	}
 	return IssuedLink{Code: kernel.NewSecret(code), ExpiresAt: expiresAt}, nil
@@ -122,21 +116,11 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		CreatedAt:  now,
 		LastSeenAt: now,
 		ExpiresAt:  deps.sessionPolicy().Expiry(now),
-	}); err != nil {
-		return "", err
-	}
-	if err := deps.Users.TouchLastLogin(ctx, user.ID, now); err != nil {
-		return "", err
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(user.ID),
-		Action:  "auth.login",
-		Meta:    map[string]any{"via": "link"},
-	}); err != nil {
+	}, []kernel.AuditEntry{{ActorID: ptr(user.ID), Action: "auth.login", Meta: map[string]any{"via": "link"}}}); err != nil {
 		return "", err
 	}
 	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in.
-	if err := auditRestored(ctx, deps, user, "link"); err != nil {
+	if err := deps.Users.TouchLastLogin(ctx, user.ID, now, withRestored(nil, user, "link")); err != nil {
 		return "", err
 	}
 	return sessionID, nil

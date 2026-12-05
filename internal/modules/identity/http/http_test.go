@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -843,7 +844,7 @@ func TestUsers(t *testing.T) {
 	if v, ok := rows[0]["accessSuspendedAt"]; !ok || v != nil {
 		t.Errorf("accessSuspendedAt of a person never refused = %v (present %v)", v, ok)
 	}
-	if _, err := e.f.Deps.Users.SuspendAccess(context.Background(), memberUser.ID, e.f.Clock.Now()); err != nil {
+	if _, err := e.f.Deps.Users.SuspendAccess(context.Background(), memberUser.ID, e.f.Clock.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
@@ -952,7 +953,9 @@ func TestSessionIDLengthLimit(t *testing.T) {
 // failingDelete fails every session delete.
 type failingDelete struct{ app.SessionRepository }
 
-func (failingDelete) Delete(context.Context, string) error { return errors.New("db-secret-detail") }
+func (failingDelete) Delete(context.Context, string, []kernel.AuditEntry) error {
+	return errors.New("db-secret-detail")
+}
 
 func TestLinkEndsTheOldSessionBeforeTheNewCookie(t *testing.T) {
 	e := newEnv(t, false, true)

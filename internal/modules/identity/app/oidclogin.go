@@ -151,7 +151,8 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 
 	now := deps.Clock.Now()
-	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now})
+	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
+		func(domain.User) []kernel.AuditEntry { return withRestored(nil, existing, "oidc") })
 	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
 		// A service account of this sub was created after FindBySub: refused as above, without
 		// its id (the read did not see it), with the sub instead.
@@ -176,44 +177,33 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		CreatedAt:  now,
 		LastSeenAt: now,
 		ExpiresAt:  deps.sessionPolicy().Expiry(now),
-	}); err != nil {
-		return OIDCLoginResult{}, err
-	}
-	if err := deps.Audit.Record(ctx, kernel.AuditEntry{
-		ActorID: ptr(user.ID),
-		Action:  "auth.login",
-		Meta:    map[string]any{"via": "oidc"},
-	}); err != nil {
-		return OIDCLoginResult{}, err
-	}
-	if err := auditRestored(ctx, deps, existing, "oidc"); err != nil {
+	}, []kernel.AuditEntry{{ActorID: ptr(user.ID), Action: "auth.login", Meta: map[string]any{"via": "oidc"}}}); err != nil {
 		return OIDCLoginResult{}, err
 	}
 	return OIDCLoginResult{SessionID: kernel.NewSecret(sessionID), ReturnTo: pending.ReturnTo}, nil
 }
 
 // suspendAccess suspends a person whose sign-in the identity provider refused: their tokens and
-// sessions are refused until the next successful sign-in. Only the first refusal is audited; a
-// repeat keeps the earlier time and writes nothing.
+// sessions are refused until the next successful sign-in. Only the first refusal is audited
+// (auth.access_suspended, in the suspension's transaction); a repeat keeps the earlier time and
+// writes nothing.
 func suspendAccess(ctx context.Context, deps Deps, userID string) error {
-	changed, err := deps.Users.SuspendAccess(ctx, userID, deps.Clock.Now())
-	if err != nil || !changed {
-		return err
-	}
-	return deps.Audit.Record(ctx, kernel.AuditEntry{
+	_, err := deps.Users.SuspendAccess(ctx, userID, deps.Clock.Now(), []kernel.AuditEntry{{
 		Action: "auth.access_suspended",
 		Target: ptr(userID),
 		Meta:   map[string]any{"reason": "not_allowed"},
-	})
+	}})
+	return err
 }
 
-// auditRestored records that a sign-in (or create-user, via "cli") lifted a suspension; before is
-// the person as read before the write cleared it (nil for a new person: nothing to restore). A
-// sign-in is the person's own act (actor the person); create-user is the operator's, who has no
-// id: no actor, the person as the target.
-func auditRestored(ctx context.Context, deps Deps, before *domain.User, via string) error {
+// withRestored is entries followed by the record that a sign-in (or create-user, via "cli")
+// lifted a suspension, when it did; before is the person as read before the write cleared it (nil
+// for a new person: nothing to restore). A sign-in is the person's own act (actor the person);
+// create-user is the operator's, who has no id: no actor, the person as the target. Both go in the
+// transaction of the write that lifts it.
+func withRestored(entries []kernel.AuditEntry, before *domain.User, via string) []kernel.AuditEntry {
 	if !domain.IsAccessSuspended(before) {
-		return nil
+		return entries
 	}
 	entry := kernel.AuditEntry{
 		ActorID: ptr(before.ID),
@@ -223,7 +213,7 @@ func auditRestored(ctx context.Context, deps Deps, before *domain.User, via stri
 	if via == viaCLI {
 		entry.ActorID, entry.Target = nil, ptr(before.ID)
 	}
-	return deps.Audit.Record(ctx, entry)
+	return append(entries, entry)
 }
 
 // viaCLI is the via of what an operator's command did (create-user).

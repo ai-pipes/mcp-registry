@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
@@ -41,25 +42,25 @@ func (r faultyUsers) FindBySub(c context.Context, s string) (*domain.User, error
 	return r.UserRepository.FindBySub(c, s)
 }
 
-func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin) (domain.User, error) {
+func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin, a app.AuditFor[domain.User]) (domain.User, error) {
 	if err := r.f.at("users.UpsertFromLogin"); err != nil {
 		return domain.User{}, err
 	}
-	return r.UserRepository.UpsertFromLogin(c, in)
+	return r.UserRepository.UpsertFromLogin(c, in, a)
 }
 
-func (r faultyUsers) SuspendAccess(c context.Context, id string, at time.Time) (bool, error) {
+func (r faultyUsers) SuspendAccess(c context.Context, id string, at time.Time, a []kernel.AuditEntry) (bool, error) {
 	if err := r.f.at("users.SuspendAccess"); err != nil {
 		return false, err
 	}
-	return r.UserRepository.SuspendAccess(c, id, at)
+	return r.UserRepository.SuspendAccess(c, id, at, a)
 }
 
-func (r faultyUsers) CreateServiceAccount(c context.Context, in app.NewServiceAccount) (domain.User, bool, error) {
+func (r faultyUsers) CreateServiceAccount(c context.Context, in app.NewServiceAccount, a app.AuditFor[domain.User]) (domain.User, bool, error) {
 	if err := r.f.at("users.CreateServiceAccount"); err != nil {
 		return domain.User{}, false, err
 	}
-	return r.UserRepository.CreateServiceAccount(c, in)
+	return r.UserRepository.CreateServiceAccount(c, in, a)
 }
 
 func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
@@ -69,25 +70,25 @@ func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
 	return r.UserRepository.List(c)
 }
 
-func (r faultyUsers) SetDisabled(c context.Context, id string, d bool) (bool, error) {
+func (r faultyUsers) SetDisabled(c context.Context, id string, d bool, a []kernel.AuditEntry) (bool, error) {
 	if err := r.f.at("users.SetDisabled"); err != nil {
 		return false, err
 	}
-	return r.UserRepository.SetDisabled(c, id, d)
+	return r.UserRepository.SetDisabled(c, id, d, a)
 }
 
-func (r faultyUsers) SetGroups(c context.Context, id string, groups []string) (bool, error) {
+func (r faultyUsers) SetGroups(c context.Context, id string, groups []string, a []kernel.AuditEntry) (bool, error) {
 	if err := r.f.at("users.SetGroups"); err != nil {
 		return false, err
 	}
-	return r.UserRepository.SetGroups(c, id, groups)
+	return r.UserRepository.SetGroups(c, id, groups, a)
 }
 
-func (r faultyUsers) DisableTx(c context.Context, id, by string, now time.Time) (bool, error) {
+func (r faultyUsers) DisableTx(c context.Context, id, by string, now time.Time, a []kernel.AuditEntry) (bool, error) {
 	if err := r.f.at("users.DisableTx"); err != nil {
 		return false, err
 	}
-	return r.UserRepository.DisableTx(c, id, by, now)
+	return r.UserRepository.DisableTx(c, id, by, now, a)
 }
 
 type faultyTokens struct {
@@ -95,18 +96,18 @@ type faultyTokens struct {
 	f faults
 }
 
-func (r faultyTokens) Insert(c context.Context, t app.NewToken) (*app.TokenRecord, error) {
+func (r faultyTokens) Insert(c context.Context, t app.NewToken, a app.AuditFor[app.TokenRecord]) (*app.TokenRecord, error) {
 	if err := r.f.at("tokens.Insert"); err != nil {
 		return nil, err
 	}
-	return r.TokenRepository.Insert(c, t)
+	return r.TokenRepository.Insert(c, t, a)
 }
 
-func (r faultyTokens) Rotate(c context.Context, in app.RotateTokens) (app.RotatedTokens, error) {
+func (r faultyTokens) Rotate(c context.Context, in app.RotateTokens, a app.AuditFor[app.RotatedTokens]) (app.RotatedTokens, error) {
 	if err := r.f.at("tokens.Rotate"); err != nil {
 		return app.RotatedTokens{}, err
 	}
-	return r.TokenRepository.Rotate(c, in)
+	return r.TokenRepository.Rotate(c, in, a)
 }
 
 func (r faultyTokens) FindByHash(c context.Context, h string) (*app.TokenRecord, error) {
@@ -130,11 +131,11 @@ func (r faultyTokens) ListByUser(c context.Context, u string) ([]app.TokenRecord
 	return r.TokenRepository.ListByUser(c, u)
 }
 
-func (r faultyTokens) Revoke(c context.Context, id string, at time.Time) error {
+func (r faultyTokens) Revoke(c context.Context, id string, at time.Time, a []kernel.AuditEntry) error {
 	if err := r.f.at("tokens.Revoke"); err != nil {
 		return err
 	}
-	return r.TokenRepository.Revoke(c, id, at)
+	return r.TokenRepository.Revoke(c, id, at, a)
 }
 
 func (r faultyTokens) RevokeAllByUser(c context.Context, u string, at time.Time) error {
@@ -170,18 +171,18 @@ func (r faultySessions) Touch(c context.Context, h string, at time.Time) error {
 	return r.SessionRepository.Touch(c, h, at)
 }
 
-func (r faultySessions) Delete(c context.Context, h string) error {
+func (r faultySessions) Delete(c context.Context, h string, a []kernel.AuditEntry) error {
 	if err := r.f.at("sessions.Delete"); err != nil {
 		return err
 	}
-	return r.SessionRepository.Delete(c, h)
+	return r.SessionRepository.Delete(c, h, a)
 }
 
-func (r faultySessions) DeleteByUser(c context.Context, u string) error {
-	if err := r.f.at("sessions.DeleteByUser"); err != nil {
+func (r faultySessions) LogoutAll(c context.Context, u string, a []kernel.AuditEntry) error {
+	if err := r.f.at("sessions.LogoutAll"); err != nil {
 		return err
 	}
-	return r.SessionRepository.DeleteByUser(c, u)
+	return r.SessionRepository.LogoutAll(c, u, a)
 }
 
 func (r faultySessions) DeleteDead(c context.Context, cut domain.SessionCutoffs) (int, error) {
@@ -196,11 +197,11 @@ type faultyLinks struct {
 	f faults
 }
 
-func (r faultyLinks) DeleteByUser(c context.Context, u string) error {
-	if err := r.f.at("links.DeleteByUser"); err != nil {
+func (r faultyLinks) Issue(c context.Context, l app.LoginLinkRecord, a []kernel.AuditEntry) error {
+	if err := r.f.at("links.Issue"); err != nil {
 		return err
 	}
-	return r.LoginLinkRepository.DeleteByUser(c, u)
+	return r.LoginLinkRepository.Issue(c, l, a)
 }
 
 func (r faultyLinks) DeleteExpired(c context.Context, now time.Time) (int, error) {
@@ -335,12 +336,15 @@ func TestStoreFailuresPropagate(t *testing.T) {
 	}
 }
 
-func TestAuditFailuresPropagate(t *testing.T) {
+// A failed audit insert is the answer and undoes the change it describes (the records are written
+// in the change's transaction).
+func TestAuditFailuresPropagateAndUndoTheChange(t *testing.T) {
 	f := newFixture()
 	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
 	bob, sid := signIn(t, f, "bob", []string{"mcp-users"})
 	tok, _ := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "x"})
-	f.Deps.Audit = failingAudit{errBoom}
+	tokens := len(f.Store.tokens)
+	f.Audit.Fail = errBoom
 	checks := map[string]error{
 		"logout": app.Logout(ctx, f.Deps, sid),
 		"create": func() error { _, err := app.CreateToken(ctx, f.Deps, bob, app.CreateTokenInput{Name: "y"}); return err }(),
@@ -353,5 +357,17 @@ func TestAuditFailuresPropagate(t *testing.T) {
 		if !errors.Is(err, errBoom) {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+	if f.Store.sessions[f.Deps.Hasher.Hex(sid)] == nil {
+		t.Error("the session was deleted without its record")
+	}
+	if len(f.Store.tokens) != tokens || f.Store.tokens[0].RevokedAt != nil {
+		t.Errorf("tokens changed without their record: %+v", f.Store.tokens)
+	}
+	if u := f.Store.userByID(bob.UserID); u.Disabled || len(f.Store.disables) != 0 {
+		t.Error("disabled without its record")
+	}
+	if len(f.Audit.Recorded) != 0 {
+		t.Errorf("records written outside the writes: %+v", f.Audit.Recorded)
 	}
 }

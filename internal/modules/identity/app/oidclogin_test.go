@@ -407,7 +407,7 @@ func TestCompleteOIDCLoginValidCodeSignsInWhileTheLimiterIsLockedAndIsNotCounted
 	}
 	want := []string{
 		"pending.consume", "oidc.exchange", "users.findBySub", "users.upsertFromLogin",
-		"sessions.insert", "audit:auth.login",
+		"sessions.insert", "tx:auth.login",
 	}
 	if !slices.Equal(seq.Calls, want) {
 		t.Fatalf("calls = %v, want %v", seq.Calls, want)

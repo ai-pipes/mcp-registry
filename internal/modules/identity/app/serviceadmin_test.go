@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
@@ -195,7 +196,7 @@ func TestListUsersShowsTheSub(t *testing.T) {
 // that is not (or no longer) a service account when the write runs.
 type vanishingGroups struct{ app.UserRepository }
 
-func (vanishingGroups) SetGroups(context.Context, string, []string) (bool, error) {
+func (vanishingGroups) SetGroups(context.Context, string, []string, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 

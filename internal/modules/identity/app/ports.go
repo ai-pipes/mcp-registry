@@ -148,6 +148,17 @@ type NewServiceAccount struct {
 	At      time.Time
 }
 
+// AuditFor builds the audit records of a write from what the write stored (an id the store
+// assigns, a count it found). The repository calls it inside the write's transaction, after the
+// write, and appends what it returns there (auditlog.Append on the same transaction): the records
+// commit or roll back with the change. It is not called when nothing was stored; nil is no records.
+type AuditFor[T any] func(stored T) []kernel.AuditEntry
+
+// Every method below that changes state takes the audit records of the change (a slice, or an
+// AuditFor when they name what the store assigns) and writes them in the transaction of the
+// change; a failed audit insert rolls the change back and is the method's error. A use case that
+// writes never calls kernel.AuditLog.Record for that write.
+
 // UserRepository stores people and service accounts.
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
@@ -156,30 +167,35 @@ type UserRepository interface {
 	// touches Disabled, and it never changes a service account: that sub is a
 	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
 	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
-	UpsertFromLogin(ctx context.Context, in UpsertLogin) (domain.User, error)
+	// audit is called with the stored row (not for the service_account refusal).
+	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[domain.User]) (domain.User, error)
 	// CreateServiceAccount stores a service account (kind service, role member, last login null,
 	// created at At). created is false, and nothing is written, when the sub is taken (by a person
-	// or by another service account).
-	CreateServiceAccount(ctx context.Context, in NewServiceAccount) (u domain.User, created bool, err error)
+	// or by another service account); audit is called with the stored row only when it was created.
+	CreateServiceAccount(ctx context.Context, in NewServiceAccount, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
 	// SetGroups replaces the groups of a service account; found is false, and nothing is written,
-	// when id is not a service account (a person's groups come from the identity provider).
-	SetGroups(ctx context.Context, id string, groups []string) (found bool, err error)
+	// when id is not a service account (a person's groups come from the identity provider), the
+	// audit records included.
+	SetGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
-	// SetDisabled reports whether the person exists. Only enabling uses it; disabling is DisableTx.
-	SetDisabled(ctx context.Context, id string, disabled bool) (bool, error)
+	// SetDisabled reports whether the person exists; the audit records are written only when they
+	// do. Only enabling uses it; disabling is DisableTx.
+	SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error)
 	// DisableTx disables the person in ONE transaction: the flag, every session and pending login
 	// link deleted, every live token revoked at now (earlier revocations keep their time), and the
 	// event domain.UserDisabledEvent(id, by, at) appended to the outbox, at being the store's own
-	// clock (Postgres: the transaction's now(), the clock connections.created_at is written with). found is false, and
-	// nothing is written, when the person does not exist; an error rolls everything back.
-	DisableTx(ctx context.Context, id string, by string, now time.Time) (found bool, err error)
-	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt in the same statement;
-	// everything else stays as it is.
-	TouchLastLogin(ctx context.Context, id string, at time.Time) error
-	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false when the
-	// person is unknown or already suspended (the earlier time is kept).
-	SuspendAccess(ctx context.Context, id string, at time.Time) (changed bool, err error)
+	// clock (Postgres: the transaction's now(), the clock connections.created_at is written with),
+	// and the audit records written. found is false, and nothing is written, when the person does
+	// not exist; an error (a failed audit insert included) rolls everything back.
+	DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
+	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt in the same statement, with
+	// the audit records in its transaction; everything else stays as it is.
+	TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error
+	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false, and
+	// the audit records are not written, when the person is unknown or already suspended (the
+	// earlier time is kept).
+	SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (changed bool, err error)
 }
 
 // TokenRepository stores API tokens.
@@ -187,21 +203,23 @@ type TokenRepository interface {
 	// Insert stores t only while its owner exists and is not disabled, locking the owner row in the
 	// same statement: a concurrent disable either commits first (then nil, nothing stored) or waits
 	// for the insert to commit (then its revoke of the person's tokens covers this one), so no live
-	// token remains on a disabled account. nil when nothing was stored.
-	Insert(ctx context.Context, t NewToken) (*TokenRecord, error)
+	// token remains on a disabled account. nil when nothing was stored (and audit is not called).
+	Insert(ctx context.Context, t NewToken, audit AuditFor[TokenRecord]) (*TokenRecord, error)
 	// Rotate is one transaction: it locks the owner row (as Insert does) and the owner's live tokens
 	// (not revoked, expires_at after in.Now) named in.New.Name, cuts each one's expiry to
 	// domain.RotationDeadline(expiresAt, in.Now, in.Grace) and inserts in.New. No live token, and an
 	// owner unknown or disabled (a disabled owner has no live tokens after DisableTx anyway), store
 	// nothing and answer the zero RotatedTokens (Record nil). Two concurrent rotations of one name
 	// can each insert a new token, leaving two new live tokens; neither old token is extended.
-	Rotate(ctx context.Context, in RotateTokens) (RotatedTokens, error)
+	// audit is called with what the rotation stored, only when it stored a token.
+	Rotate(ctx context.Context, in RotateTokens, audit AuditFor[RotatedTokens]) (RotatedTokens, error)
 	FindByHash(ctx context.Context, hash string) (*TokenRecord, error)
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
 	// ListByUser returns the person's tokens, newest first.
 	ListByUser(ctx context.Context, userID string) ([]TokenRecord, error)
-	// Revoke sets RevokedAt unless it is already set.
-	Revoke(ctx context.Context, id string, at time.Time) error
+	// Revoke sets RevokedAt unless it is already set; the audit records are written only when it
+	// set it (a token revoked meanwhile gets no second record).
+	Revoke(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error
 	// RevokeAllByUser revokes only the person's tokens that are not revoked yet: RevokedAt of
 	// earlier revocations is preserved (SQL: "and revoked_at is null").
 	RevokeAllByUser(ctx context.Context, userID string, at time.Time) error
@@ -210,11 +228,16 @@ type TokenRepository interface {
 
 // SessionRepository stores web sessions.
 type SessionRepository interface {
-	Insert(ctx context.Context, s SessionRecord) error
+	// Insert stores a new session and its audit records (the sign-in's auth.login) in one
+	// transaction.
+	Insert(ctx context.Context, s SessionRecord, audit []kernel.AuditEntry) error
 	FindByHash(ctx context.Context, idHash string) (*SessionRecord, error)
 	Touch(ctx context.Context, idHash string, at time.Time) error
-	Delete(ctx context.Context, idHash string) error
-	DeleteByUser(ctx context.Context, userID string) error
+	// Delete removes one session; the audit records are written only when there was one.
+	Delete(ctx context.Context, idHash string, audit []kernel.AuditEntry) error
+	// LogoutAll deletes every session and every pending sign-in link of the person and writes the
+	// audit records, in one transaction.
+	LogoutAll(ctx context.Context, userID string, audit []kernel.AuditEntry) error
 	// DeleteDead deletes every session past either cutoff and returns how many.
 	DeleteDead(ctx context.Context, c domain.SessionCutoffs) (int, error)
 }
@@ -228,10 +251,11 @@ type PendingLoginRepository interface {
 
 // LoginLinkRepository stores one-time sign-in links.
 type LoginLinkRepository interface {
-	Insert(ctx context.Context, l LoginLinkRecord) error
+	// Issue stores l as the person's only link: their earlier links are deleted, l inserted and the
+	// audit records written, in one transaction.
+	Issue(ctx context.Context, l LoginLinkRecord, audit []kernel.AuditEntry) error
 	// Consume atomically removes and returns the record; nil if unknown or already consumed.
 	Consume(ctx context.Context, codeHash string) (*LoginLinkRecord, error)
-	DeleteByUser(ctx context.Context, userID string) error
 	// DeleteExpired deletes links with ExpiresAt <= now and returns how many.
 	DeleteExpired(ctx context.Context, now time.Time) (int, error)
 }
@@ -251,8 +275,10 @@ type Deps struct {
 	LinkLimiter   RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
-	Audit           kernel.AuditLog
-	Clock           kernel.Clock
+	// Audit records only what goes with no write of the use case (auth.login_failed); every write
+	// hands its records to the repository.
+	Audit kernel.AuditLog
+	Clock kernel.Clock
 	// TokenMaxDays is the longest lifetime of a new API token (API_TOKEN_MAX_DAYS) and the default one.
 	TokenMaxDays int
 	// MaxLoginAge is OIDC_MAX_LOGIN_AGE_DAYS as a duration: tokens of a person whose last sign-in is
