@@ -29,13 +29,24 @@ func TestHealthzNilPoolIs503(t *testing.T) {
 
 // A database that accepts the connection and never answers: the probe gives up after 1.5 s.
 func TestHealthzStalledDatabaseIs503Within1500ms(t *testing.T) {
+	addr, stop := stalledListener(t)
+	defer stop()
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@"+addr+"/db?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	assertFail(t, httpx.Healthz(pool), 1500*time.Millisecond+400*time.Millisecond)
+}
+
+// stalledListener accepts connections and never answers on them, until stop.
+func stalledListener(t *testing.T) (addr string, stop func()) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
 	done := make(chan struct{})
-	defer close(done)
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -45,12 +56,7 @@ func TestHealthzStalledDatabaseIs503Within1500ms(t *testing.T) {
 			go func() { <-done; _ = c.Close() }()
 		}
 	}()
-	pool, err := pgxpool.New(context.Background(), "postgres://u:p@"+ln.Addr().String()+"/db?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	assertFail(t, httpx.Healthz(pool), 1500*time.Millisecond+400*time.Millisecond)
+	return ln.Addr().String(), func() { _ = ln.Close(); close(done) }
 }
 
 func assertFail(t *testing.T, h http.Handler, limit time.Duration) {

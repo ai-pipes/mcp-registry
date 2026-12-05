@@ -51,12 +51,15 @@ const (
 	// DevAuditContext: audit records carry the request context (ip, requestId, via) and GET
 	// /api/audit filters by actor, action, from and to.
 	DevAuditContext Deviation = "audit-context"
+	// DevReadyLiveProbes: GET /readyz and GET /livez are the orchestrator's probes on the main port.
+	DevReadyLiveProbes Deviation = "ready-live-probes"
 )
 
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
 var AllDeviations = []DeviationInfo{
 	{DevMigrations23, "the image under test applies no migration to a 2.2.1 database, and 2.2.1 starts on a database it left -> 0016_audit_context.sql (and later 2.3 files) are applied, and 2.2.1 refuses such a database with exit 1 and one fatal record (going back needs the dump taken before the upgrade)"},
 	{DevAuditContext, "GET /api/audit answers id, at, actorId, action, target and meta per record and ignores actor, action, from and to -> every record also has ip, requestId and via (null where there is none; an admin's REST action has via session and the client's address), actor (a UUID), action (exact, at most 100 characters), from and to (inclusive, ISO date-times with an offset, to not before from) filter the list, a bad one is 422 invalid_request"},
+	{DevReadyLiveProbes, "/readyz and /livez are paths of the web UI (the shell with Accept text/html, else the plain 404) -> GET and HEAD /readyz answer \"ok\" 200 or \"fail\" 503 (the database within 1 s, and fail from the start of a shutdown), /livez always \"ok\" 200, both text/plain with the security headers, and neither they nor their subpaths are ever the shell"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.

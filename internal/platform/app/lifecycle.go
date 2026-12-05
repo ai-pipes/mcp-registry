@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -128,17 +129,9 @@ func Run(ctx context.Context, o Options) int {
 		return 1
 	}
 
-	srv := &http.Server{
-		Handler:           handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes),
-		ReadHeaderTimeout: readHeaderTimeout,
-		IdleTimeout:       idleTimeout,
-		MaxHeaderBytes:    maxHeaderBytes,
-		// `OPTIONS *` goes through the chain like every request instead of net/http's bare 200
-		// without the security headers and request id.
-		DisableGeneralOptionsHandler: true,
-		// net/http's own messages stay JSON lines of the platform logger.
-		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
+	// draining turns /readyz to 503 as the first step of the shutdown.
+	var draining atomic.Bool
+	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load), logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
@@ -153,7 +146,7 @@ func Run(ctx context.Context, o Options) int {
 		exit = 1
 	}
 
-	return shutdown(o, logger, srv, pool, cancelCalls, []func(context.Context) error{stopWorker, stopScheduler}, asm.closers, exit)
+	return shutdown(o, logger, srv, pool, &draining, cancelCalls, []func(context.Context) error{stopWorker, stopScheduler}, asm.closers, exit)
 }
 
 // databasePassword is the PGPASSWORD_FILE value for db.Open, nil when unset.
@@ -332,8 +325,10 @@ func stopAllThenClose(ctx context.Context, stops, closers []func(context.Context
 // shutdown stops accepting connections and drains requests while the worker and the scheduler
 // stop, all under one limit (the gateway's calls in flight are cancelled after callsGrace); then the closers of the modules run, then the pool is closed, only
 // after every one of them has returned (a request or a job in flight still uses it). exit is the
-// code to return when it all goes well.
-func shutdown(o Options, logger *slog.Logger, srv *http.Server, pool *pgxpool.Pool, cancelCalls func(), stops []func(context.Context) error, closers []func(context.Context) error, exit int) int {
+// code to return when it all goes well. Its first step sets draining, so /readyz answers 503
+// before the listener closes and while requests drain.
+func shutdown(o Options, logger *slog.Logger, srv *http.Server, pool *pgxpool.Pool, draining *atomic.Bool, cancelCalls func(), stops []func(context.Context) error, closers []func(context.Context) error, exit int) int {
+	draining.Store(true)
 	// The listeners close at once (srv.Shutdown, below); the gateway's calls in flight get
 	// callsGrace to finish on their own, and the ones still running then are cancelled (an upstream
 	// call blocked for minutes would otherwise hold the drain until the limit). Each cancelled call

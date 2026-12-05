@@ -35,7 +35,8 @@ package compat_test
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
 //     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-3:
 //     the migrations of this tree the old database lacks are added, nothing else, and the audit
-//     rows of before read NULL in the request-context columns 0016 adds), and the old image's
+//     rows of before read NULL in the request-context columns 0016 adds, the call log rows in the
+//     request id 0017 adds), and the old image's
 //     tokens keep working;
 //   - the other direction: a person, a token and a server created by the new image work;
 //   - the unusual connection rows the old image leaves (handover_edges_test.go, also judged by the
@@ -51,6 +52,7 @@ package compat_test
 // outbox to drain) before it compares the index, so a sync that rewrote documents would be seen.
 
 import (
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -99,9 +101,9 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 	t.Helper()
 	snap := upgradeSnapshot{hits: map[string][]catalogHit{}}
 	snap.docs = upgradeDigests(t, s, `select ref, md5(d::text) from search.documents d`)
-	snap.calls = upgradeDigests(t, s, `select id::text, md5(c::text) from gateway.calls c`)
-	// The columns 2.2 wrote: a migration may add columns (0016 adds the request context), the rows
-	// of before must keep these.
+	// The columns 2.2 wrote: a migration may add columns (0016 adds the request context to the
+	// audit, 0017 the request id to the call log), the rows of before must keep these.
+	snap.calls = upgradeDigests(t, s, `select id::text, md5(row(c.id, c.user_id, c.token_id, c.server, c.tool, c.started_at, c.duration_ms, c.outcome)::text) from gateway.calls c`)
 	snap.audit = upgradeDigests(t, s, `select id::text, md5(row(a.id, a.at, a.actor_id, a.action, a.target, a.meta)::text) from platform.audit_log a`)
 	if err := s.DB.QueryRow(t.Context(), `select coalesce(max(id), 0) from platform.audit_log`).Scan(&snap.auditMax); err != nil {
 		t.Fatal(err)
@@ -308,6 +310,13 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		// The audit rows the old image wrote have no request context: 0016 left them NULL.
 		if n := countSQL(t, s, `select count(*) from platform.audit_log where id <= $1 and (ip is not null or request_id is not null or via is not null)`, before.auditMax); n != 0 {
 			t.Errorf("%d audit rows of before the upgrade carry a request context", n)
+		}
+	}
+	if s.Fixed(harness.DevMigrations23) && !slices.Contains(before.migrations, "0017_call_request_id.sql") {
+		// The call log rows the old image wrote have no request id: 0017 left them NULL.
+		ids := slices.Collect(maps.Keys(before.calls))
+		if n := countSQL(t, s, `select count(*) from gateway.calls where id::text = any($1) and request_id is not null`, ids); n != 0 {
+			t.Errorf("%d call log rows of before the upgrade carry a request id", n)
 		}
 	}
 	if n := countSQL(t, s, `select count(*) from search.documents where embedding is null`); n != 0 {

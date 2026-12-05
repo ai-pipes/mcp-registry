@@ -272,6 +272,36 @@ func TestGuardsSetTheAuditVia(t *testing.T) {
 	}
 }
 
+// The access record of a request a guard let through names the person and the token (none for a
+// session), never the credential; a refused request names nobody.
+func TestAccessLogNamesThePersonAndToken(t *testing.T) {
+	s := newSetup()
+	svc := identity.New(s.deps, identity.Options{})
+	ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	for _, c := range []struct {
+		name          string
+		guard         httpx.Middleware
+		req           *http.Request
+		user, token   string
+		forbiddenText string
+	}{
+		{"token", svc.RequireBearerToken(), request(auth("Bearer sk_good")), "u1", "t1", "sk_good"},
+		{"session", svc.RequireSession(), request(sess("sess1")), "u1", "", "sess1"},
+		{"refused token", svc.RequireBearerToken(), request(auth("Bearer nope")), "", "", "nope"},
+	} {
+		var buf strings.Builder
+		h := httpx.Chain(ok, httpx.RequestID(slog.New(slog.NewJSONHandler(&buf, nil))), httpx.ClientIP(false, 1), c.guard)
+		serve(h, c.req)
+		line := buf.String()
+		if !strings.Contains(line, `"userId":"`+c.user+`"`) || !strings.Contains(line, `"tokenId":"`+c.token+`"`) {
+			t.Errorf("%s: record %s", c.name, line)
+		}
+		if strings.Contains(line, c.forbiddenText) {
+			t.Errorf("%s: the record holds the credential: %s", c.name, line)
+		}
+	}
+}
+
 func TestRequireBearerToken(t *testing.T) {
 	s := newSetup()
 	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())

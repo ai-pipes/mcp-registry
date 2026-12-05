@@ -173,6 +173,20 @@ The port stays closed until the embedding model is loaded (a couple of seconds, 
 
 Compose runs the app and `pgvector/pgvector:pg17`; Postgres is not published. Migrations run on startup. A prebuilt image is published to `ghcr.io/ai-pipes/mcp-registry` for tagged releases.
 
+### Probes
+
+Three probe addresses on the main port, each `GET` (or `HEAD`), answering `text/plain`, none needing a session or a token:
+
+| Address    | Answers                                                                                                                                    | Use it for                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `/healthz` | `ok` 200 when the database answers `select 1` within 1.5 s, else `fail` 503                                                                | Docker's `HEALTHCHECK` (the image's `mcp-registry healthcheck`) |
+| `/readyz`  | `ok` 200 when the database answers within 1 s; `fail` 503 when it does not, and from the moment a shutdown begins (before the port closes) | a Kubernetes `readinessProbe`, a load balancer's health check   |
+| `/livez`   | always `ok` 200: the process answers HTTP; the database is not asked                                                                       | a Kubernetes `livenessProbe`                                    |
+
+A database outage makes `/readyz` fail (traffic is taken away) but not `/livez`, so an orchestrator does not restart a gateway that only waits for its database. The port opens only after the migrations have run and the embedding model has loaded (at most 2 minutes), so give a `livenessProbe` a `startupProbe` with at least 180 seconds in front of it. Upstream servers are never probed: without them the gateway degrades but stays ready.
+
+**Keep-alive behind a load balancer.** The gateway closes a keep-alive connection after 75 seconds without a request. A balancer or proxy that keeps connections to the gateway open must close idle ones sooner (AWS ALB and nginx default to 60 s), or a request it sends on a connection the gateway is closing fails.
+
 The image runs as uid and gid 1000, has no shell tools beyond Debian's base (no `curl`, no Node) and carries its own `HEALTHCHECK` (`mcp-registry healthcheck`). On `SIGTERM` the server stops taking requests, lets the ones in flight finish and exits within 10 seconds, which is also Docker's default wait before it kills a container: both compose files set `stop_grace_period: 15s`; with `docker run` pass `--stop-timeout 15`. Outbound TLS trusts the system CA store of the image: to trust an internal CA, mount its certificate bundle and point `SSL_CERT_FILE` at it (or mount the certificates into a directory named by `SSL_CERT_DIR`).
 
 ### First admin
@@ -514,6 +528,7 @@ Releases follow [semantic versioning](https://semver.org); changes are listed in
 - **CLI:** command names, arguments and exit codes (0 success, 1 operation failed, 2 bad invocation). Output text is for people and may change, except that `create-token` prints the token on the first line of stdout (the second line is the `claude mcp add` command, the reminder goes to stderr) and `login-link` prints the link as the only line on stdout.
 - **`/mcp`:** Streamable HTTP at `/mcp` with `Authorization: Bearer sk_...`; the four tools `list_servers`, `search_tools`, `describe_tool`, `call_tool`; their input and output fields are not removed or changed in meaning (new optional fields may appear); the `<server>.<tool>` ref format.
 - **URLs registered outside the gateway:** `<PUBLIC_URL>/api/auth/callback` and `<PUBLIC_URL>/api/connections/callback`; `/healthz` answers 200 with the body `ok`.
+- **Probes (from 2.3.0):** `GET /readyz` and `GET /livez` on the main port, with the meaning described under [Probes](#probes).
 - **Data:** a database from an earlier 2.x is upgraded automatically at startup; existing `sk_` tokens, sessions and connections keep working across upgrades. The tables themselves are internal: do not read or write them.
 - **Deployment names that the documented commands rely on:** in `quickstart.compose.yml` the project name `mcp-registry`, the services `app`, `db`, `init` and the volumes `secrets` and `pgdata`; in the image, port 3000 and the `mcp-registry` command.
 
@@ -587,7 +602,7 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Going back
 
-**From 2.3.0.** 2.3.0 adds the migration `0016_audit_context.sql` (the request context of audit records): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.
+**From 2.3.0.** 2.3.0 adds the migrations `0016_audit_context.sql` (the request context of audit records) and `0017_call_request_id.sql` (the request id of call log rows): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.
 
 **Within 2.0.x and 2.1.x.** No 2.0.x or 2.1.x release adds a migration, so an earlier one starts on a database a later one has used, with the same key, and keeps its people, tokens, sessions, connections and catalog. It holds as long as no release with a migration has run on the database; take the backup anyway. Start the older image as in "Upgrading", step 2, with its tag.
 

@@ -173,6 +173,35 @@ func TestCallLogASessionHasNoToken(t *testing.T) {
 	}
 }
 
+// The request id is stored and read back; a call without one (none in the context) is NULL.
+func TestCallLogStoresTheRequestID(t *testing.T) {
+	pool, s := setup(t)
+	with := entry(userA, "gitea", t0, domain.OutcomeOK)
+	with.RequestID = "0b7d3c1e-6f0a-4c39-9d1b-2f5e8a7c4d10"
+	record(t, s, with)
+	record(t, s, entry(userA, "gitea", t0.Add(time.Second), domain.OutcomeOK))
+	var stored []*string
+	rows, err := pool.Query(ctxT(t), `select request_id from gateway.calls order by id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var v *string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, v)
+	}
+	rows.Close()
+	if len(stored) != 2 || stored[0] == nil || *stored[0] != with.RequestID || stored[1] != nil {
+		t.Fatalf("stored %v", stored)
+	}
+	got, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
+	if err != nil || len(got) != 2 || got[1].CallLogEntry != with || got[0].RequestID != "" {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
 func TestCallLogStartedAtIsStoredWithMillisecondPrecision(t *testing.T) {
 	pool, s := setup(t)
 	at := time.Date(2026, 11, 23, 12, 0, 0, 123_456_789, time.UTC)

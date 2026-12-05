@@ -72,6 +72,10 @@ type CallLogEntry struct {
 	StartedAt  time.Time
 	DurationMs int64
 	Outcome    domain.CallOutcome
+	// RequestID is the X-Request-Id of the HTTP request the call came in on (from the audit
+	// context, kernel.AuditContextOf), so the row can be matched with the access log and the
+	// audit; empty (NULL) without one. Not part of GET /api/calls.
+	RequestID string
 }
 
 // CallRecord is a stored entry with its id (a decimal string; the log orders by its number).

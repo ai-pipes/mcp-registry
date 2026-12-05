@@ -69,6 +69,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 		StartedAt:  startedAt,
 		DurationMs: max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt).Milliseconds()),
 		Outcome:    outcome,
+		RequestID:  kernel.AuditContextOf(ctx).RequestID,
 	}
 	record(call, d, entry)
 	if err != nil {

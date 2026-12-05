@@ -10,20 +10,14 @@ import (
 
 const healthzTimeout = 1500 * time.Millisecond
 
-// Healthz is liveness: the database only (`select 1`, at most 1.5 s). Upstream servers and the
+// Healthz is the image's HEALTHCHECK (and the 2.2 probe, kept as it was): the database only (`select 1`, at most 1.5 s). Upstream servers and the
 // embedding model are deliberately not checked: without them the gateway degrades but stays
 // healthy. Answers "ok" 200 or "fail" 503, as text/plain.
 func Healthz(pool *pgxpool.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		ctx, cancel := context.WithTimeout(r.Context(), healthzTimeout)
 		defer cancel()
-		if pool == nil || ping(ctx, pool) != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte("fail"))
-			return
-		}
-		_, _ = w.Write([]byte("ok"))
+		writeProbe(w, pool != nil && ping(ctx, pool) == nil)
 	})
 }
 
