@@ -18,8 +18,9 @@ type (
 	// Principal is who is acting: the identity module's principal.
 	Principal = app.Principal
 	// Deps is what the use cases need: stores, the OAuth client, the directory of servers (over the
-	// catalog's root package), the secret box, the clock, the audit log and plain values. The
-	// composition fills it; New adds the single flight.
+	// catalog's root package), the secret box, the clock and plain values (audit records are
+	// written by the stores, in the transaction of the change). The composition fills it; New adds
+	// the single flight.
 	Deps = app.Deps
 	// ConnectionStore persists connections (the Postgres implementation is in infra).
 	ConnectionStore = app.ConnectionStore
@@ -117,7 +118,6 @@ func New(d Deps) (*Service, error) {
 		{"Pkce", d.Pkce == nil},
 		{"Box", d.Box == nil},
 		{"Clock", d.Clock == nil},
-		{"Audit", d.Audit == nil},
 		{"Secrets", d.Secrets == nil},
 		{"People", d.People == nil},
 		{"Accounts", d.Accounts == nil},

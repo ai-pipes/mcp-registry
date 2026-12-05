@@ -37,7 +37,9 @@ func TestDisablingAndConnectingAreDatedOnTheDatabaseClock(t *testing.T) {
 	store := coninfra.NewPg(pool).Connections
 	connect := func(server string, processNow time.Time) {
 		c := condomain.ConnectPAT(condomain.PATConnect{UserID: dana.ID, Server: server, Token: condomain.NewSealed([]byte("sealed")), IssuedFor: "fp", Now: processNow})
-		if err := store.WithLock(ctx, dana.ID, server, func(context.Context, *condomain.Connection) (*condomain.Connection, error) { return c, nil }); err != nil {
+		if err := store.WithLock(ctx, dana.ID, server, func(context.Context, *condomain.Connection) (*condomain.Connection, []kernel.AuditEntry, error) {
+			return c, nil, nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,7 +62,7 @@ func TestDisablingAndConnectingAreDatedOnTheDatabaseClock(t *testing.T) {
 		t.Fatalf("created %v / %v, disabled at %v: not on one clock", before.CreatedAt(), after.CreatedAt(), at)
 	}
 	// And so the handler of a person enabled again removes only the earlier one.
-	removed, err := store.DeleteCreatedUpTo(ctx, dana.ID, at)
+	removed, err := store.DeleteCreatedUpTo(ctx, dana.ID, at, nil)
 	if err != nil || len(removed) != 1 || removed[0].Server() != "before" {
 		t.Fatalf("removed %v, %v", removed, err)
 	}

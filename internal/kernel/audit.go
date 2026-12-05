@@ -27,3 +27,9 @@ type Effects struct {
 	Events []Event
 	Audit  []AuditEntry
 }
+
+// AuditFor builds the audit records of a write from what the write stored (an id the store
+// assigns, a count it found, the rows it removed). The repository calls it inside the write's
+// transaction, after the write, and appends what it returns there: the records commit or roll back
+// with the change. It is not called when nothing was stored; nil is no records.
+type AuditFor[T any] func(stored T) []AuditEntry
