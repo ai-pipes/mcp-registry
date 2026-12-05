@@ -7,7 +7,7 @@ import { useAuthMethods } from '@/api/queries.ts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { takeRequest } from '@/oauth/pendingRequest.ts';
+import { forgetRequest, takeRequest } from '@/oauth/pendingRequest.ts';
 import { useSystemTheme } from '@/lib/useSystemTheme.ts';
 import { strings } from '@/strings.ts';
 import { reloadSession, useAuth } from './AuthProvider.tsx';
@@ -106,6 +106,7 @@ export function LinkLogin() {
       // ignored on purpose: the cached state is used
     }
     if (queryClient.getQueryData(ME_KEY) != null) {
+      forgetRequest(); // the consent request is not carried into a session found silently
       finish('/catalog');
       return;
     }

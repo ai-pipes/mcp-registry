@@ -35,9 +35,11 @@ export function ConsentPage() {
   // Read once: the id stays in the address, not in any cache key.
   const request = useRef(params.get('request') ?? '').current;
   const read = useMutation({
+    gcTime: 0, // the view is not kept once the page is left
     mutationFn: () => api.post('/api/oauth/authorization', { request }, AuthorizationView),
   });
   const decide = useMutation({
+    gcTime: 0,
     mutationFn: async (allow: boolean) => {
       const res = await api.post(
         '/api/oauth/authorization/decision',

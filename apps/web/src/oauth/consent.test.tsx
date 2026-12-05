@@ -6,11 +6,13 @@ import { strings } from '@/strings.ts';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
-const followed = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/navigate.ts', async (orig) => ({
-  ...(await orig<typeof import('@/lib/navigate.ts')>()),
-  followClientRedirect: followed,
-}));
+// The real followClientRedirect runs; only the browser's navigation is replaced.
+const followed = vi.fn();
+vi.stubGlobal('location', {
+  href: 'http://localhost:3000/',
+  origin: 'http://localhost:3000',
+  assign: followed,
+});
 
 const me = { userId: 'u1', name: 'Anna', role: 'member', groups: [] };
 const view = {
@@ -21,6 +23,8 @@ const view = {
 };
 const signedIn = http.get('/api/auth/me', () => HttpResponse.json(me));
 const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'));
+
+let releaseGate: () => void;
 
 describe('consent page', () => {
   const bodies: unknown[] = [];
@@ -87,10 +91,6 @@ describe('consent page', () => {
           HttpResponse.json({ redirectTo: target }),
         ),
       );
-      // the real helper refuses these (navigate.test.ts); the mock throws as it does
-      followed.mockImplementation((url: string) => {
-        if (!/^https?:\/\//i.test(url)) throw new Error('refused');
-      });
       const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
       await user.click(await screen.findByRole('button', { name: 'Allow' }));
       expect(
@@ -98,7 +98,7 @@ describe('consent page', () => {
           'The connection could not be completed. Reconnect it from your MCP client.',
         ),
       ).toBeTruthy();
-      followed.mockReset();
+      expect(followed).not.toHaveBeenCalled();
     },
   );
 
@@ -108,6 +108,27 @@ describe('consent page', () => {
     await user.click(await screen.findByRole('button', { name: 'Deny' }));
     await waitFor(() => expect(followed).toHaveBeenCalled());
     expect(bodies[1]).toEqual({ request: 'r1', allow: false });
+  });
+
+  it('disables both buttons while the decision is pending', async () => {
+    serve();
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    server.use(
+      http.post('/api/oauth/authorization/decision', async () => {
+        await gate;
+        return HttpResponse.json({ redirectTo: 'https://claude.ai/cb?code=c' });
+      }),
+    );
+    const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
+    await user.click(await screen.findByRole('button', { name: 'Allow' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Allow' }).hasAttribute('disabled')).toBe(true);
+      expect(screen.getByRole('button', { name: 'Deny' }).hasAttribute('disabled')).toBe(true);
+    });
+    releaseGate();
+    await waitFor(() => expect(followed).toHaveBeenCalledTimes(1));
   });
 
   it('says so when the request expired', async () => {
@@ -135,7 +156,9 @@ describe('consent page', () => {
     expect(link.getAttribute('href')).toBe(
       `/api/auth/login?returnTo=${encodeURIComponent('/consent?request=r1')}`,
     );
-    await waitFor(() => expect(sessionStorage.getItem('mcp.oauthRequest')).toBe('r1'));
+    await waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem('mcp.oauthRequest') ?? '{}').id).toBe('r1'),
+    );
   });
 
   it('the SSO link carries the request in returnTo', async () => {
@@ -145,8 +168,50 @@ describe('consent page', () => {
     expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2Fconsent%3Frequest%3Dabc');
   });
 
+  it('an old remembered request is dropped and the person lands on the catalog', async () => {
+    sessionStorage.setItem(
+      'mcp.oauthRequest',
+      JSON.stringify({ id: 'old', at: Date.now() - 11 * 60 * 1000 }),
+    );
+    let session = false;
+    server.use(
+      http.get('/api/auth/me', () =>
+        session ? HttpResponse.json(me) : errorResponse(401, 'unauthenticated'),
+      ),
+      http.post('/api/auth/link', () => {
+        session = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.get('/api/catalog', () => HttpResponse.json([])),
+    );
+    const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
+    await screen.findByRole('heading', { name: 'Catalog', level: 1 });
+    expect(router.state.location.pathname).toBe('/catalog');
+    expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
+  });
+
+  it('a session found after a rejected link clears the remembered request', async () => {
+    sessionStorage.setItem('mcp.oauthRequest', JSON.stringify({ id: 'r1', at: Date.now() }));
+    let session = false;
+    server.use(
+      http.get('/api/auth/me', () =>
+        session ? HttpResponse.json(me) : errorResponse(401, 'unauthenticated'),
+      ),
+      http.post('/api/auth/link', () => errorResponse(401, 'invalid_link')),
+      http.get('/api/catalog', () => HttpResponse.json([])),
+    );
+    const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
+    session = true; // another tab signed in
+    await user.click(confirm);
+    await screen.findByRole('heading', { name: 'Catalog', level: 1 });
+    expect(router.state.location.pathname).toBe('/catalog');
+    expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
+  });
+
   it('after a link sign-in the person lands on the consent page and the key is cleared', async () => {
-    sessionStorage.setItem('mcp.oauthRequest', 'r1');
+    sessionStorage.setItem('mcp.oauthRequest', JSON.stringify({ id: 'r1', at: Date.now() }));
     let session = false;
     serve();
     server.use(
