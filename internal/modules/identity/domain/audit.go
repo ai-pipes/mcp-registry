@@ -38,7 +38,8 @@ func LoginChanges(before *User, after User) []AuditFact {
 	if before.Role != after.Role {
 		facts = append(facts, AuditFact{Action: "user.role_changed", Meta: map[string]any{"from": string(before.Role), "to": string(after.Role)}})
 	}
-	added, removed := groupDifference(before.Groups, after.Groups)
+	// Only the provider's groups: a local: name a row stored before the rule is not one of them.
+	added, removed := groupDifference(IDPGroups(before.Groups), IDPGroups(after.Groups))
 	if len(added) > 0 || len(removed) > 0 {
 		meta := map[string]any{}
 		cut := false

@@ -10,6 +10,7 @@ import (
 // Adapters is every port implementation of the module that needs no identity provider.
 type Adapters struct {
 	Users           app.UserRepository
+	Groups          app.GroupRepository
 	Tokens          app.TokenRepository
 	Sessions        app.SessionRepository
 	PendingLogins   app.PendingLoginRepository
@@ -31,6 +32,7 @@ type Adapters struct {
 func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 	return Adapters{
 		Users:           &pgUserRepository{pool},
+		Groups:          &pgGroupRepository{pool},
 		Tokens:          &pgTokenRepository{pool},
 		Sessions:        &pgSessionRepository{pool: pool, batch: kernel.RetentionBatch},
 		PendingLogins:   &pgPendingLoginRepository{pool},

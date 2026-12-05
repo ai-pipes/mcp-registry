@@ -73,13 +73,14 @@ func ServiceSub(name string) (string, *Error) {
 
 // ServiceGroups are the groups a service account is given: exactly those listed (no login group is
 // added: it only opens sign-in, which a service account never does), each trimmed, without empty
-// ones and repeats, in the order given. At most 50, each at most 200 characters; never nil.
+// ones, repeats and names with the reserved local: prefix (a local group's members are kept in
+// its own table, IsLocalGroup), in the order given. At most 50, each at most 200 characters; never nil.
 func ServiceGroups(in []string) ([]string, *Error) {
 	out := make([]string, 0, len(in))
 	seen := map[string]bool{}
 	for _, g := range in {
 		g = kernel.JSTrim(g)
-		if g == "" || seen[g] {
+		if g == "" || seen[g] || IsLocalGroup(g) {
 			continue
 		}
 		if utf8.RuneCountInString(g) > ServiceGroupMaxChars {

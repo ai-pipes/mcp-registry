@@ -145,7 +145,10 @@ type store struct {
 	sessions map[string]*app.SessionRecord
 	pending  map[string]app.PendingLogin
 	links    map[string]app.LoginLinkRecord
-	calls    []string // repository calls that change state, in order
+	groups   []*fakeGroup
+	// groupsErr makes every GroupRepository call fail.
+	groupsErr error
+	calls     []string // repository calls that change state, in order
 	// disables records each DisableTx; disableErr makes it fail; audit is the fixture's audit log,
 	// which every write appends its records to (commit).
 	disables   []disableCall
@@ -656,7 +659,7 @@ func newFixture() *fixture {
 		Random:        &fakeRandom{},
 	}
 	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
-		Users: fakeUsers{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
+		Users: fakeUsers{st}, Groups: fakeGroups{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
 		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
 		Hasher: fakeHasher{}, Random: f.Random,
