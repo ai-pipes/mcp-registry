@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,8 @@ func TestControlRefusesEveryRequestWithoutTheRunToken(t *testing.T) {
 		{"GET", "/upstream/calls?slug=x"},
 		{"POST", "/sessions/expire"},
 		{"GET", "/audit?stack=x"},
+		{"POST", "/oauth/client"},
+		{"GET", "/oauth/last-callback?clientId=x"},
 		{"POST", "/echo"},
 		{"GET", "/no-such-path"},
 	} {
@@ -147,6 +150,10 @@ func TestControlRefusesBadParametersBeforeTouchingAnything(t *testing.T) {
 		{"an action that is not a name", "GET", "/audit?stack=x&action=DROP%20TABLE", nil, 400},
 		{"audit of an unknown stack", "GET", "/audit?stack=x", nil, 404},
 		{"calls of an unknown server", "GET", "/upstream/calls?slug=nope", nil, 404},
+		{"a client with an unknown field", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "c", "redirectUri": "http://evil.test/"}, 400},
+		{"a client name that is not a word", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "<script>"}, 400},
+		{"a client of an unknown stack", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "c"}, 404},
+		{"the callback of an unknown client", "GET", "/oauth/last-callback?clientId=nope", nil, 404},
 	} {
 		var status int
 		var resp []byte
@@ -386,6 +393,42 @@ func TestControlOperationsAgainstARealStack(t *testing.T) {
 			t.Errorf("signed in as %+v", me)
 		}
 		call("POST", "/idp/next-login", map[string]any{"sub": "", "name": ""}, 400, nil)
+
+		// oauth/client: a client registered on the stack with a loopback redirect URI served by the
+		// control process, whose last callback is recorded.
+		var client e2e.OAuthClient
+		call("POST", "/oauth/client", map[string]string{"stack": "plain", "name": "Ctl Client"}, 200, &client)
+		if client.ClientID == "" || !strings.HasPrefix(client.RedirectURI, "http://127.0.0.1:") || !strings.HasSuffix(client.RedirectURI, "/cb") {
+			t.Errorf("oauth client %+v", client)
+		}
+		lastPath := "/oauth/last-callback?clientId=" + client.ClientID
+		call("GET", lastPath, nil, 404, nil) // nothing received yet
+		// The gateway knows the client: an authorization request with its redirect URI is stored and
+		// sent to the consent page, not to the error page.
+		authz := plain.Anonymous().Do(t, "GET", "/oauth/authorize?"+url.Values{
+			"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {client.RedirectURI},
+			"code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbdGWSTlj9cs"}, "code_challenge_method": {"S256"},
+			"state": {"ctl-state"}, "scope": {"mcp"}, "resource": {plain.BaseURL + "/mcp"},
+		}.Encode(), nil)
+		if loc := authz.Header.Get("Location"); authz.Status != 302 || !strings.HasPrefix(loc, "/consent?request=") {
+			t.Errorf("authorize with the registered client: %d %q", authz.Status, harness.Redact(loc))
+		}
+		cb, err := http.Get(client.RedirectURI + "?code=c1&state=s1&iss=" + url.QueryEscape(plain.BaseURL)) //nolint:gosec,noctx // G107: the loopback URL this test was given
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(cb.Body)
+		_ = cb.Body.Close()
+		if cb.StatusCode != 200 || !strings.Contains(string(page), "E2E client") {
+			t.Errorf("the redirect URI answered %d %s", cb.StatusCode, page)
+		}
+		var got e2e.OAuthCallback
+		call("GET", lastPath, nil, 200, &got)
+		if got != (e2e.OAuthCallback{Code: "c1", State: "s1", Iss: plain.BaseURL}) {
+			t.Errorf("last callback %+v", got)
+		}
+		call("POST", "/oauth/client", map[string]string{"stack": "plain", "name": "Ctl Client"}, 200, &client) // a second one has its own listener
+		call("GET", "/oauth/last-callback?clientId="+client.ClientID, nil, 404, nil)
 	})
 }
 

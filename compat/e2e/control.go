@@ -3,7 +3,7 @@
 // Package e2e runs the browser flows (e2e/flows, Playwright) against the application image under
 // test. The Go side boots the stacks and the fakes, and answers a small control API the specs call
 // for the few things a browser cannot do: run a fixed operator command, queue the next IdP login,
-// register a server on a fake upstream, move a session's expiry.
+// register a server on a fake upstream, move a session's expiry, play an MCP client's redirect URI.
 //
 // The control API is a test tool, not a product surface, and is kept narrow on purpose: it listens
 // on 127.0.0.1 only, every request must carry the random bearer token of this run, and it knows
@@ -70,6 +70,7 @@ type Control struct {
 
 	mu        sync.Mutex
 	upstreams map[string]*fakes.Upstream // by slug
+	clients   map[string]*callbackSink   // by client_id: the OAuth clients registered through POST /oauth/client
 }
 
 // NewControl returns a control API over the stacks (by name) and the IdP the OIDC stack uses (nil
@@ -81,6 +82,7 @@ func NewControl(cleanup func(func()), stacks []*Stack, idp *fakes.FakeIdP) *Cont
 		idp:       idp,
 		cleanup:   cleanup,
 		upstreams: map[string]*fakes.Upstream{},
+		clients:   map[string]*callbackSink{},
 	}
 	for _, s := range stacks {
 		c.stacks[s.Name] = s
@@ -111,6 +113,8 @@ func (c *Control) Handler() http.Handler {
 	mux.HandleFunc("GET /upstream/calls", c.upstreamCalls)
 	mux.HandleFunc("POST /sessions/expire", c.expireSession)
 	mux.HandleFunc("GET /audit", c.auditRows)
+	mux.HandleFunc("POST /oauth/client", c.oauthClient)
+	mux.HandleFunc("GET /oauth/last-callback", c.lastCallback)
 	mux.HandleFunc("POST /echo", c.echo)
 	return c.authenticated(mux)
 }
@@ -665,4 +669,125 @@ func (c *Control) auditRows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"rows": out})
+}
+
+// --- an MCP client of the gateway's OAuth server ----------------------------------------------
+
+// The browser flow of an MCP client (RFC 7591 registration, then the authorization code flow with
+// PKCE) needs a redirect URI the browser can reach and the test can read: POST /oauth/client starts
+// a small listener on 127.0.0.1 (a loopback redirect URI, as a native client has) that records the
+// query of each request to /cb, registers a client with that URI on the stack, and returns both.
+// GET /oauth/last-callback?clientId= returns what the last callback carried.
+
+type oauthClientBody struct {
+	Stack string `json:"stack"`
+	Name  string `json:"name"`
+}
+
+// OAuthClient is the answer of POST /oauth/client.
+type OAuthClient struct {
+	ClientID    string `json:"clientId"`
+	RedirectURI string `json:"redirectUri"`
+}
+
+// OAuthCallback is the query of a request to a client's redirect URI.
+type OAuthCallback struct {
+	Code  string `json:"code"`
+	State string `json:"state"`
+	Iss   string `json:"iss"`
+	Error string `json:"error"`
+}
+
+// callbackPage is what the client's redirect URI answers: a fixed page, no script, no secret.
+const callbackPage = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>E2E client</title></head>" +
+	"<body><h1>E2E client</h1><p>The client received the answer.</p></body></html>"
+
+// callbackSink holds the last callback of one client.
+type callbackSink struct {
+	mu   sync.Mutex
+	last *OAuthCallback
+}
+
+func (k *callbackSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/cb":
+		q := r.URL.Query()
+		k.mu.Lock()
+		k.last = &OAuthCallback{Code: q.Get("code"), State: q.Get("state"), Iss: q.Get("iss"), Error: q.Get("error")}
+		k.mu.Unlock()
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, callbackPage)
+	case r.URL.Path == "/favicon.ico":
+		w.WriteHeader(http.StatusNoContent) // the browser asks for it; a 404 would be a console line
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (c *Control) oauthClient(w http.ResponseWriter, r *http.Request) {
+	var b oauthClientBody
+	if !decode(w, r, &b) || !validPerson(w, "name", b.Name) {
+		return
+	}
+	s := c.stack(w, b.Stack)
+	if s == nil {
+		return
+	}
+	sink := &callbackSink{}
+	l, err := (&net.ListenConfig{}).Listen(r.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "the redirect listener could not be started: "+err.Error())
+		return
+	}
+	srv := &http.Server{Handler: sink, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(l) }() // ErrServerClosed at the cleanup
+	c.cleanup(func() { _ = srv.Close() })
+	redirectURI := "http://" + l.Addr().String() + "/cb"
+
+	status, resp, err := s.doJSON(http.DefaultClient, http.MethodPost, "/oauth/register", map[string]any{
+		"client_name":                b.Name,
+		"redirect_uris":              []string{redirectURI},
+		"token_endpoint_auth_method": "none",
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if status != http.StatusCreated {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("POST /oauth/register: %d %s", status, resp))
+		return
+	}
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(resp, &reg); err != nil || reg.ClientID == "" {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("POST /oauth/register answered no client_id: %s", resp))
+		return
+	}
+	c.mu.Lock()
+	c.clients[reg.ClientID] = sink
+	c.mu.Unlock()
+	writeJSON(w, http.StatusOK, OAuthClient{ClientID: reg.ClientID, RedirectURI: redirectURI})
+}
+
+func (c *Control) lastCallback(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("clientId")
+	c.mu.Lock()
+	sink, ok := c.clients[id]
+	c.mu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("no client registered here as %q", id))
+		return
+	}
+	sink.mu.Lock()
+	last := sink.last
+	sink.mu.Unlock()
+	if last == nil {
+		writeError(w, http.StatusNotFound, "the client has received no callback")
+		return
+	}
+	writeJSON(w, http.StatusOK, last)
 }

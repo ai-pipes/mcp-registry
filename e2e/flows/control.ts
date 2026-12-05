@@ -154,6 +154,34 @@ class Control {
     }));
   }
 
+  /**
+   * Registers an MCP client on the stack (RFC 7591) whose redirect URI is a listener of the control
+   * process on 127.0.0.1, which records the query of the last callback it received.
+   */
+  async oauthClient(
+    stack: StackName,
+    name: string,
+  ): Promise<{ clientId: string; redirectUri: string }> {
+    const r = await this.call('POST', '/oauth/client', { stack, name });
+    return { clientId: str(r, 'clientId'), redirectUri: str(r, 'redirectUri') };
+  }
+
+  /** What the last request to the client's redirect URI carried ('' for an absent parameter). */
+  async lastCallback(
+    clientId: string,
+  ): Promise<{ code: string; state: string; iss: string; error: string }> {
+    const r = await this.call(
+      'GET',
+      `/oauth/last-callback?clientId=${encodeURIComponent(clientId)}`,
+    );
+    return {
+      code: str(r, 'code'),
+      state: str(r, 'state'),
+      iss: str(r, 'iss'),
+      error: str(r, 'error'),
+    };
+  }
+
   async expireSession(stack: StackName, sub: string): Promise<void> {
     await this.call('POST', '/sessions/expire', { stack, sub });
   }
