@@ -43,7 +43,9 @@ const (
 	// the default): /mcp accepts oat_ access tokens and every 401 of /mcp points at the
 	// protected-resource metadata, `Bearer resource_metadata="<origin>/.well-known/
 	// oauth-protected-resource/mcp", scope="mcp"`, a refused token adding error (and
-	// error_description when described).
+	// error_description when described). The metadata documents under /.well-known/oauth-*, the
+	// endpoints /oauth/{register,authorize,token,revoke} and the consent API exist (TestMCPOAuth);
+	// MCP_OAUTH=off answers as the reference.
 	DevMCPOAuth Deviation = "mcp-oauth"
 )
 
@@ -57,7 +59,7 @@ type DeviationInfo struct {
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
 var AllDeviations = []DeviationInfo{
 	{DevMCPOAuth, "/mcp's 401 is the plain Bearer challenge (error and error_description for a described refusal) and only sk_ tokens open it -> " +
-		"the challenge names resource_metadata (<origin>/.well-known/oauth-protected-resource<path>/mcp) and scope=\"mcp\", a refused token adds error=\"invalid_token\"; oat_ access tokens open /mcp"},
+		"the challenge names resource_metadata (<origin>/.well-known/oauth-protected-resource<path>/mcp) and scope=\"mcp\", a refused token adds error=\"invalid_token\"; oat_ access tokens open /mcp; /.well-known/oauth-* and /oauth/* (404, or the UI shell for a browser's GET of /oauth/*) are the authorization server's metadata and endpoints"},
 }
 
 // FixedEnv is the environment variable that selects the decided behaviours.
