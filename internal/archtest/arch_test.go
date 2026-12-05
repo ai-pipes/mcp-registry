@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -59,32 +61,48 @@ func copyTree(t *testing.T, src, dst string) {
 	}
 }
 
-// skeleton writes an empty package (doc.go) for every directory of the repository's internal/
-// tree that holds Go code, except this package, so the real .go-arch-lint.yml finds every
-// component. A fixture is overlaid on it and adds its single violation.
+// skeletonRoots are the trees of the repository that .go-arch-lint.yml classifies (its workdir is
+// the repository root; compat, tools and node_modules are excluded there).
+var skeletonRoots = []string{"cmd", "ee", "internal", "migrations"}
+
+// skeleton writes an empty package (doc.go, with the package's own name) for every directory of
+// the repository's classified trees that holds Go code, except this package, so the real
+// .go-arch-lint.yml finds every component. A fixture is overlaid on it and adds its single
+// violation.
 func skeleton(t *testing.T, dst string) {
 	t.Helper()
-	internal := filepath.Join(repoRoot, "internal")
-	// The migrations package sits outside internal/ but is a component of its own.
-	writeFile(t, filepath.Join(dst, "migrations", "doc.go"), []byte("package migrations\n"))
-	err := filepath.WalkDir(internal, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == "archtest" {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+	for _, root := range skeletonRoots {
+		err := filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && path == filepath.Join(repoRoot, root) {
+				return filepath.SkipDir // a tree that does not exist yet
+			}
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && d.Name() == "archtest" {
+				return filepath.SkipDir
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			rel, _ := filepath.Rel(repoRoot, filepath.Dir(path))
+			writeFile(t, filepath.Join(dst, rel, "doc.go"), []byte("package "+packageName(t, path)+"\n"))
 			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		rel, _ := filepath.Rel(internal, filepath.Dir(path))
-		pkg := filepath.Base(rel)
-		writeFile(t, filepath.Join(dst, "internal", rel, "doc.go"), []byte("package "+pkg+"\n"))
-		return nil
-	})
+	}
+}
+
+// packageName reads the package clause of a Go file.
+func packageName(t *testing.T, path string) string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f.Name.Name
 }
 
 type archReport struct {
@@ -97,7 +115,7 @@ type archReport struct {
 }
 
 // archLint runs the pinned go-arch-lint with the repository's real .go-arch-lint.yml against
-// project, a directory holding go.mod and internal/. It returns the parsed report and the exit
+// project, a directory holding go.mod and the classified trees. It returns the parsed report and the exit
 // code (0 = clean).
 func archLint(t *testing.T, project string) (archReport, int) {
 	t.Helper()

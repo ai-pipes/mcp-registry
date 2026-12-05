@@ -54,7 +54,7 @@
 # The components do not overlap; a package of internal/platform that no component lists is reported
 # by go-arch-lint, so a new one has to be classified.
 version: 3
-workdir: internal
+workdir: .
 allow:
   depOnAnyVendor: false
   # Off on purpose: the deep scan treats the concrete argument passed to an interface parameter as
@@ -63,8 +63,15 @@ allow:
   deepScan: false
 
 # The architecture tests are not part of the layered code (their fixtures are deliberately wrong).
+# The workdir is the repository root (so a tree beside internal/ can be a component); the trees
+# that are not the server are left out as they were when the workdir was internal/: the
+# compatibility suite (compat, build tag compat), the notices generator (tools) and the web
+# tooling's node_modules (a package there may carry Go files).
 exclude:
-  - archtest
+  - internal/archtest
+  - compat
+  - tools
+  - node_modules
 
 vendors:
   pgx:
@@ -108,110 +115,117 @@ vendors:
     in: github.com/prometheus/**
 
 components:
+  # The entry of the binary (cmd/mcp-registry): reads the environment and hands it to the
+  # composition. Composition level: it may depend on anything of the server.
+  cmd:
+    in: cmd/**
   kernel:
-    in: kernel/**
+    in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
   # box implementations and the scheduler. May depend on anything.
   platform:
     in:
-      - platform
-      - platform/app/**
-      - platform/audit/**
-      - platform/config/**
-      - platform/crypto/**
-      - platform/scheduler/**
+      - internal/platform
+      - internal/platform/app/**
+      - internal/platform/audit/**
+      - internal/platform/config/**
+      - internal/platform/crypto/**
+      - internal/platform/scheduler/**
   # Leaves: what a module's http and infra layers may import (see deps below).
   platform-httpx:
-    in: platform/httpx/**
+    in: internal/platform/httpx/**
   platform-outbox:
-    in: platform/outbox/**
+    in: internal/platform/outbox/**
   # The audit records of a change, written in its transaction (auditlog.Append); the composition's
   # audit log (platform/audit) delegates to it.
   platform-auditlog:
-    in: platform/auditlog/**
+    in: internal/platform/auditlog/**
   platform-logging:
-    in: platform/logging/**
+    in: internal/platform/logging/**
   platform-db:
-    in: platform/db/**
+    in: internal/platform/db/**
   # The Prometheus metrics (kernel.Metrics and the /metrics handler): the only importer of the
   # Prometheus client. Not a leaf: no module layer imports it; the composition hands it to the
   # modules as kernel.Metrics. It reads the outbox's pending rows through platform-outbox.
   platform-metrics:
-    in: platform/metrics/**
+    in: internal/platform/metrics/**
   # The address check of UPSTREAM_DENY_PRIVATE (a net.Dialer Control): the infra layers' and the
   # upstream client's, standard library only.
   platform-netguard:
-    in: platform/netguard/**
+    in: internal/platform/netguard/**
   # The client of upstream MCP servers: not a leaf (no module layer imports it; the composition
   # hands it to modules as kernel.UpstreamClient). Imports kernel (common) and the MCP SDK only.
   platform-upstream:
-    in: platform/upstream/**
+    in: internal/platform/upstream/**
   # Support, not leaves: the migration runner, and the throwaway migrated Postgres (pgtest) that
   # the tests of leaves and of infra layers use. No module layer imports migrate.
   platform-migrate:
-    in: platform/migrate/**
+    in: internal/platform/migrate/**
   platform-pgtest:
-    in: platform/pgtest/**
+    in: internal/platform/pgtest/**
   # The embedded SQL files (the root package migrations, byte for byte the files the 1.x releases
   # applied); only platform (internal/platform/migrate's caller, the composition root) and pgtest
   # import them.
   migrations:
-    in: ../migrations
+    in: migrations
   identity-root:
-    in: modules/identity
+    in: internal/modules/identity
   identity-domain:
-    in: modules/identity/domain/**
+    in: internal/modules/identity/domain/**
   identity-app:
-    in: modules/identity/app/**
+    in: internal/modules/identity/app/**
   identity-infra:
-    in: modules/identity/infra/**
+    in: internal/modules/identity/infra/**
   identity-http:
-    in: modules/identity/http/**
+    in: internal/modules/identity/http/**
   catalog-root:
-    in: modules/catalog
+    in: internal/modules/catalog
   catalog-domain:
-    in: modules/catalog/domain/**
+    in: internal/modules/catalog/domain/**
   catalog-app:
-    in: modules/catalog/app/**
+    in: internal/modules/catalog/app/**
   catalog-infra:
-    in: modules/catalog/infra/**
+    in: internal/modules/catalog/infra/**
   catalog-http:
-    in: modules/catalog/http/**
+    in: internal/modules/catalog/http/**
   connections-root:
-    in: modules/connections
+    in: internal/modules/connections
   connections-domain:
-    in: modules/connections/domain/**
+    in: internal/modules/connections/domain/**
   connections-app:
-    in: modules/connections/app/**
+    in: internal/modules/connections/app/**
   connections-infra:
-    in: modules/connections/infra/**
+    in: internal/modules/connections/infra/**
   connections-http:
-    in: modules/connections/http/**
+    in: internal/modules/connections/http/**
   search-root:
-    in: modules/search
+    in: internal/modules/search
   search-domain:
-    in: modules/search/domain/**
+    in: internal/modules/search/domain/**
   search-app:
-    in: modules/search/app/**
+    in: internal/modules/search/app/**
   search-infra:
-    in: modules/search/infra/**
+    in: internal/modules/search/infra/**
   search-http:
-    in: modules/search/http/**
+    in: internal/modules/search/http/**
   gateway-root:
-    in: modules/gateway
+    in: internal/modules/gateway
   gateway-domain:
-    in: modules/gateway/domain/**
+    in: internal/modules/gateway/domain/**
   gateway-app:
-    in: modules/gateway/app/**
+    in: internal/modules/gateway/app/**
   gateway-infra:
-    in: modules/gateway/infra/**
+    in: internal/modules/gateway/infra/**
   gateway-http:
-    in: modules/gateway/http/**
+    in: internal/modules/gateway/http/**
 
 commonComponents:
   - kernel
 
 deps:
+  cmd:
+    anyProjectDeps: true
+    anyVendorDeps: true
   platform:
     anyProjectDeps: true
     anyVendorDeps: true
