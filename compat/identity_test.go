@@ -33,6 +33,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -180,9 +181,40 @@ func TestIdentityOIDC(t *testing.T) {
 	t.Run("members of the admin group are admins; groups and role refresh on the next login", func(t *testing.T) {
 		sub := harness.Unique("promoted")
 		first := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Boris", "mcp-users"))
-		if me := whoami(t, first); me.Role != "member" || !slices.Equal(me.Groups, []string{"mcp-users"}) {
-			t.Fatalf("first login: %+v", me)
+		firstMe := whoami(t, first)
+		if firstMe.Role != "member" || !slices.Equal(firstMe.Groups, []string{"mcp-users"}) {
+			t.Fatalf("first login: %+v", firstMe)
 		}
+		id := firstMe.UserID
+		// changes are the records of what this person's sign-ins changed, oldest first.
+		changes := func(t *testing.T) []auditEntry {
+			t.Helper()
+			return auditRows(t, s, "where target = $1 and action in ('user.create', 'user.role_changed', 'user.groups_changed') order by id", id)
+		}
+		// expectChanges judges the records written since the earlier ones: each by the person about
+		// themselves, with the given action and meta (audit-login-changes); the reference writes none.
+		seen := 0
+		expectChanges := func(t *testing.T, step string, want ...auditEntry) {
+			t.Helper()
+			got := changes(t)
+			if !s.Fixed(harness.DevAuditLoginChanges) {
+				if len(got) != 0 {
+					t.Fatalf("%s: the reference wrote sign-in change records %+v", step, got)
+				}
+				return
+			}
+			if len(got) != seen+len(want) {
+				t.Fatalf("%s: %d new change records %+v, want %d", step, len(got)-seen, got[seen:], len(want))
+			}
+			for i, w := range want {
+				g := got[seen+i]
+				if g.Action != w.Action || !ptrIs(g.ActorID, id) || !ptrIs(g.Target, id) || !reflect.DeepEqual(g.Meta, w.Meta) {
+					t.Errorf("%s: record %+v, want %s by and about the person with meta %v", step, g, w.Action, w.Meta)
+				}
+			}
+			seen = len(got)
+		}
+		expectChanges(t, "first sign-in", auditEntry{Action: "user.create", Meta: map[string]any{"sub": sub, "via": "oidc"}})
 		second := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Boris", "mcp-users", "mcp-admins"))
 		me := whoami(t, second)
 		if me.Role != "admin" || !slices.Equal(me.Groups, []string{"mcp-users", "mcp-admins"}) {
@@ -191,6 +223,12 @@ func TestIdentityOIDC(t *testing.T) {
 		if _, _, n := userRow(t, sub); n != 1 {
 			t.Fatalf("%d people for one sub", n)
 		}
+		expectChanges(t, "promotion",
+			auditEntry{Action: "user.role_changed", Meta: map[string]any{"from": "member", "to": "admin"}},
+			auditEntry{Action: "user.groups_changed", Meta: map[string]any{"added": []any{"mcp-admins"}, "removed": []any{}}})
+		// The same sign-in again changes nothing and records nothing.
+		loginViaIDP(t, s, idp, identityLoginPerson(sub, "Boris", "mcp-admins", "mcp-users"))
+		expectChanges(t, "the same groups in another order")
 		// The admin group alone is enough (no login group needed); the admin reaches admin routes.
 		only := loginViaIDP(t, s, idp, identityLoginPerson(harness.Unique("ops"), "Olga", "mcp-admins"))
 		if me := whoami(t, only); me.Role != "admin" {
@@ -200,10 +238,13 @@ func TestIdentityOIDC(t *testing.T) {
 			t.Fatalf("admin GET /api/users: %d", r.Status)
 		}
 		// Demotion: the next login without the admin group is a member again.
-		third := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Boris", "mcp-users"))
+		third := loginViaIDP(t, s, idp, identityLoginPerson(sub, "Boris", "mcp-users", "devs"))
 		if me := whoami(t, third); me.Role != "member" {
 			t.Fatalf("after losing the admin group: %+v", me)
 		}
+		expectChanges(t, "demotion",
+			auditEntry{Action: "user.role_changed", Meta: map[string]any{"from": "admin", "to": "member"}},
+			auditEntry{Action: "user.groups_changed", Meta: map[string]any{"added": []any{"devs"}, "removed": []any{"mcp-admins"}}})
 		if r := third.Do(t, "GET", "/api/users", nil); r.Status != 403 {
 			t.Fatalf("a member GET /api/users: %d", r.Status)
 		}
@@ -1747,11 +1788,34 @@ func TestIdentityNoOIDC(t *testing.T) {
 				t.Fatalf("failure %d: %d %v %s", i, r.Status, r.Header, r.Body)
 			}
 		}
+		locksBefore := len(auditRows(t, s, "where action = 'auth.token_ip_locked'"))
 		r := anon.Do(t, "GET", "/mcp", nil, identityForwarded(ip), "Authorization: Bearer sk_"+strings.Repeat("y", 43))
 		if r.Status != 429 || errorCode(t, r) != "rate_limited|too many failed attempts" {
 			t.Fatalf("31st failure: %d %s", r.Status, r.Body)
 		}
 		identityExpectTokenRetryAfter(t, r)
+		// Still locked: a 32nd failure is refused too, and records nothing more.
+		if r := anon.Do(t, "GET", "/mcp", nil, identityForwarded(ip), "Authorization: Bearer sk_"+strings.Repeat("w", 43)); r.Status != 429 {
+			t.Fatalf("32nd failure: %d %s", r.Status, r.Body)
+		}
+		locks := auditRows(t, s, "where action = 'auth.token_ip_locked' order by id")[locksBefore:]
+		if s.Fixed(harness.DevAuditLoginChanges) {
+			// The failure that locked the address is recorded once: nobody as actor or target, the
+			// lock in the meta, the address (the one the trusted proxy added) as the record's ip.
+			if len(locks) != 1 || locks[0].ActorID != nil || locks[0].Target != nil ||
+				!reflect.DeepEqual(locks[0].Meta, map[string]any{"retryAfterSec": float64(60)}) {
+				t.Fatalf("auth.token_ip_locked records of the lock: %+v, want one {retryAfterSec: 60} without actor or target", locks)
+			}
+			var lockedIP *string
+			if err := s.DB.QueryRow(t.Context(), `select host(ip) from platform.audit_log where id = $1::bigint`, locks[0].ID).Scan(&lockedIP); err != nil {
+				t.Fatal(err)
+			}
+			if lockedIP == nil || *lockedIP != ip {
+				t.Fatalf("auth.token_ip_locked ip = %v, want %s", lockedIP, ip)
+			}
+		} else if len(locks) != 0 {
+			t.Fatalf("the reference recorded the token lockout: %+v", locks)
+		}
 		if r := identityMCPInitialize(t, anon, good, identityForwarded(ip)); r.Status != 200 {
 			t.Fatalf("a valid token from the locked-out address: %d %s", r.Status, r.Body)
 		}

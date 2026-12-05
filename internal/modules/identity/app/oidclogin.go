@@ -75,7 +75,9 @@ type OIDCLoginResult struct {
 // suspended. The sub is looked up before the group policy: a policy refusal of a known person
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
-// when the person read before the upsert was suspended.
+// when the person read before the upsert was suspended. The upsert's transaction also records what
+// the sign-in changed: user.create for a new person, user.role_changed and user.groups_changed for
+// a known one (loginChanges), before auth.access_restored; auth.login follows with the session.
 func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput) (OIDCLoginResult, error) {
 	pending, err := deps.PendingLogins.Consume(ctx, in.State.Reveal())
 	if err != nil {
@@ -97,7 +99,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		// Anyone can start a login and send a bad code: past the limit per IP the refusal is not
 		// recorded (it is still a refusal, and a valid code is never held back by the count).
-		if allowed, _ := deps.CallbackLimiter.Hit(in.IP); allowed {
+		if allowed, _, _ := deps.CallbackLimiter.Hit(in.IP); allowed {
 			if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 				Action: "auth.login_failed",
 				Meta:   map[string]any{"reason": "exchange_failed"},
@@ -151,8 +153,10 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 
 	now := deps.Clock.Now()
-	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
-		func(domain.User) []kernel.AuditEntry { return withRestored(nil, existing, "oidc") })
+	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
+		func(stored UpsertedUser) []kernel.AuditEntry {
+			return withRestored(loginChanges(existing, stored), existing, "oidc")
+		})
 	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
 		// A service account of this sub was created after FindBySub: refused as above, without
 		// its id (the read did not see it), with the sub instead.
@@ -167,6 +171,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	if err != nil {
 		return OIDCLoginResult{}, err
 	}
+	user := stored.User
 	sessionID, err := deps.Random.Base64URL(32)
 	if err != nil {
 		return OIDCLoginResult{}, err
@@ -181,6 +186,24 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		return OIDCLoginResult{}, err
 	}
 	return OIDCLoginResult{SessionID: kernel.NewSecret(sessionID), ReturnTo: pending.ReturnTo}, nil
+}
+
+// loginChanges is the audit of what a sign-in's upsert changed about the person
+// (domain.LoginChanges), each record by the person about themselves. before is the person as read
+// before the upsert; an upsert that inserted is a new person whatever the read saw, and one that
+// updated a person the read did not see (created in between by a concurrent sign-in, which records
+// the creation) has nothing to compare with and records nothing.
+func loginChanges(before *domain.User, stored UpsertedUser) []kernel.AuditEntry {
+	if stored.Inserted {
+		before = nil
+	} else if before == nil {
+		return nil
+	}
+	var out []kernel.AuditEntry
+	for _, f := range domain.LoginChanges(before, stored.User) {
+		out = append(out, kernel.AuditEntry{ActorID: ptr(stored.User.ID), Action: f.Action, Target: ptr(stored.User.ID), Meta: f.Meta})
+	}
+	return out
 }
 
 // suspendAccess suspends a person whose sign-in the identity provider refused: their tokens and

@@ -172,22 +172,22 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		email = existing.Email
 	}
 	created := existing == nil
-	user, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{
+	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
 		Role:   role,
 		At:     deps.Clock.Now(),
-	}, func(stored domain.User) []kernel.AuditEntry {
+	}, func(stored UpsertedUser) []kernel.AuditEntry {
 		// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
 		return withRestored([]kernel.AuditEntry{{
 			Action: "user.provision",
-			Target: ptr(stored.ID),
+			Target: ptr(stored.User.ID),
 			Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
 		}}, existing, viaCLI)
 	})
 	if err != nil {
 		return ProvisionResult{}, err
 	}
-	return ProvisionResult{ID: user.ID, Role: user.Role, Created: created}, nil
+	return ProvisionResult{ID: stored.User.ID, Role: stored.User.Role, Created: created}, nil
 }
 
 // ActAs is the principal of an enabled person, for operator commands (CLI) run on their behalf.

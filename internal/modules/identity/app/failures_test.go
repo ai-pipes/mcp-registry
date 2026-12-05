@@ -42,9 +42,9 @@ func (r faultyUsers) FindBySub(c context.Context, s string) (*domain.User, error
 	return r.UserRepository.FindBySub(c, s)
 }
 
-func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin, a app.AuditFor[domain.User]) (domain.User, error) {
+func (r faultyUsers) UpsertFromLogin(c context.Context, in app.UpsertLogin, a app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	if err := r.f.at("users.UpsertFromLogin"); err != nil {
-		return domain.User{}, err
+		return app.UpsertedUser{}, err
 	}
 	return r.UserRepository.UpsertFromLogin(c, in, a)
 }

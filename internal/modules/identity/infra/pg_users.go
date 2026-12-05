@@ -56,13 +56,14 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 // created_at, and clears access_suspended_at in the same statement. The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
 // refused here): no row comes back, which is the service_account refusal, and nothing is written.
-// The audit records built from the stored row go in the same transaction.
-func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[domain.User]) (domain.User, error) {
+// The audit records built from the stored row go in the same transaction. Inserted is (xmax = 0)
+// of the returned row: a fresh insert has no deleting transaction, an updated row carries this one.
+func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLogin, audit app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	at := us(in.At)
-	var u domain.User
+	var u app.UpsertedUser
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var err error
-		u, err = scanUser(tx.QueryRow(ctx, `
+		u, err = scanUpserted(tx.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
@@ -70,7 +71,7 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
             role = excluded.role, last_login_at = excluded.last_login_at,
             access_suspended_at = null
         where identity.users.kind = 'person'
-      returning `+userColumns,
+      returning `+userColumns+`, (xmax = 0)`,
 			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
@@ -81,10 +82,28 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
 		return appendAudit(ctx, tx, audit, u)
 	})
 	if err != nil {
-		return domain.User{}, err
+		return app.UpsertedUser{}, err
 	}
 	return u, nil
 }
+
+// scanUpserted reads userColumns followed by the inserted flag.
+func scanUpserted(row pgx.Row) (app.UpsertedUser, error) {
+	var inserted bool
+	u, err := scanUser(rowWithTail{row, &inserted})
+	if err != nil {
+		return app.UpsertedUser{}, err
+	}
+	return app.UpsertedUser{User: u, Inserted: inserted}, nil
+}
+
+// rowWithTail scans a row whose last columns go to tail, after the destinations its reader names.
+type rowWithTail struct {
+	pgx.Row
+	tail any
+}
+
+func (r rowWithTail) Scan(dest ...any) error { return r.Row.Scan(append(dest, r.tail)...) }
 
 // CreateServiceAccount inserts a service account unless its sub is taken; on a conflict nothing
 // is written (no audit record either) and created is false. The conflict is the unique constraint

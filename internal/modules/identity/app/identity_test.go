@@ -31,7 +31,7 @@ func signIn(t *testing.T, f *fixture, sub string, groups []string) (domain.Princ
 	sessionID := "session-of-" + sub
 	now := f.Clock.Now()
 	if err := f.Deps.Sessions.Insert(ctx, app.SessionRecord{
-		IDHash: f.Deps.Hasher.Hex(sessionID), UserID: u.ID, CreatedAt: now, LastSeenAt: now,
+		IDHash: f.Deps.Hasher.Hex(sessionID), UserID: u.User.ID, CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: domain.DefaultSessionPolicy.Expiry(now),
 	}, nil); err != nil {
 		t.Fatal(err)
@@ -395,7 +395,7 @@ func TestAuthenticateTokenFailuresAreAllCounted(t *testing.T) {
 	d, _ := f.Deps.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "dis", Name: "dis", Groups: []string{"mcp-users"}}, Role: domain.RoleMember, At: f.Clock.Now(),
 	}, nil)
-	disabledOwner.UserID = d.ID
+	disabledOwner.UserID = d.User.ID
 	dt, _ := app.CreateToken(ctx, f.Deps, disabledOwner, app.CreateTokenInput{Name: "dis"})
 	f.Store.users[1].Disabled = true
 

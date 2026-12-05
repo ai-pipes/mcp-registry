@@ -19,10 +19,13 @@ type Adapters struct {
 	TokenLimiter    app.RateLimiter
 	LinkLimiter     app.RateLimiter
 	CallbackLimiter app.RateLimiter
+	// TokenLockAuditLimiter caps the auth.token_ip_locked records of the process (one key).
+	TokenLockAuditLimiter app.RateLimiter
 }
 
 // NewPg builds the adapters on one pool, with the limiters set up as v1.0.1:apps/server/src/modules/identity/infrastructure/compose.ts does: token checks
-// 30 per 60 s (lock 60 s), link attempts 10 per 60 s (lock 60 s), failed callbacks 20 per 60 s (lock 60 s).
+// 30 per 60 s (lock 60 s), link attempts 10 per 60 s (lock 60 s), failed callbacks 20 per 60 s (lock 60 s);
+// recorded token lockouts 60 per 60 s over all addresses (domain.TokenLockAuditLimit).
 // The limiters take their time from clock; the composition must pass the system clock (the
 // TypeScript limiters always use the wall clock).
 func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
@@ -37,5 +40,7 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 		TokenLimiter:    NewLimiter(30, 60, 60, clock),
 		LinkLimiter:     NewLimiter(10, 60, 60, clock),
 		CallbackLimiter: NewLimiter(domain.FailedCallbackAuditLimit, domain.FailedCallbackWindowSec, domain.FailedCallbackWindowSec, clock),
+		TokenLockAuditLimiter: NewLimiter(domain.TokenLockAuditLimit, domain.TokenLockAuditWindowSec,
+			domain.TokenLockAuditWindowSec, clock),
 	}
 }
