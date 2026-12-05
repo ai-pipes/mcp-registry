@@ -57,28 +57,22 @@ const (
 // request without a usable Authorization header, else the refusal's error code (invalid_token);
 // description is the refusal's error_description, "" when it carries none.
 //
-// The reference (2.3.0) answers the plain "Bearer", or `Bearer error="<code>",
-// error_description="<description>"` when the refusal is described. Decided deviation mcp-oauth
-// (MCP_OAUTH=auto, the default): every 401 points at the protected-resource metadata of /mcp
-// (RFC 9728 section 5.1), a refused token adds its error and, when described, its description:
+// With MCP_OAUTH=auto (the default; decided mcp-oauth, the reference behaviour since 2.4.0) every
+// 401 points at the protected-resource metadata of /mcp (RFC 9728 section 5.1), a refused token
+// adds its error and, when described, its description:
 // `Bearer resource_metadata="<PUBLIC_URL origin>/.well-known/oauth-protected-resource/mcp",
-// scope="mcp"[, error="<code>"[, error_description="<description>"]]`.
+// scope="mcp"[, error="<code>"[, error_description="<description>"]]`. MCP_OAUTH=off answers the
+// plain "Bearer" instead (oauthAbsent).
 func mcpChallenge(s *harness.Stack, code, description string) string {
 	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
-	if s.Fixed(harness.DevMCPOAuth) {
-		v := `Bearer resource_metadata="` + s.BaseURL + `/.well-known/oauth-protected-resource/mcp", scope="mcp"`
-		if code != "" {
-			v += `, error="` + code + `"`
-		}
-		if description != "" {
-			v += `, error_description="` + esc(description) + `"`
-		}
-		return v
+	v := `Bearer resource_metadata="` + s.BaseURL + `/.well-known/oauth-protected-resource/mcp", scope="mcp"`
+	if code != "" {
+		v += `, error="` + code + `"`
 	}
-	if description == "" {
-		return "Bearer"
+	if description != "" {
+		v += `, error_description="` + esc(description) + `"`
 	}
-	return `Bearer error="` + code + `", error_description="` + esc(description) + `"`
+	return v
 }
 
 // mcpSupported are the revisions of the initialize handshake the image speaks; a request for an
@@ -413,18 +407,16 @@ func TestMCPGuards(t *testing.T) {
 		if got, want := r.Header.Get("Www-Authenticate"), mcpChallenge(s, "", ""); got != want {
 			t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
 		}
-		if s.Fixed(harness.DevMCPOAuth) {
-			// The challenge names a document the gateway serves: the metadata of this resource.
-			doc := anon.Do(t, "GET", "/.well-known/oauth-protected-resource/mcp", nil)
-			var prm struct {
-				Resource             string   `json:"resource"`
-				AuthorizationServers []string `json:"authorization_servers"`
-				ScopesSupported      []string `json:"scopes_supported"`
-			}
-			if doc.Status != 200 || json.Unmarshal(doc.Body, &prm) != nil || prm.Resource != s.BaseURL+"/mcp" ||
-				!slices.Equal(prm.AuthorizationServers, []string{s.BaseURL}) || !slices.Equal(prm.ScopesSupported, []string{"mcp"}) {
-				t.Fatalf("resource metadata: %d %s", doc.Status, doc.Body)
-			}
+		// The challenge names a document the gateway serves: the metadata of this resource.
+		doc := anon.Do(t, "GET", "/.well-known/oauth-protected-resource/mcp", nil)
+		var prm struct {
+			Resource             string   `json:"resource"`
+			AuthorizationServers []string `json:"authorization_servers"`
+			ScopesSupported      []string `json:"scopes_supported"`
+		}
+		if doc.Status != 200 || json.Unmarshal(doc.Body, &prm) != nil || prm.Resource != s.BaseURL+"/mcp" ||
+			!slices.Equal(prm.AuthorizationServers, []string{s.BaseURL}) || !slices.Equal(prm.ScopesSupported, []string{"mcp"}) {
+			t.Fatalf("resource metadata: %d %s", doc.Status, doc.Body)
 		}
 		// Control: the same request with a token is served.
 		if ok := mcpPost(t, led, anon, token, listBody); ok.Status != 200 {
