@@ -1,0 +1,23 @@
+mcp-registry {{ .Chart.AppVersion }} is starting at {{ .Values.publicUrl }}.
+
+The pod becomes ready after the migrations have run and the embedding model has loaded (at most
+2 minutes):
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "mcp-registry.fullname" . }}
+
+{{- if not .Values.oidc.enabled }}
+
+Without OIDC the first start creates the admin local-admin and logs a one-time sign-in link:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "mcp-registry.fullname" . }} | grep "one-time link"
+A new link at any time:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "mcp-registry.fullname" . }} -- mcp-registry login-link local-admin
+{{- end }}
+
+The operator CLI runs in the pod:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "mcp-registry.fullname" . }} -- mcp-registry <command>
+
+Back up the database together with the existingSecret's secrets-key: without the key the stored
+secrets cannot be read.
+{{- if .Values.metrics.enabled }}
+
+Metrics: GET /metrics on the Service's port metrics (9464), no authentication: keep it internal.
+{{- end }}

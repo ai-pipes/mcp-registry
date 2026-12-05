@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+# End-to-end test of the Helm chart (deploy/helm/mcp-registry) in a throwaway kind cluster:
+#   helm lint and the schema's refusals → kind cluster → the image under test loaded into it →
+#   Postgres with pgvector (deploy/helm/ci/postgres.yaml, pinned by digest) and the Secret
+#   (secrets-key, pg-password) → helm install --wait → the pod runs as uid 1000 with a read-only
+#   root filesystem → /livez, /readyz and /metrics through kubectl port-forward → the operator
+#   CLI through kubectl exec (create-user, create-token) → tools/list on /mcp with the token →
+#   helm upgrade with a new env value (MODEL_DIR on an empty directory: text-only search) while
+#   /readyz is asked through the Service from inside the cluster every quarter second: every
+#   answer must be 200 (the new pod is ready before the old one goes) → the token still works on
+#   the new pod → the cluster is deleted (trap).
+#
+#   bash scripts/helm-smoke.sh           the whole smoke (needs docker, curl, openssl)
+#   bash scripts/helm-smoke.sh --lint    only helm lint and the schema checks (make helm-lint; curl)
+#
+# HELM_SMOKE_IMAGE (default mcp-registry:compat, make compat-image) is the image under test, a
+# local `name:tag`; HELM_SMOKE_CLI how the operator CLI is invoked inside it (default
+# mcp-registry); HELM_SMOKE_CLUSTER the kind cluster's name (default mcp-helm-smoke: a cluster of
+# that name must not exist, the script deletes the one it creates); HELM_SMOKE_PORT the local port
+# of the port-forward (default 38082; the next one serves the metrics).
+#
+# kind, helm and kubectl are pinned below by version and by the SHA-256 of every download, per
+# platform (darwin and linux, amd64 and arm64): each is downloaded into a temporary directory and
+# executed only after its checksum matched. Nothing is installed; the kubeconfig is a temporary
+# file, so the caller's ~/.kube/config is never touched. The secrets key, the database password,
+# the token and sign-in link codes are never printed.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# --- Pinned tools -----------------------------------------------------------------------------
+KIND_VERSION=v0.33.0
+# The node image of that kind release, by digest (its release notes list it).
+KIND_NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+HELM_VERSION=v3.22.1
+KUBECTL_VERSION=v1.37.0
+
+# The SHA-256 of each download (from the projects' published checksum files).
+pinned_sha256() {
+  case "$1" in
+    kind-darwin-amd64) echo 5a99f26f57246dc9319dd294803313197a0f34d33c525b3ea8b655db5916ece0 ;;
+    kind-darwin-arm64) echo 0c8c7dbe5e23594a198b786c4bc13dacc101fa6196b0cb0b23a1ca44e61f4b4f ;;
+    kind-linux-amd64) echo aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d ;;
+    kind-linux-arm64) echo 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2 ;;
+    helm-darwin-amd64) echo cf850a81b908f8eef0331e6b18776da2767bcac639ca84472311dad20008495c ;;
+    helm-darwin-arm64) echo e73da8a0b0d5193774fdff17ce6319c7436bb22ee229b45fd64f3c40368c753a ;;
+    helm-linux-amd64) echo 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea ;;
+    helm-linux-arm64) echo 4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d ;;
+    kubectl-darwin-amd64) echo d5276c0f4fde77fc446070290f345944a7f1fda153df6b960e5fde93b7a9bccd ;;
+    kubectl-darwin-arm64) echo 583beedaebe422e71d3f1a96acef8b1fef86ea2f09a45ad01aa6c9ce287c1380 ;;
+    kubectl-linux-amd64) echo 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f ;;
+    kubectl-linux-arm64) echo 922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f19eaf1eef3 ;;
+    *) return 1 ;;
+  esac
+}
+
+MODE=smoke
+case "${1:-}" in
+  '') ;;
+  --lint) MODE=lint ;;
+  *)
+    echo "usage: bash scripts/helm-smoke.sh [--lint]" >&2
+    exit 2
+    ;;
+esac
+
+CHART=deploy/helm/mcp-registry
+SMOKE_VALUES=deploy/helm/ci/values-smoke.yaml
+IMAGE="${HELM_SMOKE_IMAGE:-mcp-registry:compat}"
+read -r -a CLI <<<"${HELM_SMOKE_CLI:-mcp-registry}"
+[ "${#CLI[@]}" -gt 0 ] || { echo "HELM_SMOKE_CLI is empty" >&2; exit 2; }
+CLUSTER="${HELM_SMOKE_CLUSTER:-mcp-helm-smoke}"
+PORT="${HELM_SMOKE_PORT:-38082}"
+METRICS_LOCAL_PORT=$((PORT + 1))
+BASE_URL="http://localhost:${PORT}"
+NS=mcp-helm-smoke
+RELEASE=mcp-registry
+DEPLOY="deploy/${RELEASE}"
+INSTALL_TIMEOUT=5m
+# Everything set on the command line for both install and upgrade (the image and the address).
+image_repo="${IMAGE%:*}"
+image_tag="${IMAGE##*:}"
+if [ "$MODE" = smoke ] && { [ "$image_repo" = "$IMAGE" ] || [[ "$image_tag" == */* ]]; }; then
+  echo "HELM_SMOKE_IMAGE must be a local name:tag, got ${IMAGE}" >&2
+  exit 2
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mcp-helm-smoke.XXXXXX")"
+TOOLS="$WORK/bin"
+mkdir -p "$TOOLS"
+export KUBECONFIG="$WORK/kubeconfig"
+CREATED_CLUSTER=""
+PF_PID=""
+POLL_PID=""
+
+redact() { sed -E 's/ll_[A-Za-z0-9_-]+/ll_<redacted>/g; s/sk_[A-Za-z0-9_-]+/sk_<redacted>/g'; }
+
+stop_port_forward() {
+  if [ -n "$PF_PID" ]; then
+    kill "$PF_PID" >/dev/null 2>&1 || true
+    wait "$PF_PID" 2>/dev/null || true
+    PF_PID=""
+  fi
+}
+
+cleanup() {
+  local code=$?
+  stop_port_forward
+  [ -z "$POLL_PID" ] || kill "$POLL_PID" >/dev/null 2>&1 || true
+  if [ "$code" -ne 0 ] && [ -n "$CREATED_CLUSTER" ]; then
+    echo "--- pods ---"
+    "$TOOLS/kubectl" -n "$NS" get pods -o wide 2>&1 || true
+    echo "--- events (last 30) ---"
+    "$TOOLS/kubectl" -n "$NS" get events --sort-by=.lastTimestamp 2>&1 | tail -n 30 || true
+    echo "--- app logs (last 80 lines; codes redacted) ---"
+    "$TOOLS/kubectl" -n "$NS" logs "$DEPLOY" --all-containers --tail 80 2>&1 | redact || true
+  fi
+  if [ -n "$CREATED_CLUSTER" ]; then
+    "$TOOLS/kind" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || echo "could not delete the kind cluster ${CLUSTER}" >&2
+  fi
+  rm -rf "$WORK"
+  if [ "$code" -eq 0 ]; then echo "HELM SMOKE OK"; else echo "HELM SMOKE FAILED"; fi
+  exit "$code"
+}
+trap cleanup EXIT
+
+step() { echo "==> $*"; }
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+case "$(uname -s)" in
+  Darwin) OS=darwin ;;
+  Linux) OS=linux ;;
+  *) fail "unsupported OS $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+  x86_64 | amd64) ARCH=amd64 ;;
+  arm64 | aarch64) ARCH=arm64 ;;
+  *) fail "unsupported architecture $(uname -m)" ;;
+esac
+
+# fetch <tool> <url> <file>: downloads into the work directory and refuses a file whose SHA-256 is
+# not the pinned one (it is then removed, never executed or unpacked).
+fetch() {
+  local want got
+  want="$(pinned_sha256 "$1-$OS-$ARCH")" || fail "no pinned checksum for $1 on $OS-$ARCH"
+  curl -fsSL --retry 3 -o "$3" "$2" || fail "could not download $2"
+  got="$(sha256_of "$3")"
+  if [ "$got" != "$want" ]; then
+    rm -f "$3"
+    fail "$1 $OS-$ARCH: SHA-256 $got, pinned $want"
+  fi
+}
+
+install_helm() {
+  step "helm ${HELM_VERSION} (${OS}-${ARCH}, SHA-256 checked)"
+  fetch helm "https://get.helm.sh/helm-${HELM_VERSION}-${OS}-${ARCH}.tar.gz" "$WORK/helm.tar.gz"
+  mkdir -p "$WORK/helm"
+  tar -xzf "$WORK/helm.tar.gz" -C "$WORK/helm"
+  mv "$WORK/helm/${OS}-${ARCH}/helm" "$TOOLS/helm"
+  chmod +x "$TOOLS/helm"
+}
+
+install_kind_kubectl() {
+  step "kind ${KIND_VERSION} and kubectl ${KUBECTL_VERSION} (${OS}-${ARCH}, SHA-256 checked)"
+  fetch kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-${OS}-${ARCH}" "$TOOLS/kind"
+  fetch kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/${OS}/${ARCH}/kubectl" "$TOOLS/kubectl"
+  chmod +x "$TOOLS/kind" "$TOOLS/kubectl"
+}
+
+helm() { "$TOOLS/helm" "$@"; }
+kubectl() { "$TOOLS/kubectl" "$@"; }
+
+# refused <expected text (extended regex)> <helm template arguments...>: rendering must fail naming the problem.
+refused() {
+  local want="$1" out
+  shift
+  if out="$(helm template "$RELEASE" "$CHART" "$@" 2>&1)"; then
+    fail "helm template $* rendered; want a refusal naming '${want}'"
+  fi
+  grep -qE -- "$want" <<<"$out" || fail "helm template $* was refused without naming '${want}': ${out}"
+}
+
+lint() {
+  step "helm lint --strict (smoke values; with OIDC, ingress and ServiceMonitor)"
+  helm lint --strict "$CHART" -f "$SMOKE_VALUES"
+  helm lint --strict "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true --set oidc.issuer=https://id.example.com \
+    --set oidc.clientId=mcp --set ingress.enabled=true --set 'ingress.hosts[0]=mcp.example.com' \
+    --set metrics.serviceMonitor.enabled=true --set image.digest="sha256:$(printf '0%.0s' {1..64})"
+
+  step "the values schema and the templates refuse what they must"
+  refused publicUrl
+  refused publicUrl -f "$SMOKE_VALUES" --set publicUrl=
+  refused existingSecret -f "$SMOKE_VALUES" --set existingSecret=
+  refused "database[./]url" -f "$SMOKE_VALUES" --set database.url=
+  refused "database[./]url" -f "$SMOKE_VALUES" --set database.url=postgres://mcp:password@postgres/mcp
+  refused "['\"]SECRETS_KEY['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY=x
+  refused "['\"]SECRETS_KEY_OLD['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY_OLD=x
+  refused "['\"]PGPASSWORD['\"]" -f "$SMOKE_VALUES" --set env.PGPASSWORD=x
+  refused "['\"]OIDC_CLIENT_SECRET['\"]" -f "$SMOKE_VALUES" --set env.OIDC_CLIENT_SECRET=x
+  refused "['\"]PUBLIC_URL['\"]" -f "$SMOKE_VALUES" --set env.PUBLIC_URL=http://other
+  refused oidc -f "$SMOKE_VALUES" --set oidc.enabled=true
+  refused replicaCount -f "$SMOKE_VALUES" --set replicaCount=2
+  refused 'metrics.enabled needs service.type ClusterIP' -f "$SMOKE_VALUES" --set service.type=LoadBalancer
+
+  step "the rendered chart passes no secret through the environment"
+  local rendered
+  rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true \
+    --set oidc.issuer=https://id.example.com --set oidc.clientId=mcp)"
+  grep -q 'secretKeyRef' <<<"$rendered" && fail "the rendered chart takes a value from a Secret into the environment"
+  for v in SECRETS_KEY_FILE PGPASSWORD_FILE OIDC_CLIENT_SECRET_FILE; do
+    grep -qE "^ +- name: ${v}$" <<<"$rendered" || fail "the rendered chart does not set ${v}"
+  done
+  echo "lint: ok; schema refusals: ok; secrets only as files"
+}
+
+install_helm
+lint
+[ "$MODE" = smoke ] || exit 0
+
+docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "the image ${IMAGE} is missing (make compat-image)"
+install_kind_kubectl
+
+step "kind cluster ${CLUSTER}"
+if "$TOOLS/kind" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+  fail "a kind cluster named ${CLUSTER} exists already; delete it or set HELM_SMOKE_CLUSTER"
+fi
+CREATED_CLUSTER=1
+"$TOOLS/kind" create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 180s
+"$TOOLS/kind" load docker-image "$IMAGE" --name "$CLUSTER"
+
+step "Postgres (pgvector) and the Secret"
+kubectl create namespace "$NS" >/dev/null
+(
+  umask 077
+  openssl rand -base64 32 | tr -d '\n' >"$WORK/secrets-key"
+  openssl rand -hex 24 | tr -d '\n' >"$WORK/pg-password"
+)
+kubectl -n "$NS" create secret generic mcp-registry-secrets \
+  --from-file=secrets-key="$WORK/secrets-key" --from-file=pg-password="$WORK/pg-password" >/dev/null
+rm -f "$WORK/secrets-key" "$WORK/pg-password"
+kubectl -n "$NS" apply -f deploy/helm/ci/postgres.yaml >/dev/null
+kubectl -n "$NS" rollout status deploy/postgres --timeout 180s
+
+chart_args=(-n "$NS" -f "$SMOKE_VALUES" --set "image.repository=${image_repo}" --set "image.tag=${image_tag}"
+  --set "publicUrl=${BASE_URL}")
+
+step "helm install --wait (up to ${INSTALL_TIMEOUT})"
+helm install "$RELEASE" "$CHART" "${chart_args[@]}" --wait --timeout "$INSTALL_TIMEOUT" >/dev/null
+kubectl -n "$NS" rollout status "$DEPLOY" --timeout 60s
+
+step "the pod runs as uid 1000 with a read-only root filesystem"
+uid="$(kubectl -n "$NS" exec "$DEPLOY" -- id -u)"
+[ "$uid" = "1000" ] || fail "the app runs as uid ${uid}, want 1000"
+kubectl -n "$NS" exec "$DEPLOY" -- touch /app/probe 2>/dev/null && fail "the app's root filesystem is writable"
+env_names="$(kubectl -n "$NS" get "$DEPLOY" -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}{"\n"}{end}')"
+for v in SECRETS_KEY PGPASSWORD; do
+  grep -qx "$v" <<<"$env_names" && fail "the pod's environment has ${v}"
+done
+echo "uid 1000, read-only root filesystem, secrets only as files"
+
+start_port_forward() {
+  stop_port_forward
+  kubectl -n "$NS" port-forward "$DEPLOY" "${PORT}:3000" "${METRICS_LOCAL_PORT}:9464" >"$WORK/port-forward.log" 2>&1 &
+  PF_PID=$!
+  local deadline=$((SECONDS + 30))
+  until [ "$(curl -fsS "${BASE_URL}/livez" 2>/dev/null || true)" = "ok" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || { cat "$WORK/port-forward.log" >&2; fail "the port-forward did not answer in 30s"; }
+    sleep 1
+  done
+}
+
+# tools/list on /mcp with $1 as the Bearer token; prints nothing, succeeds only with the 4 meta-tools.
+mcp_tools_ok() {
+  local out
+  (umask 077 && printf 'Authorization: Bearer %s\n' "$1" >"$WORK/auth.hdr")
+  out="$(curl -sS -X POST "${BASE_URL}/mcp" -H @"$WORK/auth.hdr" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')" || return 1
+  for t in list_servers search_tools describe_tool call_tool; do
+    grep -q "\"name\":\"${t}\"" <<<"$out" || return 1
+  done
+}
+
+step "probes and metrics through kubectl port-forward"
+start_port_forward
+[ "$(curl -fsS "${BASE_URL}/livez")" = "ok" ] || fail "/livez did not answer ok"
+[ "$(curl -fsS "${BASE_URL}/readyz")" = "ok" ] || fail "/readyz did not answer ok"
+metrics="$(curl -fsS "http://localhost:${METRICS_LOCAL_PORT}/metrics")" || fail "GET /metrics on the metrics port failed"
+grep -q '^mcp_registry_build_info{' <<<"$metrics" || fail "/metrics has no mcp_registry_build_info"
+echo "livez: ok; readyz: ok; metrics: mcp_registry_build_info"
+
+step "the operator CLI through kubectl exec: create-user, create-token"
+kubectl -n "$NS" exec "$DEPLOY" -- "${CLI[@]}" create-user --sub smoke --name Smoke --admin >/dev/null
+token="$(kubectl -n "$NS" exec "$DEPLOY" -- "${CLI[@]}" create-token smoke --name helm-smoke 2>/dev/null | head -n 1)"
+[[ "$token" =~ ^sk_ ]] || fail "create-token printed no sk_ token on its first line"
+echo "create-user: ok; create-token: sk_ token (redacted)"
+
+step "tools/list on /mcp with the token"
+mcp_tools_ok "$token" || fail "tools/list on /mcp with the new token failed"
+echo "/mcp tools/list: 4 meta-tools"
+
+step "helm upgrade (MODEL_DIR on an empty directory) while /readyz is asked through the Service"
+old_pod="$(kubectl -n "$NS" get pods -l app.kubernetes.io/instance="$RELEASE" -o jsonpath='{.items[0].metadata.name}')"
+# From the Postgres pod (bash with /dev/tcp; the app image has no shell tools to spare): one
+# HTTP/1.0 request to the Service every quarter second until the stop file appears.
+# shellcheck disable=SC2016 # expanded by the pod's bash
+poll='rm -f /tmp/stop-poll; end=$((SECONDS + 600))
+while [ ! -e /tmp/stop-poll ] && [ "$SECONDS" -lt "$end" ]; do
+  line="$(timeout 3 bash -c '\''exec 3<>/dev/tcp/mcp-registry/3000 && printf "GET /readyz HTTP/1.0\r\nHost: mcp-registry\r\n\r\n" >&3 && head -n 1 <&3'\'' 2>/dev/null | tr -d "\r")" || true
+  echo "${line:-no answer}"
+  sleep 0.25
+done'
+kubectl -n "$NS" exec deploy/postgres -- bash -c "$poll" >"$WORK/poll.log" 2>&1 &
+POLL_PID=$!
+sleep 3
+helm upgrade "$RELEASE" "$CHART" "${chart_args[@]}" --set env.MODEL_DIR=/tmp --wait --timeout "$INSTALL_TIMEOUT" >/dev/null
+kubectl -n "$NS" rollout status "$DEPLOY" --timeout 120s
+# Until the old pod is gone (it stops within its grace period), then a few more answers.
+kubectl -n "$NS" wait --for=delete "pod/${old_pod}" --timeout 60s >/dev/null 2>&1 || true
+sleep 3
+kubectl -n "$NS" exec deploy/postgres -- touch /tmp/stop-poll
+wait "$POLL_PID" || true
+POLL_PID=""
+answers="$(grep -c . "$WORK/poll.log" || true)"
+bad="$(grep -vc ' 200 ' "$WORK/poll.log" || true)"
+[ "$answers" -ge 20 ] || { cat "$WORK/poll.log" >&2; fail "only ${answers} answers were collected during the rollout"; }
+if [ "$bad" != "0" ]; then
+  sort "$WORK/poll.log" | uniq -c >&2
+  fail "${bad} of ${answers} requests to /readyz through the Service did not answer 200 during the rollout"
+fi
+new_pod="$(kubectl -n "$NS" get pods -l app.kubernetes.io/instance="$RELEASE" -o jsonpath='{.items[0].metadata.name}')"
+[ "$new_pod" != "$old_pod" ] || fail "the upgrade did not replace the pod"
+# Captured first: `grep -q` can end the producer early, which pipefail would count as a failure.
+new_log="$(kubectl -n "$NS" logs "$DEPLOY")"
+grep -q 'search: local embedder unavailable' <<<"$new_log" ||
+  fail "the new pod (MODEL_DIR=/tmp) did not log that search is text-only"
+echo "rollout: ${answers} answers from /readyz, all 200; new pod text-only (MODEL_DIR=/tmp)"
+
+step "the token works on the new pod"
+start_port_forward
+mcp_tools_ok "$token" || fail "the token does not work after the upgrade"
+[ "$(curl -fsS "${BASE_URL}/readyz")" = "ok" ] || fail "/readyz on the new pod did not answer ok"
+echo "token: still valid; readyz: ok"

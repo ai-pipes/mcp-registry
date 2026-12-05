@@ -1,0 +1,86 @@
+# Values of the mcp-registry chart. Required: publicUrl, database.url, existingSecret (README.md).
+# The chart runs exactly one replica (2.x runs one process: its limiters and token renewals are
+# per process), so there is no replicaCount.
+
+image:
+  repository: ghcr.io/ai-pipes/mcp-registry
+  # Default: the chart's appVersion (the release the chart was published with).
+  tag: ''
+  # sha256:<64 hex>; when set it is used instead of the tag.
+  digest: ''
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The address people and agents use, e.g. https://mcp.example.com (PUBLIC_URL). Required.
+publicUrl: ''
+
+database:
+  # Postgres with the pgvector extension, as a URL WITHOUT a password, e.g.
+  # postgres://mcp@postgres.db.svc:5432/mcp?sslmode=require. The password is the existingSecret's
+  # key pg-password (PGPASSWORD_FILE). Required.
+  url: ''
+
+# Name of a Secret in the release's namespace, created by you, with the keys:
+#   secrets-key         base64 of 32 bytes (openssl rand -base64 32); back it up with the database
+#   pg-password         the database password
+#   oidc-client-secret  only with oidc.enabled
+# It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
+# SECRETS_KEY_FILE, PGPASSWORD_FILE and OIDC_CLIENT_SECRET_FILE. Required.
+existingSecret: ''
+
+# Sign-in through an OIDC provider (OIDC_ISSUER, OIDC_CLIENT_ID; the client secret is the
+# existingSecret's key oidc-client-secret). Off: sign-in links only (README, "First admin").
+oidc:
+  enabled: false
+  issuer: ''
+  clientId: ''
+
+# Other settings of the gateway, by their environment variable names (README, "Configuration"),
+# e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart
+# sets itself and the secrets are refused here (values.schema.json).
+env: {}
+
+service:
+  type: ClusterIP
+  port: 3000
+
+metrics:
+  # METRICS_PORT=9464: GET /metrics (Prometheus text format, no authentication) on the Service's
+  # port `metrics`. The chart refuses it on a NodePort or LoadBalancer Service.
+  enabled: false
+  serviceMonitor:
+    # A ServiceMonitor for the Prometheus Operator (its CRD must be installed).
+    enabled: false
+    interval: 30s
+    labels: {}
+
+ingress:
+  enabled: false
+  className: ''
+  annotations: {}
+  # Host names routed (path /, Prefix) to the Service's http port; the metrics port never is.
+  hosts: []
+  # Ingress tls entries, e.g. [{secretName: mcp-tls, hosts: [mcp.example.com]}].
+  tls: []
+
+serviceAccount:
+  create: true
+  # Default: the release's full name when created, else "default".
+  name: ''
+  annotations: {}
+
+# A new pod becomes ready before the old one is taken away. Migrations are additive and run under
+# an advisory lock, so two versions may overlap for the length of a rollout.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+podAnnotations: {}
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

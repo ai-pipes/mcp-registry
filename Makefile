@@ -9,7 +9,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-reference-run load-compare e2e-flows go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build print-go-arch-lint print-golangci-lint
+.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -61,7 +61,7 @@ go-verify: go-lint go-arch-lint go-cover
 	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppArgsPublishTheExtraPortsOnTheLoopback|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestContractForPicksTheFrozenSchema|TestDefaultImageAndCLIFollowTheEnvironment|TestDeviationProblemsRefusesAnUnusedOrUndescribedDeviation|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestFinishSavesTheLogOnlyForAFailedTest|TestSummariesRequireTheirTwoTwoFields|TestFixedFollowsTheEnvironment|TestFixedRefusesAPartialPickOfAFrozenContract|TestFrozenContractsListEveryDeviationThatShapesThem|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
 	# The smoke tools of scripts/smoke.sh, the egress trap and the self-check proxy (compat/cmd): every test there is Docker-free.
 	go test -tags compat -count=1 ./compat/cmd/...
-	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheImageIsLabelledWithTheMITLicence|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
+	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestHelmChartGuardRefusesBrokenCopies|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestOnlyPublishPushesTheChart|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseVersionCheckFollowsTheChart|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheChartFollowsVERSION|TestTheChartPassesSecretsOnlyAsFiles|TestTheChartProbesTheRightPaths|TestTheChartRequiresPublicURLAndExistingSecret|TestTheChartRollsOutWithoutDowntime|TestTheChartRunsReadOnlyAsUser1000|TestTheImageIsLabelledWithTheMITLicence|TestTheWorkflowsInstallThePinnedHelm|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
 	go test ./...
 	$(MAKE) go-test-int
 
@@ -197,6 +197,18 @@ load-compare:
 # daily (compat-selfcheck.yml), not on pull requests.
 compat-selfcheck: compat-reference
 	go test -tags "compat selfcheck" -count=1 -timeout 90m -v ./compat/selfcheck/
+
+# The Helm chart (deploy/helm/mcp-registry). helm-lint: helm lint --strict and the values schema's
+# refusals, with the helm that scripts/helm-smoke.sh pins (downloaded into a temporary directory,
+# SHA-256 checked; only curl needed). helm-smoke: the chart in a throwaway kind cluster against the
+# image HELM_SMOKE_IMAGE (default mcp-registry:compat, make compat-image): probes, CLI, /mcp, a
+# rolling upgrade without a failed /readyz. The Docker-free checks of the chart's files run in
+# go-verify (compat/helm_chart_test.go).
+helm-lint:
+	bash scripts/helm-smoke.sh --lint
+
+helm-smoke:
+	bash scripts/helm-smoke.sh
 
 go-build: check-version
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/mcp-registry ./cmd/mcp-registry

@@ -1,0 +1,157 @@
+{{- /*
+The gateway. Kept on purpose (compat/helm_chart_test.go reads this file without helm, with every
+template action dropped, so each action that shapes the checked values stays on a line of its own):
+  - one replica: 2.x runs one process (its limiters and token renewals are per process);
+  - secrets only as files of the mounted existingSecret, never in the environment;
+  - startupProbe on /livez for up to 180 s: the port opens only after the migrations and the model
+    load (at most 2 minutes), and the livenessProbe takes over only then;
+  - readinessProbe on /readyz: 503 when the database does not answer (traffic is taken away, the
+    pod is not restarted) and from the first instant of a shutdown;
+  - preStop sleeps 5 s before the server gets SIGTERM: the server closes its listener at once, and
+    Kubernetes takes a terminating pod out of the Service's endpoints concurrently, not before, so
+    without the pause a request routed to the old pod in that moment of a rollout is refused
+    (scripts/helm-smoke.sh saw it); the server then stops within 10 s, so
+    terminationGracePeriodSeconds is 5 + 10 + 5 s of margin = 20.
+*/ -}}
+{{- if and .Values.metrics.enabled (ne .Values.service.type "ClusterIP") }}
+{{- fail "metrics.enabled needs service.type ClusterIP: /metrics has no authentication and must not be published" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mcp-registry.fullname" . }}
+  labels:
+    {{- include "mcp-registry.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "mcp-registry.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mcp-registry.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "mcp-registry.serviceAccountName" . }}
+      # The gateway never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-registry
+          image: {{ include "mcp-registry.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The image's CMD (mcp-registry) starts the server; it writes nothing to its filesystem.
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: http
+              containerPort: 3000
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ include "mcp-registry.metricsPort" . }}
+            {{- end }}
+          env:
+            - name: PUBLIC_URL
+              value: {{ required "publicUrl is required (the address people and agents use)" .Values.publicUrl | quote }}
+            - name: DATABASE_URL
+              value: {{ required "database.url is required (postgres://user@host:5432/db, without a password)" .Values.database.url | quote }}
+            - name: SECRETS_KEY_FILE
+              value: /run/secrets/mcp-registry/secrets-key
+            - name: PGPASSWORD_FILE
+              value: /run/secrets/mcp-registry/pg-password
+            {{- if .Values.oidc.enabled }}
+            - name: OIDC_ISSUER
+              value: {{ .Values.oidc.issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.oidc.clientId | quote }}
+            - name: OIDC_CLIENT_SECRET_FILE
+              value: /run/secrets/mcp-registry/oidc-client-secret
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: METRICS_PORT
+              value: {{ include "mcp-registry.metricsPort" . | quote }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, '5']
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/mcp-registry
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ required "existingSecret is required (a Secret with the keys secrets-key and pg-password)" .Values.existingSecret }}
+            # Readable by the app's group (fsGroup 1000) only.
+            defaultMode: 0440
+            items:
+              - key: secrets-key
+                path: secrets-key
+              - key: pg-password
+                path: pg-password
+              {{- if .Values.oidc.enabled }}
+              - key: oidc-client-secret
+                path: oidc-client-secret
+              {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

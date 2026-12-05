@@ -181,6 +181,51 @@ Both compose files (`docker-compose.yml` and `quickstart.compose.yml`) harden th
 
 If you add mounts of your own to the app (for example a file to read with `create-server --json`), mount them read-only; pass a file to the CLI on stdin instead (`--json /dev/stdin`, see [A server with a shared key](#a-server-with-a-shared-key-shared_secret)).
 
+### Kubernetes (Helm)
+
+From 2.3.0 a Helm chart is published next to the image, as the OCI artifact `oci://ghcr.io/ai-pipes/charts/mcp-registry`; its version is the gateway's (`2.3.0` installs image `2.3.0`). The database is not part of it: bring Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension (the gateway runs `create extension vector` in its first migration, so the role needs the right to create it, or create it beforehand).
+
+1. A Secret with the secrets key and the database password (and, for OIDC, the client secret). The chart mounts it read-only at `/run/secrets/mcp-registry` and the gateway reads the files (`SECRETS_KEY_FILE`, `PGPASSWORD_FILE`, `OIDC_CLIENT_SECRET_FILE`); no secret goes into the pod's environment. Back the key up together with the database.
+
+   ```sh
+   kubectl create namespace mcp
+   kubectl -n mcp create secret generic mcp-registry-secrets \
+     --from-literal=secrets-key="$(openssl rand -base64 32)" \
+     --from-literal=pg-password='<the database password>'
+   ```
+
+2. Install, with the address people use and the database URL **without** its password:
+
+   ```sh
+   helm install mcp-registry oci://ghcr.io/ai-pipes/charts/mcp-registry --version 2.3.0 -n mcp \
+     --set publicUrl=https://mcp.example.com \
+     --set database.url='postgres://mcp@postgres.db.svc:5432/mcp?sslmode=require' \
+     --set existingSecret=mcp-registry-secrets \
+     --set env.TRUST_PROXY=true \
+     --set ingress.enabled=true --set ingress.className=nginx --set 'ingress.hosts[0]=mcp.example.com'
+   ```
+
+   `publicUrl`, `database.url` and `existingSecret` are required (the values schema refuses an install without them, a password in the URL, and secrets or the variables the chart sets in `env`). Every other setting of [Configuration](#configuration) goes under `env` by its variable name; OIDC is `oidc.enabled`, `oidc.issuer`, `oidc.clientId` plus the Secret's key `oidc-client-secret`. All values: [deploy/helm/mcp-registry/README.md](deploy/helm/mcp-registry/README.md).
+
+3. Without OIDC the first start logs a sign-in link for `local-admin`: `kubectl -n mcp logs deploy/mcp-registry | grep "one-time link"`, or a new one with `kubectl -n mcp exec deploy/mcp-registry -- mcp-registry login-link local-admin`. Every [CLI](#cli) command runs the same way through `kubectl exec`.
+
+What the chart sets up:
+
+- **One replica.** 2.x runs one process (its rate limiters and token renewals are per process), so there is no `replicaCount`. Updates roll out with `maxSurge: 1`, `maxUnavailable: 0`: the new pod becomes ready (migrations are additive and run under a lock) before the old one goes.
+- **Probes:** a `startupProbe` on `/livez` that allows 180 s (the port opens only after the migrations and the model load), then a `livenessProbe` on `/livez` and a `readinessProbe` on `/readyz` (see [Probes](#probes)). Before the server gets `SIGTERM` the pod waits 5 s (`preStop`), so the Service has taken it out of its endpoints when the server closes its port; `terminationGracePeriodSeconds` is 20.
+- **Hardening:** uid and gid 1000, `runAsNonRoot`, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, every capability dropped, no service account token mounted.
+- **Metrics** (`metrics.enabled`): `METRICS_PORT=9464` on the Service's port `metrics`, never routed by the Ingress; `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. The chart refuses metrics on a `NodePort` or `LoadBalancer` Service, since `/metrics` has no authentication.
+
+Check the chart's signature before installing (keyless cosign, as for [the image](#verifying-the-image)):
+
+```bash
+cosign verify ghcr.io/ai-pipes/charts/mcp-registry:2.3.0 \
+  --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Upgrading is `helm upgrade` with the new `--version` after the backup of [Upgrading](#upgrading) (`pg_dump` of your database and the Secret's `secrets-key`). Rotating `SECRETS_KEY` is not covered by the chart in 2.3.0: the old key (`SECRETS_KEY_OLD`) has no file form yet, and the chart passes no secret through the environment.
+
 ### Probes
 
 Three probe addresses on the main port, each `GET` (or `HEAD`), answering `text/plain`, none needing a session or a token:

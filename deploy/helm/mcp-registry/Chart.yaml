@@ -1,0 +1,17 @@
+# version and appVersion equal the root VERSION file (compat/helm_chart_test.go and
+# scripts/check-release-version.mjs check it; the release packages the chart with --version and
+# --app-version read from VERSION).
+apiVersion: v2
+name: mcp-registry
+description: Self-hosted MCP gateway (one address for agents, the upstream MCP servers behind it). The database is external (Postgres with pgvector).
+type: application
+version: 2.2.1
+appVersion: '2.2.1'
+home: https://github.com/ai-pipes/mcp-registry
+sources:
+  - https://github.com/ai-pipes/mcp-registry
+keywords:
+  - mcp
+  - gateway
+annotations:
+  licenses: MIT

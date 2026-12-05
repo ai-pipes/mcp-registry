@@ -17,6 +17,8 @@ Optional, for changes that affect the image or the UI end to end:
 ```sh
 bash scripts/smoke.sh             # builds the image, runs CLI -> MCP search -> describe -> call
 bash scripts/quickstart-smoke.sh  # quickstart.compose.yml from stdin against the image built from this tree
+make helm-lint                    # helm lint and the values schema of deploy/helm/mcp-registry (pinned helm)
+HELM_SMOKE_IMAGE=mcp-registry:compat bash scripts/helm-smoke.sh  # the chart in a throwaway kind cluster
 bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the built image (pnpm exec playwright install chromium)
 ```
 
@@ -147,13 +149,13 @@ When a new or updated dependency fails:
 
 ## Releasing
 
-1. Rehearse: `gh workflow run release --ref <branch>` (once the workflow file with the `workflow_dispatch` trigger is on `main`) and wait for a green result. A pull request that touches the release path (workflow, Dockerfile, compose files, smoke and release scripts, lockfiles, the Go sources and `go.mod`, the notices, the `VERSION` file, `CHANGELOG.md`) rehearses automatically. A rehearsal builds and tests everything on both architectures, each on its own native runner (`--version`, both smoke tests), and assembles a manifest list with `--dry-run`, but never publishes and needs no secrets.
+1. Rehearse: `gh workflow run release --ref <branch>` (once the workflow file with the `workflow_dispatch` trigger is on `main`) and wait for a green result. A pull request that touches the release path (workflow, Dockerfile, compose files, the Helm chart, smoke and release scripts, lockfiles, the Go sources and `go.mod`, the notices, the `VERSION` file, `CHANGELOG.md`) rehearses automatically. A rehearsal builds and tests everything on both architectures, each on its own native runner (`--version`, both smoke tests), and assembles a manifest list with `--dry-run`, but never publishes and needs no secrets.
 2. Date the changelog entry (`## [<version>] - YYYY-MM-DD`; `Unreleased` blocks the release) and add the compare link at the bottom.
-3. Make sure the `VERSION` file has the version (the only place it is set), and update the two places that pin the release tag: the quick-start command in `README.md` and the usage line in the header of `quickstart.compose.yml`.
+3. Make sure the `VERSION` file has the version, and `deploy/helm/mcp-registry/Chart.yaml` the same as `version` and `appVersion` (the release check and `make go-verify` refuse a mismatch), and update the two places that pin the release tag: the quick-start command in `README.md` and the usage line in the header of `quickstart.compose.yml`.
 4. Before tagging, confirm the rehearsal on the release-prep pull request is green and shows no warning from the strict check ("a tag ... pushed now would be refused").
 5. Merge to `main`.
-6. Tag `v<version>` on `main` and push the tag. The release workflow checks the tag, the changelog entry and that the commit is on `main`, builds the image natively on an amd64 and an arm64 runner and tests each (version printed by the image, quick-start smoke, compose smoke), and only then pushes each architecture by digest (refused unless its layers and its configuration, such as user, command, environment and healthcheck, are the tested ones) and merges the two into one manifest list under the tags (`<major>.<minor>.<patch>`, `<major>.<minor>`, `<major>`, `latest`), checked to hold exactly those two images. If the push step reports that the pushed image is not the tested one (the build cache was evicted), re-run all jobs, not only the failed ones.
-7. After the workflow finishes, confirm an anonymous pull works (`docker logout ghcr.io; docker pull ghcr.io/ai-pipes/mcp-registry:<version>`) and that the package is public and linked to the repository.
+6. Tag `v<version>` on `main` and push the tag. The release workflow checks the tag, the changelog entry and that the commit is on `main`, builds the image natively on an amd64 and an arm64 runner and tests each (version printed by the image, quick-start smoke, compose smoke), and only then pushes each architecture by digest (refused unless its layers and its configuration, such as user, command, environment and healthcheck, are the tested ones) and merges the two into one manifest list under the tags (`<major>.<minor>.<patch>`, `<major>.<minor>`, `<major>`, `latest`), checked to hold exactly those two images; it signs and attests that list, then packages the Helm chart at `VERSION`, pushes it to `oci://ghcr.io/ai-pipes/charts/mcp-registry` and signs it. If the push step reports that the pushed image is not the tested one (the build cache was evicted), re-run all jobs, not only the failed ones.
+7. After the workflow finishes, confirm an anonymous pull works (`docker logout ghcr.io; docker pull ghcr.io/ai-pipes/mcp-registry:<version>`) and that the package is public and linked to the repository; the same for the chart (`helm pull oci://ghcr.io/ai-pipes/charts/mcp-registry --version <version>`, package `charts/mcp-registry`: the first release creates it private, make it public once).
 
 Recovery and order:
 
@@ -176,7 +178,7 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `build`, `perf`
 
 ## Pull request checklist
 
-- [ ] `make go-verify` and `pnpm verify` are green locally (and the suites the change touches: `make compat`, `make e2e-flows`, the smoke scripts).
+- [ ] `make go-verify` and `pnpm verify` are green locally (and the suites the change touches: `make compat`, `make e2e-flows`, the smoke scripts, `bash scripts/helm-smoke.sh` for the chart).
 - [ ] New behaviour is covered by tests written first; bug fixes include a regression test.
 - [ ] No architecture, lint or coverage rule was weakened.
 - [ ] No secrets, tokens or call payloads are logged or returned to clients.

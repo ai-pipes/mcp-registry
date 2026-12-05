@@ -7,8 +7,9 @@
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
 # e2e-browsers.yml), compat (the black-box suite with every decided deviation and the upgrade from
 # the reference, both architectures), compat-reference (the same suite with the reference under test,
-# both architectures) and e2e-flows (the browser flows of the web UI, orchestrated
-# by Go). The suite's self-check runs daily in compat-selfcheck.yml.
+# both architectures), e2e-flows (the browser flows of the web UI, orchestrated
+# by Go) and helm (the Helm chart in a kind cluster). The suite's self-check runs daily in
+# compat-selfcheck.yml.
 #
 # Moving to another CI inside the perimeter: a runner with Go (version from go.mod), Node 22, pnpm
 # (version from package.json) and Docker, after `pnpm install --frozen-lockfile`:
@@ -20,6 +21,7 @@
 #   make compat-reference compat-image && make compat
 #   make compat-reference-run
 #   make e2e-flows
+#   make compat-image helm-lint && bash scripts/helm-smoke.sh
 name: ci
 
 on:
@@ -198,6 +200,21 @@ jobs:
           path: ${{ runner.temp }}/compat-logs
           if-no-files-found: ignore
           retention-days: 7
+
+  # The Helm chart (deploy/helm/mcp-registry): make helm-lint (helm lint --strict and the values
+  # schema's refusals) and scripts/helm-smoke.sh against the image built from this tree in a
+  # throwaway kind cluster (probes, the CLI through kubectl exec, /mcp with a token, a rolling
+  # upgrade during which /readyz never fails). kind, helm and kubectl are pinned in the script by
+  # version and SHA-256. amd64 only.
+  helm:
+    needs: [go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make compat-image
+      - run: make helm-lint
+      - run: bash scripts/helm-smoke.sh
 
   # The browser flows of the web UI (e2e/flows, Playwright with Chromium) against the image built from
   # this tree (make compat-image) with every decided deviation, orchestrated from Go (compat/e2e, tags
