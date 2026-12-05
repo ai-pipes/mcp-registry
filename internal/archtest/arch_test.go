@@ -214,7 +214,15 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// layer-self-dependency: a layer may import itself, nothing else follows from it.
 	{"layer-self-dependency (domain still may not import its own app)", "domain-imports-own-app", "catalog-domain", modPath + "modules/catalog/app"},
 	{"layer-self-dependency (an external test package is still checked)", "external-test-imports-app", "catalog-domain", modPath + "modules/catalog/app"},
+	// core-imports-ee: nothing of internal/** or of the core binary depends on the enterprise
+	// edition (ee/**, another licence).
+	{"core-imports-ee (the composition imports ee)", "core-imports-ee", "platform", eePath + "platform/eeapp"},
+	{"core-imports-ee (the core binary imports ee)", "core-imports-ee-cmd", "cmd-core", eePath + "platform/eeapp"},
+	// The enterprise module template holds the core's layer rules.
+	{"ee module template (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-module-domain", eePath + "modules/demo/infra"},
 }
+
+const eePath = "github.com/ai-pipes/mcp-registry/ee/"
 
 func TestEveryRuleHasAFailingFixture(t *testing.T) {
 	for _, tc := range archFixtures {
@@ -259,6 +267,7 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 	for _, tc := range []struct{ fixture, pkg string }{
 		{"unattached-platform-package", "platform/newpkg"},
 		{"unattached-module-package", "modules/identity/util"},
+		{"unattached-ee-package", "ee/tools"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			rep, code := archLint(t, fixtureProject(t, tc.fixture))
@@ -283,6 +292,20 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 // It must raise nothing.
 func TestLeavesAndSelfImportsAreAllowed(t *testing.T) {
 	rep, code := archLint(t, fixtureProject(t, "leaves-allowed"))
+	if code != 0 {
+		t.Fatalf("an allowed import was reported: %+v", rep.Payload)
+	}
+	if n := len(rep.Payload.ArchWarningsDeps) + len(rep.Payload.ArchWarningsNotMatched) + len(rep.Payload.ArchWarningsDeepScan) + len(rep.Payload.ExecutionWarnings); n != 0 {
+		t.Fatalf("unexpected warnings: %+v", rep.Payload)
+	}
+}
+
+// TestTheEnterpriseEditionMayUseTheCore is the positive side of core-imports-ee and of the
+// enterprise module template: the enterprise binary imports the entry program and the edition, the
+// edition's composition imports the core's composition, its migration set and its modules, and an
+// enterprise module's layers import what the core's may. It must raise nothing.
+func TestTheEnterpriseEditionMayUseTheCore(t *testing.T) {
+	rep, code := archLint(t, fixtureProject(t, "ee-allowed"))
 	if code != 0 {
 		t.Fatalf("an allowed import was reported: %+v", rep.Payload)
 	}
@@ -346,6 +369,19 @@ func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
 	})
 }
 
+// TestDepguardKeepsCryptoOutOfEE: no layer of an enterprise module imports crypto/* (a port
+// implemented by the core, as for the core's modules), and the licence check of ee/platform/license
+// uses crypto/ed25519 alone (its signature check).
+func TestDepguardKeepsCryptoOutOfEE(t *testing.T) {
+	t.Run("crypto-in-ee-module", func(t *testing.T) { depguardDenies(t, "crypto-in-ee-module", "crypto/sha256") })
+	t.Run("crypto-in-ee-license", func(t *testing.T) { depguardDenies(t, "crypto-in-ee-license", "crypto/sha256") })
+	t.Run("ed25519-in-ee-license", func(t *testing.T) {
+		if issues := depguardIssues(t, "ed25519-in-ee-license"); len(issues) != 0 {
+			t.Fatalf("ee/platform/license may import crypto/ed25519, got %+v", issues)
+		}
+	})
+}
+
 // depguardDenies runs the repository's .golangci.yml (depguard only) on a fixture and wants exactly
 // one issue, about the import pkg.
 func depguardDenies(t *testing.T, fixture, pkg string) {
@@ -402,11 +438,34 @@ var goRuleFixtures = []struct {
 		v, err := ForeignSchemaRefs("testdata/" + f)
 		return len(v), err
 	}},
+	{"schema ownership (a core module never reads ee_*)", "schema-core-refs-ee", "schema-allowed", func(f string) (int, error) {
+		v, err := ForeignSchemaRefs("testdata/" + f)
+		return len(v), err
+	}},
+	{"schema ownership (an enterprise module reads only ee_<m>, ee_platform and platform)", "schema-ee-foreign", "schema-ee-allowed", func(f string) (int, error) {
+		v, err := EEForeignSchemaRefs("testdata/" + f)
+		return len(v), err
+	}},
 	{"coverage gate covers every module", "gate-module-unlisted", "gate-module-ok", func(f string) (int, error) {
 		return len(ModuleGateProblems("testdata/"+f+"/modules", []string{"alpha", "beta"}, map[string]string{"beta/app": "fixture: no use cases yet"})), nil
 	}},
+	{"coverage gate covers every enterprise module", "gate-ee-module-unlisted", "gate-ee-module-ok", func(f string) (int, error) {
+		return len(EEModuleGateProblems("testdata/"+f+"/ee/modules", []string{"alpha"}, nil)), nil
+	}},
 	{"plain secret fields", "plain-secret-field", "plain-secret-field-allowed", func(f string) (int, error) {
 		v, err := PlainSecretFields("testdata/"+f, map[string]string{"modules/demo/app.Problem.Code": "an error code"})
+		return len(v), err
+	}},
+	{"plain secret fields (ee/ is scanned)", "plain-secret-field-ee", "plain-secret-field-ee-allowed", func(f string) (int, error) {
+		v, err := RepositoryPlainSecretFields("testdata/"+f, nil)
+		return len(v), err
+	}},
+	{"ee licence header", "ee-file-without-header", "ee-file-with-header", func(f string) (int, error) {
+		v, err := EEFilesWithoutHeader("testdata/" + f)
+		return len(v), err
+	}},
+	{"every component matches a directory (except the ee module template)", "component-unmatched", "component-matched", func(f string) (int, error) {
+		v, err := UnmatchedComponents("testdata/" + f)
 		return len(v), err
 	}},
 	{"secrets into empty interfaces", "secret-into-any", "secret-into-any-allowed", func(f string) (int, error) {

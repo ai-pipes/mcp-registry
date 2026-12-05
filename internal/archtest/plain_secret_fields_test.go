@@ -74,18 +74,29 @@ func TestSecretNameWords(t *testing.T) {
 	}
 }
 
-// TestRepositoryHasNoPlainSecretFields: every field of internal/ that carries a secret is held as
+// The enterprise edition is scanned too: a licence key held as a plain string is reported.
+func TestAPlainSecretFieldInEEIsReported(t *testing.T) {
+	v, err := RepositoryPlainSecretFields("testdata/plain-secret-field-ee", nil)
+	if err != nil || len(v) != 1 || v[0].Key != "ee/platform/license.Config.LicenseKey" {
+		t.Fatalf("got %+v err=%v", v, err)
+	}
+	if v, err := RepositoryPlainSecretFields("testdata/plain-secret-field-ee-allowed", nil); err != nil || len(v) != 0 {
+		t.Fatalf("a kernel.Secret field is reported: %+v err=%v", v, err)
+	}
+}
+
+// TestRepositoryHasNoPlainSecretFields: every field of internal/ and ee/ that carries a secret is held as
 // kernel.Secret / kernel.SecretBytes, or is allowlisted with a reason; an entry that no longer
 // matches anything is removed (a stale entry would silently allow a new field of that name).
 func TestRepositoryHasNoPlainSecretFields(t *testing.T) {
-	v, err := PlainSecretFields("..", plainSecretAllowlist)
+	v, err := RepositoryPlainSecretFields(repoRoot, plainSecretAllowlist)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range v {
 		t.Error(x)
 	}
-	all, err := PlainSecretFields("..", nil)
+	all, err := RepositoryPlainSecretFields(repoRoot, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

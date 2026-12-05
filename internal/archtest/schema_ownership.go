@@ -4,6 +4,7 @@
 package archtest
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -26,17 +27,38 @@ type Violation struct {
 }
 
 var (
-	schemaRef = regexp.MustCompile(`\b(identity|catalog|connections|search|gateway)\.[a-z_]+\b`)
+	// The schemas of the modules: the core's five and the enterprise edition's (ee_<module>, and
+	// ee_platform, the edition's cross-cutting tables). platform.* is everyone's.
+	schemaRef = regexp.MustCompile(`\b(identity|catalog|connections|search|gateway|ee_[a-z]+)\.[a-z_]+\b`)
 	// sqlWord marks a literal as SQL. Without it `catalog.tools_changed` (an event name) would
 	// look like a table of the catalog schema.
 	sqlWord = regexp.MustCompile(`(?i)\b(select|insert|update|delete|from|join|into)\b`)
 )
 
-// ForeignSchemaRefs reports string literals in non-test Go files of every module under
-// modulesDir that look like SQL (contain select, insert, update, delete, from, join or into as a
-// word) and mention a table of another module's database schema (`<schema>.<table>`).
+// ForeignSchemaRefs reports string literals in non-test Go files of every core module under
+// modulesDir (internal/modules) that look like SQL (contain select, insert, update, delete, from,
+// join or into as a word) and mention a table of another module's database schema
+// (`<schema>.<table>`), the enterprise edition's (`ee_*`) included.
 // Literals joined with `+` are folded first, so a reference cannot hide in a concatenation.
 func ForeignSchemaRefs(modulesDir string) ([]Violation, error) {
+	return foreignSchemaRefs(modulesDir, func(module, schema string) bool { return schema == module })
+}
+
+// EEForeignSchemaRefs is ForeignSchemaRefs for the enterprise edition's modules under modulesDir
+// (ee/modules): a module owns ee_<module> and may also read ee_platform (the edition's
+// cross-cutting tables, as platform.* is the core's); a core module's schema or another enterprise
+// module's is foreign. A directory that does not exist has no modules.
+func EEForeignSchemaRefs(modulesDir string) ([]Violation, error) {
+	if _, err := os.Stat(modulesDir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return foreignSchemaRefs(modulesDir, func(module, schema string) bool {
+		return schema == "ee_"+module || schema == "ee_platform"
+	})
+}
+
+// foreignSchemaRefs is the scan; own says whether a module may name a schema.
+func foreignSchemaRefs(modulesDir string, own func(module, schema string) bool) ([]Violation, error) {
 	var out []Violation
 	err := eachModuleFile(modulesDir, func(module, path string) error {
 		if strings.HasSuffix(path, "_test.go") {
@@ -52,7 +74,7 @@ func ForeignSchemaRefs(modulesDir string) ([]Violation, error) {
 				return
 			}
 			for _, m := range schemaRef.FindAllStringSubmatch(text, -1) {
-				if m[1] == module {
+				if own(module, m[1]) {
 					continue
 				}
 				out = append(out, Violation{Module: module, File: path, Line: fset.Position(node.Pos()).Line, Schema: m[1]})

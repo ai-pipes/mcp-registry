@@ -15,21 +15,11 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
-	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 )
 
-// Edition is what a binary adds to the core: its name, the modules it adds and its migration sets.
-type Edition struct {
-	// Name is "core" or "ee"; the `starting` record carries it as `edition`.
-	Name string
-	// Version is the build's version (main's -X main.version), printed by --version.
-	Version string
-	// Extensions returns the modules the edition adds, read from the environment after the
-	// configuration loaded; nil means none. An error is reported like a configuration error.
-	Extensions func(env map[string]string) ([]app.Extension, error)
-	// MigrationSets are applied after the core's, in this order.
-	MigrationSets []migrate.Set
-}
+// Edition is what a binary adds to the core: its name, version, extensions and migration sets
+// (app.Edition, defined in the composition so that ee/platform/eeapp can build one).
+type Edition = app.Edition
 
 func readTextFile(path string) (string, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator names the file (SECRETS_KEY_FILE, PGPASSWORD_FILE); that is the feature

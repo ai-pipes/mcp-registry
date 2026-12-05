@@ -1,11 +1,13 @@
 package archtest
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -81,6 +83,32 @@ func PlainSecretFields(root string, allow map[string]string) ([]FieldViolation, 
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walk %s: %w", root, err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+// RepositoryPlainSecretFields is PlainSecretFields over the trees of a repository that hold the
+// server's code: repo/internal (keys relative to it, as plainSecretAllowlist names them) and
+// repo/ee, the enterprise edition (keys "ee/<dir>.<Type>.<Field>"). A tree that does not exist is
+// skipped.
+func RepositoryPlainSecretFields(repo string, allow map[string]string) ([]FieldViolation, error) {
+	var out []FieldViolation
+	for _, tree := range []struct{ dir, prefix string }{{"internal", ""}, {"ee", "ee/"}} {
+		root := filepath.Join(repo, tree.dir)
+		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		vs, err := PlainSecretFields(root, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vs {
+			v.Key = tree.prefix + v.Key
+			if _, ok := allow[v.Key]; !ok {
+				out = append(out, v)
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil

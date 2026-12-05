@@ -21,6 +21,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -179,6 +180,22 @@ type Core struct {
 // (after the key commands), in the order the extensions are passed, and it may not register a
 // command, a route or a prefix a module before it already holds (assemble refuses a repeat).
 type Extension func(rt Runtime, core Core) Module
+
+// Edition is what a binary adds to the core (cmd/internal/entry runs it as entry.Edition, an alias):
+// its name, the modules it adds and its migration sets. The core binary passes {Name: "core"};
+// the enterprise edition's composition (ee/platform/eeapp) builds its own. It lives here, in the
+// composition, because ee/ may import the composition but not cmd/internal (Go's internal rule).
+type Edition struct {
+	// Name is "core" or "ee"; the `starting` record carries it as `edition` (Options.Edition).
+	Name string
+	// Version is the build's version (each binary's -X main.version), set by its main.
+	Version string
+	// Extensions returns the modules the edition adds, read from the environment once the
+	// configuration loaded; nil means none. An error is reported as a configuration error.
+	Extensions func(env map[string]string) ([]Extension, error)
+	// MigrationSets are applied after the core's, in this order (Options.MigrationSets).
+	MigrationSets []migrate.Set
+}
 
 // wirings are the core modules' wirings of one Runtime.
 type wirings struct {

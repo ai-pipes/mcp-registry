@@ -21,6 +21,30 @@ func TestRepositoryHasNoForeignSchemaRefs(t *testing.T) {
 	if err != nil || len(v) != 0 {
 		t.Fatalf("got %+v err=%v", v, err)
 	}
+	v, err = EEForeignSchemaRefs("../../ee/modules")
+	if err != nil || len(v) != 0 {
+		t.Fatalf("enterprise modules: got %+v err=%v", v, err)
+	}
+}
+
+func TestACoreModuleReadingAnEESchemaIsReported(t *testing.T) {
+	v, err := ForeignSchemaRefs("testdata/schema-core-refs-ee")
+	if err != nil || len(v) != 1 || v[0].Module != "catalog" || v[0].Schema != "ee_platform" {
+		t.Fatalf("got %+v err=%v", v, err)
+	}
+}
+
+func TestAnEEModuleOwnsOnlyItsSchema(t *testing.T) {
+	v, err := EEForeignSchemaRefs("testdata/schema-ee-foreign")
+	if err != nil || len(v) != 2 || v[0].Schema != "identity" || v[1].Schema != "ee_other" {
+		t.Fatalf("got %+v err=%v", v, err)
+	}
+	if v, err := EEForeignSchemaRefs("testdata/schema-ee-allowed"); err != nil || len(v) != 0 {
+		t.Fatalf("own, ee_platform and platform: got %+v err=%v", v, err)
+	}
+	if v, err := EEForeignSchemaRefs("testdata/no-such-dir"); err != nil || len(v) != 0 {
+		t.Fatalf("no ee/modules: got %+v err=%v", v, err)
+	}
 }
 
 func TestImpureStdlibInDomainIsReported(t *testing.T) {
