@@ -5,6 +5,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -672,6 +673,103 @@ func TestOAuthAuditInTheSameTransaction(t *testing.T) {
 	}
 	if n := f.count(t, `select count(*) from identity.oauth_codes where hash = 'code-2'`); n != 0 {
 		t.Fatal("the code was stored although the decision rolled back")
+	}
+
+	// A code stored before the failure: a redemption whose audit insert fails rolls back whole. No
+	// chain is created and the code stays (it is consumed only by a redemption that commits: a
+	// success, an expiry, a refused person or an issue refusal; a failure of the store is none).
+	sqlExec(t, pool, `alter table platform.audit_log disable trigger fail_audit`)
+	if ok, err := a.OAuth.Decide(ctx, "req-2", true, f.code("code-2", t0.Add(time.Minute)), nil); err != nil || !ok {
+		t.Fatalf("decide %v %v", ok, err)
+	}
+	sqlExec(t, pool, `alter table platform.audit_log enable trigger fail_audit`)
+	grants := f.count(t, `select count(*) from identity.oauth_grants`)
+	if g, err := a.OAuth.Redeem(ctx, "code-2", t0, issuing(pairOf("x")), func(app.OAuthGrant) []kernel.AuditEntry { return rec }); err == nil || g != nil {
+		t.Fatalf("a failed audit insert did not fail the redemption: %v %v", g, err)
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_grants`); n != grants {
+		t.Fatal("a chain was created although the redemption rolled back")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_codes where hash = 'code-2'`); n != 1 {
+		t.Fatal("the code is gone although the redemption rolled back")
+	}
+
+	// A live chain (pair "live"): a refresh, a reuse, a revocation by token and by the person, each
+	// with a failing audit insert, change nothing.
+	sqlExec(t, pool, `alter table platform.audit_log disable trigger fail_audit`)
+	live, err := a.OAuth.Redeem(ctx, "code-2", t0, issuing(pairOf("live")), nil)
+	if err != nil || live == nil {
+		t.Fatalf("redeem %v %v", live, err)
+	}
+	sqlExec(t, pool, `alter table platform.audit_log enable trigger fail_audit`)
+	if _, err := a.OAuth.Refresh(ctx, "refresh-live", t0, judgeAt(time.Hour), func() (app.TokenPair, error) { return pairOf("three"), nil },
+		func(app.RefreshOutcome) []kernel.AuditEntry { return rec }); err == nil {
+		t.Fatal("a failed audit insert did not fail the refresh")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_tokens where hash = 'refresh-live' and used_at is null`); n != 1 {
+		t.Fatal("the refresh token was used although the refresh rolled back")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_tokens where hash in ('access-three', 'refresh-three')`); n != 0 {
+		t.Fatal("a pair was stored although the refresh rolled back")
+	}
+	sqlExec(t, pool, `update identity.oauth_tokens set used_at = $1 where hash = 'refresh-live'`, t0)
+	if _, err := a.OAuth.Refresh(ctx, "refresh-live", t0, judgeAt(time.Hour), nil,
+		func(app.RefreshOutcome) []kernel.AuditEntry { return rec }); err == nil {
+		t.Fatal("a failed audit insert did not fail the reuse revocation")
+	}
+	sqlExec(t, pool, `update identity.oauth_tokens set used_at = null where hash = 'refresh-live'`)
+	if err := a.OAuth.RevokeByToken(ctx, "refresh-live", f.client, func(app.OAuthGrant) []kernel.AuditEntry { return rec }); err == nil {
+		t.Fatal("a failed audit insert did not fail the revocation by token")
+	}
+	if ok, err := a.OAuth.RevokeGrant(ctx, f.u.ID, live.ID, rec); err == nil || ok {
+		t.Fatalf("a failed audit insert did not fail the revocation: %v %v", ok, err)
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_grants where id = $1 and revoked_at is null`, live.ID); n != 1 {
+		t.Fatal("the chain was revoked although every revocation rolled back")
+	}
+	if acc := must(a.OAuth.FindAccess(ctx, "access-live")); acc == nil {
+		t.Fatal("the access token is gone although every revocation rolled back")
+	}
+}
+
+// Redeem and DisableTx take the person's row before the code's: run together over and over they
+// never deadlock, and a disabled person never keeps a chain or a code.
+func TestRedeemAndDisableNeverDeadlock(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	for i := range 50 {
+		u := newUser(t, f.a, fmt.Sprintf("race-%d", i))
+		req, code := fmt.Sprintf("req-race-%d", i), fmt.Sprintf("code-race-%d", i)
+		if err := f.a.OAuth.SaveRequest(ctx, req, f.request(t0.Add(time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+		c := f.code(code, t0.Add(time.Minute))
+		c.UserID = u.ID
+		if ok, err := f.a.OAuth.Decide(ctx, req, true, c, nil); err != nil || !ok {
+			t.Fatalf("decide %v %v", ok, err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var redeemErr, disableErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, redeemErr = f.a.OAuth.Redeem(ctx, code, t0, issuing(pairOf(fmt.Sprintf("race-%d", i))), nil)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, disableErr = f.a.Users.DisableTx(ctx, u.ID, u.ID, t0, records(auditEntry(nil, "user.disable", u.ID)))
+		}()
+		close(start)
+		wg.Wait()
+		if redeemErr != nil || disableErr != nil {
+			t.Fatalf("iteration %d: redeem %v, disable %v", i, redeemErr, disableErr)
+		}
+		if n := f.count(t, `select (select count(*) from identity.oauth_grants where user_id = $1) + (select count(*) from identity.oauth_codes where user_id = $1)`, u.ID); n != 0 {
+			t.Fatalf("iteration %d: the disabled person keeps %d chains or codes", i, n)
+		}
 	}
 }
 

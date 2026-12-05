@@ -18,9 +18,14 @@ import (
 // pgOAuthStore is app.OAuthStore on identity.oauth_*. Token, code and request id values never
 // reach it: only their SHA-256 hashes are written or compared.
 //
-// Lock order: a chain's row (identity.oauth_grants) before its tokens' rows, as a cascading delete
-// of the chain takes them, and a person's row before their chains, as DisableTx takes them; so
-// Refresh, the revocations, Prune and DisableTx never deadlock one another.
+// Lock order, as DisableTx takes the rows (person, then their chains with their tokens by
+// cascade, then their codes): a person's row (identity.users) before their codes' rows (Redeem)
+// and a chain's row (identity.oauth_grants) before its tokens' rows (Refresh, the revocations, the
+// cascade). Decide inserts a code without locking the person (a key-share FK check, which a
+// disable's update does not wait for and which does not wait for it). Prune runs every batch as
+// a statement of its own, each locking rows of one table (and those the cascade of a chain takes,
+// in the chain-then-tokens order). So Redeem, Refresh, the revocations, Prune and DisableTx never
+// deadlock one another.
 type pgOAuthStore struct {
 	pool *pgxpool.Pool
 	// batch is how many rows one statement of Prune removes at most (kernel.RetentionBatch;
@@ -115,38 +120,45 @@ func (r *pgOAuthStore) Decide(ctx context.Context, idHash string, allow bool, co
 	return err == nil, err
 }
 
-// Redeem deletes the code (one statement: two redemptions give it to exactly one; the second
-// waits for the first's commit and then finds no row) and, while it is unexpired and its person
-// exists and is not disabled (their row locked FOR SHARE, as a token insert locks it, so a
-// concurrent DisableTx either commits first or deletes the new chain after this commits), creates
-// the chain with the pair issue makes and writes the audit records. When issue refuses, the
-// transaction commits the delete alone and the refusal is returned: a code is strictly one-time.
+// Redeem takes the person's row before the code's, the order DisableTx takes them (the person,
+// then their codes), so the two never deadlock: it reads the code's person without a lock, locks
+// that row FOR SHARE (a concurrent DisableTx either commits first, and then the person is refused,
+// or waits until this commits and then deletes the new chain), and deletes the code with one
+// statement (two redemptions give it to exactly one: the second waits for the first's commit and
+// then finds no row). An unexpired code of a person who exists and is not disabled then starts the
+// chain with the pair issue makes, with the audit records. When issue refuses, the transaction
+// commits the delete alone and the refusal is returned: a code is strictly one-time.
 func (r *pgOAuthStore) Redeem(ctx context.Context, codeHash string, now time.Time, issue func(app.OAuthCode) (app.TokenPair, error), audit kernel.AuditFor[app.OAuthGrant]) (*app.OAuthGrant, error) {
 	var stored *app.OAuthGrant
 	var refused error
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		var c app.OAuthCode
-		var exp time.Time
-		err := tx.QueryRow(ctx, `delete from identity.oauth_codes where hash = $1
-        returning hash, client_id::text, user_id::text, redirect_uri, code_challenge, scope, resource, expires_at`, codeHash).
-			Scan(&c.Hash, &c.ClientID, &c.UserID, &c.RedirectURI, &c.CodeChallenge, &c.Scope, &c.Resource, &exp)
+		var userID string
+		err := tx.QueryRow(ctx, `select user_id::text from identity.oauth_codes where hash = $1`, codeHash).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNothingStored
 		}
 		if err != nil {
 			return err
 		}
-		c.ExpiresAt = exp.UTC()
-		if !now.Before(c.ExpiresAt) {
-			return nil // consumed, nothing created
+		var owner *string
+		if err := tx.QueryRow(ctx, `select (select id::text from identity.users where id = $1 and not disabled for share)`, userID).
+			Scan(&owner); err != nil {
+			return err
 		}
-		var owner string
-		err = tx.QueryRow(ctx, `select id::text from identity.users where id = $1 and not disabled for share`, c.UserID).Scan(&owner)
+		var c app.OAuthCode
+		var exp time.Time
+		err = tx.QueryRow(ctx, `delete from identity.oauth_codes where hash = $1
+        returning hash, client_id::text, user_id::text, redirect_uri, code_challenge, scope, resource, expires_at`, codeHash).
+			Scan(&c.Hash, &c.ClientID, &c.UserID, &c.RedirectURI, &c.CodeChallenge, &c.Scope, &c.Resource, &exp)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // consumed, nothing created
+			return errNothingStored // redeemed (or deleted by a disable) meanwhile
 		}
 		if err != nil {
 			return err
+		}
+		c.ExpiresAt = exp.UTC()
+		if !now.Before(c.ExpiresAt) || owner == nil {
+			return nil // consumed, nothing created
 		}
 		pair, err := issue(c)
 		if err != nil {

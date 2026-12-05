@@ -209,8 +209,10 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
 			return err
 		}
-		// The person's OAuth chains (with their tokens) and unredeemed codes; a Redeem that locked
-		// the person first has committed its chain by now, so this delete sees it.
+		// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
+		// unredeemed codes: the person's row is locked (by the update above) before either, the
+		// order Redeem takes them in too. A Redeem that locked the person first has committed its
+		// chain by now, so this delete sees it.
 		if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
 			return err
 		}
