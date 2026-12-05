@@ -637,7 +637,7 @@ From 2.3.0 on, the release workflow signs every published image and attaches two
 
 Before the image is pushed, both architectures are scanned with [Grype](https://github.com/anchore/grype): a critical vulnerability with a fix available stops the release. Releases up to 2.2.1 carry neither the signature nor the attestations.
 
-Check a tag (or a digest) with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2.x or 3.x and the [GitHub CLI](https://cli.github.com):
+Check a tag (or a digest) with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.x and the [GitHub CLI](https://cli.github.com). The release workflow signs with cosign 3, which stores the signature as a Sigstore bundle attached to the image (an OCI referrer), not under the `sha256-<digest>.sig` tag older versions look for: cosign 2.x answers `no signatures found` unless it is given `--new-bundle-format` (checked with 2.6). The same holds for the chart's signature.
 
 ```bash
 cosign verify ghcr.io/ai-pipes/mcp-registry:2.3.0 \
