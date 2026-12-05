@@ -71,6 +71,12 @@ func TestRedirectMatches(t *testing.T) {
 		{"https://a.com/cb", "%zz", false},
 		{"http://127.0.0.1/cb", "http://127.0.0.1:5555/cb#f", false},
 		{"http://127.0.0.1/cb", "http://u@127.0.0.1:5555/cb", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1.evil.com:5/cb", false},
+		{"http://localhost/cb", "http://localhost@evil.com/cb", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:5/../cb", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:5/cb/..", false},
+		{"http://127.0.0.1/cb", "http://127.0.0.1:5/cb/", false},
+		{"http://127.0.0.1/cb", "HTTP://127.0.0.1:5/cb", true},
 	}
 	for _, c := range cases {
 		if got := domain.RedirectMatches(c.reg, c.got); got != c.want {
@@ -115,6 +121,11 @@ func TestNewClientRegistrationLimits(t *testing.T) {
 	}
 	if _, err := domain.NewClientRegistration("x", good, "https://a.com/"+strings.Repeat("a", 2000), ""); codeOf(err) != domain.CodeInvalidClientMetadata {
 		t.Errorf("long client_uri: %v", err)
+	}
+	for _, u := range []string{"javascript:alert(1)", "http://a.com", "http://127.0.0.1/", "https://u:p@a.com", "https://a.com/#f", "a.com", "https://", "data:text/html,x", "//a.com"} {
+		if _, err := domain.NewClientRegistration("x", good, u, ""); codeOf(err) != domain.CodeInvalidClientMetadata {
+			t.Errorf("client_uri %q: %v", u, err)
+		}
 	}
 }
 

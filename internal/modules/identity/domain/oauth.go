@@ -65,7 +65,7 @@ func parseRedirect(raw string) (u *url.URL, loopback, ok bool) {
 }
 
 // ValidateRedirectURI accepts an https URL or a loopback http URL (RFC 8252), without a fragment or
-// userinfo and at most 2000 characters. Custom schemes are refused.
+// userinfo and at most 2000 bytes. Custom schemes are refused.
 func ValidateRedirectURI(raw string) error {
 	if _, _, ok := parseRedirect(raw); !ok {
 		return Err(CodeInvalidRedirectURI, redirectInvalidText)
@@ -125,8 +125,11 @@ func NewClientRegistration(name string, redirects []string, clientURI, applicati
 		}
 	}
 	clientURI = kernel.JSTrim(clientURI)
-	if len(clientURI) > maxClientURILen {
-		return ClientRegistration{}, Err(CodeInvalidClientMetadata, "client_uri is too long")
+	if clientURI != "" {
+		// It is rendered as a link on the consent page: only an https URL may be stored.
+		if u, _, ok := parseRedirect(clientURI); !ok || u.Scheme != "https" || len(clientURI) > maxClientURILen {
+			return ClientRegistration{}, Err(CodeInvalidClientMetadata, "client_uri must be an https URL without credentials or a fragment")
+		}
 	}
 	return ClientRegistration{
 		Name:            name,
