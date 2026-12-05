@@ -17,7 +17,7 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 2.3.0 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 2.4.0 pinned by digest; make compat-selfcheck pulls it).
 // The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 
@@ -85,7 +85,7 @@ var distortions = []distortion{
 	{
 		"www-auth",
 		[]string{"TestMCPGuards/without_a_token_POST_/mcp_is_401_with_a_Bearer_challenge"},
-		regexp.MustCompile(`WWW-Authenticate = "", want "Bearer"`),
+		regexp.MustCompile(`WWW-Authenticate = "", want "Bearer resource_metadata=\\"http`),
 	},
 	{
 		"audit-drop",

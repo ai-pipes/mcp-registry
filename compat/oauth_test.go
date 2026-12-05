@@ -2,14 +2,14 @@
 
 package compat_test
 
-// The gateway as the OAuth authorization server of its own /mcp (deviation mcp-oauth, MCP_OAUTH):
-// the metadata documents, dynamic client registration, the authorization code flow with PKCE and
-// the person's consent through the web API (no browser: the session cookie of a link sign-in), the
-// token endpoint, /mcp with an oat_ access token, refresh rotation, the reuse of a spent refresh
-// token revoking the whole chain, revocation (RFC 7009) and the audit records. The reference
-// (2.3.0) has none of it: every one of these paths is the plain 404, GET /oauth/* of a browser is
-// the UI shell, and /mcp's challenge is plain Bearer. MCP_OAUTH=off makes the image under test
-// answer exactly that. The browser half of the flow is e2e/flows/14-oauth-client.spec.ts.
+// The gateway as the OAuth authorization server of its own /mcp (decided mcp-oauth, the reference
+// behaviour since 2.4.0; MCP_OAUTH): the metadata documents, dynamic client registration, the
+// authorization code flow with PKCE and the person's consent through the web API (no browser: the
+// session cookie of a link sign-in), the token endpoint, /mcp with an oat_ access token, refresh
+// rotation, the reuse of a spent refresh token revoking the whole chain, revocation (RFC 7009) and
+// the audit records. MCP_OAUTH=off answers as 2.3.0 did: every one of these paths is the plain 404,
+// GET /oauth/* of a browser is the UI shell, and /mcp's challenge is plain Bearer. The browser half
+// of the flow is e2e/flows/14-oauth-client.spec.ts.
 
 import (
 	"crypto/rand"
@@ -35,11 +35,6 @@ const (
 
 func TestMCPOAuth(t *testing.T) {
 	s := harness.Shared(t)
-	if !s.Fixed(harness.DevMCPOAuth) {
-		// The reference: no metadata, no endpoints, the plain challenge.
-		oauthAbsent(t, s)
-		return
-	}
 
 	t.Run("the metadata documents", func(t *testing.T) {
 		prm := map[string]any{
@@ -207,7 +202,7 @@ func TestMCPOAuth(t *testing.T) {
 	})
 }
 
-// oauthAbsent asserts the reference's answers (2.3.0, or MCP_OAUTH=off): every OAuth path is the
+// oauthAbsent asserts the answers of MCP_OAUTH=off (those of 2.3.0): every OAuth path is the
 // plain 404 except a browser's GET of /oauth/*, which is the UI shell, no CORS anywhere, and /mcp's
 // challenge is plain Bearer.
 func oauthAbsent(t *testing.T, s *harness.Stack) {
