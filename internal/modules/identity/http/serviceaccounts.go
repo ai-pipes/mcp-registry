@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -20,13 +21,16 @@ type setGroupsRequest struct {
 }
 
 // groupsField is z.array(z.string()).max(domain.ServiceGroupsMax) for a member decoded into a
-// pointer: absent (or null) is "is required". Trimming, empties and repeats are the domain's.
+// pointer: absent (or null) is "is required". Trimming, empties and repeats are the domain's. A
+// name with the reserved local: prefix is refused here (the domain would drop it silently): a
+// local group's members are set under /api/groups.
 func groupsField(f *httpx.Fields, value *[]string) []string {
 	if value == nil {
 		f.Check(false, "groups", "is required")
 		return nil
 	}
 	f.Check(len(*value) <= domain.ServiceGroupsMax, "groups", "must have at most "+itoa(domain.ServiceGroupsMax)+" items")
+	f.Check(!slices.ContainsFunc(*value, domain.IsLocalGroup), "groups", "local groups are managed under /admin/groups")
 	return *value
 }
 

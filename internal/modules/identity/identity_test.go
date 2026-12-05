@@ -374,6 +374,26 @@ func TestIsUserActiveAdmin(t *testing.T) {
 	}
 }
 
+// knownGroups is the part of app.GroupRepository KnownGroups reads.
+type knownGroups struct{ app.GroupRepository }
+
+func (knownGroups) KnownGroups(_ context.Context, limit int) ([]string, error) {
+	return []string{"eng", "local:ops"}[:min(limit, 2)], nil
+}
+
+func TestKnownGroups(t *testing.T) {
+	s := newSetup()
+	s.deps.Groups = knownGroups{}
+	svc := identity.New(s.deps, identity.Options{})
+	got, err := svc.KnownGroups(context.Background(), identity.Principal{UserID: "u1", Role: identity.RoleAdmin})
+	if err != nil || len(got) != 2 || got[1] != "local:ops" {
+		t.Fatalf("known = %v, %v", got, err)
+	}
+	if _, err := svc.KnownGroups(context.Background(), identity.Principal{UserID: "u2", Role: identity.RoleMember}); err == nil {
+		t.Fatal("a member read the known groups")
+	}
+}
+
 func TestServiceAccountPrincipal(t *testing.T) {
 	s := newSetup()
 	s.deps.Users = users{

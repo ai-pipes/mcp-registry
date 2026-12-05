@@ -28,7 +28,8 @@ type Principal struct {
 	UserID string
 	Name   string
 	Role   Role
-	// Groups as of the person's last login; never nil.
+	// Groups are EffectiveGroups: the provider's groups as of the person's last login (a service
+	// account's own), then the local groups they are a member of; never nil.
 	Groups []string
 	Via    Via
 	// TokenID is set (non-empty) when Via is ViaToken.
@@ -63,6 +64,9 @@ type User struct {
 	// OwnerID is the admin who created a service account in the web UI; nil for a person, for one
 	// created by the CLI, and once that admin is gone.
 	OwnerID *string
+	// LocalGroups are the names of the local groups the person is a member of, sorted; read with
+	// the row (identity.local_group_members), never stored through Groups.
+	LocalGroups []string
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.
@@ -172,13 +176,15 @@ func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	return nil
 }
 
-// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken.
+// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken. Its
+// groups are EffectiveGroups: a reserved local: name stored among the provider's groups (a row
+// written before the rule) never counts, only a membership does.
 func PrincipalOf(u User, via Via, tokenID string) Principal {
 	return Principal{
 		UserID:  u.ID,
 		Name:    u.Name,
 		Role:    u.Role,
-		Groups:  CopyGroups(u.Groups),
+		Groups:  EffectiveGroups(u.Groups, u.LocalGroups),
 		Via:     via,
 		TokenID: tokenID,
 	}

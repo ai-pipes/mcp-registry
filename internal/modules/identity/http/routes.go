@@ -37,8 +37,8 @@ type handlers struct {
 	secure bool
 }
 
-// Routes is everything identity serves under /api: auth, tokens, users. The prefixes guard every
-// path under /api/tokens (session) and /api/users (session, then admin), so an unknown path there
+// Routes is everything identity serves under /api: auth, tokens, users, local groups. The prefixes
+// guard every path under /api/tokens (session) and /api/users and /api/groups (session, then admin), so an unknown path there
 // is answered by the guard, not by a 404. /api/auth has no prefix guard. The guards are the identity
 // root package's (this layer may import its own root).
 func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
@@ -65,11 +65,17 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "POST", Path: "/api/users/{id}/tokens", Handler: fn(h.createServiceAccountToken)},
 		{Method: "PUT", Path: "/api/users/{id}/groups", Handler: fn(h.setServiceAccountGroups)},
 		{Method: "POST", Path: "/api/users/{id}/disabled", Handler: fn(h.setDisabled)},
+		{Method: "GET", Path: "/api/groups", Handler: fn(h.listGroups)},
+		{Method: "POST", Path: "/api/groups", Handler: fn(h.createGroup)},
+		{Method: "GET", Path: "/api/groups/known", Handler: fn(h.knownGroups)},
+		{Method: "DELETE", Path: "/api/groups/{id}", Handler: fn(h.deleteGroup)},
+		{Method: "PUT", Path: "/api/groups/{id}/members", Handler: fn(h.setGroupMembers)},
 	}
 	session := svc.RequireSession()
 	prefixes := []httpx.Prefix{
 		{Path: "/api/tokens", Middleware: []httpx.Middleware{session}},
 		{Path: "/api/users", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
+		{Path: "/api/groups", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 	}
 	return routes, prefixes
 }

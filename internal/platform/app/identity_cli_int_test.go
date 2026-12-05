@@ -234,6 +234,52 @@ func TestCLICreateUser(t *testing.T) {
 	eventuallyNoConnections(t, e.url)
 }
 
+// create-user --group adds the person to local groups, creating the missing ones; a repeat
+// duplicates nothing and the person stays in every other local group. A bad name is a usage error
+// that writes nothing.
+func TestCLICreateUserJoinsLocalGroups(t *testing.T) {
+	e := newCLIEnv(t)
+	r := e.ok("create-user", "--sub", "ann", "--name", "Ann", "--group", "local:ops", "--group", "LOCAL:Dev")
+	id := e.text(`select id::text from identity.users where oidc_sub = 'ann'`)
+	if want := fmt.Sprintf("created member \"Ann\" (sub ann, id %s)\n", id); r.stdout != want || r.stderr != "" {
+		t.Fatalf("output %+v, want %q", r, want)
+	}
+	members := func() string {
+		return e.text(`select coalesce(string_agg(g.name, ',' order by g.name), '') from identity.local_group_members m
+			join identity.local_groups g on g.id = m.group_id where m.user_id = $1::uuid`, id)
+	}
+	if got := members(); got != "local:dev,local:ops" {
+		t.Fatalf("groups %q", got)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'group.create' and actor_id is null and via = 'cli'`); n != 2 {
+		t.Fatalf("%d group.create records", n)
+	}
+	e.ok("create-user", "--sub", "ann", "--name", "Ann", "--group", "local:ops")
+	if got := members(); got != "local:dev,local:ops" {
+		t.Fatalf("after a repeat: groups %q", got)
+	}
+	if n := e.count(`select count(*) from identity.local_groups`); n != 2 {
+		t.Fatalf("%d groups", n)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'group.members'`); n != 2 {
+		t.Fatalf("%d group.members records, want 2 (a repeat adds none)", n)
+	}
+
+	before := e.count(`select count(*) from identity.users`)
+	for _, bad := range []string{"ops", "local:Ops Team", "local:"} {
+		r := e.run("create-user", "--sub", "bea", "--name", "Bea", "--group", "local:ok", "--group", bad)
+		if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, "error: --group must be local:<lowercase-words-with-dashes>\n") || !strings.Contains(r.stderr, "\nUsage: ") {
+			t.Fatalf("--group %q: %+v", bad, r)
+		}
+	}
+	if n := e.count(`select count(*) from identity.users`); n != before {
+		t.Fatalf("a refused invocation created a person")
+	}
+	if n := e.count(`select count(*) from identity.local_groups where name = 'local:ok'`); n != 0 {
+		t.Fatalf("a refused invocation created a group")
+	}
+}
+
 func TestCLILoginLink(t *testing.T) {
 	e := newCLIEnv(t)
 	e.ok("create-user", "--sub", "link-person", "--name", "Link Person")

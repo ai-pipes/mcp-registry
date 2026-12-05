@@ -21,20 +21,23 @@ type pgUserRepository struct{ pool *pgxpool.Pool }
 
 var _ app.UserRepository = (*pgUserRepository)(nil)
 
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text`
+// userColumns end with the user's local groups (localGroupsOfUser), so every read of a user, and
+// every write that returns the row, carries them in its one statement.
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, ` + localGroupsOfUser
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role, kind string
-	var groups []string
+	var groups, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &local)
 	if err != nil {
 		return domain.User{}, err
 	}
 	u.Role = domain.Role(role)
 	u.Kind = domain.Kind(kind)
 	u.Groups = domain.CopyGroups(groups)
+	u.LocalGroups = domain.CopyGroups(local)
 	u.CreatedAt = created.UTC()
 	u.LastLoginAt = utcPtr(u.LastLoginAt)
 	u.AccessSuspendedAt = utcPtr(u.AccessSuspendedAt)

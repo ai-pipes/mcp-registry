@@ -278,3 +278,10 @@ func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, e
 func (s *Service) ServiceAccountPrincipal(ctx context.Context, id string) (Principal, error) {
 	return app.ServiceAccountPrincipal(ctx, s.d, id)
 }
+
+// KnownGroups lists the group names an admin may grant a server to: every local group and every
+// group an enabled person or service account has, sorted (at most 1000). Admins only (forbidden
+// otherwise).
+func (s *Service) KnownGroups(ctx context.Context, p Principal) ([]string, error) {
+	return app.KnownGroups(ctx, s.d, p)
+}

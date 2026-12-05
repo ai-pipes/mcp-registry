@@ -16,10 +16,11 @@ import (
 // v1.0.1:apps/server/src/platform/cli-commands.ts; create-user follows the decided deviation create-user-keeps-role.
 func (w identityWiring) commands() []CLICommand {
 	return []CLICommand{
-		{Name: "create-user", Usage: `  create-user --sub <sub> --name <name> [--admin | --member]
+		{Name: "create-user", Usage: `  create-user --sub <sub> --name <name> [--admin | --member] [--group <local:name> ...]
       Create (or update) a person as their first SSO login would: member, or admin with
       --admin. Idempotent by sub. An existing person keeps their role unless --admin (promote)
-      or --member (demote) is given. For the smoke test and emergency access.
+      or --member (demote) is given. Each --group adds the person to that local group
+      (created when missing; other memberships stay). For the smoke test and emergency access.
 `, Guard: GuardWarn, Run: w.createUser},
 		{Name: "create-token", Usage: `  create-token <sub> --name <name> [--days <days>]
       Create an API token for <sub>; prints the token and the claude mcp add command.
@@ -43,11 +44,12 @@ func (w identityWiring) commands() []CLICommand {
 
 func out(cio CLIIO, line string) { _, _ = io.WriteString(cio.Stdout, line+"\n") }
 
-// createUser is `create-user --sub <sub> --name <name> [--admin | --member]`. The checks come in
-// the reference's order: the parser, the argument count, --sub, --name; then the combination of
-// the role flags (new).
+// createUser is `create-user --sub <sub> --name <name> [--admin | --member] [--group <local:name>
+// ...]`. The checks come in the reference's order: the parser, the argument count, --sub, --name;
+// then the combination of the role flags and the names of --group (a usage error, before anything
+// is written).
 func (w identityWiring) createUser(ctx context.Context, cio CLIIO, args []string) error {
-	p, err := argSpec{Strings: []string{"sub", "name"}, Bools: []string{"admin", "member"}}.parse(args)
+	p, err := argSpec{Strings: []string{"sub", "name"}, Bools: []string{"admin", "member"}, Lists: []string{"group"}}.parse(args)
 	if err != nil {
 		return err
 	}
@@ -71,7 +73,12 @@ func (w identityWiring) createUser(ctx context.Context, cio CLIIO, args []string
 	case p.flags["member"]:
 		role = idapp.RoleMember
 	}
-	r, err := idapp.ProvisionUser(ctx, w.deps, idapp.ProvisionInput{Sub: sub, Name: name, Role: role})
+	for _, g := range p.lists["group"] {
+		if _, derr := domain.LocalGroupName(g); derr != nil {
+			return UsageError("--group must be local:<lowercase-words-with-dashes>")
+		}
+	}
+	r, err := idapp.ProvisionUser(ctx, w.deps, idapp.ProvisionInput{Sub: sub, Name: name, Role: role, LocalGroups: p.lists["group"]})
 	if err != nil {
 		return err
 	}

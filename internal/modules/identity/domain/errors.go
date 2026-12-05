@@ -22,6 +22,8 @@ const (
 	CodeServiceAccount = "service_account"
 	// CodeServiceAccountExists refuses a service account whose sub is taken.
 	CodeServiceAccountExists = "service_account_exists"
+	// CodeGroupExists refuses a local group whose name is taken.
+	CodeGroupExists = "group_exists"
 )
 
 // Error is a refusal of the identity module: a kernel domain error with an optional retry delay.
