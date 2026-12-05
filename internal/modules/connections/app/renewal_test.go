@@ -163,7 +163,7 @@ func TestDisconnectedDuringTheRequestStoresNothing(t *testing.T) {
 			h := newHarness(t)
 			h.seedOAuth(tp(at(-1000)), "R1", "alice")
 			h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
-				if _, err := h.store.Delete(context.Background(), "alice", "gitea"); err != nil {
+				if _, err := h.store.Delete(context.Background(), "alice", "gitea", nil); err != nil {
 					t.Fatal(err)
 				}
 				if answer != nil {

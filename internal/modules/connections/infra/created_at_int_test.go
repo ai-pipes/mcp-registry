@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -54,13 +55,13 @@ func TestCreatedAtIsTheDatabaseClockOnConnectAndKeptByLaterWrites(t *testing.T) 
 	}
 	// A refresh, then an expiry, each written under the lock.
 	later := skewed.Add(time.Hour)
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		cur.Refreshed(domain.SealedTokens{Access: domain.NewSealed([]byte("a2"))}, later)
 		cur.Expire(later.Add(time.Minute))
 		if err := cur.ReplaceSealed(domain.NewSealed([]byte("a3")), cur.RefreshToken()); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return cur, nil
+		return cur, nil, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 	save(t, s, createdAt(oauthConn(userA, "later", at), at.Add(time.Microsecond)))
 	save(t, s, createdAt(oauthConn(userB, "gitea", t0), t0))
 
-	removed, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at)
+	removed, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 		t.Fatalf("left %v", left)
 	}
 	// Again: nothing (an empty list, not nil).
-	again, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at)
+	again, err := s.Connections.DeleteCreatedUpTo(ctx, userA, at, nil)
 	if err != nil || again == nil || len(again) != 0 {
 		t.Fatalf("again %v, %v", again, err)
 	}
@@ -128,7 +129,9 @@ func TestDeleteCreatedUpTo(t *testing.T) {
 // creation time).
 func writeNew(t *testing.T, s Stores, c *domain.Connection) *domain.Connection {
 	t.Helper()
-	if err := s.Connections.WithLock(ctxT(t), c.UserID(), c.Server(), func(context.Context, *domain.Connection) (*domain.Connection, error) { return c, nil }); err != nil {
+	if err := s.Connections.WithLock(ctxT(t), c.UserID(), c.Server(), func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return c, nil, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -144,19 +147,19 @@ func TestAWriteReportsItsCreationTimeAndAReSealKeepsIt(t *testing.T) {
 	if c.CreatedAt().IsZero() || !c.CreatedAt().Equal(stored.CreatedAt()) {
 		t.Fatalf("learned %v, stored %v", c.CreatedAt(), stored.CreatedAt())
 	}
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		if err := cur.ReplaceSealed(domain.NewSealed([]byte("resealed-access")), domain.NewSealed([]byte("resealed-refresh"))); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return cur, nil
+		return cur, nil, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt().Add(time.Microsecond)); got != nil || err != nil {
+	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt().Add(time.Microsecond), nil); got != nil || err != nil {
 		t.Fatalf("another time: %v, %v", got, err)
 	}
-	got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt())
+	got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", c.CreatedAt(), nil)
 	if err != nil || got == nil || string(got.AccessToken().Bytes()) != "resealed-access" {
 		t.Fatalf("the re-sealed row: %v, %v", got, err)
 	}
@@ -175,7 +178,7 @@ func TestAReconnectGetsADifferentCreationTime(t *testing.T) {
 	if second.CreatedAt().Equal(first.CreatedAt()) {
 		t.Fatalf("reconnect kept the creation time %v", first.CreatedAt())
 	}
-	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", first.CreatedAt()); got != nil || err != nil {
+	if got, err := s.Connections.DeleteIfCreatedAt(ctx, userA, "gitea", first.CreatedAt(), nil); got != nil || err != nil {
 		t.Fatalf("the first connect's delete hit the reconnect: %v, %v", got, err)
 	}
 	if left, _ := s.Connections.ListKeys(ctx); len(left) != 1 {
@@ -190,7 +193,7 @@ func TestDeleteForUser(t *testing.T) {
 	save(t, s, createdAt(oauthConn(userA, "later", t0), t0.Add(24*time.Hour)))
 	save(t, s, oauthConn(userA, "gitea", t0))
 	save(t, s, oauthConn(userB, "gitea", t0))
-	removed, err := s.Connections.DeleteForUser(ctx, userA)
+	removed, err := s.Connections.DeleteForUser(ctx, userA, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +204,7 @@ func TestDeleteForUser(t *testing.T) {
 	if len(left) != 1 || left[0].UserID != userB {
 		t.Fatalf("left %v", left)
 	}
-	again, err := s.Connections.DeleteForUser(ctx, userA)
+	again, err := s.Connections.DeleteForUser(ctx, userA, nil)
 	if err != nil || again == nil || len(again) != 0 {
 		t.Fatalf("again %v, %v", again, err)
 	}

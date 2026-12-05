@@ -61,7 +61,9 @@ func oauthConn(user, server string, now time.Time) *domain.Connection {
 
 func save(t *testing.T, s Stores, c *domain.Connection) {
 	t.Helper()
-	err := s.Connections.WithLock(ctxT(t), c.UserID(), c.Server(), func(_ context.Context, _ *domain.Connection) (*domain.Connection, error) { return c, nil })
+	err := s.Connections.WithLock(ctxT(t), c.UserID(), c.Server(), func(_ context.Context, _ *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return c, nil, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,7 @@ func TestGetListDeleteKeys(t *testing.T) {
 	if c, err := s.Connections.Get(ctx, userA, "x"); c != nil || err != nil {
 		t.Fatalf("missing: %v %v", c, err)
 	}
-	if c, err := s.Connections.Delete(ctx, userA, "x"); c != nil || err != nil {
+	if c, err := s.Connections.Delete(ctx, userA, "x", nil); c != nil || err != nil {
 		t.Fatalf("delete missing: %v %v", c, err)
 	}
 	for _, k := range [][2]string{{userB, "z"}, {userA, "b"}, {userA, "a"}, {userB, "a"}} {
@@ -213,7 +215,7 @@ func TestGetListDeleteKeys(t *testing.T) {
 	if err != nil || fmt.Sprint(keys) != fmt.Sprint(want) {
 		t.Fatalf("keys: %v %v", keys, err)
 	}
-	old, err := s.Connections.Delete(ctx, userA, "a")
+	old, err := s.Connections.Delete(ctx, userA, "a", nil)
 	if err != nil || old == nil || string(old.AccessToken().Bytes()) != "sealed-access" || old.Server() != "a" {
 		t.Fatalf("delete returns the old row: %v %v", old, err)
 	}
@@ -227,25 +229,25 @@ func TestWithLockSeesTheRowAndAppliesWhatTheCallbackReturns(t *testing.T) {
 	ctx := ctxT(t)
 	var seen *domain.Connection
 	// absent row: the callback sees nil, a returned connection is an insert
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		seen = cur
-		return oauthConn(userA, "gitea", t0), nil
+		return oauthConn(userA, "gitea", t0), nil, nil
 	})
 	if err != nil || seen != nil {
 		t.Fatalf("absent: %v %v", seen, err)
 	}
 	// present row: seen as stored; nil writes nothing
-	err = s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err = s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		seen = cur
-		return nil, nil
+		return nil, nil, nil
 	})
 	if err != nil || seen == nil || string(seen.AccessToken().Bytes()) != "sealed-access" {
 		t.Fatalf("present: %v %v", seen, err)
 	}
 	// update through the lock
-	err = s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err = s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		cur.Expire(t0.Add(time.Minute))
-		return cur, nil
+		return cur, nil, nil
 	})
 	got, _ := s.Connections.Get(ctx, userA, "gitea")
 	if err != nil || got.Status() != domain.StatusExpired || !got.UpdatedAt().Equal(t0.Add(time.Minute)) {
@@ -259,8 +261,8 @@ func TestWithLockRollsBackOnErrorPanicAndWrongKey(t *testing.T) {
 	save(t, s, oauthConn(userA, "gitea", t0))
 	expire := func(cur *domain.Connection) *domain.Connection { cur.Expire(t0.Add(time.Hour)); return cur }
 	boom := errors.New("boom")
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
-		return expire(cur), boom
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return expire(cur), nil, boom
 	})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
@@ -271,12 +273,12 @@ func TestWithLockRollsBackOnErrorPanicAndWrongKey(t *testing.T) {
 				t.Error("the panic was swallowed")
 			}
 		}()
-		_ = s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) {
+		_ = s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 			panic("kaboom")
 		})
 	}()
-	err = s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) {
-		return oauthConn(userA, "other", t0), nil // not the locked key
+	err = s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return oauthConn(userA, "other", t0), nil, nil // not the locked key
 	})
 	if err == nil {
 		t.Error("a write for another key must be refused")
@@ -288,7 +290,9 @@ func TestWithLockRollsBackOnErrorPanicAndWrongKey(t *testing.T) {
 		t.Error("a rolled-back change is visible")
 	}
 	// The panic released the lock: another call is not blocked.
-	if err := s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) { return nil, nil }); err != nil {
+	if err := s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return nil, nil, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -299,10 +303,10 @@ func TestWithLockCommitsAfterTheCallersContextEnded(t *testing.T) {
 	_, s := setup(t)
 	save(t, s, oauthConn(userA, "gitea", t0))
 	ctx, cancel := context.WithCancel(ctxT(t))
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		cur.Expire(t0.Add(time.Hour))
 		cancel() // the caller's bound fires after the provider answered, before commit
-		return cur, nil
+		return cur, nil, nil
 	})
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -318,9 +322,9 @@ func TestWithLockHonoursACancelledContextBeforeTheLock(t *testing.T) {
 	ctx, cancel := context.WithCancel(ctxT(t))
 	cancel()
 	called := false
-	err := s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) {
+	err := s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 		called = true
-		return nil, nil
+		return nil, nil, nil
 	})
 	if err == nil || called {
 		t.Fatalf("err %v called %v", err, called)
@@ -358,20 +362,20 @@ func TestWithLockSerialisesTheSameKeyAcrossConnections(t *testing.T) {
 	release := make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+		firstDone <- s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 			close(inside)
 			<-release
 			cur.Expire(t0.Add(time.Minute))
-			return cur, nil
+			return cur, nil, nil
 		})
 	}()
 	<-inside
 	var second *domain.Connection
 	secondDone := make(chan error, 1)
 	go func() {
-		secondDone <- s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, error) {
+		secondDone <- s.Connections.WithLock(ctx, userA, "gitea", func(_ context.Context, cur *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 			second = cur
-			return nil, nil
+			return nil, nil, nil
 		})
 	}()
 	blockedBy(ctx, t, pool, 1)
@@ -402,17 +406,19 @@ func TestWithLockDifferentKeysDoNotBlock(t *testing.T) {
 	release := make(chan struct{})
 	held := make(chan error, 1)
 	go func() {
-		held <- s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) {
+		held <- s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 			close(inside)
 			<-release
-			return nil, nil
+			return nil, nil, nil
 		})
 	}()
 	<-inside
 	for _, k := range [][2]string{{userB, "gitea"}, {userA, "yt"}, {userC, "gitea"}} {
 		done := make(chan error, 1)
 		go func() {
-			done <- s.Connections.WithLock(ctx, k[0], k[1], func(context.Context, *domain.Connection) (*domain.Connection, error) { return nil, nil })
+			done <- s.Connections.WithLock(ctx, k[0], k[1], func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+				return nil, nil, nil
+			})
 		}()
 		select {
 		case err := <-done:
@@ -446,8 +452,8 @@ func TestWithLockOnAMissingKeyInsertsDoNotFail(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, error) {
-				return oauthConn(userA, "gitea", t0.Add(time.Duration(i)*time.Minute)), nil
+			errs <- s.Connections.WithLock(ctx, userA, "gitea", func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+				return oauthConn(userA, "gitea", t0.Add(time.Duration(i)*time.Minute)), nil, nil
 			})
 		}()
 	}
@@ -487,10 +493,10 @@ func TestWithLockCompletesOnATinyPool(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				errs <- s.Connections.WithLock(ctxT(t), u, fmt.Sprintf("gitea-%d", size), func(context.Context, *domain.Connection) (*domain.Connection, error) {
+				errs <- s.Connections.WithLock(ctxT(t), u, fmt.Sprintf("gitea-%d", size), func(context.Context, *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
 					time.Sleep(50 * time.Millisecond) // the provider's answer takes a while
 					finished.Add(1)
-					return oauthConn(u, fmt.Sprintf("gitea-%d", size), t0), nil
+					return oauthConn(u, fmt.Sprintf("gitea-%d", size), t0), nil, nil
 				})
 			}()
 		}
@@ -778,10 +784,6 @@ func (p *heldProvider) Revoke(context.Context, catalog.OAuthClientConfig, app.Cl
 	return errors.New("not used")
 }
 
-type nopAudit struct{}
-
-func (nopAudit) Record(context.Context, kernel.AuditEntry) error { return nil }
-
 type fixedClock time.Time
 
 func (c fixedClock) Now() time.Time { return time.Time(c) }
@@ -835,7 +837,7 @@ func TestKeyRotationAndATokenRenewalLoseNeitherTheResealNorTheNewToken(t *testin
 			d := app.Deps{
 				Connections: s.Connections, Pending: s.Pending, Servers: renewalDir{cfg}, OAuth: prov,
 				Box: processBox{seal: newKey, other: oldKey}, Flights: app.NewSingleFlight[app.CredentialResult](),
-				Clock: fixedClock(t0.Add(time.Minute)), Audit: nopAudit{}, Secrets: ConstantTimeSecrets{},
+				Clock: fixedClock(t0.Add(time.Minute)), Secrets: ConstantTimeSecrets{},
 			}
 			type resolved struct {
 				r   app.CredentialResult
@@ -906,7 +908,9 @@ func TestAnEmptyStoredAccessValueKeepsItsPreviousHandling(t *testing.T) {
 	if err != nil || c == nil || !c.AccessToken().IsEmpty() {
 		t.Fatalf("an empty stored access value reads as no bytes: %v %v", c, err)
 	}
-	err = s.Connections.WithLock(ctx, userA, "empty-access", func(_ context.Context, c *domain.Connection) (*domain.Connection, error) { return c, nil })
+	err = s.Connections.WithLock(ctx, userA, "empty-access", func(_ context.Context, c *domain.Connection) (*domain.Connection, []kernel.AuditEntry, error) {
+		return c, nil, nil
+	})
 	if err == nil || !strings.Contains(err.Error(), "23502") {
 		t.Fatalf("writing it back must be refused by the not-null column, as before: %v", err)
 	}

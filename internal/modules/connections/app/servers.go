@@ -66,8 +66,11 @@ func usablePersonalServer(ctx context.Context, servers ServerDirectory, p Princi
 	return PersonalServer{}, domain.ErrNotFound(slug)
 }
 
-// record writes an audit record with a context that outlives a cancelled request: the change it
-// describes is already committed.
-func record(ctx context.Context, log kernel.AuditLog, actor, action, target string, meta map[string]any) error {
-	return log.Record(context.WithoutCancel(ctx), kernel.AuditEntry{ActorID: &actor, Action: action, Target: &target, Meta: meta})
+// auditOf is the audit record of a change: actor (nil for none), action, target the server.
+func auditOf(actor *string, action, server string, meta map[string]any) kernel.AuditEntry {
+	target := server
+	return kernel.AuditEntry{ActorID: actor, Action: action, Target: &target, Meta: meta}
 }
+
+// by is an actor id as an audit record's actor.
+func by(id string) *string { return &id }

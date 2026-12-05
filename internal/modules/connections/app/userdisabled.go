@@ -26,16 +26,15 @@ func EventHandlers(d Deps) map[string]func(context.Context, map[string]any) erro
 // person is still disabled (or gone): then every connection of theirs is deleted, one stored after
 // at too (a connect that passed its session check before the disable committed); a person enabled
 // again keeps what they connected after at (created_at and at are both the database's clock), and
-// only the connections made up to at are deleted. For each removed connection it writes the audit record connection.disconnect (actor by, the disabling admin;
-// target the server; meta {via: user_disabled, userId}) and revokes it at the provider where
+// only the connections made up to at are deleted. Each removed connection is audited in the
+// delete's transaction: connection.disconnect (actor by, the disabling admin; target the server;
+// meta {via: user_disabled, userId}); then, after the commit, it is revoked at the provider where
 // Disconnect would (revokeRemoved). Delivery is at least once: a repeat finds nothing and does
-// nothing. A failed delete is returned (the outbox retries). Once rows are deleted, a revoke that
-// fails for any reason is ignored, as Disconnect ignores the revoke call's failure (the local
-// credentials are gone; the upstream token runs out on its own), and a failed audit write is
-// returned only after every removed connection was handled. A payload without a userId, or whose
-// at is not RFC 3339, is refused before anything is deleted, and so is a failed person check. A
-// retry after a failed audit write does not restore that record: the rows are gone, so the retry
-// finds nothing to audit.
+// nothing. A failed delete, or a failed audit insert (which rolls the delete back, so the retry
+// finds the rows and writes their records), is returned and the outbox retries. A revoke that fails
+// for any reason is ignored, as Disconnect ignores the revoke call's failure (the local credentials
+// are gone; the upstream token runs out on its own). A payload without a userId, or whose at is not
+// RFC 3339, is refused before anything is deleted, and so is a failed person check.
 func OnUserDisabled(ctx context.Context, d Deps, payload map[string]any) error {
 	userID, ok := payload["userId"].(string)
 	if !ok || userID == "" {
@@ -51,37 +50,34 @@ func OnUserDisabled(ctx context.Context, d Deps, payload map[string]any) error {
 	}
 	var actor *string
 	if raw, present := payload["by"]; present {
-		by, ok := raw.(string)
+		admin, ok := raw.(string)
 		if !ok {
 			return errBadUserDisabled
 		}
-		actor = &by
+		actor = &admin
 	}
 	enabled, err := d.People.IsUserEnabled(ctx, userID)
 	if err != nil {
 		return err
 	}
+	audit := func(removed []*domain.Connection) []kernel.AuditEntry {
+		out := make([]kernel.AuditEntry, 0, len(removed))
+		for _, c := range removed {
+			out = append(out, auditOf(actor, "connection.disconnect", c.Server(), map[string]any{"via": "user_disabled", "userId": userID}))
+		}
+		return out
+	}
 	var removed []*domain.Connection
 	if enabled {
-		removed, err = d.Connections.DeleteCreatedUpTo(ctx, userID, at)
+		removed, err = d.Connections.DeleteCreatedUpTo(ctx, userID, at, audit)
 	} else {
-		removed, err = d.Connections.DeleteForUser(ctx, userID)
+		removed, err = d.Connections.DeleteForUser(ctx, userID, audit)
 	}
 	if err != nil {
 		return err
 	}
-	var auditErrs []error
 	for _, c := range removed {
-		server := c.Server()
-		if err := d.Audit.Record(context.WithoutCancel(ctx), kernel.AuditEntry{
-			ActorID: actor,
-			Action:  "connection.disconnect",
-			Target:  &server,
-			Meta:    map[string]any{"via": "user_disabled", "userId": userID},
-		}); err != nil {
-			auditErrs = append(auditErrs, err)
-		}
 		_ = revokeRemoved(ctx, d, c)
 	}
-	return errors.Join(auditErrs...)
+	return nil
 }

@@ -205,17 +205,20 @@ type ConnectionKey struct {
 // LockedFunc is what runs while a connection is held. current is the row as read UNDER the lock
 // (nil when there is none). The returned connection, when not nil, is written in the same
 // transaction before the lock is released (it must have the locked key) and learns the creation
-// time the store holds for it (Connection.Stored); nil writes nothing. An
-// error rolls back and is returned by WithLock.
+// time the store holds for it (Connection.Stored); nil writes nothing. The returned audit records
+// (those of that write: connection.connect, pat_saved, expired) are written after it in the same
+// transaction, on the same database connection, so they commit or roll back with it; a failed
+// audit insert rolls the write back and is WithLock's error. An error rolls back and is returned
+// by WithLock.
 //
 // The callback receives only the row and the context: under the lock the use cases touch nothing
 // but that row, and never wait on the network (the lock holds a database connection: asking the
 // pool for a second one under it, or holding it through an OAuth provider's request, can starve the
 // pool). A token renewal therefore takes the lock twice, to decide and to write, and asks the
 // provider in between with no lock held. The callbacks in this package are built from values read
-// before the lock and report what they decided through their closure; the audit record is written
-// after WithLock returns.
-type LockedFunc func(ctx context.Context, current *domain.Connection) (write *domain.Connection, err error)
+// before the lock and report what they decided through their closure; the audit records they return
+// are built from the row and those values (no port is asked for them).
+type LockedFunc func(ctx context.Context, current *domain.Connection) (write *domain.Connection, audit []kernel.AuditEntry, err error)
 
 // SecretComparer compares two secrets in constant time (crypto/subtle in infra: crypto is not
 // allowed in this layer, and kernel.Secret is not comparable with ==).
@@ -224,7 +227,11 @@ type SecretComparer interface {
 }
 
 // ConnectionStore persists connections. Tokens arrive and leave sealed (the aggregate holds no
-// plain text).
+// plain text). Every method that changes rows takes the audit records of the change (a slice, or a
+// kernel.AuditFor when they name the rows only the write finds) and writes them in the change's
+// transaction (auditlog.Append on its tx, never a second pool connection); a write that changes
+// nothing writes no record, and a failed audit insert rolls the change back and is the method's
+// error. A use case never calls kernel.AuditLog.Record for a write: this module has no Record.
 type ConnectionStore interface {
 	// Get returns the connection (nil, nil when there is none). It takes no lock.
 	Get(ctx context.Context, userID, server string) (*domain.Connection, error)
@@ -234,19 +241,22 @@ type ConnectionStore interface {
 	// not only in this one (Postgres: one transaction, `select ... for update`; a missing row locks
 	// nothing but inserts of the same key still serialise). See LockedFunc.
 	WithLock(ctx context.Context, userID, server string, fn LockedFunc) error
-	// Delete removes the connection and returns what was there (nil, nil when nothing was).
-	Delete(ctx context.Context, userID, server string) (*domain.Connection, error)
+	// Delete removes the connection and returns what was there (nil, nil when nothing was); the
+	// records are written only when a row was removed.
+	Delete(ctx context.Context, userID, server string, audit []kernel.AuditEntry) (*domain.Connection, error)
 	// DeleteCreatedUpTo removes the person's connections made at or before at (created_at <= at)
 	// and returns them ordered by server (empty when there were none). A connection made later,
-	// by a person enabled again and reconnected, stays.
-	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time) ([]*domain.Connection, error)
+	// by a person enabled again and reconnected, stays. audit gets the removed rows (not called
+	// when there were none).
+	DeleteCreatedUpTo(ctx context.Context, userID string, at time.Time, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error)
 	// DeleteIfCreatedAt removes the connection only while its creation time is exactly createdAt:
 	// the row a connect wrote, also after a renewal, a re-seal or an expiry (they keep it), never a
-	// concurrent reconnect's (a new one). It returns what was removed (nil, nil when nothing was).
-	DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time) (*domain.Connection, error)
+	// concurrent reconnect's (a new one). It returns what was removed (nil, nil when nothing was);
+	// the records are written only when a row was removed.
+	DeleteIfCreatedAt(ctx context.Context, userID, server string, createdAt time.Time, audit []kernel.AuditEntry) (*domain.Connection, error)
 	// DeleteForUser removes every connection of the person and returns them ordered by server
-	// (empty when there were none).
-	DeleteForUser(ctx context.Context, userID string) ([]*domain.Connection, error)
+	// (empty when there were none). audit gets the removed rows (not called when there were none).
+	DeleteForUser(ctx context.Context, userID string, audit kernel.AuditFor[[]*domain.Connection]) ([]*domain.Connection, error)
 	// ListKeys is every stored connection's key, ordered by user then server (SECRETS_KEY rotation).
 	ListKeys(ctx context.Context) ([]ConnectionKey, error)
 }
@@ -305,7 +315,6 @@ type Deps struct {
 	// with NewSingleFlight and share it between all uses of the Deps.
 	Flights *SingleFlight[CredentialResult]
 	Clock   kernel.Clock
-	Audit   kernel.AuditLog
 	// Secrets compares two plain secrets in constant time (a renewal reviving a row that a losing
 	// replica expired compares refresh tokens).
 	Secrets SecretComparer
