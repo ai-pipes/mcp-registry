@@ -143,6 +143,8 @@ type CLIOptions struct {
 // HTTP server, the outbox worker, the scheduler or FirstStart, and closes the pool before it
 // returns. Logs go to stderr at warn and above, command output to stdout.
 func RunCLI(ctx context.Context, o CLIOptions) int {
+	// What a command audits says it came from the command line (Via cli).
+	ctx = kernel.WithAuditVia(ctx, kernel.AuditViaCLI)
 	name, args := "", []string(nil)
 	if len(o.Args) > 0 {
 		name, args = o.Args[0], o.Args[1:]

@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 // ClientIP resolves the client address for ClientIPOf: the socket peer, or with trustProxy the
@@ -12,6 +14,10 @@ import (
 // The header may arrive as several lines: they are joined in order. A list that is too short or a
 // hop that is not an IP address falls back to the peer. Without trustProxy the header is ignored,
 // otherwise anyone could pick their own rate-limit key.
+//
+// The address and the request id (RequestIDOf, empty without RequestID in front) also become the
+// request's audit context (kernel.WithAuditContext), so every audit record written while the
+// request is served carries them; the session and token guards add Via.
 func ClientIP(trustProxy bool, hops int) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +32,7 @@ func ClientIP(trustProxy bool, hops int) Middleware {
 			} else {
 				r = r.WithContext(contextWithState(r, &reqState{ip: ip}))
 			}
+			r = r.WithContext(kernel.WithAuditContext(r.Context(), kernel.AuditContext{IP: ip, RequestID: RequestIDOf(r)}))
 			next.ServeHTTP(w, r)
 		})
 	}

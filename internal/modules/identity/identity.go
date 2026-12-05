@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -53,8 +54,19 @@ func PrincipalOf(r *http.Request) (Principal, bool) {
 	return p, ok
 }
 
+// withPrincipal stores p for PrincipalOf and sets the audit context's Via by the way p
+// authenticated (session or token), so the audit records of the request say how it came in.
 func withPrincipal(r *http.Request, p Principal) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
+	ctx := context.WithValue(r.Context(), principalKey{}, p)
+	return r.WithContext(kernel.WithAuditVia(ctx, auditVia(p.Via)))
+}
+
+// auditVia is the audit context's name of a way of authenticating.
+func auditVia(v Via) string {
+	if v == ViaToken {
+		return kernel.AuditViaToken
+	}
+	return kernel.AuditViaSession
 }
 
 // Service is identity's public surface for other modules and the composition: the guards of the

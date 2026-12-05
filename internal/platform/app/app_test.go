@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
@@ -249,5 +251,16 @@ func TestChainOrderAndClientAddress(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// FirstStart and BeforeServing hooks run with the audit context's Via set to system.
+func TestStartHooksRunWithTheSystemAuditVia(t *testing.T) {
+	var got []string
+	hook := func(ctx context.Context) { got = append(got, kernel.AuditContextOf(ctx).Via) }
+	runFirstStart(context.Background(), slog.New(slog.DiscardHandler), []func(context.Context){hook})
+	runHooks(context.Background(), slog.New(slog.DiscardHandler), []func(context.Context){hook}, msgBeforeServingPanicked)
+	if len(got) != 2 || got[0] != kernel.AuditViaSystem || got[1] != kernel.AuditViaSystem {
+		t.Fatalf("via = %v", got)
 	}
 }

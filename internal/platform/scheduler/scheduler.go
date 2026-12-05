@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
 
@@ -41,7 +42,8 @@ func start(logger *slog.Logger, jobs []Job, newTimer newTimerFunc) func(ctx cont
 	if logger == nil {
 		logger = slog.Default()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	// A job's audit records say they came from the schedule (Via scheduler).
+	ctx, cancel := context.WithCancel(kernel.WithAuditVia(context.Background(), kernel.AuditViaScheduler))
 	var wg sync.WaitGroup
 	for _, j := range jobs {
 		wg.Add(1)

@@ -15,6 +15,7 @@ package compat_test
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -563,6 +564,111 @@ func TestGatewayAuditAPI(t *testing.T) {
 			r := admin.Do(t, "POST", "/api/tokens", body, "Content-Type: application/json")
 			if r.Status != 422 || errorCode(t, r) != "invalid_request|"+msg {
 				t.Errorf("%s: %d %.200s", body, r.Status, r.Body)
+			}
+		}
+	})
+
+	t.Run("the request context of a record, and the filters", func(t *testing.T) {
+		type ctxEntry struct {
+			ID        string  `json:"id"`
+			ActorID   *string `json:"actorId"`
+			Action    string  `json:"action"`
+			Target    *string `json:"target"`
+			IP        *string `json:"ip"`
+			RequestID *string `json:"requestId"`
+			Via       *string `json:"via"`
+		}
+		list := func(t *testing.T, q string) []ctxEntry {
+			t.Helper()
+			r := admin.Do(t, "GET", "/api/audit?limit=500"+q, nil)
+			if r.Status != 200 {
+				t.Fatalf("GET /api/audit?limit=500%s: %d %.300s", q, r.Status, r.Body)
+			}
+			var got []ctxEntry
+			r.JSON(t, harness.ContractFor(s, "AuditList", harness.DevAuditContext), &got)
+			return got
+		}
+		full := list(t, "")
+		if len(full) < 5 {
+			t.Fatalf("only %d records", len(full))
+		}
+		future := url.QueryEscape(time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339))
+		filters := []string{"&action=server.create", "&actor=" + memberID, "&from=" + future, "&to=2000-01-01T00:00:00Z"}
+		if !s.Fixed(harness.DevAuditContext) {
+			// The reference: the five fields and meta (the frozen schema refuses anything else), and the
+			// filters are not read: each query returns the whole trail, a bad value included.
+			for _, q := range append(filters, "&actor=x", "&action="+strings.Repeat("a", 101)) {
+				if got := list(t, q); len(got) != len(full) {
+					t.Errorf("the reference filtered ?limit=500%s: %d records, the trail has %d", q, len(got), len(full))
+				}
+			}
+			return
+		}
+		// Decided audit-context: an admin's action through REST says it came by a session, from an
+		// address, within a request.
+		i := slices.IndexFunc(full, func(a ctxEntry) bool { return a.Action == "server.create" && ptrIs(a.Target, e.slug) })
+		if i < 0 {
+			t.Fatalf("no server.create record of %s", e.slug)
+		}
+		created := full[i]
+		if !ptrIs(created.Via, "session") || created.IP == nil || net.ParseIP(*created.IP) == nil || created.RequestID == nil || *created.RequestID == "" {
+			t.Errorf("server.create: via %s, ip %s, requestId %s; want session, an IP address and a request id",
+				handOverStr(created.Via), handOverStr(created.IP), handOverStr(created.RequestID))
+		}
+		// The admin's sign-in (anonymous HTTP) has an address but no via; create-user (the CLI) has
+		// via cli and no address.
+		for _, a := range full {
+			switch {
+			case a.Action == "auth.login" && ptrIs(a.ActorID, adminID):
+				if a.Via != nil || a.IP == nil || net.ParseIP(*a.IP) == nil {
+					t.Errorf("auth.login: via %s, ip %s; want no via and an IP address", handOverStr(a.Via), handOverStr(a.IP))
+				}
+			case a.Action == "user.provision" && ptrIs(a.Target, adminID):
+				if !ptrIs(a.Via, "cli") || a.IP != nil || a.RequestID != nil {
+					t.Errorf("user.provision: via %s, ip %s, requestId %s; want cli and neither", handOverStr(a.Via), handOverStr(a.IP), handOverStr(a.RequestID))
+				}
+			}
+		}
+		count := func(keep func(ctxEntry) bool) int {
+			n := 0
+			for _, a := range full {
+				if keep(a) {
+					n++
+				}
+			}
+			return n
+		}
+		creates := list(t, "&action=server.create")
+		if len(creates) == 0 || len(creates) != count(func(a ctxEntry) bool { return a.Action == "server.create" }) {
+			t.Errorf("?action=server.create: %d records", len(creates))
+		}
+		for _, a := range creates {
+			if a.Action != "server.create" {
+				t.Errorf("?action=server.create returned %s", a.Action)
+			}
+		}
+		mine := list(t, "&actor="+memberID)
+		if len(mine) == 0 || len(mine) != count(func(a ctxEntry) bool { return ptrIs(a.ActorID, memberID) }) {
+			t.Errorf("?actor=<the member>: %d records", len(mine))
+		}
+		for _, a := range mine {
+			if !ptrIs(a.ActorID, memberID) {
+				t.Errorf("?actor=<the member> returned a record of %s", handOverStr(a.ActorID))
+			}
+		}
+		for _, q := range []string{"&actor=33333333-3333-4333-8333-333333333333", "&from=" + future, "&to=2000-01-01T00:00:00Z", "&action=server.create&actor=" + memberID} {
+			if got := list(t, q); len(got) != 0 {
+				t.Errorf("?limit=500%s: %d records, want none", q, len(got))
+			}
+		}
+		for q, want := range map[string]string{
+			"?actor=x":                            "actor: must be a UUID",
+			"?action=" + strings.Repeat("a", 101): "action: must be at most 100 characters",
+			"?from=yesterday":                     "from: must be an ISO date-time with an offset",
+			"?from=2026-01-02T00:00:00Z&to=2026-01-01T23:59:59Z": "to: must not be before from",
+		} {
+			if r := admin.Do(t, "GET", "/api/audit"+q, nil); r.Status != 422 || errorCode(t, r) != "invalid_request|"+want {
+				t.Errorf("GET /api/audit%s: %d %.200s, want 422 %s", q, r.Status, r.Body, want)
 			}
 		}
 	})

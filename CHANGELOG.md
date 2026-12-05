@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+**2.3.0 migrates the database: there is no going back to 2.2.x without the dump taken before the upgrade.** Its migration `0016_audit_context.sql` adds the request context to the audit log; once 2.3.0 has started on a database, 2.2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading (README, "Upgrading").
+
+### Added
+
+- Every audit record carries the request context it was written in: `ip` (the client address, by the `TRUST_PROXY` rule of the rate limiters), `requestId` (the `X-Request-Id` of the request, `reqId` in the access log) and `via` (`session`, `token`, `cli`, `scheduler` or `system`; null for an anonymous request such as a sign-in). `GET /api/audit` returns the three fields (null where there is none, and for every record written before 2.3.0) and filters by `actor` (a person's id), `action` (exact), `from` and `to` (inclusive ISO date-times with an offset); a bad filter is 422 `invalid_request` naming the parameter (`actor: must be a UUID`, `action: must be at most 100 characters`, `from: must be an ISO date-time with an offset`, `to: must not be before from`). The README has a new section "Audit log"; SECURITY.md says how long the client addresses are kept (`AUDIT_RETENTION_DAYS`).
+
+### Changed
+
+- Migration `0016_audit_context.sql`: the columns `ip`, `request_id` and `via` and three indexes on `platform.audit_log` (by time, by actor, by action). Existing records keep their content. Going back to 2.2.x needs the dump taken before the upgrade (README, "Going back").
+
 ## [2.2.1] - 2026-12-04
 
 ### Changed

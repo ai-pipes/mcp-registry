@@ -17,6 +17,12 @@
     "id": {
       "type": "string"
     },
+    "ip": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "meta": {
       "additionalProperties": {},
       "propertyNames": {
@@ -24,10 +30,33 @@
       },
       "type": "object"
     },
+    "requestId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "target": {
       "type": [
         "string",
         "null"
+      ]
+    },
+    "via": {
+      "anyOf": [
+        {
+          "enum": [
+            "session",
+            "token",
+            "cli",
+            "scheduler",
+            "system"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ]
     }
   },
@@ -37,7 +66,10 @@
     "actorId",
     "action",
     "target",
-    "meta"
+    "meta",
+    "ip",
+    "requestId",
+    "via"
   ],
   "type": "object"
 }
