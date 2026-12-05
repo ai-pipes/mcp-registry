@@ -760,3 +760,43 @@ func TestLoginLinksSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMCPOAuthSetting(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.MCPOAuth != "auto" || c.OAuthMaxSessionDays != 30 {
+		t.Fatalf("default: %v %q %d", err, c.MCPOAuth, c.OAuthMaxSessionDays)
+	}
+	noOIDC := baseEnv(t).without("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET")
+	for _, e := range []env{baseEnv(t), noOIDC} {
+		c, err = config.Load(e.with("MCP_OAUTH", "off"), noFiles)
+		if err != nil || c.MCPOAuth != "off" {
+			t.Fatalf("off: %v %q", err, c.MCPOAuth)
+		}
+		if c, err = config.Load(e.with("MCP_OAUTH", "auto"), noFiles); err != nil || c.MCPOAuth != "auto" {
+			t.Fatalf("auto: %v %q", err, c.MCPOAuth)
+		}
+	}
+	for _, v := range []string{"on", "Auto", "OFF", "true"} {
+		_, err = config.Load(baseEnv(t).with("MCP_OAUTH", v), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "MCP_OAUTH") || !strings.Contains(err.Error(), "must be auto or off") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+func TestOAuthMaxSessionDays(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"1", 1}, {"365", 365}, {"90", 90}, {"", 30}} {
+		c, err := config.Load(baseEnv(t).with("OAUTH_MAX_SESSION_DAYS", tc.value), noFiles)
+		if err != nil || c.OAuthMaxSessionDays != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.value, c.OAuthMaxSessionDays, err, tc.want)
+		}
+	}
+	for _, v := range []string{"0", "366", "x", "1.5", "-1"} {
+		if _, err := config.Load(baseEnv(t).with("OAUTH_MAX_SESSION_DAYS", v), noFiles); err == nil || !strings.Contains(err.Error(), "OAUTH_MAX_SESSION_DAYS") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}

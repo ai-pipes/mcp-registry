@@ -189,6 +189,37 @@ func TestReservedPathsAreNeverTheShell(t *testing.T) {
 	}
 }
 
+// Extra reserved prefixes (the OAuth server's /oauth and /.well-known with MCP_OAUTH=auto) are
+// never the shell nor a file; without them /oauth/... is a client route like any other.
+func TestExtraReservedPrefixes(t *testing.T) {
+	root := site(t)
+	if err := os.MkdirAll(filepath.Join(root, "oauth"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "oauth", "x.js"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extra := []string{"/oauth", "/.well-known"}
+	h := httpx.Static(root, httpx.SPAFallback(root, httpx.NotFound(), extra...), extra...)
+	for _, p := range []string{"/oauth", "/oauth/authorize", "/oauth/x.js", "/.well-known/oauth-protected-resource", "/.well-known/x/y"} {
+		if w := get(h, "GET", p, html); w.Code != 404 || strings.Contains(w.Body.String(), `<div id="root">`) || w.Body.String() == "x" {
+			t.Errorf("%s with /oauth reserved: %d %.60s", p, w.Code, w.Body)
+		}
+	}
+	for _, p := range []string{"/oauthx", "/consent", "/consent/error"} {
+		if w := get(h, "GET", p, html); w.Code != 200 || w.Body.String() != shell {
+			t.Errorf("%s: %d, want the shell", p, w.Code)
+		}
+	}
+	plain := handler(root)
+	if w := get(plain, "GET", "/oauth/authorize", html); w.Code != 200 || w.Body.String() != shell {
+		t.Errorf("/oauth/authorize without the extra prefixes: %d, want the shell", w.Code)
+	}
+	if w := get(plain, "GET", "/.well-known/oauth-protected-resource", html); w.Code != 404 {
+		t.Errorf("/.well-known without the extra prefixes: %d, want 404 (a hidden segment)", w.Code)
+	}
+}
+
 func TestNothingOutsideTheWebRoot(t *testing.T) {
 	root := site(t)
 	h := handler(root)

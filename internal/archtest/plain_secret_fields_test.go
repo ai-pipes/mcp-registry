@@ -22,6 +22,10 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"as soon as it is validated, never kept or printed",
 	"modules/identity/http.createTokenResponse.Token": "the wire DTO of the one response that shows a created token, filled by an " +
 		"explicit Reveal and written at once",
+	"modules/identity/http.tokenResponseBody.AccessToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +
+		"the client its access token, filled by an explicit Reveal and written at once",
+	"modules/identity/http.tokenResponseBody.RefreshToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +
+		"the client its refresh token, filled by an explicit Reveal and written at once",
 	"modules/identity/infra/oidctest.Provider.ClientSecret": "the fake identity provider of the tests and the browser flows (test support)",
 	"modules/identity/infra/oidctest.Grant.Nonce":           "the fake identity provider of the tests (test support)",
 	"modules/identity/infra/oidctest.Tamper.Nonce":          "the fake identity provider of the tests (test support)",

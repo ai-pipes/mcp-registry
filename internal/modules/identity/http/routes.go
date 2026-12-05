@@ -37,7 +37,9 @@ type handlers struct {
 	secure bool
 }
 
-// Routes is everything identity serves under /api: auth, tokens, users, local groups. The prefixes
+// Routes is everything identity serves under /api: auth, tokens, users, local groups; with OAuth on
+// (Deps.OAuthEnabled) also the authorization server under /oauth and /.well-known and the consent
+// API under /api/oauth (session). The prefixes
 // guard every path under /api/tokens (session) and /api/users and /api/groups (session, then admin), so an unknown path there
 // is answered by the guard, not by a 404. /api/auth has no prefix guard. The guards are the identity
 // root package's (this layer may import its own root).
@@ -76,6 +78,10 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Path: "/api/tokens", Middleware: []httpx.Middleware{session}},
 		{Path: "/api/users", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		{Path: "/api/groups", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
+	}
+	if d.OAuthEnabled {
+		r, p := h.oauthRoutes()
+		routes, prefixes = append(routes, r...), append(prefixes, p...)
 	}
 	return routes, prefixes
 }

@@ -53,6 +53,13 @@ func (memPending) Consume(_ context.Context, state string) (*idapp.PendingLogin,
 	return &idapp.PendingLogin{State: kernel.NewSecret(state), ReturnTo: "/", ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
 }
 
+// memOAuth registers every client under one id; the other methods are not reached.
+type memOAuth struct{ idapp.OAuthStore }
+
+func (memOAuth) RegisterClient(context.Context, domain.ClientRegistration) (string, error) {
+	return "00000000-0000-4000-8000-000000000001", nil
+}
+
 type memLinks struct{ idapp.LoginLinkRepository }
 
 func (memLinks) Consume(context.Context, string) (*idapp.LoginLinkRecord, error) { return nil, nil }
@@ -98,11 +105,21 @@ type wiringEnv struct {
 
 func newWiringEnv(t *testing.T) *wiringEnv {
 	t.Helper()
+	return newWiringEnvWith(t, nil, t.TempDir())
+}
+
+// newWiringEnvWith is newWiringEnv with the configuration changed by edit and the UI in webRoot.
+func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *wiringEnv {
+	t.Helper()
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	au := &countingAudit{}
 	logs := &logBuf{}
+	cfg := config.Config{PublicURL: wiringOrigin, SyncIntervalHours: 6, UpstreamMaxResponseBytes: 12345, SyncMaxTools: 777}
+	if edit != nil {
+		edit(&cfg)
+	}
 	rt := Runtime{
-		Config: config.Config{PublicURL: wiringOrigin, SyncIntervalHours: 6, UpstreamMaxResponseBytes: 12345, SyncMaxTools: 777},
+		Config: cfg,
 		Logger: logging.New("info", logs),
 		Clock:  kernel.FixedClock{T: now}, Audit: au, Version: "9.9.9", Box: testBox(t),
 	}
@@ -119,6 +136,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 		"member-1": {ID: "member-1", Name: "Bob", Role: domain.RoleMember, Groups: []string{}},
 	}}
 	pg.Sessions, pg.Tokens, pg.PendingLogins, pg.LoginLinks = sessions, memTokens{}, memPending{}, memLinks{}
+	pg.OAuth = memOAuth{}
 
 	w := identityWiringOver(rt, pg, rejectingOIDC{})
 	cw := catalogWiringOver(rt, w, catinfra.Repos{Servers: memServers{}, Tools: memTools{}}, noUpstream{})
@@ -127,7 +145,7 @@ func newWiringEnv(t *testing.T) *wiringEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(rt.Config, rt.Logger, nil, t.TempDir(), asm.routes, asm.prefixes, nil)
+	h := handler(rt.Config, rt.Logger, nil, webRoot, asm.routes, asm.prefixes, nil)
 	return &wiringEnv{w: w, c: cw, con: cn, h: h, audit: au, logs: logs}
 }
 

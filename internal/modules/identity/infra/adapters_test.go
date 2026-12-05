@@ -8,7 +8,8 @@ import (
 
 // NewPg sets the three limiters up with the TypeScript numbers: token checks 30 per 60 s (lock
 // 60 s), link attempts 10 per 60 s (lock 60 s), failed callbacks 20 per 60 s (lock 60 s); and the
-// cap on recorded token lockouts at 60 per 60 s (lock 60 s). Each
+// cap on recorded token lockouts at 60 per 60 s (lock 60 s); OAuth client registrations 20 per 60 s
+// and failed OAuth token requests 30 per 60 s (lock 60 s). Each
 // is driven to its limit through the port with a fixed clock, so a changed number fails here.
 func TestNewPgLimiterNumbers(t *testing.T) {
 	clock := newStepClock()
@@ -22,6 +23,8 @@ func TestNewPgLimiterNumbers(t *testing.T) {
 		{"link attempts", a.LinkLimiter, 10},
 		{"failed callbacks", a.CallbackLimiter, 20},
 		{"recorded token lockouts", a.TokenLockAuditLimiter, 60},
+		{"OAuth client registrations", a.OAuthRegisterLimiter, 20},
+		{"failed OAuth token requests", a.OAuthTokenLimiter, 30},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -70,7 +73,7 @@ func TestNewPgLimiterNumbers(t *testing.T) {
 			}
 		})
 	}
-	all := []app.RateLimiter{a.TokenLimiter, a.LinkLimiter, a.CallbackLimiter, a.TokenLockAuditLimiter}
+	all := []app.RateLimiter{a.TokenLimiter, a.LinkLimiter, a.CallbackLimiter, a.TokenLockAuditLimiter, a.OAuthRegisterLimiter, a.OAuthTokenLimiter}
 	for i := range all {
 		for j := i + 1; j < len(all); j++ {
 			if all[i] == all[j] {

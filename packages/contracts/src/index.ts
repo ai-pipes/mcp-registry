@@ -61,4 +61,11 @@ export {
   MAX_CALLS_LIMIT,
 } from './calls.ts';
 export { AuditEntry, AuditList, AuditQuery } from './audit.ts';
+export {
+  AuthorizationView,
+  DecisionRequest,
+  DecisionResponse,
+  OAuthGrantList,
+  OAuthGrantSummary,
+} from './oauth.ts';
 export { VersionResponse } from './version.ts';

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "clientName": {
+      "type": "string"
+    },
+    "clientUri": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "redirectHost": {
+      "type": "string"
+    },
+    "scope": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "clientName",
+    "clientUri",
+    "redirectHost",
+    "scope"
+  ],
+  "type": "object"
+}

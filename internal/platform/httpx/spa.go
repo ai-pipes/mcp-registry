@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,10 +17,12 @@ const (
 )
 
 // reserved are the prefixes that are never the web UI: the API, the MCP endpoint, the probes.
+// Static and SPAFallback take more of them (the OAuth server's /oauth and /.well-known while
+// MCP_OAUTH is on).
 var reserved = []string{"/api", "/mcp", "/healthz", "/readyz", "/livez"}
 
-func isReserved(p string) bool {
-	for _, r := range reserved {
+func isReserved(p string, extra []string) bool {
+	for _, r := range slices.Concat(reserved, extra) {
 		if p == r || strings.HasPrefix(p, r+"/") {
 			return true
 		}
@@ -112,8 +115,8 @@ func isRead(r *http.Request) bool {
 // a year, the shell (/ and /index.html) is no-cache, a miss carries no cache header and goes to
 // next. Directories are never listed (a directory other than / is a miss). Without webRoot every
 // request goes to next. Content types come from the extension; ranges and conditional requests
-// are honoured.
-func Static(webRoot string, next http.Handler) http.Handler {
+// are honoured. extraReserved are prefixes beyond the fixed ones that are never served from webRoot.
+func Static(webRoot string, next http.Handler, extraReserved ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := r.URL.Path
 		if !isRead(r) || !strings.HasPrefix(raw, "/") || hasDotDot(raw) || strings.ContainsRune(raw, 0) {
@@ -122,7 +125,7 @@ func Static(webRoot string, next http.Handler) http.Handler {
 		}
 		// Every decision below is made on the cleaned path: //index.html and /./index.html are /index.html.
 		p := path.Clean(raw)
-		if isReserved(p) || hiddenSegment(p) {
+		if isReserved(p, extraReserved) || hiddenSegment(p) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -152,13 +155,13 @@ func Static(webRoot string, next http.Handler) http.Handler {
 
 // SPAFallback answers browser navigations to client-side routes with index.html: GET or HEAD with
 // an Accept containing text/html, a path whose last segment has no dot, outside /api, /mcp and
-// /healthz. Everything else, and a webRoot without index.html, goes to next. The shell is never
-// cached, so an upgrade shows at once.
-func SPAFallback(webRoot string, next http.Handler) http.Handler {
+// /healthz (and the extraReserved prefixes). Everything else, and a webRoot without index.html, goes
+// to next. The shell is never cached, so an upgrade shows at once.
+func SPAFallback(webRoot string, next http.Handler, extraReserved ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := path.Clean("/" + r.URL.Path)
 		last := p[strings.LastIndex(p, "/")+1:]
-		if !isRead(r) || isReserved(p) || hiddenSegment(p) || strings.Contains(last, ".") ||
+		if !isRead(r) || isReserved(p, extraReserved) || hiddenSegment(p) || strings.Contains(last, ".") ||
 			!strings.Contains(r.Header.Get("Accept"), "text/html") {
 			next.ServeHTTP(w, r)
 			return
