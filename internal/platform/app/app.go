@@ -15,6 +15,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
+	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -57,6 +58,10 @@ type Options struct {
 	// Extensions are the modules a second edition adds to the core's: merged after the core's, in
 	// this order. cmd/mcp-registry passes none.
 	Extensions []Extension
+
+	// MigrationSets are the migration sets applied after core's (another edition's `<name>_NNNN_*.sql`
+	// files), in this order. cmd/mcp-registry passes none, so the core skips another edition's rows.
+	MigrationSets []migrate.Set
 
 	// Seams for tests in this package.
 	listener        net.Listener           // used instead of listening on 0.0.0.0:Config.Port

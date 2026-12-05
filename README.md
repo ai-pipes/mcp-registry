@@ -730,6 +730,8 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Going back
 
+**From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.5.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.5.0 or later, or restore a dump taken before the edition was started.
+
 **From 2.4.0.** 2.4.0 adds the migration `0019_oauth.sql` (OAuth for MCP clients): once it has started on a database, 2.3.0 refuses it. Going back to 2.3.0 means restoring the dump taken before the upgrade, as below.
 
 **From 2.3.0.** 2.3.0 adds the migrations `0016_audit_context.sql` (the request context of audit records), `0017_call_request_id.sql` (the request id of call log rows) and `0018_local_groups.sql` (local groups): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.

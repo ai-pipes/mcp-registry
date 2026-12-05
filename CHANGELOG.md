@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Changed
+
+- **Migration sets.** Applied migrations are now kept by set: the core's files are `NNNN_name.sql`, another edition's are `<set>_NNNN_name.sql` (lower-case letters, e.g. `ee_0001_platform.sql`). The core skips the recorded migrations of a set it does not ship instead of refusing the database as "migrated by a newer version"; a recorded name that is not in a set the build ships, or that has the shape of no set, is still refused. No migration is added, so going back from 2.5.0 to 2.4.0 stays as cheap as before, but a database that another edition migrated can only be started by the core from 2.5.0 on (2.4.0 refuses it).
+
 ## [2.4.0] - 2026-12-05
 
 ### Upgrade notes

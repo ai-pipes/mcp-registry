@@ -146,6 +146,9 @@ type CLIOptions struct {
 	// Extensions: see Options.Extensions.
 	Extensions []Extension
 
+	// MigrationSets: see Options.MigrationSets.
+	MigrationSets []migrate.Set
+
 	// Seam for tests in this package.
 	modules func(Runtime) []Module // replaces modules (a stub module); nil means modules
 }
@@ -178,7 +181,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	}
 	defer pool.Close()
 
-	if _, err := migrate.Run(ctx, pool, migrations.FS); err != nil {
+	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: "core", Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
 		if errors.As(err, &newer) || errors.As(err, &failed) {

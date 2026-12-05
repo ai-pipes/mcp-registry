@@ -22,7 +22,7 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided against 1.x (create-user-keeps-role,
+// The registry holds one deviation, decided against 2.4.0: migration-sets. The rest: the twelve deviations decided against 1.x (create-user-keeps-role,
 // create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
 // request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
 // vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four 2.1.0 decided
@@ -44,9 +44,18 @@ type DeviationInfo struct {
 	Description string
 }
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// AllDeviations lists every deviation; a test checks that each is used by a scenario.
+var AllDeviations = []DeviationInfo{
+	{
+		ID:          DevMigrationSets,
+		Description: "a database holding another edition's migration (ee_0001_platform.sql): the reference refuses it as migrated by a newer version (exit 1, one fatal record) -> the image under test starts and leaves the row alone",
+	},
+}
+
+// DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
+const (
+	DevMigrationSets Deviation = "migration-sets"
+)
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"

@@ -284,7 +284,7 @@ const (
 // migration lock (migrate.Run does not let it interrupt the files it applies); the key check is
 // not interrupted.
 func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.Pool) startOutcome {
-	applied, err := migrate.Run(ctx, pool, migrations.FS)
+	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: "core", Files: migrations.FS}}, o.MigrationSets...)...)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return startCancelled
