@@ -70,7 +70,9 @@ var distortions = []distortion{
 	{
 		"extra-field",
 		[]string{"TestCatalogServers/the_server_list_is_ordered_by_slug_and_counts_visible_tools_only"},
-		regexp.MustCompile(`schema ServerList: at /0: additional properties 'secret' not allowed`),
+		// The reference answers are judged by its frozen schema while a deviation changes the
+		// contract (named `schema 2.2.1:ServerList`), by the current one otherwise.
+		regexp.MustCompile(`schema (?:[0-9]+\.[0-9]+\.[0-9]+:)?ServerList: at /0: additional properties 'secret' not allowed`),
 	},
 	{
 		"status",
