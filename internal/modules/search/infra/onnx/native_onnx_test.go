@@ -4,8 +4,10 @@ package onnx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -233,10 +235,9 @@ func TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes(t *testing.T) {
 	wg.Wait()
 }
 
-// TestUnserialisedRunsOnOneSessionAreBitIdentical is the measurement behind the decision to
-// serialise anyway: concurrent Run calls on ONE session (no Embedder lock) with default options
-// are safe and bit identical here. The Embedder still serialises (one text per run, and ORT already
-// spreads a run over the cores), so this documents the finding rather than a requirement.
+// TestUnserialisedRunsOnOneSessionAreBitIdentical: concurrent Run calls on ONE session (no
+// Embedder lock) are safe and bit identical here. The Embedder still serialises (one text per
+// run), so this documents the finding rather than a requirement.
 func TestUnserialisedRunsOnOneSessionAreBitIdentical(t *testing.T) {
 	opts := nativeOptions(t)
 	backend, err := loadNative(opts.withDefaults())
@@ -286,4 +287,31 @@ func TestUnserialisedRunsOnOneSessionAreBitIdentical(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+type recordedThreads struct{ calls []int }
+
+func (r *recordedThreads) SetIntraOpNumThreads(n int) error {
+	r.calls = append(r.calls, n)
+	return nil
+}
+
+type refusedThreads struct{}
+
+func (refusedThreads) SetIntraOpNumThreads(int) error { return errors.New("refused") }
+
+// TestTheSessionRunsOnOneIntraOpThread pins the one non-default session option: ONNX Runtime's
+// default pool (a thread per visible core) cost about 100 ms of CPU per search under a container
+// CPU quota for about 6 ms of work (the load test of 2026-12-06).
+func TestTheSessionRunsOnOneIntraOpThread(t *testing.T) {
+	var r recordedThreads
+	if err := configureSession(&r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 1 || r.calls[0] != 1 {
+		t.Fatalf("SetIntraOpNumThreads calls = %v, want [1]", r.calls)
+	}
+	if err := configureSession(refusedThreads{}); err == nil || !strings.Contains(err.Error(), "intra-op thread count") {
+		t.Fatalf("a refused setting = %v, want an error naming the thread count", err)
+	}
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Changed
+
+- Search: the local embedder runs each query on one ONNX Runtime thread instead of a thread per core the process sees. Under a container CPU limit lower than the host's core count, ONNX Runtime's default pool spent most of its CPU waiting: in a load test (10-core host, a limit of 4 CPUs) `search_tools` answered about six times as many searches per second (240 instead of 40) at about a seventeenth of the CPU per search, which leaves the CPU to `call_tool`. The vectors are unchanged: no reindex.
+
 ## [2.4.0] - 2026-12-05
 
 ### Upgrade notes
