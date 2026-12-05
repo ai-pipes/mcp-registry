@@ -58,7 +58,7 @@ func PruneExpiredSessions(ctx context.Context, deps Deps) (int, error) {
 		return 0, err
 	}
 	if deps.OAuth != nil {
-		if err := deps.OAuth.Prune(ctx, now); err != nil {
+		if err := deps.OAuth.Prune(ctx, now, deps.OAuthMaxSession); err != nil {
 			return 0, err
 		}
 	}

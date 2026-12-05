@@ -1000,25 +1000,29 @@ func ptr[T any](v T) *T { return &v }
 // prunedOAuth is an OAuthStore that only records Prune.
 type prunedOAuth struct {
 	app.OAuthStore
-	at  []time.Time
-	err error
+	at         []time.Time
+	maxSession []time.Duration
+	err        error
 }
 
-func (p *prunedOAuth) Prune(_ context.Context, now time.Time) error {
+func (p *prunedOAuth) Prune(_ context.Context, now time.Time, maxSession time.Duration) error {
 	p.at = append(p.at, now)
+	p.maxSession = append(p.maxSession, maxSession)
 	return p.err
 }
 
-// The daily housekeeping also prunes the OAuth state, at the clock's now; its failure is the job's.
+// The daily housekeeping also prunes the OAuth state, at the clock's now with the maximum session;
+// its failure is the job's.
 func TestPruneExpiredSessionsPrunesTheOAuthState(t *testing.T) {
 	f := newFixture()
 	o := &prunedOAuth{}
 	f.Deps.OAuth = o
+	f.Deps.OAuthMaxSession = 30 * 24 * time.Hour
 	if _, err := app.PruneExpiredSessions(ctx, f.Deps); err != nil {
 		t.Fatal(err)
 	}
-	if len(o.at) != 1 || !o.at[0].Equal(f.Clock.Now()) {
-		t.Fatalf("pruned at %v", o.at)
+	if len(o.at) != 1 || !o.at[0].Equal(f.Clock.Now()) || o.maxSession[0] != 30*24*time.Hour {
+		t.Fatalf("pruned at %v with maximum session %v", o.at, o.maxSession)
 	}
 	o.err = errors.New("prune failed")
 	if _, err := app.PruneExpiredSessions(ctx, f.Deps); !errors.Is(err, o.err) {

@@ -573,6 +573,12 @@ func TestOAuthMigrationKeepsAuditRecords(t *testing.T) {
 	if _, err := pool.Exec(ctx, `insert into identity.oauth_clients (name, redirect_uris) values ('c', '{}')`); err != nil {
 		t.Fatal(err)
 	}
+	if n := count(t, pool, `select count(*) from identity.oauth_clients where application_type = 'native'`); n != 1 {
+		t.Errorf("a client without application_type is not native: %d", n)
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.oauth_clients (name, redirect_uris, application_type) values ('c', '{}', 'desktop')`); err == nil {
+		t.Error("an unknown application_type was accepted")
+	}
 	if _, err := pool.Exec(ctx, `insert into identity.oauth_tokens (hash, grant_id, kind, expires_at)
 	  values ('h', '00000000-0000-4000-8000-000000000001', 'other', now())`); err == nil {
 		t.Error("a token of an unknown kind (or an unknown chain) was accepted")

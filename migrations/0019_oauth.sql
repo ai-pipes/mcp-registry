@@ -9,6 +9,7 @@ create table identity.oauth_clients (
   name text not null,
   client_uri text,
   redirect_uris text[] not null,
+  application_type text not null default 'native' check (application_type in ('native', 'web')),
   created_at timestamptz not null default now(),
   last_granted_at timestamptz
 );

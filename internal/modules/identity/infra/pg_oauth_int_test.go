@@ -113,12 +113,12 @@ func TestOAuthClientsAndRequests(t *testing.T) {
 	f := newOAuthFixture(t)
 	c := must(f.a.OAuth.FindClient(ctx, f.client))
 	if c == nil || c.ID != f.client || c.Name != "Claude Code" || c.ClientURI != "https://example.com" ||
-		!slices.Equal(c.RedirectURIs, []string{"http://127.0.0.1/callback"}) || c.LastGrantedAt != nil || c.CreatedAt.IsZero() {
+		!slices.Equal(c.RedirectURIs, []string{"http://127.0.0.1/callback"}) || c.ApplicationType != "native" || c.LastGrantedAt != nil || c.CreatedAt.IsZero() {
 		t.Fatalf("client %+v", c)
 	}
 	reg := must(domain.NewClientRegistration("", []string{"https://app.example/cb"}, "", "web"))
 	bare := must(f.a.OAuth.RegisterClient(ctx, reg))
-	if c := must(f.a.OAuth.FindClient(ctx, bare)); c == nil || c.Name != "MCP client" || c.ClientURI != "" {
+	if c := must(f.a.OAuth.FindClient(ctx, bare)); c == nil || c.Name != "MCP client" || c.ClientURI != "" || c.ApplicationType != "web" {
 		t.Fatalf("bare client %+v", c)
 	}
 	for _, id := range []string{noSuchID, "not-a-uuid", ""} {
@@ -258,25 +258,69 @@ func TestRedeemOfAnExpiredCodeCreatesNothing(t *testing.T) {
 	}
 }
 
-// A code whose person was disabled is consumed and starts no chain; an error of issue keeps the
-// code for the next attempt and stores nothing.
-func TestRedeemRefusesADisabledPersonAndKeepsTheCodeOnAnIssueError(t *testing.T) {
+// A code whose person was disabled is consumed and starts no chain.
+func TestRedeemRefusesADisabledPerson(t *testing.T) {
 	ctx := context.Background()
 	f := newOAuthFixture(t)
 	f.issueCode(t, "req-1", "code-1", t0.Add(domain.AuthCodeTTL))
-	boom := errors.New("pkce refused")
-	if g, err := f.a.OAuth.Redeem(ctx, "code-1", t0, func(app.OAuthCode) (app.TokenPair, error) { return app.TokenPair{}, boom }, nil); !errors.Is(err, boom) || g != nil {
-		t.Fatalf("issue error: %v %v", g, err)
-	}
-	if n := f.count(t, `select count(*) from identity.oauth_codes`); n != 1 {
-		t.Fatalf("codes after an issue error %d", n)
-	}
 	sqlExec(t, f.pool, `update identity.users set disabled = true where id = $1`, f.u.ID)
 	if g, err := f.a.OAuth.Redeem(ctx, "code-1", t0, issuing(pairOf("one")), nil); err != nil || g != nil {
 		t.Fatalf("redeem for a disabled person: %v %v", g, err)
 	}
 	if n := f.count(t, `select (select count(*) from identity.oauth_grants) + (select count(*) from identity.oauth_codes)`); n != 0 {
 		t.Fatalf("rows left %d", n)
+	}
+}
+
+// A code is strictly one-time: a redemption that issue refuses (another client, another redirect
+// URI, a wrong verifier) still consumes it, and the next presentation finds nothing.
+func TestRedeemConsumesTheCodeOnAFailedVerifier(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	f.issueCode(t, "req-1", "code-1", t0.Add(domain.AuthCodeTTL))
+	boom := errors.New("pkce refused")
+	audited := false
+	g, err := f.a.OAuth.Redeem(ctx, "code-1", t0, func(app.OAuthCode) (app.TokenPair, error) { return app.TokenPair{}, boom },
+		func(app.OAuthGrant) []kernel.AuditEntry { audited = true; return nil })
+	if !errors.Is(err, boom) || g != nil || audited {
+		t.Fatalf("issue error: %v %v audited %v", g, err, audited)
+	}
+	if n := f.count(t, `select (select count(*) from identity.oauth_codes) + (select count(*) from identity.oauth_grants) + (select count(*) from identity.oauth_tokens)`); n != 0 {
+		t.Fatalf("rows left after a refused redemption %d", n)
+	}
+	called := false
+	if g, err := f.a.OAuth.Redeem(ctx, "code-1", t0, func(app.OAuthCode) (app.TokenPair, error) { called = true; return pairOf("one"), nil }, nil); err != nil || g != nil || called {
+		t.Fatalf("the right verifier after a refused one: %v %v issue called %v", g, err, called)
+	}
+}
+
+// Two concurrent redemptions of one code: exactly one starts a chain, the other gets nil.
+func TestRedeemConcurrentlyStartsOneChain(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	f.issueCode(t, "req-1", "code-1", t0.Add(domain.AuthCodeTTL))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	got := make([]*app.OAuthGrant, 2)
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got[i], errs[i] = f.a.OAuth.Redeem(ctx, "code-1", t0, func(app.OAuthCode) (app.TokenPair, error) {
+				time.Sleep(100 * time.Millisecond)
+				return pairOf([]string{"a", "b"}[i]), nil
+			}, nil)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || (got[0] == nil) == (got[1] == nil) {
+		t.Fatalf("redemptions %v %v, errors %v %v", got[0], got[1], errs[0], errs[1])
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_grants`); n != 1 {
+		t.Fatalf("chains %d", n)
 	}
 }
 
@@ -523,7 +567,7 @@ func TestPruneUnusedClients(t *testing.T) {
 	stale := f.register(t, "Stale")
 	fresh := f.register(t, "Fresh")
 	sqlExec(t, f.pool, `update identity.oauth_clients set created_at = now() - interval '25 hours' where id in ($1, $2)`, stale, used)
-	if err := f.a.OAuth.Prune(ctx, time.Now()); err != nil {
+	if err := f.a.OAuth.Prune(ctx, time.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]bool{used: true, stale: false, fresh: true} {
@@ -554,7 +598,7 @@ func TestOAuthPruneDeletesWhatIsDeadInBatches(t *testing.T) {
 	f.issueCode(t, "req-c2", "c-live", t0.Add(time.Hour))
 
 	s := &pgOAuthStore{pool: f.pool, batch: 2}
-	if err := s.Prune(ctx, t0); err != nil {
+	if err := s.Prune(ctx, t0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.count(t, `select count(*) from identity.oauth_tokens where hash like 'old-%'`); n != 0 {
@@ -580,7 +624,7 @@ func TestOAuthPruneDeletesWhatIsDeadInBatches(t *testing.T) {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := s.Prune(cctx, t0.Add(1000*time.Hour)); err == nil {
+	if err := s.Prune(cctx, t0.Add(1000*time.Hour), 0); err == nil {
 		t.Fatal("a cancelled prune reported success")
 	}
 }
@@ -641,5 +685,37 @@ func TestAuditViaOAuthIsAccepted(t *testing.T) {
 	rows := auditRows(t, f.pool)
 	if len(rows) != 1 || rows[0].Via == nil || *rows[0].Via != "oauth" {
 		t.Fatalf("records %+v", rows)
+	}
+}
+
+// With a maximum session, Prune also drops every chain started that long ago or earlier, with its
+// tokens; a younger chain stays. Without one (0) no chain goes for its age.
+func TestPruneDropsChainsOlderThanTheMaxSession(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	old := f.redeemed(t, "old")
+	young := f.redeemed(t, "young")
+	sqlExec(t, f.pool, `update identity.oauth_grants set started_at = $2 where id = $1`, old.ID, t0.Add(-30*24*time.Hour))
+	if err := f.a.OAuth.Prune(ctx, t0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_grants`); n != 2 {
+		t.Fatalf("chains after a prune without a maximum session %d", n)
+	}
+	s := &pgOAuthStore{pool: f.pool, batch: 1}
+	if err := s.Prune(ctx, t0, 30*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_grants where id = $1`, old.ID); n != 0 {
+		t.Fatal("a chain as old as the maximum session was kept")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_tokens where grant_id = $1`, old.ID); n != 0 {
+		t.Fatal("the old chain's tokens were kept")
+	}
+	if acc := must(f.a.OAuth.FindAccess(ctx, "access-young")); acc == nil || acc.GrantID != young.ID {
+		t.Fatal("a younger chain was pruned")
+	}
+	if n := f.count(t, `select count(*) from identity.oauth_tokens where hash = 'refresh-young'`); n != 1 {
+		t.Fatal("a younger chain's refresh token was pruned")
 	}
 }

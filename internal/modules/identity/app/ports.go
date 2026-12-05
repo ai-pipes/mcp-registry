@@ -331,7 +331,9 @@ type OAuthClient struct {
 	Name         string
 	ClientURI    string // empty: none
 	RedirectURIs []string
-	CreatedAt    time.Time
+	// ApplicationType is native or web (RFC 7591 / OpenID Connect registration).
+	ApplicationType string
+	CreatedAt       time.Time
 	// LastGrantedAt is the last time a person allowed it; nil: never (Prune removes it after
 	// domain.UnusedClientTTL).
 	LastGrantedAt *time.Time
@@ -443,10 +445,12 @@ type OAuthStore interface {
 	// allow is true.
 	Decide(ctx context.Context, idHash string, allow bool, code *OAuthCode, audit []kernel.AuditEntry) (bool, error)
 	// Redeem consumes the code and creates the grant with its first token pair, one transaction.
-	// nil, and no grant, when the code is unknown or already redeemed; an expired code, or one
-	// whose person is gone or disabled, is consumed and creates nothing (nil). issue gets the code
-	// (to check client, redirect URI and PKCE) and makes the pair; its error rolls everything back
-	// (the code stays) and is Redeem's error. audit is called with the stored grant.
+	// A code is strictly one-time: whatever the outcome, the code is consumed (of two concurrent
+	// redemptions exactly one gets it, the other nil). nil, and no grant, when the code is unknown
+	// or already redeemed; an expired code, or one whose person is gone or disabled, creates nothing
+	// (nil). issue gets the code (to check client, redirect URI and PKCE) and makes the pair; its
+	// error creates nothing, still consumes the code and is Redeem's error. A failure of the store
+	// itself rolls back (the code stays). audit is called with the stored grant.
 	Redeem(ctx context.Context, codeHash string, now time.Time, issue func(OAuthCode) (TokenPair, error), audit kernel.AuditFor[OAuthGrant]) (*OAuthGrant, error)
 	// Refresh locks the refresh row for update, judges it with judge, and rotates or revokes the chain.
 	// The chain row is locked first, then the token row, so two refreshes of one token run one after
@@ -469,10 +473,10 @@ type OAuthStore interface {
 	// RevokeGrant revokes one live chain of the person; false, and nothing written (no audit
 	// either), when there is no such live chain of theirs.
 	RevokeGrant(ctx context.Context, userID, grantID string, audit []kernel.AuditEntry) (bool, error)
-	// Prune deletes, in batches: expired requests, codes and access tokens, revoked chains (with
-	// their tokens), and clients never granted that were registered domain.UnusedClientTTL or more
-	// before now.
-	Prune(ctx context.Context, now time.Time) error
+	// Prune deletes, in batches: expired requests, codes and access tokens, chains revoked or
+	// started at or before now - maxSession (with their tokens; no age limit when maxSession <= 0),
+	// and clients never granted that were registered domain.UnusedClientTTL or more before now.
+	Prune(ctx context.Context, now time.Time, maxSession time.Duration) error
 }
 
 // Deps is everything the identity use cases need.
@@ -485,13 +489,16 @@ type Deps struct {
 	PendingLogins PendingLoginRepository
 	LoginLinks    LoginLinkRepository
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
-	OAuth        OAuthStore
-	OIDC         OIDCProvider
-	Policy       domain.GroupPolicy
-	Hasher       Hasher
-	Random       Random
-	TokenLimiter RateLimiter
-	LinkLimiter  RateLimiter
+	OAuth OAuthStore
+	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
+	// are pruned. 0: no age limit.
+	OAuthMaxSession time.Duration
+	OIDC            OIDCProvider
+	Policy          domain.GroupPolicy
+	Hasher          Hasher
+	Random          Random
+	TokenLimiter    RateLimiter
+	LinkLimiter     RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
 	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past

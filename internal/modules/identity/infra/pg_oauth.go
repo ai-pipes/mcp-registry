@@ -34,8 +34,9 @@ var errIncompletePair = errors.New("oauth: a token pair without its hashes")
 
 func (r *pgOAuthStore) RegisterClient(ctx context.Context, c domain.ClientRegistration) (string, error) {
 	var id string
-	err := r.pool.QueryRow(ctx, `insert into identity.oauth_clients (name, client_uri, redirect_uris)
-      values ($1, nullif($2, ''), $3) returning id::text`, c.Name, c.ClientURI, c.RedirectURIs).Scan(&id)
+	err := r.pool.QueryRow(ctx, `insert into identity.oauth_clients (name, client_uri, redirect_uris, application_type)
+      values ($1, nullif($2, ''), $3, coalesce(nullif($4, ''), 'native')) returning id::text`,
+		c.Name, c.ClientURI, c.RedirectURIs, c.ApplicationType).Scan(&id)
 	return id, err
 }
 
@@ -45,8 +46,9 @@ func (r *pgOAuthStore) FindClient(ctx context.Context, id string) (*app.OAuthCli
 	}
 	var c app.OAuthClient
 	var created time.Time
-	err := r.pool.QueryRow(ctx, `select id::text, name, coalesce(client_uri, ''), redirect_uris, created_at, last_granted_at
-      from identity.oauth_clients where id = $1`, id).Scan(&c.ID, &c.Name, &c.ClientURI, &c.RedirectURIs, &created, &c.LastGrantedAt)
+	err := r.pool.QueryRow(ctx, `select id::text, name, coalesce(client_uri, ''), redirect_uris, application_type, created_at, last_granted_at
+      from identity.oauth_clients where id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.ClientURI, &c.RedirectURIs, &c.ApplicationType, &created, &c.LastGrantedAt)
 	c.CreatedAt, c.LastGrantedAt = created.UTC(), utcPtr(c.LastGrantedAt)
 	return one(c, err)
 }
@@ -113,12 +115,15 @@ func (r *pgOAuthStore) Decide(ctx context.Context, idHash string, allow bool, co
 	return err == nil, err
 }
 
-// Redeem deletes the code (one statement: two redemptions give it to exactly one) and, while it
-// is unexpired and its person exists and is not disabled (their row locked FOR SHARE, as a token
-// insert locks it, so a concurrent DisableTx either commits first or deletes the new chain after
-// this commits), creates the chain with the pair issue makes and writes the audit records.
+// Redeem deletes the code (one statement: two redemptions give it to exactly one; the second
+// waits for the first's commit and then finds no row) and, while it is unexpired and its person
+// exists and is not disabled (their row locked FOR SHARE, as a token insert locks it, so a
+// concurrent DisableTx either commits first or deletes the new chain after this commits), creates
+// the chain with the pair issue makes and writes the audit records. When issue refuses, the
+// transaction commits the delete alone and the refusal is returned: a code is strictly one-time.
 func (r *pgOAuthStore) Redeem(ctx context.Context, codeHash string, now time.Time, issue func(app.OAuthCode) (app.TokenPair, error), audit kernel.AuditFor[app.OAuthGrant]) (*app.OAuthGrant, error) {
 	var stored *app.OAuthGrant
+	var refused error
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var c app.OAuthCode
 		var exp time.Time
@@ -145,7 +150,8 @@ func (r *pgOAuthStore) Redeem(ctx context.Context, codeHash string, now time.Tim
 		}
 		pair, err := issue(c)
 		if err != nil {
-			return err
+			refused = err
+			return nil // commit the delete: the code is spent
 		}
 		g := app.OAuthGrant{UserID: c.UserID, ClientID: c.ClientID, Scope: c.Scope, Resource: c.Resource}
 		var started time.Time
@@ -169,6 +175,9 @@ func (r *pgOAuthStore) Redeem(ctx context.Context, codeHash string, now time.Tim
 	}
 	if err != nil {
 		return nil, err
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	return stored, nil
 }
@@ -381,19 +390,27 @@ func (r *pgOAuthStore) RevokeGrant(ctx context.Context, userID, grantID string, 
 }
 
 // pruneStep is one delete of Prune: one batch of at most $1 rows, dead at $2 when the step has a
-// cutoff.
+// cutoff. A step whose cutoff reports false is skipped.
 type pruneStep struct {
 	sql    string
-	cutoff func(now time.Time) time.Time // nil: the step needs no time
+	cutoff func(now time.Time, maxSession time.Duration) (time.Time, bool) // nil: the step needs no time
 }
 
-func atNow(now time.Time) time.Time { return now }
+func atNow(now time.Time, _ time.Duration) (time.Time, bool) { return now, true }
 
-func unusedClientCutoff(now time.Time) time.Time { return now.Add(-domain.UnusedClientTTL) }
+func unusedClientCutoff(now time.Time, _ time.Duration) (time.Time, bool) {
+	return now.Add(-domain.UnusedClientTTL), true
+}
 
-// pruneSteps are the deletes of Prune. The tokens of revoked chains go before the chains, so no
-// statement cascades to an unbounded number of rows; a client nobody allowed goes once it was
-// registered domain.UnusedClientTTL ago, its pending requests with it.
+// sessionCutoff is the start of the oldest chain still alive; no cutoff without a maximum session.
+func sessionCutoff(now time.Time, maxSession time.Duration) (time.Time, bool) {
+	return now.Add(-maxSession), maxSession > 0
+}
+
+// pruneSteps are the deletes of Prune. The tokens of dead chains (revoked, or started a maximum
+// session ago) go before the chains, so no statement cascades to an unbounded number of rows; a
+// client nobody allowed goes once it was registered domain.UnusedClientTTL ago, its pending
+// requests with it.
 var pruneSteps = []pruneStep{
 	{`delete from identity.oauth_requests where id in (
 		select id from identity.oauth_requests where expires_at <= $2 limit $1)`, atNow},
@@ -406,19 +423,29 @@ var pruneSteps = []pruneStep{
 		where g.revoked_at is not null limit $1)`, nil},
 	{`delete from identity.oauth_grants where id in (
 		select id from identity.oauth_grants where revoked_at is not null limit $1)`, nil},
+	{`delete from identity.oauth_tokens where hash in (
+		select t.hash from identity.oauth_tokens t join identity.oauth_grants g on g.id = t.grant_id
+		where g.started_at <= $2 limit $1)`, sessionCutoff},
+	{`delete from identity.oauth_grants where id in (
+		select id from identity.oauth_grants where started_at <= $2 limit $1)`, sessionCutoff},
 	{`delete from identity.oauth_clients where id in (
 		select id from identity.oauth_clients where last_granted_at is null and created_at <= $2 limit $1)`, unusedClientCutoff},
 }
 
 // Prune runs each delete in batches of r.batch rows until a batch comes short; a cancelled context
 // stops it between batches.
-func (r *pgOAuthStore) Prune(ctx context.Context, now time.Time) error {
+func (r *pgOAuthStore) Prune(ctx context.Context, now time.Time, maxSession time.Duration) error {
 	for _, s := range pruneSteps {
-		if _, err := kernel.InBatches(ctx, r.batch, func(ctx context.Context, limit int) (int64, error) {
-			args := []any{limit}
-			if s.cutoff != nil {
-				args = append(args, us(s.cutoff(now)))
+		args := []any{0}
+		if s.cutoff != nil {
+			at, ok := s.cutoff(now, maxSession)
+			if !ok {
+				continue
 			}
+			args = append(args, us(at))
+		}
+		if _, err := kernel.InBatches(ctx, r.batch, func(ctx context.Context, limit int) (int64, error) {
+			args[0] = limit
 			tag, err := r.pool.Exec(ctx, s.sql, args...)
 			return tag.RowsAffected(), err
 		}); err != nil {
