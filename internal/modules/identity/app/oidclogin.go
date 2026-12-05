@@ -109,6 +109,9 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeInvalidState, "the identity provider rejected the login")
 	}
+	// The reserved local: names never come from the provider: dropped before the policy judges the
+	// groups and before they are stored (a local group's members are the gateway's own table).
+	claims = domain.ClaimGroups(claims)
 
 	existing, err := deps.Users.FindBySub(ctx, claims.Sub)
 	if err != nil {

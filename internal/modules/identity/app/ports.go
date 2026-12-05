@@ -268,9 +268,68 @@ type LoginLinkRepository interface {
 	DeleteExpired(ctx context.Context, now time.Time) (int, error)
 }
 
+// LocalGroup is a local group as stored, with its members (by name, then id).
+type LocalGroup struct {
+	ID        string
+	Name      string
+	CreatedAt time.Time
+	Members   []GroupMember // never nil
+}
+
+// GroupMember is a member of a local group: a person or a service account.
+type GroupMember struct {
+	ID   string
+	Name string
+	Kind domain.Kind
+}
+
+// MembersReplaced is what a replacement of a group's members stored: the group's name and the ids
+// it added and removed (domain.MembershipChange).
+type MembersReplaced struct {
+	Name    string
+	Added   []string
+	Removed []string
+}
+
+// MemberAdded is what GroupRepository.AddMember stored: the group (created now or not) and whether
+// the person was not a member yet.
+type MemberAdded struct {
+	GroupID string
+	Name    string
+	Created bool
+	Added   bool
+}
+
+// GroupRepository stores local groups (identity.local_groups) and their members
+// (identity.local_group_members). A user's local groups are read with the user (UserRepository).
+type GroupRepository interface {
+	// Create stores a group named name (already domain.LocalGroupName) created at at; created is
+	// false, and nothing is written, when the name is taken.
+	Create(ctx context.Context, name string, at time.Time, audit AuditFor[LocalGroup]) (g LocalGroup, created bool, err error)
+	// Delete removes the group and every membership of it; found is false, and nothing is written,
+	// when there is no such group. audit is called with the deleted group (no members).
+	Delete(ctx context.Context, id string, audit AuditFor[LocalGroup]) (found bool, err error)
+	// List returns every group with its members, by name.
+	List(ctx context.Context) ([]LocalGroup, error)
+	// SetMembers replaces the group's members with userIDs (no repeats) in one transaction that
+	// locks the group: an unknown group is the domain error not_found `group not found`, an id of
+	// userIDs that is neither a person nor a service account the domain error invalid_input
+	// `members: unknown user <id>` (the first one, in the order given); either writes nothing.
+	// audit is called with what changed, also when nothing did.
+	SetMembers(ctx context.Context, id string, userIDs []string, audit AuditFor[MembersReplaced]) (MembersReplaced, error)
+	// AddMember adds userID to the group named name, creating the group (at at) when there is none,
+	// in one transaction; a member already is left as they are. audit is called with what it stored.
+	AddMember(ctx context.Context, name, userID string, at time.Time, audit AuditFor[MemberAdded]) (MemberAdded, error)
+	// KnownGroups is every local group's name and every group of an enabled person or service
+	// account (without the reserved local: names), sorted, without repeats, at most limit.
+	KnownGroups(ctx context.Context, limit int) ([]string, error)
+}
+
 // Deps is everything the identity use cases need.
 type Deps struct {
-	Users         UserRepository
+	Users UserRepository
+	// Groups stores the local groups.
+	Groups        GroupRepository
 	Tokens        TokenRepository
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository

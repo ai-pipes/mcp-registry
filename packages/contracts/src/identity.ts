@@ -100,3 +100,36 @@ export type CreateServiceAccountRequest = z.infer<typeof CreateServiceAccountReq
 /** `PUT /api/users/:id/groups` (admin): the groups of a service account, replaced whole. */
 export const SetGroupsRequest = z.object({ groups: z.array(z.string()).max(50) });
 export type SetGroupsRequest = z.infer<typeof SetGroupsRequest>;
+
+/** A member of a local group: a person or a service account. */
+export const LocalGroupMember = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(['person', 'service']),
+});
+export type LocalGroupMember = z.infer<typeof LocalGroupMember>;
+
+/** A local group (`local:<name>`), kept by the gateway: its members get its name among their groups. */
+export const LocalGroup = z.object({
+  id: z.string(),
+  name: z.string(),
+  members: z.array(LocalGroupMember),
+  createdAt: z.string(),
+});
+export type LocalGroup = z.infer<typeof LocalGroup>;
+
+/** `GET /api/groups` (admin): every local group, by name. */
+export const LocalGroupList = z.array(LocalGroup);
+export type LocalGroupList = z.infer<typeof LocalGroupList>;
+
+/** `POST /api/groups` (admin): `local:` and lower-case words joined by dashes, at most 100 characters. */
+export const CreateGroupRequest = z.object({ name: z.string().trim().min(1).max(100) });
+export type CreateGroupRequest = z.infer<typeof CreateGroupRequest>;
+
+/** `PUT /api/groups/:id/members` (admin): the members (people and service accounts), replaced whole. */
+export const SetMembersRequest = z.object({ userIds: z.array(z.string()).max(1000) });
+export type SetMembersRequest = z.infer<typeof SetMembersRequest>;
+
+/** `GET /api/groups/known` (admin): the local groups and the groups people and service accounts have, sorted. */
+export const KnownGroups = z.array(z.string());
+export type KnownGroups = z.infer<typeof KnownGroups>;

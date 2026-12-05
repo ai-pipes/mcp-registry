@@ -136,6 +136,9 @@ type ProvisionInput struct {
 	Sub  string
 	Name string
 	Role RoleChoice
+	// LocalGroups are local groups (domain.LocalGroupName) the person is added to, each created
+	// when it does not exist; the person stays in every other local group.
+	LocalGroups []string
 }
 
 // ProvisionResult is what ProvisionUser reports.
@@ -149,12 +152,18 @@ type ProvisionResult struct {
 // would, with the login group or, with RoleAdmin, the admin group. It is idempotent by sub: an
 // existing person keeps their id, email and other groups, and a disabled person stays disabled. The
 // sub of a service account is refused (service_account).
-// Like the first login it stamps last_login_at with now, for an existing person too.
+// Like the first login it stamps last_login_at with now, for an existing person too. Then the
+// person joins in.LocalGroups (joinLocalGroups); a bad group name is refused before anything is
+// written.
 func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (ProvisionResult, error) {
 	sub := kernel.JSTrim(in.Sub)
 	name := kernel.JSTrim(in.Name)
 	if sub == "" || name == "" {
 		return ProvisionResult{}, domain.Err(domain.CodeInvalidInput, "sub and name must not be blank")
+	}
+	localGroups, err := localGroupNames(in.LocalGroups)
+	if err != nil {
+		return ProvisionResult{}, err
 	}
 	existing, err := deps.Users.FindBySub(ctx, sub)
 	if err != nil {
@@ -185,6 +194,9 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		}}, existing, viaCLI)
 	})
 	if err != nil {
+		return ProvisionResult{}, err
+	}
+	if err := joinLocalGroups(ctx, deps, stored.User.ID, localGroups); err != nil {
 		return ProvisionResult{}, err
 	}
 	return ProvisionResult{ID: stored.User.ID, Role: stored.User.Role, Created: created}, nil
