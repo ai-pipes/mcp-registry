@@ -16,8 +16,7 @@ const metricsPort = 9464
 
 // TestPlatformMetrics judges METRICS_PORT on a stack that sets it and publishes that port: the
 // image under test serves GET /metrics there (the build information and a call counted by its
-// catalog server and outcome); the main port never serves metrics. The reference does not know the
-// variable: nothing answers on the port.
+// catalog server and outcome); the main port never serves metrics.
 func TestPlatformMetrics(t *testing.T) {
 	s := harness.Start(t, harness.Options{
 		Env:        map[string]string{"METRICS_PORT": "9464"},
@@ -31,7 +30,7 @@ func TestPlatformMetrics(t *testing.T) {
 		t.Fatalf("call_tool %s answered an error: %+v", e.ref("echo"), res.Content)
 	}
 
-	// The main port: /metrics is no metrics endpoint on either image (the plain 404 of an unknown path).
+	// The main port: /metrics is no metrics endpoint (the plain 404 of an unknown path).
 	onMain := s.Anonymous().Do(t, "GET", "/metrics", nil)
 	if onMain.Status != 404 || string(onMain.Body) != "Not found" {
 		t.Errorf("GET /metrics on the main port: %d %.200q, want the plain 404", onMain.Status, onMain.Body)
@@ -39,15 +38,6 @@ func TestPlatformMetrics(t *testing.T) {
 
 	client := harness.NewHTTPClient(nil)
 	url := s.PortURL(metricsPort) + "/metrics"
-	if !s.Fixed(harness.DevMetricsEndpoint) {
-		// The reference: no listener behind the published port, so no HTTP answer at all.
-		res, err := client.Get(url)
-		if err == nil {
-			_ = res.Body.Close()
-			t.Fatalf("GET %s answered %d: the reference has no metrics listener", url, res.StatusCode)
-		}
-		return
-	}
 
 	var version struct {
 		Version string `json:"version"`

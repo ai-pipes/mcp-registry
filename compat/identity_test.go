@@ -192,17 +192,11 @@ func TestIdentityOIDC(t *testing.T) {
 			return auditRows(t, s, "where target = $1 and action in ('user.create', 'user.role_changed', 'user.groups_changed') order by id", id)
 		}
 		// expectChanges judges the records written since the earlier ones: each by the person about
-		// themselves, with the given action and meta (audit-login-changes); the reference writes none.
+		// themselves, with the given action and meta (audit-login-changes).
 		seen := 0
 		expectChanges := func(t *testing.T, step string, want ...auditEntry) {
 			t.Helper()
 			got := changes(t)
-			if !s.Fixed(harness.DevAuditLoginChanges) {
-				if len(got) != 0 {
-					t.Fatalf("%s: the reference wrote sign-in change records %+v", step, got)
-				}
-				return
-			}
 			if len(got) != seen+len(want) {
 				t.Fatalf("%s: %d new change records %+v, want %d", step, len(got)-seen, got[seen:], len(want))
 			}
@@ -1799,22 +1793,18 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("32nd failure: %d %s", r.Status, r.Body)
 		}
 		locks := auditRows(t, s, "where action = 'auth.token_ip_locked' order by id")[locksBefore:]
-		if s.Fixed(harness.DevAuditLoginChanges) {
-			// The failure that locked the address is recorded once: nobody as actor or target, the
-			// lock in the meta, the address (the one the trusted proxy added) as the record's ip.
-			if len(locks) != 1 || locks[0].ActorID != nil || locks[0].Target != nil ||
-				!reflect.DeepEqual(locks[0].Meta, map[string]any{"retryAfterSec": float64(60)}) {
-				t.Fatalf("auth.token_ip_locked records of the lock: %+v, want one {retryAfterSec: 60} without actor or target", locks)
-			}
-			var lockedIP *string
-			if err := s.DB.QueryRow(t.Context(), `select host(ip) from platform.audit_log where id = $1::bigint`, locks[0].ID).Scan(&lockedIP); err != nil {
-				t.Fatal(err)
-			}
-			if lockedIP == nil || *lockedIP != ip {
-				t.Fatalf("auth.token_ip_locked ip = %v, want %s", lockedIP, ip)
-			}
-		} else if len(locks) != 0 {
-			t.Fatalf("the reference recorded the token lockout: %+v", locks)
+		// The failure that locked the address is recorded once: nobody as actor or target, the
+		// lock in the meta, the address (the one the trusted proxy added) as the record's ip.
+		if len(locks) != 1 || locks[0].ActorID != nil || locks[0].Target != nil ||
+			!reflect.DeepEqual(locks[0].Meta, map[string]any{"retryAfterSec": float64(60)}) {
+			t.Fatalf("auth.token_ip_locked records of the lock: %+v, want one {retryAfterSec: 60} without actor or target", locks)
+		}
+		var lockedIP *string
+		if err := s.DB.QueryRow(t.Context(), `select host(ip) from platform.audit_log where id = $1::bigint`, locks[0].ID).Scan(&lockedIP); err != nil {
+			t.Fatal(err)
+		}
+		if lockedIP == nil || *lockedIP != ip {
+			t.Fatalf("auth.token_ip_locked ip = %v, want %s", lockedIP, ip)
 		}
 		if r := identityMCPInitialize(t, anon, good, identityForwarded(ip)); r.Status != 200 {
 			t.Fatalf("a valid token from the locked-out address: %d %s", r.Status, r.Body)

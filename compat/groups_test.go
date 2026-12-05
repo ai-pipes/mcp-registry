@@ -2,13 +2,11 @@
 
 package compat_test
 
-// Local groups (decided local-groups): groups the gateway keeps itself, named local:<words>, whose
-// members get the name among their groups, so server access lists name it like a provider group.
-// Admins manage them under /api/groups, the operator adds a person with create-user --group, and a
-// local: name from the identity provider's claim or among a service account's groups is not a
-// group (it could otherwise be forged at the provider). The reference (2.2.1) knows none of it:
-// /api/groups is an unknown path, --group a bad invocation, and a local: name from the claim is a
-// group like any other.
+// Local groups (decided local-groups, the reference behaviour since 2.3.0): groups the gateway
+// keeps itself, named local:<words>, whose members get the name among their groups, so server
+// access lists name it like a provider group. Admins manage them under /api/groups, the operator
+// adds a person with create-user --group, and a local: name from the identity provider's claim or
+// among a service account's groups is not a group (it could otherwise be forged at the provider).
 
 import (
 	"slices"
@@ -37,7 +35,6 @@ func TestLocalGroups(t *testing.T) {
 	s := harness.Start(t, harness.Options{OIDC: idp})
 	admin := s.Admin(t)
 	adminID := whoami(t, admin).UserID
-	fixed := s.Fixed(harness.DevLocalGroups)
 
 	up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})
 	slug := harness.Unique("lg")
@@ -67,15 +64,6 @@ func TestLocalGroups(t *testing.T) {
 
 	t.Run("an admin creates a local group and makes the member a member: the server opens to them", func(t *testing.T) {
 		r := admin.Do(t, "POST", "/api/groups", map[string]string{"name": " LOCAL:Ops "})
-		if !fixed {
-			if r.Status != 404 {
-				t.Fatalf("POST /api/groups on the reference: %d %s", r.Status, r.Body)
-			}
-			if visible(t, "the member", memberToken) {
-				t.Fatal("the reference opened a local: group's server to a member")
-			}
-			return
-		}
 		if r.Status != 201 {
 			t.Fatalf("POST /api/groups: %d %s", r.Status, r.Body)
 		}
@@ -132,11 +120,8 @@ func TestLocalGroups(t *testing.T) {
 			{"GET", "/api/groups"}, {"POST", "/api/groups"}, {"GET", "/api/groups/known"},
 		} {
 			r := member.Do(t, c.method, c.path, map[string]string{"name": "local:x"})
-			if fixed && (r.Status != 403 || errorCode(t, r) != "forbidden|admin only") {
+			if r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
 				t.Fatalf("%s %s: %d %s", c.method, c.path, r.Status, r.Body)
-			}
-			if !fixed && r.Status != 404 {
-				t.Fatalf("%s %s on the reference: %d %s", c.method, c.path, r.Status, r.Body)
 			}
 		}
 	})
@@ -144,13 +129,6 @@ func TestLocalGroups(t *testing.T) {
 	t.Run("create-user --group adds the person to a local group", func(t *testing.T) {
 		sub := harness.Unique("lg-cli")
 		r := s.CLI(t, "", "create-user", "--sub", sub, "--name", "Cli Person", "--group", "local:ops")
-		if !fixed {
-			cliExpectUsage(t, "create-user --group on the reference", r)
-			if r.Code != 2 {
-				t.Fatalf("create-user --group: %+v", r)
-			}
-			return
-		}
 		if r.Code != 0 || !strings.HasPrefix(r.Stdout, "created member \"Cli Person\" (sub "+sub+", id ") {
 			t.Fatalf("create-user --group: %+v", r)
 		}
@@ -175,15 +153,11 @@ func TestLocalGroups(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen := visible(t, "the person whose claim names local:ops", c.Token(t, "idp"))
-		if fixed {
-			if slices.Contains(me.Groups, "local:ops") || slices.Contains(stored, "local:ops") || seen {
-				t.Fatalf("the claim's local:ops counted: me %v, stored %v, sees the server %v", me.Groups, stored, seen)
-			}
-		} else if !slices.Contains(me.Groups, "local:ops") || !slices.Contains(stored, "local:ops") || !seen {
-			t.Fatalf("on the reference the claim's local:ops is a group: me %v, stored %v, sees the server %v", me.Groups, stored, seen)
+		if slices.Contains(me.Groups, "local:ops") || slices.Contains(stored, "local:ops") || seen {
+			t.Fatalf("the claim's local:ops counted: me %v, stored %v, sees the server %v", me.Groups, stored, seen)
 		}
 		// The dropped name is no change of the person's groups (audit-login-changes).
-		if e := cliAudit(t, s, "user.groups_changed", id); fixed && len(e) != 0 {
+		if e := cliAudit(t, s, "user.groups_changed", id); len(e) != 0 {
 			t.Fatalf("user.groups_changed for a dropped local: name: %+v", e)
 		}
 	})
@@ -198,24 +172,15 @@ func TestLocalGroups(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := admin.Do(t, "PUT", "/api/users/"+id+"/groups", map[string]any{"groups": []string{"dev", "local:ops"}})
-		if fixed {
-			if !slices.Equal(groups, []string{"ops"}) {
-				t.Fatalf("create-service-account stored %v", groups)
-			}
-			if r.Status != 422 || errorCode(t, r) != "invalid_request|groups: local groups are managed under /admin/groups" {
-				t.Fatalf("PUT groups with a local: name: %d %s", r.Status, r.Body)
-			}
-			return
+		if !slices.Equal(groups, []string{"ops"}) {
+			t.Fatalf("create-service-account stored %v", groups)
 		}
-		if !slices.Equal(groups, []string{"ops", "local:ops"}) || r.Status != 204 {
-			t.Fatalf("on the reference: stored %v, PUT groups %d %s", groups, r.Status, r.Body)
+		if r.Status != 422 || errorCode(t, r) != "invalid_request|groups: local groups are managed under /admin/groups" {
+			t.Fatalf("PUT groups with a local: name: %d %s", r.Status, r.Body)
 		}
 	})
 
 	t.Run("leaving the group, and deleting it, closes the server", func(t *testing.T) {
-		if !fixed {
-			return
-		}
 		if r := admin.Do(t, "PUT", "/api/groups/"+groupID+"/members", map[string]any{"userIds": []string{}}); r.Status != 204 {
 			t.Fatalf("PUT members: %d %s", r.Status, r.Body)
 		}

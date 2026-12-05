@@ -114,6 +114,22 @@ func TestSummariesRequireTheirTwoTwoFields(t *testing.T) {
 	}
 }
 
+// An audit record requires the request context 2.3 added (ip, requestId, via), and a server's
+// access may name people (users) beside groups.
+func TestTheTwoThreeContractsRequireTheirFields(t *testing.T) {
+	old := `{"id":"1","at":"2026-12-05T00:00:00.000Z","actorId":null,"action":"a","target":null,"meta":{}`
+	if err := harness.ValidateSchema("AuditList", []byte(`[`+old+`,"ip":null,"requestId":null,"via":null}]`)); err != nil {
+		t.Fatalf("AuditList refuses ip, requestId and via: %v", err)
+	}
+	if harness.ValidateSchema("AuditList", []byte(`[`+old+`}]`)) == nil {
+		t.Fatal("AuditList accepts a record without ip, requestId and via")
+	}
+	users := []byte(`{"kind":"groups","groups":[],"users":["11111111-2222-4333-8444-555555555555"]}`)
+	if err := harness.ValidateSchema("AccessInput", users); err != nil {
+		t.Fatalf("AccessInput refuses users: %v", err)
+	}
+}
+
 func TestErrorNamesSchemaAndPath(t *testing.T) {
 	err := harness.ValidateSchema("ErrorBody", []byte(`{"error":{"code":1,"message":"y"}}`))
 	if err == nil || !strings.Contains(err.Error(), "ErrorBody") || !strings.Contains(err.Error(), "/error/code") {

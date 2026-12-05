@@ -2,10 +2,9 @@
 
 package compat_test
 
-// Access for named people (decided access-users): a server's access may name people by user id
-// (access.users) besides groups, so an admin can open a server to one person without a group for
-// them. groups may then be empty; an id nobody has is refused. The reference (2.2.1) knows only
-// groups: it ignores access.users and refuses groups [].
+// Access for named people (decided access-users, the reference behaviour since 2.3.0): a server's
+// access may name people by user id (access.users) besides groups, so an admin can open a server
+// to one person without a group for them. groups may then be empty; an id nobody has is refused.
 
 import (
 	"reflect"
@@ -21,8 +20,6 @@ import (
 func TestCatalogAccessUsers(t *testing.T) {
 	s := harness.Start(t, harness.Options{})
 	admin := s.Admin(t)
-	fixed := s.Fixed(harness.DevAccessUsers)
-	view := harness.ContractFor(s, "ServerView", harness.DevAccessUsers)
 
 	up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})
 	named := s.Member(t, harness.Unique("au-named"))
@@ -56,35 +53,11 @@ func TestCatalogAccessUsers(t *testing.T) {
 
 	t.Run("a server granted to one person: they see and call it, another member does not", func(t *testing.T) {
 		r := admin.Do(t, "POST", "/api/servers", body)
-		if !fixed {
-			// The reference reads only groups: [] is refused by the contract.
-			if r.Status != 422 {
-				t.Fatalf("POST on the reference: %d %s", r.Status, r.Body)
-			}
-			if got := errorCode(t, r); got != "invalid_request|access.groups: must have 1-100 items" {
-				t.Fatalf("POST on the reference: %s", got)
-			}
-			// Beside a group, access.users is ignored: the server is created for the group alone.
-			body["access"] = map[string]any{"kind": "groups", "groups": []string{"au-nobody"}, "users": []string{namedID}}
-			r = admin.Do(t, "POST", "/api/servers", body)
-			if r.Status != 201 {
-				t.Fatalf("POST with a group on the reference: %d %s", r.Status, r.Body)
-			}
-			var v catalogView
-			r.JSON(t, view, &v)
-			if want := map[string]any{"kind": "groups", "groups": []any{"au-nobody"}}; !reflect.DeepEqual(v.Access, want) {
-				t.Fatalf("access on the reference: %v", v.Access)
-			}
-			if visible(t, "the named member on the reference", named, namedToken) {
-				t.Fatal("the reference opened the server to a person by id")
-			}
-			return
-		}
 		if r.Status != 201 {
 			t.Fatalf("POST: %d %s", r.Status, r.Body)
 		}
 		var v catalogView
-		r.JSON(t, view, &v)
+		r.JSON(t, "ServerView", &v)
 		if want := map[string]any{"kind": "groups", "groups": []any{}, "users": []any{namedID}}; !reflect.DeepEqual(v.Access, want) {
 			t.Fatalf("access: %v", v.Access)
 		}
@@ -92,7 +65,7 @@ func TestCatalogAccessUsers(t *testing.T) {
 			t.Fatalf("GET access: %v", got.Access)
 		}
 		var list []catalogView
-		admin.Do(t, "GET", "/api/servers", nil).JSON(t, harness.ContractFor(s, "ServerList", harness.DevAccessUsers), &list)
+		admin.Do(t, "GET", "/api/servers", nil).JSON(t, "ServerList", &list)
 		if !visible(t, "the named member", named, namedToken) {
 			t.Fatal("the named member does not see the server")
 		}
@@ -102,9 +75,6 @@ func TestCatalogAccessUsers(t *testing.T) {
 	})
 
 	t.Run("an unknown person is refused and changes nothing", func(t *testing.T) {
-		if !fixed {
-			return // the reference has no people to refuse (the first step proved it ignores them)
-		}
 		before := catalogGet(t, admin, slug)
 		r := admin.Do(t, "PUT", "/api/servers/"+slug, catalogPutBody(before, func(b map[string]any) {
 			b["access"] = map[string]any{"kind": "groups", "groups": []string{}, "users": []string{namedID, ghost}}
@@ -122,9 +92,6 @@ func TestCatalogAccessUsers(t *testing.T) {
 	})
 
 	t.Run("taking the person off closes the server to them", func(t *testing.T) {
-		if !fixed {
-			return // the reference granted nobody by id
-		}
 		before := catalogGet(t, admin, slug)
 		r := admin.Do(t, "PUT", "/api/servers/"+slug, catalogPutBody(before, func(b map[string]any) {
 			b["access"] = map[string]any{"kind": "groups", "groups": []string{"au-nobody"}, "users": []string{}}
@@ -133,7 +100,7 @@ func TestCatalogAccessUsers(t *testing.T) {
 			t.Fatalf("PUT: %d %s", r.Status, r.Body)
 		}
 		var v catalogView
-		r.JSON(t, view, &v)
+		r.JSON(t, "ServerView", &v)
 		if want := map[string]any{"kind": "groups", "groups": []any{"au-nobody"}}; !reflect.DeepEqual(v.Access, want) {
 			t.Fatalf("access without people: %v", v.Access)
 		}

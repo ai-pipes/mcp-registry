@@ -585,7 +585,7 @@ func TestGatewayAuditAPI(t *testing.T) {
 				t.Fatalf("GET /api/audit?limit=500%s: %d %.300s", q, r.Status, r.Body)
 			}
 			var got []ctxEntry
-			r.JSON(t, harness.ContractFor(s, "AuditList", harness.DevAuditContext), &got)
+			r.JSON(t, "AuditList", &got)
 			return got
 		}
 		full := list(t, "")
@@ -593,19 +593,8 @@ func TestGatewayAuditAPI(t *testing.T) {
 			t.Fatalf("only %d records", len(full))
 		}
 		future := url.QueryEscape(time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339))
-		filters := []string{"&action=server.create", "&actor=" + memberID, "&from=" + future, "&to=2000-01-01T00:00:00Z"}
-		if !s.Fixed(harness.DevAuditContext) {
-			// The reference: the five fields and meta (the frozen schema refuses anything else), and the
-			// filters are not read: each query returns the whole trail, a bad value included.
-			for _, q := range append(filters, "&actor=x", "&action="+strings.Repeat("a", 101)) {
-				if got := list(t, q); len(got) != len(full) {
-					t.Errorf("the reference filtered ?limit=500%s: %d records, the trail has %d", q, len(got), len(full))
-				}
-			}
-			return
-		}
-		// Decided audit-context: an admin's action through REST says it came by a session, from an
-		// address, within a request.
+		// An admin's action through REST says it came by a session, from an address, within a
+		// request.
 		i := slices.IndexFunc(full, func(a ctxEntry) bool { return a.Action == "server.create" && ptrIs(a.Target, e.slug) })
 		if i < 0 {
 			t.Fatalf("no server.create record of %s", e.slug)

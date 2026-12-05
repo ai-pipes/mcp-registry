@@ -17,7 +17,7 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 2.2.1 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 2.3.0 pinned by digest; make compat-selfcheck pulls it).
 // The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 
@@ -70,9 +70,7 @@ var distortions = []distortion{
 	{
 		"extra-field",
 		[]string{"TestCatalogServers/the_server_list_is_ordered_by_slug_and_counts_visible_tools_only"},
-		// The reference answers are judged by its frozen schema while a deviation changes the
-		// contract (named `schema 2.2.1:ServerList`), by the current one otherwise.
-		regexp.MustCompile(`schema (?:[0-9]+\.[0-9]+\.[0-9]+:)?ServerList: at /0: additional properties 'secret' not allowed`),
+		regexp.MustCompile(`schema ServerList: at /0: additional properties 'secret' not allowed`),
 	},
 	{
 		"status",
