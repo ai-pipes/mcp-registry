@@ -17,9 +17,12 @@
 #     digests into one manifest list under the semver tags and fails unless every tag points at a
 #     list of exactly those two images; then signs that list digest with cosign (keyless: Sigstore
 #     certifies the workflow's OIDC token), attests GitHub's build provenance and an SPDX SBOM of it
-#     (both pushed to the registry next to the image) and verifies all three as the README does.
-#   assemble (every event except a tag push, contents: read): the rehearsal's dry assembly, and the
-#     SBOM step on the reference image (nothing signed, attested or uploaded).
+#     (both pushed to the registry next to the image) and verifies all three as the README does;
+#     then packages the Helm chart at VERSION, pushes it to oci://ghcr.io/<owner>/charts, signs its
+#     digest with cosign and verifies that signature.
+#   assemble (every event except a tag push, contents: read): the rehearsal's dry assembly, the
+#     SBOM step on the reference image and the chart linted and packaged (nothing signed, attested,
+#     pushed or uploaded).
 # Only push-digest and publish have packages: write, only publish can mint an OIDC token or write an
 # attestation, and both run only on a tag push.
 # Any event other than a tag push is a rehearsal: a manual run (workflow_dispatch, any branch) or a
@@ -63,6 +66,7 @@ on:
       - scripts/smoke.prebuilt.compose.yml
       - scripts/check-release-version.mjs
       - scripts/check-release-manifest.sh
+      - deploy/helm/**
       - VERSION
       - CHANGELOG.md
 
@@ -464,6 +468,56 @@ jobs:
           spdx="$(jq -r '.spdxVersion' "$RUNNER_TEMP/sbom.spdx.json")"
           [[ "$spdx" =~ ^SPDX-[0-9.]+$ ]] || { echo "::error::the SBOM has no SPDX version ('$spdx')"; exit 1; }
           gh attestation verify "oci://$IMAGE@$LIST_DIGEST" -R "$REPO" --predicate-type "https://spdx.dev/Document/v${spdx#SPDX-}"
+      # The Helm chart, only once the image is published, signed and verified: packaged at the
+      # VERSION file's version (version and appVersion; the test job checked Chart.yaml carries it),
+      # pushed to oci://ghcr.io/<owner>/charts/mcp-registry, then signed by the digest the push
+      # reported and verified as the README does. helm is the version scripts/helm-smoke.sh pins.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+          checksum-policy: required
+      - name: Package the chart at VERSION
+        id: chart
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION holds '$version'"; exit 1; }
+          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml
+          helm package deploy/helm/mcp-registry --version "$version" --app-version "$version" --destination "$RUNNER_TEMP/chart"
+          file="$RUNNER_TEMP/chart/mcp-registry-$version.tgz"
+          [ -s "$file" ] || { echo "::error::helm package wrote no $file"; exit 1; }
+          {
+            echo "file=$file"
+            echo "repo=${IMAGE%/*}/charts"
+          } >> "$GITHUB_OUTPUT"
+      - name: Push the chart
+        id: chartpush
+        env:
+          CHART_FILE: ${{ steps.chart.outputs.file }}
+          CHART_REPO: ${{ steps.chart.outputs.repo }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "$CHART_FILE" "oci://$CHART_REPO" 2>&1 | tee "$RUNNER_TEMP/helm-push.txt"
+          digest="$(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$RUNNER_TEMP/helm-push.txt")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::helm push reported no digest ('$digest')"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the chart (cosign, keyless)
+        env:
+          CHART: ${{ steps.chart.outputs.repo }}/mcp-registry
+          CHART_DIGEST: ${{ steps.chartpush.outputs.digest }}
+        run: cosign sign --yes "$CHART@$CHART_DIGEST"
+      - name: The chart's signature verifies
+        env:
+          CHART: ${{ steps.chart.outputs.repo }}/mcp-registry
+          CHART_DIGEST: ${{ steps.chartpush.outputs.digest }}
+          REPO: ${{ github.repository }}
+        run: |
+          cosign verify "$CHART@$CHART_DIGEST" \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 
   # Rehearsal only: the parts of publishing that need no registry write. The test job's per-architecture
   # outputs arrive (what push-digest compares with), and a manifest list is assembled with --dry-run
@@ -565,3 +619,19 @@ jobs:
           echo "SBOM: $spdx, $packages packages"
           [[ "$spdx" =~ ^SPDX-[0-9.]+$ ]] && [ "$packages" -gt 0 ] ||
             { echo "::error::the reference SBOM is not an SPDX document with packages"; exit 1; }
+      # The chart as publish packages it, with the same helm; nothing is pushed or signed. The token
+      # input is emptied (the action defaults it to the workflow token, which it no longer needs).
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+          checksum-policy: required
+          token: ''
+      - name: Lint and package the chart at VERSION (nothing is pushed)
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml
+          helm package deploy/helm/mcp-registry --version "$version" --app-version "$version" --destination "$RUNNER_TEMP/chart"
+          meta="$(helm show chart "$RUNNER_TEMP/chart/mcp-registry-$version.tgz")"
+          grep -qx "version: $version" <<<"$meta" && grep -qxE "appVersion: \"?$version\"?" <<<"$meta" ||
+            { echo "::error::the packaged chart does not carry version $version"; echo "$meta"; exit 1; }
+          echo "packaged mcp-registry-$version.tgz"

@@ -1,0 +1,14 @@
+# Values of scripts/helm-smoke.sh (and of make helm-lint): the chart against the Postgres of
+# postgres.yaml in a kind cluster. The script sets image.repository and image.tag to the image
+# under test (loaded into kind, so never pulled).
+image:
+  pullPolicy: Never
+publicUrl: http://localhost:38082
+database:
+  url: postgres://mcp@postgres:5432/mcp?sslmode=disable
+existingSecret: mcp-registry-secrets
+metrics:
+  enabled: true
+env:
+  # The smoke reaches the gateway over plain http through kubectl port-forward.
+  COOKIE_SECURE: 'false'

@@ -1,0 +1,61 @@
+# The external database of scripts/helm-smoke.sh: Postgres with pgvector, pinned by the digest of
+# its multi-arch index (the same image as the compose files), no volume (the cluster is thrown
+# away). The password is the key pg-password of the Secret the script creates, which the chart
+# mounts for the gateway too. Test infrastructure only: not part of the chart.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+          env:
+            - name: POSTGRES_USER
+              value: mcp
+            - name: POSTGRES_DB
+              value: mcp
+            - name: POSTGRES_PASSWORD_FILE
+              value: /secrets/pg-password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ['pg_isready', '-U', 'mcp', '-d', 'mcp']
+            periodSeconds: 2
+            failureThreshold: 30
+      volumes:
+        - name: secrets
+          secret:
+            secretName: mcp-registry-secrets
+            items:
+              - key: pg-password
+                path: pg-password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Values of the mcp-registry chart",
+  "type": "object",
+  "required": [
+    "image",
+    "publicUrl",
+    "database",
+    "existingSecret",
+    "oidc",
+    "env",
+    "service",
+    "metrics",
+    "ingress",
+    "serviceAccount",
+    "strategy"
+  ],
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["repository"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      },
+      "additionalProperties": false
+    },
+    "imagePullSecrets": { "type": "array" },
+    "publicUrl": {
+      "description": "PUBLIC_URL: the address people and agents use.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^https?://[^/?#]+"
+    },
+    "database": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": {
+          "description": "DATABASE_URL without a password (the password is the existingSecret's key pg-password).",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^postgres(ql)?://",
+          "not": { "pattern": "^postgres(ql)?://[^/@]*:[^/@]*@" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "existingSecret": {
+      "description": "A Secret with the keys secrets-key, pg-password and (with oidc.enabled) oidc-client-secret.",
+      "type": "string",
+      "minLength": 1
+    },
+    "oidc": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "issuer": { "type": "string" },
+        "clientId": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": {
+        "properties": {
+          "issuer": { "minLength": 1, "pattern": "^https?://" },
+          "clientId": { "minLength": 1 }
+        }
+      }
+    },
+    "env": {
+      "description": "Other settings by their environment variable names; the ones the chart sets and the secrets are refused.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Z][A-Z0-9_]*$",
+        "not": {
+          "enum": [
+            "SECRETS_KEY",
+            "SECRETS_KEY_FILE",
+            "SECRETS_KEY_OLD",
+            "PGPASSWORD",
+            "PGPASSWORD_FILE",
+            "OIDC_CLIENT_SECRET",
+            "OIDC_CLIENT_SECRET_FILE",
+            "OIDC_ISSUER",
+            "OIDC_CLIENT_ID",
+            "PUBLIC_URL",
+            "DATABASE_URL",
+            "PORT",
+            "METRICS_PORT"
+          ]
+        }
+      },
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      },
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "interval": { "type": "string" },
+            "labels": { "type": "object" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object" },
+        "hosts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tls": { "type": "array" }
+      },
+      "additionalProperties": false
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "annotations": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "strategy": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["RollingUpdate", "Recreate"] } }
+    },
+    "podAnnotations": { "type": "object" },
+    "resources": { "type": "object" },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" }
+  },
+  "additionalProperties": false
+}

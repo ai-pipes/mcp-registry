@@ -27,6 +27,11 @@ import (
 //   - publish signs (cosign, keyless), attests the build provenance and attests an SPDX SBOM of the
 //     one list digest its tag check recorded, after that check, and verifies them; nothing outside
 //     the publishing jobs signs or attests, and an SBOM action there gets no token;
+//   - only publish pushes the Helm chart: after the image is signed and verified it installs the
+//     pinned helm, packages deploy/helm/mcp-registry at the VERSION file's version, pushes it to
+//     oci://<registry>/<owner>/charts, signs the digest the push reported and verifies that
+//     signature; no other job pushes a chart or logs in to a chart registry, and the rehearsal's
+//     assembly lints and packages the chart the same way (its helm installer gets no token);
 //   - every leg of the test job scans its candidate with Grype and fails on a critical
 //     vulnerability with a fix available, before it records what it tested;
 //   - every action of every workflow is pinned by a full commit SHA with its version in a comment;
@@ -200,6 +205,7 @@ func releaseWorkflowProblems(raw []byte) []string {
 	problems = append(problems, oidcProblems(jobs)...)
 	problems = append(problems, signingProblems(jobs)...)
 	problems = append(problems, scanProblems(jobs)...)
+	problems = append(problems, chartProblems(jobs)...)
 	problems = append(problems, pinnedActionProblems(text)...)
 	return slices.Compact(problems)
 }
@@ -241,6 +247,12 @@ func rehearsalStepProblems(label, run, uses string, step map[string]any) []strin
 	}
 	if strings.HasPrefix(uses, "actions/attest") {
 		problems = append(problems, fmt.Sprintf("%s uses %s: only %s attests", label, uses, signingJob))
+	}
+	if strings.HasPrefix(uses, "azure/setup-helm@") {
+		with, _ := step["with"].(map[string]any)
+		if token, ok := with["token"]; !ok || token != "" {
+			problems = append(problems, fmt.Sprintf("%s hands the helm installer a token (token: %v); set token: '' outside the publishing jobs", label, with["token"]))
+		}
 	}
 	if strings.HasPrefix(uses, "anchore/sbom-action@") {
 		with, _ := step["with"].(map[string]any)
@@ -310,6 +322,8 @@ func signingProblems(jobs map[string]any) []string {
 		switch {
 		case strings.HasPrefix(uses, "sigstore/cosign-installer@"):
 			note("cosign-installer", i)
+		case strings.Contains(run, "cosign sign") && strings.Contains(run, `"$CHART@$CHART_DIGEST"`):
+			// The chart's signature: judged by chartProblems.
 		case strings.Contains(run, "cosign sign"):
 			if !listEnv || !strings.Contains(run, `cosign sign --yes "$IMAGE@$LIST_DIGEST"`) {
 				add("job %s signs something other than the list digest: want cosign sign --yes \"$IMAGE@$LIST_DIGEST\" with IMAGE %s and LIST_DIGEST %s", signingJob, image, listRef)
@@ -357,6 +371,116 @@ func signingProblems(jobs map[string]any) []string {
 	verify, okVerify := found["cosign verify"]
 	if okInstall && okSign && okVerify && (install > sign || sign > verify) {
 		add("job %s must install cosign, then sign, then verify", signingJob)
+	}
+	return problems
+}
+
+// chartJob is the one job that pushes and signs the Helm chart.
+const chartJob = "publish"
+
+// chartPackage is the packaging command: the chart at the VERSION file's version, both version and
+// appVersion.
+const chartPackage = `helm package deploy/helm/mcp-registry --version "$version" --app-version "$version"`
+
+// chartProblems: only publish pushes the chart, after it verified the image's signature: it installs
+// helm, packages the chart at VERSION, pushes it to <registry>/<owner>/charts, signs the digest the
+// push reported and verifies that signature, in that order; no other job pushes a chart or logs in
+// to a chart registry, and the rehearsal's assembly lints and packages the chart (and pushes nothing).
+func chartProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	for _, name := range sortedKeys(jobs) {
+		if name == chartJob {
+			continue
+		}
+		job, _ := jobs[name].(map[string]any)
+		for _, step := range stepsOf(job) {
+			run, _ := step["run"].(string)
+			for _, cmd := range []string{"helm push", "helm registry login", "oras push"} {
+				if strings.Contains(run, cmd) {
+					add("job %s runs %s: only %s pushes the chart", name, cmd, chartJob)
+				}
+			}
+		}
+	}
+
+	publish, _ := jobs[chartJob].(map[string]any)
+	at := map[string]int{}
+	note := func(what string, i int) {
+		if _, seen := at[what]; !seen {
+			at[what] = i
+		}
+	}
+	pkgID, pushID := "", ""
+	for i, step := range stepsOf(publish) {
+		uses, _ := step["uses"].(string)
+		run, _ := step["run"].(string)
+		env, _ := step["env"].(map[string]any)
+		id, _ := step["id"].(string)
+		switch {
+		case strings.Contains(run, `cosign verify "$IMAGE@$LIST_DIGEST"`):
+			note("image verify", i)
+		case strings.HasPrefix(uses, "azure/setup-helm@"):
+			note("setup-helm", i)
+		case strings.Contains(run, "helm package"):
+			if id == "" || !strings.Contains(run, `version="$(tr -d '[:space:]' < VERSION)"`) || !strings.Contains(run, chartPackage) ||
+				!strings.Contains(run, `echo "repo=${IMAGE%/*}/charts"`) || env["IMAGE"] != "${{ steps.image.outputs.name }}" {
+				add("job %s packages the chart otherwise than %s with the version read from VERSION, recording repo=${IMAGE%%/*}/charts (IMAGE the lowercased image name) in a step with an id", chartJob, chartPackage)
+				continue
+			}
+			pkgID = id
+			note("package", i)
+		case strings.Contains(run, "helm push") || strings.Contains(run, "helm registry login"):
+			if pkgID == "" || id == "" || !strings.Contains(run, `helm push "$CHART_FILE" "oci://$CHART_REPO"`) ||
+				env["CHART_FILE"] != "${{ steps."+pkgID+".outputs.file }}" || env["CHART_REPO"] != "${{ steps."+pkgID+".outputs.repo }}" ||
+				!strings.Contains(run, `echo "digest=$digest" >> "$GITHUB_OUTPUT"`) {
+				add("job %s pushes something other than the packaged chart to oci://$CHART_REPO, records no digest, or pushes before packaging", chartJob)
+				continue
+			}
+			pushID = id
+			note("push", i)
+		case strings.Contains(run, "$CHART"):
+			chartEnv := pkgID != "" && pushID != "" && env["CHART"] == "${{ steps."+pkgID+".outputs.repo }}/mcp-registry" &&
+				env["CHART_DIGEST"] == "${{ steps."+pushID+".outputs.digest }}"
+			switch {
+			case chartEnv && strings.Contains(run, `cosign sign --yes "$CHART@$CHART_DIGEST"`):
+				note("sign", i)
+			case chartEnv && strings.Contains(run, `cosign verify "$CHART@$CHART_DIGEST"`):
+				note("verify", i)
+			case strings.Contains(run, "cosign sign") && !strings.Contains(run, `"$CHART@$CHART_DIGEST"`):
+				add("job %s signs the chart otherwise than cosign sign --yes \"$CHART@$CHART_DIGEST\" with the pushed repository and digest", chartJob)
+			}
+		}
+	}
+	order := []string{"image verify", "setup-helm", "package", "push", "sign", "verify"}
+	descr := map[string]string{
+		"image verify": "step that verifies the image's signature", "setup-helm": "helm installer",
+		"package": "step that packages the chart", "push": "step that pushes the chart",
+		"sign": "step that signs the chart", "verify": "step that verifies the chart's signature",
+	}
+	last := -1
+	for _, what := range order {
+		i, ok := at[what]
+		switch {
+		case !ok:
+			add("job %s has no %s", chartJob, descr[what])
+		case i < last:
+			add("job %s runs its %s too early: the order is %v", chartJob, descr[what], order)
+		default:
+			last = i
+		}
+	}
+
+	assemble, _ := jobs["assemble"].(map[string]any)
+	installs, packages := false, false
+	for _, step := range stepsOf(assemble) {
+		uses, _ := step["uses"].(string)
+		run, _ := step["run"].(string)
+		installs = installs || strings.HasPrefix(uses, "azure/setup-helm@")
+		packages = packages || (strings.Contains(run, "helm lint --strict deploy/helm/mcp-registry") && strings.Contains(run, chartPackage))
+	}
+	if !installs || !packages {
+		add("job assemble does not install helm, lint the chart and package it as publish does (%s)", chartPackage)
 	}
 	return problems
 }
@@ -582,6 +706,12 @@ func TestPublishSignsAndAttestsTheListDigest(t *testing.T) {
 	}
 }
 
+func TestOnlyPublishPushesTheChart(t *testing.T) {
+	if problems := chartProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
 func TestEveryLegScansTheImage(t *testing.T) {
 	if problems := scanProblems(releaseJobs(t)); len(problems) > 0 {
 		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
@@ -742,6 +872,60 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 			old:    "          github-token: ''\n          upload-artifact: false\n",
 			new:    "          github-token: ''\n          upload-artifact: true\n",
 			reason: "uploads the SBOM (upload-artifact: true)",
+		},
+		{
+			name:   "the rehearsal pushes the chart",
+			old:    "          echo \"packaged mcp-registry-$version.tgz\"\n",
+			new:    "          helm push \"$RUNNER_TEMP/chart/mcp-registry-$version.tgz\" oci://ghcr.io/x/charts\n",
+			reason: "job assemble runs helm push: only publish pushes the chart",
+		},
+		{
+			name:   "the test job logs in to a chart registry",
+			old:    "        run: node scripts/check-release-version.mjs --rehearsal\n",
+			new:    "        run: helm registry login ghcr.io --username x --password-stdin < /dev/null\n",
+			reason: "job test runs helm registry login",
+		},
+		{
+			name:   "the rehearsal no longer packages the chart at VERSION",
+			old:    "          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          meta=",
+			new:    "          helm package deploy/helm/mcp-registry --destination \"$RUNNER_TEMP/chart\"\n          meta=",
+			reason: "job assemble does not install helm, lint the chart and package it",
+		},
+		{
+			name:   "the chart is packaged at another version",
+			old:    "          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          file=",
+			new:    "          helm package deploy/helm/mcp-registry --destination \"$RUNNER_TEMP/chart\"\n          file=",
+			reason: "job publish packages the chart otherwise than",
+		},
+		{
+			name:   "the chart is pushed elsewhere",
+			old:    "          helm push \"$CHART_FILE\" \"oci://$CHART_REPO\" 2>&1",
+			new:    "          helm push \"$CHART_FILE\" \"oci://ghcr.io/someone-else/charts\" 2>&1",
+			reason: "job publish pushes something other than the packaged chart",
+		},
+		{
+			name:   "the chart is signed by a tag",
+			old:    "cosign sign --yes \"$CHART@$CHART_DIGEST\"",
+			new:    "cosign sign --yes \"$CHART:latest\"",
+			reason: "job publish signs the chart otherwise than",
+		},
+		{
+			name:   "the chart's signature names another digest",
+			old:    "          CHART_DIGEST: ${{ steps.chartpush.outputs.digest }}\n        run: cosign sign",
+			new:    "          CHART_DIGEST: ${{ steps.chart.outputs.file }}\n        run: cosign sign",
+			reason: "job publish has no step that signs the chart",
+		},
+		{
+			name:   "the chart's signature is not verified",
+			old:    "cosign verify \"$CHART@$CHART_DIGEST\"",
+			new:    "cosign verify \"$CHART:latest\"",
+			reason: "job publish has no step that verifies the chart's signature",
+		},
+		{
+			name:   "the rehearsal's helm installer gets the workflow token",
+			old:    "          token: ''\n",
+			new:    "",
+			reason: "hands the helm installer a token",
 		},
 		{
 			name:   "the scan no longer fails the leg",
