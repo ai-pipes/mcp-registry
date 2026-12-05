@@ -5,7 +5,7 @@ package harness
 import "testing"
 
 // ReferenceImage is the reference implementation the suite compares the image under test with on
-// the same machine: COMPAT_REFERENCE_IMAGE when set, else the published 2.2.1 pinned by digest
+// the same machine: COMPAT_REFERENCE_IMAGE when set, else the published 2.3.0 pinned by digest
 // (defaultReferenceImage; the same notion the -update guard uses). It may be the image under test
 // itself.
 func ReferenceImage() string { return envOr(referenceImageVar, defaultReferenceImage) }

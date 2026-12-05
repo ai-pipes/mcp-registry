@@ -2,12 +2,12 @@
 # BREAK (environment of the container) selects one distortion, or "passthrough" for the proxy
 # with none; with BREAK unset the entrypoint starts the application alone, as in the reference
 # image, and the proxy is not involved.
-# The default base is the reference: the published 2.2.1 pinned by digest (the same value as
+# The default base is the reference: the published 2.3.0 pinned by digest (the same value as
 # REFERENCE_IMAGE in the Makefile and defaultReferenceImage in compat/harness; a test keeps them
 # equal). It has no Node, so the proxy is the Go program compat/cmd/selfcheck-proxy (standard library
 # only), built here outside the module; the entrypoint needs bash, which the Debian base carries.
 # Build (the context is compat/): docker build -t mcp-registry:compat-broken -f compat/selfcheck/Dockerfile compat
-ARG BASE=ghcr.io/ai-pipes/mcp-registry:2.2.1@sha256:113c974be8582fe0a5974be799d7dda4d5ec0612094a1a50280418ba1216f124
+ARG BASE=ghcr.io/ai-pipes/mcp-registry:2.3.0@sha256:5349967af607eaa66613ce30ef904812af6ac5871c2141917acea1d146c43773
 
 # The Go toolchain of the main Dockerfile, by digest.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS proxy

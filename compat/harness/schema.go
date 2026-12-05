@@ -43,7 +43,7 @@ package harness
 //	GET    /api/servers/:slug/tools          200 AdminToolList
 //	PUT    /api/servers/:slug/tools/:name/hidden  204 no body
 //	GET    /api/calls                        200 CallList
-//	GET    /api/audit                        200 AuditList (2.2.1: the frozen AuditList, see contract.go)
+//	GET    /api/audit                        200 AuditList
 //	GET    /healthz                          200 text/plain "ok" (503 "fail"), not JSON
 
 import (
@@ -72,13 +72,10 @@ var (
 	schemaCache = map[string]compiled{}
 )
 
-func schemasDir(frozen bool) string {
+func schemasDir() string {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		panic("cannot locate the harness sources")
-	}
-	if frozen {
-		return filepath.Join(filepath.Dir(file), "..", frozenDir)
 	}
 	return filepath.Join(filepath.Dir(file), "..", "schemas")
 }
@@ -119,11 +116,10 @@ var httpURLFormat = &jsonschema.Format{
 }
 
 func compileSchema(name string) (*jsonschema.Schema, error) {
-	bare, frozen := strings.CutPrefix(name, frozenPrefix)
-	if bare == "" || strings.ContainsAny(bare, `/\.:`) {
+	if name == "" || strings.ContainsAny(name, `/\.`) {
 		return nil, fmt.Errorf("invalid schema name %q", name)
 	}
-	file := filepath.Join(schemasDir(frozen), bare+".json")
+	file := filepath.Join(schemasDir(), name+".json")
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the name is checked above and the directory is fixed
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -135,7 +131,7 @@ func compileSchema(name string) (*jsonschema.Schema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("schema %s: %w", name, err)
 	}
-	id := "https://compat.invalid/" + filepath.Base(filepath.Dir(file)) + "/" + bare + ".json"
+	id := "https://compat.invalid/" + name + ".json"
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
 	c.RegisterFormat(httpURLFormat)

@@ -11,7 +11,7 @@ package compat_test
 // of the old image's CLI) to the CLI of the image under test (COMPAT_CLI, see harness.DefaultCLI).
 // With the default (the same image on both sides) this is a RESTART test: the app is
 // stopped and started again on its database. It is the real upgrade test when COMPAT_UPGRADE_FROM
-// names an older release: make compat sets the reference (the published 2.2.1, REFERENCE_IMAGE in
+// names an older release: make compat sets the reference (the published 2.3.0, REFERENCE_IMAGE in
 // the Makefile, CLI mcp-registry) with the image built from this tree under test, so every new
 // migration of 2.x is judged on the data the last release wrote; under make compat-reference-run
 // both sides are the reference and it is a restart test. The scenario assumes nothing about the old
@@ -33,11 +33,8 @@ package compat_test
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
-//     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-3:
-//     the migrations of this tree the old database lacks are added, nothing else, and the audit
-//     rows of before read NULL in the request-context columns 0016 adds, the call log rows in the
-//     request id 0017 adds), and the old image's
-//     tokens keep working;
+//     which is pinned); schema_migrations and the key check are unchanged: this tree has no
+//     migration the last release lacks, so none is applied and the old image's tokens keep working;
 //   - the other direction: a person, a token and a server created by the new image work;
 //   - the unusual connection rows the old image leaves (handover_edges_test.go, also judged by the
 //     hand-over scenarios between the reference and the image under test): an expired row that
@@ -52,7 +49,6 @@ package compat_test
 // outbox to drain) before it compares the index, so a sync that rewrote documents would be seen.
 
 import (
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -101,10 +97,8 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 	t.Helper()
 	snap := upgradeSnapshot{hits: map[string][]catalogHit{}}
 	snap.docs = upgradeDigests(t, s, `select ref, md5(d::text) from search.documents d`)
-	// The columns 2.2 wrote: a migration may add columns (0016 adds the request context to the
-	// audit, 0017 the request id to the call log), the rows of before must keep these.
-	snap.calls = upgradeDigests(t, s, `select id::text, md5(row(c.id, c.user_id, c.token_id, c.server, c.tool, c.started_at, c.duration_ms, c.outcome)::text) from gateway.calls c`)
-	snap.audit = upgradeDigests(t, s, `select id::text, md5(row(a.id, a.at, a.actor_id, a.action, a.target, a.meta)::text) from platform.audit_log a`)
+	snap.calls = upgradeDigests(t, s, `select id::text, md5(c::text) from gateway.calls c`)
+	snap.audit = upgradeDigests(t, s, `select id::text, md5(a::text) from platform.audit_log a`)
 	if err := s.DB.QueryRow(t.Context(), `select coalesce(max(id), 0) from platform.audit_log`).Scan(&snap.auditMax); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +125,8 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 	return snap
 }
 
-// upgradeExpectSame compares what must not change with what the old image left; migrations is
-// what schema_migrations must hold after the swap.
-func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations []string) {
+// upgradeExpectSame compares what must not change with what the old image left.
+func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
 	t.Helper()
 	if len(before.docs) == 0 {
 		t.Fatal("no documents were indexed before the swap: the comparison proves nothing")
@@ -162,8 +155,8 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations [
 	if after.quota != before.quota {
 		t.Errorf("gateway.quota changed:\nbefore\n%s\nafter\n%s", before.quota, after.quota)
 	}
-	if !slices.Equal(after.migrations, migrations) {
-		t.Errorf("schema_migrations: %v after, want %v (before: %v)", after.migrations, migrations, before.migrations)
+	if !slices.Equal(after.migrations, before.migrations) {
+		t.Errorf("schema_migrations: %v after, %v before", after.migrations, before.migrations)
 	}
 	if string(after.keyCheck) != string(before.keyCheck) {
 		t.Error("the key check was rewritten")
@@ -273,12 +266,6 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaBefore := gwQuotaCount(t, s, member.id, shared.slug)
-	// Decided migrations-2-3: the new image applies the migrations of this tree the old database
-	// lacks (none on a restart).
-	wantMigrations := before.migrations
-	if s.Fixed(harness.DevMigrations23) {
-		wantMigrations = withTreeMigrations(t, before.migrations)
-	}
 
 	// ---- the swap ----
 	kept.keep(t, s)
@@ -305,20 +292,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 	}
 
 	after := upgradeTake(t, s, member.token)
-	upgradeExpectSame(t, before, after, wantMigrations)
-	if s.Fixed(harness.DevMigrations23) && !slices.Contains(before.migrations, "0016_audit_context.sql") {
-		// The audit rows the old image wrote have no request context: 0016 left them NULL.
-		if n := countSQL(t, s, `select count(*) from platform.audit_log where id <= $1 and (ip is not null or request_id is not null or via is not null)`, before.auditMax); n != 0 {
-			t.Errorf("%d audit rows of before the upgrade carry a request context", n)
-		}
-	}
-	if s.Fixed(harness.DevMigrations23) && !slices.Contains(before.migrations, "0017_call_request_id.sql") {
-		// The call log rows the old image wrote have no request id: 0017 left them NULL.
-		ids := slices.Collect(maps.Keys(before.calls))
-		if n := countSQL(t, s, `select count(*) from gateway.calls where id::text = any($1) and request_id is not null`, ids); n != 0 {
-			t.Errorf("%d call log rows of before the upgrade carry a request id", n)
-		}
-	}
+	upgradeExpectSame(t, before, after)
 	if n := countSQL(t, s, `select count(*) from search.documents where embedding is null`); n != 0 {
 		t.Errorf("%d documents without an embedding after the swap", n)
 	}

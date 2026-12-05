@@ -121,19 +121,13 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 		t.Fatalf("index.html references no /assets/*.js file: %q", index.Body)
 	}
 
-	// Decided ready-live-probes: the probes answer 200; on the reference they are unknown paths
-	// (the plain 404 without Accept text/html).
-	probeStatus := 404
-	if s.Fixed(harness.DevReadyLiveProbes) {
-		probeStatus = 200
-	}
 	cases := []struct {
 		name   string
 		req    func() harness.Response
 		status int
 	}{
-		{"readyz", func() harness.Response { return anon.Do(t, "GET", "/readyz", nil) }, probeStatus},
-		{"livez", func() harness.Response { return anon.Do(t, "GET", "/livez", nil) }, probeStatus},
+		{"readyz", func() harness.Response { return anon.Do(t, "GET", "/readyz", nil) }, 200},
+		{"livez", func() harness.Response { return anon.Do(t, "GET", "/livez", nil) }, 200},
 		// Every response carries X-Request-Id, the foreign-Host refusal on /mcp included
 		// (request-id-on-refusals; 1.x sent none there).
 		{"index", func() harness.Response { return index }, 200},
@@ -217,20 +211,6 @@ func TestPlatformProbes(t *testing.T) {
 			assertSecurityHeaders(t, probe+" with Accept text/html", withHTML)
 			if post.Status != 404 || string(post.Body) != "Not found" {
 				t.Errorf("POST %s: %d %.100q", probe, post.Status, post.Body)
-			}
-			if !s.Fixed(harness.DevReadyLiveProbes) {
-				// The reference: a path of the web UI, the shell with Accept text/html (a subpath
-				// too), the plain 404 without.
-				if plain.Status != 404 || string(plain.Body) != "Not found" {
-					t.Errorf("GET %s: %d %.100q", probe, plain.Status, plain.Body)
-				}
-				for what, r := range map[string]harness.Response{probe: withHTML, probe + "/x": sub} {
-					if r.Status != 200 || !strings.Contains(string(r.Body), `<div id="root">`) {
-						t.Errorf("GET %s with Accept text/html: %d %.100q", what, r.Status, r.Body)
-					}
-					assertMediaType(t, what, r.Header.Get("Content-Type"), "text/html", "utf-8")
-				}
-				return
 			}
 			for what, r := range map[string]harness.Response{"GET": plain, "GET with Accept text/html": withHTML} {
 				if r.Status != 200 || string(r.Body) != "ok" {
