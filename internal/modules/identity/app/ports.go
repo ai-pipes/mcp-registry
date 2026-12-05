@@ -41,8 +41,9 @@ type OIDCProvider interface {
 // RateLimiter counts failures per key (a client IP).
 type RateLimiter interface {
 	// Hit counts one failure and says whether the key is still allowed; retryAfterSec is the
-	// remaining lock in seconds when it is not.
-	Hit(key string) (allowed bool, retryAfterSec int)
+	// remaining lock in seconds when it is not. lockedNow is true only for the hit that locked the
+	// key (not for the hits refused while it stays locked).
+	Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool)
 	// Check does not count: is the key currently locked out?
 	Check(key string) (allowed bool, retryAfterSec int)
 }
@@ -138,6 +139,13 @@ type UpsertLogin struct {
 	At     time.Time
 }
 
+// UpsertedUser is what UserRepository.UpsertFromLogin stored: the row, and whether the upsert
+// inserted it (false: it updated an existing person).
+type UpsertedUser struct {
+	User     domain.User
+	Inserted bool
+}
+
 // NewServiceAccount is a service account about to be stored: role member, never signed in.
 type NewServiceAccount struct {
 	Sub    string
@@ -166,8 +174,9 @@ type UserRepository interface {
 	// touches Disabled, and it never changes a service account: that sub is a
 	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
 	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
-	// audit is called with the stored row (not for the service_account refusal).
-	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[domain.User]) (domain.User, error)
+	// audit is called with the stored row and whether it was inserted (not for the
+	// service_account refusal).
+	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[UpsertedUser]) (UpsertedUser, error)
 	// CreateServiceAccount stores a service account (kind service, role member, last login null,
 	// created at At). created is false, and nothing is written, when the sub is taken (by a person
 	// or by another service account); audit is called with the stored row only when it was created.
@@ -274,7 +283,11 @@ type Deps struct {
 	LinkLimiter   RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
-	// Audit records only what goes with no write of the use case (auth.login_failed); every write
+	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past
+	// domain.TokenLockAuditLimit per window a lock is not recorded. Nil records every lock.
+	TokenLockAuditLimiter RateLimiter
+	// Audit records only what goes with no write of the use case (auth.login_failed,
+	// auth.token_ip_locked); every write
 	// hands its records to the repository.
 	Audit kernel.AuditLog
 	Clock kernel.Clock

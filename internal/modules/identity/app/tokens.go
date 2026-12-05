@@ -162,12 +162,18 @@ func RevokeToken(ctx context.Context, deps Deps, principal domain.Principal, id 
 // token is still accepted from a locked-out ip, since guessing 256 bits is not what the limiter
 // protects against. An expired token, one the upgrade to 2.2 revoked, a suspended owner's and one
 // whose owner's sign-in is too old are refused with a description (domain.RejectText,
-// Error.Challenge); every other refusal is the generic invalid token.
+// Error.Challenge); every other refusal is the generic invalid token. The failure that locks the
+// ip out is recorded once, as auth.token_ip_locked (recordTokenIPLock).
 func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
 	// reject counts the failure; challenge is the description the refusal carries ("" for the
 	// generic invalid token).
 	reject := func(challenge string) (domain.Principal, error) {
-		allowed, retryAfter := deps.TokenLimiter.Hit(ip)
+		allowed, retryAfter, lockedNow := deps.TokenLimiter.Hit(ip)
+		if lockedNow {
+			if err := recordTokenIPLock(ctx, deps, ip, retryAfter); err != nil {
+				return domain.Principal{}, err
+			}
+		}
 		if !allowed {
 			return domain.Principal{}, domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfter)
 		}
@@ -218,3 +224,20 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 	}
 	return domain.PrincipalOf(*user, domain.ViaToken, record.ID), nil
 }
+
+// recordTokenIPLock records that the token limiter has just locked ip out for retryAfterSec
+// seconds: auth.token_ip_locked, no actor and no target (nobody is known), the address as the
+// record's IP. Over all addresses at most domain.TokenLockAuditLimit locks per window are recorded
+// (TokenLockAuditLimiter, one key); past that the lock applies unrecorded.
+func recordTokenIPLock(ctx context.Context, deps Deps, ip string, retryAfterSec int) error {
+	if deps.TokenLockAuditLimiter != nil {
+		if allowed, _, _ := deps.TokenLockAuditLimiter.Hit(lockAuditKey); !allowed {
+			return nil
+		}
+	}
+	fact := domain.TokenIPLockedFact(retryAfterSec)
+	return deps.Audit.Record(ctx, kernel.AuditEntry{Action: fact.Action, Meta: fact.Meta, IP: ip})
+}
+
+// lockAuditKey is the one key of TokenLockAuditLimiter: the budget is the process's.
+const lockAuditKey = "lockouts"

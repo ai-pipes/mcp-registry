@@ -42,7 +42,7 @@ func newUser(t *testing.T, a Adapters, sub string) domain.User {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return u
+	return u.User
 }
 
 const noSuchID = "00000000-0000-4000-8000-000000000000"
@@ -102,13 +102,17 @@ func TestUsers(t *testing.T) {
 		t.Fatal("SetDisabled existing = false")
 	}
 	later := t0.Add(time.Hour)
-	u2, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+	upserted, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: "sub-1", Name: "Renamed", Email: nil, Groups: nil},
 		Role:   domain.RoleAdmin, At: later,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if upserted.Inserted {
+		t.Fatal("an upsert of a known sub reported an insert")
+	}
+	u2 := upserted.User
 	if u2.ID != u.ID || u2.Name != "Renamed" || u2.Email != nil || u2.Groups == nil || len(u2.Groups) != 0 ||
 		u2.Role != domain.RoleAdmin || !u2.Disabled || !u2.CreatedAt.Equal(t0) || !u2.LastLoginAt.Equal(later) {
 		t.Fatalf("after upsert = %+v", u2)
@@ -278,7 +282,7 @@ func newUserAt(t *testing.T, a Adapters, sub, name string, at time.Time) domain.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return u
+	return u.User
 }
 
 func TestTokens(t *testing.T) {

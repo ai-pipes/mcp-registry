@@ -133,8 +133,9 @@ func ceilSeconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
-// Hit counts one failure. While the key is locked a hit does not count and returns the remaining seconds.
-func (l *Limiter) Hit(key string) (bool, int) {
+// Hit counts one failure. While the key is locked a hit does not count and returns the remaining
+// seconds. lockedNow is true only for the hit that locks the key.
+func (l *Limiter) Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
@@ -142,7 +143,7 @@ func (l *Limiter) Hit(key string) (bool, int) {
 		l.sweep(now)
 	}
 	if ok, retry := l.check(key, now); !ok {
-		return false, retry
+		return false, retry, false
 	}
 	c, ok := l.counters.get(key)
 	if !ok || now.Sub(c.windowStart) >= l.window {
@@ -155,7 +156,7 @@ func (l *Limiter) Hit(key string) (bool, int) {
 	}
 	c.count++
 	if c.count <= l.limit {
-		return true, 0
+		return true, 0, false
 	}
 	l.counters.delete(key)
 	l.locks.delete(key)
@@ -163,7 +164,7 @@ func (l *Limiter) Hit(key string) (bool, int) {
 		l.locks.evictFirst()
 	}
 	l.locks.set(key, now.Add(l.lock))
-	return false, int(l.lock / time.Second)
+	return false, int(l.lock / time.Second), true
 }
 
 // Reset forgets a key: its counter and its lock.

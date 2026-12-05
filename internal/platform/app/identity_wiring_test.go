@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -191,10 +192,46 @@ func TestOneServiceServesBothModules(t *testing.T) {
 	}
 }
 
-func TestTheThreeLimitersAreDistinctInstances(t *testing.T) {
+func TestTheLimitersAreDistinctInstances(t *testing.T) {
 	d := newWiringEnv(t).w.deps
-	if d.TokenLimiter == d.LinkLimiter || d.LinkLimiter == d.CallbackLimiter || d.TokenLimiter == d.CallbackLimiter {
-		t.Fatal("two of the limiters handed to the use cases are one instance")
+	all := []idapp.RateLimiter{d.TokenLimiter, d.LinkLimiter, d.CallbackLimiter, d.TokenLockAuditLimiter}
+	for i := range all {
+		if all[i] == nil {
+			t.Fatalf("limiter %d is not wired", i)
+		}
+		for j := i + 1; j < len(all); j++ {
+			if all[i] == all[j] {
+				t.Fatal("two of the limiters handed to the use cases are one instance")
+			}
+		}
+	}
+}
+
+// The real limiters: the 31st failed token check of an address locks it and is recorded once,
+// with the address; over all addresses at most 60 locks per minute are recorded, and the locks past
+// that still refuse.
+func TestTokenLockoutsAreRecordedOnceEachAndCapped(t *testing.T) {
+	e := newWiringEnv(t)
+	fail := func(ip string) error {
+		_, err := idapp.AuthenticateToken(context.Background(), e.w.deps, "sk_bogus", ip)
+		return err
+	}
+	for i := 0; i < 40; i++ {
+		_ = fail("203.0.113.40")
+	}
+	if n := e.audit.count("auth.token_ip_locked"); n != 1 {
+		t.Fatalf("%d auth.token_ip_locked records after 40 failures from one address, want 1", n)
+	}
+	for a := 0; a < 99; a++ {
+		for i := 0; i < 31; i++ {
+			_ = fail(fmt.Sprintf("198.51.100.%d", a))
+		}
+	}
+	if n := e.audit.count("auth.token_ip_locked"); n != domain.TokenLockAuditLimit {
+		t.Fatalf("%d records for 100 locked addresses, want %d", n, domain.TokenLockAuditLimit)
+	}
+	if de, ok := domain.AsError(fail("198.51.100.98")); !ok || de.Code != domain.CodeRateLimited {
+		t.Fatal("an address locked past the cap is not refused")
 	}
 }
 

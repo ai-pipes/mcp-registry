@@ -83,6 +83,11 @@ func userRecord(action string) app.AuditFor[domain.User] {
 	return func(u domain.User) []kernel.AuditEntry { return records(auditEntry(nil, action, u.ID)) }
 }
 
+// loginRecord is userRecord for UpsertFromLogin.
+func loginRecord(action string) app.AuditFor[app.UpsertedUser] {
+	return func(s app.UpsertedUser) []kernel.AuditEntry { return userRecord(action)(s.User) }
+}
+
 // singleConnection is a pool of exactly one connection on the same database: a write that needed
 // a second connection for its audit would wait for itself until the context ends.
 func singleConnection(t *testing.T, pool *pgxpool.Pool) Adapters {
@@ -118,7 +123,7 @@ func TestIdentityWritesAuditInTheSameTransaction(t *testing.T) {
 
 	admin := newUser(t, setupA, "audit-admin")
 	u := must(a.Users.UpsertFromLogin(ctx, app.UpsertLogin{Claims: domain.OIDCClaims{Sub: "audit-u", Name: "U", Groups: []string{}}, Role: domain.RoleMember, At: t0},
-		userRecord("auth.access_restored")))
+		loginRecord("auth.access_restored"))).User
 	svc, created, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-audit", Name: "audit", Groups: []string{}, At: t0},
 		userRecord("user.service_account_create"))
 	if err != nil || !created {
@@ -334,7 +339,7 @@ func TestIdentityWritesWithoutAChangeOrWithAFailedAuditStoreNothing(t *testing.T
 	failAuditInserts(t, pool)
 	checks := map[string]func() error{
 		"UpsertFromLogin": func() error {
-			_, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{Claims: domain.OIDCClaims{Sub: "nochange", Name: "Changed", Groups: []string{}}, Role: domain.RoleAdmin, At: t0.Add(day)}, userRecord("x"))
+			_, err := a.Users.UpsertFromLogin(ctx, app.UpsertLogin{Claims: domain.OIDCClaims{Sub: "nochange", Name: "Changed", Groups: []string{}}, Role: domain.RoleAdmin, At: t0.Add(day)}, loginRecord("x"))
 			return err
 		},
 		"CreateServiceAccount": func() error {
@@ -371,5 +376,51 @@ func TestIdentityWritesWithoutAChangeOrWithAFailedAuditStoreNothing(t *testing.T
 	if must(a.Users.FindBySub(ctx, "svc-new")) != nil || countTokens(t, pool, u.ID, false) != 1 ||
 		must(a.Sessions.FindByHash(ctx, h("s"))) != nil || must(a.LoginLinks.Consume(ctx, h("l"))) != nil {
 		t.Fatal("a write stayed without its record")
+	}
+}
+
+// UpsertFromLogin tells an insert from an update ((xmax = 0) of the returned row), hands that to the
+// audit callback and writes what the callback returns in the upsert's transaction, on one
+// connection; a failed audit insert leaves the row as it was.
+func TestUpsertFromLoginTellsAnInsertFromAnUpdate(t *testing.T) {
+	pool, _ := setup(t)
+	a := singleConnection(t, pool)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var seen []bool
+	audit := func(s app.UpsertedUser) []kernel.AuditEntry {
+		seen = append(seen, s.Inserted)
+		action := "user.groups_changed"
+		if s.Inserted {
+			action = "user.create"
+		}
+		return records(auditEntry(&s.User.ID, action, s.User.ID))
+	}
+	login := func(groups ...string) (app.UpsertedUser, error) {
+		return a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+			Claims: domain.OIDCClaims{Sub: "inserted-or-not", Name: "N", Groups: groups}, Role: domain.RoleMember, At: t0,
+		}, audit)
+	}
+
+	first := must(login("a"))
+	second := must(login("b"))
+	if !first.Inserted || second.Inserted || first.User.ID != second.User.ID {
+		t.Fatalf("first %+v, second %+v: want an insert, then an update of the same row", first, second)
+	}
+	if !reflect.DeepEqual(seen, []bool{true, false}) {
+		t.Fatalf("the callback saw inserted = %v, want [true false]", seen)
+	}
+	rows := auditRows(t, pool)
+	if len(rows) != 2 || rows[0].Action != "user.create" || rows[1].Action != "user.groups_changed" ||
+		rows[0].Target == nil || *rows[0].Target != first.User.ID {
+		t.Fatalf("audit rows = %+v", rows)
+	}
+
+	failAuditInserts(t, pool)
+	if _, err := login("c"); err == nil {
+		t.Fatal("the upsert succeeded although its audit insert failed")
+	}
+	if u := must(a.Users.FindBySub(ctx, "inserted-or-not")); u == nil || !reflect.DeepEqual(u.Groups, []string{"b"}) {
+		t.Fatalf("after the failed upsert: %+v, want the groups of the last committed sign-in", u)
 	}
 }
