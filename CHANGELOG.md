@@ -2,9 +2,13 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
-## [Unreleased]
+## [2.3.0] - 2026-12-05
 
-**2.3.0 migrates the database: there is no going back to 2.2.x without the dump taken before the upgrade.** Its migration `0016_audit_context.sql` adds the request context to the audit log; once 2.3.0 has started on a database, 2.2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading (README, "Upgrading").
+### Upgrade notes
+
+1. **2.3.0 migrates the database: there is no going back to 2.2.x without the dump taken before the upgrade.** Its migrations `0016_audit_context.sql`, `0017_call_request_id.sql` and `0018_local_groups.sql` add the request context to the audit log, the request id to the call log and the local groups; once 2.3.0 has started on a database, 2.2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading (README, "Upgrading"). API tokens, sessions and connections are kept.
+2. **The compose files run the app read-only and without capabilities** (`read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`). The app writes nothing to its filesystem; a compose file of your own derived from ours that mounts something the app writes into, or that copies files into the app container (`docker compose cp`), needs a writable mount for it. `create-server` reads its JSON from stdin (`--json /dev/stdin`).
+3. **Keep-alive behind a load balancer:** the server now closes an idle keep-alive connection after 75 seconds (was 60). A load balancer or reverse proxy in front of it must close idle upstream connections sooner than that.
 
 ### Added
 
