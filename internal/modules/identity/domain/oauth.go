@@ -26,7 +26,7 @@ const (
 )
 
 const (
-	maxRedirectURILen   = 2000
+	maxRedirectURILen   = 2000 // bytes
 	maxRedirectURIs     = 10
 	maxClientNameLen    = 100
 	defaultClientName   = "MCP client"
@@ -34,7 +34,7 @@ const (
 	appTypeWeb          = "web"
 	pkceVerifierMinLen  = 43
 	pkceVerifierMaxLen  = 128
-	maxClientURILen     = 2000
+	maxClientURILen     = 2000 // bytes
 	grantAuthCode       = "authorization_code"
 	grantRefreshToken   = "refresh_token"
 	responseTypeCode    = "code"
