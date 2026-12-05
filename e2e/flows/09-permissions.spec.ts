@@ -117,6 +117,18 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   // is ordered by the text form of the id, so past about a hundred rows the newest are not on the
   // first page. The specific records are read from the audit table through the control API.
   await expect(page.getByRole('cell').first()).toBeVisible();
+  // Filtered to this admin and the action: exactly the hiding of the tool, written in the
+  // admin's web session. The person applies at once (wait for the address before typing, since
+  // the filter bar starts again from it), the action with Apply.
+  await page.getByRole('combobox', { name: strings.audit.filterActor }).click();
+  await page.getByRole('option', { name: 'Log Reader', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]actor=/);
+  await page.getByLabel(strings.audit.filterAction).fill('tool.hide');
+  await page.getByRole('button', { name: strings.audit.apply }).click();
+  await expect(page).toHaveURL(/[?&]action=tool\.hide/);
+  const hidRow = page.getByRole('row', { name: new RegExp(`${server.slug}\\.beta`) });
+  await expect(hidRow.getByRole('cell', { name: strings.audit.via.session })).toBeVisible();
+  await expect(page.getByRole('row')).toHaveCount(2); // the header and that one record
   const hid = await control.audit('plain', { actor: admin.sub, action: 'tool.hide' });
   expect(hid.map((r) => r.target)).toEqual([`${server.slug}.beta`]);
   // The same trail names who registered the server: the control API's admin, not this person.
