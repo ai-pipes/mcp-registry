@@ -529,3 +529,52 @@ func TestCallRequestIDMigrationKeepsOldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 0019 adds the OAuth tables and the via oauth: records written before it read unchanged, every
+// earlier via is still accepted, oauth is accepted, an unknown one still refused.
+func TestOAuthMigrationKeepsAuditRecords(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, upTo(t, "0019_oauth.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, meta, via, ip, request_id)
+	  values ('old.session', '{"k":1}', 'session', '203.0.113.7', 'r-1'), ('old.none', '{}', null, null, null)`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0019_oauth.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	var via, ip, requestID *string
+	var meta string
+	if err := pool.QueryRow(ctx, `select via, host(ip), request_id, meta::text from platform.audit_log where action = 'old.session'`).
+		Scan(&via, &ip, &requestID, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if via == nil || *via != "session" || ip == nil || *ip != "203.0.113.7" || requestID == nil || *requestID != "r-1" || meta != `{"k": 1}` {
+		t.Fatalf("an old record after 0019: via=%v ip=%v request_id=%v meta=%s", via, ip, requestID, meta)
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'old.none' and via is null`); n != 1 {
+		t.Fatalf("an old record without via: %d", n)
+	}
+	for _, v := range []string{"session", "token", "cli", "scheduler", "system", "oauth"} {
+		if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('new', $1)`, v); err != nil {
+			t.Errorf("via %q refused: %v", v, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('new', 'other')`); err == nil {
+		t.Error("an unknown via was accepted")
+	}
+	for _, tbl := range []string{"oauth_clients", "oauth_requests", "oauth_codes", "oauth_grants", "oauth_tokens"} {
+		if n := count(t, pool, `select count(*) from information_schema.tables where table_schema = 'identity' and table_name = '`+tbl+`'`); n != 1 {
+			t.Errorf("table identity.%s: %d", tbl, n)
+		}
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.oauth_clients (name, redirect_uris) values ('c', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.oauth_tokens (hash, grant_id, kind, expires_at)
+	  values ('h', '00000000-0000-4000-8000-000000000001', 'other', now())`); err == nil {
+		t.Error("a token of an unknown kind (or an unknown chain) was accepted")
+	}
+}

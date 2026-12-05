@@ -21,5 +21,10 @@ func TestSecretCarryingTypesAreUnprintableHoweverHeld(t *testing.T) {
 	secrettest.AssertUnprintable(t, "CompleteLinkLoginInput", app.CompleteLinkLoginInput{Code: kernel.NewSecret(link), IP: "10.0.0.1"}, forbidden)
 	secrettest.AssertUnprintable(t, "CompleteOIDCLoginInput", app.CompleteOIDCLoginInput{State: kernel.NewSecret(state), Code: kernel.NewSecret(code), IP: "10.0.0.1"}, forbidden)
 	secrettest.AssertUnprintable(t, "OIDCLoginResult", app.OIDCLoginResult{SessionID: kernel.NewSecret(session), ReturnTo: "/"}, forbidden)
+	const oauthState, oat, ort = "ZZ-client-state-00008", "oat_ZZ-access-0000009", "ort_ZZ-refresh-000010"
+	more := secrettest.Strings(t, oauthState, oat, ort)
+	secrettest.AssertUnprintable(t, "OAuthRequest", app.OAuthRequest{ClientID: "c", State: kernel.NewSecret(oauthState), CodeChallenge: "ch"}, more)
+	secrettest.AssertUnprintable(t, "TokenPair", app.TokenPair{Access: kernel.NewSecret(oat), Refresh: kernel.NewSecret(ort), AccessHash: "a", RefreshHash: "r"}, more)
+	secrettest.AssertUnprintable(t, "RefreshOutcome", app.RefreshOutcome{Pair: &app.TokenPair{Access: kernel.NewSecret(oat), Refresh: kernel.NewSecret(ort)}}, more)
 	secrettest.AssertUnprintable(t, "CreatedToken", app.CreatedToken{ID: "1", Token: kernel.NewSecret(skValue), Prefix: "sk_ZZ"}, forbidden)
 }

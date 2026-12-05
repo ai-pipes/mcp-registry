@@ -15,6 +15,7 @@ type Adapters struct {
 	Sessions        app.SessionRepository
 	PendingLogins   app.PendingLoginRepository
 	LoginLinks      app.LoginLinkRepository
+	OAuth           app.OAuthStore
 	Hasher          app.Hasher
 	Random          app.Random
 	TokenLimiter    app.RateLimiter
@@ -37,6 +38,7 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 		Sessions:        &pgSessionRepository{pool: pool, batch: kernel.RetentionBatch},
 		PendingLogins:   &pgPendingLoginRepository{pool},
 		LoginLinks:      &pgLoginLinkRepository{pool: pool, batch: kernel.RetentionBatch},
+		OAuth:           &pgOAuthStore{pool: pool, batch: kernel.RetentionBatch},
 		Hasher:          NewSHA256Hasher(),
 		Random:          NewCryptoRandom(),
 		TokenLimiter:    NewLimiter(30, 60, 60, clock),

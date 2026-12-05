@@ -84,7 +84,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 	cfg := rt.Config
 	deps := idapp.Deps{
 		Users: pg.Users, Groups: pg.Groups, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
-		LoginLinks: pg.LoginLinks, OIDC: provider,
+		LoginLinks: pg.LoginLinks, OAuth: pg.OAuth, OIDC: provider,
 		Policy:       domain.GroupPolicy{LoginGroup: cfg.OIDCLoginGroup, AdminGroup: cfg.OIDCAdminGroup},
 		Hasher:       pg.Hasher,
 		Random:       pg.Random,
@@ -158,8 +158,8 @@ func (w identityWiring) firstStart(ctx context.Context) {
 	w.rt.Logger.Warn(msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
 }
 
-// pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired login links and dead sessions,
-// at start and then daily. A failure is logged here and does not stop the schedule; one caused by
+// pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
+// login links, dead OAuth state and dead sessions, at start and then daily. A failure is logged here and does not stop the schedule; one caused by
 // the shutdown is left to the scheduler, which does not log it.
 func (w identityWiring) pruneSessions(ctx context.Context) error {
 	n, err := idapp.PruneExpiredSessions(ctx, w.deps)

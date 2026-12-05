@@ -996,3 +996,32 @@ func TestStoreAndAuditFailuresAreNotDomainErrors(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// prunedOAuth is an OAuthStore that only records Prune.
+type prunedOAuth struct {
+	app.OAuthStore
+	at  []time.Time
+	err error
+}
+
+func (p *prunedOAuth) Prune(_ context.Context, now time.Time) error {
+	p.at = append(p.at, now)
+	return p.err
+}
+
+// The daily housekeeping also prunes the OAuth state, at the clock's now; its failure is the job's.
+func TestPruneExpiredSessionsPrunesTheOAuthState(t *testing.T) {
+	f := newFixture()
+	o := &prunedOAuth{}
+	f.Deps.OAuth = o
+	if _, err := app.PruneExpiredSessions(ctx, f.Deps); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.at) != 1 || !o.at[0].Equal(f.Clock.Now()) {
+		t.Fatalf("pruned at %v", o.at)
+	}
+	o.err = errors.New("prune failed")
+	if _, err := app.PruneExpiredSessions(ctx, f.Deps); !errors.Is(err, o.err) {
+		t.Fatalf("error %v", err)
+	}
+}
