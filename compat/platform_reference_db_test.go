@@ -35,15 +35,18 @@ package compat_test
 //     finished (and one whose window ran out), a token without a refresh token on a server that had
 //     no revoke URL at issue time, tokens without an expiry.
 // When the image under test IS the reference image (the default) this is a restart test.
+// Decided (both branches asserted): migrations-2-4, the image under test applies the migrations of
+// this tree the reference lacks (0019_oauth.sql) and nothing else.
 //
 // TestPlatformReverseHandOver is the other direction: the database is created by the image under
 // test, then the app container is swapped for the REFERENCE image with the same key. What the new
 // image wrote (the migrations, the sealed key check) must be accepted by the reference as it is: healthy,
 // nothing applied, the key check untouched, the web shell served, and the people, sessions and
 // token that the image under test created are accepted the same way as in the forward direction.
-// This is the rollback an operator makes after trying the new image (possible while this tree adds
-// no migration the reference lacks; one that did would need a deviation: the reference refuses a
-// newer database with exit 1 and one fatal record). The catalog server created
+// This is the rollback an operator makes after trying the new image. Decided (migrations-2-4): the
+// image under test applies 0019_oauth.sql, which 2.3.0 does not know, so the reference refuses the
+// database with exit 1 and one fatal record and the scenario ends there; going back means
+// restoring the dump taken before the upgrade. The catalog server created
 // by the image under test (its sealed secret, its tools) is read and synchronised by the reference
 // the same way, and so are the unusual connection rows (among them the NULL expires_at of a token
 // whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
@@ -54,6 +57,8 @@ package compat_test
 // token row only (id, prefix, not revoked).
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -82,6 +87,25 @@ func migrationNames(t *testing.T, s *harness.Stack) []string {
 		t.Fatal(err)
 	}
 	return names
+}
+
+// withTreeMigrations is names plus every migrations/*.sql file of this tree that names lacks, in
+// name order: what the image built from this tree applies to a database an older release left
+// (decided migrations-2-4). It reads the directory, so a later migration needs no edit here.
+func withTreeMigrations(t *testing.T, names []string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := slices.Clone(names)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".sql") && !slices.Contains(out, e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // handOverPeople is what one image leaves behind for the next: two signed-in people and a token.
@@ -418,6 +442,10 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		kept.keep(t, s)
 		s.SwapImage(t, image, cli)
 		swapped = true
+		if s.Fixed(harness.DevMigrations24) {
+			// The image under test applies the migrations of this tree the reference lacks.
+			migrations = withTreeMigrations(t, migrations)
+		}
 		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
 			t.Fatalf("migrations: %v after the swap, want %v", got, migrations)
 		}
@@ -520,6 +548,28 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	}
 	if n := countSQL(t, s, "select count(*) from platform.key_check"); n != 1 {
 		t.Fatalf("the image under test recorded %d key checks, want 1", n)
+	}
+	if s.Fixed(harness.DevMigrations24) {
+		// The image under test applied migrations the reference does not know: the reference refuses
+		// the database (going back means restoring the dump taken before the upgrade). The scenario
+		// ends here.
+		code, logs := s.SwapImageExpectingExit(t, harness.ReferenceImage(), harness.ReferenceCLI(), nil)
+		if code != 1 {
+			t.Fatalf("the reference on a database of the image under test: exit code %d, logs: %s", code, logs)
+		}
+		recs, _ := logRecords(t, logs)
+		fatal := recordsAt(recs, "fatal")
+		if len(fatal) != 1 {
+			t.Fatalf("fatal records: %v", fatal)
+		}
+		if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "the database was migrated by a newer version of mcp-registry") {
+			t.Fatalf("fatal message: %q", msg)
+		}
+		assertNoKey(t, logs, key)
+		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
+			t.Fatalf("the refused reference changed the migrations: %v, was %v", got, migrations)
+		}
+		return
 	}
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
