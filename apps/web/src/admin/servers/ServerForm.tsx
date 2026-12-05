@@ -12,8 +12,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
+import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { GroupsInput } from './GroupsInput.tsx';
 import {
   AUTH_KINDS,
   build,
@@ -155,7 +157,10 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   const secretStored = editing && server.secretSet && !kindChanged;
   const resetReason = f.secret === '' ? secretResetReason(server, f) : null;
   const text = (
-    name: Exclude<keyof FormState, 'params' | 'kind' | 'accessKind'>,
+    name: Exclude<
+      keyof FormState,
+      'params' | 'kind' | 'accessKind' | 'groups' | 'groupsDraft' | 'users'
+    >,
     label: string,
     opts: { hint?: string; type?: string; disabled?: boolean; maxLength?: number } = {},
   ) => (
@@ -346,7 +351,34 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
             <span className="text-sm">{t.accessGroups}</span>
           </div>
         </RadioGroup>
-        {f.accessKind === 'groups' && text('groups', t.groups, { hint: t.groupsHint })}
+        {f.accessKind === 'groups' && (
+          <>
+            <Field label={t.groups} hint={t.groupsHint} error={err('groups')}>
+              {({ id, invalid, describedBy }) => (
+                <GroupsInput
+                  id={id}
+                  value={f.groups}
+                  onChange={(groups) => set('groups', groups)}
+                  draft={f.groupsDraft}
+                  onDraftChange={(draft) => set('groupsDraft', draft)}
+                  invalid={invalid}
+                  describedBy={describedBy}
+                />
+              )}
+            </Field>
+            <Field label={t.people} hint={t.peopleHint} error={err('users')}>
+              {({ id, invalid, describedBy }) => (
+                <PeoplePicker
+                  id={id}
+                  value={f.users}
+                  onChange={(users) => set('users', users)}
+                  invalid={invalid}
+                  describedBy={describedBy}
+                />
+              )}
+            </Field>
+          </>
+        )}
       </fieldset>
 
       {text('timeoutMs', t.timeoutMs, { type: 'number' })}

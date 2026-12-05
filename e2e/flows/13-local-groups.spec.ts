@@ -1,0 +1,99 @@
+// Scenario 13: an admin makes a local group, adds a member to it and opens a server to that group
+// alone; the member sees the server in the catalog, another member does not, until the admin names
+// that person in the server's access.
+import {
+  expect,
+  strings,
+  test,
+  control,
+  getStacks,
+  newPerson,
+  signInWith,
+  shellReady,
+} from './fixtures.ts';
+import type { Page } from '@playwright/test';
+
+const f = strings.form;
+const g = strings.groups;
+
+/** Whether `who`'s catalog lists the server, read after narrowing it to the slug. */
+async function catalogShows(who: Page, base: string, slug: string, name: string, shown: boolean) {
+  await who.goto(`${base}/catalog`);
+  await shellReady(who);
+  await who.getByRole('searchbox', { name: strings.catalog.search }).fill(slug);
+  if (shown) {
+    await expect(who.getByText(name)).toBeVisible();
+    return;
+  }
+  // The catalog was read (not still loading) and the server is not in it.
+  const none = who.getByText(strings.catalog.nothingFound).or(who.getByText(strings.catalog.empty));
+  await expect(none).toBeVisible();
+  await expect(who.getByText(name)).toHaveCount(0);
+}
+
+test('a server open to a local group is in the catalog of its member, and of a person named in its access', async ({
+  page,
+  guard,
+}) => {
+  const stacks = await getStacks();
+  const base = stacks.plain.baseURL;
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const group = `local:flow-${suffix}`;
+  const server = await control.registerServer('plain', 'none', { tools: ['alpha'] });
+  const member = await newPerson('plain', `Group Member ${suffix}`, false);
+  const outsider = await newPerson('plain', `Named Person ${suffix}`, false);
+  const admin = await newPerson('plain', 'Group Keeper', true);
+  await signInWith(page, admin.link);
+
+  // The group, from the sidebar.
+  await page.getByRole('complementary').getByRole('link', { name: strings.nav.groups }).click();
+  await expect(page.getByRole('heading', { level: 1, name: g.title })).toBeVisible();
+  await page.getByRole('button', { name: g.create }).click();
+  const create = page.getByRole('dialog', { name: g.createTitle });
+  await create.getByLabel(g.name).fill(group);
+  await create.getByRole('button', { name: g.submit }).click();
+  await expect(page.getByText(g.createdToast)).toBeVisible();
+  await expect(create).toBeHidden();
+
+  // Its member, picked by name.
+  const row = page.getByRole('row', { name: new RegExp(group) });
+  await expect(row.getByText(g.noMembers)).toBeVisible();
+  await row.getByRole('button', { name: g.editMembers }).click();
+  const members = page.getByRole('dialog', { name: g.membersTitle(group) });
+  await members.getByRole('combobox', { name: g.members }).fill(member.name);
+  await page.getByRole('option', { name: new RegExp(member.name) }).click();
+  await members.getByRole('button', { name: g.saveMembers }).click();
+  await expect(page.getByText(g.membersSavedToast)).toBeVisible();
+  await expect(members).toBeHidden();
+  await expect(row.getByText(member.name)).toBeVisible();
+
+  // The server, open to the group alone.
+  await page.goto(`${base}/admin/servers/${server.slug}`);
+  await shellReady(page);
+  await page.getByRole('radio', { name: f.accessGroups }).click();
+  await page.getByRole('combobox', { name: f.groups }).fill(group);
+  await page.getByRole('option', { name: group, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: strings.common.save }).click();
+  await expect(page.getByText(strings.servers.saved)).toBeVisible();
+
+  // The member sees it; the other member does not.
+  const memberPage = await guard.newPage();
+  await signInWith(memberPage, member.link);
+  await catalogShows(memberPage, base, server.slug, server.name, true);
+  const outsiderPage = await guard.newPage();
+  await signInWith(outsiderPage, outsider.link);
+  await catalogShows(outsiderPage, base, server.slug, server.name, false);
+
+  // Named in the access, the other member sees it too; the group is kept.
+  await page.reload();
+  await shellReady(page);
+  await expect(page.getByRole('button', { name: f.removeGroup(group) })).toBeVisible();
+  await page.getByRole('combobox', { name: f.people }).fill(outsider.name);
+  await page.getByRole('option', { name: new RegExp(outsider.name) }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: strings.common.save }).click();
+  await expect(page.getByText(strings.servers.saved)).toBeVisible();
+  await catalogShows(outsiderPage, base, server.slug, server.name, true);
+  await catalogShows(memberPage, base, server.slug, server.name, true);
+});
