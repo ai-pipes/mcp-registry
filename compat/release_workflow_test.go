@@ -1478,8 +1478,38 @@ func dockerStages(src string) []dockerStage {
 // copiesEE: a COPY of ee/ (or of anything under it) from the build context.
 var copiesEE = regexp.MustCompile(`(?m)^COPY[ \t]+(?:\S+[ \t]+)*ee(?:/\S*)?[ \t]`)
 
+// copiesWholeContext reports whether a stage copies the whole build context (COPY or ADD with `.`
+// or `./` among its sources and no --from), which brings ee/ along: .dockerignore keeps ee/ in the
+// context for go-build-ee.
+func copiesWholeContext(stage string) bool {
+	for _, line := range strings.Split(stage, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || (fields[0] != "COPY" && fields[0] != "ADD") {
+			continue
+		}
+		var args []string
+		fromStage := false
+		for _, f := range fields[1:] {
+			if strings.HasPrefix(f, "--") {
+				fromStage = fromStage || strings.HasPrefix(f, "--from=")
+				continue
+			}
+			args = append(args, f)
+		}
+		if fromStage || len(args) < 2 {
+			continue
+		}
+		for _, src := range args[:len(args)-1] {
+			if src == "." || src == "./" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // coreImageProblems: the last stage (the default target) is runtime; neither it nor any stage it
-// reads copies ee/ from the build context or reads an enterprise stage (a name ending in -ee).
+// reads copies ee/ (or the whole build context) or reads an enterprise stage (a name ending in -ee).
 func coreImageProblems(dockerfile string) []string {
 	var problems []string
 	stages := dockerStages(dockerfile)
@@ -1503,6 +1533,9 @@ func coreImageProblems(dockerfile string) []string {
 		}
 		if copiesEE.MatchString(st.text) {
 			problems = append(problems, fmt.Sprintf("the core image (runtime) reads stage %s, which copies ee/", name))
+		}
+		if copiesWholeContext(st.text) {
+			problems = append(problems, fmt.Sprintf("the core image (runtime) reads stage %s, which copies the whole build context (ee/ included)", name))
 		}
 		for _, dep := range st.deps {
 			walk(dep)
@@ -1529,6 +1562,25 @@ func smokeEditionProblems(script string) []string {
 	return problems
 }
 
+func TestCopiesWholeContextSeesOnlyTheContextAsASource(t *testing.T) {
+	for line, want := range map[string]bool{
+		"COPY . .":                      true,
+		"COPY ./ /src":                  true,
+		"COPY --chown=1000:1000 . /app": true,
+		"ADD . /src":                    true,
+		"COPY go.mod . /src/":           true,
+		"COPY tsconfig.base.json ./":    false,
+		"COPY --from=build . /out":      false,
+		"COPY internal internal":        false,
+		"COPY .dockerignore /x":         false,
+		"RUN cp . /x":                   false,
+	} {
+		if got := copiesWholeContext("FROM x AS y\n" + line + "\n"); got != want {
+			t.Errorf("%q: %v, want %v", line, got, want)
+		}
+	}
+}
+
 // The core image is built from no enterprise source, and every leg proves its edition: the compose
 // smoke runs `mcp-registry license` (exit 2 in the core, 0 in -ee) and the edition check looks at
 // the binary, the licence files and the label.
@@ -1551,8 +1603,11 @@ func TestTheCoreImageHasNoEE(t *testing.T) {
 	for name, broken := range map[string]string{
 		"enterprise binary": strings.Replace(string(raw), "COPY --from=go-build /out/mcp-registry /usr/local/bin/mcp-registry",
 			"COPY --from=go-build-ee /out/mcp-registry-ee /usr/local/bin/mcp-registry", 1),
-		"ee/ copied": strings.Replace(string(raw), "COPY internal internal", "COPY internal internal\nCOPY ee ee", 1),
-		"not last":   string(raw) + "\nFROM runtime AS later\n",
+		"ee/ copied":                 strings.Replace(string(raw), "COPY internal internal", "COPY internal internal\nCOPY ee ee", 1),
+		"whole context copied":       strings.Replace(string(raw), "COPY internal internal", "COPY . .", 1),
+		"whole context copied as ./": strings.Replace(string(raw), "COPY internal internal", "COPY --chown=0:0 ./ /src/", 1),
+		"whole context added":        strings.Replace(string(raw), "COPY internal internal", "ADD . /src", 1),
+		"not last":                   string(raw) + "\nFROM runtime AS later\n",
 	} {
 		if broken == string(raw) || len(coreImageProblems(broken)) == 0 {
 			t.Errorf("a Dockerfile whose core image has the %s was not refused", name)
