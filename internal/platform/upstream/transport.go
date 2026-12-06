@@ -2,9 +2,11 @@ package upstream
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +26,57 @@ type operation struct {
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
+
+	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
+	mu      sync.Mutex
+	open    int
+	drained chan struct{} // closed when open drops to zero; nil while nobody waits
+}
+
+// drainWait bounds how long the end of an operation waits for its responses' bodies (see
+// waitBodies). The SDK hands an SSE answer on as soon as its event is parsed and reads the rest of
+// the body (the final chunk, usually a packet that follows within a millisecond) only afterwards, in
+// a goroutine of its own; cancelling the operation before that read made the HTTP layer drop the
+// connection instead of returning it to the pool.
+const drainWait = 10 * time.Millisecond
+
+func (op *operation) bodyOpened() {
+	op.mu.Lock()
+	op.open++
+	op.mu.Unlock()
+}
+
+func (op *operation) bodyDone() {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if op.open--; op.open == 0 && op.drained != nil {
+		close(op.drained)
+		op.drained = nil
+	}
+}
+
+// waitBodies waits until every response body of the operation was read to its end or closed, at
+// most drainWait, and not past the operation's own end (its deadline, the caller's cancellation,
+// the byte limit): only then may the operation's context be cancelled without abandoning a
+// connection whose answer had in fact been received whole.
+func (op *operation) waitBodies() {
+	op.mu.Lock()
+	if op.open == 0 {
+		op.mu.Unlock()
+		return
+	}
+	if op.drained == nil {
+		op.drained = make(chan struct{})
+	}
+	ch := op.drained
+	op.mu.Unlock()
+	t := time.NewTimer(drainWait)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	case <-op.ctx.Done():
+	}
 }
 
 // The dialer of a guarded transport: http.DefaultTransport's own values.
@@ -114,16 +167,21 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, errTooLarge
 	}
+	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
 	return resp, nil
 }
 
+// countingBody counts a response's bytes against the operation's budget and tells the operation
+// when the body is done: read to its end (the HTTP layer has then returned the connection to the
+// pool) or closed, whichever comes first.
 type countingBody struct {
 	op *operation
 	rc interface {
 		Read([]byte) (int, error)
 		Close() error
 	}
+	done sync.Once
 }
 
 func (b *countingBody) Read(p []byte) (int, error) {
@@ -133,17 +191,29 @@ func (b *countingBody) Read(p []byte) (int, error) {
 		b.op.cancel() // aborts every request of the operation, this body's read included
 		return 0, errTooLarge
 	}
+	if err != nil {
+		b.done.Do(b.op.bodyDone)
+	}
 	return n, err
 }
 
-func (b *countingBody) Close() error { return b.rc.Close() }
+func (b *countingBody) Close() error {
+	err := b.rc.Close()
+	b.done.Do(b.op.bodyDone)
+	return err
+}
 
-// newHTTPClient builds the operation's own client: a transport that is not shared with any other
-// operation (so no connection, and no header, can be reused for another target), no proxy from
-// the environment (credentials go to the target and nowhere else), the default TLS verification,
-// and no redirects. With denyPrivate its dialer refuses a denied address (netguard.Control), checked
-// on the address of each connection after name resolution.
-func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
+// newTransport builds the transport one upstream URL shares between its operations (see pool):
+// no proxy from the environment (credentials go to the target and nowhere else), the default TLS
+// verification, idle connections closed after idleConnTimeout, and HTTP/1.1 only. HTTP/2 is off on
+// purpose: it would run every operation to an upstream over one TCP connection, so one connection
+// that dies silently (a cancelled request only resets its stream) would time out every later
+// operation, all of a replica's traffic would stick to one instance behind a layer-4 balancer, and
+// different people's credentials would share one header compression table. With
+// denyPrivate its dialer refuses a denied address (netguard.Control), checked on the address of
+// each new connection after name resolution. It adds no header and follows no redirect itself:
+// that is the operation's guard.
+func newTransport(denyPrivate bool) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
@@ -151,14 +221,30 @@ func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
 	tr := base.Clone()
 	tr.Proxy = nil
 	tr.MaxResponseHeaderBytes = 64 << 10
-	tr.MaxIdleConnsPerHost = 2
+	tr.IdleConnTimeout = idleConnTimeout
+	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
+	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
+	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so no ALPN is offered
+	// and the server answers in HTTP/1.1 (an upstream that speaks only HTTP/2 over TLS is refused)
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	if denyPrivate {
 		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}
+	return tr
+}
+
+// newHTTPClient builds the operation's own client over the shared transport of its URL: its own
+// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, no
+// session-ending DELETE). A connection goes back to the transport only after its response was
+// read to the end; one whose response was abandoned (the byte limit, the deadline, a cancellation,
+// a read error) is closed by the HTTP layer, so nothing of one operation's exchange is left on a
+// connection the next one takes.
+func newHTTPClient(op *operation, inner http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: &guard{op: op, inner: tr},
+		Transport: &guard{op: op, inner: inner},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}, tr.CloseIdleConnections
+	}
 }
