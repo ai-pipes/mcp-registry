@@ -139,9 +139,10 @@ func topLevel(path string) string {
 // breakValue "" leaves BREAK unset. The variables in
 // ownedEnv are never inherited from the caller: COMPAT_REFERENCE so a distorted image can never
 // rewrite a golden file, the upgrade source so the upgrade scenario is a restart of the derived
-// image, and the image, its CLI, the deviations and the app environment, which this function sets.
+// image, the image, its CLI, the deviations, the edition (the derived image is the core) and the app
+// environment, which this function sets, and the enterprise image, which no self-check run uses.
 // ownedEnv are the suite variables runSuite sets or clears itself.
-var ownedEnv = []string{"COMPAT_REFERENCE", "COMPAT_IMAGE", "COMPAT_CLI", harness.FixedEnv, "COMPAT_APP_ENV", "COMPAT_UPGRADE_FROM", "COMPAT_UPGRADE_FROM_CLI"}
+var ownedEnv = []string{"COMPAT_REFERENCE", "COMPAT_IMAGE", "COMPAT_CLI", harness.FixedEnv, "COMPAT_APP_ENV", "COMPAT_UPGRADE_FROM", "COMPAT_UPGRADE_FROM_CLI", "COMPAT_EDITION", "COMPAT_EE_IMAGE"}
 
 func runSuite(t *testing.T, root string, tests []string, breakValue string) (output string, exitCode int) {
 	t.Helper()
@@ -160,7 +161,7 @@ func runSuite(t *testing.T, root string, tests []string, breakValue string) (out
 	// The derived image is the reference with a proxy: its CLI, and none of the decided behaviours
 	// (the harness defaults are those of the image built from this tree; while the registry of
 	// deviations is empty the two are the same).
-	env = append(env, "COMPAT_IMAGE="+brokenImage, "COMPAT_CLI="+harness.ReferenceCLI(), harness.FixedEnv+"=")
+	env = append(env, "COMPAT_IMAGE="+brokenImage, "COMPAT_CLI="+harness.ReferenceCLI(), harness.FixedEnv+"=", "COMPAT_EDITION=")
 	if breakValue != "" {
 		env = append(env, "COMPAT_APP_ENV=BREAK="+breakValue)
 	}

@@ -287,6 +287,9 @@ func TestPlatformEditionHandOver(t *testing.T) {
 	})
 
 	t.Run("active restrictions: the core refuses with one fatal record, the enterprise image starts", func(t *testing.T) {
+		if !harness.FixedInEnv(t, harness.DevEEDowngradeGuard) {
+			t.Skip("COMPAT_FIXED does not select ee-downgrade-guard: the core's refusal is that deviation's decided behaviour")
+		}
 		execSQL(t, s, `update ee_platform.restrictions set active = true`)
 		kept.keep(t, s)
 		code, logs := s.SwapImageExpectingExit(t, core, coreCLI, nil)

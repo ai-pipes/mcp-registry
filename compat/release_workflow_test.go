@@ -1480,7 +1480,9 @@ var copiesEE = regexp.MustCompile(`(?m)^COPY[ \t]+(?:\S+[ \t]+)*ee(?:/\S*)?[ \t]
 
 // copiesWholeContext reports whether a stage copies the whole build context (COPY or ADD with `.`
 // or `./` among its sources and no --from), which brings ee/ along: .dockerignore keeps ee/ in the
-// context for go-build-ee.
+// context for go-build-ee. It reads the shell form on one line only: the JSON exec form
+// (COPY [".", "/src"]) and sources on a continued line are not seen, a guard for this repository's
+// own Dockerfile, not a Dockerfile parser.
 func copiesWholeContext(stage string) bool {
 	for _, line := range strings.Split(stage, "\n") {
 		fields := strings.Fields(line)
