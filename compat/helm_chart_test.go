@@ -24,8 +24,9 @@ import (
 //     and the model load, which may take 2 minutes; a livenessProbe alone would restart it in a loop);
 //   - the pod runs as uid and gid 1000, non-root, seccomp RuntimeDefault, with a read-only root
 //     filesystem, no privilege escalation and every capability dropped;
-//   - the secrets key, the database password and the OIDC client secret reach the app only as files
-//     of the mounted existingSecret (SECRETS_KEY_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE): no
+//   - the secrets key, the database password, the OIDC client secret and the enterprise licence key
+//     reach the app only as files of the mounted existingSecret (SECRETS_KEY_FILE, PGPASSWORD_FILE,
+//     OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE): no
 //     template takes a value from a Secret into the environment, and the values schema refuses those
 //     variables in `env`;
 //   - one replica, rolled out one at a time without taking the old pod away first (maxSurge 1,
@@ -217,10 +218,11 @@ var fileVariables = map[string]string{ //nolint:gosec // G101: variable names an
 	"SECRETS_KEY_FILE":        "secrets-key",
 	"PGPASSWORD_FILE":         "pg-password",
 	"OIDC_CLIENT_SECRET_FILE": "oidc-client-secret",
+	"LICENSE_KEY_FILE":        "license-key",
 }
 
 // secretVariables never appear in the environment the chart builds, nor in the values' `env`.
-var secretVariables = []string{"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET"}
+var secretVariables = []string{"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "LICENSE_KEY"}
 
 // secretFileProblems: the secrets reach the app only as files of the mounted existingSecret.
 func secretFileProblems(deployment string, others map[string]string) []string {
@@ -358,7 +360,7 @@ func TestTheChartPassesSecretsOnlyAsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused, _ := yamlAt(schema, "properties", "env", "propertyNames", "not", "enum").([]any)
-	for _, name := range append(slices.Clone(secretVariables), "SECRETS_KEY_FILE", "PGPASSWORD_FILE", "OIDC_CLIENT_SECRET_FILE", "PUBLIC_URL", "DATABASE_URL", "PORT", "METRICS_PORT") {
+	for _, name := range append(slices.Clone(secretVariables), "SECRETS_KEY_FILE", "PGPASSWORD_FILE", "OIDC_CLIENT_SECRET_FILE", "LICENSE_KEY_FILE", "PUBLIC_URL", "DATABASE_URL", "PORT", "METRICS_PORT") {
 		if !slices.Contains(refused, any(name)) {
 			t.Errorf("values.schema.json does not refuse %s in env (properties.env.propertyNames.not.enum is %v)", name, refused)
 		}
@@ -464,6 +466,7 @@ func TestHelmChartGuardRefusesBrokenCopies(t *testing.T) {
 		{"no pause before SIGTERM", "                command: [sleep, '5']\n", "                command: [mcp-registry, --version]\n", "the container's preStop is"},
 		{"the key from the environment", "            - name: SECRETS_KEY_FILE\n              value: /run/secrets/mcp-registry/secrets-key\n", "            - name: SECRETS_KEY\n              valueFrom:\n                secretKeyRef:\n                  name: x\n                  key: secrets-key\n", "uses secretKeyRef"},
 		{"the password file elsewhere", "value: /run/secrets/mcp-registry/pg-password", "value: /tmp/pg-password", "PGPASSWORD_FILE to /tmp/pg-password"},
+		{"the licence key from the environment", "            - name: LICENSE_KEY_FILE\n              value: /run/secrets/mcp-registry/license-key\n", "            - name: LICENSE_KEY\n              value: TEMPLATED\n", "the environment sets LICENSE_KEY"},
 		{"the secret mounted writable", "              readOnly: true\n", "              readOnly: false\n", "not mounted read-only"},
 	}
 	for _, c := range cases {

@@ -193,11 +193,11 @@ refused() {
 }
 
 lint() {
-  step "helm lint --strict (smoke values; with OIDC, ingress and ServiceMonitor)"
+  step "helm lint --strict (smoke values; with OIDC, licence key, ingress and ServiceMonitor)"
   helm lint --strict "$CHART" -f "$SMOKE_VALUES"
   helm lint --strict "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true --set oidc.issuer=https://id.example.com \
     --set oidc.clientId=mcp --set ingress.enabled=true --set 'ingress.hosts[0]=mcp.example.com' \
-    --set metrics.serviceMonitor.enabled=true --set image.digest="sha256:$(printf '0%.0s' {1..64})"
+    --set metrics.serviceMonitor.enabled=true --set license.enabled=true --set image.digest="sha256:$(printf '0%.0s' {1..64})"
 
   step "the values schema and the templates refuse what they must"
   refused publicUrl
@@ -209,6 +209,8 @@ lint() {
   refused "['\"]SECRETS_KEY_OLD['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY_OLD=x
   refused "['\"]PGPASSWORD['\"]" -f "$SMOKE_VALUES" --set env.PGPASSWORD=x
   refused "['\"]OIDC_CLIENT_SECRET['\"]" -f "$SMOKE_VALUES" --set env.OIDC_CLIENT_SECRET=x
+  refused "['\"]LICENSE_KEY['\"]" -f "$SMOKE_VALUES" --set env.LICENSE_KEY=x
+  refused "['\"]LICENSE_KEY_FILE['\"]" -f "$SMOKE_VALUES" --set env.LICENSE_KEY_FILE=/x
   refused "['\"]PUBLIC_URL['\"]" -f "$SMOKE_VALUES" --set env.PUBLIC_URL=http://other
   refused oidc -f "$SMOKE_VALUES" --set oidc.enabled=true
   refused replicaCount -f "$SMOKE_VALUES" --set replicaCount=2
@@ -217,11 +219,14 @@ lint() {
   step "the rendered chart passes no secret through the environment"
   local rendered
   rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true \
-    --set oidc.issuer=https://id.example.com --set oidc.clientId=mcp)"
+    --set oidc.issuer=https://id.example.com --set oidc.clientId=mcp --set license.enabled=true)"
   grep -q 'secretKeyRef' <<<"$rendered" && fail "the rendered chart takes a value from a Secret into the environment"
-  for v in SECRETS_KEY_FILE PGPASSWORD_FILE OIDC_CLIENT_SECRET_FILE; do
+  for v in SECRETS_KEY_FILE PGPASSWORD_FILE OIDC_CLIENT_SECRET_FILE LICENSE_KEY_FILE; do
     grep -qE "^ +- name: ${v}$" <<<"$rendered" || fail "the rendered chart does not set ${v}"
   done
+  grep -qE '^ +- key: license-key$' <<<"$rendered" || fail "license.enabled does not mount the Secret's key license-key"
+  rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES")"
+  grep -q 'LICENSE_KEY_FILE\|license-key' <<<"$rendered" && fail "the chart sets LICENSE_KEY_FILE without license.enabled"
   echo "lint: ok; schema refusals: ok; secrets only as files"
 }
 
