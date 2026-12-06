@@ -99,7 +99,11 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		// Anyone can start a login and send a bad code: past the limit per IP the refusal is not
 		// recorded (it is still a refusal, and a valid code is never held back by the count).
-		if allowed, _, _ := deps.CallbackLimiter.Hit(in.IP); allowed {
+		allowed, _, _, lerr := deps.CallbackLimiter.Hit(ctx, in.IP)
+		if lerr != nil {
+			return OIDCLoginResult{}, lerr
+		}
+		if allowed {
 			if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 				Action: "auth.login_failed",
 				Meta:   map[string]any{"reason": "exchange_failed"},

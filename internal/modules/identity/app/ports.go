@@ -38,14 +38,13 @@ type OIDCProvider interface {
 	Exchange(ctx context.Context, in OIDCExchangeInput) (domain.OIDCClaims, error)
 }
 
-// RateLimiter counts failures per key (a client IP).
+// RateLimiter counts failures per key (a client IP) by domain.LimiterRule.
 type RateLimiter interface {
 	// Hit counts one failure and says whether the key is still allowed; retryAfterSec is the
 	// remaining lock in seconds when it is not. lockedNow is true only for the hit that locked the
-	// key (not for the hits refused while it stays locked).
-	Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool)
-	// Check does not count: is the key currently locked out?
-	Check(key string) (allowed bool, retryAfterSec int)
+	// key (not for the hits refused while it stays locked). An error means nothing was counted (a
+	// shared limiter's store failed): the use case returns it.
+	Hit(ctx context.Context, key string) (allowed bool, retryAfterSec int, lockedNow bool, err error)
 }
 
 // Hasher is SHA-256 behind a port (crypto lives in infrastructure).

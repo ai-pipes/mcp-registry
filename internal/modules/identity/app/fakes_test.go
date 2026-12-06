@@ -57,14 +57,18 @@ type fakeLimiter struct {
 	RetryAfter int
 	// LockNow makes every hit report that it locked the key.
 	LockNow bool
-	Hits    []string
+	// Err makes every hit fail (a shared limiter's store is down); nothing is counted.
+	Err  error
+	Hits []string
 }
 
-func (l *fakeLimiter) Hit(key string) (bool, int, bool) {
+func (l *fakeLimiter) Hit(_ context.Context, key string) (bool, int, bool, error) {
+	if l.Err != nil {
+		return false, 0, false, l.Err
+	}
 	l.Hits = append(l.Hits, key)
-	return !l.Deny, l.RetryAfter, l.LockNow
+	return !l.Deny, l.RetryAfter, l.LockNow, nil
 }
-func (l *fakeLimiter) Check(string) (bool, int) { return !l.Deny, l.RetryAfter }
 
 type fakeHasher struct{}
 

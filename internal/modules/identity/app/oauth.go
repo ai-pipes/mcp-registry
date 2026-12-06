@@ -74,7 +74,11 @@ func RegisterClient(ctx context.Context, deps Deps, ip string, in RegisterClient
 		return RegisteredClient{}, errOAuthOff()
 	}
 	if deps.RegisterLimiter != nil {
-		if allowed, retryAfter, _ := deps.RegisterLimiter.Hit(ip); !allowed {
+		allowed, retryAfter, _, err := deps.RegisterLimiter.Hit(ctx, ip)
+		if err != nil {
+			return RegisteredClient{}, err
+		}
+		if !allowed {
 			return RegisteredClient{}, limited(deps, kernel.LimiterOAuthRegister, retryAfter)
 		}
 	}
@@ -337,14 +341,18 @@ type RefreshInput struct {
 
 // tokenFailure counts a refused token request against ip with TokenEndpointLimiter; past the
 // budget the refusal becomes rate_limited with the delay. A failure of the store is not counted.
-func tokenFailure(deps Deps, ip string, err error) error {
+func tokenFailure(ctx context.Context, deps Deps, ip string, err error) error {
 	if err == nil || deps.TokenEndpointLimiter == nil {
 		return err
 	}
 	if _, ok := domain.AsError(err); !ok {
 		return err
 	}
-	if allowed, retryAfter, _ := deps.TokenEndpointLimiter.Hit(ip); !allowed {
+	allowed, retryAfter, _, lerr := deps.TokenEndpointLimiter.Hit(ctx, ip)
+	if lerr != nil {
+		return lerr
+	}
+	if !allowed {
 		return limited(deps, kernel.LimiterOAuthToken, retryAfter)
 	}
 	return err
@@ -405,7 +413,7 @@ func ExchangeCode(ctx context.Context, deps Deps, ip string, in CodeExchangeInpu
 		return TokenResponse{}, errOAuthOff()
 	}
 	out, err := exchangeCode(ctx, deps, in)
-	return out, tokenFailure(deps, ip, err)
+	return out, tokenFailure(ctx, deps, ip, err)
 }
 
 func exchangeCode(ctx context.Context, deps Deps, in CodeExchangeInput) (TokenResponse, error) {
@@ -464,7 +472,7 @@ func RefreshTokens(ctx context.Context, deps Deps, ip string, in RefreshInput) (
 		return TokenResponse{}, errOAuthOff()
 	}
 	out, err := refreshTokens(ctx, deps, in)
-	return out, tokenFailure(deps, ip, err)
+	return out, tokenFailure(ctx, deps, ip, err)
 }
 
 func refreshTokens(ctx context.Context, deps Deps, in RefreshInput) (TokenResponse, error) {

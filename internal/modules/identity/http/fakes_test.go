@@ -57,11 +57,10 @@ type fakeLimiter struct {
 	Hits       []string
 }
 
-func (l *fakeLimiter) Hit(key string) (bool, int, bool) {
+func (l *fakeLimiter) Hit(_ context.Context, key string) (bool, int, bool, error) {
 	l.Hits = append(l.Hits, key)
-	return !l.Deny, l.RetryAfter, false
+	return !l.Deny, l.RetryAfter, false, nil
 }
-func (l *fakeLimiter) Check(string) (bool, int) { return !l.Deny, l.RetryAfter }
 
 type fakeHasher struct{}
 

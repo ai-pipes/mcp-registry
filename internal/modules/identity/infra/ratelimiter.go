@@ -2,6 +2,7 @@ package infra
 
 import (
 	"container/list"
+	"context"
 	"sync"
 	"time"
 
@@ -127,7 +128,12 @@ func (l *Limiter) check(key string, now time.Time) (bool, int) {
 
 // Hit counts one failure by domain.LimiterRule. While the key is locked a hit does not count and
 // returns the remaining seconds. lockedNow is true only for the hit that locks the key.
-func (l *Limiter) Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool) {
+func (l *Limiter) Hit(_ context.Context, key string) (allowed bool, retryAfterSec int, lockedNow bool, err error) {
+	allowed, retryAfterSec, lockedNow = l.hit(key)
+	return allowed, retryAfterSec, lockedNow, nil
+}
+
+func (l *Limiter) hit(key string) (allowed bool, retryAfterSec int, lockedNow bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()

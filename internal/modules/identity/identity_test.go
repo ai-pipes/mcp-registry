@@ -131,11 +131,10 @@ type limiter struct {
 	after int
 }
 
-func (l *limiter) Hit(k string) (bool, int, bool) {
+func (l *limiter) Hit(_ context.Context, k string) (bool, int, bool, error) {
 	l.hits = append(l.hits, k)
-	return l.allow, l.after, false
+	return l.allow, l.after, false, nil
 }
-func (l *limiter) Check(string) (bool, int) { return l.allow, l.after }
 
 type clock struct{}
 

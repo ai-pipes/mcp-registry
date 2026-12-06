@@ -173,9 +173,9 @@ type recLimiter struct {
 	s    *sequence
 }
 
-func (r recLimiter) Hit(key string) (bool, int, bool) {
+func (r recLimiter) Hit(ctx context.Context, key string) (bool, int, bool, error) {
 	r.s.add(r.name)
-	return r.RateLimiter.Hit(key)
+	return r.RateLimiter.Hit(ctx, key)
 }
 
 // sizedRandom records the byte counts the use case asked the random source for.
