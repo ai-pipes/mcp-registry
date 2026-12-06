@@ -33,8 +33,9 @@ package compat_test
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
-//     which is pinned); schema_migrations and the key check are unchanged: this tree has no
-//     migration the last release lacks, so none is applied and the old image's tokens keep working
+//     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-6: the
+//     migrations of this tree the old database lacks, 0020_replicas.sql, are added, nothing else),
+//     and the old image's tokens keep working
 //     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
 //     nothing else);
 //   - the other direction: a person, a token and a server created by the new image work;
@@ -128,7 +129,7 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 }
 
 // upgradeExpectSame compares what must not change with what the old image left.
-func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
+func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations []string) {
 	t.Helper()
 	if len(before.docs) == 0 {
 		t.Fatal("no documents were indexed before the swap: the comparison proves nothing")
@@ -159,7 +160,7 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
 	}
 	// The enterprise image applies the first migration of its own set to a core database (and
 	// nothing to its own, the restart test): the journal gains exactly that name.
-	want := before.migrations
+	want := migrations
 	if harness.EE() && !slices.Contains(want, editionRow) {
 		want = append(slices.Clone(want), editionRow)
 		slices.Sort(want)
@@ -275,6 +276,12 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaBefore := gwQuotaCount(t, s, member.id, shared.slug)
+	// Decided migrations-2-6: the new image applies the migrations of this tree the old database
+	// lacks (none on a restart).
+	wantMigrations := before.migrations
+	if s.Fixed(harness.DevMigrations26) {
+		wantMigrations = withTreeMigrations(t, before.migrations)
+	}
 
 	// ---- the swap ----
 	kept.keep(t, s)
@@ -301,7 +308,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 	}
 
 	after := upgradeTake(t, s, member.token)
-	upgradeExpectSame(t, before, after)
+	upgradeExpectSame(t, before, after, wantMigrations)
 	if n := countSQL(t, s, `select count(*) from search.documents where embedding is null`); n != 0 {
 		t.Errorf("%d documents without an embedding after the swap", n)
 	}

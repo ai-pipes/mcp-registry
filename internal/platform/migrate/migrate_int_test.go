@@ -665,3 +665,30 @@ func TestRunStillRefusesANewerCoreMigration(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// 0020 adds the tables the replicas share: job leases, rate limiter counters and the instance list.
+func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := run(ctx, pool, upTo(t, "0020_replicas.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0020_replicas.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.job_runs (name) values ('catalog-sync')`); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from platform.job_runs where name = 'catalog-sync' and owner is null and locked_until is null and next_run_at <= now()`); n != 1 {
+		t.Fatalf("a new job row: %d", n)
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err == nil {
+		t.Fatal("a second counter for the same limiter and key was accepted")
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.instances (id) values ('a')`); err != nil {
+		t.Fatal(err)
+	}
+}

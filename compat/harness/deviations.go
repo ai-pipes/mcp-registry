@@ -22,7 +22,7 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds two deviations, decided against 2.4.0: migration-sets and ee-downgrade-guard. The earlier ones are
+// The registry holds three deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard and migrations-2-6. The earlier ones are
 // the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -52,6 +52,10 @@ var AllDeviations = []DeviationInfo{
 		Description: "a database holding another edition's migration (ee_0001_platform.sql): the reference refuses it as migrated by a newer version (exit 1, one fatal record) -> the image under test starts and leaves the row alone",
 	},
 	{
+		ID:          DevMigrations26,
+		Description: "a database the image under test migrated (0020_replicas.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+	},
+	{
 		ID:          DevEEDowngradeGuard,
 		Description: "a database whose enterprise restrictions are active (ee_platform.restrictions.active): the reference does not look at the table and starts -> the image under test refuses (exit 1, one fatal record) unless ALLOW_EE_DOWNGRADE=true, then starts with one warn record",
 	},
@@ -62,6 +66,11 @@ const (
 	DevMigrationSets Deviation = "migration-sets"
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
+	// DevMigrations26: this tree adds the migration 0020_replicas.sql, which 2.4.0 lacks. The image under
+	// test applies exactly it to a database the reference left (upgrade, forward hand-over), and the
+	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
+	// means restoring the dump taken before the upgrade.
+	DevMigrations26 Deviation = "migrations-2-6"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
