@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,57 @@ type operation struct {
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
+
+	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
+	mu      sync.Mutex
+	open    int
+	drained chan struct{} // closed when open drops to zero; nil while nobody waits
+}
+
+// drainWait bounds how long the end of an operation waits for its responses' bodies (see
+// waitBodies). The SDK hands an SSE answer on as soon as its event is parsed and reads the rest of
+// the body (the final chunk, usually a packet that follows within a millisecond) only afterwards, in
+// a goroutine of its own; cancelling the operation before that read made the HTTP layer drop the
+// connection instead of returning it to the pool.
+const drainWait = 10 * time.Millisecond
+
+func (op *operation) bodyOpened() {
+	op.mu.Lock()
+	op.open++
+	op.mu.Unlock()
+}
+
+func (op *operation) bodyDone() {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if op.open--; op.open == 0 && op.drained != nil {
+		close(op.drained)
+		op.drained = nil
+	}
+}
+
+// waitBodies waits until every response body of the operation was read to its end or closed, at
+// most drainWait, and not past the operation's own end (its deadline, the caller's cancellation,
+// the byte limit): only then may the operation's context be cancelled without abandoning a
+// connection whose answer had in fact been received whole.
+func (op *operation) waitBodies() {
+	op.mu.Lock()
+	if op.open == 0 {
+		op.mu.Unlock()
+		return
+	}
+	if op.drained == nil {
+		op.drained = make(chan struct{})
+	}
+	ch := op.drained
+	op.mu.Unlock()
+	t := time.NewTimer(drainWait)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	case <-op.ctx.Done():
+	}
 }
 
 // The dialer of a guarded transport: http.DefaultTransport's own values.
@@ -115,16 +167,21 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, errTooLarge
 	}
+	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
 	return resp, nil
 }
 
+// countingBody counts a response's bytes against the operation's budget and tells the operation
+// when the body is done: read to its end (the HTTP layer has then returned the connection to the
+// pool) or closed, whichever comes first.
 type countingBody struct {
 	op *operation
 	rc interface {
 		Read([]byte) (int, error)
 		Close() error
 	}
+	done sync.Once
 }
 
 func (b *countingBody) Read(p []byte) (int, error) {
@@ -134,10 +191,17 @@ func (b *countingBody) Read(p []byte) (int, error) {
 		b.op.cancel() // aborts every request of the operation, this body's read included
 		return 0, errTooLarge
 	}
+	if err != nil {
+		b.done.Do(b.op.bodyDone)
+	}
 	return n, err
 }
 
-func (b *countingBody) Close() error { return b.rc.Close() }
+func (b *countingBody) Close() error {
+	err := b.rc.Close()
+	b.done.Do(b.op.bodyDone)
+	return err
+}
 
 // newTransport builds the transport one upstream URL shares between its operations (see pool):
 // no proxy from the environment (credentials go to the target and nowhere else), the default TLS

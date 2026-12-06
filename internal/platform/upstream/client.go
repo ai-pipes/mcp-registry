@@ -206,6 +206,9 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*s
 		err = fn(s)
 	}
 	_ = conn.Close() // the SDK's session-ending DELETE is refused by the transport: nothing is sent
+	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
+	// answer) and lose its connection: wait for it first, briefly (drainWait).
+	op.waitBodies()
 	if err != nil {
 		return c.classify(parent, err, op)
 	}

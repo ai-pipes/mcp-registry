@@ -144,6 +144,39 @@ func TestOperationsToOneURLReuseOneConnection(t *testing.T) {
 	}
 }
 
+// An SSE answer whose last chunk comes in a later packet than its event (as the Go SDK's server
+// sends tools/call) still hands its connection back: the end of the operation waits for the SDK's
+// drain of the body instead of cancelling the request under it, which made the HTTP layer close
+// the connection.
+func TestASlowStreamEndStillReusesTheConnection(t *testing.T) {
+	tr := newTracked(t, 0)
+	tr.set(func(c *cfg) { c.sse, c.tail = true, 2*time.Millisecond })
+	c := newClient()
+	defer c.Close()
+	tg := target(tr.fake)
+	for range 5 {
+		call(t, c, tg)
+	}
+	if n := tr.opened.Load(); n != 1 {
+		t.Fatalf("%d connections opened for 5 operations, want 1", n)
+	}
+}
+
+// The wait for a slow stream end is bounded: a body that never ends costs the operation at most
+// drainWait, and that connection is then dropped.
+func TestAStreamThatNeverEndsDoesNotHoldTheOperation(t *testing.T) {
+	tr := newTracked(t, 0)
+	tr.set(func(c *cfg) { c.sse, c.tail = true, time.Minute })
+	c := newClient()
+	defer c.Close()
+	start := time.Now()
+	call(t, c, target(tr.fake))
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("the operation took %v", d)
+	}
+	tr.waitClosed(t, 1)
+}
+
 // Two URLs on the same host and port are two upstreams: they never share a connection.
 func TestTwoURLsOnOneHostNeverShareAConnection(t *testing.T) {
 	tr := newTracked(t, 0)
