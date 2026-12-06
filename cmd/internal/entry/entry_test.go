@@ -1,8 +1,9 @@
-package main
+package entry
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -12,9 +13,14 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 )
 
+// version and core are what a binary's main hands to Run.
+const version = "9.9.9-test"
+
+var core = Edition{Name: "core", Version: version}
+
 func TestVersionFlagPrintsVersionAndExitsZero(t *testing.T) {
 	var out bytes.Buffer
-	code := run(context.Background(), []string{"--version"}, nil, strings.NewReader(""), &out, io.Discard)
+	code := Run(context.Background(), core, []string{"--version"}, nil, strings.NewReader(""), &out, io.Discard)
 	if code != 0 || out.String() != version+"\n" {
 		t.Fatalf("code=%d out=%q want %q", code, out.String(), version)
 	}
@@ -32,7 +38,7 @@ var validEnv = map[string]string{
 // command with a database (exit 2) is in main_int_test.go.
 func TestACommandNeedsTheDatabaseFirst(t *testing.T) {
 	var errOut, out bytes.Buffer
-	code := run(context.Background(), []string{"anything"}, validEnv, strings.NewReader(""), &out, &errOut)
+	code := Run(context.Background(), core, []string{"anything"}, validEnv, strings.NewReader(""), &out, &errOut)
 	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errOut.String(), "error: cannot connect to the database") || strings.Contains(errOut.String(), "Usage:") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
 	}
@@ -41,7 +47,7 @@ func TestACommandNeedsTheDatabaseFirst(t *testing.T) {
 // The configuration is read first: a bare environment is a configuration error, not usage.
 func TestUnknownCommandWithBareEnvironmentReportsTheConfiguration(t *testing.T) {
 	var errOut, out bytes.Buffer
-	code := run(context.Background(), []string{"version"}, nil, strings.NewReader(""), &out, &errOut)
+	code := Run(context.Background(), core, []string{"version"}, nil, strings.NewReader(""), &out, &errOut)
 	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errOut.String(), "Invalid configuration:\n") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
 	}
@@ -52,7 +58,7 @@ func TestUnknownCommandWithBareEnvironmentReportsTheConfiguration(t *testing.T) 
 
 func TestVersionNeedsNoConfiguration(t *testing.T) {
 	var out bytes.Buffer
-	if code := run(context.Background(), []string{"--version"}, nil, strings.NewReader(""), &out, io.Discard); code != 0 || out.String() != version+"\n" {
+	if code := Run(context.Background(), core, []string{"--version"}, nil, strings.NewReader(""), &out, io.Discard); code != 0 || out.String() != version+"\n" {
 		t.Fatalf("code=%d out=%q", code, out.String())
 	}
 }
@@ -60,7 +66,7 @@ func TestVersionNeedsNoConfiguration(t *testing.T) {
 // compat: TestConfigRefused: the report on stderr, exit 1, nothing on stdout.
 func TestBadConfigurationExitsOneWithReportOnStderr(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := run(context.Background(), nil, map[string]string{"PORT": "99999"}, strings.NewReader(""), &out, &errOut)
+	code := Run(context.Background(), core, nil, map[string]string{"PORT": "99999"}, strings.NewReader(""), &out, &errOut)
 	if code != 1 || out.Len() != 0 {
 		t.Fatalf("code=%d stdout=%q", code, out.String())
 	}
@@ -97,5 +103,29 @@ func TestOnlyTheFirstSignalCounts(t *testing.T) {
 	<-done
 	if cause := context.Cause(ctx); cause != app.Signal("SIGINT") {
 		t.Fatalf("cause %v", cause)
+	}
+}
+
+// An edition's settings are configuration: an error of Extensions is reported as one, exit 1,
+// before the database is reached; Extensions sees the environment and runs after config.Load.
+func TestAnEditionsExtensionErrorIsAConfigurationError(t *testing.T) {
+	var seen map[string]string
+	ed := Edition{Name: "ee", Version: version, Extensions: func(env map[string]string) ([]app.Extension, error) {
+		seen = env
+		return nil, errors.New("LICENSE_KEY: malformed")
+	}}
+	var out, errOut bytes.Buffer
+	code := Run(context.Background(), ed, nil, validEnv, strings.NewReader(""), &out, &errOut)
+	if code != 1 || out.Len() != 0 || errOut.String() != "Invalid configuration:\n  LICENSE_KEY: malformed\n" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	if seen["PUBLIC_URL"] != validEnv["PUBLIC_URL"] {
+		t.Fatalf("Extensions got %v", seen)
+	}
+
+	// A broken configuration is reported first; the edition is not asked.
+	seen, errOut = nil, bytes.Buffer{}
+	if code := Run(context.Background(), ed, []string{"anything"}, nil, strings.NewReader(""), &out, &errOut); code != 1 || seen != nil || strings.Contains(errOut.String(), "LICENSE_KEY") {
+		t.Fatalf("code=%d asked=%v stderr=%q", code, seen != nil, errOut.String())
 	}
 }

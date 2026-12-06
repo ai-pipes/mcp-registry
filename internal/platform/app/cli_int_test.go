@@ -9,10 +9,12 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
+	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
@@ -330,6 +332,20 @@ func TestCLIRefusesADatabaseFromANewerVersion(t *testing.T) {
 		t.Errorf("the command ran against a newer database: %v", calls.order)
 	}
 	eventuallyNoConnections(t, url)
+}
+
+func TestCLIRefusesAMisconfiguredMigrationSetWithItsText(t *testing.T) {
+	url := pgtest.StartURL(t)
+	var out, errOut bytes.Buffer
+	code := RunCLI(context.Background(), CLIOptions{
+		Config: baseConfig(url, newKey(t)), Version: "9.9.9-test", Args: []string{"stub"},
+		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut,
+		MigrationSets: []migrate.Set{{Name: "ee", Files: fstest.MapFS{"0001_x.sql": {Data: []byte("select 1")}}}},
+	})
+	if got := errOut.String(); code != 1 || out.String() != "" || !strings.HasPrefix(got, "error: ") ||
+		!strings.Contains(got, "0001_x.sql") || strings.Contains(got, "migrations failed") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out.String(), got)
+	}
 }
 
 func TestCLIOnAnUnreachableDatabaseIsExitOneWithoutUsage(t *testing.T) {

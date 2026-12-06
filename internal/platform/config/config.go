@@ -65,6 +65,7 @@ type Config struct {
 	OIDCGroupsClaim          string
 	LoginLinks               string // "auto" | "off"
 	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	AllowEEDowngrade         bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
 	OAuthMaxSessionDays      int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours        int
 	SyncMaxTools             int
@@ -126,6 +127,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadOIDC(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
+	cfg.AllowEEDowngrade = allowEEDowngradeVar(set, &c)
 	cfg.OAuthMaxSessionDays = intVar(set, "OAUTH_MAX_SESSION_DAYS", 30, 1, 365, &c)
 
 	cfg.SyncIntervalHours = intVar(set, "SYNC_INTERVAL_HOURS", 6, 1, maxSyncIntervalHours, &c)
@@ -299,6 +301,18 @@ func mcpOAuthVar(set map[string]string, c *issues) string {
 		return "auto"
 	}
 	return v
+}
+
+// allowEEDowngradeVar: ALLOW_EE_DOWNGRADE is exactly true or false; empty or not set is false.
+func allowEEDowngradeVar(set map[string]string, c *issues) bool {
+	switch set["ALLOW_EE_DOWNGRADE"] {
+	case "", "false":
+		return false
+	case "true":
+		return true
+	}
+	c.add("ALLOW_EE_DOWNGRADE", "must be true or false")
+	return false
 }
 
 func hasIssue(c *issues, name string) bool {

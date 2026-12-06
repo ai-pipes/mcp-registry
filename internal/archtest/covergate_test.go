@@ -175,3 +175,56 @@ func TestExpectedPackagesFailsForAnUnlistedModule(t *testing.T) {
 		t.Fatalf("err = %v, want one naming the unlisted module", err)
 	}
 }
+
+// An enterprise module's packages are keyed "ee/<module>/<layer>", apart from a core module of the
+// same name.
+func TestParseCoverProfileKeysEnterpriseModulesApart(t *testing.T) {
+	cov, err := ParseCoverProfile(strings.NewReader(profile(
+		"github.com/ai-pipes/mcp-registry/ee/modules/catalog/domain/a.go:1.1,2.2 4 1",
+		m+"catalog/domain/a.go:1.1,2.2 6 0",
+		"github.com/ai-pipes/mcp-registry/ee/platform/eeapp/e.go:1.1,2.2 3 1",
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cov["ee/catalog/domain"] != (PackageCoverage{Statements: 4, Covered: 4}) || cov["catalog/domain"] != (PackageCoverage{Statements: 6}) || len(cov) != 2 {
+		t.Fatalf("got %+v", cov)
+	}
+}
+
+func TestEEModuleGateProblemsOfTheRealTreeAreNone(t *testing.T) {
+	if p := EEModuleGateProblems("../../ee/modules", GatedEEModules, eeExemptions()); len(p) != 0 {
+		t.Fatalf("problems: %v", p)
+	}
+}
+
+func TestEEModuleGateProblemsNamesWhatIsWrong(t *testing.T) {
+	p := EEModuleGateProblems("testdata/gate-ee-module-unlisted/ee/modules", []string{"alpha"}, nil)
+	if len(p) != 1 || !strings.Contains(p[0], "rogue") || !strings.Contains(p[0], "GatedEEModules") {
+		t.Fatalf("problems = %v, want one naming rogue and GatedEEModules", p)
+	}
+	if p := EEModuleGateProblems("testdata/no-such-dir", []string{"alpha"}, nil); len(p) == 0 {
+		t.Fatal("a gated enterprise module without a directory is a problem")
+	}
+	if p := EEModuleGateProblems("testdata/no-such-dir", nil, nil); len(p) != 0 {
+		t.Fatalf("no ee/modules and nothing gated: %v", p)
+	}
+}
+
+func TestExpectedPackagesFailsForAnUnlistedEnterpriseModule(t *testing.T) {
+	root := t.TempDir()
+	for _, m := range GatedModules {
+		for _, l := range GatedLayers {
+			if err := os.MkdirAll(filepath.Join(root, "internal", "modules", m, l), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "ee", "modules", "audit", "domain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ExpectedPackages(root)
+	if err == nil || !strings.Contains(err.Error(), "audit") {
+		t.Fatalf("err = %v, want one naming the unlisted enterprise module", err)
+	}
+}

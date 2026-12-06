@@ -22,19 +22,20 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry is empty: the twelve deviations decided against 1.x (create-user-keeps-role,
-// create-server-sync-exit, ready-before-serving, oauth-state-kept, reindex-wording,
-// request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after, oidc-binding-kept,
-// vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four 2.1.0 decided
-// against 2.0.1 (csp-base-uri-form-action, scheduler-sync-audit, concurrent-call-limit,
-// reserved-header-names), the fifteen 2.2.0 decided against 2.1.0 (scheduler-sync-failure-once,
-// reserved-transport-headers, token-expiry, tokens-revoked-by-upgrade, migrations-2-2,
-// foreign-token-not-found, admin-lists-tokens, disable-deletes-connections,
-// suspend-on-refused-login, max-login-age, service-accounts, token-rotation, login-links-setting,
-// logout-all, host-cookie-prefix), the seven 2.3.0 decided against 2.2.1 (migrations-2-3,
-// audit-context, audit-login-changes, local-groups, access-users, ready-live-probes,
-// metrics-endpoint) and the two 2.4.0 decided against 2.3.0 (mcp-oauth, migrations-2-4) are the
-// reference behaviour, which the scenarios judge strictly.
+// The registry holds two deviations, decided against 2.4.0: migration-sets and ee-downgrade-guard. The earlier ones are
+// the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
+// 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
+// reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
+// oidc-binding-kept, vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four
+// 2.1.0 decided against 2.0.1 (csp-base-uri-form-action, scheduler-sync-audit,
+// concurrent-call-limit, reserved-header-names), the fifteen 2.2.0 decided against 2.1.0
+// (scheduler-sync-failure-once, reserved-transport-headers, token-expiry,
+// tokens-revoked-by-upgrade, migrations-2-2, foreign-token-not-found, admin-lists-tokens,
+// disable-deletes-connections, suspend-on-refused-login, max-login-age, service-accounts,
+// token-rotation, login-links-setting, logout-all, host-cookie-prefix), the seven 2.3.0 decided
+// against 2.2.1 (migrations-2-3, audit-context, audit-login-changes, local-groups, access-users,
+// ready-live-probes, metrics-endpoint) and the two 2.4.0 decided against 2.3.0 (mcp-oauth,
+// migrations-2-4).
 type Deviation string
 
 // DeviationInfo is one registry entry.
@@ -44,9 +45,24 @@ type DeviationInfo struct {
 	Description string
 }
 
-// AllDeviations lists every deviation; a test checks that each is used by a scenario. Empty while the
-// image under test is meant to behave exactly as the reference.
-var AllDeviations = []DeviationInfo{}
+// AllDeviations lists every deviation; a test checks that each is used by a scenario.
+var AllDeviations = []DeviationInfo{
+	{
+		ID:          DevMigrationSets,
+		Description: "a database holding another edition's migration (ee_0001_platform.sql): the reference refuses it as migrated by a newer version (exit 1, one fatal record) -> the image under test starts and leaves the row alone",
+	},
+	{
+		ID:          DevEEDowngradeGuard,
+		Description: "a database whose enterprise restrictions are active (ee_platform.restrictions.active): the reference does not look at the table and starts -> the image under test refuses (exit 1, one fatal record) unless ALLOW_EE_DOWNGRADE=true, then starts with one warn record",
+	},
+}
+
+// DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
+const (
+	DevMigrationSets Deviation = "migration-sets"
+	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
+	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
+)
 
 // FixedEnv is the environment variable that selects the decided behaviours.
 const FixedEnv = "COMPAT_FIXED"

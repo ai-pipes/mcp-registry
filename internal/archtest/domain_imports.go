@@ -1,10 +1,12 @@
 package archtest
 
 import (
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -46,6 +48,16 @@ func ImpureDomainImports(modulesDir string) ([]Violation, error) {
 		return err
 	})
 	return out, err
+}
+
+// EEImpureDomainImports is ImpureDomainImports for the enterprise edition's modules under
+// modulesDir (ee/modules): the standard-library half of domain-is-pure, which go-arch-lint (the
+// ee-module-domain component) cannot see. A directory that does not exist has no modules.
+func EEImpureDomainImports(modulesDir string) ([]Violation, error) {
+	if _, err := os.Stat(modulesDir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return ImpureDomainImports(modulesDir)
 }
 
 // ImpureKernelImports is the same check for the shared kernel: every Go file below kernelDir

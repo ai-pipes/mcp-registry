@@ -1,4 +1,4 @@
-package main
+package entry
 
 import (
 	"bytes"
@@ -43,7 +43,7 @@ func portOf(t *testing.T, a net.Addr) string {
 func healthcheckRun(t *testing.T, env map[string]string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code = run(context.Background(), append([]string{"healthcheck"}, args...), env, strings.NewReader(""), &out, &errOut)
+	code = Run(context.Background(), core, append([]string{"healthcheck"}, args...), env, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 

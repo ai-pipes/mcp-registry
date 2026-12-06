@@ -22,6 +22,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// run applies files as the core set.
+func run(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, error) {
+	return migrate.Run(ctx, pool, migrate.Set{Name: "core", Files: files})
+}
+
 func count(t *testing.T, pool *pgxpool.Pool, query string) int {
 	t.Helper()
 	var n int
@@ -48,7 +53,7 @@ func TestRunAppliesEveryFileOnceThenNothing(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
 
-	applied, err := migrate.Run(ctx, pool, migrations.FS)
+	applied, err := run(ctx, pool, migrations.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +66,7 @@ func TestRunAppliesEveryFileOnceThenNothing(t *testing.T) {
 		t.Fatalf("recorded %d", n)
 	}
 
-	again, err := migrate.Run(ctx, pool, migrations.FS)
+	again, err := run(ctx, pool, migrations.FS)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second run: %v %v", again, err)
 	}
@@ -76,7 +81,7 @@ func TestRunRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	applied, err := migrate.Run(ctx, pool, migrations.FS)
+	applied, err := run(ctx, pool, migrations.FS)
 	var newer *migrate.NewerDatabaseError
 	if !errors.As(err, &newer) || newer.Migration != "0099_from_the_future.sql" {
 		t.Fatalf("want NewerDatabaseError for the first unknown name, got %v", err)
@@ -106,7 +111,7 @@ func TestRunRollsBackAFileThatFailsInTheMiddle(t *testing.T) {
 		"0003_next.sql": {Data: []byte("create table public.c (x int);")},
 	}
 
-	applied, err := migrate.Run(context.Background(), pool, files)
+	applied, err := run(context.Background(), pool, files)
 	if err == nil || !strings.Contains(err.Error(), "0002_bad.sql") {
 		t.Fatalf("want an error naming the file, got %v", err)
 	}
@@ -140,7 +145,7 @@ func TestRunRollsBackAFileThatFailsInTheMiddle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	delete(files, "0002_bad.sql")
-	applied, err = migrate.Run(ctx, pool, files)
+	applied, err = run(ctx, pool, files)
 	if err != nil || !slices.Equal(applied, []string{"0003_next.sql"}) {
 		t.Fatalf("follow-up run: %v %v", applied, err)
 	}
@@ -154,7 +159,7 @@ func TestRunReportsTheFirstUnknownNameInByteOrder(t *testing.T) {
 		insert into platform.schema_migrations (name) values ('0099_a.sql'), ('0099_B.sql')`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := migrate.Run(ctx, pool, migrations.FS)
+	_, err := run(ctx, pool, migrations.FS)
 	var newer *migrate.NewerDatabaseError
 	if !errors.As(err, &newer) || newer.Migration != "0099_B.sql" {
 		t.Fatalf("want 0099_B.sql (byte order), got %v", err)
@@ -164,7 +169,7 @@ func TestRunReportsTheFirstUnknownNameInByteOrder(t *testing.T) {
 func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Equal(applied, bundled(t)) {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Equal(applied, bundled(t)) {
 		t.Fatalf("%v %v", applied, err)
 	}
 	merged := fstest.MapFS{"0099_extra.sql": {Data: []byte("create table public.extra (x int);")}}
@@ -175,7 +180,7 @@ func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 		}
 		merged[name] = &fstest.MapFile{Data: b}
 	}
-	applied, err := migrate.Run(ctx, pool, merged)
+	applied, err := run(ctx, pool, merged)
 	if err != nil || !slices.Equal(applied, []string{"0099_extra.sql"}) {
 		t.Fatalf("%v %v", applied, err)
 	}
@@ -186,7 +191,7 @@ func TestRunAppliesANewMigrationOnTopOfTheKnownOnes(t *testing.T) {
 
 func TestRunNeedsNoMigrationFilesToBeUnderSomeDirectory(t *testing.T) {
 	pool := pgtest.Start(t)
-	applied, err := migrate.Run(context.Background(), pool, fstest.MapFS{})
+	applied, err := run(context.Background(), pool, fstest.MapFS{})
 	if err != nil || len(applied) != 0 {
 		t.Fatalf("%v %v", applied, err)
 	}
@@ -213,7 +218,7 @@ func TestConcurrentRunsApplyEachFileExactlyOnce(t *testing.T) {
 				return
 			}
 			defer pool.Close()
-			results[i], errs[i] = migrate.Run(context.Background(), pool, files)
+			results[i], errs[i] = run(context.Background(), pool, files)
 		}()
 	}
 	wg.Wait()
@@ -291,7 +296,7 @@ func TestRunStopsWaitingForTheLockWhenCancelled(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		a, err := migrate.Run(ctx, pool, migrations.FS)
+		a, err := run(ctx, pool, migrations.FS)
 		done <- result{a, err}
 	}()
 	waitForQuery(t, pool, "pg_advisory_lock")
@@ -307,7 +312,7 @@ func TestRunStopsWaitingForTheLockWhenCancelled(t *testing.T) {
 
 	// Nothing was applied, and the interrupted waiter does not keep the lock once the holder lets go.
 	release()
-	again, err := migrate.Run(context.Background(), pool, migrations.FS)
+	again, err := run(context.Background(), pool, migrations.FS)
 	if err != nil || !slices.Equal(again, bundled(t)) {
 		t.Fatalf("run after the holder released: %v %v", again, err)
 	}
@@ -317,7 +322,7 @@ func TestRunAlreadyCancelledAppliesNothing(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	applied, err := migrate.Run(ctx, pool, migrations.FS)
+	applied, err := run(ctx, pool, migrations.FS)
 	if !errors.Is(err, context.Canceled) || len(applied) != 0 {
 		t.Fatalf("applied %v, err %v", applied, err)
 	}
@@ -342,7 +347,7 @@ func TestRunFinishesWhatItBeganWhenCancelledWhileApplying(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		a, err := migrate.Run(ctx, pool, files)
+		a, err := run(ctx, pool, files)
 		done <- result{a, err}
 	}()
 	waitForQuery(t, pool, "pg_sleep")
@@ -362,7 +367,7 @@ func TestRunIgnoresThePoolsStatementTimeoutAndRestoresIt(t *testing.T) {
 	}
 	defer pool.Close()
 	files := fstest.MapFS{"0001_slow.sql": {Data: []byte(`select pg_sleep(0.4); create table public.slow_done (id int);`)}}
-	applied, err := migrate.Run(context.Background(), pool, files)
+	applied, err := run(context.Background(), pool, files)
 	if err != nil || len(applied) != 1 {
 		t.Fatalf("applied %v, err %v", applied, err)
 	}
@@ -392,7 +397,7 @@ func upTo(t *testing.T, stop string) fstest.MapFS {
 func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if applied, err := migrate.Run(ctx, pool, upTo(t, "0011_token_expiry.sql")); err != nil || len(applied) != 10 {
+	if applied, err := run(ctx, pool, upTo(t, "0011_token_expiry.sql")); err != nil || len(applied) != 10 {
 		t.Fatalf("%v %v", applied, err)
 	}
 	var userID string
@@ -406,7 +411,7 @@ func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 0011 and whatever this tree adds after it.
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || len(applied) == 0 || applied[0] != "0011_token_expiry.sql" || !slices.Equal(applied, bundled(t)[10:]) {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || len(applied) == 0 || applied[0] != "0011_token_expiry.sql" || !slices.Equal(applied, bundled(t)[10:]) {
 		t.Fatalf("%v %v", applied, err)
 	}
 	type row struct {
@@ -443,7 +448,7 @@ func TestTokenExpiryMigrationRevokesLiveTokens(t *testing.T) {
 func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if _, err := migrate.Run(ctx, pool, upTo(t, "0015_pending_started_by.sql")); err != nil {
+	if _, err := run(ctx, pool, upTo(t, "0015_pending_started_by.sql")); err != nil {
 		t.Fatal(err)
 	}
 	const owner, admin = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
@@ -451,7 +456,7 @@ func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
 	  values ('old', $1, 'gitea', 'v', 'fp', now() + interval '10 minutes')`, owner); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0015_pending_started_by.sql") {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0015_pending_started_by.sql") {
 		t.Fatalf("%v %v", applied, err)
 	}
 	var startedBy *string
@@ -472,13 +477,13 @@ func TestPendingStartedByMigrationKeepsOldAttempts(t *testing.T) {
 func TestAuditContextMigrationKeepsOldRows(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if _, err := migrate.Run(ctx, pool, upTo(t, "0016_audit_context.sql")); err != nil {
+	if _, err := run(ctx, pool, upTo(t, "0016_audit_context.sql")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, meta) values ('old.record', '{"via":"scheduler"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0016_audit_context.sql") {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0016_audit_context.sql") {
 		t.Fatalf("%v %v", applied, err)
 	}
 	var ip, requestID, via *string
@@ -510,14 +515,14 @@ func TestAuditContextMigrationKeepsOldRows(t *testing.T) {
 func TestCallRequestIDMigrationKeepsOldRows(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if _, err := migrate.Run(ctx, pool, upTo(t, "0017_call_request_id.sql")); err != nil {
+	if _, err := run(ctx, pool, upTo(t, "0017_call_request_id.sql")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `insert into gateway.calls (user_id, server, tool, started_at, duration_ms, outcome)
       values ('00000000-0000-4000-8000-000000000001', 'old', 'echo', now(), 1, 'ok')`); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0017_call_request_id.sql") {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0017_call_request_id.sql") {
 		t.Fatalf("%v %v", applied, err)
 	}
 	var requestID *string
@@ -535,14 +540,14 @@ func TestCallRequestIDMigrationKeepsOldRows(t *testing.T) {
 func TestOAuthMigrationKeepsAuditRecords(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
-	if _, err := migrate.Run(ctx, pool, upTo(t, "0019_oauth.sql")); err != nil {
+	if _, err := run(ctx, pool, upTo(t, "0019_oauth.sql")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, meta, via, ip, request_id)
 	  values ('old.session', '{"k":1}', 'session', '203.0.113.7', 'r-1'), ('old.none', '{}', null, null, null)`); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := migrate.Run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0019_oauth.sql") {
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0019_oauth.sql") {
 		t.Fatalf("%v %v", applied, err)
 	}
 	var via, ip, requestID *string
@@ -582,5 +587,81 @@ func TestOAuthMigrationKeepsAuditRecords(t *testing.T) {
 	if _, err := pool.Exec(ctx, `insert into identity.oauth_tokens (hash, grant_id, kind, expires_at)
 	  values ('h', '00000000-0000-4000-8000-000000000001', 'other', now())`); err == nil {
 		t.Error("a token of an unknown kind (or an unknown chain) was accepted")
+	}
+}
+
+func recordNames(t *testing.T, pool *pgxpool.Pool, names ...string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `create schema if not exists platform;
+		create table if not exists platform.schema_migrations (name text primary key, applied_at timestamptz not null default now())`); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if _, err := pool.Exec(ctx, `insert into platform.schema_migrations (name) values ($1)`, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func coreSet() migrate.Set { return migrate.Set{Name: "core", Files: migrations.FS} }
+
+func TestRunIgnoresAnUnshippedSet(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, pool, coreSet()); err != nil {
+		t.Fatal(err)
+	}
+	recordNames(t, pool, "ee_0001_x.sql")
+	applied, err := migrate.Run(ctx, pool, coreSet())
+	if err != nil || len(applied) != 0 {
+		t.Fatalf("%v %v", applied, err)
+	}
+}
+
+func TestRunRefusesAnUnknownNameOfAShippedSet(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	ee := migrate.Set{Name: "ee", Files: fstest.MapFS{"ee_0001_x.sql": {Data: []byte("create table public.ee_t (x int);")}}}
+	if _, err := migrate.Run(ctx, pool, coreSet(), ee); err != nil {
+		t.Fatal(err)
+	}
+	recordNames(t, pool, "ee_0002_y.sql")
+	_, err := migrate.Run(ctx, pool, coreSet(), ee)
+	var newer *migrate.NewerDatabaseError
+	if !errors.As(err, &newer) || newer.Migration != "ee_0002_y.sql" {
+		t.Fatalf("want NewerDatabaseError ee_0002_y.sql, got %v", err)
+	}
+}
+
+func TestRunRefusesANameOfNoKnownShape(t *testing.T) {
+	for _, name := range []string{"foo.sql", "EE_0001_x.sql", "ee_01_x.sql"} {
+		pool := pgtest.Start(t)
+		recordNames(t, pool, name)
+		_, err := migrate.Run(context.Background(), pool, coreSet())
+		var newer *migrate.NewerDatabaseError
+		if !errors.As(err, &newer) || newer.Migration != name {
+			t.Fatalf("%s: want NewerDatabaseError, got %v", name, err)
+		}
+	}
+}
+
+func TestRunAppliesSetsInOrder(t *testing.T) {
+	pool := pgtest.Start(t)
+	core := migrate.Set{Name: "core", Files: fstest.MapFS{"0001_a.sql": {Data: []byte("create table public.base (x int primary key);")}}}
+	ee := migrate.Set{Name: "ee", Files: fstest.MapFS{"ee_0001_b.sql": {Data: []byte("create table public.child (x int references public.base (x));")}}}
+	applied, err := migrate.Run(context.Background(), pool, core, ee)
+	if err != nil || !slices.Equal(applied, []string{"0001_a.sql", "ee_0001_b.sql"}) {
+		t.Fatalf("%v %v", applied, err)
+	}
+}
+
+func TestRunStillRefusesANewerCoreMigration(t *testing.T) {
+	pool := pgtest.Start(t)
+	recordNames(t, pool, "0099_x.sql")
+	_, err := migrate.Run(context.Background(), pool, coreSet())
+	var newer *migrate.NewerDatabaseError
+	if !errors.As(err, &newer) || newer.Migration != "0099_x.sql" {
+		t.Fatalf("got %v", err)
 	}
 }

@@ -21,11 +21,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/ai-pipes/mcp-registry/migrations"
 	"github.com/jackc/pgx/v5"
@@ -413,6 +415,30 @@ func TestDatabaseFromANewerVersionIsRefused(t *testing.T) {
 
 	exec(t, url, "delete from platform.schema_migrations where name = $1", future)
 	startInstance(t, baseConfig(url, key), nil).stop("SIGTERM") // the lock was released
+}
+
+func TestAMisconfiguredMigrationSetIsRefusedWithItsText(t *testing.T) {
+	url := pgtest.StartURL(t)
+	cfg := baseConfig(url, newKey(t))
+	cfg.Port = freePort(t)
+	in := launch(t, cfg, func(o *Options) {
+		o.MigrationSets = []migrate.Set{{Name: "ee", Files: fstest.MapFS{"0001_x.sql": {Data: []byte("select 1")}}}}
+	})
+	if code := in.exit(); code != 1 {
+		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
+	}
+	var fatal []map[string]any
+	for _, r := range in.logs.records(t) {
+		if levelOf(r) == levelFatal {
+			fatal = append(fatal, r)
+		}
+	}
+	if len(fatal) != 1 {
+		t.Fatalf("fatal records: %v", fatal)
+	}
+	if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "0001_x.sql") || !strings.Contains(msg, `"ee"`) {
+		t.Fatalf("fatal message: %q", msg)
+	}
 }
 
 // compat: TestPlatformMigrationsAndKeyCheck "the old key alone: healthy, one warning".

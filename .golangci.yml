@@ -58,6 +58,26 @@ linters:
           deny:
             - pkg: github.com/modelcontextprotocol
               desc: deps-only-in-infra, the MCP SDK is allowed in infra and http only
+        # The enterprise edition's modules: crypto/* in no layer (a port implemented by the core,
+        # as for the core's modules; go-arch-lint holds them to the core's layer rules otherwise).
+        ee-modules-no-crypto:
+          list-mode: lax
+          files:
+            - '**/ee/modules/**'
+          deny:
+            - pkg: crypto
+              desc: deps-only-in-infra, an enterprise module uses a port (SecretBox...) the core implements
+        # The licence check verifies the key's Ed25519 signature: crypto/ed25519 and nothing else of
+        # crypto/* (the more specific allow wins over the deny).
+        ee-license-only-ed25519:
+          list-mode: lax
+          files:
+            - '**/ee/platform/license/**'
+          allow:
+            - crypto/ed25519
+          deny:
+            - pkg: crypto
+              desc: the licence check needs crypto/ed25519 alone
         # prometheus-outside-metrics: the Prometheus client only in internal/platform/metrics, which
         # the modules reach through kernel.Metrics. go-arch-lint holds the module layers to it; this
         # rule also covers the composition, which may use any other vendor.

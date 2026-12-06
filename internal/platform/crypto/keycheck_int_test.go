@@ -18,7 +18,7 @@ import (
 func fresh(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Start(t)
-	if _, err := migrate.Run(context.Background(), pool, migrations.FS); err != nil {
+	if _, err := migrate.Run(context.Background(), pool, migrate.Set{Name: "core", Files: migrations.FS}); err != nil {
 		t.Fatal(err)
 	}
 	return pool

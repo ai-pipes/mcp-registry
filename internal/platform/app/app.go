@@ -15,6 +15,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
+	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -49,10 +50,21 @@ const (
 type Options struct {
 	Config  config.Config
 	Version string
+	// Edition is the binary's edition ("core" or "ee"), the `edition` of the `starting` record;
+	// empty means "core".
+	Edition string
 	// WebRoot is the built UI; empty means /app/web.
 	WebRoot string
 	// Logger receives every record; nil means a JSON logger on stdout at Config.LogLevel.
 	Logger *slog.Logger
+
+	// Extensions are the modules a second edition adds to the core's: merged after the core's, in
+	// this order. cmd/mcp-registry passes none.
+	Extensions []Extension
+
+	// MigrationSets are the migration sets applied after core's (another edition's `<name>_NNNN_*.sql`
+	// files), in this order. cmd/mcp-registry passes none, so the core skips another edition's rows.
+	MigrationSets []migrate.Set
 
 	// Seams for tests in this package.
 	listener        net.Listener           // used instead of listening on 0.0.0.0:Config.Port
