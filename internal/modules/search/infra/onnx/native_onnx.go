@@ -77,8 +77,31 @@ func (t *nativeTokenizer) Encode(text string) ([]int64, error) {
 
 func (t *nativeTokenizer) Close() error { return t.tk.Close() }
 
-// nativeSession is one ONNX Runtime session with default options (no graph optimisation level, no
-// thread settings: the vectors of the reference depend on it).
+// intraOpThreads is the size of the session's intra-op thread pool. ONNX Runtime's default is one
+// thread per core it sees, whatever the container's CPU quota: on a 10-core host under a quota of
+// four, each run of one short text was split over ten threads that spun waiting for each other,
+// about 100 ms of CPU for about 6 ms of work. One thread gave six times the search throughput at a
+// seventeenth of the CPU per search, with byte-identical vectors (the load test of 2026-12-06).
+// The Embedder runs one text at a time anyway, so a run gains nothing from more threads.
+const intraOpThreads = 1
+
+// threadConfigurer is the part of ort.SessionOptions configureSession sets (a fake in its test).
+type threadConfigurer interface {
+	SetIntraOpNumThreads(n int) error
+}
+
+// configureSession sets every non-default session option: only the intra-op thread count. Graph
+// optimisation and everything else stay at their defaults (the vectors of the reference depend on
+// them).
+func configureSession(o threadConfigurer) error {
+	if err := o.SetIntraOpNumThreads(intraOpThreads); err != nil {
+		return fmt.Errorf("setting the intra-op thread count: %w", err)
+	}
+	return nil
+}
+
+// nativeSession is one ONNX Runtime session with default options except one intra-op thread
+// (configureSession).
 type nativeSession struct {
 	mu      sync.Mutex
 	session *ort.DynamicAdvancedSession
@@ -90,6 +113,9 @@ func newSession(modelPath string) (*nativeSession, error) {
 		return nil, fmt.Errorf("creating the session options: %w", err)
 	}
 	defer func() { _ = options.Destroy() }()
+	if err := configureSession(options); err != nil {
+		return nil, err
+	}
 	session, err := ort.NewDynamicAdvancedSession(modelPath,
 		[]string{"input_ids", "attention_mask", "token_type_ids"}, []string{"last_hidden_state"}, options)
 	if err != nil {

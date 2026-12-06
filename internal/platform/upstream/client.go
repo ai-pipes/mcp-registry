@@ -3,8 +3,10 @@
 //
 // It reaches servers the gateway does not control, with people's credentials, so every operation
 // is bounded and leaves nothing behind: one MCP session per operation, one deadline, one byte
-// budget for all its responses, no redirects, no standalone event stream, no connection or header
-// shared with any other operation, and error texts that carry no body, header or URL.
+// budget for all its responses, no redirects, no standalone event stream, no header shared with
+// any other operation, and error texts that carry no body, header or URL. Connections are HTTP/1.1
+// and pooled per upstream URL (pool.go): never shared between URLs, idle ones closed after a few
+// seconds and rotated at least once a minute.
 //
 // The SDK is used below its typed layer. mcp.Client decodes tools/list and tools/call into Go
 // structs that cannot tell an absent annotation from a false one, drop tools it dislikes and fail
@@ -22,6 +24,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -70,16 +73,23 @@ type Options struct {
 	DenyPrivate bool
 }
 
-// Client implements kernel.UpstreamClient. It holds no state between operations and is safe for
-// concurrent use.
+// Client implements kernel.UpstreamClient and is safe for concurrent use. Between operations it
+// keeps only the idle connections of each upstream URL (see pool); Close closes them.
 type Client struct {
 	denyPrivate bool
+	pool        *pool
 }
 
 var _ kernel.UpstreamClient = (*Client)(nil)
 
-// New returns a Client.
-func New(o Options) *Client { return &Client{denyPrivate: o.DenyPrivate} }
+// New returns a Client. It starts nothing and opens no connection.
+func New(o Options) *Client {
+	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now)}
+}
+
+// Close closes the idle connections of every upstream URL (at shutdown). An operation still
+// running keeps its connection until it ends; a later operation opens new ones.
+func (c *Client) Close() { c.pool.close() }
 
 // DeniesPrivate reports whether the client refuses private addresses (Options.DenyPrivate).
 func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
@@ -177,8 +187,7 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*s
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
 	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
-	client, closeIdle := newHTTPClient(op, c.denyPrivate)
-	defer closeIdle()
+	client := newHTTPClient(op, c.pool.transport(t.URL))
 
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:             t.URL,
@@ -197,6 +206,9 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*s
 		err = fn(s)
 	}
 	_ = conn.Close() // the SDK's session-ending DELETE is refused by the transport: nothing is sent
+	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
+	// answer) and lose its connection: wait for it first, briefly (drainWait).
+	op.waitBodies()
 	if err != nil {
 		return c.classify(parent, err, op)
 	}

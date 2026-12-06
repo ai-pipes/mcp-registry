@@ -2,10 +2,15 @@ package upstream
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -24,13 +29,126 @@ type operation struct {
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
+
+	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
+	mu      sync.Mutex
+	open    int
+	drained chan struct{} // closed when open drops to zero; nil while nobody waits
 }
 
-// The dialer of a guarded transport: http.DefaultTransport's own values.
+// drainWait bounds how long the end of an operation waits for its responses' bodies (see
+// waitBodies). The SDK hands an SSE answer on as soon as its event is parsed and reads the rest of
+// the body (the final chunk, usually a packet that follows within a millisecond) only afterwards, in
+// a goroutine of its own; cancelling the operation before that read made the HTTP layer drop the
+// connection instead of returning it to the pool.
+const drainWait = 10 * time.Millisecond
+
+func (op *operation) bodyOpened() {
+	op.mu.Lock()
+	op.open++
+	op.mu.Unlock()
+}
+
+func (op *operation) bodyDone() {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if op.open--; op.open == 0 && op.drained != nil {
+		close(op.drained)
+		op.drained = nil
+	}
+}
+
+// waitBodies waits until every response body of the operation was read to its end or closed, at
+// most drainWait, and not past the operation's own end (its deadline, the caller's cancellation,
+// the byte limit): only then may the operation's context be cancelled without abandoning a
+// connection whose answer had in fact been received whole.
+func (op *operation) waitBodies() {
+	op.mu.Lock()
+	if op.open == 0 {
+		op.mu.Unlock()
+		return
+	}
+	if op.drained == nil {
+		op.drained = make(chan struct{})
+	}
+	ch := op.drained
+	op.mu.Unlock()
+	t := time.NewTimer(drainWait)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	case <-op.ctx.Done():
+	}
+}
+
+// The dialer of every upstream transport (newDialer).
 const (
-	dialTimeout   = 30 * time.Second
+	// dialTimeout bounds opening a TCP connection (http.DefaultTransport's is 30 s). An upstream
+	// that does not answer a SYN within it is unreachable for the call: with 10 s the call fails
+	// as unavailable a third of the way into what it used to wait, and Linux still sends the SYN
+	// four times (at 0, 1, 3 and 7 s) before it gives up. A name resolution counts
+	// against the same bound. The TLS handshake has its own 10 s (TLSHandshakeTimeout, from
+	// http.DefaultTransport).
+	dialTimeout = 10 * time.Second
+	// dialKeepAlive is http.DefaultTransport's TCP keep-alive: the first probe after 30 s idle.
 	dialKeepAlive = 30 * time.Second
+	// userTimeout is the TCP_USER_TIMEOUT of every upstream socket (Linux only, setUserTimeout):
+	// the kernel aborts a connection whose sent data stays unacknowledged this long. Without it a
+	// request written on a connection the network has silently dropped (no FIN, no RST) is never
+	// timed out below the call's own timeout: the retransmission backoff decides when it ends
+	// once the network heals (up to about two minutes), and keep-alive does not help, since it
+	// probes only a socket with nothing unacknowledged. With it such a call fails after about
+	// userTimeout as a transport failure ("<Server> is unavailable.").
+	//
+	// Why 30 s: with the minimum retransmission timeout of 200 ms, Linux resends unacknowledged
+	// data about 0.2, 0.6, 1.4, 3, 6.2, 12.6, 25.4 and 51 s after the first send. The kernel
+	// aborts at the first resend that would come after userTimeout, so a partition that heals
+	// before the resend at about 25 s still recovers on its own only if userTimeout is past it.
+	// Measured with 20 s, a 15 s partition failed about two thirds of the calls in flight at
+	// 20 s, calls that would have finished at the 25 s resend.
+	//
+	// It does not bound a slow upstream: the timeout runs only while sent data waits for its
+	// acknowledgement, and the upstream's kernel acknowledges the request as soon as it arrives,
+	// whatever its application does next. A tool call that takes minutes to answer therefore
+	// keeps its connection (the call timeout still bounds it); while it waits, keep-alive probes
+	// the idle socket, the peer's kernel acknowledges them, and a connection that stops
+	// acknowledging them is dropped after an unanswered probe instead of nine (so a request that
+	// was acknowledged but whose answer the partition swallowed ends within about a minute too).
+	// The one other case it covers is an upstream whose receive window stays closed for the whole
+	// time (an application that reads none of a request larger than its socket buffers): a request
+	// of an MCP call is far smaller than that.
+	userTimeout = 30 * time.Second
 )
+
+// newDialer returns the dialer of an upstream transport: dialTimeout, dialKeepAlive and, on Linux,
+// TCP_USER_TIMEOUT on every TCP socket. With denyPrivate it is netguard's dialer, whose Control
+// refuses a denied address first; the socket option is set only on a socket that check let through.
+func newDialer(denyPrivate bool) *net.Dialer {
+	d := &net.Dialer{Timeout: dialTimeout, KeepAlive: dialKeepAlive}
+	if denyPrivate {
+		d = netguard.Dialer(dialTimeout, dialKeepAlive)
+	}
+	d.Control = withUserTimeout(d.Control)
+	return d
+}
+
+// withUserTimeout runs check (nil: none), then sets the socket's TCP_USER_TIMEOUT. A refusal of
+// check is the dial's error; a failure to set the option is not (it is a resilience setting: the
+// connection works without it, as on every other platform).
+func withUserTimeout(check func(network, address string, c syscall.RawConn) error) func(string, string, syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		if check != nil {
+			if err := check(network, address, c); err != nil {
+				return err
+			}
+		}
+		if c != nil && strings.HasPrefix(network, "tcp") {
+			_ = setUserTimeout(c, userTimeout)
+		}
+		return nil
+	}
+}
 
 var (
 	errTooLarge = errors.New("response exceeds the size limit")
@@ -114,16 +232,21 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, errTooLarge
 	}
+	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
 	return resp, nil
 }
 
+// countingBody counts a response's bytes against the operation's budget and tells the operation
+// when the body is done: read to its end (the HTTP layer has then returned the connection to the
+// pool) or closed, whichever comes first.
 type countingBody struct {
 	op *operation
 	rc interface {
 		Read([]byte) (int, error)
 		Close() error
 	}
+	done sync.Once
 }
 
 func (b *countingBody) Read(p []byte) (int, error) {
@@ -133,17 +256,30 @@ func (b *countingBody) Read(p []byte) (int, error) {
 		b.op.cancel() // aborts every request of the operation, this body's read included
 		return 0, errTooLarge
 	}
+	if err != nil {
+		b.done.Do(b.op.bodyDone)
+	}
 	return n, err
 }
 
-func (b *countingBody) Close() error { return b.rc.Close() }
+func (b *countingBody) Close() error {
+	err := b.rc.Close()
+	b.done.Do(b.op.bodyDone)
+	return err
+}
 
-// newHTTPClient builds the operation's own client: a transport that is not shared with any other
-// operation (so no connection, and no header, can be reused for another target), no proxy from
-// the environment (credentials go to the target and nowhere else), the default TLS verification,
-// and no redirects. With denyPrivate its dialer refuses a denied address (netguard.Control), checked
-// on the address of each connection after name resolution.
-func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
+// newTransport builds the transport one upstream URL shares between its operations (see pool):
+// no proxy from the environment (credentials go to the target and nowhere else), the default TLS
+// verification, idle connections closed after idleConnTimeout, and HTTP/1.1 only. HTTP/2 is off on
+// purpose: it would run every operation to an upstream over one TCP connection, so one connection
+// that dies silently (a cancelled request only resets its stream) would time out every later
+// operation, all of a replica's traffic would stick to one instance behind a layer-4 balancer, and
+// different people's credentials would share one header compression table. Its dialer is
+// newDialer's (a 10 s connect bound and, on Linux, TCP_USER_TIMEOUT); with denyPrivate it also
+// refuses a denied address (netguard.Control), checked on the address of each new connection after
+// name resolution. It adds no header and follows no redirect itself:
+// that is the operation's guard.
+func newTransport(denyPrivate bool) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
@@ -151,14 +287,28 @@ func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
 	tr := base.Clone()
 	tr.Proxy = nil
 	tr.MaxResponseHeaderBytes = 64 << 10
-	tr.MaxIdleConnsPerHost = 2
-	if denyPrivate {
-		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
-	}
+	tr.IdleConnTimeout = idleConnTimeout
+	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
+	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
+	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so no ALPN is offered
+	// and the server answers in HTTP/1.1 (an upstream that speaks only HTTP/2 over TLS is refused)
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	tr.DialContext = newDialer(denyPrivate).DialContext
+	return tr
+}
+
+// newHTTPClient builds the operation's own client over the shared transport of its URL: its own
+// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, no
+// session-ending DELETE). A connection goes back to the transport only after its response was
+// read to the end; one whose response was abandoned (the byte limit, the deadline, a cancellation,
+// a read error) is closed by the HTTP layer, so nothing of one operation's exchange is left on a
+// connection the next one takes.
+func newHTTPClient(op *operation, inner http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: &guard{op: op, inner: tr},
+		Transport: &guard{op: op, inner: inner},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}, tr.CloseIdleConnections
+	}
 }

@@ -66,6 +66,9 @@ type cfg struct {
 	noTools    bool          // initialize without capabilities.tools
 	hugeBody   int64         // stream this many bytes as the answer to tools/call
 	declared   int64         // Content-Length announced for hugeBody (0: chunked)
+	// SSE only: after the event that answers tools/call, flush and wait this long before the
+	// chunked body ends, as a server whose last chunk goes out in a later packet
+	tail time.Duration
 }
 
 type rpcErr struct {
@@ -309,6 +312,17 @@ func (f *fake) answer(ctx context.Context, w http.ResponseWriter, c cfg, rpc str
 			}
 		}
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg)
+		if c.tail > 0 && rpc == "tools/call" {
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			t := time.NewTimer(c.tail)
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+			}
+		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
