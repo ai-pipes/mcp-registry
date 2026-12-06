@@ -35,6 +35,16 @@ module.exports = {
       to: { pathNot: '^(?:apps/web|packages/contracts)/|(?:^|/)node_modules/' },
     },
     {
+      name: 'core-no-ee',
+      comment:
+        'the enterprise web code (apps/web/src/ee) is reached only through the `@edition` alias ' +
+        '(apps/web/vite.config.ts), which the cruiser resolves to the core implementation: nothing in ' +
+        'apps/web/src outside src/ee imports it directly, so the core build contains none of it.',
+      severity: 'error',
+      from: { path: '^apps/web/src/', pathNot: '^apps/web/src/ee/' },
+      to: { path: '^apps/web/src/ee/' },
+    },
+    {
       name: 'no-circular',
       comment: 'circular dependencies are forbidden.',
       severity: 'error',

@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 - A second binary, `mcp-registry-ee` (`cmd/mcp-registry-ee`, `make go-build-ee`), for the enterprise edition in `ee/` (its own licence, `ee/LICENSE`; the MIT licence does not cover `ee/`). It runs the same program as `mcp-registry` with the edition's migration set (`ee_0001_platform.sql`: the `ee_platform.restrictions` mark, off) and no feature of its own yet; its image is published with the 2.5.0 release (until then it is built from source). The core binary and image link nothing of `ee/`.
 - The `starting` log record carries `edition` (`core`, or `ee` for `mcp-registry-ee`).
 - Enterprise edition: an offline licence key, `LICENSE_KEY` or `LICENSE_KEY_FILE` (README, "Licence key"), verified against built-in Ed25519 public keys (`mrl1.<payload>.<signature>`). Statuses `none`, `invalid`, `valid`, `grace` (14 days after expiry, none for a trial) and `expired`; without a valid key the server runs as the core edition and logs one `warn` record with the reason, never the key. Seats are enabled people (service accounts excluded); exceeding them only warns. The command `license` prints the status (exit 0) and admins read it from `GET /api/license`. The core binary and image are unchanged.
+- Enterprise edition web UI: admins see the licence state (customer, seats, grace end, or "Core features only") at the bottom of the sidebar. It is built only with `pnpm build:web:ee`; the core web build is unchanged.
 
 ### Changed
 

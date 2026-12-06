@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cruise } from 'dependency-cruiser';
 import extractDepcruiseConfig from 'dependency-cruiser/config-utl/extract-depcruise-config';
 import extractWebpackResolveConfig from 'dependency-cruiser/config-utl/extract-webpack-resolve-config';
@@ -67,13 +70,68 @@ const BREAKS: {
  * fixtures are cruised with their own directory as the base: inside, `apps/web/src/a.ts` is the web
  * app and `e2e/helper.ts` is outside it.
  */
-async function reachViolations(fixture: string) {
+async function reachViolations(fixture: string, rule = 'web-only-web-and-contracts') {
   const dir = `${FIXTURES}/${fixture}`;
   const found = await violationsIn('.', dir);
-  return found.filter((v) => v.rule.name === 'web-only-web-and-contracts');
+  return found.filter((v) => v.rule.name === rule);
+}
+
+/** The header of every code file under apps/web/src/ee (the same text as the Go `EEHeader`). */
+const EE_HEADER =
+  '// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).';
+
+/** Code files (.ts, .tsx) under `dir` whose first line is not the enterprise header; LICENSE is no code. */
+function filesWithoutEEHeader(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) return filesWithoutEEHeader(path);
+    if (!/\.tsx?$/.test(e.name)) return [];
+    return readFileSync(path, 'utf8').split('\n')[0] === EE_HEADER ? [] : [path];
+  });
+}
+
+function distCheck(edition: string, dir: string): number {
+  try {
+    execFileSync('node', ['scripts/check-edition-dist.mjs', edition, dir], { stdio: 'pipe' });
+    return 0;
+  } catch (e) {
+    return typeof e === 'object' && e !== null && 'status' in e ? Number(e.status) : -1;
+  }
 }
 
 describe('architecture rules', () => {
+  it('core-no-ee rejects the web app importing src/ee', async () => {
+    const found = await reachViolations('core-imports-ee', 'core-no-ee');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ from: 'apps/web/src/a.ts', to: 'apps/web/src/ee/x.ts' });
+  });
+
+  it('core-no-ee accepts src/ee importing the core', async () => {
+    expect(await reachViolations('core-imports-ee-ok', 'core-no-ee')).toEqual([]);
+  });
+
+  it('a file under src/ee without the licence header is reported', () => {
+    expect(filesWithoutEEHeader(`${FIXTURES}/ee-file-without-header`)).toEqual([
+      `${FIXTURES}/ee-file-without-header/src/ee/x.ts`,
+    ]);
+  });
+
+  it('files with the header pass, and LICENSE is exempt', () => {
+    expect(filesWithoutEEHeader(`${FIXTURES}/ee-file-with-header`)).toEqual([]);
+  });
+
+  it('every real file under src/ee carries the header, and the directory has its LICENSE', () => {
+    expect(filesWithoutEEHeader('apps/web/src/ee')).toEqual([]);
+    expect(readFileSync('apps/web/src/ee/LICENSE', 'utf8')).toContain('ee/LICENSE');
+  });
+
+  it('the dist check refuses an edition mix-up in both directions', () => {
+    expect(distCheck('core', `${FIXTURES}/built-ee`)).toBe(1);
+    expect(distCheck('ee', `${FIXTURES}/built-ee`)).toBe(0);
+    expect(distCheck('core', `${FIXTURES}/built-core`)).toBe(0);
+    expect(distCheck('ee', `${FIXTURES}/built-core`)).toBe(1);
+  });
+
   it('web-only-web-and-contracts rejects the web app importing a file outside it', async () => {
     const found = await reachViolations('web-reach');
     expect(found).toHaveLength(1);
@@ -94,7 +152,11 @@ describe('architecture rules', () => {
   });
 
   it('every rule of .dependency-cruiser.cjs has at least one failing fixture', () => {
-    const covered = new Set([...BREAKS.map((b) => b.rule), 'web-only-web-and-contracts']);
+    const covered = new Set([
+      ...BREAKS.map((b) => b.rule),
+      'web-only-web-and-contracts',
+      'core-no-ee',
+    ]);
     const rules = (ruleSet.forbidden ?? []).flatMap((r) => (r.name === undefined ? [] : [r.name]));
     expect(rules.filter((name) => !covered.has(name))).toEqual([]);
   });
