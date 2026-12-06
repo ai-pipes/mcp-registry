@@ -51,7 +51,7 @@ func TestReasonNamesWhyTheLicenceIsNotValid(t *testing.T) {
 		want   string
 	}{
 		{StatusValid, nil, ""},
-		{StatusGrace, nil, "expired"},
+		{StatusGrace, nil, "in_grace"},
 		{StatusExpired, nil, "expired"},
 		{StatusNone, nil, "not_set"},
 		{StatusInvalid, ErrMalformed, "malformed"},

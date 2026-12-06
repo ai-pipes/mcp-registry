@@ -140,7 +140,7 @@ func TestFirstStartRecords(t *testing.T) {
 		},
 		{
 			"grace", newLicence(t, sign(t, validPayload()), expires.Add(time.Hour), 3, nil),
-			[]string{"40 licence grace: renew the licence before the grace ends customer=Acme Corp expiresAt=2027-12-01T00:00:00Z graceEndsAt=2027-12-15T00:00:00Z reason=expired"},
+			[]string{"40 licence grace: renew the licence before the grace ends customer=Acme Corp expiresAt=2027-12-01T00:00:00Z graceEndsAt=2027-12-15T00:00:00Z reason=in_grace"},
 		},
 		{
 			"expired", newLicence(t, sign(t, validPayload()), expires.Add(GracePeriod), 99, nil),

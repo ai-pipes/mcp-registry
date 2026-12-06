@@ -47,15 +47,17 @@ func Judge(c Claims, parseErr error, set bool, now time.Time) Status {
 func (s Status) Counts() bool { return s == StatusValid || s == StatusGrace }
 
 // Reason is the machine-readable why of a status that is not valid, for the start-up record and
-// the `license` command: not_set, malformed, unknown_key_id, bad_signature, unsupported_version or
-// expired (grace and expired). Empty for valid. An unknown parse error counts as malformed.
+// the `license` command: not_set, malformed, unknown_key_id, bad_signature, unsupported_version,
+// in_grace or expired. Empty for valid. An unknown parse error counts as malformed.
 func Reason(s Status, parseErr error) string {
 	switch s {
 	case StatusValid:
 		return ""
 	case StatusNone:
 		return "not_set"
-	case StatusGrace, StatusExpired:
+	case StatusGrace:
+		return "in_grace"
+	case StatusExpired:
 		return "expired"
 	}
 	switch {

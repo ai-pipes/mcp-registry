@@ -104,6 +104,13 @@ func TestParseRefusesGarbage(t *testing.T) {
 		{"exp not RFC 3339", with(func(p *payload) { p.EXP = "tomorrow" }), ErrMalformed},
 		{"exp before iat", with(func(p *payload) { p.EXP = issued.Add(-time.Hour).Format(time.RFC3339) }), ErrMalformed},
 		{"an empty feature", with(func(p *payload) { p.Features = []string{"scim", ""} }), ErrMalformed},
+		// Non-canonical base64url: trailing bits that are not zero, or a line break inside a part
+		// (the lenient decoder would read both as the canonical value).
+		{"payload with trailing bits", signRaw(priv, nonCanonical(parts[1])), ErrMalformed},
+		{"signature with trailing bits", parts[0] + "." + parts[1] + "." + nonCanonical(parts[2]), ErrMalformed},
+		{"signature with a line feed", parts[0] + "." + parts[1] + "." + parts[2][:40] + "\n" + parts[2][40:], ErrMalformed},
+		{"signature with a carriage return", parts[0] + "." + parts[1] + "." + parts[2][:40] + "\r" + parts[2][40:], ErrMalformed},
+		{"payload with a line feed", signRaw(priv, parts[1][:20]+"\n"+parts[1][20:]), ErrMalformed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,6 +137,30 @@ func TestParseErrorsAreFixedTexts(t *testing.T) {
 	} {
 		if err.Error() != text {
 			t.Errorf("%q, want %q", err.Error(), text)
+		}
+	}
+}
+
+// nonCanonical sets the lowest of the unused trailing bits of an unpadded base64url text (its
+// length must not be a multiple of 4): the lenient decoder ignores them, the strict one refuses.
+func nonCanonical(s string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := strings.IndexByte(alphabet, s[len(s)-1])
+	return s[:len(s)-1] + string(alphabet[last|1])
+}
+
+// The helper really produces what the lenient decoder accepts and the strict one refuses.
+func TestNonCanonicalIsReadByTheLenientDecoderOnly(t *testing.T) {
+	parts := strings.Split(sign(t, validPayload()), ".")
+	for _, p := range parts[1:] {
+		nc := nonCanonical(p)
+		a, err1 := base64.RawURLEncoding.DecodeString(p)
+		b, err2 := base64.RawURLEncoding.DecodeString(nc)
+		if nc == p || err1 != nil || err2 != nil || string(a) != string(b) {
+			t.Fatalf("%q: lenient %v %v", nc, err1, err2)
+		}
+		if _, err := base64.RawURLEncoding.Strict().DecodeString(nc); err == nil {
+			t.Fatalf("%q: the strict decoder accepts it", nc)
 		}
 	}
 }

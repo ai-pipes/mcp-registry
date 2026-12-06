@@ -275,7 +275,7 @@ func TestLicenseCommandPrintsTheStatus(t *testing.T) {
 		t.Fatal("create-user")
 	}
 	code, out := s.cli("license")
-	want := "edition: ee\nstatus: grace\ncustomer: Acme Corp\nseats: 1/25\nexpires: " + p.EXP + "\nfeatures: scim, audit-export\nreason: expired\n"
+	want := "edition: ee\nstatus: grace\ncustomer: Acme Corp\nseats: 1/25\nexpires: " + p.EXP + "\nfeatures: scim, audit-export\nreason: in_grace\n"
 	if code != 0 || out != want {
 		t.Fatalf("exit %d\n%s\nwant\n%s", code, out, want)
 	}

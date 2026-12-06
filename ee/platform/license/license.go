@@ -63,7 +63,8 @@ type wire struct {
 }
 
 // Parse reads and verifies a key against keys (kid -> public key). The checks, in order: the
-// shape (three parts, the prefix, base64url without padding, a 64-byte signature, a JSON object),
+// shape (three parts, the prefix, canonical base64url without padding or line breaks, a 64-byte
+// signature, a JSON object),
 // the version, the kid, the signature, then the claims themselves (a customer, at least one seat,
 // RFC 3339 times with exp after iat, no empty feature). White space around the key is ignored.
 // An unset secret is malformed. The error is one of the Err values, never carrying the key.
@@ -71,15 +72,22 @@ func Parse(key kernel.Secret, keys map[string]ed25519.PublicKey) (Claims, error)
 	if !key.IsSet() {
 		return Claims{}, ErrMalformed
 	}
-	parts := strings.Split(strings.TrimSpace(key.Reveal()), ".")
+	text := strings.TrimSpace(key.Reveal())
+	// Canonical base64url only: the strict decoder refuses trailing bits that are not zero, and a
+	// line break inside the key (which even the strict decoder skips) is refused here.
+	if strings.ContainsAny(text, "\r\n") {
+		return Claims{}, ErrMalformed
+	}
+	parts := strings.Split(text, ".")
 	if len(parts) != 3 || parts[0] != prefix {
 		return Claims{}, ErrMalformed
 	}
-	body, err := base64.RawURLEncoding.DecodeString(parts[1])
+	b64 := base64.RawURLEncoding.Strict()
+	body, err := b64.DecodeString(parts[1])
 	if err != nil {
 		return Claims{}, ErrMalformed
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	sig, err := b64.DecodeString(parts[2])
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return Claims{}, ErrMalformed
 	}
