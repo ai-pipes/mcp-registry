@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- Calls to an upstream MCP server reuse connections instead of opening and closing one per call: connections are HTTP/1.1, reused per upstream URL (never between two URLs), idle ones are closed after 4 seconds and rotated at least once a minute, so a DNS change or a new upstream instance is picked up within about a minute (a connection in continuous use is not rotated). This removes a ceiling of roughly 470 calls per second per upstream per replica, where the ephemeral ports held in TIME_WAIT ran out and calls failed with "<Server> is unavailable.", and saves a TCP (and TLS) handshake per call. Requests of different people to the same upstream URL may now share a connection, one after another, so an upstream that ties authentication to a connection (NTLM-style) is not supported.
+- Calls to an upstream MCP server reuse connections instead of opening and closing one per call: connections are HTTP/1.1 (an upstream that accepts only HTTP/2 over TLS is no longer reachable), reused per upstream URL (never between two URLs), idle ones are closed after 4 seconds and rotated at least once a minute, so a DNS change or a new upstream instance is picked up within about a minute (a connection in continuous use is not rotated). This removes a ceiling of roughly 470 calls per second per upstream per replica, where the ephemeral ports held in TIME_WAIT ran out and calls failed with "<Server> is unavailable.", and saves a TCP (and TLS) handshake per call. Requests of different people to the same upstream URL may now share a connection, one after another, so an upstream that ties authentication to a connection (NTLM-style) is not supported.
 
 ## [2.4.0] - 2026-12-05
 

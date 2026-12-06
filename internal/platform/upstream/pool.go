@@ -70,8 +70,9 @@ func (p *pool) transport(rawURL string) *http.Transport {
 		p.swept = now
 		for u, e := range p.byURL {
 			if now.Sub(e.used) >= transportTTL {
-				// Only idle connections close; an operation still running on this transport
-				// finishes, and its connection then idles out on its own.
+				// Only idle connections close now; an operation still running on this transport
+				// finishes, and its connection is closed when it comes back (the transport has
+				// been told to close idle connections and gets no further request).
 				e.tr.CloseIdleConnections()
 				delete(p.byURL, u)
 				continue

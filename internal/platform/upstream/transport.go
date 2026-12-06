@@ -160,7 +160,8 @@ func newTransport(denyPrivate bool) *http.Transport {
 	tr.IdleConnTimeout = idleConnTimeout
 	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
 	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
-	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so ALPN offers http/1.1
+	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so no ALPN is offered
+	// and the server answers in HTTP/1.1 (an upstream that speaks only HTTP/2 over TLS is refused)
 	tr.ForceAttemptHTTP2 = false
 	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	if denyPrivate {
