@@ -187,6 +187,9 @@ type UserRepository interface {
 	SetGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
+	// CountEnabledPeople counts the users domain.TakesASeat counts: enabled people, service
+	// accounts left out.
+	CountEnabledPeople(ctx context.Context) (int, error)
 	// SetDisabled reports whether the person exists; the audit records are written only when they
 	// do. Only enabling uses it; disabling is DisableTx.
 	SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error)

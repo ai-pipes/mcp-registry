@@ -1029,3 +1029,41 @@ func TestPruneExpiredSessionsPrunesTheOAuthState(t *testing.T) {
 		t.Fatalf("error %v", err)
 	}
 }
+
+// The seats the enterprise licence counts: enabled people only. Service accounts (enabled or not)
+// and disabled people are left out; enabling again counts again.
+func TestCountEnabledPeopleSkipsServiceAccountsAndTheDisabled(t *testing.T) {
+	f := newFixture()
+	count := func() int {
+		t.Helper()
+		n, err := app.CountEnabledPeople(ctx, f.Deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("empty: %d", n)
+	}
+	root, _ := signIn(t, f, "root", []string{"mcp-admins"})
+	bob, _ := signIn(t, f, "bob", []string{"mcp-users"})
+	signIn(t, f, "carol", []string{"mcp-users"})
+	if _, err := app.CreateServiceAccount(ctx, f.Deps, app.CreateServiceAccountInput{Name: "CI Bot"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("three people and a service account: %d", n)
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("bob disabled: %d", n)
+	}
+	if err := app.SetDisabled(ctx, f.Deps, app.SetDisabledInput{Principal: root, UserID: bob.UserID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("bob enabled again: %d", n)
+	}
+}

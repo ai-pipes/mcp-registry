@@ -115,7 +115,7 @@ func Start(t *testing.T) *pgxpool.Pool {
 func StartMigrated(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := Start(t)
-	if _, err := migrate.Run(context.Background(), pool, migrate.Set{Name: "core", Files: migrations.FS}); err != nil {
+	if _, err := migrate.Run(context.Background(), pool, migrate.Set{Name: migrate.CoreSet, Files: migrations.FS}); err != nil {
 		t.Fatalf("pgtest: migrations: %v", err)
 	}
 	return pool

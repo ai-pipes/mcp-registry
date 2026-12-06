@@ -112,6 +112,12 @@ func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) 
 	return u != nil && !u.Disabled, nil
 }
 
+// CountEnabledPeople is the number of seats in use for the enterprise licence: enabled people,
+// service accounts left out (domain.TakesASeat).
+func CountEnabledPeople(ctx context.Context, deps Deps) (int, error) {
+	return deps.Users.CountEnabledPeople(ctx)
+}
+
 // ExistingUsers returns the ids of ids that name a stored person or service account (disabled
 // ones too), in the order given, each once: the catalog checks the people a server is granted to.
 func ExistingUsers(ctx context.Context, deps Deps, ids []string) ([]string, error) {
