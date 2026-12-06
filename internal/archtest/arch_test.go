@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -59,32 +61,48 @@ func copyTree(t *testing.T, src, dst string) {
 	}
 }
 
-// skeleton writes an empty package (doc.go) for every directory of the repository's internal/
-// tree that holds Go code, except this package, so the real .go-arch-lint.yml finds every
-// component. A fixture is overlaid on it and adds its single violation.
+// skeletonRoots are the trees of the repository that .go-arch-lint.yml classifies (its workdir is
+// the repository root; compat, tools and node_modules are excluded there).
+var skeletonRoots = []string{"cmd", "ee", "internal", "migrations"}
+
+// skeleton writes an empty package (doc.go, with the package's own name) for every directory of
+// the repository's classified trees that holds Go code, except this package, so the real
+// .go-arch-lint.yml finds every component. A fixture is overlaid on it and adds its single
+// violation.
 func skeleton(t *testing.T, dst string) {
 	t.Helper()
-	internal := filepath.Join(repoRoot, "internal")
-	// The migrations package sits outside internal/ but is a component of its own.
-	writeFile(t, filepath.Join(dst, "migrations", "doc.go"), []byte("package migrations\n"))
-	err := filepath.WalkDir(internal, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == "archtest" {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+	for _, root := range skeletonRoots {
+		err := filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && path == filepath.Join(repoRoot, root) {
+				return filepath.SkipDir // a tree that does not exist yet
+			}
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && d.Name() == "archtest" {
+				return filepath.SkipDir
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			rel, _ := filepath.Rel(repoRoot, filepath.Dir(path))
+			writeFile(t, filepath.Join(dst, rel, "doc.go"), []byte("package "+packageName(t, path)+"\n"))
 			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		rel, _ := filepath.Rel(internal, filepath.Dir(path))
-		pkg := filepath.Base(rel)
-		writeFile(t, filepath.Join(dst, "internal", rel, "doc.go"), []byte("package "+pkg+"\n"))
-		return nil
-	})
+	}
+}
+
+// packageName reads the package clause of a Go file.
+func packageName(t *testing.T, path string) string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f.Name.Name
 }
 
 type archReport struct {
@@ -97,7 +115,7 @@ type archReport struct {
 }
 
 // archLint runs the pinned go-arch-lint with the repository's real .go-arch-lint.yml against
-// project, a directory holding go.mod and internal/. It returns the parsed report and the exit
+// project, a directory holding go.mod and the classified trees. It returns the parsed report and the exit
 // code (0 = clean).
 func archLint(t *testing.T, project string) (archReport, int) {
 	t.Helper()
@@ -196,7 +214,15 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// layer-self-dependency: a layer may import itself, nothing else follows from it.
 	{"layer-self-dependency (domain still may not import its own app)", "domain-imports-own-app", "catalog-domain", modPath + "modules/catalog/app"},
 	{"layer-self-dependency (an external test package is still checked)", "external-test-imports-app", "catalog-domain", modPath + "modules/catalog/app"},
+	// core-imports-ee: nothing of internal/** or of the core binary depends on the enterprise
+	// edition (ee/**, another licence).
+	{"core-imports-ee (the composition imports ee)", "core-imports-ee", "platform", eePath + "platform/eeapp"},
+	{"core-imports-ee (the core binary imports ee)", "core-imports-ee-cmd", "cmd-core", eePath + "platform/eeapp"},
+	// The enterprise module template holds the core's layer rules.
+	{"ee module template (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-module-domain", eePath + "modules/demo/infra"},
 }
+
+const eePath = "github.com/ai-pipes/mcp-registry/ee/"
 
 func TestEveryRuleHasAFailingFixture(t *testing.T) {
 	for _, tc := range archFixtures {
@@ -241,6 +267,7 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 	for _, tc := range []struct{ fixture, pkg string }{
 		{"unattached-platform-package", "platform/newpkg"},
 		{"unattached-module-package", "modules/identity/util"},
+		{"unattached-ee-package", "ee/tools"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			rep, code := archLint(t, fixtureProject(t, tc.fixture))
@@ -265,6 +292,20 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 // It must raise nothing.
 func TestLeavesAndSelfImportsAreAllowed(t *testing.T) {
 	rep, code := archLint(t, fixtureProject(t, "leaves-allowed"))
+	if code != 0 {
+		t.Fatalf("an allowed import was reported: %+v", rep.Payload)
+	}
+	if n := len(rep.Payload.ArchWarningsDeps) + len(rep.Payload.ArchWarningsNotMatched) + len(rep.Payload.ArchWarningsDeepScan) + len(rep.Payload.ExecutionWarnings); n != 0 {
+		t.Fatalf("unexpected warnings: %+v", rep.Payload)
+	}
+}
+
+// TestTheEnterpriseEditionMayUseTheCore is the positive side of core-imports-ee and of the
+// enterprise module template: the enterprise binary imports the entry program and the edition, the
+// edition's composition imports the core's composition, its migration set and its modules, and an
+// enterprise module's layers import what the core's may. It must raise nothing.
+func TestTheEnterpriseEditionMayUseTheCore(t *testing.T) {
+	rep, code := archLint(t, fixtureProject(t, "ee-allowed"))
 	if code != 0 {
 		t.Fatalf("an allowed import was reported: %+v", rep.Payload)
 	}
@@ -328,6 +369,19 @@ func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
 	})
 }
 
+// TestDepguardKeepsCryptoOutOfEE: no layer of an enterprise module imports crypto/* (a port
+// implemented by the core, as for the core's modules), and the licence check of ee/platform/license
+// uses crypto/ed25519 alone (its signature check).
+func TestDepguardKeepsCryptoOutOfEE(t *testing.T) {
+	t.Run("crypto-in-ee-module", func(t *testing.T) { depguardDenies(t, "crypto-in-ee-module", "crypto/sha256") })
+	t.Run("crypto-in-ee-license", func(t *testing.T) { depguardDenies(t, "crypto-in-ee-license", "crypto/sha256") })
+	t.Run("ed25519-in-ee-license", func(t *testing.T) {
+		if issues := depguardIssues(t, "ed25519-in-ee-license"); len(issues) != 0 {
+			t.Fatalf("ee/platform/license may import crypto/ed25519, got %+v", issues)
+		}
+	})
+}
+
 // depguardDenies runs the repository's .golangci.yml (depguard only) on a fixture and wants exactly
 // one issue, about the import pkg.
 func depguardDenies(t *testing.T, fixture, pkg string) {
@@ -380,15 +434,42 @@ var goRuleFixtures = []struct {
 		v, err := ImpureDomainImports("testdata/" + f)
 		return len(v), err
 	}},
+	{"domain-is-pure (standard library, enterprise modules)", "ee-domain-stdlib", "domain-stdlib-allowed", func(f string) (int, error) {
+		v, err := EEImpureDomainImports("testdata/" + f)
+		return len(v), err
+	}},
 	{"schema ownership", "schema-foreign", "schema-allowed", func(f string) (int, error) {
 		v, err := ForeignSchemaRefs("testdata/" + f)
+		return len(v), err
+	}},
+	{"schema ownership (a core module never reads ee_*)", "schema-core-refs-ee", "schema-allowed", func(f string) (int, error) {
+		v, err := ForeignSchemaRefs("testdata/" + f)
+		return len(v), err
+	}},
+	{"schema ownership (an enterprise module reads only ee_<m>, ee_platform and platform)", "schema-ee-foreign", "schema-ee-allowed", func(f string) (int, error) {
+		v, err := EEForeignSchemaRefs("testdata/" + f)
 		return len(v), err
 	}},
 	{"coverage gate covers every module", "gate-module-unlisted", "gate-module-ok", func(f string) (int, error) {
 		return len(ModuleGateProblems("testdata/"+f+"/modules", []string{"alpha", "beta"}, map[string]string{"beta/app": "fixture: no use cases yet"})), nil
 	}},
+	{"coverage gate covers every enterprise module", "gate-ee-module-unlisted", "gate-ee-module-ok", func(f string) (int, error) {
+		return len(EEModuleGateProblems("testdata/"+f+"/ee/modules", []string{"alpha"}, nil)), nil
+	}},
 	{"plain secret fields", "plain-secret-field", "plain-secret-field-allowed", func(f string) (int, error) {
 		v, err := PlainSecretFields("testdata/"+f, map[string]string{"modules/demo/app.Problem.Code": "an error code"})
+		return len(v), err
+	}},
+	{"plain secret fields (ee/ is scanned)", "plain-secret-field-ee", "plain-secret-field-ee-allowed", func(f string) (int, error) {
+		v, err := RepositoryPlainSecretFields("testdata/"+f, nil)
+		return len(v), err
+	}},
+	{"ee licence header", "ee-file-without-header", "ee-file-with-header", func(f string) (int, error) {
+		v, err := EEFilesWithoutHeader("testdata/" + f)
+		return len(v), err
+	}},
+	{"every component matches a directory (except the ee module template)", "component-unmatched", "component-matched", func(f string) (int, error) {
+		v, err := UnmatchedComponents("testdata/" + f)
 		return len(v), err
 	}},
 	{"secrets into empty interfaces", "secret-into-any", "secret-into-any-allowed", func(f string) (int, error) {

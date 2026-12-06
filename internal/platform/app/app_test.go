@@ -340,3 +340,26 @@ func TestStartHooksRunWithTheSystemAuditVia(t *testing.T) {
 		t.Fatalf("via = %v", got)
 	}
 }
+
+// The first record of every start names the edition (owner decision 4 of 2.5.0): the binary
+// passes it, empty is the core. Here the database is unreachable, so Run stops after it.
+func TestTheStartingRecordNamesTheEdition(t *testing.T) {
+	for _, tc := range []struct{ edition, want string }{{"", "core"}, {"core", "core"}, {"ee", "ee"}} {
+		t.Run("edition="+tc.edition, func(t *testing.T) {
+			var logs bytes.Buffer
+			cfg := testConfig()
+			cfg.DatabaseURL = config.NewSecret("postgres://u@127.0.0.1:1/db")
+			if code := Run(context.Background(), Options{Config: cfg, Version: "v", Edition: tc.edition, Logger: logging.New("info", &logs)}); code != 1 {
+				t.Fatalf("exit %d with the database unreachable", code)
+			}
+			first, _, _ := bytes.Cut(logs.Bytes(), []byte("\n"))
+			var rec map[string]any
+			if err := json.Unmarshal(first, &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec["msg"] != "starting" || rec["version"] != "v" || rec["edition"] != tc.want {
+				t.Fatalf("first record %v, want starting with edition %q", rec, tc.want)
+			}
+		})
+	}
+}

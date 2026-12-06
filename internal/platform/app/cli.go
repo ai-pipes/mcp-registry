@@ -29,7 +29,11 @@ var usageOrder = []string{
 // usageFor is the usage text of the registered commands: a header, then each command's Usage entry
 // in usageOrder. With no command at all it is the text of the server before the operator commands
 // arrived.
-func usageFor(cmds map[string]CLICommand) string {
+func usageFor(cmds map[string]CLICommand) string { return usageOrdered(cmds, nil) }
+
+// usageOrdered is usageFor where the commands outside usageOrder (an extension's) follow in the
+// order they were registered (the assembled list), or by name when that order is not given.
+func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 	if len(cmds) == 0 {
 		return "Usage: mcp-registry\n       mcp-registry --version\n" +
 			"  Without a command the server starts. Operator commands arrive in a later release.\n"
@@ -43,12 +47,20 @@ func usageFor(cmds map[string]CLICommand) string {
 		}
 	}
 	var rest []string
-	for n := range cmds {
-		if !slices.Contains(usageOrder, n) {
-			rest = append(rest, n)
+	if registered != nil {
+		for _, n := range registered {
+			if !slices.Contains(usageOrder, n) {
+				rest = append(rest, n)
+			}
 		}
+	} else {
+		for n := range cmds {
+			if !slices.Contains(usageOrder, n) {
+				rest = append(rest, n)
+			}
+		}
+		slices.Sort(rest)
 	}
-	slices.Sort(rest)
 	for _, n := range rest {
 		b.WriteString(cmds[n].Usage)
 	}
@@ -131,13 +143,20 @@ type CLIOptions struct {
 	Stdout, Stderr io.Writer
 	Env            map[string]string // the process environment, for commands that read a variable
 
+	// Extensions: see Options.Extensions.
+	Extensions []Extension
+
+	// MigrationSets: see Options.MigrationSets.
+	MigrationSets []migrate.Set
+
 	// Seam for tests in this package.
 	modules func(Runtime) []Module // replaces modules (a stub module); nil means modules
 }
 
 // RunCLI runs one operator command and returns the exit code: 0 done, 1 the operation failed
-// (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts: the
-// configuration (already loaded by the caller), the pool, the migrations, then the command is
+// (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts, with
+// the enterprise guard added: the configuration (already loaded by the caller), the pool, the
+// enterprise downgrade guard (core only; before any migration), the migrations, then the command is
 // looked up (an unknown one is exit 2 with the usage), the key guard (read-only; a mismatch is one
 // `warning:` line on stderr and the command still runs), and the command. The CLI never starts the
 // HTTP server, the outbox worker, the scheduler or FirstStart, and closes the pool before it
@@ -163,21 +182,31 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	}
 	defer pool.Close()
 
-	if _, err := migrate.Run(ctx, pool, migrations.FS); err != nil {
+	logger := logging.New(cliLogLevel(cfg.LogLevel), o.Stderr)
+	switch v, err := eeGuardVerdict(ctx, pool, o.MigrationSets, cfg.AllowEEDowngrade); {
+	case err != nil:
+		return fail("cannot read the enterprise restrictions")
+	case v == eeRefuse:
+		return fail(msgEERestrictions)
+	case v == eeWarn:
+		logger.Warn(msgEEDowngradeAllowed)
+	}
+
+	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
-		if errors.As(err, &newer) || errors.As(err, &failed) {
+		var badSet *migrate.SetError
+		if errors.As(err, &newer) || errors.As(err, &failed) || errors.As(err, &badSet) {
 			return fail(err.Error()) // written for the operator, carries no data
 		}
 		return fail("migrations failed")
 	}
 
-	logger := logging.New(cliLogLevel(cfg.LogLevel), o.Stderr)
 	rt, err := newRuntime(cfg, logger, pool, o.Version)
 	if err != nil {
 		return fail("cannot build the runtime")
 	}
-	asm, err := assemble(modulesOf(o.modules, rt))
+	asm, err := assemble(modulesOf(o.modules, rt, o.Extensions))
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -193,7 +222,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 			// The name is printed raw between double quotes, as the TypeScript template string does.
 			reason = `unknown command "` + name + `"`
 		}
-		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageFor(asm.commands))
+		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageOrdered(asm.commands, asm.commandOrder))
 		return 2
 	}
 
@@ -215,7 +244,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		stdin = strings.NewReader("")
 	}
 	cio := CLIIO{Stdin: stdin, Stdout: o.Stdout, Stderr: o.Stderr, Env: o.Env, Terminal: terminalOf(stdin)}
-	return runCommand(ctx, command, cio, args, logger, usageFor(asm.commands))
+	return runCommand(ctx, command, cio, args, logger, usageOrdered(asm.commands, asm.commandOrder))
 }
 
 // closeModules runs the modules' closers after a command; a failure is logged and does not change

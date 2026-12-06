@@ -17,7 +17,7 @@ import (
 func TestRecord(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.Start(t)
-	if _, err := migrate.Run(ctx, pool, migrations.FS); err != nil {
+	if _, err := migrate.Run(ctx, pool, migrate.Set{Name: "core", Files: migrations.FS}); err != nil {
 		t.Fatal(err)
 	}
 	log := audit.NewPgAuditLog(pool)

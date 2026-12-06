@@ -42,7 +42,7 @@ type realServer struct {
 
 func startReal(t *testing.T, url string, key []byte, edit func(*config.Config)) *realServer {
 	t.Helper()
-	return startRealWith(t, url, key, edit, modules)
+	return startRealWith(t, url, key, edit, func(rt Runtime) []Module { return modules(rt) })
 }
 
 // startRealWith is startReal over the module list that build returns for the runtime (a test

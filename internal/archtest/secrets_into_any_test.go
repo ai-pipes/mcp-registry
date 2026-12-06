@@ -33,12 +33,16 @@ func TestRevealedSecretsAndPortsAreNotReported(t *testing.T) {
 	}
 }
 
-// TestRepositoryPassesNoSecretToAnEmptyInterface: no non-test code of internal/ or cmd/ hands a
+// secretScanPatterns are the trees whose non-test code the check type-checks: the core, the binaries
+// and the enterprise edition.
+var secretScanPatterns = []string{"./internal/...", "./cmd/...", "./ee/..."}
+
+// TestRepositoryPassesNoSecretToAnEmptyInterface: no non-test code of internal/, cmd/ or ee/ hands a
 // kernel.Secret / kernel.SecretBytes (or a value holding one) to fmt, slog, pgx, encoding/json or
 // any other ...any / any parameter: pgx would store the redaction marker and fmt print it, with no
 // error. Reveal() at the boundary instead.
 func TestRepositoryPassesNoSecretToAnEmptyInterface(t *testing.T) {
-	v, err := SecretsIntoEmptyInterfaces(repoRoot, secretTagSets, "./internal/...", "./cmd/...")
+	v, err := SecretsIntoEmptyInterfaces(repoRoot, secretTagSets, secretScanPatterns...)
 	if err != nil {
 		t.Fatal(err)
 	}

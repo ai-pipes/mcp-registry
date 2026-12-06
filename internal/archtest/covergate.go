@@ -2,8 +2,10 @@ package archtest
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +20,11 @@ const CoverageThreshold = 90.0
 // GatedModules are the modules whose domain and app packages the gate covers. The list is
 // explicit so that a module that loses a layer, or is renamed, fails the gate instead of dropping out.
 var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway"}
+
+// GatedEEModules are the enterprise edition's modules (ee/modules/<m>) whose domain and app the
+// gate covers, keyed "ee/<m>/<layer>". Empty in 2.5.0: the edition has no module yet, and a
+// directory under ee/modules that is not listed fails the gate.
+var GatedEEModules = []string{}
 
 // GateExemptions are "<module>/<layer>" packages that are deliberately not gated, each with the
 // reason. Empty today: every module has both layers. An entry needs a non-empty reason.
@@ -45,6 +52,20 @@ func (c PackageCoverage) Percent() float64 {
 // domain or app directory is a layer that dropped out, unless exempt names "<module>/<layer>"
 // with a reason. One line per problem, sorted.
 func ModuleGateProblems(modulesDir string, gated []string, exempt map[string]string) []string {
+	return moduleGateProblems(modulesDir, "GatedModules", gated, exempt)
+}
+
+// EEModuleGateProblems is ModuleGateProblems for the enterprise edition's modules (ee/modules,
+// listed in GatedEEModules). A directory that does not exist holds no module, which is a problem
+// only when gated names some.
+func EEModuleGateProblems(modulesDir string, gated []string, exempt map[string]string) []string {
+	if _, err := os.Stat(modulesDir); errors.Is(err, fs.ErrNotExist) && len(gated) == 0 {
+		return nil
+	}
+	return moduleGateProblems(modulesDir, "GatedEEModules", gated, exempt)
+}
+
+func moduleGateProblems(modulesDir, listName string, gated []string, exempt map[string]string) []string {
 	var out []string
 	entries, err := os.ReadDir(modulesDir)
 	if err != nil {
@@ -56,7 +77,7 @@ func ModuleGateProblems(modulesDir string, gated []string, exempt map[string]str
 	}
 	for _, e := range entries {
 		if e.IsDir() && !listed[e.Name()] {
-			out = append(out, fmt.Sprintf("module %s is not in GatedModules: its domain and app would not be covered", e.Name()))
+			out = append(out, fmt.Sprintf("module %s is not in %s: its domain and app would not be covered", e.Name(), listName))
 		}
 	}
 	for _, m := range gated {
@@ -77,10 +98,14 @@ func ModuleGateProblems(modulesDir string, gated []string, exempt map[string]str
 	return out
 }
 
-// ExpectedPackages lists "<module>/<layer>" for every gated package (minus the exempted ones) and
-// fails when root/internal/modules holds a module that is not gated or lacks a gated directory.
+// ExpectedPackages lists "<module>/<layer>" for every gated package of the core and
+// "ee/<module>/<layer>" for every gated package of the enterprise edition (minus the exempted
+// ones), and fails when root/internal/modules or root/ee/modules holds a module that is not gated
+// or lacks a gated directory.
 func ExpectedPackages(root string) ([]string, error) {
-	if p := ModuleGateProblems(filepath.Join(root, "internal", "modules"), GatedModules, GateExemptions); len(p) > 0 {
+	p := ModuleGateProblems(filepath.Join(root, "internal", "modules"), GatedModules, GateExemptions)
+	p = append(p, EEModuleGateProblems(filepath.Join(root, "ee", "modules"), GatedEEModules, eeExemptions())...)
+	if len(p) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(p, "; "))
 	}
 	var out []string
@@ -91,7 +116,26 @@ func ExpectedPackages(root string) ([]string, error) {
 			}
 		}
 	}
+	for _, m := range GatedEEModules {
+		for _, l := range GatedLayers {
+			if _, ok := GateExemptions["ee/"+m+"/"+l]; !ok {
+				out = append(out, "ee/"+m+"/"+l)
+			}
+		}
+	}
 	return out, nil
+}
+
+// eeExemptions are the GateExemptions of the enterprise modules ("ee/<m>/<layer>"), keyed as
+// moduleGateProblems reads them ("<m>/<layer>").
+func eeExemptions() map[string]string {
+	out := map[string]string{}
+	for k, why := range GateExemptions {
+		if rest, ok := strings.CutPrefix(k, "ee/"); ok {
+			out[rest] = why
+		}
+	}
+	return out
 }
 
 // ParseCoverProfile reads a `go test -coverprofile` file (mode set, count or atomic) and sums the
@@ -166,18 +210,21 @@ func ParseCoverProfile(r io.Reader) (map[string]PackageCoverage, error) {
 	return out, nil
 }
 
-// packageKey maps a profile file path to "<module>/<layer>", or "" for a file outside the modules.
+// packageKey maps a profile file path to "<module>/<layer>" (internal/modules) or
+// "ee/<module>/<layer>" (ee/modules), or "" for a file outside the modules.
 func packageKey(file string) string {
-	const marker = "internal/modules/"
-	i := strings.Index(file, marker)
-	if i < 0 {
-		return ""
+	for _, m := range []struct{ marker, prefix string }{{"/internal/modules/", ""}, {"/ee/modules/", "ee/"}} {
+		i := strings.Index("/"+file, m.marker)
+		if i < 0 {
+			continue
+		}
+		parts := strings.Split(file[i+len(m.marker)-1:], "/")
+		if len(parts) < 3 { // module/layer/file.go
+			return ""
+		}
+		return m.prefix + parts[0] + "/" + parts[1]
 	}
-	parts := strings.Split(file[i+len(marker):], "/")
-	if len(parts) < 3 { // module/layer/file.go
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // CheckCoverage judges every expected package against threshold. It returns one report line per

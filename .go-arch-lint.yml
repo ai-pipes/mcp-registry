@@ -43,6 +43,14 @@
 #                           hands it to the modules as kernel.Metrics). depguard (.golangci.yml) also
 #                           keeps the composition from importing the client
 #
+#   core-imports-ee         nothing of internal/** and of the core binary (cmd/mcp-registry,
+#                           cmd/internal/entry) depends on the enterprise edition (ee/**, its own
+#                           licence); the enterprise binary (cmd/mcp-registry-ee) and the edition's
+#                           composition (ee/platform) may depend on the core. Also checked on the
+#                           linked binary: internal/archtest TestCoreBinaryLinksNoEE
+#   ee module template      ee/modules/<m>/{domain,app,infra,http} and its root follow the core's
+#                           layer rules (components ee-module-*)
+#
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
 #                           kernel.UpstreamClient interface. It imports kernel and the MCP SDK, which
@@ -54,17 +62,29 @@
 # The components do not overlap; a package of internal/platform that no component lists is reported
 # by go-arch-lint, so a new one has to be classified.
 version: 3
-workdir: internal
+workdir: .
 allow:
   depOnAnyVendor: false
+  # On for the template components of the enterprise edition's modules (ee-module-*), which
+  # match no directory while ee/ has no module. A component that matches nothing is reported by
+  # internal/archtest instead (TestEveryComponentMatchesADirectory), which names the template
+  # components as the only exception.
+  ignoreNotFoundComponents: true
   # Off on purpose: the deep scan treats the concrete argument passed to an interface parameter as
   # a dependency of the callee's package, which forbids dependency inversion itself. Pinned by
   # TestInjectingAnAdapterIntoAPortIsAllowed.
   deepScan: false
 
 # The architecture tests are not part of the layered code (their fixtures are deliberately wrong).
+# The workdir is the repository root (so a tree beside internal/ can be a component); the trees
+# that are not the server are left out as they were when the workdir was internal/: the
+# compatibility suite (compat, build tag compat), the notices generator (tools) and the web
+# tooling's node_modules (a package there may carry Go files).
 exclude:
-  - archtest
+  - internal/archtest
+  - compat
+  - tools
+  - node_modules
 
 vendors:
   pgx:
@@ -108,112 +128,201 @@ vendors:
     in: github.com/prometheus/**
 
 components:
+  # The core binary (cmd/mcp-registry) and the program both binaries run (cmd/internal/entry):
+  # composition level, MIT, never ee/** (core-imports-ee).
+  cmd-core:
+    in:
+      - cmd/mcp-registry/**
+      - cmd/internal/**
+  # The enterprise binary (cmd/mcp-registry-ee): the entry program with the edition of ee/platform.
+  cmd-ee:
+    in: cmd/mcp-registry-ee/**
+  # The enterprise edition (ee/, its own licence). ee-platform is its composition (the edition,
+  # the licence check): it may depend on the core and on the edition's modules; nothing of the core
+  # depends on ee/** (core-imports-ee). ee-migrations is the edition's migration set.
+  ee-platform:
+    in: ee/platform/**
+  ee-migrations:
+    in: ee/migrations
+  # The template of an enterprise module, ee/modules/<m>/{domain,app,infra,http} plus its root:
+  # the core's layer rules (domain-is-pure, application-only-domain, no-inward-infra,
+  # deps-only-in-infra, platform-leaves). One component per layer across the edition's modules,
+  # since none exists yet (ignoreNotFoundComponents); the first module gets components of its own,
+  # named like the core's, which also keep the edition's modules apart (modules-via-index).
+  ee-module-root:
+    in: ee/modules/*
+  ee-module-domain:
+    in: ee/modules/*/domain/**
+  ee-module-app:
+    in: ee/modules/*/app/**
+  ee-module-infra:
+    in: ee/modules/*/infra/**
+  ee-module-http:
+    in: ee/modules/*/http/**
   kernel:
-    in: kernel/**
+    in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
   # box implementations and the scheduler. May depend on anything.
   platform:
     in:
-      - platform
-      - platform/app/**
-      - platform/audit/**
-      - platform/config/**
-      - platform/crypto/**
-      - platform/scheduler/**
+      - internal/platform
+      - internal/platform/app/**
+      - internal/platform/audit/**
+      - internal/platform/config/**
+      - internal/platform/crypto/**
+      - internal/platform/scheduler/**
   # Leaves: what a module's http and infra layers may import (see deps below).
   platform-httpx:
-    in: platform/httpx/**
+    in: internal/platform/httpx/**
   platform-outbox:
-    in: platform/outbox/**
+    in: internal/platform/outbox/**
   # The audit records of a change, written in its transaction (auditlog.Append); the composition's
   # audit log (platform/audit) delegates to it.
   platform-auditlog:
-    in: platform/auditlog/**
+    in: internal/platform/auditlog/**
   platform-logging:
-    in: platform/logging/**
+    in: internal/platform/logging/**
   platform-db:
-    in: platform/db/**
+    in: internal/platform/db/**
   # The Prometheus metrics (kernel.Metrics and the /metrics handler): the only importer of the
   # Prometheus client. Not a leaf: no module layer imports it; the composition hands it to the
   # modules as kernel.Metrics. It reads the outbox's pending rows through platform-outbox.
   platform-metrics:
-    in: platform/metrics/**
+    in: internal/platform/metrics/**
   # The address check of UPSTREAM_DENY_PRIVATE (a net.Dialer Control): the infra layers' and the
   # upstream client's, standard library only.
   platform-netguard:
-    in: platform/netguard/**
+    in: internal/platform/netguard/**
   # The client of upstream MCP servers: not a leaf (no module layer imports it; the composition
   # hands it to modules as kernel.UpstreamClient). Imports kernel (common) and the MCP SDK only.
   platform-upstream:
-    in: platform/upstream/**
+    in: internal/platform/upstream/**
   # Support, not leaves: the migration runner, and the throwaway migrated Postgres (pgtest) that
   # the tests of leaves and of infra layers use. No module layer imports migrate.
   platform-migrate:
-    in: platform/migrate/**
+    in: internal/platform/migrate/**
   platform-pgtest:
-    in: platform/pgtest/**
+    in: internal/platform/pgtest/**
   # The embedded SQL files (the root package migrations, byte for byte the files the 1.x releases
   # applied); only platform (internal/platform/migrate's caller, the composition root) and pgtest
   # import them.
   migrations:
-    in: ../migrations
+    in: migrations
   identity-root:
-    in: modules/identity
+    in: internal/modules/identity
   identity-domain:
-    in: modules/identity/domain/**
+    in: internal/modules/identity/domain/**
   identity-app:
-    in: modules/identity/app/**
+    in: internal/modules/identity/app/**
   identity-infra:
-    in: modules/identity/infra/**
+    in: internal/modules/identity/infra/**
   identity-http:
-    in: modules/identity/http/**
+    in: internal/modules/identity/http/**
   catalog-root:
-    in: modules/catalog
+    in: internal/modules/catalog
   catalog-domain:
-    in: modules/catalog/domain/**
+    in: internal/modules/catalog/domain/**
   catalog-app:
-    in: modules/catalog/app/**
+    in: internal/modules/catalog/app/**
   catalog-infra:
-    in: modules/catalog/infra/**
+    in: internal/modules/catalog/infra/**
   catalog-http:
-    in: modules/catalog/http/**
+    in: internal/modules/catalog/http/**
   connections-root:
-    in: modules/connections
+    in: internal/modules/connections
   connections-domain:
-    in: modules/connections/domain/**
+    in: internal/modules/connections/domain/**
   connections-app:
-    in: modules/connections/app/**
+    in: internal/modules/connections/app/**
   connections-infra:
-    in: modules/connections/infra/**
+    in: internal/modules/connections/infra/**
   connections-http:
-    in: modules/connections/http/**
+    in: internal/modules/connections/http/**
   search-root:
-    in: modules/search
+    in: internal/modules/search
   search-domain:
-    in: modules/search/domain/**
+    in: internal/modules/search/domain/**
   search-app:
-    in: modules/search/app/**
+    in: internal/modules/search/app/**
   search-infra:
-    in: modules/search/infra/**
+    in: internal/modules/search/infra/**
   search-http:
-    in: modules/search/http/**
+    in: internal/modules/search/http/**
   gateway-root:
-    in: modules/gateway
+    in: internal/modules/gateway
   gateway-domain:
-    in: modules/gateway/domain/**
+    in: internal/modules/gateway/domain/**
   gateway-app:
-    in: modules/gateway/app/**
+    in: internal/modules/gateway/app/**
   gateway-infra:
-    in: modules/gateway/infra/**
+    in: internal/modules/gateway/infra/**
   gateway-http:
-    in: modules/gateway/http/**
+    in: internal/modules/gateway/http/**
 
 commonComponents:
   - kernel
 
 deps:
-  platform:
+  cmd-core:
+    mayDependOn:
+      - cmd-core
+      - platform
+      - platform-logging
+      - platform-migrate
+      - platform-pgtest
+    anyVendorDeps: true
+  cmd-ee:
+    mayDependOn:
+      - cmd-ee
+      - cmd-core
+      - ee-platform
+      - platform-migrate
+      - platform-pgtest
+    anyVendorDeps: true
+  ee-platform:
     anyProjectDeps: true
+    anyVendorDeps: true
+  # The composition may depend on every component of the core, and on nothing of ee/**
+  # (core-imports-ee): the list is explicit for that reason.
+  platform:
+    mayDependOn:
+      - platform
+      - platform-httpx
+      - platform-outbox
+      - platform-auditlog
+      - platform-logging
+      - platform-db
+      - platform-metrics
+      - platform-netguard
+      - platform-upstream
+      - platform-migrate
+      - platform-pgtest
+      - migrations
+      - identity-root
+      - identity-domain
+      - identity-app
+      - identity-infra
+      - identity-http
+      - catalog-root
+      - catalog-domain
+      - catalog-app
+      - catalog-infra
+      - catalog-http
+      - connections-root
+      - connections-domain
+      - connections-app
+      - connections-infra
+      - connections-http
+      - search-root
+      - search-domain
+      - search-app
+      - search-infra
+      - search-http
+      - gateway-root
+      - gateway-domain
+      - gateway-app
+      - gateway-infra
+      - gateway-http
     anyVendorDeps: true
   # Leaves import kernel (a common component) and the leaves named here, nothing of modules/** and
   # nothing of the composition. The vendors are the ones the code uses today.
@@ -534,6 +643,63 @@ deps:
       - catalog-root
       - connections-root
       - search-root
+      - platform-httpx
+      - platform-logging
+    canUse:
+      - mcp-sdk
+  # The template of an enterprise module (see components): the core's layer rules.
+  ee-module-root:
+    mayDependOn:
+      - ee-module-root
+      - ee-module-domain
+      - ee-module-app
+      - platform-httpx
+  ee-module-domain:
+    mayDependOn:
+      - ee-module-domain
+  ee-module-app:
+    mayDependOn:
+      - ee-module-app
+      - ee-module-domain
+      - ee-module-root
+      - identity-root
+      - catalog-root
+      - connections-root
+      - search-root
+      - gateway-root
+  ee-module-infra:
+    mayDependOn:
+      - ee-module-infra
+      - ee-module-domain
+      - ee-module-app
+      - ee-module-root
+      - identity-root
+      - catalog-root
+      - connections-root
+      - search-root
+      - gateway-root
+      - platform-outbox
+      - platform-auditlog
+      - platform-db
+      - platform-logging
+      - platform-netguard
+      - platform-pgtest
+    canUse:
+      - pgx
+      - go-oidc
+      - x-oauth2
+      - mcp-sdk
+  ee-module-http:
+    mayDependOn:
+      - ee-module-http
+      - ee-module-domain
+      - ee-module-app
+      - ee-module-root
+      - identity-root
+      - catalog-root
+      - connections-root
+      - search-root
+      - gateway-root
       - platform-httpx
       - platform-logging
     canUse:

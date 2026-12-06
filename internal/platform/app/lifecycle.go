@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,14 @@ const (
 // msgNoOutboxWorker is new in the Go server (the TypeScript one always runs its worker).
 const msgNoOutboxWorker = "outbox worker not started: no handler is registered"
 
+// editionOf is the edition the `starting` record names: the binary's, the core when it names none.
+func editionOf(o Options) string {
+	if o.Edition == "" {
+		return migrate.CoreSet
+	}
+	return o.Edition
+}
+
 func newStdoutLogger(level string) *slog.Logger { return logging.New(level, os.Stdout) }
 
 // Run starts the server and blocks until it has stopped. ctx is cancelled to stop it (the entry
@@ -52,7 +61,7 @@ func Run(ctx context.Context, o Options) int {
 	cfg := o.Config
 
 	// First record of every start: a failed start shows which version failed.
-	logger.Info("starting", "version", o.Version)
+	logger.Info("starting", "version", o.Version, "edition", editionOf(o))
 	if cfg.SecretsKeyOld.IsSet() {
 		logger.Warn(msgKeyOldSet)
 	}
@@ -101,7 +110,7 @@ func Run(ctx context.Context, o Options) int {
 	if cfg.MetricsPort > 0 {
 		reg, rt.Metrics = metrics.New(o.Version, pool)
 	}
-	asm, err := assemble(modulesOf(o.modules, rt))
+	asm, err := assemble(modulesOf(o.modules, rt, o.Extensions))
 	if err != nil {
 		// The text names an event type or a command, never data.
 		logging.Fatal(logger, err.Error())
@@ -271,6 +280,43 @@ func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.P
 	return 0
 }
 
+// The texts of the enterprise-downgrade guard (decided ee-downgrade-guard).
+const (
+	msgEERestrictions     = "this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them"
+	msgEEDowngradeAllowed = "ALLOW_EE_DOWNGRADE=true: starting without the enterprise edition's restrictions"
+)
+
+// eeVerdict is the guard's answer for one start.
+type eeVerdict int
+
+const (
+	eeOK     eeVerdict = iota // nothing to say: an ee build, or no active restrictions
+	eeWarn                    // restrictions are active and ALLOW_EE_DOWNGRADE=true: start, with a warning
+	eeRefuse                  // restrictions are active: do not start
+)
+
+// eeGuardVerdict judges a start of the core on a database whose enterprise restrictions may be
+// active. It runs before any migration (the query reads to_regclass, so it works on a database
+// with no schema yet): a refused core applies nothing. A set named ee passed means that build
+// enforces the restrictions itself, so the answer is eeOK. The server and the CLI both use it.
+func eeGuardVerdict(ctx context.Context, pool *pgxpool.Pool, sets []migrate.Set, allow bool) (eeVerdict, error) {
+	if hasEESet(sets) {
+		return eeOK, nil
+	}
+	active, err := migrate.EERestrictionsActive(context.WithoutCancel(ctx), pool)
+	if err != nil || !active {
+		return eeOK, err
+	}
+	if allow {
+		return eeWarn, nil
+	}
+	return eeRefuse, nil
+}
+
+func hasEESet(sets []migrate.Set) bool {
+	return slices.ContainsFunc(sets, func(s migrate.Set) bool { return s.Name == migrate.EESet })
+}
+
 // startOutcome is the result of prepare.
 type startOutcome int
 
@@ -280,20 +326,32 @@ const (
 	startCancelled              // ctx was cancelled while waiting for the migration lock
 )
 
-// prepare applies the migrations and checks the secrets key. ctx cancels only the wait for the
+// prepare judges the enterprise restrictions (before anything is applied), applies the
+// migrations and checks the secrets key. ctx cancels only the wait for the
 // migration lock (migrate.Run does not let it interrupt the files it applies); the key check is
 // not interrupted.
 func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.Pool) startOutcome {
-	applied, err := migrate.Run(ctx, pool, migrations.FS)
+	switch v, err := eeGuardVerdict(ctx, pool, o.MigrationSets, o.Config.AllowEEDowngrade); {
+	case err != nil:
+		logging.Fatal(logger, "enterprise restrictions check failed", logging.ErrAttr(err))
+		return startRefused
+	case v == eeRefuse:
+		logging.Fatal(logger, msgEERestrictions)
+		return startRefused
+	case v == eeWarn:
+		logger.Warn(msgEEDowngradeAllowed)
+	}
+	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return startCancelled
 		}
 		var newer *migrate.NewerDatabaseError
 		var failed *migrate.MigrationError
+		var badSet *migrate.SetError
 		switch {
-		case errors.As(err, &newer), errors.As(err, &failed):
-			// Both texts are written for the operator and carry no data.
+		case errors.As(err, &newer), errors.As(err, &failed), errors.As(err, &badSet):
+			// These texts are written for the operator and carry no data.
 			logging.Fatal(logger, err.Error())
 		default:
 			logging.Fatal(logger, "migrations failed", logging.ErrAttr(err))
