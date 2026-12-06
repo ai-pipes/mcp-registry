@@ -21,14 +21,25 @@ type goModule struct {
 	Sub []string
 }
 
+// coreBinary and eeBinary are the two programs the images ship (as /usr/local/bin/mcp-registry): the
+// core's and the enterprise edition's. The notices are generated from the core's; the enterprise
+// binary links no module beyond it (TestTheEEBinaryLinksNoModuleBeyondTheCore), so they cover both.
+const (
+	coreBinary = "./cmd/mcp-registry"
+	eeBinary   = "./cmd/mcp-registry-ee"
+)
+
 // linkedModules lists the modules (other than this one) whose packages cmd/mcp-registry links when
 // it is built as the image builds it: build tag onnx, cgo, linux, each published architecture.
-func linkedModules(root string) ([]goModule, error) {
+func linkedModules(root string) ([]goModule, error) { return linkedModulesOf(root, coreBinary) }
+
+// linkedModulesOf is linkedModules for the program pkg.
+func linkedModulesOf(root, pkg string) ([]goModule, error) {
 	seen := map[string]goModule{}
 	for _, arch := range goArches {
-		cmd := exec.Command("go", "list", "-deps", "-tags", "onnx",
+		cmd := exec.Command("go", "list", "-deps", "-tags", "onnx", //nolint:gosec // G204: pkg is coreBinary or eeBinary, constants of this file
 			"-f", "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{end}}{{end}}"+
-				"{{if .Module}}{{if not .Module.Main}}{{.Dir}}{{end}}{{end}}", "./cmd/mcp-registry")
+				"{{if .Module}}{{if not .Module.Main}}{{.Dir}}{{end}}{{end}}", pkg)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=1", "GOFLAGS=-mod=readonly")
 		cmd.Stderr = os.Stderr
@@ -61,6 +72,32 @@ func linkedModules(root string) ([]goModule, error) {
 	}
 	slices.SortFunc(mods, func(a, b goModule) int { return strings.Compare(a.Path, b.Path) })
 	return mods, nil
+}
+
+// modulesBeyond names what mods links beyond base: a module base lacks, another version of one, or a
+// package directory of one that base does not link.
+func modulesBeyond(mods, base []goModule) []string {
+	byPath := map[string]goModule{}
+	for _, m := range base {
+		byPath[m.Path] = m
+	}
+	var problems []string
+	for _, m := range mods {
+		b, ok := byPath[m.Path]
+		switch {
+		case !ok:
+			problems = append(problems, "module "+goHeading(m))
+		case b.Version != m.Version:
+			problems = append(problems, fmt.Sprintf("module %s at %s, the core at %s", m.Path, m.Version, b.Version))
+		default:
+			for _, sub := range m.Sub {
+				if !slices.Contains(b.Sub, sub) {
+					problems = append(problems, fmt.Sprintf("module %s directory %s", goHeading(m), sub))
+				}
+			}
+		}
+	}
+	return problems
 }
 
 func goroot(root string) (string, error) {

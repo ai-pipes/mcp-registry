@@ -279,6 +279,9 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 	if ferr != nil {
 		return nil, ferr
 	}
+	if _, ferr = parseEdition(os.Getenv(editionVar)); ferr != nil {
+		return nil, ferr
+	}
 	s = &Stack{fixed: fixed, id: randomHex(4), cli: cli, image: image, host: "localhost", hosts: o.ExtraHosts, cport: defaultContainerPort}
 	if o.ContainerPort != 0 {
 		s.cport = o.ContainerPort
@@ -403,7 +406,15 @@ func boot(o Options, expectExit bool) (s *Stack, err error) {
 	if expectExit {
 		return s, nil
 	}
-	return s, s.awaitHealthy()
+	return s, s.awaitStarted()
+}
+
+// awaitStarted is awaitHealthy followed by the edition check of the image under test (edition.go).
+func (s *Stack) awaitStarted() error {
+	if err := s.awaitHealthy(); err != nil {
+		return err
+	}
+	return s.checkEdition()
 }
 
 // portTaken reports whether a docker run error says that the published host port is not free
@@ -681,7 +692,7 @@ func (s *Stack) SwapImage(t *testing.T, image, cli string, env ...map[string]str
 	if err := s.swap(image, cli, env); err != nil {
 		t.Fatalf("swap image: %v", err)
 	}
-	if err := s.awaitHealthy(); err != nil {
+	if err := s.awaitStarted(); err != nil {
 		t.Fatalf("swap image: %v", err)
 	}
 }

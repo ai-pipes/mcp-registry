@@ -402,6 +402,14 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 	if len(migrations) == 0 || migrations[0] != "0001_platform.sql" {
 		t.Fatalf("the reference image recorded the migrations %v", migrations)
 	}
+	// What the image under test leaves in the journal: the reference's names, plus, for the
+	// enterprise image, the first migration of its own set (it applies its set on a core database;
+	// the core applies nothing).
+	want := migrations
+	if harness.EE() {
+		want = append(slices.Clone(migrations), editionRow)
+		slices.Sort(want)
+	}
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
 	server := createHandOverServer(t, people)
@@ -418,8 +426,11 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		kept.keep(t, s)
 		s.SwapImage(t, image, cli)
 		swapped = true
-		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
-			t.Fatalf("migrations: %v after the swap, want %v", got, migrations)
+		if got := migrationNames(t, s); !slices.Equal(got, want) {
+			t.Fatalf("migrations: %v after the swap, want %v", got, want)
+		}
+		if harness.EE() {
+			eeRestrictionsInactive(t, s)
 		}
 		if n := countSQL(t, s, "select count(*) from platform.key_check"); n != 1 || string(keyCheckBytes(t, s)) != string(check) {
 			t.Fatalf("the key check changed (%d rows)", n)
@@ -494,13 +505,13 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 			!strings.Contains(msg, "restore the backup taken before the upgrade") {
 			t.Fatalf("fatal message: %q", msg)
 		}
-		if got := migrationNames(t, s); len(got) != len(migrations)+1 {
+		if got := migrationNames(t, s); len(got) != len(want)+1 {
 			t.Fatalf("migrations after the refusal: %v", got)
 		}
 		assertNoKey(t, logs, key)
 		execSQL(t, s, `delete from platform.schema_migrations where name = $1`, newerDBMigrName)
 		s.SwapImage(t, image, cli) // the lock was released and the key is the right one: a normal start
-		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
+		if got := migrationNames(t, s); !slices.Equal(got, want) {
 			t.Fatalf("migrations %v after the row was removed", got)
 		}
 	})
@@ -533,8 +544,37 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	connLeakCheck(t, s, people.admin)
 	kept.scanAtEnd(t, connNoted)
 
+	// The image that takes the database over: the reference. A database the enterprise image
+	// migrated holds ee_0001_platform.sql, a name the reference 2.4.0 does not know: it refuses to
+	// start on it (the enterprise edition goes back only to a core of 2.5.0 or later, which
+	// TestPlatformEditionHandOver judges), applies nothing and changes nothing; the enterprise image
+	// then takes its database back and everything below is judged on it instead.
+	next, nextCLI := harness.ReferenceImage(), harness.ReferenceCLI()
 	kept.keep(t, s)
-	s.SwapImage(t, harness.ReferenceImage(), harness.ReferenceCLI())
+	if harness.EE() {
+		code, logs := s.SwapImageExpectingExit(t, next, nextCLI, nil)
+		kept.add(logs)
+		if code != 1 {
+			t.Fatalf("the reference on the enterprise database: exit code %d, logs: %s", code, logs)
+		}
+		recs, _ := logRecords(t, logs)
+		fatal := recordsAt(recs, "fatal")
+		if len(fatal) != 1 {
+			t.Fatalf("fatal records of the reference: %v", fatal)
+		}
+		if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "migrated by a newer version of mcp-registry (unknown migration: "+editionRow+")") {
+			t.Fatalf("the reference's fatal message: %q", msg)
+		}
+		assertNoKey(t, logs, key)
+		if got := migrationNames(t, s); !slices.Equal(got, migrations) {
+			t.Fatalf("migrations after the reference refused: %v, want %v", got, migrations)
+		}
+		if string(keyCheckBytes(t, s)) != string(check) {
+			t.Fatal("the reference's refused start changed the key check")
+		}
+		next, nextCLI = platformImage(), harness.DefaultCLI()
+	}
+	s.SwapImage(t, next, nextCLI)
 
 	if got := migrationNames(t, s); !slices.Equal(got, migrations) {
 		t.Fatalf("migrations before %v, after the reference image started: %v", migrations, got)
@@ -563,6 +603,6 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	t.Run("the unusual rows the image under test left", func(t *testing.T) { checkHandOverEdges(t, s, edges) })
 	// Last: the stack's own key stays the old one, so nothing may swap images after this subtest.
 	t.Run("the reference image's CLI rotates the key the image under test sealed with; the reference then runs on the new key alone", func(t *testing.T) {
-		checkHandOverRotation(t, s, rotation, harness.ReferenceImage(), harness.ReferenceCLI(), key, kept)
+		checkHandOverRotation(t, s, rotation, next, nextCLI, key, kept)
 	})
 }

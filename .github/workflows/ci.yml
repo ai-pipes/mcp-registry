@@ -6,7 +6,8 @@
 # ships): smoke (the docker compose box end to end), quickstart (quickstart.compose.yml from stdin),
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
 # e2e-browsers.yml), compat (the black-box suite with every decided deviation and the upgrade from
-# the reference, both architectures), compat-reference (the same suite with the reference under test,
+# the reference, both architectures), compat-ee (the same suite against the enterprise image, make
+# compat-image-ee, amd64), compat-reference (the same suite with the reference under test,
 # both architectures), e2e-flows (the browser flows of the web UI, orchestrated
 # by Go) and helm (the Helm chart in a kind cluster). The suite's self-check runs daily in
 # compat-selfcheck.yml.
@@ -18,7 +19,8 @@
 #   bash scripts/smoke.sh
 #   bash scripts/quickstart-smoke.sh
 #   pnpm exec playwright install --with-deps chromium && bash scripts/e2e-image.sh
-#   make compat-reference compat-image && make compat
+#   make compat-reference compat-image compat-image-ee && make compat
+#   make compat-image-ee && make compat-ee
 #   make compat-reference-run
 #   make e2e-flows
 #   make compat-image helm-lint && bash scripts/helm-smoke.sh
@@ -134,7 +136,8 @@ jobs:
   # compat-reference) is pulled too: some scenarios compare with it on the same machine (the stored
   # vectors and the recorded rankings must be equal on arm64 and on amd64), and the database
   # hand-over and upgrade scenarios start from it (the upgrade hands its database to the image under
-  # test and rotates the key).
+  # test and rotates the key). The enterprise image is built too (make compat-image-ee): the core
+  # under test takes a database over from it and hands it back (TestPlatformEditionHandOver).
   compat:
     needs: [go]
     name: compat (${{ matrix.arch }})
@@ -155,6 +158,7 @@ jobs:
           go-version-file: go.mod
       - run: make compat-reference
       - run: make compat-image
+      - run: make compat-image-ee
       - run: make compat
         env:
           COMPAT_LOG_DIR: ${{ runner.temp }}/compat-logs
@@ -163,6 +167,34 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compat-app-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/compat-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The same suite against the enterprise image (make compat-image-ee: the Dockerfile's target
+  # runtime-ee, published as ghcr.io/<owner>/<repo>-ee) without a licence key, so running as the core
+  # edition: it builds the enterprise binary and web UI (the build checks the web UI holds the
+  # enterprise code) for every change, apps/** included. make compat-ee declares the edition
+  # (COMPAT_EDITION=ee): the scenarios where the editions differ by design take their enterprise
+  # branch, and every start of the image is checked against the edition it logs. amd64 only.
+  compat-ee:
+    needs: [go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make compat-reference
+      - run: make compat-image-ee
+      - run: make compat-ee
+        env:
+          COMPAT_LOG_DIR: ${{ runner.temp }}/compat-logs
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compat-ee-app-logs
           path: ${{ runner.temp }}/compat-logs
           if-no-files-found: ignore
           retention-days: 7

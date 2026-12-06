@@ -11,6 +11,13 @@ when a Go module linked into the binary is missing, when a file no longer matche
 a component's licence is not one the project's licence policy allows (each generated heading
 names the component's licence as an SPDX expression).
 
+The enterprise image (ghcr.io/ai-pipes/mcp-registry-ee) carries this same file and the same
+third_party/ directory: its binary, also at /usr/local/bin/mcp-registry, links no Go module beyond
+the core's (tools/notices, TestTheEEBinaryLinksNoModuleBeyondTheCore), and its web UI is built from
+the same packages. Its own code under ee/ (and apps/web/src/ee/) is not MIT: it is under the
+mcp-registry Enterprise License, shipped next to LICENSE as
+/usr/share/licenses/mcp-registry/ee-LICENSE (ee/LICENSE in the repository).
+
 1. Go modules compiled into /usr/local/bin/mcp-registry
    Every module the binary links (build tag onnx, linux/amd64 and linux/arm64) with the licence
    files of its module (and of its linked packages that carry their own, such as go-jose's json),

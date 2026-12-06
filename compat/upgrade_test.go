@@ -34,7 +34,9 @@ package compat_test
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
 //     which is pinned); schema_migrations and the key check are unchanged: this tree has no
-//     migration the last release lacks, so none is applied and the old image's tokens keep working;
+//     migration the last release lacks, so none is applied and the old image's tokens keep working
+//     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
+//     nothing else);
 //   - the other direction: a person, a token and a server created by the new image work;
 //   - the unusual connection rows the old image leaves (handover_edges_test.go, also judged by the
 //     hand-over scenarios between the reference and the image under test): an expired row that
@@ -155,8 +157,15 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
 	if after.quota != before.quota {
 		t.Errorf("gateway.quota changed:\nbefore\n%s\nafter\n%s", before.quota, after.quota)
 	}
-	if !slices.Equal(after.migrations, before.migrations) {
-		t.Errorf("schema_migrations: %v after, %v before", after.migrations, before.migrations)
+	// The enterprise image applies the first migration of its own set to a core database (and
+	// nothing to its own, the restart test): the journal gains exactly that name.
+	want := before.migrations
+	if harness.EE() && !slices.Contains(want, editionRow) {
+		want = append(slices.Clone(want), editionRow)
+		slices.Sort(want)
+	}
+	if !slices.Equal(after.migrations, want) {
+		t.Errorf("schema_migrations: %v after, %v before, want %v", after.migrations, before.migrations, want)
 	}
 	if string(after.keyCheck) != string(before.keyCheck) {
 		t.Error("the key check was rewritten")
