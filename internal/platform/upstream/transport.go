@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"sort"
@@ -140,7 +141,11 @@ func (b *countingBody) Close() error { return b.rc.Close() }
 
 // newTransport builds the transport one upstream URL shares between its operations (see pool):
 // no proxy from the environment (credentials go to the target and nowhere else), the default TLS
-// verification and HTTP/2 negotiation, idle connections closed after idleConnTimeout. With
+// verification, idle connections closed after idleConnTimeout, and HTTP/1.1 only. HTTP/2 is off on
+// purpose: it would run every operation to an upstream over one TCP connection, so one connection
+// that dies silently (a cancelled request only resets its stream) would time out every later
+// operation, all of a replica's traffic would stick to one instance behind a layer-4 balancer, and
+// different people's credentials would share one header compression table. With
 // denyPrivate its dialer refuses a denied address (netguard.Control), checked on the address of
 // each new connection after name resolution. It adds no header and follows no redirect itself:
 // that is the operation's guard.
@@ -155,6 +160,9 @@ func newTransport(denyPrivate bool) *http.Transport {
 	tr.IdleConnTimeout = idleConnTimeout
 	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
 	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
+	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so ALPN offers http/1.1
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	if denyPrivate {
 		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}

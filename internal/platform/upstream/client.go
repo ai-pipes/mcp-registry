@@ -4,8 +4,9 @@
 // It reaches servers the gateway does not control, with people's credentials, so every operation
 // is bounded and leaves nothing behind: one MCP session per operation, one deadline, one byte
 // budget for all its responses, no redirects, no standalone event stream, no header shared with
-// any other operation, and error texts that carry no body, header or URL. Connections are pooled
-// per upstream URL (pool.go): never shared between URLs, idle ones closed after a few seconds.
+// any other operation, and error texts that carry no body, header or URL. Connections are HTTP/1.1
+// and pooled per upstream URL (pool.go): never shared between URLs, idle ones closed after a few
+// seconds and rotated at least once a minute.
 //
 // The SDK is used below its typed layer. mcp.Client decodes tools/list and tools/call into Go
 // structs that cannot tell an absent annotation from a false one, drop tools it dislikes and fail

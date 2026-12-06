@@ -3,6 +3,8 @@ package upstream
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -221,9 +223,11 @@ func TestHeadersNeverCrossOperationsOnAReusedConnection(t *testing.T) {
 	}
 }
 
-// An upstream that closes idle keep-alive connections (after 1 s here) is met with a new
-// connection: no operation fails on a connection the upstream already closed.
-func TestAnUpstreamClosingIdleConnectionsCostsNoCall(t *testing.T) {
+// After an upstream closed an idle keep-alive connection (after 1 s here) and the client noticed,
+// the next operation opens a new connection and succeeds. This is not the race of a close that
+// arrives while a request is written: that one is avoided by idleConnTimeout being shorter than
+// the upstreams' own idle timeouts, which no test here can force.
+func TestTheNextCallReconnectsAfterTheUpstreamClosedAnIdleConnection(t *testing.T) {
 	tr := newTracked(t, time.Second)
 	c := newClient()
 	defer c.Close()
@@ -250,9 +254,16 @@ func TestAnIdleConnectionIsClosedAfterTheIdleTimeout(t *testing.T) {
 	defer c.Close()
 	tg := target(tr.fake)
 	call(t, c, tg)
-	time.Sleep(idleConnTimeout + 500*time.Millisecond)
-	if !tr.isClosed(1) {
-		t.Fatal("the idle connection is still open")
+	start := time.Now()
+	time.Sleep(idleConnTimeout - time.Second)
+	if tr.isClosed(1) {
+		t.Fatalf("the connection closed after %v, before the idle timeout", time.Since(start))
+	}
+	for !tr.isClosed(1) {
+		if time.Since(start) > idleConnTimeout+3*time.Second {
+			t.Fatal("the idle connection is still open")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	call(t, c, tg)
 	if n := tr.opened.Load(); n != 2 {
@@ -399,5 +410,101 @@ func TestTheSweepRunsAtMostOncePerInterval(t *testing.T) {
 	p.transport("http://d/")
 	if _, ok := p.byURL["http://d/"]; !ok || len(p.byURL) != 1 {
 		t.Fatalf("after the due sweep: %v", p.byURL)
+	}
+}
+
+// The sweep rotates the idle connections of a URL still in use: under steady load a connection
+// never idles idleConnTimeout, so without it a re-pointed host name would never be dialled.
+func TestTheSweepRotatesTheIdleConnectionsOfAURLInUse(t *testing.T) {
+	tr := newTracked(t, 0)
+	c := newClient()
+	defer c.Close()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c.pool.now = func() time.Time { return now }
+	tg := target(tr.fake)
+	call(t, c, tg)
+	now = now.Add(sweepEvery / 2)
+	call(t, c, tg) // no sweep due: the idle connection is reused
+	if n := tr.opened.Load(); n != 1 {
+		t.Fatalf("%d connections before the sweep, want 1", n)
+	}
+	now = now.Add(sweepEvery / 2)
+	call(t, c, tg) // the sweep is due: it closes the idle connection, the call dials anew
+	tr.waitClosed(t, 1)
+	if n := tr.opened.Load(); n != 2 {
+		t.Fatalf("%d connections after the sweep, want 2", n)
+	}
+	if got := tr.seen()[len(tr.seen())-1].conn; got != 2 {
+		t.Fatalf("the call after the sweep ran on connection %d", got)
+	}
+}
+
+// Upstream connections are HTTP/1.1 even with a TLS server that offers HTTP/2 (ALPN h2), and they
+// are still reused. The client takes no custom root, so the transport is tested directly with the
+// test server's certificate; a default transport with the same roots does negotiate HTTP/2 there.
+func TestUpstreamConnectionsAreHTTP1EvenWhenTheServerOffersHTTP2(t *testing.T) {
+	var opened atomic.Int64
+	var mu sync.Mutex
+	var protos []string
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		protos = append(protos, r.Proto+" "+r.TLS.NegotiatedProtocol)
+		mu.Unlock()
+		_, _ = io.WriteString(w, "ok")
+	}))
+	srv.EnableHTTP2 = true
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+
+	get := func(rt http.RoundTripper) {
+		t.Helper()
+		op := &operation{ctx: context.Background(), cancel: func() {}, limit: mib}
+		resp, err := newHTTPClient(op, rt).Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+
+	tr := newTransport(false)
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	defer tr.CloseIdleConnections()
+	for range 3 {
+		get(tr)
+	}
+	mu.Lock()
+	got := append([]string(nil), protos...)
+	mu.Unlock()
+	for _, p := range got {
+		if p != "HTTP/1.1 http/1.1" && p != "HTTP/1.1 " {
+			t.Fatalf("a request arrived as %q", p)
+		}
+	}
+	if n := opened.Load(); n != 1 {
+		t.Fatalf("%d connections for 3 requests, want 1 (reused)", n)
+	}
+
+	// control: the server does offer HTTP/2
+	control, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatal("http.DefaultTransport is not a *http.Transport")
+	}
+	h2 := control.Clone()
+	h2.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	defer h2.CloseIdleConnections()
+	get(h2)
+	mu.Lock()
+	last := protos[len(protos)-1]
+	mu.Unlock()
+	if last != "HTTP/2.0 h2" {
+		t.Fatalf("the control request arrived as %q: the server does not offer HTTP/2", last)
 	}
 }
