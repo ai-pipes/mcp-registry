@@ -41,6 +41,16 @@ func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[ap
 	return app.UpsertedUser{}, nil
 }
 func (u users) List(context.Context) ([]domain.User, error) { return nil, nil }
+func (u users) CountEnabledPeople(context.Context) (int, error) {
+	n := 0
+	for _, x := range u {
+		if domain.TakesASeat(*x) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (u users) SetDisabled(context.Context, string, bool, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
@@ -392,6 +402,15 @@ func TestIsUserEnabled(t *testing.T) {
 		if got, err := identity.New(s.deps, identity.Options{}).IsUserEnabled(context.Background(), id); err != nil || got != want {
 			t.Errorf("%s: %v %v", id, got, err)
 		}
+	}
+}
+
+func TestCountEnabledPeople(t *testing.T) {
+	s := newSetup()
+	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
+	s.deps.Users.(users)["u4"] = &domain.User{ID: "u4", Name: "Bot", Role: domain.RoleMember, Kind: domain.KindService}
+	if n, err := identity.New(s.deps, identity.Options{}).CountEnabledPeople(context.Background()); err != nil || n != 2 {
+		t.Fatalf("%d %v, want 2", n, err)
 	}
 }
 

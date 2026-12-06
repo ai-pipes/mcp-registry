@@ -133,3 +133,20 @@ func TestBootstrapIsNotDueForAServiceAccountAlone(t *testing.T) {
 		t.Fatalf("people = %+v", got)
 	}
 }
+
+// A seat of the enterprise licence is an enabled person: neither a service account nor a disabled
+// person takes one.
+func TestTakesASeat(t *testing.T) {
+	u := baseUser()
+	if !domain.TakesASeat(u) {
+		t.Fatal("an enabled person takes no seat")
+	}
+	u.Disabled = true
+	if domain.TakesASeat(u) {
+		t.Fatal("a disabled person takes a seat")
+	}
+	u.Disabled, u.Kind = false, domain.KindService
+	if domain.TakesASeat(u) {
+		t.Fatal("a service account takes a seat")
+	}
+}

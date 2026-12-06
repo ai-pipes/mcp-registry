@@ -90,3 +90,38 @@ func TestTheCoreTakesOverAnEEDatabase(t *testing.T) {
 		t.Fatalf("migrations changed or lost the ee row:\nbefore %s\nafter  %s", before, after)
 	}
 }
+
+// `license` is the enterprise binary's command (exit 0 whatever the status) and an unknown command
+// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE is a configuration
+// error of the enterprise binary.
+func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL": pgtest.StartURL(t),
+		"PUBLIC_URL":   "http://localhost:3000",
+		"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+	}
+	ctx := context.Background()
+	ed := eeapp.Edition()
+	ed.Version = "9.9.9-test"
+	var out, errOut bytes.Buffer
+	if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 0 ||
+		!strings.HasPrefix(out.String(), "edition: ee\nstatus: none\n") {
+		t.Fatalf("ee: exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	core := entry.Edition{Name: "core", Version: "9.9.9-test"}
+	if code := entry.Run(ctx, core, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 2 ||
+		!strings.HasPrefix(errOut.String(), `error: unknown command "license"`) {
+		t.Fatalf("core: exit %d, stderr %q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	env["LICENSE_KEY_FILE"] = "/nonexistent/licence"
+	if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 1 ||
+		errOut.String() != "Invalid configuration:\n  LICENSE_KEY_FILE: cannot read the file /nonexistent/licence\n" {
+		t.Fatalf("a missing key file: exit %d, stderr %q", code, errOut.String())
+	}
+}

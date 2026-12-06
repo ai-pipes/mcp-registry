@@ -70,3 +70,4 @@ export {
   OAuthGrantSummary,
 } from './oauth.ts';
 export { VersionResponse } from './version.ts';
+export { LicenseStatus, LicenseView } from './license.ts';

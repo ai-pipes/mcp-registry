@@ -25,3 +25,6 @@ func (e *Error) Error() string {
 type issues struct{ list []Issue }
 
 func (c *issues) add(name, message string) { c.list = append(c.list, Issue{name, message}) }
+
+// Error renders the issue alone, "NAME: message" (SecretVar's refusal).
+func (i Issue) Error() string { return i.Name + ": " + i.Message }

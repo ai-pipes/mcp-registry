@@ -205,6 +205,10 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 	return app.UpsertedUser{User: *u, Inserted: true}, nil
 }
 
+func (r fakeUsers) CountEnabledPeople(context.Context) (int, error) {
+	return 0, nil
+}
+
 func (r fakeUsers) List(context.Context) ([]domain.User, error) {
 	out := make([]domain.User, 0, len(r.s.users))
 	for _, u := range r.s.users {
