@@ -7,6 +7,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
 
 const defaultMaxKeys = 50_000
@@ -55,11 +56,6 @@ func (o *ordered[V]) evictFirst() {
 
 func (o *ordered[V]) len() int { return len(o.items) }
 
-type counter struct {
-	count       int
-	windowStart time.Time
-}
-
 // Limiter is a fixed-window counter with a lock-out: the (limit+1)-th hit inside a window locks the
 // key for lockSec. Every hit counts. Counters and locks live in separate maps, each capped, so a
 // flood of non-locking keys can only evict other counters, never a lock. Every lock lasts the same
@@ -67,13 +63,11 @@ type counter struct {
 // key is the one evicted when it is full. Stale entries are swept at most once per window.
 type Limiter struct {
 	mu        sync.Mutex
-	limit     int
-	window    time.Duration
-	lock      time.Duration
+	rule      domain.LimiterRule
 	clock     kernel.Clock
 	maxKeys   int
 	maxLocks  int
-	counters  *ordered[*counter]
+	counters  *ordered[domain.LimiterState]
 	locks     *ordered[time.Time]
 	lastSweep time.Time
 	sweeps    int
@@ -88,9 +82,11 @@ func NewLimiter(limit, windowSec, lockSec int, clock kernel.Clock) *Limiter {
 
 func newLimiter(limit, windowSec, lockSec int, clock kernel.Clock, maxKeys, maxLocks int) *Limiter {
 	return &Limiter{
-		limit: limit, window: time.Duration(windowSec) * time.Second, lock: time.Duration(lockSec) * time.Second,
+		rule: domain.LimiterRule{
+			Limit: limit, Window: time.Duration(windowSec) * time.Second, Lock: time.Duration(lockSec) * time.Second,
+		},
 		clock: clock, maxKeys: maxKeys, maxLocks: maxLocks,
-		counters: newOrdered[*counter](), locks: newOrdered[time.Time](), lastSweep: clock.Now(),
+		counters: newOrdered[domain.LimiterState](), locks: newOrdered[time.Time](), lastSweep: clock.Now(),
 	}
 }
 
@@ -124,47 +120,45 @@ func (l *Limiter) Check(key string) (bool, int) {
 
 func (l *Limiter) check(key string, now time.Time) (bool, int) {
 	if until, ok := l.locks.get(key); ok && until.After(now) {
-		return false, ceilSeconds(until.Sub(now))
+		return false, int((until.Sub(now) + time.Second - 1) / time.Second)
 	}
 	return true, 0
 }
 
-func ceilSeconds(d time.Duration) int {
-	return int((d + time.Second - 1) / time.Second)
-}
-
-// Hit counts one failure. While the key is locked a hit does not count and returns the remaining
-// seconds. lockedNow is true only for the hit that locks the key.
+// Hit counts one failure by domain.LimiterRule. While the key is locked a hit does not count and
+// returns the remaining seconds. lockedNow is true only for the hit that locks the key.
 func (l *Limiter) Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	if now.Sub(l.lastSweep) >= l.window {
+	if now.Sub(l.lastSweep) >= l.rule.Window {
 		l.sweep(now)
 	}
 	if ok, retry := l.check(key, now); !ok {
 		return false, retry, false
 	}
-	c, ok := l.counters.get(key)
-	if !ok || now.Sub(c.windowStart) >= l.window {
+	prev, _ := l.counters.get(key)
+	next, allowed, retryAfterSec, lockedNow := l.rule.Hit(prev, now)
+	if lockedNow {
+		l.counters.delete(key)
+		l.locks.delete(key)
+		for l.locks.len() >= l.maxLocks {
+			l.locks.evictFirst()
+		}
+		l.locks.set(key, next.LockedUntil)
+		return allowed, retryAfterSec, true
+	}
+	if next.Count == 1 {
+		// A new window: the key goes to the end of the order, evicting the oldest counters past the cap.
 		l.counters.delete(key)
 		for l.counters.len() >= l.maxKeys {
 			l.counters.evictFirst()
 		}
-		c = &counter{windowStart: now}
-		l.counters.set(key, c)
+		l.counters.set(key, next)
+		return allowed, retryAfterSec, false
 	}
-	c.count++
-	if c.count <= l.limit {
-		return true, 0, false
-	}
-	l.counters.delete(key)
-	l.locks.delete(key)
-	for l.locks.len() >= l.maxLocks {
-		l.locks.evictFirst()
-	}
-	l.locks.set(key, now.Add(l.lock))
-	return false, int(l.lock / time.Second), true
+	l.counters.items[key].Value.(*entry[domain.LimiterState]).val = next
+	return allowed, retryAfterSec, false
 }
 
 // Reset forgets a key: its counter and its lock.
@@ -180,7 +174,7 @@ func (l *Limiter) sweep(now time.Time) {
 	l.sweeps++
 	for e := l.counters.order.Front(); e != nil; {
 		next := e.Next()
-		if en := e.Value.(*entry[*counter]); now.Sub(en.val.windowStart) >= l.window {
+		if en := e.Value.(*entry[domain.LimiterState]); en.val.Expired(l.rule, now) {
 			l.counters.delete(en.key)
 		}
 		e = next
