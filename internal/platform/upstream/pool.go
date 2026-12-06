@@ -1,0 +1,89 @@
+package upstream
+
+import (
+	"net/http"
+	"sync"
+	"time"
+)
+
+// Connection pooling. Every operation opened a connection of its own and closed it at the end, so
+// each one left a socket in TIME_WAIT on the gateway's side for a minute: with the default range
+// of ephemeral ports that capped one replica at roughly 470 operations per second to one upstream
+// address, beyond which connecting failed. The connections of one upstream URL are therefore kept
+// in one shared transport. Only the transport is shared: each operation still has its own
+// http.Client, guard (headers, byte budget, redirect refusal) and deadline, so no header and no
+// budget crosses from one operation to another; a connection carries nothing between requests.
+const (
+	// idleConnTimeout closes a connection idle this long. It is short on purpose: an upstream
+	// that closes an idle keep-alive connection while a POST is being written on it makes that
+	// request fail with an EOF the HTTP layer does not retry (a POST is not replayable), and
+	// Node's HTTP server, behind many MCP servers, closes them after 5 s.
+	idleConnTimeout = 4 * time.Second
+	// maxIdleConnsPerURL is how many idle connections one URL keeps (Go's default is 2, which
+	// closes every connection beyond the second after each use and brings TIME_WAIT back under
+	// concurrency). 64 covers eight people at the default cap of eight calls in flight each; more
+	// concurrent calls still open connections, only their surplus is closed after use. An idle
+	// connection costs a file descriptor for at most idleConnTimeout.
+	maxIdleConnsPerURL = 64
+	// transportTTL drops the transport of a URL no operation used for this long, so a changed or
+	// removed server URL leaves nothing behind.
+	transportTTL = 10 * time.Minute
+	// sweepEvery bounds how often the map is searched for such transports.
+	sweepEvery = time.Minute
+)
+
+// pool holds one shared transport per upstream URL, keyed by the exact URL string: two servers
+// on the same host and port under different URLs never share a connection. It starts nothing:
+// stale entries are dropped lazily when a transport is asked for.
+type pool struct {
+	denyPrivate bool
+	now         func() time.Time
+
+	mu    sync.Mutex
+	byURL map[string]*pooled
+	swept time.Time
+}
+
+type pooled struct {
+	tr   *http.Transport
+	used time.Time
+}
+
+func newPool(denyPrivate bool, now func() time.Time) *pool {
+	return &pool{denyPrivate: denyPrivate, now: now, byURL: map[string]*pooled{}}
+}
+
+// transport returns the shared transport of rawURL, creating it on first use.
+func (p *pool) transport(rawURL string) *http.Transport {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if now.Sub(p.swept) >= sweepEvery {
+		p.swept = now
+		for u, e := range p.byURL {
+			if now.Sub(e.used) >= transportTTL {
+				// Only idle connections close; an operation still running on this transport
+				// finishes, and its connection then idles out on its own.
+				e.tr.CloseIdleConnections()
+				delete(p.byURL, u)
+			}
+		}
+	}
+	e := p.byURL[rawURL]
+	if e == nil {
+		e = &pooled{tr: newTransport(p.denyPrivate)}
+		p.byURL[rawURL] = e
+	}
+	e.used = now
+	return e.tr
+}
+
+// close closes every idle connection and forgets the transports.
+func (p *pool) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for u, e := range p.byURL {
+		e.tr.CloseIdleConnections()
+		delete(p.byURL, u)
+	}
+}

@@ -138,12 +138,13 @@ func (b *countingBody) Read(p []byte) (int, error) {
 
 func (b *countingBody) Close() error { return b.rc.Close() }
 
-// newHTTPClient builds the operation's own client: a transport that is not shared with any other
-// operation (so no connection, and no header, can be reused for another target), no proxy from
-// the environment (credentials go to the target and nowhere else), the default TLS verification,
-// and no redirects. With denyPrivate its dialer refuses a denied address (netguard.Control), checked
-// on the address of each connection after name resolution.
-func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
+// newTransport builds the transport one upstream URL shares between its operations (see pool):
+// no proxy from the environment (credentials go to the target and nowhere else), the default TLS
+// verification and HTTP/2 negotiation, idle connections closed after idleConnTimeout. With
+// denyPrivate its dialer refuses a denied address (netguard.Control), checked on the address of
+// each new connection after name resolution. It adds no header and follows no redirect itself:
+// that is the operation's guard.
+func newTransport(denyPrivate bool) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
@@ -151,14 +152,26 @@ func newHTTPClient(op *operation, denyPrivate bool) (*http.Client, func()) {
 	tr := base.Clone()
 	tr.Proxy = nil
 	tr.MaxResponseHeaderBytes = 64 << 10
-	tr.MaxIdleConnsPerHost = 2
+	tr.IdleConnTimeout = idleConnTimeout
+	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
+	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
 	if denyPrivate {
 		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}
+	return tr
+}
+
+// newHTTPClient builds the operation's own client over the shared transport of its URL: its own
+// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, no
+// session-ending DELETE). A connection goes back to the transport only after its response was
+// read to the end; one whose response was abandoned (the byte limit, the deadline, a cancellation,
+// a read error) is closed by the HTTP layer, so nothing of one operation's exchange is left on a
+// connection the next one takes.
+func newHTTPClient(op *operation, inner http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: &guard{op: op, inner: tr},
+		Transport: &guard{op: op, inner: inner},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}, tr.CloseIdleConnections
+	}
 }

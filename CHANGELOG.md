@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Changed
+
+- Calls to an upstream MCP server reuse connections (one pool per upstream URL, idle connections closed after 4 seconds) instead of opening and closing one per call. This removes a ceiling of roughly 470 calls per second per upstream per replica, where the ephemeral ports held in TIME_WAIT ran out and calls failed with "<Server> is unavailable.", and saves a TCP (and TLS) handshake per call.
+
 ## [2.4.0] - 2026-12-05
 
 ### Upgrade notes

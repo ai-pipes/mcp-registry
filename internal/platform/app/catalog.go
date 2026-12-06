@@ -39,8 +39,8 @@ type failedSync struct {
 }
 
 func newCatalogWiring(rt Runtime, id identityWiring) catalogWiring {
-	// The one client of the process: it holds no state between operations, and the catalog (the
-	// scheduler, the REST sync, the CLI) and the gateway (call_tool) share it.
+	// The one client of the process: the catalog (the scheduler, the REST sync, the CLI) and the
+	// gateway (call_tool) share it, and with it the pooled connections of each upstream URL.
 	return catalogWiringOver(rt, id, catinfra.NewPg(rt.Pool), upstream.New(upstream.Options{DenyPrivate: rt.Config.UpstreamDenyPrivate}))
 }
 
@@ -82,13 +82,19 @@ func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, er
 // search.go) deliver them, and the outbox worker starts because the handler table is not empty.
 func (w catalogWiring) module() Module {
 	routes, prefixes := cathttp.Routes(w.id.service, w.deps)
-	return Module{
+	m := Module{
 		Routes:   routes,
 		Prefixes: prefixes,
 		Jobs:     []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}},
 		Emits:    catalog.EventTypes(),
 		Commands: w.commands(),
 	}
+	// The upstream client's idle connections close at the very end of the shutdown, after the
+	// gateway's calls and the scheduler's syncs (its only users) stopped.
+	if c, ok := w.upstream.(interface{ Close() }); ok {
+		m.Closers = []func(context.Context) error{func(context.Context) error { c.Close(); return nil }}
+	}
+	return m
 }
 
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every
