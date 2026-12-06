@@ -1,10 +1,11 @@
 // Usage: node scripts/check-edition-dist.mjs core|ee <dist dir>
 // The core web build must contain nothing of apps/web/src/ee, the enterprise build must contain it.
-// The marker is the text only the enterprise licence badge shows (apps/web/src/ee/strings.ts).
+// The markers are what only the enterprise licence badge holds: its text (apps/web/src/ee/strings.ts)
+// and the route it asks (apps/web/src/ee/LicenseBadge.tsx).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const MARKER = 'Core features only';
+const MARKERS = ['Core features only', '/api/license'];
 const [edition, dir] = process.argv.slice(2);
 if ((edition !== 'core' && edition !== 'ee') || !dir) {
   console.error('usage: check-edition-dist.mjs core|ee <dist dir>');
@@ -17,13 +18,15 @@ function files(d) {
   );
 }
 
-const hits = files(dir).filter((f) => readFileSync(f, 'utf8').includes(MARKER));
-if (edition === 'core' && hits.length > 0) {
-  console.error(`the core build contains enterprise code (${MARKER}): ${hits.join(', ')}`);
+const texts = files(dir).map((f) => readFileSync(f, 'utf8'));
+const found = MARKERS.filter((m) => texts.some((t) => t.includes(m)));
+if (edition === 'core' && found.length > 0) {
+  console.error(`the core build contains enterprise code (${found.join(', ')})`);
   process.exit(1);
 }
-if (edition === 'ee' && hits.length === 0) {
-  console.error(`the enterprise build does not contain the enterprise UI (${MARKER})`);
+if (edition === 'ee' && found.length < MARKERS.length) {
+  const missing = MARKERS.filter((m) => !found.includes(m));
+  console.error(`the enterprise build lacks the enterprise UI (${missing.join(', ')})`);
   process.exit(1);
 }
 console.log(`${dir}: ${edition} build as expected`);

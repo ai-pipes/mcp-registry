@@ -24,6 +24,12 @@
       },
       "type": "array"
     },
+    "graceEndsAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "seats": {
       "anyOf": [
         {
@@ -62,6 +68,7 @@
     "seats",
     "seatsUsed",
     "expiresAt",
+    "graceEndsAt",
     "trial",
     "features"
   ],

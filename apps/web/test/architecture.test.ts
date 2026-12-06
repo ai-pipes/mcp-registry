@@ -130,6 +130,11 @@ describe('architecture rules', () => {
     expect(distCheck('ee', `${FIXTURES}/built-ee`)).toBe(0);
     expect(distCheck('core', `${FIXTURES}/built-core`)).toBe(0);
     expect(distCheck('ee', `${FIXTURES}/built-core`)).toBe(1);
+    // Either marker alone is enough to refuse a core build and not enough to accept an ee one.
+    expect(distCheck('core', `${FIXTURES}/built-ee-half`)).toBe(1);
+    expect(distCheck('core', `${FIXTURES}/built-core-half`)).toBe(1);
+    expect(distCheck('ee', `${FIXTURES}/built-ee-half`)).toBe(1);
+    expect(distCheck('ee', `${FIXTURES}/built-core-half`)).toBe(1);
   });
 
   it('web-only-web-and-contracts rejects the web app importing a file outside it', async () => {

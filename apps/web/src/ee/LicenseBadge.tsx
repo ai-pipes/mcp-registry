@@ -5,22 +5,13 @@ import { api } from '@/api/client.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { licenseStrings } from './strings.ts';
 
-/** Days the grace runs beyond `expiresAt` (the server's rule; a trial has none). */
-const GRACE_DAYS = 14;
-
-function graceEnd(expiresAt: string): string {
-  const d = new Date(expiresAt);
-  d.setUTCDate(d.getUTCDate() + GRACE_DAYS);
-  return d.toISOString().slice(0, 10);
-}
-
 function statusText(view: LicenseView): string {
   switch (view.status) {
     case 'valid':
       return licenseStrings.valid(view.customer);
     case 'grace':
-      return view.expiresAt
-        ? licenseStrings.grace(graceEnd(view.expiresAt))
+      return view.graceEndsAt
+        ? licenseStrings.grace(view.graceEndsAt.slice(0, 10))
         : licenseStrings.coreOnly;
     case 'expired':
     case 'none':
