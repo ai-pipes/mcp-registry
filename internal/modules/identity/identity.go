@@ -306,6 +306,12 @@ func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error
 	return app.IsUserEnabled(ctx, s.d, userID)
 }
 
+// CountEnabledPeople is the number of enabled people (service accounts left out): the seats the
+// enterprise edition's licence counts.
+func (s *Service) CountEnabledPeople(ctx context.Context) (int, error) {
+	return app.CountEnabledPeople(ctx, s.d)
+}
+
 // ExistingUsers returns the ids that name a stored person or service account (disabled ones
 // too), in the order given: the catalog refuses to grant a server to an unknown id. Every id must
 // be a UUID (the catalog checks that first).

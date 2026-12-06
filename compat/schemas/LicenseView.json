@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "customer": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "edition": {
+      "const": "ee",
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "features": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "seats": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seatsUsed": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "none",
+        "invalid",
+        "valid",
+        "grace",
+        "expired"
+      ],
+      "type": "string"
+    },
+    "trial": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "edition",
+    "status",
+    "customer",
+    "seats",
+    "seatsUsed",
+    "expiresAt",
+    "trial",
+    "features"
+  ],
+  "type": "object"
+}

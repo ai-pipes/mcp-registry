@@ -27,3 +27,25 @@ func fromFile(env map[string]string, name string, readFile func(string) (string,
 	}
 	return value, true
 }
+
+// SecretVar reads one secret variable outside Load (an edition's own setting, such as the
+// enterprise edition's LICENSE_KEY) by Load's rules: an empty value counts as unset, NAME_FILE is
+// read and trimmed as SECRETS_KEY_FILE is, and its refusals (NAME together with NAME_FILE, an
+// unreadable or an empty file) are an Issue named after NAME_FILE with the same texts, never a
+// value. Neither set is the zero (unset) Secret.
+func SecretVar(env map[string]string, name string, readFile func(string) (string, error)) (kernel.Secret, error) {
+	set := make(map[string]string, 2)
+	for _, k := range []string{name, name + "_FILE"} {
+		if v := env[k]; v != "" {
+			set[k] = v
+		}
+	}
+	var c issues
+	if v, ok := fromFile(set, name, readFile, &c); ok {
+		return NewSecret(v), nil
+	}
+	if len(c.list) > 0 {
+		return kernel.Secret{}, c.list[0]
+	}
+	return NewSecret(set[name]), nil
+}

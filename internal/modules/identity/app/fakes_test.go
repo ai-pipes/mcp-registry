@@ -279,6 +279,16 @@ func (r fakeUsers) List(context.Context) ([]domain.User, error) {
 	return out, nil
 }
 
+func (r fakeUsers) CountEnabledPeople(context.Context) (int, error) {
+	n := 0
+	for _, u := range r.s.users {
+		if domain.TakesASeat(*u) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil {
