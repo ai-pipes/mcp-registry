@@ -72,7 +72,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		k.Commands[0].Name != "rotate-secrets-key" || k.Commands[1].Name != "reset-key-check" {
 		t.Errorf("key module: %+v", k)
 	}
-	if len(got[0].Jobs) != 1 || got[0].Jobs[0].Every != 24*time.Hour || got[0].FirstStart == nil {
+	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
 	}
 }

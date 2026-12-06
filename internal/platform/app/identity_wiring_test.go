@@ -328,3 +328,17 @@ func TestEachFailureSpendsItsOwnLimiter(t *testing.T) {
 		}
 	})
 }
+
+// Finished rate-limit rows are pruned every minute by a job of their own, so the table stays
+// bounded between the daily session prunes.
+func TestRateLimitRetentionJobRunsEveryMinute(t *testing.T) {
+	for _, j := range newWiringEnv(t).w.module().Jobs {
+		if j.Name == "rate-limit-retention" {
+			if j.Every != time.Minute {
+				t.Errorf("Every = %v, want 1m", j.Every)
+			}
+			return
+		}
+	}
+	t.Fatal("no rate-limit-retention job")
+}

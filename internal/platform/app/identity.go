@@ -27,10 +27,16 @@ const (
 	msgLocalAdminCheckFailed = "first start: could not check whether local-admin is enabled"
 	msgSessionRetentionDone  = "session retention: done"
 	msgSessionRetentionFail  = "session retention: run failed"
+	msgRateLimitDone         = "rate limit retention: done"
+	msgRateLimitFail         = "rate limit retention: run failed"
 )
 
 // sessionRetentionEvery is the period of the pruning job (DAY_MS in v1.0.1:apps/server/src/platform/scheduler.ts).
 const sessionRetentionEvery = 24 * time.Hour
+
+// rateLimitRetentionEvery is the period of the job that drops finished identity.rate_limits rows:
+// short, so many source addresses cannot grow the table for a day.
+const rateLimitRetentionEvery = time.Minute
 
 // identityWiring is the identity module built from the runtime. Building it makes no request.
 type identityWiring struct {
@@ -144,6 +150,8 @@ func (w identityWiring) module() Module {
 		Prefixes: prefixes,
 		Jobs: []scheduler.Job{{
 			Name: "session-retention", Every: sessionRetentionEvery, Run: w.pruneSessions,
+		}, {
+			Name: "rate-limit-retention", Every: rateLimitRetentionEvery, Run: w.pruneRateLimits,
 		}},
 		FirstStart: w.firstStart,
 		Commands:   w.commands(),
@@ -182,7 +190,7 @@ func (w identityWiring) firstStart(ctx context.Context) {
 	w.rt.Logger.Warn(msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
 }
 
-// pruneSessions (which also drops the finished rows of identity.rate_limits) is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
+// pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
 // login links, dead OAuth state and dead sessions, at start and then daily. A failure is logged here and does not stop the schedule; one caused by
 // the shutdown is left to the scheduler, which does not log it.
 func (w identityWiring) pruneSessions(ctx context.Context) error {
@@ -194,15 +202,22 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
 		return nil
 	}
-	limits, err := idinfra.PruneRateLimits(ctx, w.rt.Pool, w.rt.Clock.Now())
+	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
+	return nil
+}
+
+// pruneRateLimits deletes the finished rows of identity.rate_limits. Like the other retention
+// jobs it logs a failure (without its text) and lets the schedule continue.
+func (w identityWiring) pruneRateLimits(ctx context.Context) error {
+	n, err := idinfra.PruneRateLimits(ctx, w.rt.Pool, w.rt.Clock.Now())
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
+		w.rt.Logger.Error(msgRateLimitFail, logging.ErrAttr(err))
 		return nil
 	}
-	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n, "limits", limits)
+	w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
 	return nil
 }
 

@@ -147,14 +147,20 @@ func TestPruneRateLimitsKeepsLiveRows(t *testing.T) {
 	clock := newStepClock()
 	link := NewPgLimiter(pool, kernel.LimiterLinkLogin, linkLoginRule, clock)
 	tok := NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, clock)
-	hitOf(link, "old-window") // window ends at 60 s
-	for i := 0; i < 11; i++ { // locked until 60 s
+	hitOf(link, "old-window")           // window ends at 60 s
+	hitOf(tok, "window-over-lock-live") // its window starts at 0 and ends at 60 s
+	for i := 0; i < 11; i++ {           // locked until 60 s
 		hitOf(tok, "old-lock")
 	}
 	clock.set(40_000)
 	hitOf(link, "live-window") // window ends at 100 s
 	for i := 0; i < 11; i++ {  // locked until 100 s
 		hitOf(tok, "live-lock")
+	}
+	// A lock set at 59 s outlives the window that began at 0: only the lock keeps the row.
+	clock.set(59_000)
+	for i := 0; i < 30; i++ {
+		hitOf(tok, "window-over-lock-live")
 	}
 	// At 70 s the first two are over; the last two still count.
 	n, err := PruneRateLimits(ctx, pool, newStepClockAt(70_000))
@@ -174,8 +180,8 @@ func TestPruneRateLimitsKeepsLiveRows(t *testing.T) {
 		}
 		keys = append(keys, k)
 	}
-	if len(keys) != 2 || keys[0] != "live-lock" || keys[1] != "live-window" {
-		t.Fatalf("rows left %v, want the live lock and the live window", keys)
+	if len(keys) != 3 || keys[0] != "live-lock" || keys[1] != "live-window" || keys[2] != "window-over-lock-live" {
+		t.Fatalf("rows left %v, want the live lock, the live window and the row held by its lock", keys)
 	}
 }
 
@@ -183,4 +189,76 @@ func newStepClockAt(ms int64) time.Time {
 	c := newStepClock()
 	c.set(ms)
 	return c.Now()
+}
+
+func TestACancelledRequestStillCounts(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	l := NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, newStepClock())
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, _, _, err := l.Hit(cctx, "ip"); err != nil || !ok {
+		t.Fatalf("Hit on a cancelled request = (%v, %v), want counted and allowed", ok, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `select count from identity.rate_limits where key = 'ip'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("count %d, err %v, want 1", n, err)
+	}
+}
+
+func TestALockedKeyIsAnsweredWithoutATransaction(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	l := NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, newStepClock())
+	for i := 0; i < 31; i++ {
+		hitOf(l, "ip")
+	}
+	// Another transaction holds the row lock: a hit for the locked key must not queue behind it.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `select 1 from identity.rate_limits where key = 'ip' for update`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if ok, retry, locked, err := l.Hit(ctx, "ip"); err != nil || ok || retry != 60 || locked {
+			t.Errorf("Hit = (%v, %d, %v, %v), want (false, 60, false, nil)", ok, retry, locked, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a hit for a locked key waited for the row lock")
+	}
+}
+
+func TestHitSurvivesAPruneRace(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	clock := newStepClock()
+	l := NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, clock)
+	hitOf(l, "ip") // a row at 0 s
+	clock.set(120_000)
+	pruned := false
+	l.betweenInsertAndSelect = func() {
+		if pruned {
+			return
+		}
+		pruned = true
+		// The insert found the row; a prune removes it before it is read.
+		if n, err := PruneRateLimits(ctx, pool, clock.Now()); err != nil || n != 1 {
+			t.Errorf("prune removed %d, err %v", n, err)
+		}
+	}
+	if ok, _, _, err := l.Hit(ctx, "ip"); err != nil || !ok {
+		t.Fatalf("Hit = (%v, %v), want allowed", ok, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `select count from identity.rate_limits where key = 'ip'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("count %d, err %v, want 1", n, err)
+	}
 }

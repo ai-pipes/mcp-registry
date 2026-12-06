@@ -735,3 +735,38 @@ func TestAuditPagingAcrossNinetyNineAndAHundred(t *testing.T) {
 	}
 	s.stop("SIGTERM")
 }
+
+func TestRateLimitRetentionJobDeletesFinishedRows(t *testing.T) {
+	url := pgtest.StartURL(t)
+	s := startReal(t, url, newKey(t), nil)
+	exec(t, url, `insert into identity.rate_limits (name, key, count, window_start) values
+		('token_auth', 'old', 3, now() - interval '5 minutes'), ('token_auth', 'live', 3, now())`)
+	var run func(context.Context) error
+	for _, m := range modules(s.rt) {
+		for _, j := range m.Jobs {
+			if j.Name == "rate-limit-retention" {
+				run = j.Run
+			}
+		}
+	}
+	if run == nil {
+		t.Fatal("no rate-limit-retention job")
+	}
+	if err := run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := queryInt(t, url, `select count(*) from identity.rate_limits where key = 'old'`); n != 0 {
+		t.Errorf("the finished row is still there")
+	}
+	if n := queryInt(t, url, `select count(*) from identity.rate_limits where key = 'live'`); n != 1 {
+		t.Errorf("the live row was deleted")
+	}
+	deleted := false
+	for _, r := range s.logs.find(t, "rate limit retention: done") {
+		deleted = deleted || r["deleted"] == float64(1)
+	}
+	if !deleted {
+		t.Error("no done record with deleted=1")
+	}
+	s.stop("SIGTERM")
+}
