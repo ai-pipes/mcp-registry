@@ -8,6 +8,7 @@
     "database",
     "existingSecret",
     "oidc",
+    "license",
     "env",
     "service",
     "metrics",
@@ -49,7 +50,7 @@
       "additionalProperties": false
     },
     "existingSecret": {
-      "description": "A Secret with the keys secrets-key, pg-password and (with oidc.enabled) oidc-client-secret.",
+      "description": "A Secret with the keys secrets-key, pg-password, (with oidc.enabled) oidc-client-secret and (with license.enabled) license-key.",
       "type": "string",
       "minLength": 1
     },
@@ -69,6 +70,12 @@
         }
       }
     },
+    "license": {
+      "description": "The enterprise image's licence key as the existingSecret's key license-key (LICENSE_KEY_FILE).",
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } },
+      "additionalProperties": false
+    },
     "env": {
       "description": "Other settings by their environment variable names; the ones the chart sets and the secrets are refused.",
       "type": "object",
@@ -85,6 +92,8 @@
             "OIDC_CLIENT_SECRET_FILE",
             "OIDC_ISSUER",
             "OIDC_CLIENT_ID",
+            "LICENSE_KEY",
+            "LICENSE_KEY_FILE",
             "PUBLIC_URL",
             "DATABASE_URL",
             "PORT",

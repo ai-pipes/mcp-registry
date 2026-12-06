@@ -25,8 +25,9 @@ database:
 #   secrets-key         base64 of 32 bytes (openssl rand -base64 32); back it up with the database
 #   pg-password         the database password
 #   oidc-client-secret  only with oidc.enabled
+#   license-key         only with license.enabled
 # It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
-# SECRETS_KEY_FILE, PGPASSWORD_FILE and OIDC_CLIENT_SECRET_FILE. Required.
+# SECRETS_KEY_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE and LICENSE_KEY_FILE. Required.
 existingSecret: ''
 
 # Sign-in through an OIDC provider (OIDC_ISSUER, OIDC_CLIENT_ID; the client secret is the
@@ -35,6 +36,11 @@ oidc:
   enabled: false
   issuer: ''
   clientId: ''
+
+# The licence key of the enterprise image (image.repository: ghcr.io/ai-pipes/mcp-registry-ee):
+# the existingSecret's key license-key, read through LICENSE_KEY_FILE. The core image ignores it.
+license:
+  enabled: false
 
 # Other settings of the gateway, by their environment variable names (README, "Configuration"),
 # e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart

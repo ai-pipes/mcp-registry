@@ -87,6 +87,10 @@ spec:
             - name: OIDC_CLIENT_SECRET_FILE
               value: /run/secrets/mcp-registry/oidc-client-secret
             {{- end }}
+            {{- if .Values.license.enabled }}
+            - name: LICENSE_KEY_FILE
+              value: /run/secrets/mcp-registry/license-key
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: METRICS_PORT
               value: {{ include "mcp-registry.metricsPort" . | quote }}
@@ -142,6 +146,10 @@ spec:
               {{- if .Values.oidc.enabled }}
               - key: oidc-client-secret
                 path: oidc-client-secret
+              {{- end }}
+              {{- if .Values.license.enabled }}
+              - key: license-key
+                path: license-key
               {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
