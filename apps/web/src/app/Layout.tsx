@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { VersionResponse } from '@mcp/contracts';
+import { SidebarFooter } from '@edition';
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { api } from '@/api/client.ts';
@@ -95,6 +96,7 @@ function Sidebar() {
       </nav>
       {logoutError !== null && <ErrorAlert error={logoutError} />}
       <div className="flex flex-col gap-1 border-t pt-3">
+        <SidebarFooter />
         {me && (
           <div className="px-2.5 text-sm">
             <div className="truncate font-medium">{me.name}</div>

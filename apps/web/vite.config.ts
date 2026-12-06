@@ -8,7 +8,17 @@ import { defineConfig } from 'vite-plus';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: {
+      // `@edition` is the only way into src/ee (dependency-cruiser rule core-no-ee): VITE_EDITION=ee
+      // (`pnpm build:web:ee`) takes the enterprise edition, anything else the core, which holds none of it.
+      '@edition': fileURLToPath(
+        new URL(
+          process.env['VITE_EDITION'] === 'ee' ? './src/ee/index.ts' : './src/edition/core.ts',
+          import.meta.url,
+        ),
+      ),
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
   },
   server: {
     proxy: {

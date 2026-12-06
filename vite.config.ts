@@ -2,7 +2,12 @@ import { defineConfig } from 'vite-plus';
 
 export default defineConfig({
   lint: {
-    ignorePatterns: ['dist/**', 'coverage/**', 'apps/web/test/architecture/fixtures/**'],
+    ignorePatterns: [
+      'dist/**',
+      'dist-ee/**',
+      'coverage/**',
+      'apps/web/test/architecture/fixtures/**',
+    ],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -22,6 +27,7 @@ export default defineConfig({
   fmt: {
     ignorePatterns: [
       'dist/**',
+      'dist-ee/**',
       'coverage/**',
       'pnpm-lock.yaml',
       '.superpowers/**',
