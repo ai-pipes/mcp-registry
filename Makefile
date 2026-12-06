@@ -9,7 +9,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee print-go-arch-lint print-golangci-lint
+.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -62,7 +62,7 @@ go-verify: go-lint go-arch-lint go-cover
 	go test -tags compat -count=1 -run '^(TestAppArgsGiveOnlyTheAppTheEgressTrapAsResolver|TestAppArgsPublishTheContainerPortAndKeepFileContentOffTheCommandLine|TestAppArgsPublishTheExtraPortsOnTheLoopback|TestAppEnvReadsTheEnvironment|TestCheckUpdate|TestCheckUpdateAllowedReadsTheEnvironment|TestCLIResultStringMasksTokensAndLinkCodes|TestDefaultImageAndCLIFollowTheEnvironment|TestDeviationProblemsRefusesAnUnusedOrUndescribedDeviation|TestDoChunkedExpectingEarlyRefusalSendsNoContentLength|TestDoExpectingEarlyRefusalReturnsTheAnswerWhateverHappenedToTheWrite|TestErrorNamesSchemaAndPath|TestEveryContractHasASchema|TestEveryDeviationHasADescriptionAndIsUsedByAScenario|TestFinishSavesTheLogOnlyForAFailedTest|TestSummariesRequireTheirTwoTwoFields|TestTheTwoThreeContractsRequireTheirFields|TestFixedFollowsTheEnvironment|TestListSuffixAndUnknownName|TestLogFileName|TestLoopbackHostResolution|TestOneOffCLIContainerNeverPutsAValueOnTheCommandLine|TestOtherFormatsAreAsserted|TestParseAppEnv|TestParseFixed|TestPortTakenRecognisesDockersMessages|TestPublicHostAndExtraHostsReachTheContainerArguments|TestRedactTruncates|TestReferenceImageFollowsItsVariable|TestResponseDecode|TestSaveLogDoesNothingWithoutADirectory|TestSchemaRejectsExtraAndMissingFields|TestScrubRemovesCredentialShapes|TestScrubRemovesTheContentOfSecretFiles|TestSecretValuesListTheBareDatabasePasswordToo|TestServerViewWithSecretFieldIsRejected|TestTheReferenceIsPinnedByDigestTheSameEverywhere|TestUpdateRefusesNonReferenceImage|TestURLFormatsAreAsserted|TestWriteLogScrubsAndCreatesTheDirectory)$$' ./compat/harness/
 	# The smoke tools of scripts/smoke.sh, the egress trap and the self-check proxy (compat/cmd): every test there is Docker-free.
 	go test -tags compat -count=1 ./compat/cmd/...
-	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestHelmChartGuardRefusesBrokenCopies|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestOnlyPublishPushesTheChart|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseVersionCheckFollowsTheChart|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheChartFollowsVERSION|TestTheChartPassesSecretsOnlyAsFiles|TestTheChartProbesTheRightPaths|TestTheChartRequiresPublicURLAndExistingSecret|TestTheChartRollsOutWithoutDowntime|TestTheChartRunsReadOnlyAsUser1000|TestTheImageIsLabelledWithTheMITLicence|TestTheWorkflowsInstallThePinnedHelm|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
+	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestBothImagesAreTestedBeforePublishing|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestHelmChartGuardRefusesBrokenCopies|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestOnlyPublishPushesTheChart|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseVersionCheckFollowsTheChart|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheChartFollowsVERSION|TestTheChartPassesSecretsOnlyAsFiles|TestTheChartProbesTheRightPaths|TestTheChartRequiresPublicURLAndExistingSecret|TestTheChartRollsOutWithoutDowntime|TestTheChartRunsReadOnlyAsUser1000|TestTheCoreImageHasNoEE|TestTheEEImageIsLabelledCommercial|TestTheImageIsLabelledWithTheMITLicence|TestTheWorkflowsInstallThePinnedHelm|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
 	go test ./...
 	$(MAKE) go-test-int
 
@@ -110,6 +110,15 @@ compat-image: check-version
 	docker build $(if $(PLATFORM),--platform $(PLATFORM)) -t $(IMAGE) .
 	@got="$$(docker run --rm $(if $(PLATFORM),--platform $(PLATFORM)) $(IMAGE) mcp-registry --version)"; \
 	if [ "$$got" != "$(VERSION)" ]; then echo "compat-image: the image reports version '$$got', VERSION says '$(VERSION)'"; exit 1; fi
+
+# The enterprise image (the Dockerfile's target runtime-ee, ghcr.io/ai-pipes/mcp-registry-ee in a
+# release), tagged mcp-registry-ee:compat: COMPAT_IMAGE=mcp-registry-ee:compat make compat runs the
+# suite against it (CI job compat-ee). Its CLI is `mcp-registry` too and it reports VERSION.
+IMAGE_EE := mcp-registry-ee:compat$(if $(PLATFORM),-$(subst /,-,$(PLATFORM)))
+compat-image-ee: check-version
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --target runtime-ee -t $(IMAGE_EE) .
+	@got="$$(docker run --rm $(if $(PLATFORM),--platform $(PLATFORM)) $(IMAGE_EE) mcp-registry --version)"; \
+	if [ "$$got" != "$(VERSION)" ]; then echo "compat-image-ee: the image reports version '$$got', VERSION says '$(VERSION)'"; exit 1; fi
 
 # The image TestUpgradeKeepsEverything starts from: the reference (the last release), so the image
 # under test takes over a database the release operators run created (every new migration is judged

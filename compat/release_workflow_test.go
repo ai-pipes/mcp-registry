@@ -3,6 +3,7 @@
 package compat_test
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,9 +42,14 @@ import (
 //   - no emulation: no QEMU or binfmt, no --platform in a command, and every image build names its
 //     platform through the matrix of a job that pairs linux/amd64 with ubuntu-latest and linux/arm64
 //     with ubuntu-24.04-arm (each architecture built and run on its own runner);
-//   - the pushed image is labelled org.opencontainers.image.licenses=MIT: the push-digest job's
-//     metadata-action step sets it explicitly (otherwise it takes GitHub's licence detection, which
-//     overrides the Dockerfile's LABEL) and its image build takes that step's labels.
+//   - the pushed image is labelled org.opencontainers.image.licenses with its leg's licence (MIT for
+//     the core, LicenseRef-mcp-registry-ee AND MIT for -ee): the push-digest job's metadata-action
+//     step sets it explicitly (otherwise it takes GitHub's licence detection, which overrides the
+//     Dockerfile's LABEL) and its image build takes that step's labels;
+//   - both images (core: target runtime, ee: target runtime-ee, ghcr.io/<owner>/<repo>-ee) are built,
+//     tested (version, scan, edition, both smokes) on both platforms and published by the same
+//     steps; the chart is pushed on the core's leg only; the core image reads no enterprise stage
+//     and no ee/ file.
 
 const releaseWorkflowPath = "../.github/workflows/release.yml"
 
@@ -202,6 +208,7 @@ func releaseWorkflowProblems(raw []byte) []string {
 	} else {
 		add("release.yml has no push-digest job")
 	}
+	problems = append(problems, bothImagesProblems(jobs)...)
 	problems = append(problems, oidcProblems(jobs)...)
 	problems = append(problems, signingProblems(jobs)...)
 	problems = append(problems, scanProblems(jobs)...)
@@ -378,6 +385,9 @@ func signingProblems(jobs map[string]any) []string {
 // chartJob is the one job that pushes and signs the Helm chart.
 const chartJob = "publish"
 
+// coreLegOnly is the condition of a step that runs on the core image's leg only.
+const coreLegOnly = "matrix.image == 'core'"
+
 // chartPackage is the packaging command: the chart at the VERSION file's version, both version and
 // appVersion.
 const chartPackage = `helm package deploy/helm/mcp-registry --version "$version" --app-version "$version"`
@@ -450,6 +460,16 @@ func chartProblems(jobs map[string]any) []string {
 			case strings.Contains(run, "cosign sign") && !strings.Contains(run, `"$CHART@$CHART_DIGEST"`):
 				add("job %s signs the chart otherwise than cosign sign --yes \"$CHART@$CHART_DIGEST\" with the pushed repository and digest", chartJob)
 			}
+		}
+	}
+	// The chart deploys the core image: every chart step runs on the core's leg of publish only.
+	for _, step := range stepsOf(publish) {
+		uses, _ := step["uses"].(string)
+		run, _ := step["run"].(string)
+		isChart := strings.HasPrefix(uses, "azure/setup-helm@") || strings.Contains(run, "helm ") || strings.Contains(run, "$CHART")
+		if isChart && step["if"] != coreLegOnly {
+			name, _ := step["name"].(string)
+			add("job %s pushes the chart on every leg: its step %q must run only if %s", chartJob, cmp.Or(name, uses), coreLegOnly)
 		}
 	}
 	order := []string{"image verify", "setup-helm", "package", "push", "sign", "verify"}
@@ -563,13 +583,15 @@ func pinnedActionProblems(text string) []string {
 	return problems
 }
 
-// licenceLabel is the OCI label every published image carries.
-const licenceLabel = "org.opencontainers.image.licenses=MIT"
+// licenceLabel is the OCI label every published image carries: its leg's licence, which the matrix
+// sets per image (releaseImages: MIT for the core, LicenseRef-mcp-registry-ee AND MIT for -ee).
+const licenceLabel = "org.opencontainers.image.licenses=${{ matrix.licence }}"
 
 // licenceLabelProblems checks that the push-digest job has a metadata-action step setting
-// licenceLabel and that each of its image builds takes that step's labels.
+// licenceLabel, that each of its image builds takes that step's labels and that its matrix gives
+// each image its licence.
 func licenceLabelProblems(job map[string]any) []string {
-	var problems []string
+	problems := imageMatrixProblems("push-digest", job, "licence")
 	steps, _ := job["steps"].([]any)
 	metaIDs := map[string]bool{}
 	for _, s := range steps {
@@ -613,7 +635,8 @@ func licenceLabelProblems(job map[string]any) []string {
 }
 
 // nativeMatrixProblems checks that a job building ${{ matrix.platform }} runs on ${{ matrix.runner }}
-// and that its matrix pairs exactly linux/amd64 with ubuntu-latest and linux/arm64 with ubuntu-24.04-arm.
+// and that its matrix pairs exactly linux/amd64 with ubuntu-latest and linux/arm64 with ubuntu-24.04-arm,
+// once per image (the matrix field image; a matrix without it builds one image).
 func nativeMatrixProblems(job map[string]any) []string {
 	var problems []string
 	if job["runs-on"] != "${{ matrix.runner }}" {
@@ -623,23 +646,26 @@ func nativeMatrixProblems(job map[string]any) []string {
 	matrix, _ := strategy["matrix"].(map[string]any)
 	include, _ := matrix["include"].([]any)
 	seen := map[string]bool{}
+	images := map[string]bool{}
 	for _, e := range include {
 		entry, _ := e.(map[string]any)
 		platform, _ := entry["platform"].(string)
 		runner, _ := entry["runner"].(string)
+		image, _ := entry["image"].(string)
+		images[image] = true
 		want, known := nativeRunners[platform]
 		switch {
 		case !known:
 			problems = append(problems, fmt.Sprintf("matrix platform %q is not one of %v", platform, sortedKeys(nativeRunners)))
 		case runner != want:
 			problems = append(problems, fmt.Sprintf("matrix builds %s on %q, want its native runner %q", platform, runner, want))
-		case seen[platform]:
-			problems = append(problems, fmt.Sprintf("matrix lists %s twice", platform))
+		case seen[image+" "+platform]:
+			problems = append(problems, fmt.Sprintf("matrix lists %s %s twice", image, platform))
 		}
-		seen[platform] = true
+		seen[image+" "+platform] = true
 	}
-	if len(include) != len(nativeRunners) || len(matrix) != 1 {
-		problems = append(problems, fmt.Sprintf("matrix is %v, want only an include list of one entry per platform in %v", matrix, sortedKeys(nativeRunners)))
+	if len(include) != len(nativeRunners)*len(images) || len(matrix) != 1 {
+		problems = append(problems, fmt.Sprintf("matrix is %v, want only an include list of one entry per image and platform in %v", matrix, sortedKeys(nativeRunners)))
 	}
 	return problems
 }
@@ -749,8 +775,8 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 	}{
 		{
 			name:   "the test job gets packages: write",
-			old:    "  test:\n    name: test (${{ matrix.arch }})\n",
-			new:    "  test:\n    name: test (${{ matrix.arch }})\n    permissions:\n      contents: read\n      packages: write\n",
+			old:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n    permissions:\n      contents: read\n      packages: write\n",
 			reason: "job test has permission packages: write",
 		},
 		{
@@ -761,20 +787,20 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "push-digest may mint an OIDC token",
-			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_amd64:",
-			new:    "    permissions:\n      contents: read\n      packages: write\n      id-token: write\n    outputs:\n      digest_amd64:",
+			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_core_amd64:",
+			new:    "    permissions:\n      contents: read\n      packages: write\n      id-token: write\n    outputs:\n      digest_core_amd64:",
 			reason: "job push-digest has permission id-token: write; its write permissions are at most [packages]",
 		},
 		{
 			name:   "push-digest may write attestations",
-			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_amd64:",
-			new:    "    permissions:\n      contents: read\n      packages: write\n      attestations: write\n    outputs:\n      digest_amd64:",
+			old:    "    permissions:\n      contents: read\n      packages: write\n    outputs:\n      digest_core_amd64:",
+			new:    "    permissions:\n      contents: read\n      packages: write\n      attestations: write\n    outputs:\n      digest_core_amd64:",
 			reason: "only publish may mint an OIDC token or write an attestation",
 		},
 		{
 			name:   "the test job may mint an OIDC token",
-			old:    "  test:\n    name: test (${{ matrix.arch }})\n",
-			new:    "  test:\n    name: test (${{ matrix.arch }})\n    permissions:\n      contents: read\n      id-token: write\n",
+			old:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n    permissions:\n      contents: read\n      id-token: write\n",
 			reason: "job test has id-token: write; only publish may mint an OIDC token",
 		},
 		{
@@ -1007,14 +1033,14 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "arm64 is tested on an amd64 runner",
-			old:    "          - arch: arm64\n            platform: linux/arm64\n            runner: ubuntu-24.04-arm\n    # One output per architecture",
-			new:    "          - arch: arm64\n            platform: linux/arm64\n            runner: ubuntu-latest\n    # One output per architecture",
+			old:    "            target: runtime-ee\n            arch: arm64\n            platform: linux/arm64\n            runner: ubuntu-24.04-arm\n    # One output per image",
+			new:    "            target: runtime-ee\n            arch: arm64\n            platform: linux/arm64\n            runner: ubuntu-latest\n    # One output per image",
 			reason: "matrix builds linux/arm64 on \"ubuntu-latest\", want its native runner \"ubuntu-24.04-arm\"",
 		},
 		{
 			name:   "an image is run under emulation",
-			old:    "docker run --rm mcp-registry:rc",
-			new:    "docker run --rm --platform linux/arm64 mcp-registry:rc",
+			old:    "docker run --rm mcp-registry:rc \"${cli[@]}\" --version",
+			new:    "docker run --rm --platform linux/arm64 mcp-registry:rc \"${cli[@]}\" --version",
 			reason: "runs a command with --platform",
 		},
 		{
@@ -1079,14 +1105,14 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "the test job gets read-all",
-			old:    "  test:\n    name: test (${{ matrix.arch }})\n",
-			new:    "  test:\n    name: test (${{ matrix.arch }})\n    permissions: read-all\n",
+			old:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n    permissions: read-all\n",
 			reason: "job test sets permissions to read-all",
 		},
 		{
 			name:   "the test job may read actions",
-			old:    "  test:\n    name: test (${{ matrix.arch }})\n",
-			new:    "  test:\n    name: test (${{ matrix.arch }})\n    permissions:\n      contents: read\n      actions: read\n",
+			old:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n    permissions:\n      contents: read\n      actions: read\n",
 			reason: "job test has permission actions: read",
 		},
 		{
@@ -1097,15 +1123,87 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "the pushed image loses its licence label",
-			old:    "          labels: |\n            org.opencontainers.image.licenses=MIT\n",
+			old:    "          labels: |\n            org.opencontainers.image.licenses=${{ matrix.licence }}\n",
 			new:    "",
-			reason: "whose labels set org.opencontainers.image.licenses=MIT",
+			reason: "whose labels set org.opencontainers.image.licenses=${{ matrix.licence }}",
 		},
 		{
 			name:   "the pushed image is labelled with another licence",
-			old:    "            org.opencontainers.image.licenses=MIT\n",
+			old:    "            org.opencontainers.image.licenses=${{ matrix.licence }}\n",
 			new:    "            org.opencontainers.image.licenses=NOASSERTION\n",
-			reason: "whose labels set org.opencontainers.image.licenses=MIT",
+			reason: "whose labels set org.opencontainers.image.licenses=${{ matrix.licence }}",
+		},
+		{
+			name:   "the enterprise image is labelled MIT alone",
+			old:    "            suffix: -ee\n            licence: LicenseRef-mcp-registry-ee AND MIT\n            arch: amd64\n",
+			new:    "            suffix: -ee\n            licence: MIT\n            arch: amd64\n",
+			reason: "job push-digest: matrix image ee has licence MIT, want \"LicenseRef-mcp-registry-ee AND MIT\"",
+		},
+		{
+			name:   "the core image is labelled with the enterprise licence",
+			old:    "            suffix: ''\n            licence: MIT\n            arch: arm64\n",
+			new:    "            suffix: ''\n            licence: LicenseRef-mcp-registry-ee AND MIT\n            arch: arm64\n",
+			reason: "job push-digest: matrix image core has licence LicenseRef-mcp-registry-ee AND MIT, want \"MIT\"",
+		},
+		{
+			name:   "the core leg of the test job builds the enterprise target",
+			old:    "          - image: core\n            target: runtime\n            arch: amd64\n",
+			new:    "          - image: core\n            target: runtime-ee\n            arch: amd64\n",
+			reason: "job test: matrix image core has target runtime-ee, want \"runtime\"",
+		},
+		{
+			name:   "the enterprise image is not tested on arm64",
+			old:    "          - image: ee\n            target: runtime-ee\n            arch: arm64\n            platform: linux/arm64\n            runner: ubuntu-24.04-arm\n    # One output",
+			new:    "    # One output",
+			reason: "job test: the matrix lists image ee linux/arm64 0 times, want once",
+		},
+		{
+			name:   "the enterprise image is not published",
+			old:    "          - image: ee\n            suffix: -ee\n    permissions:\n",
+			new:    "    permissions:\n",
+			reason: "job publish: the matrix lists image ee  0 times, want once",
+		},
+		{
+			name:   "push-digest pushes the enterprise image under the core's name",
+			old:    "          name=\"${IMAGE}${SUFFIX}\"\n          echo \"name=${name,,}\" >> \"$GITHUB_OUTPUT\"\n      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0\n        with:\n          registry: ghcr.io\n          username: ${{ github.actor }}\n          password: ${{ secrets.GITHUB_TOKEN }}\n      # The OCI labels",
+			new:    "          name=\"${IMAGE}\"\n          echo \"name=${name,,}\" >> \"$GITHUB_OUTPUT\"\n      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0\n        with:\n          registry: ghcr.io\n          username: ${{ github.actor }}\n          password: ${{ secrets.GITHUB_TOKEN }}\n      # The OCI labels",
+			reason: "job push-digest names its image otherwise",
+		},
+		{
+			name:   "push-digest builds the default target",
+			old:    "          target: ${{ matrix.target }}\n          platforms: ${{ matrix.platform }}\n          labels:",
+			new:    "          target: runtime\n          platforms: ${{ matrix.platform }}\n          labels:",
+			reason: "job push-digest builds target runtime, want ${{ matrix.target }}",
+		},
+		{
+			name:   "the two images share a cache scope",
+			old:    "          cache-to: type=gha,mode=max,scope=rc-${{ matrix.image }}-${{ matrix.arch }},ignore-error=true\n",
+			new:    "          cache-to: type=gha,mode=max,scope=rc-${{ matrix.arch }},ignore-error=true\n",
+			reason: "job test writes the cache",
+		},
+		{
+			name:   "the edition check runs only for the core",
+			old:    "      - name: The image is its edition and holds nothing of the other\n",
+			new:    "      - name: The image is its edition and holds nothing of the other\n        if: matrix.image == 'core'\n",
+			reason: "job test runs its edition check only if",
+		},
+		{
+			name:   "the compose smoke does not know the leg's edition",
+			old:    "          SMOKE_EDITION: ${{ matrix.image }}\n",
+			new:    "",
+			reason: "job test has no compose smoke of its leg's image",
+		},
+		{
+			name:   "the quick start smoke runs only for the core",
+			old:    "      - name: Smoke test, quick start (prebuilt image)\n",
+			new:    "      - name: Smoke test, quick start (prebuilt image)\n        if: matrix.image == 'core'\n",
+			reason: "job test runs its quick start smoke only if",
+		},
+		{
+			name:   "the enterprise leg pushes the chart too",
+			old:    "      - name: Push the chart\n        id: chartpush\n        if: matrix.image == 'core'\n",
+			new:    "      - name: Push the chart\n        id: chartpush\n",
+			reason: "job publish pushes the chart on every leg",
 		},
 		{
 			name:   "the push ignores the metadata labels",
@@ -1134,7 +1232,367 @@ func TestTheImageIsLabelledWithTheMITLicence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `org.opencontainers.image.licenses="MIT"`) {
-		t.Error(`the Dockerfile does not set the label org.opencontainers.image.licenses="MIT"`)
+	if got := stageLicence(string(raw), "runtime"); got != "MIT" {
+		t.Errorf(`the Dockerfile labels the runtime image org.opencontainers.image.licenses=%q, want "MIT"`, got)
+	}
+	if got := stageLicence(string(raw), "runtime-ee"); got != releaseImages["ee"].licence {
+		t.Errorf(`the Dockerfile labels the runtime-ee image org.opencontainers.image.licenses=%q, want %q`, got, releaseImages["ee"].licence)
+	}
+}
+
+// licenceInStage is the value of a licence LABEL line.
+var licenceInStage = regexp.MustCompile(`org\.opencontainers\.image\.licenses="([^"]*)"`)
+
+// stageLicence is the licence label an image built to the stage carries: the last one set along its
+// chain of FROM stages (the stage itself last).
+func stageLicence(dockerfile, stage string) string {
+	byName := map[string]dockerStage{}
+	for _, st := range dockerStages(dockerfile) {
+		byName[st.name] = st
+	}
+	var chain []dockerStage
+	for name := stage; ; {
+		st, ok := byName[name]
+		if !ok || slices.ContainsFunc(chain, func(c dockerStage) bool { return c.name == name }) {
+			break
+		}
+		chain = append([]dockerStage{st}, chain...)
+		name = st.deps[0]
+	}
+	licence := ""
+	for _, st := range chain {
+		for _, m := range licenceInStage.FindAllStringSubmatch(st.text, -1) {
+			licence = m[1]
+		}
+	}
+	return licence
+}
+
+// releaseImage is one image a release publishes: the Dockerfile target it is built from, the suffix
+// of its name (ghcr.io/<owner>/<repo><suffix>) and its licence label.
+type releaseImage struct{ target, suffix, licence string }
+
+// releaseImages are the two images: the core (MIT) and the enterprise edition (owner decisions 4 and
+// 5 of 2.5.0). Every leg of the test and push-digest jobs builds one of them for one platform, and
+// publish has one leg per image.
+var releaseImages = map[string]releaseImage{
+	"core": {target: "runtime", suffix: "", licence: "MIT"},
+	"ee":   {target: "runtime-ee", suffix: "-ee", licence: "LicenseRef-mcp-registry-ee AND MIT"},
+}
+
+// matrixEntries returns a job's matrix include list as maps.
+func matrixEntries(job map[string]any) []map[string]any {
+	strategy, _ := job["strategy"].(map[string]any)
+	matrix, _ := strategy["matrix"].(map[string]any)
+	include, _ := matrix["include"].([]any)
+	out := make([]map[string]any, 0, len(include))
+	for _, e := range include {
+		entry, _ := e.(map[string]any)
+		out = append(out, entry)
+	}
+	return out
+}
+
+// imageMatrixProblems: every entry of the job's matrix names an image of releaseImages with that
+// image's target, suffix and licence (those of the keys the job's matrix carries), and every image
+// appears exactly once per platform (or exactly once, for a job without platforms).
+func imageMatrixProblems(name string, job map[string]any, keys ...string) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	seen := map[string]int{}
+	for _, entry := range matrixEntries(job) {
+		image := fmt.Sprint(entry["image"])
+		want, ok := releaseImages[image]
+		if !ok {
+			add("job %s: matrix image %q is not one of %v", name, image, sortedKeys(releaseImages))
+			continue
+		}
+		values := map[string]string{"target": want.target, "suffix": want.suffix, "licence": want.licence}
+		for _, key := range keys {
+			if got, ok := entry[key]; !ok || fmt.Sprint(got) != values[key] {
+				add("job %s: matrix image %s has %s %v, want %q", name, image, key, entry[key], values[key])
+			}
+		}
+		platform, _ := entry["platform"].(string)
+		seen[image+" "+platform]++
+	}
+	platforms := []string{""}
+	if slices.ContainsFunc(matrixEntries(job), func(e map[string]any) bool { return e["platform"] != nil }) {
+		platforms = sortedKeys(nativeRunners)
+	}
+	for _, image := range sortedKeys(releaseImages) {
+		for _, platform := range platforms {
+			if n := seen[image+" "+platform]; n != 1 {
+				add("job %s: the matrix lists image %s %s %d times, want once", name, image, platform, n)
+			}
+		}
+	}
+	return problems
+}
+
+// cacheScope is the cache scope of a leg: one per image and architecture, written by test, read by
+// push-digest.
+const cacheScope = "rc-${{ matrix.image }}-${{ matrix.arch }}"
+
+// imageNameProblems: the step with id image derives the lowercased name of the leg's image from the
+// workflow's IMAGE and the matrix suffix.
+func imageNameProblems(name string, job map[string]any) []string {
+	for _, step := range stepsOf(job) {
+		if step["id"] != "image" {
+			continue
+		}
+		run, _ := step["run"].(string)
+		env, _ := step["env"].(map[string]any)
+		if env["SUFFIX"] == "${{ matrix.suffix }}" && strings.Contains(run, `name="${IMAGE}${SUFFIX}"`) &&
+			strings.Contains(run, `echo "name=${name,,}" >> "$GITHUB_OUTPUT"`) {
+			return nil
+		}
+		return []string{fmt.Sprintf("job %s names its image otherwise than ${IMAGE}${SUFFIX} lowercased (SUFFIX ${{ matrix.suffix }})", name)}
+	}
+	return []string{fmt.Sprintf("job %s has no step with id image", name)}
+}
+
+// bothImagesProblems: the test and push-digest jobs build every image for every platform from its
+// target with its cache scope; every leg of test runs, unconditionally, the --version check, the scan,
+// the edition check, the quick start smoke and the compose smoke (with its edition) on its image;
+// push-digest and publish name the leg's image; publish has one leg per image.
+func bothImagesProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	test, _ := jobs["test"].(map[string]any)
+	digest, _ := jobs["push-digest"].(map[string]any)
+	publish, _ := jobs["publish"].(map[string]any)
+	problems = append(problems, imageMatrixProblems("test", test, "target")...)
+	problems = append(problems, imageMatrixProblems("push-digest", digest, "target", "suffix", "licence")...)
+	problems = append(problems, imageMatrixProblems("publish", publish, "suffix")...)
+	problems = append(problems, imageNameProblems("push-digest", digest)...)
+	problems = append(problems, imageNameProblems("publish", publish)...)
+
+	for _, name := range []string{"test", "push-digest"} {
+		job, _ := jobs[name].(map[string]any)
+		builds := 0
+		for _, step := range stepsOf(job) {
+			uses, _ := step["uses"].(string)
+			if !strings.HasPrefix(uses, "docker/build-push-action@") {
+				continue
+			}
+			builds++
+			with, _ := step["with"].(map[string]any)
+			if with["target"] != "${{ matrix.target }}" {
+				add("job %s builds target %v, want ${{ matrix.target }}", name, with["target"])
+			}
+			if from, _ := with["cache-from"].(string); from != "type=gha,scope="+cacheScope {
+				add("job %s reads the cache %q, want type=gha,scope=%s", name, from, cacheScope)
+			}
+			to, _ := with["cache-to"].(string)
+			if name == "test" && to != "type=gha,mode=max,scope="+cacheScope+",ignore-error=true" {
+				add("job test writes the cache %q, want type=gha,mode=max,scope=%s,ignore-error=true", to, cacheScope)
+			}
+		}
+		if builds != 1 {
+			add("job %s has %d image builds, want one", name, builds)
+		}
+	}
+
+	checks := map[string]func(step map[string]any, run string) bool{
+		"--version check": func(_ map[string]any, run string) bool {
+			return strings.Contains(run, `docker run --rm mcp-registry:rc "${cli[@]}" --version`)
+		},
+		"scan": func(step map[string]any, _ string) bool {
+			uses, _ := step["uses"].(string)
+			with, _ := step["with"].(map[string]any)
+			return strings.HasPrefix(uses, "anchore/scan-action@") && with["image"] == "mcp-registry:rc"
+		},
+		"edition check": func(step map[string]any, run string) bool {
+			env, _ := step["env"].(map[string]any)
+			return env["EDITION"] == "${{ matrix.image }}" && strings.Contains(run, "docker run --rm mcp-registry:rc")
+		},
+		"quick start smoke": func(_ map[string]any, run string) bool {
+			return strings.Contains(run, "QUICKSTART_IMAGE=mcp-registry:rc") && strings.Contains(run, "bash scripts/quickstart-smoke.sh")
+		},
+		"compose smoke": func(step map[string]any, run string) bool {
+			env, _ := step["env"].(map[string]any)
+			return env["SMOKE_EDITION"] == "${{ matrix.image }}" && strings.Contains(run, "SMOKE_IMAGE=mcp-registry:rc") &&
+				strings.Contains(run, "bash scripts/smoke.sh")
+		},
+	}
+	for _, what := range sortedKeys(checks) {
+		found := false
+		for _, step := range stepsOf(test) {
+			run, _ := step["run"].(string)
+			if !checks[what](step, run) {
+				continue
+			}
+			found = true
+			if cond, ok := step["if"]; ok {
+				add("job test runs its %s only if %v: every leg must run it", what, cond)
+			}
+		}
+		if !found {
+			add("job test has no %s of its leg's image", what)
+		}
+	}
+	return problems
+}
+
+func TestBothImagesAreTestedBeforePublishing(t *testing.T) {
+	if problems := bothImagesProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
+// dockerStages splits the Dockerfile into its stages by name, in order, with the stages and build
+// contexts each one reads (FROM <stage>, COPY --from=<stage>, RUN --mount=...,from=<stage>).
+type dockerStage struct {
+	name string
+	text string
+	deps []string
+}
+
+var (
+	fromLine  = regexp.MustCompile(`(?m)^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$`)
+	fromStage = regexp.MustCompile(`--from=([A-Za-z0-9_.-]+)|from=([A-Za-z0-9_.-]+)`)
+)
+
+func dockerStages(src string) []dockerStage {
+	locs := fromLine.FindAllStringSubmatchIndex(src, -1)
+	stages := make([]dockerStage, 0, len(locs))
+	for i, loc := range locs {
+		end := len(src)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		st := dockerStage{text: src[loc[0]:end]}
+		if loc[4] >= 0 {
+			st.name = src[loc[4]:loc[5]]
+		}
+		st.deps = append(st.deps, src[loc[2]:loc[3]])
+		for _, m := range fromStage.FindAllStringSubmatch(st.text, -1) {
+			st.deps = append(st.deps, m[1]+m[2])
+		}
+		stages = append(stages, st)
+	}
+	return stages
+}
+
+// copiesEE: a COPY of ee/ (or of anything under it) from the build context.
+var copiesEE = regexp.MustCompile(`(?m)^COPY[ \t]+(?:\S+[ \t]+)*ee(?:/\S*)?[ \t]`)
+
+// coreImageProblems: the last stage (the default target) is runtime; neither it nor any stage it
+// reads copies ee/ from the build context or reads an enterprise stage (a name ending in -ee).
+func coreImageProblems(dockerfile string) []string {
+	var problems []string
+	stages := dockerStages(dockerfile)
+	byName := map[string]dockerStage{}
+	for _, st := range stages {
+		byName[st.name] = st
+	}
+	if len(stages) == 0 || stages[len(stages)-1].name != "runtime" {
+		return []string{"the Dockerfile's last stage (the default target) is not runtime"}
+	}
+	seen := map[string]bool{}
+	var walk func(name string)
+	walk = func(name string) {
+		st, ok := byName[name]
+		if !ok || seen[name] {
+			return
+		}
+		seen[name] = true
+		if strings.HasSuffix(name, "-ee") {
+			problems = append(problems, fmt.Sprintf("the core image (runtime) reads the enterprise stage %s", name))
+		}
+		if copiesEE.MatchString(st.text) {
+			problems = append(problems, fmt.Sprintf("the core image (runtime) reads stage %s, which copies ee/", name))
+		}
+		for _, dep := range st.deps {
+			walk(dep)
+		}
+	}
+	walk("runtime")
+	return problems
+}
+
+// smokeEditionProblems: scripts/smoke.sh judges the edition of the image it runs (SMOKE_EDITION):
+// `license` is an unknown command (exit 2) in the core and exit 0 in the enterprise edition.
+func smokeEditionProblems(script string) []string {
+	var problems []string
+	for _, want := range []string{
+		`EDITION="${SMOKE_EDITION:-core}"`,
+		`core) want_license=2`,
+		`ee) want_license=0`,
+		`cli license`,
+	} {
+		if !strings.Contains(script, want) {
+			problems = append(problems, fmt.Sprintf("scripts/smoke.sh does not contain %q (the edition's `license` exit code)", want))
+		}
+	}
+	return problems
+}
+
+// The core image is built from no enterprise source, and every leg proves its edition: the compose
+// smoke runs `mcp-registry license` (exit 2 in the core, 0 in -ee) and the edition check looks at
+// the binary, the licence files and the label.
+func TestTheCoreImageHasNoEE(t *testing.T) {
+	raw, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := coreImageProblems(string(raw))
+	smoke, err := os.ReadFile("../scripts/smoke.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems = append(problems, smokeEditionProblems(string(smoke))...)
+	if len(problems) > 0 {
+		t.Errorf("%s", strings.Join(problems, "\n"))
+	}
+	// The check itself: a core runtime that takes the enterprise binary, or a stage of it that copies
+	// ee/, or a runtime that is not the last stage, is refused.
+	for name, broken := range map[string]string{
+		"enterprise binary": strings.Replace(string(raw), "COPY --from=go-build /out/mcp-registry /usr/local/bin/mcp-registry",
+			"COPY --from=go-build-ee /out/mcp-registry-ee /usr/local/bin/mcp-registry", 1),
+		"ee/ copied": strings.Replace(string(raw), "COPY internal internal", "COPY internal internal\nCOPY ee ee", 1),
+		"not last":   string(raw) + "\nFROM runtime AS later\n",
+	} {
+		if broken == string(raw) || len(coreImageProblems(broken)) == 0 {
+			t.Errorf("a Dockerfile whose core image has the %s was not refused", name)
+		}
+	}
+}
+
+// eeStageProblems: the runtime-ee stage carries the commercial licence label and ee/LICENSE.
+func eeStageProblems(dockerfile string) []string {
+	var problems []string
+	var ee *dockerStage
+	for _, st := range dockerStages(dockerfile) {
+		if st.name == "runtime-ee" {
+			ee = &st
+		}
+	}
+	if ee == nil {
+		return []string{"the Dockerfile has no stage runtime-ee"}
+	}
+	if !strings.Contains(ee.text, `org.opencontainers.image.licenses="LicenseRef-mcp-registry-ee AND MIT"`) {
+		problems = append(problems, `stage runtime-ee does not set org.opencontainers.image.licenses="LicenseRef-mcp-registry-ee AND MIT"`)
+	}
+	if !strings.Contains(ee.text, "COPY ee/LICENSE /usr/share/licenses/mcp-registry/ee-LICENSE") {
+		problems = append(problems, "stage runtime-ee does not ship ee/LICENSE as /usr/share/licenses/mcp-registry/ee-LICENSE")
+	}
+	return problems
+}
+
+// The enterprise image is labelled with its own licence and MIT, in the Dockerfile and in the label
+// push-digest sets (the matrix's licence of the ee leg; the core leg keeps MIT).
+func TestTheEEImageIsLabelledCommercial(t *testing.T) {
+	raw, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := eeStageProblems(string(raw))
+	jobs := releaseJobs(t)
+	digest, _ := jobs["push-digest"].(map[string]any)
+	problems = append(problems, licenceLabelProblems(digest)...)
+	if len(problems) > 0 {
+		t.Errorf("%s", strings.Join(problems, "\n"))
 	}
 }
