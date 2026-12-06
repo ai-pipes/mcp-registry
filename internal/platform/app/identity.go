@@ -182,7 +182,7 @@ func (w identityWiring) firstStart(ctx context.Context) {
 	w.rt.Logger.Warn(msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
 }
 
-// pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
+// pruneSessions (which also drops the finished rows of identity.rate_limits) is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
 // login links, dead OAuth state and dead sessions, at start and then daily. A failure is logged here and does not stop the schedule; one caused by
 // the shutdown is left to the scheduler, which does not log it.
 func (w identityWiring) pruneSessions(ctx context.Context) error {
@@ -194,7 +194,15 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
 		return nil
 	}
-	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
+	limits, err := idinfra.PruneRateLimits(ctx, w.rt.Pool, w.rt.Clock.Now())
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
+		return nil
+	}
+	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n, "limits", limits)
 	return nil
 }
 

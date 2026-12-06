@@ -123,7 +123,11 @@ func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *
 		Logger: logging.New("info", logs),
 		Clock:  kernel.FixedClock{T: now}, Audit: au, Version: "9.9.9", Box: testBox(t),
 	}
-	pg := idinfra.NewPg(nil, rt.Clock) // no pool: the repositories are replaced, the limiters are the real ones
+	pg := idinfra.NewPg(nil, rt.Clock) // no pool: the repositories are replaced
+	// The limiters that count in Postgres in production are the in-memory ones here, with the same numbers.
+	pg.TokenLimiter = idinfra.NewLimiter(30, 60, 60, rt.Clock)
+	pg.LinkLimiter = idinfra.NewLimiter(10, 60, 60, rt.Clock)
+	pg.OAuthTokenLimiter = idinfra.NewLimiter(30, 60, 60, rt.Clock)
 	hasher := pg.Hasher
 	sessions := &memSessions{byHash: map[string]*idapp.SessionRecord{}}
 	for cookie, uid := range map[string]string{adminCookie: "admin-1", memberCookie: "member-1"} {
