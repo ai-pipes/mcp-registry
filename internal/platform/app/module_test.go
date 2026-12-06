@@ -48,6 +48,12 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	if len(got[2].Jobs) != 1 || got[2].Jobs[0].Name != "catalog-sync" {
 		t.Errorf("catalog job: %+v", got[2].Jobs)
 	}
+	// The catalog owns the process's one upstream client and closes its pooled connections last.
+	if len(got[2].Closers) != 1 {
+		t.Errorf("catalog closers: %d, want 1 (the upstream client)", len(got[2].Closers))
+	} else if err := got[2].Closers[0](context.Background()); err != nil {
+		t.Errorf("closing the upstream client: %v", err)
+	}
 	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes()) || len(s.Sweeps) != 1 ||
 		s.Sweeps[0].Every != 5*time.Minute || len(s.Commands) != 1 || s.Commands[0].Name != "reindex" ||
 		s.BeforeServing == nil || len(s.Closers) != 1 {
@@ -379,7 +385,8 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 	if _, ok := a.commands["reindex"]; !ok {
 		t.Error("reindex is not registered")
 	}
-	if len(a.beforeServing) != 1 || len(a.closers) != 1 {
+	// the closers: the catalog's upstream client, then the search module's embedder
+	if len(a.beforeServing) != 1 || len(a.closers) != 2 {
 		t.Errorf("beforeServing %d, closers %d", len(a.beforeServing), len(a.closers))
 	}
 }

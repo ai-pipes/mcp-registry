@@ -56,8 +56,9 @@ func TestDenyPrivateJudgesTheResolvedAddressOfAName(t *testing.T) {
 // The transport's dialer carries the guard: the error the HTTP layer sees is netguard's.
 func TestDenyPrivateDialerUsesNetguard(t *testing.T) {
 	f := newFake(t)
-	client, closeIdle := newHTTPClient(&operation{ctx: context.Background(), cancel: func() {}, limit: mib}, true)
-	defer closeIdle()
+	tr := newTransport(true)
+	defer tr.CloseIdleConnections()
+	client := newHTTPClient(&operation{ctx: context.Background(), cancel: func() {}, limit: mib}, tr)
 	resp, err := client.Get(f.url())
 	if err == nil {
 		_ = resp.Body.Close()
