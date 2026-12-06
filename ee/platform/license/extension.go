@@ -28,14 +28,16 @@ type Config struct{ Key kernel.Secret }
 // View is `GET /api/license` (contract LicenseView of @mcp/contracts). The key's claims are null
 // while no key verifies (none, invalid); an expired key still shows them.
 type View struct {
-	Edition   string   `json:"edition"`
-	Status    Status   `json:"status"`
-	Customer  *string  `json:"customer"`
-	Seats     *int     `json:"seats"`
-	SeatsUsed int      `json:"seatsUsed"`
-	ExpiresAt *string  `json:"expiresAt"`
-	Trial     bool     `json:"trial"`
-	Features  []string `json:"features"`
+	Edition   string  `json:"edition"`
+	Status    Status  `json:"status"`
+	Customer  *string `json:"customer"`
+	Seats     *int    `json:"seats"`
+	SeatsUsed int     `json:"seatsUsed"`
+	ExpiresAt *string `json:"expiresAt"`
+	// GraceEndsAt is when the licence stops counting (the claims' GraceEndsAt: expiresAt for a trial).
+	GraceEndsAt *string  `json:"graceEndsAt"`
+	Trial       bool     `json:"trial"`
+	Features    []string `json:"features"`
 }
 
 // The records FirstStart writes (one, plus one when the seats are exceeded or not counted). Never
@@ -100,7 +102,8 @@ func (l *licence) view(ctx context.Context) (View, error) {
 	v := View{Edition: "ee", Status: l.status(), SeatsUsed: used, Features: []string{}}
 	if l.verified() {
 		customer, seats, exp := l.claims.Customer, l.claims.Seats, l.claims.ExpiresAt.Format(time.RFC3339)
-		v.Customer, v.Seats, v.ExpiresAt, v.Trial = &customer, &seats, &exp, l.claims.Trial
+		graceEnd := l.claims.GraceEndsAt().Format(time.RFC3339)
+		v.Customer, v.Seats, v.ExpiresAt, v.GraceEndsAt, v.Trial = &customer, &seats, &exp, &graceEnd, l.claims.Trial
 		v.Features = append(v.Features, l.claims.Features...)
 	}
 	return v, nil

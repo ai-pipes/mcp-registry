@@ -201,7 +201,7 @@ func TestLicenseRouteReportsTheStatus(t *testing.T) {
 		want := map[string]any{
 			// local-admin (the first start without OIDC provisions it) and root.
 			"edition": "ee", "status": "none", "customer": nil, "seats": nil, "seatsUsed": float64(2),
-			"expiresAt": nil, "trial": false, "features": []any{},
+			"expiresAt": nil, "graceEndsAt": nil, "trial": false, "features": []any{},
 		}
 		if !equalJSON(v, want) {
 			t.Fatalf("%v\nwant %v", v, want)
@@ -221,7 +221,7 @@ func TestLicenseRouteReportsTheStatus(t *testing.T) {
 		want := map[string]any{
 			// local-admin, root and bob; the service account takes no seat.
 			"edition": "ee", "status": "valid", "customer": "Acme Corp", "seats": float64(25), "seatsUsed": float64(3),
-			"expiresAt": p.EXP, "trial": false, "features": []any{"scim", "audit-export"},
+			"expiresAt": p.EXP, "graceEndsAt": graceOf(t, p.EXP), "trial": false, "features": []any{"scim", "audit-export"},
 		}
 		if !equalJSON(v, want) {
 			t.Fatalf("%v\nwant %v", v, want)
@@ -289,4 +289,14 @@ func TestLicenseCommandPrintsTheStatus(t *testing.T) {
 	if code, _ := s.cli("license", "extra"); code != 2 {
 		t.Fatalf("an argument: exit %d, want 2", code)
 	}
+}
+
+// graceOf is the end of the 14 days of grace after an RFC 3339 expiry.
+func graceOf(t *testing.T, exp string) string {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.Add(14 * 24 * time.Hour).UTC().Format(time.RFC3339)
 }

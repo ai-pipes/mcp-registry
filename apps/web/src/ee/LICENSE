@@ -1,0 +1,5 @@
+The files in this directory (apps/web/src/ee) are under the mcp-registry Enterprise License, the text
+of which is ee/LICENSE at the root of the repository. The rest of apps/web is under the MIT licence
+in LICENSE.
+
+Every .ts and .tsx file here begins with the licence header (checked by apps/web/test/architecture.test.ts).

@@ -12,7 +12,12 @@
       "ignoreDependencies": ["@swc/core"]
     },
     "apps/web": {
-      "entry": ["src/components/ui/*.tsx", "src/lib/utils.ts", "src/**/*.test.{ts,tsx}"],
+      "entry": [
+        "src/ee/index.ts",
+        "src/components/ui/*.tsx",
+        "src/lib/utils.ts",
+        "src/**/*.test.{ts,tsx}"
+      ],
       "project": ["src/**/*.{ts,tsx,css}", "test/**/*.{ts,tsx}", "!test/architecture/fixtures/**"],
       "ignoreIssues": {
         "src/components/ui/**": ["exports", "types"]

@@ -17,6 +17,8 @@ export const LicenseView = z.object({
   seatsUsed: z.number().int(),
   /** When the key expires (RFC 3339); the grace runs 14 days beyond it. */
   expiresAt: z.string().nullable(),
+  /** When the licence stops counting: 14 days after `expiresAt`, `expiresAt` itself for a trial. */
+  graceEndsAt: z.string().nullable(),
   trial: z.boolean(),
   features: z.array(z.string()),
 });

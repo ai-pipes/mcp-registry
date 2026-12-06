@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build"
+    "build": "vp build",
+    "build:ee": "VITE_EDITION=ee vp build --outDir dist-ee"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

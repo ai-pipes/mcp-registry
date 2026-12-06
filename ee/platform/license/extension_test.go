@@ -66,7 +66,7 @@ func TestTheRouteAnswersTheView(t *testing.T) {
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Content-Type"))
 	}
-	want := `{"edition":"ee","status":"valid","customer":"Acme Corp","seats":25,"seatsUsed":7,"expiresAt":"2027-12-01T00:00:00Z","trial":false,"features":["scim","audit-export"]}`
+	want := `{"edition":"ee","status":"valid","customer":"Acme Corp","seats":25,"seatsUsed":7,"expiresAt":"2027-12-01T00:00:00Z","graceEndsAt":"2027-12-15T00:00:00Z","trial":false,"features":["scim","audit-export"]}`
 	if w.Body.String() != want {
 		t.Fatalf("%s\nwant %s", w.Body.String(), want)
 	}
