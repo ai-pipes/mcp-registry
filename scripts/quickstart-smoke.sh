@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The compose file passes these through from the environment: a developer's shell must not change the run.
-unset OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_CLIENT_SECRET_FILE OIDC_LOGIN_GROUP OIDC_ADMIN_GROUP OIDC_SCOPES OIDC_GROUPS_CLAIM LOGIN_LINKS MCP_OAUTH OAUTH_MAX_SESSION_DAYS ALLOW_EE_DOWNGRADE ALLOWED_HOSTS TRUST_PROXY TRUST_PROXY_HOPS COOKIE_SECURE SESSION_IDLE_HOURS SESSION_MAX_DAYS SYNC_INTERVAL_HOURS SYNC_MAX_TOOLS CALL_LOG_RETENTION_DAYS AUDIT_RETENTION_DAYS UPSTREAM_MAX_RESPONSE_BYTES MCP_MAX_BODY_BYTES MCP_MAX_CONCURRENT_PER_USER API_TOKEN_MAX_DAYS OIDC_MAX_LOGIN_AGE_DAYS DB_POOL_MAX DB_STATEMENT_TIMEOUT_MS UPSTREAM_DENY_PRIVATE EMBEDDER EMBEDDER_URL EMBEDDER_MODEL SEARCH_MIN_SIMILARITY LOG_LEVEL METRICS_PORT
+unset OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_CLIENT_SECRET_FILE OIDC_LOGIN_GROUP OIDC_ADMIN_GROUP OIDC_SCOPES OIDC_GROUPS_CLAIM LOGIN_LINKS MCP_OAUTH OAUTH_MAX_SESSION_DAYS ALLOW_EE_DOWNGRADE LICENSE_KEY LICENSE_KEY_FILE ALLOWED_HOSTS TRUST_PROXY TRUST_PROXY_HOPS COOKIE_SECURE SESSION_IDLE_HOURS SESSION_MAX_DAYS SYNC_INTERVAL_HOURS SYNC_MAX_TOOLS CALL_LOG_RETENTION_DAYS AUDIT_RETENTION_DAYS UPSTREAM_MAX_RESPONSE_BYTES MCP_MAX_BODY_BYTES MCP_MAX_CONCURRENT_PER_USER API_TOKEN_MAX_DAYS OIDC_MAX_LOGIN_AGE_DAYS DB_POOL_MAX DB_STATEMENT_TIMEOUT_MS UPSTREAM_DENY_PRIVATE EMBEDDER EMBEDDER_URL EMBEDDER_MODEL SEARCH_MIN_SIMILARITY LOG_LEVEL METRICS_PORT
 
 PROJECT="${QUICKSTART_PROJECT:-mcp-quickstart-smoke}"
 PORT="${QUICKSTART_PORT:-38081}"
@@ -126,11 +126,16 @@ mcp_tools_ok() {
 }
 
 step "pass-through and defaults of the rendered configuration"
-cfg="$(export LOG_LEVEL=debug; rendered)"
+cfg="$(export LOG_LEVEL=debug LICENSE_KEY_FILE=/run/secrets/license_key; rendered)"
 grep -qE '^ +LOG_LEVEL: debug$' <<<"$cfg" || fail "LOG_LEVEL from the environment did not reach the app service"
+grep -qE '^ +LICENSE_KEY_FILE: /run/secrets/license_key$' <<<"$cfg" ||
+  fail "LICENSE_KEY_FILE from the environment did not reach the app service"
 cfg="$(rendered)"
 grep -qE '^ +LOG_LEVEL: ""$' <<<"$cfg" || fail "an unset optional variable is not empty in the app service"
 grep -qE '^ +SECRETS_KEY_OLD: ""$' <<<"$cfg" || fail "SECRETS_KEY_OLD is not passed through (empty) to the app service"
+for v in LICENSE_KEY LICENSE_KEY_FILE; do
+  grep -qE "^ +${v}: \"\"$" <<<"$cfg" || fail "${v} is not passed through (empty) to the app service"
+done
 grep -qE '^ +host_ip: 127\.0\.0\.1$' <<<"$cfg" || fail "the port is not published on 127.0.0.1 by default"
 cfg="$(unset MCP_REGISTRY_IMAGE; rendered)"
 grep -qE '^ +image: ghcr\.io/ai-pipes/mcp-registry:2$' <<<"$cfg" ||
