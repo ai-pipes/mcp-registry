@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - `ALLOW_EE_DOWNGRADE` (`false` by default, or `true`; any other value stops the start). The core edition refuses to start (one `fatal` record, exit 1; the CLI exits 1 with the same text) on a database whose enterprise restrictions are active (checked before any migration is applied), `this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them`; with `true` it starts and logs one `warn` record. No restriction exists in 2.5.0, so nothing changes for a core installation (README, "Editions").
-- A second binary, `mcp-registry-ee` (`cmd/mcp-registry-ee`, `make go-build-ee`), for the enterprise edition in `ee/` (its own licence, `ee/LICENSE`; the MIT licence does not cover `ee/`). It runs the same program as `mcp-registry` with the edition's migration set (`ee_0001_platform.sql`: the `ee_platform.restrictions` mark, off) and no feature of its own yet; it is not shipped as an image. The core binary and image link nothing of `ee/`.
+- A second binary, `mcp-registry-ee` (`cmd/mcp-registry-ee`, `make go-build-ee`), for the enterprise edition in `ee/` (its own licence, `ee/LICENSE`; the MIT licence does not cover `ee/`). It runs the same program as `mcp-registry` with the edition's migration set (`ee_0001_platform.sql`: the `ee_platform.restrictions` mark, off) and no feature of its own yet; its image is published with the 2.5.0 release (until then it is built from source). The core binary and image link nothing of `ee/`.
 - The `starting` log record carries `edition` (`core`, or `ee` for `mcp-registry-ee`).
 
 ### Changed

@@ -433,7 +433,7 @@ All settings are environment variables (see `.env.example`). An empty value (`KE
 
 mcp-registry has the core edition (everything outside `ee/`, MIT) and an enterprise edition, `mcp-registry-ee`, which runs on the same database and adds its own migrations (files `ee_NNNN_*.sql`, recorded in the same table). Moving between them:
 
-- **Images:** the `mcp-registry-ee` image ships from 2.5.0; until then the second binary is built from source with `make go-build-ee`.
+- **Images:** the `mcp-registry-ee` image is published with the 2.5.0 release; until then the second binary is built from source with `make go-build-ee`.
 - **Core to enterprise:** start `mcp-registry-ee` on the core's database; it applies its own migrations on top.
 - **Enterprise to core:** needs core **2.5.0 or later**. The core skips the recorded migrations of a set it does not ship, so it starts on a database the enterprise edition migrated; 2.4.0 and earlier refuse such a database ("migrated by a newer version"). The tables of the enterprise edition stay in the database, unused.
 - **Restrictions:** an enterprise feature may restrict what the data allows. While such restrictions are active, the core refuses to start, before it applies any migration (one `fatal` record, exit code 1; the CLI prints the same text and exits 1): `this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them`. Set `ALLOW_EE_DOWNGRADE=true` to start anyway; the restrictions are then not enforced, and each start logs one `warn` record. In 2.5.0 no restrictions exist yet, so this never triggers.
