@@ -39,6 +39,45 @@ func TestEveryLinkedGoModuleIsInTheNotices(t *testing.T) {
 	}
 }
 
+// The enterprise image ships the core's third_party/go/NOTICES: its binary must link no module the
+// core's does not, at no other version, and no package directory of a module (whose licence files
+// the notices carry) the core's does not link. A failure needs its own notices file for the
+// enterprise image: the owner's decision, not a regeneration.
+func TestTheEEBinaryLinksNoModuleBeyondTheCore(t *testing.T) {
+	core, err := linkedModulesOf(repo, coreBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ee, err := linkedModulesOf(repo, eeBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ee) == 0 {
+		t.Fatal("go list found no module the enterprise binary links")
+	}
+	if problems := modulesBeyond(ee, core); len(problems) > 0 {
+		t.Errorf("%s links beyond %s:\n  %s", eeBinary, coreBinary, strings.Join(problems, "\n  "))
+	}
+}
+
+func TestModulesBeyondSeesAModuleAVersionAndADirectory(t *testing.T) {
+	core := []goModule{{Path: "a", Version: "v1", Sub: []string{"x"}}}
+	for name, c := range map[string]struct {
+		mods []goModule
+		want int
+	}{
+		"same":            {[]goModule{{Path: "a", Version: "v1", Sub: []string{"x"}}}, 0},
+		"fewer":           {nil, 0},
+		"another module":  {[]goModule{{Path: "b", Version: "v1"}}, 1},
+		"another version": {[]goModule{{Path: "a", Version: "v2", Sub: []string{"x"}}}, 1},
+		"another dir":     {[]goModule{{Path: "a", Version: "v1", Sub: []string{"x", "y"}}}, 1},
+	} {
+		if got := modulesBeyond(c.mods, core); len(got) != c.want {
+			t.Errorf("%s: %d problems %q, want %d", name, len(got), got, c.want)
+		}
+	}
+}
+
 // The committed file is exactly what the tool writes: no module too many, no licence text edited.
 func TestGoNoticesAreCurrent(t *testing.T) {
 	want, err := renderGo(repo)

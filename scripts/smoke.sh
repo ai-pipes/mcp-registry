@@ -15,6 +15,11 @@
 # is never removed. SMOKE_CLI is how the operator CLI is invoked inside the app container (default
 # `mcp-registry`; the release workflow passes its IMAGE_CLI):
 #   SMOKE_IMAGE=mcp-registry:compat bash scripts/smoke.sh
+# SMOKE_EDITION (core or ee, default core) is the edition the image must be: the core answers
+# `mcp-registry license` as an unknown command (exit 2) and carries neither ee/LICENSE nor the
+# enterprise licence label; the enterprise image (needs SMOKE_IMAGE, nothing here builds it) answers
+# exit 0 with `edition: ee` and carries both (the release workflow passes each leg's image):
+#   SMOKE_IMAGE=mcp-registry-ee:compat SMOKE_EDITION=ee bash scripts/smoke.sh
 # The test upstream and the MCP client are Go programs (compat/cmd/smoke-upstream, smoke-client),
 # always built from the Dockerfile (target smoke-go); the client runs in the upstream's container
 # and reaches the app as http://app:3000 (ALLOWED_HOSTS=app). Needs docker, curl and openssl. OIDC
@@ -31,6 +36,16 @@ HEALTH_TIMEOUT=120
 CONTAINER_HEALTH_TIMEOUT=90
 SEARCH_TIMEOUT=120
 TOOL_REF="smoke.echo"
+EDITION="${SMOKE_EDITION:-core}"
+case "$EDITION" in
+  core) want_license=2 want_label="MIT" want_ee_licence=no ;;
+  ee) want_license=0 want_label="LicenseRef-mcp-registry-ee AND MIT" want_ee_licence=yes ;;
+  *) echo "SMOKE_EDITION must be core or ee, got '${EDITION}'" >&2; exit 2 ;;
+esac
+if [ "$EDITION" != core ] && [ -z "${SMOKE_IMAGE:-}" ]; then
+  echo "SMOKE_EDITION=${EDITION} needs SMOKE_IMAGE: this script builds only the core image" >&2
+  exit 2
+fi
 # The CLI command, split into words (no shell in between).
 read -r -a CLI <<<"${SMOKE_CLI:-mcp-registry}"
 [ "${#CLI[@]}" -gt 0 ] || { echo "SMOKE_CLI is empty" >&2; exit 2; }
@@ -161,6 +176,22 @@ db_published="$(docker port "$(compose ps -q db)")"
 echo "db: no published ports"
 
 cli() { compose exec -T app "${CLI[@]}" "$@"; }
+
+step "edition: ${EDITION} (the license command, the licence files and the label)"
+license_code=0
+license_out="$(cli license 2>&1)" || license_code=$?
+[ "$license_code" = "$want_license" ] ||
+  fail "mcp-registry license exited ${license_code}, want ${want_license} for the ${EDITION} edition: ${license_out}"
+if [ "$EDITION" = ee ]; then
+  grep -qx 'edition: ee' <<<"$license_out" || fail "mcp-registry license does not print 'edition: ee': ${license_out}"
+else
+  grep -q 'unknown command' <<<"$license_out" || fail "mcp-registry license is not an unknown command in the core: ${license_out}"
+fi
+ee_licence="$(compose exec -T app sh -c 'test -e /usr/share/licenses/mcp-registry/ee-LICENSE && echo yes || echo no' | tr -d '\r')"
+[ "$ee_licence" = "$want_ee_licence" ] || fail "/usr/share/licenses/mcp-registry/ee-LICENSE present: ${ee_licence}, want ${want_ee_licence}"
+label="$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "$app_id")"
+[ "$label" = "$want_label" ] || fail "the image's licence label is '${label}', want '${want_label}'"
+echo "edition ${EDITION}: license exit ${license_code}, ee-LICENSE ${ee_licence}, label ${label}"
 
 step "CLI: create-user (admin, as a first SSO login would)"
 cli create-user --sub smoke-admin --name "Smoke Admin" --admin

@@ -663,11 +663,20 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 		if len(recordsAt(recs, "fatal")) != 0 {
 			t.Fatalf("fatal records after a restart with the same key: %v", recs)
 		}
-		// local-admin has not signed in on this stack, so the first-start link is the only warning.
+		// local-admin has not signed in on this stack, so the first-start link is the only warning;
+		// the enterprise image without a licence key also says once that it runs as the core.
+		licence := 0
 		for _, r := range recordsAt(recs, "warn") {
+			if harness.EE() && r["msg"] == licenceNoneMsg && r["reason"] == "not_set" {
+				licence++
+				continue
+			}
 			if r["msg"] != firstStartMsg {
 				t.Fatalf("unexpected warning after a restart with the same key: %v", r)
 			}
+		}
+		if want := map[bool]int{false: 0, true: 1}[harness.EE()]; licence != want {
+			t.Fatalf("%d licence warnings after a restart of the %s edition, want %d", licence, harness.Edition(), want)
 		}
 	})
 
