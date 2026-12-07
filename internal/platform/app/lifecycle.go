@@ -189,7 +189,7 @@ func Run(ctx context.Context, o Options) int {
 
 	// draining turns /readyz to 503 as the first step of the shutdown.
 	var draining atomic.Bool
-	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load), logger)
+	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load, asm.reserved...), logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)

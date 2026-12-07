@@ -72,6 +72,10 @@ type CLICommand struct {
 type Module struct {
 	Routes   []httpx.Route
 	Prefixes []httpx.Prefix
+	// Reserved are path prefixes that are never the web UI (the shell answers none of them): an
+	// extension that registers routes under one lists it here, like /oauth with MCP_OAUTH. A path
+	// listed by two modules is a start-up error.
+	Reserved []string
 	Jobs     []scheduler.Job
 	// Handlers maps an outbox event type to its subscriber. Two modules registering one type is a
 	// start-up error; the worker starts only when the merged table is not empty.
@@ -314,6 +318,7 @@ func modulesOf(seam func(Runtime) []Module, rt Runtime, ext []Extension) []Modul
 type assembled struct {
 	routes     []httpx.Route
 	prefixes   []httpx.Prefix
+	reserved   []string
 	jobs       []scheduler.Job
 	handlers   map[string]outbox.Handler
 	sweep      *outbox.Sweep
@@ -331,7 +336,7 @@ func assemble(mods []Module) (assembled, error) {
 	a := assembled{handlers: map[string]outbox.Handler{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
-	seenRoutes, seenPrefixes := map[string]bool{}, map[string]bool{}
+	seenRoutes, seenPrefixes, seenReserved := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, m := range mods {
 		for _, r := range m.Routes {
 			key := r.Method + " " + r.Path
@@ -345,6 +350,13 @@ func assemble(mods []Module) (assembled, error) {
 				return assembled{}, fmt.Errorf("prefix %s is registered twice", p.Path)
 			}
 			seenPrefixes[p.Path] = true
+		}
+		for _, p := range m.Reserved {
+			if seenReserved[p] {
+				return assembled{}, fmt.Errorf("reserved path %s is registered twice", p)
+			}
+			seenReserved[p] = true
+			a.reserved = append(a.reserved, p)
 		}
 		emitted = append(emitted, m.Emits...)
 		sweeps = append(sweeps, m.Sweeps...)

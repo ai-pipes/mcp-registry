@@ -38,5 +38,6 @@ func extensions(env map[string]string) ([]app.Extension, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []app.Extension{license.Extension(license.Config{Key: key}, license.Keys())}, nil
+	lic := license.Load(license.Config{Key: key}, license.Keys())
+	return []app.Extension{lic.Extension()}, nil
 }

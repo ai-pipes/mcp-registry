@@ -390,3 +390,37 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 		t.Errorf("beforeServing %d, closers %d", len(a.beforeServing), len(a.closers))
 	}
 }
+
+func TestAModulesReservedPathIsNeverTheShell(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<shell>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nav := func(path string) *http.Request {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept", "text/html")
+		return r
+	}
+	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	if w := do(plain, nav("/scim/v2/x")); w.Body.String() != "<shell>" {
+		t.Fatalf("unreserved /scim/v2/x: %d %q", w.Code, w.Body)
+	}
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, "/scim")
+	if w := do(h, nav("/scim/v2/x")); w.Code != 404 || strings.Contains(w.Body.String(), "<shell>") {
+		t.Errorf("reserved /scim/v2/x: %d %q", w.Code, w.Body)
+	}
+	if w := do(h, nav("/other")); w.Body.String() != "<shell>" {
+		t.Errorf("/other: %d %q", w.Code, w.Body)
+	}
+}
+
+func TestTwoModulesCannotReserveOnePath(t *testing.T) {
+	_, err := assemble([]Module{{Reserved: []string{"/scim"}}, {Reserved: []string{"/scim"}}})
+	if err == nil || err.Error() != "reserved path /scim is registered twice" {
+		t.Fatalf("err = %v", err)
+	}
+	a, err := assemble([]Module{{Reserved: []string{"/scim"}}, {Reserved: []string{"/other"}}})
+	if err != nil || len(a.reserved) != 2 {
+		t.Fatalf("%v %v", a.reserved, err)
+	}
+}

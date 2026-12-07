@@ -60,8 +60,11 @@ type licence struct {
 
 // parsed reads the configured key against keys; the clock and the seat count are the caller's.
 func parsed(cfg Config, keys map[string]ed25519.PublicKey) *licence {
-	c, err := Parse(cfg.Key, keys)
-	return &licence{claims: c, err: err, set: cfg.Key.IsSet()}
+	return fromLicense(Load(cfg, keys))
+}
+
+func fromLicense(v *License) *licence {
+	return &licence{claims: v.claims, err: v.err, set: v.set}
 }
 
 // Extension is the enterprise edition's licence module: `GET /api/license` (admins), the command
@@ -69,7 +72,12 @@ func parsed(cfg Config, keys map[string]ed25519.PublicKey) *licence {
 // the core edition (in 2.5.0 the edition has no paid feature to switch off). Seats are enabled
 // people who signed in (identity's CountEnabledPeople); more than the licence grants only warns.
 func Extension(cfg Config, keys map[string]ed25519.PublicKey) app.Extension {
-	l := parsed(cfg, keys)
+	return Load(cfg, keys).Extension()
+}
+
+// Extension is the licence module over this value (see the package-level Extension).
+func (v *License) Extension() app.Extension {
+	l := fromLicense(v)
 	return func(rt app.Runtime, core app.Core) app.Module {
 		bound := *l
 		bound.clock = rt.Clock
