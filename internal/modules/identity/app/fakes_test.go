@@ -253,7 +253,9 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 			next := *u
 			// As the store's upsert: what the directory owns of a directory-managed person stays.
 			next.Role = in.Role
-			if !u.DirectoryManaged {
+			if u.DirectoryManaged {
+				next.Role = domain.DirectoryRole(u.Groups, domain.GroupPolicy{AdminGroup: in.AdminGroup})
+			} else {
 				next.Name, next.Email = in.Claims.Name, in.Claims.Email
 				next.Groups = slices.Clone(in.Claims.Groups)
 				next.AccessSuspendedAt = nil

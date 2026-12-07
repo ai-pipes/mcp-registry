@@ -169,7 +169,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 
 	now := deps.Clock.Now()
-	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
+	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, AdminGroup: deps.Policy.AdminGroup, At: now},
 		func(stored UpsertedUser) []kernel.AuditEntry {
 			return withRestored(loginChanges(existing, stored), liftable(existing), "oidc")
 		})

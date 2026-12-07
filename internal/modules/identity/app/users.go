@@ -253,9 +253,10 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	}
 	created := existing == nil
 	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{
-		Claims: domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
-		Role:   role,
-		At:     deps.Clock.Now(),
+		Claims:     domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
+		Role:       role,
+		AdminGroup: deps.Policy.AdminGroup,
+		At:         deps.Clock.Now(),
 	}, func(stored UpsertedUser) []kernel.AuditEntry {
 		// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
 		return withRestored([]kernel.AuditEntry{{

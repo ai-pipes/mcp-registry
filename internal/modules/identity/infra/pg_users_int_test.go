@@ -150,17 +150,28 @@ func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	for _, id := range []string{f.u.ID, f.o.ID} {
 		must(f.a.Users.SuspendAccess(ctx, id, suspended, nil))
 	}
-	// The role is written as the use case gives it (the current policy on the stored groups); the
-	// directory's suspension stays.
+	// The role comes from the row's stored groups under the given admin group, whatever role the
+	// caller computed from an earlier read (a concurrent directory change may have removed the admin
+	// group); the directory's suspension stays.
 	got := must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name", Email: &other, Groups: []string{"mcp-admins"}},
-		Role:   domain.RoleAdmin, At: at,
+		Role:   domain.RoleAdmin, AdminGroup: "mcp-admins", At: at,
 	}, nil))
 	u := got.User
 	if got.Inserted || u.Name != "Directory Name" || *u.Email != email || !slices.Equal(u.Groups, []string{"mcp-users", "dev"}) ||
-		u.Role != domain.RoleAdmin || u.LastLoginAt == nil || !u.LastLoginAt.Equal(at) ||
+		u.Role != domain.RoleMember || u.LastLoginAt == nil || !u.LastLoginAt.Equal(at) ||
 		u.AccessSuspendedAt == nil || !u.AccessSuspendedAt.Equal(suspended) {
 		t.Fatalf("stored %+v", u)
+	}
+	// Stored groups with the admin group: admin, whatever the caller said.
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: f.u.ID, Groups: []string{"mcp-admins"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name"}, Role: domain.RoleMember, AdminGroup: "mcp-admins", At: at,
+	}, nil)).User
+	if u.Role != domain.RoleAdmin {
+		t.Fatalf("admin group stored: %+v", u)
 	}
 	// An unlinked person is refreshed from the claim and lifted as before.
 	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{

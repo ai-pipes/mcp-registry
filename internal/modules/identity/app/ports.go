@@ -134,8 +134,12 @@ type LoginLinkRecord struct {
 // UpsertLogin is the input of UserRepository.UpsertFromLogin.
 type UpsertLogin struct {
 	Claims domain.OIDCClaims
-	Role   domain.Role
-	At     time.Time
+	// Role is written for a person the provider's claim decides. A directory-managed person's role
+	// is decided by the store from their groups as stored at the write (admin when AdminGroup is
+	// among them, else member: domain.DirectoryRole), never from a read the caller made earlier.
+	Role       domain.Role
+	AdminGroup string
+	At         time.Time
 }
 
 // UpsertedUser is what UserRepository.UpsertFromLogin stored: the row, and whether the upsert
@@ -171,7 +175,8 @@ type UserRepository interface {
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role (a
 	// directory-managed person keeps name, email, groups and AccessSuspendedAt: the directory's;
-	// their role is written as given); it never touches Disabled, and it never changes a service account: that sub is a
+	// their role is domain.DirectoryRole of the stored groups under in.AdminGroup, decided in the
+	// write); it never touches Disabled, and it never changes a service account: that sub is a
 	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
 	// It clears AccessSuspendedAt (not a directory-managed person's) in the same statement, so a sign-in lifts a suspension with no window.
 	// audit is called with the stored row and whether it was inserted (not for the
