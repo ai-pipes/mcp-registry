@@ -205,7 +205,7 @@ func securityProblems(src string) []string {
 		add("terminationGracePeriodSeconds is %d, want at least the preStop pause (%d s) + 15 (the server stops within 10 s)", grace, pauseSeconds)
 	}
 	if got, _ := asInt(yamlAt(doc, "spec", "replicas")); got != 1 {
-		add("the Deployment runs %v replicas, want exactly 1 (the chart runs one replica; several replicas: README; the HA chart is in the enterprise edition)", yamlAt(doc, "spec", "replicas"))
+		add("the Deployment runs %v replicas, want exactly 1 (the chart runs one replica; several replicas: README; the chart for several replicas is planned for the enterprise edition)", yamlAt(doc, "spec", "replicas"))
 	}
 	if got := yamlAt(doc, "spec", "template", "spec", "automountServiceAccountToken"); got != false {
 		add("the pod mounts its service account token (automountServiceAccountToken: %v): the gateway never talks to the Kubernetes API", got)

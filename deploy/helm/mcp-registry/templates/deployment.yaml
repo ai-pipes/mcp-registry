@@ -1,7 +1,7 @@
 {{- /*
 The gateway. Kept on purpose (compat/helm_chart_test.go reads this file without helm, with every
 template action dropped, so each action that shapes the checked values stays on a line of its own):
-  - one replica: the chart runs one replica (several replicas: README; the HA chart is in the enterprise edition);
+  - one replica: the chart runs one replica (several replicas: README; the chart for several replicas is planned for the enterprise edition);
   - secrets only as files of the mounted existingSecret, never in the environment;
   - startupProbe on /livez for up to 180 s: the port opens only after the migrations and the model
     load (at most 2 minutes), and the livenessProbe takes over only then;
