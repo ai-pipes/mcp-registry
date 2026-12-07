@@ -279,3 +279,32 @@ func TestEmailOfIsThePrimaryElseTheFirst(t *testing.T) {
 		t.Fatalf("EmailOf = %q, want empty", e)
 	}
 }
+
+// A name object that carries one part under two spellings (SCIM names ignore case) applies them in
+// the order of their keys, so the same body always gives the same name: the last key in byte
+// order wins ("givenname" after "givenName").
+func TestApplyNameIsDeterministicForKeysThatDifferOnlyInCase(t *testing.T) {
+	for range 50 {
+		got, err := ApplyUserPatch(alice(), ops(t, `[{"op":"Replace","path":"name","value":{"givenName":"A","givenname":"B","GIVENNAME":"C"}}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Name.GivenName != "B" {
+			t.Fatalf("given name %q, want B (the last key in byte order)", got.Name.GivenName)
+		}
+	}
+}
+
+// A remove whose path filters the emails and names a sub-attribute removes the whole email the
+// filter picks: an email without its value means nothing, so the module keeps no such entry.
+func TestRemovingAFilteredEmailsSubAttributeDropsTheWholeEmail(t *testing.T) {
+	u := alice()
+	u.Emails = append(u.Emails, Email{Value: "alice-home-mail", Type: "home"})
+	got, err := ApplyUserPatch(u, ops(t, `[{"op":"remove","path":"emails[type eq \"work\"].value"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Email{{Value: "alice-home-mail", Type: "home"}}; !reflect.DeepEqual(got.Emails, want) {
+		t.Fatalf("emails %+v, want %+v", got.Emails, want)
+	}
+}

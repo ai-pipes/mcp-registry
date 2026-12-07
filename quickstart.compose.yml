@@ -107,6 +107,7 @@ services:
       OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-}
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
+      OIDC_SUBJECT_CLAIM: ${OIDC_SUBJECT_CLAIM:-}
       LOGIN_LINKS: ${LOGIN_LINKS:-}
       MCP_OAUTH: ${MCP_OAUTH:-}
       OAUTH_MAX_SESSION_DAYS: ${OAUTH_MAX_SESSION_DAYS:-}
@@ -115,6 +116,9 @@ services:
       # the core image never reads them. LICENSE_KEY_FILE names a file inside the container.
       LICENSE_KEY: ${LICENSE_KEY:-}
       LICENSE_KEY_FILE: ${LICENSE_KEY_FILE:-}
+      # Enterprise image only: SCIM provisioning (README, "SCIM provisioning").
+      SCIM: ${SCIM:-}
+      SCIM_GROUP_NAME: ${SCIM_GROUP_NAME:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}

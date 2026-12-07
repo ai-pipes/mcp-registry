@@ -582,10 +582,11 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	next, nextCLI := harness.ReferenceImage(), harness.ReferenceCLI()
 	kept.keep(t, s)
 	if harness.EE() || s.Fixed(harness.DevMigrations26) {
-		// The first name the reference does not know, in name order.
-		unknown := eeTreeMigrations(t)[0]
-		if s.Fixed(harness.DevMigrations26) {
-			unknown = "0020_replicas.sql"
+		// The first name the reference does not know, in name order: this tree's core migration,
+		// else (the enterprise image with the deviation not selected) the first file of its ee set.
+		unknown := "0020_replicas.sql"
+		if !s.Fixed(harness.DevMigrations26) {
+			unknown = eeTreeMigrations(t)[0]
 		}
 		code, logs := s.SwapImageExpectingExit(t, next, nextCLI, nil)
 		kept.add(logs)

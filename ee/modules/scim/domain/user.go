@@ -2,7 +2,11 @@
 
 package domain
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 // userURN is the core User schema's URN with its separator: a path may carry it as a prefix.
 const userURN = "urn:ietf:params:scim:schemas:core:2.0:User:"
@@ -128,12 +132,13 @@ func (u *UserResource) applyName(t target) error {
 	if !ok {
 		return badRequest(ScimTypeInvalidValue, "name must be an object")
 	}
-	for k, v := range obj {
+	// Keys in byte order, so parts given under two spellings apply the same way every time.
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
 		part := u.namePart(strings.ToLower(k))
 		if part == nil {
 			continue
 		}
-		s, err := stringOf(v, "name."+k)
+		s, err := stringOf(obj[k], "name."+k)
 		if err != nil {
 			return err
 		}
@@ -188,7 +193,8 @@ func (u *UserResource) applyEmails(t target) error {
 }
 
 // applyFilteredEmails applies an operation to the emails a `[type eq ...]` or `[value eq ...]`
-// filter picks: remove drops them; a `.value` path sets their value (or adds an email of that
+// filter picks: remove drops them (also with a sub-attribute, `emails[type eq "work"].value`: an
+// email without its value is not kept); a `.value` path sets their value (or adds an email of that
 // type when none matches); no sub-attribute replaces them by the object given (or adds it).
 // Another sub-attribute is ignored.
 func (u *UserResource) applyFilteredEmails(t target) error {
