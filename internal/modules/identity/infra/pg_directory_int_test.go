@@ -1,0 +1,275 @@
+//go:build integration
+
+package infra
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+)
+
+var dirTestPolicy = domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"}
+
+func directoryDeps(a Adapters) app.Deps {
+	return app.Deps{Users: a.Users, Directory: a.Directory, Policy: dirTestPolicy, Clock: kernel.FixedClock{T: t0}}
+}
+
+// provisioned is a linked person with groups, through the use cases.
+func provisioned(t *testing.T, d app.Deps, sub string, groups ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	res, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: sub, Name: sub, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: res.UserID, Groups: groups}}); err != nil {
+		t.Fatal(err)
+	}
+	return res.UserID
+}
+
+type scimAuditRow struct {
+	Action string
+	Actor  *string
+	Target *string
+	Via    *string
+	Meta   map[string]any
+}
+
+func scimAudit(t *testing.T, f disableFixture, action string) []scimAuditRow {
+	t.Helper()
+	rows, err := f.pool.Query(context.Background(), `select action, actor_id::text, target, via, meta from platform.audit_log where action = $1 order by id`, action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []scimAuditRow
+	for rows.Next() {
+		var r scimAuditRow
+		if err := rows.Scan(&r.Action, &r.Actor, &r.Target, &r.Via, &r.Meta); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestDirectoryProvisionCreatesLinksAndRefuses(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+
+	res, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: "oid-new", Name: "New", Active: false})
+	if err != nil || !res.Created {
+		t.Fatalf("%+v %v", res, err)
+	}
+	u := must(f.a.Users.FindByID(ctx, res.UserID))
+	if !u.DirectoryManaged || u.DirectoryActive || !u.Disabled || u.Kind != domain.KindPerson || u.Role != domain.RoleMember ||
+		len(u.Groups) != 0 || u.LastLoginAt != nil || !u.CreatedAt.Equal(t0) {
+		t.Fatalf("created %+v", u)
+	}
+	created := scimAudit(t, f, "user.create")
+	if len(created) != 1 || created[0].Actor != nil || *created[0].Via != "scim" || *created[0].Target != res.UserID ||
+		created[0].Meta["sub"] != "oid-new" || created[0].Meta["via"] != "scim" {
+		t.Fatalf("user.create %+v", created)
+	}
+
+	// The existing person with that exact sub is linked; a disabled one becomes blocked.
+	if _, err := f.a.Users.DisableTx(ctx, f.o.ID, "", t0, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []domain.User{f.u, f.o} {
+		res, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: p.OIDCSub, Name: "X", Active: true})
+		if err != nil || res.Created || res.UserID != p.ID {
+			t.Fatalf("%+v %v", res, err)
+		}
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged || u.Blocked || u.Disabled || u.Name != f.u.Name {
+		t.Fatalf("linked %+v", u)
+	}
+	if o := must(f.a.Users.FindByID(ctx, f.o.ID)); !o.DirectoryManaged || !o.Blocked || !o.Disabled {
+		t.Fatalf("linked disabled %+v", o)
+	}
+	if linked := scimAudit(t, f, "user.directory_linked"); len(linked) != 2 || *linked[0].Via != "scim" || linked[0].Meta["sub"] != f.u.OIDCSub {
+		t.Fatalf("user.directory_linked %+v", linked)
+	}
+	// Linked already: nothing more.
+	if _, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: "X", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(scimAudit(t, f, "user.directory_linked")); n != 2 {
+		t.Fatalf("records %d", n)
+	}
+
+	svc, _, err := f.a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "bot", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Past the use case's own check, the store refuses the sub too.
+	_, err = f.a.Directory.Provision(ctx, app.NewDirectoryPerson{Sub: svc.OIDCSub, Name: "bot", Active: true, At: t0}, nil)
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeServiceAccount {
+		t.Fatalf("service account: %v", err)
+	}
+}
+
+func TestDirectoryDeactivationIsTheWholeDisable(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	provisioned(t, d, "keeper", "mcp-admins")
+	if _, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: f.u.Name, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.SetDirectoryActive(ctx, d, f.u.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if dis, s, l, tk := f.state(t, f.u.ID); !dis || s != 0 || l != 0 || tk != 0 {
+		t.Fatalf("disabled %v, sessions %d, links %d, live tokens %d", dis, s, l, tk)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.DirectoryActive || u.Blocked {
+		t.Fatalf("flags %+v", u)
+	}
+	if dis, s, _, tk := f.state(t, f.o.ID); dis || s != 1 || tk != 1 {
+		t.Fatal("the other person changed")
+	}
+	ev := f.events(t)
+	if len(ev) != 1 || ev[0].Type != domain.EventUserDisabled || ev[0].Payload["userId"] != f.u.ID {
+		t.Fatalf("outbox %+v", ev)
+	}
+	if _, present := ev[0].Payload["by"]; present {
+		t.Fatalf("by in %v", ev[0].Payload)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, ev[0].Payload["at"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	recs := scimAudit(t, f, "user.disable")
+	if len(recs) != 1 || recs[0].Actor != nil || *recs[0].Via != "scim" || *recs[0].Target != f.u.ID || recs[0].Meta["via"] != "scim" {
+		t.Fatalf("user.disable %+v", recs)
+	}
+
+	if err := app.SetDirectoryActive(ctx, d, f.u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.Disabled || !u.DirectoryActive {
+		t.Fatalf("enabled %+v", u)
+	}
+	if recs := scimAudit(t, f, "user.enable"); len(recs) != 1 || *recs[0].Via != "scim" {
+		t.Fatalf("user.enable %+v", recs)
+	}
+}
+
+func TestDirectoryGroupsAndProfile(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	m := provisioned(t, d, "member", "mcp-users", "dev")
+	email := "ann@example.com"
+	if err := app.UpdateDirectoryProfile(ctx, d, m, "Member", &email); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: m, Groups: []string{"dev"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u := must(f.a.Users.FindByID(ctx, m))
+	if u.Name != "Member" || *u.Email != email || !slices.Equal(u.Groups, []string{"dev"}) || u.AccessSuspendedAt == nil {
+		t.Fatalf("%+v", u)
+	}
+	if recs := scimAudit(t, f, "auth.access_suspended"); len(recs) != 1 || recs[0].Meta["reason"] != "scim" || *recs[0].Via != "scim" {
+		t.Fatalf("suspended %+v", recs)
+	}
+	if recs := scimAudit(t, f, "user.profile_changed"); len(recs) != 1 {
+		t.Fatalf("profile %+v", recs)
+	}
+	// Not a linked person: not found, nothing written.
+	err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: m, Groups: []string{"x"}}, {UserID: f.o.ID, Groups: []string{"x"}}})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeNotFound {
+		t.Fatalf("unlinked: %v", err)
+	}
+	if !slices.Equal(must(f.a.Users.FindByID(ctx, m)).Groups, []string{"dev"}) {
+		t.Fatal("the refused batch wrote")
+	}
+}
+
+// Two concurrent batches, each demoting one of the last two admins: they serialise on the admins'
+// row locks, so the second sees the first's result and is refused.
+func TestDirectoryLastAdminUnderConcurrency(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	a := provisioned(t, d, "admin-a", "mcp-admins")
+	b := provisioned(t, d, "admin-b", "mcp-admins")
+
+	// Hold both admin rows so the two batches start before either can judge.
+	hold, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `select id from identity.users where id = any($1::uuid[]) for update`, []string{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, id := range []string{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: id, Groups: []string{"mcp-users"}}})
+		}()
+	}
+	waitForLockWaiters(t, f, 2)
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	refused := 0
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeLastAdmin {
+			t.Fatalf("unexpected %v", err)
+		}
+		refused++
+	}
+	if refused != 1 {
+		t.Fatalf("refused %d of 2: %v", refused, errs)
+	}
+	admins := 0
+	for _, id := range []string{a, b} {
+		if must(f.a.Users.FindByID(ctx, id)).Role == domain.RoleAdmin {
+			admins++
+		}
+	}
+	if admins != 1 {
+		t.Fatalf("admins left %d", admins)
+	}
+	// Deactivating the one left is refused too.
+	left := a
+	if must(f.a.Users.FindByID(ctx, a)).Role != domain.RoleAdmin {
+		left = b
+	}
+	if err := app.SetDirectoryActive(ctx, d, left, false); err == nil {
+		t.Fatal("deactivated the last admin")
+	}
+}
+
+// waitForLockWaiters waits until n other sessions wait on a lock.
+func waitForLockWaiters(t *testing.T, f disableFixture, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if f.count(t, `select count(*) from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`) >= n {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("fewer than %d sessions waiting on a lock", n)
+}

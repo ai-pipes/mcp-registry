@@ -338,3 +338,54 @@ func (s *Service) ServiceAccountPrincipal(ctx context.Context, id string) (Princ
 func (s *Service) KnownGroups(ctx context.Context, p Principal) ([]string, error) {
 	return app.KnownGroups(ctx, s.d, p)
 }
+
+// DirectoryPerson is a person as an identity provider provisions them through SCIM.
+type DirectoryPerson = app.DirectoryPerson
+
+// DirectoryResult is the person ProvisionDirectoryPerson stored and whether it created them.
+type DirectoryResult = app.DirectoryResult
+
+// DirectoryGroups is a person's whole set of directory groups.
+type DirectoryGroups = app.DirectoryGroups
+
+// DirectoryView is a person as the directory reads them back.
+type DirectoryView = app.DirectoryView
+
+// CodeLastAdmin is the code of the refusal of a directory change that would leave no active admin.
+const CodeLastAdmin = domain.CodeLastAdmin
+
+// ProvisionDirectoryPerson creates the person with that exact subject, or links the existing one
+// (never by email); a service account's subject is refused (service_account).
+func (s *Service) ProvisionDirectoryPerson(ctx context.Context, in DirectoryPerson) (DirectoryResult, error) {
+	return app.ProvisionDirectoryPerson(ctx, s.d, in)
+}
+
+// UpdateDirectoryProfile sets a linked person's name and email (not_found for anyone else).
+func (s *Service) UpdateDirectoryProfile(ctx context.Context, userID, name string, email *string) error {
+	return app.UpdateDirectoryProfile(ctx, s.d, userID, name, email)
+}
+
+// ApplyDirectoryGroups replaces the groups of linked people in one transaction, the role and
+// access following the group policy; the whole batch is refused (CodeLastAdmin) when it would leave
+// no active admin.
+func (s *Service) ApplyDirectoryGroups(ctx context.Context, batch []DirectoryGroups) error {
+	return app.ApplyDirectoryGroups(ctx, s.d, batch)
+}
+
+// SetDirectoryActive sets a linked person's directory flag: deactivating disables them (the whole
+// disable), activating enables them unless an admin blocked them; refused (CodeLastAdmin) when it
+// would leave no active admin.
+func (s *Service) SetDirectoryActive(ctx context.Context, userID string, active bool) error {
+	return app.SetDirectoryActive(ctx, s.d, userID, active)
+}
+
+// DirectoryPersonOf reads a person for the directory (not_found for a service account or an
+// unknown id).
+func (s *Service) DirectoryPersonOf(ctx context.Context, userID string) (DirectoryView, error) {
+	return app.DirectoryPersonOf(ctx, s.d, userID)
+}
+
+// DirectoryPersonBySub reads the person with that exact subject; nil when there is none.
+func (s *Service) DirectoryPersonBySub(ctx context.Context, sub string) (*DirectoryView, error) {
+	return app.DirectoryPersonBySub(ctx, s.d, sub)
+}

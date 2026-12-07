@@ -207,26 +207,7 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
-			return err
-		}
-		// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
-		// unredeemed codes: the person's row is locked (by the update above) before either, the
-		// order Redeem takes them in too. A Redeem that locked the person first has committed its
-		// chain by now, so this delete sees it.
-		if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
-			return err
-		}
-		if err := outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)}); err != nil {
+		if err := endAccess(ctx, tx, id, by, now, at); err != nil {
 			return err
 		}
 		return auditlog.Append(ctx, tx, audit)
@@ -238,6 +219,34 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 		return false, err
 	}
 	return true, nil
+}
+
+// endAccess is the rest of disabling the person id, on tx after the update that set the flag
+// (which locked the row): their sessions and login links deleted, their live tokens revoked at now
+// (revoked_at of earlier revocations stays), their OAuth chains and codes deleted, and the event
+// identity.user_disabled (by, at: the database's now() of the transaction; an empty by is left out)
+// appended to the outbox.
+func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time) error {
+	if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
+		return err
+	}
+	// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
+	// unredeemed codes: the person's row is locked (by the update before) before either, the order
+	// Redeem takes them in too. A Redeem that locked the person first has committed its chain by
+	// now, so this delete sees it.
+	if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
+		return err
+	}
+	return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
 }
 
 // TouchLastLogin records a sign-in and lifts a suspension in the same statement, with the audit

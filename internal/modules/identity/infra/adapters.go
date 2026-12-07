@@ -11,6 +11,7 @@ import (
 type Adapters struct {
 	Users           app.UserRepository
 	Groups          app.GroupRepository
+	Directory       app.DirectoryRepository
 	Tokens          app.TokenRepository
 	Sessions        app.SessionRepository
 	PendingLogins   app.PendingLoginRepository
@@ -41,6 +42,7 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 	return Adapters{
 		Users:           &pgUserRepository{pool},
 		Groups:          &pgGroupRepository{pool},
+		Directory:       &pgDirectoryRepository{pool},
 		Tokens:          &pgTokenRepository{pool},
 		Sessions:        &pgSessionRepository{pool: pool, batch: kernel.RetentionBatch},
 		PendingLogins:   &pgPendingLoginRepository{pool},

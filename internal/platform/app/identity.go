@@ -91,7 +91,7 @@ func newIdentityWiring(rt Runtime) identityWiring {
 func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProvider) identityWiring {
 	cfg := rt.Config
 	deps := idapp.Deps{
-		Users: pg.Users, Groups: pg.Groups, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
+		Users: pg.Users, Groups: pg.Groups, Directory: pg.Directory, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
 		LoginLinks: pg.LoginLinks, OAuth: pg.OAuth, OIDC: provider,
 		Policy:       domain.GroupPolicy{LoginGroup: cfg.OIDCLoginGroup, AdminGroup: cfg.OIDCAdminGroup},
 		Hasher:       pg.Hasher,
