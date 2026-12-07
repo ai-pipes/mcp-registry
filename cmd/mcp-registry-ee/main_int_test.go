@@ -141,3 +141,29 @@ func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 		delete(env, name)
 	}
 }
+
+// A known command of the edition given wrong arguments prints only its own usage and the hint
+// line (decided cli-own-usage), like a core command.
+func TestAnEnterpriseCommandsBadArgumentsPrintItsOwnUsage(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL": pgtest.StartURL(t),
+		"PUBLIC_URL":   "http://localhost:3000",
+		"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+	}
+	ed := eeapp.Edition()
+	ed.Version = "9.9.9-test"
+	for _, args := range [][]string{{"create-scim-token", "--foo"}, {"list-scim-tokens", "x"}, {"revoke-scim-token"}} {
+		var out, errOut bytes.Buffer
+		code := entry.Run(context.Background(), ed, args, env, strings.NewReader(""), &out, &errOut)
+		got := errOut.String()
+		if code != 2 || out.Len() != 0 || !strings.HasPrefix(got, "error: ") || !strings.Contains(got, "\nUsage: mcp-registry\n  "+args[0]) ||
+			!strings.HasSuffix(got, "Run \"mcp-registry help\" to see every command.\n") {
+			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out.String(), got)
+		}
+		for _, other := range []string{"create-user", "license", "create-scim-token", "list-scim-tokens", "revoke-scim-token"} {
+			if other != args[0] && strings.Contains(got, other) {
+				t.Errorf("%v: the usage names %s: %q", args, other, got)
+			}
+		}
+	}
+}
