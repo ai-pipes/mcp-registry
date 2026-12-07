@@ -177,6 +177,9 @@ type AuditFor[T any] = kernel.AuditFor[T]
 // UserRepository stores people and service accounts.
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
+	// FindByIDs reads the users of ids in one read, in no particular order; unknown ids (and ids
+	// that are not UUIDs) are left out, a repeated id is read once.
+	FindByIDs(ctx context.Context, ids []string) ([]domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role (with
 	// in.DirectoryMode a directory-managed person keeps name, email, groups and AccessSuspendedAt:

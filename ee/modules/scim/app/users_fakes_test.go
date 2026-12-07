@@ -152,6 +152,19 @@ func (f *fakePeople) DirectoryPersonOf(_ context.Context, userID string) (identi
 	return p.view, nil
 }
 
+func (f *fakePeople) DirectoryPeopleOf(_ context.Context, ids []string) (map[string]identity.DirectoryView, error) {
+	if err := f.call("people"); err != nil {
+		return nil, err
+	}
+	out := map[string]identity.DirectoryView{}
+	for _, id := range ids {
+		if p := f.people[id]; p != nil && !p.service {
+			out[id] = p.view
+		}
+	}
+	return out, nil
+}
+
 func (f *fakePeople) DirectoryPersonBySub(_ context.Context, sub string) (*identity.DirectoryView, error) {
 	if err := f.call("bySub"); err != nil {
 		return nil, err

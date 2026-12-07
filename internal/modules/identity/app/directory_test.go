@@ -302,6 +302,27 @@ func TestSetDirectoryActive(t *testing.T) {
 	_ = wantCode(t, app.SetDirectoryActive(ctx, f.Deps, "nobody", false), domain.CodeNotFound)
 }
 
+// DirectoryPeopleOf reads several people at once: persons only, by id; service accounts and unknown
+// ids are left out.
+func TestDirectoryPeopleOfReadsPersonsOnly(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	f.linked("m", "mcp-users")
+	f.seed(domain.User{ID: "p", OIDCSub: "sub-p", Name: "P", Role: domain.RoleMember, DirectoryActive: true})
+	f.seed(domain.User{ID: "svc", OIDCSub: "svc-x", Kind: domain.KindService})
+	got, err := app.DirectoryPeopleOf(ctx, f.Deps, []string{"m", "svc", "nobody", "p"})
+	if err != nil || len(got) != 2 || !got["m"].DirectoryManaged || got["m"].Sub != "sub-m" || got["p"].DirectoryManaged || got["p"].UserID != "p" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err := app.DirectoryPeopleOf(ctx, f.Deps, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("none: %#v %v", got, err)
+	}
+	failing := withFaults(f.Deps, faults{"users.FindByIDs": true})
+	if _, err := app.DirectoryPeopleOf(ctx, failing, []string{"m"}); !errors.Is(err, errBoom) {
+		t.Fatalf("store failure: %v", err)
+	}
+}
+
 func TestDirectoryReads(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture()

@@ -116,10 +116,19 @@ func ListGroups(ctx context.Context, d Deps, filter string, page domain.Page, me
 // sets go to identity as ONE batch. The ee_scim transaction commits only after identity accepted
 // the batch; a refusal (the last admin, say) rolls it back, so nothing is written on either side.
 //
-// Identity commits first: if the ee_scim commit then fails, identity holds sets ee_scim does not
-// record. The next write of any group touching those people, or the identity provider's retry of
-// the request, recomputes their sets from ee_scim whole and sends them again, so the two converge;
-// a set identity already holds is a no-op there, so the recompute is idempotent.
+// The people's identity state (linked or not) is read in ONE batch before the transaction opens
+// (prefetch, judged on the Group as stored then); only someone the write touches that this read
+// did not cover (another write changed the Group meanwhile) is read inside it, again in one batch.
+// The final guard stays identity's: a person unlinked after either read makes the batch not_found,
+// an unknown member.
+//
+// Identity commits first. Once it has answered, the store commits on a context detached from the
+// request's (GroupStore.Write), so an identity provider that hangs up does not leave identity
+// holding sets ee_scim does not record. If the ee_scim commit still fails (the database, its own
+// bound), the guaranteed convergence is the identity provider's retry of the request (it got no
+// success): the retry recomputes the people's sets from ee_scim whole and sends them again; so
+// does the next write of any group touching them. A set identity already holds is a no-op there,
+// so the recompute is idempotent.
 func writeGroup(ctx context.Context, d Deps, id string, plan func(stored *GroupRecord) (*domain.GroupResource, error)) (GroupView, error) {
 	if id != "" {
 		if !domain.IsResourceID(id) {
@@ -127,8 +136,12 @@ func writeGroup(ctx context.Context, d Deps, id string, plan func(stored *GroupR
 		}
 		id = strings.ToLower(id)
 	}
+	known, err := prefetch(ctx, d, id, plan)
+	if err != nil {
+		return GroupView{}, groupRefusal(ctx, d, id, err)
+	}
 	var out *GroupRecord
-	err := d.Groups.Write(ctx, func(tx GroupTx) error {
+	err = d.Groups.Write(ctx, func(tx GroupTx) error {
 		var stored *GroupRecord
 		var before *domain.GroupResource
 		if id != "" {
@@ -155,7 +168,7 @@ func writeGroup(ctx context.Context, d Deps, id string, plan func(stored *GroupR
 		if err != nil {
 			return err
 		}
-		batchIDs, err := managed(ctx, d, affected, withRecord, added(before, after))
+		batchIDs, err := managed(ctx, d, known, affected, withRecord, added(before, after))
 		if err != nil {
 			return err
 		}
@@ -213,19 +226,91 @@ func added(before, after *domain.GroupResource) []string {
 	return domain.ChangeBetween(*before, *after).Add
 }
 
+// planned is what plan makes of the Group, normalised, and the people it touches; a copy, so the
+// transaction plans again from the resource as given.
+func planned(stored *GroupRecord, d Deps, plan func(stored *GroupRecord) (*domain.GroupResource, error)) ([]string, error) {
+	var before *domain.GroupResource
+	if stored != nil {
+		before = &stored.Resource
+	}
+	after, err := plan(stored)
+	if err != nil {
+		return nil, err
+	}
+	if after != nil {
+		c := *after
+		c.Members = slices.Clone(after.Members)
+		if err := normalise(&c, groupName(d)); err != nil {
+			return nil, err
+		}
+		after = &c
+	}
+	return domain.AffectedMembers(before, after, groupName(d)), nil
+}
+
+// people are the identity state of some user ids (DirectoryPeopleOf: persons only) and which ids
+// were read, found or not.
+type people struct {
+	views map[string]identity.DirectoryView
+	read  map[string]bool
+}
+
+// readPeople reads ids (those not read yet) in one batch into p.
+func (p *people) readPeople(ctx context.Context, d Deps, ids []string) error {
+	var missing []string
+	for _, id := range ids {
+		if !p.read[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	views, err := d.People.DirectoryPeopleOf(ctx, missing)
+	if err != nil {
+		return err
+	}
+	for _, id := range missing {
+		p.read[id] = true
+		if v, ok := views[id]; ok {
+			p.views[id] = v
+		}
+	}
+	return nil
+}
+
+// prefetch reads, before the transaction, the people the write touches judged on the Group as
+// stored now (read without a lock): one batch. A Group that is gone, or a plan that fails on that
+// read, reads nobody (the transaction decides on the locked row).
+func prefetch(ctx context.Context, d Deps, id string, plan func(stored *GroupRecord) (*domain.GroupResource, error)) (*people, error) {
+	p := &people{views: map[string]identity.DirectoryView{}, read: map[string]bool{}}
+	var stored *GroupRecord
+	if id != "" {
+		var err error
+		if stored, err = d.Groups.ByID(ctx, id); err != nil || stored == nil {
+			return p, err
+		}
+	}
+	affected, err := planned(stored, d, plan)
+	if err != nil {
+		return p, nil
+	}
+	return p, p.readPeople(ctx, d, affected)
+}
+
 // managed are the affected people whose sets this module manages: a SCIM record (withRecord) and a
-// person the directory still links. A member being added without both is an unknown member; one
-// already in the Group or leaving it without both is stale (an admin unlinked them) and left out.
-func managed(ctx context.Context, d Deps, affected, withRecord, adding []string) ([]string, error) {
+// person the directory still links (known, completed here in one batch for anyone it lacks). A
+// member being added without both is an unknown member; one already in the Group or leaving it
+// without both is stale (an admin unlinked them) and left out.
+func managed(ctx context.Context, d Deps, known *people, affected, withRecord, adding []string) ([]string, error) {
+	if err := known.readPeople(ctx, d, affected); err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, uid := range affected {
 		ok := slices.Contains(withRecord, uid)
 		if ok {
-			p, err := linkedPerson(ctx, d, uid)
-			if err != nil {
-				return nil, err
-			}
-			ok = p != nil
+			ok = known.views[uid].DirectoryManaged
 		}
 		switch {
 		case ok:
@@ -268,7 +353,11 @@ func applySets(ctx context.Context, d Deps, tx GroupTx, ids []string) error {
 	}
 	batch := make([]identity.DirectoryGroups, 0, len(ids))
 	for _, uid := range ids {
-		batch = append(batch, identity.DirectoryGroups{UserID: uid, Groups: domain.GroupNames(groups[uid], groupName(d))})
+		names, err := domain.GroupNames(groups[uid], groupName(d))
+		if err != nil {
+			return err
+		}
+		batch = append(batch, identity.DirectoryGroups{UserID: uid, Groups: names})
 	}
 	return d.People.ApplyDirectoryGroups(ctx, batch)
 }

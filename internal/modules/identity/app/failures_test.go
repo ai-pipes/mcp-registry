@@ -35,6 +35,13 @@ func (r faultyUsers) FindByID(c context.Context, id string) (*domain.User, error
 	return r.UserRepository.FindByID(c, id)
 }
 
+func (r faultyUsers) FindByIDs(c context.Context, ids []string) ([]domain.User, error) {
+	if err := r.f.at("users.FindByIDs"); err != nil {
+		return nil, err
+	}
+	return r.UserRepository.FindByIDs(c, ids)
+}
+
 func (r faultyUsers) FindBySub(c context.Context, s string) (*domain.User, error) {
 	if err := r.f.at("users.FindBySub"); err != nil {
 		return nil, err

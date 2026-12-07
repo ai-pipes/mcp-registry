@@ -65,6 +65,19 @@ func (p *people) DirectoryPersonOf(_ context.Context, id string) (identity.Direc
 	return *p.view, nil
 }
 
+func (p *people) DirectoryPeopleOf(_ context.Context, ids []string) (map[string]identity.DirectoryView, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	out := map[string]identity.DirectoryView{}
+	for _, id := range ids {
+		if p.view != nil && id == aliceID {
+			out[id] = *p.view
+		}
+	}
+	return out, nil
+}
+
 func (p *people) DirectoryPersonBySub(context.Context, string) (*identity.DirectoryView, error) {
 	return nil, p.err
 }

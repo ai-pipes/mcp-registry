@@ -9,9 +9,9 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const userColumns = `user_id::text, user_name, coalesce(external_id, ''), created_at, updated_at`
@@ -20,10 +20,10 @@ const userColumns = `user_id::text, user_name, coalesce(external_id, ''), create
 const userNameIndex = "users_user_name_idx"
 
 // PgUsers is app.UserStore over ee_scim.users.
-type PgUsers struct{ pool *pgxpool.Pool }
+type PgUsers struct{ pool DB }
 
 // NewPgUsers builds the User store on pool.
-func NewPgUsers(pool *pgxpool.Pool) *PgUsers { return &PgUsers{pool: pool} }
+func NewPgUsers(pool DB) *PgUsers { return &PgUsers{pool: pool} }
 
 var _ app.UserStore = (*PgUsers)(nil)
 
@@ -62,10 +62,20 @@ func (s *PgUsers) Put(ctx context.Context, rec app.UserRecord) (*app.UserRecord,
 	return stored, err
 }
 
-// Delete removes the record of a user id (nothing when there is none).
+// Delete removes the record of a user id and the user's memberships (nothing when there is
+// none), in one transaction. The record goes first: its row lock is what a group write takes
+// (LockUsers) before it touches memberships, so the two serialise in that order and never
+// deadlock. group_members has no foreign key to users, so this is what keeps a removed record's
+// memberships from being answered; a person unlinked in identity whose record is not deleted yet
+// (that happens when the module next sees them) still shows as a member until then.
 func (s *PgUsers) Delete(ctx context.Context, userID string) error {
-	_, err := s.pool.Exec(ctx, `delete from ee_scim.users where user_id = $1`, userID)
-	return err
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `delete from ee_scim.users where user_id = $1`, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `delete from ee_scim.group_members where user_id = $1`, userID)
+		return err
+	})
 }
 
 // filterSQL is the condition of a list filter and its argument: userName without case (the

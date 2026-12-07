@@ -7,12 +7,13 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 )
 
 // The SCIM ports are the real SHA-256 and crypto/rand: a token's hash is the hex SHA-256 of its
 // value, and 32 random bytes are 43 base64url characters.
 func TestSCIMDepsUseSHA256AndCryptoRandom(t *testing.T) {
-	d := scimDeps(app.Runtime{Clock: kernel.SystemClock{}, Metrics: kernel.NoMetrics})
+	d := scimDeps(app.Runtime{Clock: kernel.SystemClock{}, Metrics: kernel.NoMetrics}, newSCIMPool(config.Config{}))
 	if got := d.Hasher.Hex("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Errorf("Hex = %s", got)
 	}

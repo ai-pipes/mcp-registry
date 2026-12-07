@@ -76,6 +76,8 @@ type fakeGroups struct {
 	failOn   string
 	locked   [][]string // what LockUsers was asked, per call
 	writes   int        // committed writes
+	// beforeWrite runs as Write begins, before the transaction's copy (a concurrent write).
+	beforeWrite func()
 }
 
 func newGroups(users *fakeUsers) *fakeGroups {
@@ -138,6 +140,9 @@ func (s *fakeGroups) List(_ context.Context, f *domain.Filter, offset, limit int
 }
 
 func (s *fakeGroups) Write(_ context.Context, fn func(tx GroupTx) error) error {
+	if s.beforeWrite != nil {
+		s.beforeWrite()
+	}
 	if err := s.fail("write"); err != nil {
 		return err
 	}

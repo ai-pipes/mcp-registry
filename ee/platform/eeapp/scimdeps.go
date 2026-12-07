@@ -10,16 +10,17 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 )
 
-// scimDeps are the SCIM module's ports over the runtime: its token, User and Group stores in ee_scim, the
+// scimDeps are the SCIM module's ports over the runtime: its token, User and Group stores in
+// ee_scim on scim (the module's own pool, newSCIMPool, never the runtime's: see scimPool), the
 // runtime's audit log (for refusals that write nothing), the core's SHA-256 and crypto/rand
 // implementations (the edition's modules import no crypto), and the failed-authentication limiter
 // scim_auth, counted in identity.rate_limits like the core's token_auth so every replica shares one
 // budget per client address. People (identity's root package) is set where the core is known.
-func scimDeps(rt app.Runtime) scimapp.Deps {
+func scimDeps(rt app.Runtime, scim sciminfra.DB) scimapp.Deps {
 	return scimapp.Deps{
-		Tokens:      sciminfra.NewPgTokens(rt.Pool),
-		Users:       sciminfra.NewPgUsers(rt.Pool),
-		Groups:      sciminfra.NewPgGroups(rt.Pool),
+		Tokens:      sciminfra.NewPgTokens(scim),
+		Users:       sciminfra.NewPgUsers(scim),
+		Groups:      sciminfra.NewPgGroups(scim),
 		Audit:       rt.Audit,
 		Hasher:      idinfra.NewSHA256Hasher(),
 		Random:      idinfra.NewCryptoRandom(),

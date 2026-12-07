@@ -51,6 +51,33 @@ func (r *pgUserRepository) FindByID(ctx context.Context, id string) (*domain.Use
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where id = $1`, id)))
 }
 
+// FindByIDs reads the users of ids in one statement; ids that are not UUIDs are never sent.
+func (r *pgUserRepository) FindByIDs(ctx context.Context, ids []string) ([]domain.User, error) {
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if isUUID(id) {
+			valid = append(valid, id)
+		}
+	}
+	out := []domain.User{}
+	if len(valid) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users where id = any($1::uuid[]) order by id`, valid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.User, error) {
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where oidc_sub = $1`, sub)))
 }

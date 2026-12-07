@@ -408,7 +408,7 @@ func TestGroupStoreFailuresAreReturned(t *testing.T) {
 func TestPeopleFailuresWhileCheckingMembersAreReturned(t *testing.T) {
 	s := newGroupsSetup()
 	ann := s.member(t, "ann")
-	s.people.failOn, s.people.failWith = "of", errDown
+	s.people.failOn, s.people.failWith = "people", errDown
 	if _, err := CreateGroup(s.ctx, s.d, domain.GroupResource{DisplayName: "x", Members: []string{ann}}); !errors.Is(err, errDown) {
 		t.Fatalf("got %v", err)
 	}
@@ -427,4 +427,77 @@ func TestPatchGroupRefusesABadPatchAndAnUnknownGroup(t *testing.T) {
 	wantErr(t, err, 400, domain.ScimTypeInvalidValue)
 	_, err = CreateGroup(s.ctx, s.d, domain.GroupResource{DisplayName: " "})
 	wantErr(t, err, 400, domain.ScimTypeInvalidValue)
+}
+
+// The members' identity state is read in one batch before the ee_scim transaction opens: no
+// per-member read, and nothing of identity is read while the transaction holds its connection
+// unless the group changed meanwhile.
+func TestAGroupWriteReadsTheMembersInOneBatchBeforeItsTransaction(t *testing.T) {
+	s := newGroupsSetup()
+	ann, bob := s.member(t, "ann"), s.member(t, "bob")
+	sales := s.mustCreateGroup(t, domain.GroupResource{DisplayName: "Sales", Members: []string{ann}})
+	s.people.calls = nil
+	var atWrite []string
+	s.groups.beforeWrite = func() { atWrite = slices.Clone(s.people.calls) }
+	s.mustPatchGroup(t, sales.ID, []domain.PatchOp{{Op: "replace", Path: "displayName", Value: "Sales EU"}, memberOp("add", bob)})
+	if !reflect.DeepEqual(atWrite, []string{"people"}) || !reflect.DeepEqual(s.people.calls, []string{"people", "groups"}) {
+		t.Fatalf("before the transaction %v, in all %v", atWrite, s.people.calls)
+	}
+	if !reflect.DeepEqual(s.groupsOf(ann), []string{"Sales EU"}) || !reflect.DeepEqual(s.groupsOf(bob), []string{"Sales EU"}) {
+		t.Fatalf("ann %v bob %v", s.groupsOf(ann), s.groupsOf(bob))
+	}
+	// A create reads the members it names, a bad patch or an unknown group reads nobody.
+	s.people.calls = nil
+	s.mustCreateGroup(t, domain.GroupResource{DisplayName: "Ops", Members: []string{ann}})
+	if !reflect.DeepEqual(s.people.calls, []string{"people", "groups"}) {
+		t.Fatalf("create %v", s.people.calls)
+	}
+	s.people.calls = nil
+	if _, err := PatchGroup(s.ctx, s.d, sales.ID, []domain.PatchOp{{Op: "remove", Path: "displayName"}}); err == nil {
+		t.Fatal("a bad patch was accepted")
+	}
+	_, err := PatchGroup(s.ctx, s.d, "0b8f9c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f", []domain.PatchOp{memberOp("add", ann)})
+	wantErr(t, err, 404, "")
+	if len(s.people.calls) != 0 {
+		t.Fatalf("read %v", s.people.calls)
+	}
+}
+
+// A member the batch before the transaction did not know (another write added them meanwhile) is
+// read in the transaction, again in one batch.
+func TestAMemberAddedMeanwhileIsReadInTheTransaction(t *testing.T) {
+	s := newGroupsSetup()
+	ann, bob := s.member(t, "ann"), s.member(t, "bob")
+	sales := s.mustCreateGroup(t, domain.GroupResource{DisplayName: "Sales", Members: []string{ann}})
+	s.people.calls = nil
+	s.groups.beforeWrite = func() { s.groups.rows[sales.ID].Resource.Members = sorted(ann, bob) }
+	s.mustPatchGroup(t, sales.ID, []domain.PatchOp{{Op: "replace", Path: "displayName", Value: "Sales EU"}})
+	if !reflect.DeepEqual(s.people.calls, []string{"people", "people", "groups"}) || !reflect.DeepEqual(s.groupsOf(bob), []string{"Sales EU"}) {
+		t.Fatalf("calls %v bob %v", s.people.calls, s.groupsOf(bob))
+	}
+	// That read failing is the error, nothing written.
+	s.groups.rows[sales.ID].Resource.Members = sorted(ann)
+	s.groups.beforeWrite = func() {
+		s.groups.rows[sales.ID].Resource.Members = sorted(ann, bob)
+		s.people.failOn, s.people.failWith = "people", errDown
+	}
+	writes := s.groups.writes
+	if _, err := PatchGroup(s.ctx, s.d, sales.ID, []domain.PatchOp{{Op: "replace", Path: "displayName", Value: "Sales DE"}}); !errors.Is(err, errDown) || s.groups.writes != writes {
+		t.Fatalf("got %v, writes %d", err, s.groups.writes-writes)
+	}
+}
+
+// A group without a name under the source (a row stored before the check) refuses the write of
+// any group its members are in; identity is not asked.
+func TestAMemberOfANamelessGroupIsRefused(t *testing.T) {
+	s := newGroupsSetup()
+	ann := s.member(t, "ann")
+	ops := s.mustCreateGroup(t, domain.GroupResource{DisplayName: "Ops", Members: []string{ann}})
+	s.groups.rows[ops.ID].Resource.DisplayName = " "
+	batches := len(s.people.batches)
+	_, err := CreateGroup(s.ctx, s.d, domain.GroupResource{DisplayName: "Sales", Members: []string{ann}})
+	wantErr(t, err, 400, domain.ScimTypeInvalidValue)
+	if len(s.people.batches) != batches {
+		t.Fatal("identity was asked")
+	}
 }

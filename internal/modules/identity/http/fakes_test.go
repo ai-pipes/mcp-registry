@@ -165,6 +165,16 @@ func (r fakeUsers) FindByID(_ context.Context, id string) (*domain.User, error) 
 	return nil, nil
 }
 
+func (r fakeUsers) FindByIDs(_ context.Context, ids []string) ([]domain.User, error) {
+	out := []domain.User{}
+	for _, u := range r.s.users {
+		if slices.Contains(ids, u.ID) {
+			out = append(out, *u)
+		}
+	}
+	return out, nil
+}
+
 func (r fakeUsers) FindBySub(_ context.Context, sub string) (*domain.User, error) {
 	for _, u := range r.s.users {
 		if u.OIDCSub == sub {

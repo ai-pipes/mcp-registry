@@ -15,6 +15,11 @@ func DisplayNameTaken() Error {
 	return Error{Status: 409, ScimType: ScimTypeUniqueness, Detail: "displayName is already taken"}
 }
 
+// ExternalIDTaken is the 409 of an externalId another Group holds (compared without case).
+func ExternalIDTaken() Error {
+	return Error{Status: 409, ScimType: ScimTypeUniqueness, Detail: "externalId is already taken"}
+}
+
 // UnknownMember is the 400 of a member that is not a provisioned User (it names no value).
 func UnknownMember() Error { return badRequest(ScimTypeInvalidValue, "unknown member") }
 
@@ -72,16 +77,21 @@ func AffectedMembers(before, after *GroupResource, source string) []string {
 }
 
 // GroupNames are the names the groups give their members under source, distinct and sorted (never
-// nil): a person's whole set of directory groups.
-func GroupNames(groups []GroupResource, source string) []string {
+// nil): a person's whole set of directory groups. A group whose name is empty (blank) is a 400
+// invalidValue: identity never gets an empty group name.
+func GroupNames(groups []GroupResource, source string) ([]string, error) {
 	names := make([]string, 0, len(groups))
 	for _, g := range groups {
-		names = append(names, GroupNameOf(g, source))
+		n := GroupNameOf(g, source)
+		if strings.TrimSpace(n) == "" {
+			return nil, badRequest(ScimTypeInvalidValue, "a group of a member has no name")
+		}
+		names = append(names, n)
 	}
 	if out := distinctSorted(names); out != nil {
-		return out
+		return out, nil
 	}
-	return []string{}
+	return []string{}, nil
 }
 
 func distinctSorted(in []string) []string {

@@ -13,8 +13,10 @@ import (
 	"sync"
 	"testing"
 
+	scimapp "github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
 	scimhttp "github.com/ai-pipes/mcp-registry/ee/modules/scim/http"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	iddomain "github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
 
@@ -236,5 +238,109 @@ func TestSCIMConcurrentPatchesOfTwoGroupsKeepBothNames(t *testing.T) {
 				t.Fatalf("round %d: %v lacks %s", round, groups, name)
 			}
 		}
+	}
+}
+
+// cancelAfterGroups is identity's directory whose ApplyDirectoryGroups cancels the request once
+// identity answered: the identity provider hanging up right after identity committed.
+type cancelAfterGroups struct {
+	scimapp.People
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterGroups) ApplyDirectoryGroups(ctx context.Context, batch []identity.DirectoryGroups) error {
+	err := c.People.ApplyDirectoryGroups(ctx, batch)
+	c.cancel()
+	return err
+}
+
+// Once identity has accepted the batch, the ee_scim transaction commits even when the request's
+// context ends: the two sides stay in step without waiting for the provider's retry.
+func TestSCIMGroupWriteCommitsAfterIdentityAnsweredThoughTheRequestEnds(t *testing.T) {
+	s := newSCIMUsers(t)
+	u := s.scimUser(t, "u")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.d.People = cancelAfterGroups{People: s.d.People, cancel: cancel}
+	s.h = routes(s.d)
+	code, g := s.doCtx(ctx, t, http.MethodPost, scimhttp.GroupsPath, groupJSON("late", "", u))
+	if ctx.Err() == nil {
+		t.Fatal("the request was not cancelled")
+	}
+	s.wantPerson(t, u, "member", "late")
+	if n := s.count(t, `select count(*) from ee_scim.groups g join ee_scim.group_members m on m.group_id = g.id
+		where g.display_name = 'late' and m.user_id = $1`, u); n != 1 || code != 201 {
+		t.Fatalf("ee_scim rows %d, answer %d %v", n, code, g)
+	}
+}
+
+// A User's record removed takes its memberships with it, and a membership whose User has no
+// record (a row left from before) is not answered.
+func TestSCIMGroupsAnswerNoMemberWithoutARecord(t *testing.T) {
+	s := newSCIMUsers(t)
+	ctx := context.Background()
+	u, v, w := s.scimUser(t, "u"), s.scimUser(t, "v"), s.scimUser(t, "w")
+	code, g := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("team", "", u, v, w))
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, g)
+	}
+	id := g["id"].(string)
+	if err := s.d.Users.Delete(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(t, `select count(*) from ee_scim.group_members where user_id = $1`, u); n != 0 {
+		t.Errorf("memberships of a deleted record: %d", n)
+	}
+	if _, err := s.pool.Exec(ctx, `delete from ee_scim.users where user_id = $1`, v); err != nil {
+		t.Fatal(err)
+	}
+	code, g = s.do(t, http.MethodGet, scimhttp.GroupsPath+"/"+id, "")
+	if code != 200 || len(g["members"].([]any)) != 1 || g["members"].([]any)[0].(map[string]any)["value"] != w {
+		t.Fatalf("get: %d %v", code, g)
+	}
+	code, l := s.do(t, http.MethodGet, scimhttp.GroupsPath, "")
+	if code != 200 || len(l["Resources"].([]any)[0].(map[string]any)["members"].([]any)) != 1 {
+		t.Fatalf("list: %d %v", code, l)
+	}
+}
+
+// Two creates of one displayName at once: the unique index decides, one 201 and one 409.
+func TestSCIMConcurrentCreatesOfOneDisplayName(t *testing.T) {
+	s := newSCIMUsers(t)
+	for round := range 6 {
+		var wg sync.WaitGroup
+		codes := make([]int, 2)
+		start := make(chan struct{})
+		for i := range codes {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				codes[i], _ = s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON(fmt.Sprintf("Dup-%d", round), ""))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		slices.Sort(codes)
+		if !slices.Equal(codes, []int{201, 409}) {
+			t.Fatalf("round %d: %v", round, codes)
+		}
+	}
+}
+
+// externalId is unique without case among the groups that have one.
+func TestSCIMGroupExternalIDIsUnique(t *testing.T) {
+	s := newSCIMUsers(t)
+	if code, g := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("A", "x1")); code != 201 {
+		t.Fatalf("create: %d %v", code, g)
+	}
+	if code, g := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("B", "")); code != 201 {
+		t.Fatalf("create without: %d %v", code, g)
+	}
+	if code, g := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("C", "")); code != 201 {
+		t.Fatalf("create another without: %d %v", code, g)
+	}
+	if code, e := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("D", "X1")); code != 409 || e["scimType"] != "uniqueness" {
+		t.Fatalf("taken externalId: %d %v", code, e)
 	}
 }

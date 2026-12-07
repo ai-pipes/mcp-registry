@@ -12,16 +12,15 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const tokenColumns = `id::text, name, hash, created_at, last_used_at, revoked_at` //nolint:gosec // G101: a column list, not a credential
 
 // PgTokens is app.TokenStore over ee_scim.tokens.
-type PgTokens struct{ pool *pgxpool.Pool }
+type PgTokens struct{ pool DB }
 
 // NewPgTokens builds the token store on pool.
-func NewPgTokens(pool *pgxpool.Pool) *PgTokens { return &PgTokens{pool: pool} }
+func NewPgTokens(pool DB) *PgTokens { return &PgTokens{pool: pool} }
 
 var _ app.TokenStore = (*PgTokens)(nil)
 

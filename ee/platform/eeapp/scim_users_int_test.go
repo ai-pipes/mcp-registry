@@ -51,6 +51,18 @@ func routes(d scimapp.Deps) http.Handler {
 func newSCIMUsers(t *testing.T) *scimUsers {
 	t.Helper()
 	pool := eeDatabase(t)
+	own, err := pgxpool.New(context.Background(), pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(own.Close)
+	return newSCIMUsersWith(t, pool, func(rt app.Runtime) scimapp.Deps { return scimDeps(rt, own) })
+}
+
+// newSCIMUsersWith is newSCIMUsers on pool (identity's and the audit's), the SCIM ports built by
+// scim from the runtime.
+func newSCIMUsersWith(t *testing.T, pool *pgxpool.Pool, scim func(app.Runtime) scimapp.Deps) *scimUsers {
+	t.Helper()
 	clock := kernel.SystemClock{}
 	auditLog := audit.NewPgAuditLog(pool)
 	pg := idinfra.NewPg(pool, clock)
@@ -64,14 +76,20 @@ func newSCIMUsers(t *testing.T) *scimUsers {
 	}
 	service := identity.New(id, identity.Options{})
 	service.EnableDirectoryMode()
-	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics, Audit: auditLog})
+	d := scim(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics, Audit: auditLog})
 	d.People = service
 	return &scimUsers{pool: pool, id: id, d: d, h: routes(d)}
 }
 
 func (s *scimUsers) do(t *testing.T, method, target, body string) (int, map[string]any) {
 	t.Helper()
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	return s.doCtx(context.Background(), t, method, target, body)
+}
+
+// doCtx is do with the request's context ctx.
+func (s *scimUsers) doCtx(ctx context.Context, t *testing.T, method, target, body string) (int, map[string]any) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	r.Header.Set("Content-Type", scimhttp.ContentType)
 	w := httptest.NewRecorder()
 	s.h.ServeHTTP(w, r)

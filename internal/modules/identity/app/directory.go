@@ -220,6 +220,22 @@ func DirectoryPersonOf(ctx context.Context, deps Deps, userID string) (Directory
 	return directoryView(*u), nil
 }
 
+// DirectoryPeopleOf reads several people (linked or not) for the directory in one read, by user id:
+// service accounts and unknown ids are left out (never nil).
+func DirectoryPeopleOf(ctx context.Context, deps Deps, ids []string) (map[string]DirectoryView, error) {
+	users, err := deps.Users.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]DirectoryView, len(users))
+	for _, u := range users {
+		if !domain.IsServiceAccount(&u) {
+			out[u.ID] = directoryView(u)
+		}
+	}
+	return out, nil
+}
+
 // DirectoryPersonBySub reads the person with that exact subject; nil when there is none (or it is
 // a service account's).
 func DirectoryPersonBySub(ctx context.Context, deps Deps, sub string) (*DirectoryView, error) {

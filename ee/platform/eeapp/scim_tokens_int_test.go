@@ -49,7 +49,7 @@ func (c *movableClock) add(d time.Duration) {
 func TestSCIMTokensOnPostgres(t *testing.T) {
 	pool := eeDatabase(t)
 	clock := &movableClock{t: time.Now().UTC().Truncate(time.Second)}
-	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics})
+	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics}, pool)
 	ctx := kernel.WithAuditVia(context.Background(), kernel.AuditViaCLI)
 
 	tok, err := scimapp.CreateToken(ctx, d, "entra")
@@ -153,7 +153,7 @@ func TestSCIMTokensOnPostgres(t *testing.T) {
 func TestSCIMAuthFailuresAreLimitedInPostgres(t *testing.T) {
 	pool := eeDatabase(t)
 	clock := &movableClock{t: time.Now().UTC().Truncate(time.Second)}
-	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics})
+	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics}, pool)
 	ctx := context.Background()
 	bad := kernel.NewSecret("sk_not-a-scim-token")
 	for i := 1; i <= 31; i++ {

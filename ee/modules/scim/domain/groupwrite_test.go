@@ -16,6 +16,7 @@ func TestTheGroupRefusalsCarryTheirStatusAndType(t *testing.T) {
 	}{
 		{GroupNotFound(), 404, ""},
 		{DisplayNameTaken(), 409, ScimTypeUniqueness},
+		{ExternalIDTaken(), 409, ScimTypeUniqueness},
 		{UnknownMember(), 400, ScimTypeInvalidValue},
 	} {
 		if c.e.Status != c.status || c.e.ScimType != c.scimType || c.e.Detail == "" {
@@ -104,13 +105,26 @@ func TestGroupNamesAreDistinctAndSorted(t *testing.T) {
 		{DisplayName: "Ops"},
 		{DisplayName: "Sales2", ExternalID: "b"},
 	}
-	if got := GroupNames(groups, GroupNameDisplayName); !reflect.DeepEqual(got, []string{"Eng", "Ops", "Sales", "Sales2"}) {
-		t.Fatalf("displayName: %v", got)
+	if got, err := GroupNames(groups, GroupNameDisplayName); err != nil || !reflect.DeepEqual(got, []string{"Eng", "Ops", "Sales", "Sales2"}) {
+		t.Fatalf("displayName: %v %v", got, err)
 	}
-	if got := GroupNames(groups, GroupNameExternalID); !reflect.DeepEqual(got, []string{"Ops", "a", "b"}) {
-		t.Fatalf("externalId: %v", got)
+	if got, err := GroupNames(groups, GroupNameExternalID); err != nil || !reflect.DeepEqual(got, []string{"Ops", "a", "b"}) {
+		t.Fatalf("externalId: %v %v", got, err)
 	}
-	if got := GroupNames(nil, GroupNameDisplayName); got == nil || len(got) != 0 {
-		t.Fatalf("none: %#v", got)
+	if got, err := GroupNames(nil, GroupNameDisplayName); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("none: %#v %v", got, err)
+	}
+}
+
+// A group that would give its members an empty name is refused (400 invalidValue), never sent.
+func TestGroupNamesRefuseAnEmptyName(t *testing.T) {
+	for _, g := range []GroupResource{{DisplayName: ""}, {DisplayName: " \t"}, {DisplayName: " ", ExternalID: " "}} {
+		for _, source := range []string{GroupNameDisplayName, GroupNameExternalID} {
+			_, err := GroupNames([]GroupResource{{DisplayName: "Ops"}, g}, source)
+			var e Error
+			if !errors.As(err, &e) || e.Status != 400 || e.ScimType != ScimTypeInvalidValue {
+				t.Errorf("%+v under %s: %v", g, source, err)
+			}
+		}
 	}
 }

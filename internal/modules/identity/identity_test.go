@@ -36,6 +36,16 @@ func (u users) FindByID(_ context.Context, id string) (*domain.User, error) {
 	}
 	return nil, nil
 }
+
+func (u users) FindByIDs(_ context.Context, ids []string) ([]domain.User, error) {
+	out := []domain.User{}
+	for _, id := range ids {
+		if x := u[id]; x != nil {
+			out = append(out, *x)
+		}
+	}
+	return out, nil
+}
 func (u users) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
 func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	return app.UpsertedUser{}, nil
@@ -490,6 +500,18 @@ func TestServiceAccountPrincipal(t *testing.T) {
 		if de, ok := kernel.AsDomainError(err); !ok || de.Code != "not_found" || err.Error() != "service account not found" {
 			t.Errorf("%s: %v", id, err)
 		}
+	}
+}
+
+func TestDirectoryPeopleOf(t *testing.T) {
+	s := newSetup()
+	s.deps.Users = users{
+		"svc": {ID: "svc", Name: "CI", Kind: domain.KindService},
+		"u1":  {ID: "u1", OIDCSub: "oid-1", Name: "Ann", DirectoryManaged: true},
+	}
+	got, err := identity.New(s.deps, identity.Options{}).DirectoryPeopleOf(context.Background(), []string{"u1", "svc", "gone"})
+	if err != nil || len(got) != 1 || got["u1"].Sub != "oid-1" || !got["u1"].DirectoryManaged {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 

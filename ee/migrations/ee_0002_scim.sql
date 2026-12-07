@@ -6,7 +6,8 @@
 -- groups the directory provisions (the people themselves live in the core's identity module, read
 -- and written through its root package, so no foreign key reaches identity.*); group_members is a
 -- group's member list by user id. userName and a group's displayName are unique without regard to
--- case (SCIM compares them case-insensitively): unique indexes on lower(...).
+-- case (SCIM compares them case-insensitively): unique indexes on lower(...); so is a group's
+-- externalId where it has one (it may name the group in its members' groups, SCIM_GROUP_NAME).
 create schema ee_scim;
 
 create table ee_scim.tokens (
@@ -43,4 +44,5 @@ create table ee_scim.group_members (
 create unique index tokens_live_name_idx on ee_scim.tokens (name) where revoked_at is null;
 create unique index users_user_name_idx on ee_scim.users (lower(user_name));
 create unique index groups_display_name_idx on ee_scim.groups (lower(display_name));
+create unique index groups_external_id_idx on ee_scim.groups (lower(external_id)) where external_id is not null;
 create index group_members_user_idx on ee_scim.group_members (user_id);

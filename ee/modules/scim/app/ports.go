@@ -69,6 +69,9 @@ type People interface {
 	SetDirectoryActive(ctx context.Context, userID string, active bool) error
 	DirectoryPersonOf(ctx context.Context, userID string) (identity.DirectoryView, error)
 	DirectoryPersonBySub(ctx context.Context, sub string) (*identity.DirectoryView, error)
+	// DirectoryPeopleOf reads several people in one read, by user id (persons only; unknown ids
+	// and service accounts are left out).
+	DirectoryPeopleOf(ctx context.Context, ids []string) (map[string]identity.DirectoryView, error)
 	// ApplyDirectoryGroups replaces the whole group sets of several linked people in one
 	// transaction, refused whole (identity.CodeLastAdmin) when it would leave no active admin.
 	ApplyDirectoryGroups(ctx context.Context, batch []identity.DirectoryGroups) error
@@ -93,7 +96,8 @@ type UserStore interface {
 	// Put writes the record of rec.UserID (created or replaced; created_at kept, updated_at now)
 	// and returns it as stored; (nil, nil) when another user holds the userName.
 	Put(ctx context.Context, rec UserRecord) (*UserRecord, error)
-	// Delete removes the record of a user id (nothing when there is none).
+	// Delete removes the record of a user id and the user's group memberships (nothing when there
+	// is none).
 	Delete(ctx context.Context, userID string) error
 	// List is a window of the records filter picks (nil: all), oldest first, and how many it picks
 	// in all; offset counts from 0.
@@ -118,7 +122,8 @@ type GroupStore interface {
 	// first, and how many it picks in all; members says whether to read the members.
 	List(ctx context.Context, filter *domain.Filter, offset, limit int, members bool) ([]GroupRecord, int, error)
 	// Write runs fn in one transaction of ee_scim: committed when fn returns nil, rolled back
-	// otherwise (fn's error is returned).
+	// otherwise (fn's error is returned). The commit does not follow ctx's cancellation (fn
+	// returning nil means identity has accepted the batch); it has a bound of its own.
 	Write(ctx context.Context, fn func(tx GroupTx) error) error
 }
 
@@ -126,9 +131,11 @@ type GroupStore interface {
 type GroupTx interface {
 	// Lock locks the Group's row (for update) and reads it with its members; nil when absent.
 	Lock(ctx context.Context, id string) (*GroupRecord, error)
-	// Insert stores a new Group with its members; nil when another Group holds the displayName.
+	// Insert stores a new Group with its members; nil when another Group holds the displayName,
+	// domain.ExternalIDTaken when another holds the externalId.
 	Insert(ctx context.Context, g domain.GroupResource) (*GroupRecord, error)
-	// Update replaces a Group's names and members; nil when another Group holds the displayName.
+	// Update replaces a Group's names and members; nil when another Group holds the displayName,
+	// domain.ExternalIDTaken when another holds the externalId.
 	Update(ctx context.Context, id string, g domain.GroupResource) (*GroupRecord, error)
 	// Delete removes a Group and its members.
 	Delete(ctx context.Context, id string) error

@@ -6,19 +6,24 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
-	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const groupColumns = `id::text, display_name, coalesce(external_id, ''), created_at, updated_at`
 
 // displayNameIndex is the unique index on lower(display_name); a violation of it is a taken name.
 const displayNameIndex = "groups_display_name_idx"
+
+// externalIDIndex is the unique index on lower(external_id) (where there is one).
+const externalIDIndex = "groups_external_id_idx"
+
+// commitBound limits the commit of a group write, which runs detached from the request (Write).
+const commitBound = 10 * time.Second
 
 // querier is what both the pool and a transaction answer.
 type querier interface {
@@ -27,10 +32,10 @@ type querier interface {
 }
 
 // PgGroups is app.GroupStore over ee_scim.groups and ee_scim.group_members.
-type PgGroups struct{ pool *pgxpool.Pool }
+type PgGroups struct{ pool DB }
 
 // NewPgGroups builds the Group store on pool.
-func NewPgGroups(pool *pgxpool.Pool) *PgGroups { return &PgGroups{pool: pool} }
+func NewPgGroups(pool DB) *PgGroups { return &PgGroups{pool: pool} }
 
 var (
 	_ app.GroupStore = (*PgGroups)(nil)
@@ -48,7 +53,9 @@ func scanGroup(row pgx.Row) (*app.GroupRecord, error) {
 	return &r, nil
 }
 
-// membersOf reads the members of the groups of recs (by user id) into them.
+// membersOf reads the members of the groups of recs (by user id) into them: only users with a
+// record (group_members has no foreign key to ee_scim.users; Users.Delete removes a record's
+// memberships, the join hides any left from before).
 func membersOf(ctx context.Context, q querier, recs []*app.GroupRecord) error {
 	if len(recs) == 0 {
 		return nil
@@ -58,8 +65,9 @@ func membersOf(ctx context.Context, q querier, recs []*app.GroupRecord) error {
 	for i, r := range recs {
 		ids[i], byID[r.ID] = r.ID, r
 	}
-	rows, err := q.Query(ctx, `select group_id::text, user_id::text from ee_scim.group_members
-		where group_id = any($1::uuid[]) order by group_id, user_id`, ids)
+	rows, err := q.Query(ctx, `select m.group_id::text, m.user_id::text from ee_scim.group_members m
+		join ee_scim.users u on u.user_id = m.user_id
+		where m.group_id = any($1::uuid[]) order by m.group_id, m.user_id`, ids)
 	if err != nil {
 		return err
 	}
@@ -134,9 +142,40 @@ func (s *PgGroups) List(ctx context.Context, f *domain.Filter, offset, limit int
 	return out, total, nil
 }
 
-// Write runs fn in one transaction (committed when fn returns nil).
+// Write runs fn in one transaction and commits it when fn returns nil. fn's statements run on ctx;
+// the commit runs on a context detached from ctx's cancellation with its own bound (commitBound):
+// by then identity has answered (and committed), and a request that ended must not lose the
+// ee_scim half. Every rollback (fn's error, a panic, a failed commit) is detached and bounded too,
+// as db.InTx's are.
 func (s *PgGroups) Write(ctx context.Context, fn func(tx app.GroupTx) error) error {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error { return fn(&pgGroupTx{tx: tx}) })
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	rollback := func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBound)
+		defer cancel()
+		_ = tx.Rollback(rctx)
+	}
+	finished := false
+	defer func() {
+		if !finished { // a panic is unwinding through fn
+			rollback()
+		}
+	}()
+	err = fn(&pgGroupTx{tx: tx})
+	finished = true
+	if err != nil {
+		rollback()
+		return err
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitBound)
+	defer cancel()
+	if err := tx.Commit(cctx); err != nil {
+		rollback()
+		return err
+	}
+	return nil
 }
 
 // pgGroupTx is the Group store inside one transaction.
@@ -147,8 +186,9 @@ func (t *pgGroupTx) Lock(ctx context.Context, id string) (*app.GroupRecord, erro
 	return one(ctx, t.tx, `select `+groupColumns+` from ee_scim.groups where id = $1 for update`, id)
 }
 
-// taken runs a statement returning a group row in a savepoint, so a violation of the displayName
-// index (a concurrent write the check could not see) leaves the transaction usable and answers nil.
+// taken runs a statement returning a group row in a savepoint, so a violation of a unique index (a
+// concurrent write the check could not see) leaves the transaction usable: the displayName index
+// answers nil, the externalId index domain.ExternalIDTaken.
 func (t *pgGroupTx) taken(ctx context.Context, sql string, args ...any) (*app.GroupRecord, error) {
 	sp, err := t.tx.Begin(ctx)
 	if err != nil {
@@ -158,8 +198,13 @@ func (t *pgGroupTx) taken(ctx context.Context, sql string, args ...any) (*app.Gr
 	if err != nil {
 		_ = sp.Rollback(ctx)
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == displayNameIndex {
-			return nil, nil
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			switch pgErr.ConstraintName {
+			case displayNameIndex:
+				return nil, nil
+			case externalIDIndex:
+				return nil, domain.ExternalIDTaken()
+			}
 		}
 		return nil, err
 	}

@@ -401,6 +401,12 @@ func (s *Service) DirectoryPersonOf(ctx context.Context, userID string) (Directo
 	return app.DirectoryPersonOf(ctx, s.d, userID)
 }
 
+// DirectoryPeopleOf reads several people for the directory in one read, by user id: service
+// accounts and unknown ids are left out.
+func (s *Service) DirectoryPeopleOf(ctx context.Context, ids []string) (map[string]DirectoryView, error) {
+	return app.DirectoryPeopleOf(ctx, s.d, ids)
+}
+
 // DirectoryPersonBySub reads the person with that exact subject; nil when there is none.
 func (s *Service) DirectoryPersonBySub(ctx context.Context, sub string) (*DirectoryView, error) {
 	return app.DirectoryPersonBySub(ctx, s.d, sub)
