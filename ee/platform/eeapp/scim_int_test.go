@@ -492,6 +492,10 @@ func TestSCIMCredentialsStayApart(t *testing.T) {
 	if m := s.mustSCIM(200, token, "GET", "/scim/v2/ServiceProviderConfig", ""); m["patch"].(map[string]any)["supported"] != true {
 		t.Errorf("discovery: %v", m)
 	}
+	// The bare token (Okta's "HTTP Header" mode may send the field as typed) opens it too.
+	if code, _, _ := s.request("GET", "/scim/v2/Users", "", "Accept", "application/scim+json", "Authorization", token); code != 200 {
+		t.Errorf("a bare token: %d", code)
+	}
 	for _, p := range []string{"/scim", "/scim/v1/Users", "/scim/v2/Unknown"} {
 		if code, body, _ := s.request("GET", p, "", "Accept", "text/html", "Authorization", "Bearer "+token); code != 404 || body == shell {
 			t.Errorf("%s: %d %q", p, code, body)

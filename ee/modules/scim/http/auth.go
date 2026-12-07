@@ -23,9 +23,10 @@ func CallerOf(ctx context.Context) (app.Caller, bool) {
 	return c, ok
 }
 
-// RequireSCIMToken is the guard of /scim/v2: "Authorization: Bearer scim_..." is the only
-// credential; a session cookie is ignored. A missing or malformed header is a 401 SCIM error that
-// is not counted; any other bearer value that is not a live SCIM token (an sk_ or oat_ token
+// RequireSCIMToken is the guard of /scim/v2: the Authorization header is the only credential, as
+// "Bearer scim_..." (the scheme in any case) or the bare token (Okta's "HTTP Header" mode sends the
+// field as the operator typed it); a session cookie is ignored. A missing or malformed header is a
+// 401 SCIM error that is not counted; any other bearer value that is not a live SCIM token (an sk_ or oat_ token
 // included) is a 401 counted against the client address (httpx.ClientIPOf) by the scim_auth
 // limiter, and a locked-out address gets a 429 with Retry-After. A request let through carries the
 // Caller (CallerOf), the audit via scim, and the token's id in the access record (never its value).
@@ -33,7 +34,7 @@ func CallerOf(ctx context.Context) (app.Caller, bool) {
 func RequireSCIMToken(d app.Deps, logger *slog.Logger) httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, ok := bearerToken(r.Header.Get("Authorization"))
+			token, ok := credentialOf(r.Header.Get("Authorization"))
 			if !ok {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeError(w, domain.Unauthorized("bearer token required"))
@@ -57,6 +58,18 @@ func RequireSCIMToken(d app.Deps, logger *slog.Logger) httpx.Middleware {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// credentialOf reads the token of an Authorization header: "Bearer <token>" (bearerToken), else a
+// bare value with no white space in it that is not the scheme alone.
+func credentialOf(header string) (string, bool) {
+	if token, ok := bearerToken(header); ok {
+		return token, true
+	}
+	if header == "" || strings.ContainsAny(header, " \t\r\n") || strings.EqualFold(header, "bearer") {
+		return "", false
+	}
+	return header, true
 }
 
 // bearerToken reads "Bearer <token>": the scheme in any case, then spaces or tabs, then one

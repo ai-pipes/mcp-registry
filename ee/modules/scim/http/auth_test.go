@@ -115,7 +115,7 @@ func bodyOf(t *testing.T, r *http.Response) string {
 }
 
 func TestALiveSCIMTokenIsLetThrough(t *testing.T) {
-	for _, v := range []string{"Bearer " + goodToken, "bearer \t" + goodToken, "BEARER " + goodToken} {
+	for _, v := range []string{"Bearer " + goodToken, "bearer \t" + goodToken, "BEARER " + goodToken, goodToken} {
 		f := newFixture()
 		if r := f.do(v, false); r.StatusCode != http.StatusNoContent {
 			t.Fatalf("%q: %d %s", v, r.StatusCode, bodyOf(t, r))
@@ -136,7 +136,7 @@ func TestNoBearerIsRefusedUncounted(t *testing.T) {
 	for _, c := range []struct {
 		auth   string
 		cookie bool
-	}{{"", false}, {"", true}, {"Basic abc", false}, {"Bearer", false}, {"Bearer ", false}, {"Bearerscim_good", false}, {"Bearer scim_good extra", false}} {
+	}{{"", false}, {"", true}, {"Basic abc", false}, {"Bearer", false}, {"Bearer ", false}, {"bearer", false}, {"Bearer scim_good extra", false}, {goodToken + " extra", false}} {
 		r := f.do(c.auth, c.cookie)
 		if r.StatusCode != 401 || r.Header.Get("Content-Type") != ContentType || r.Header.Get("WWW-Authenticate") != "Bearer" || bodyOf(t, r) != want {
 			t.Errorf("%+v: %d %v", c, r.StatusCode, r.Header)
@@ -160,7 +160,14 @@ func TestOtherBearersAreRefusedAndCounted(t *testing.T) {
 	if r := f.do("Bearer "+goodToken, false); r.StatusCode != 401 {
 		t.Errorf("revoked: %d", r.StatusCode)
 	}
-	if len(f.limiter.hits) != 4 || f.limiter.hits[0] != "2001:db8::1" || f.seen != nil {
+	// A bare value (Okta's "HTTP Header" mode may send the field as typed) is read as the token.
+	for _, v := range []string{"sk_" + strings.Repeat("a", 43), "scim_unknown", "Bearerscim_good"} {
+		r := f.do(v, false)
+		if r.StatusCode != 401 || r.Header.Get("WWW-Authenticate") != `Bearer error="invalid_token"` || bodyOf(t, r) != want {
+			t.Errorf("bare %s: %d %v", v, r.StatusCode, r.Header)
+		}
+	}
+	if len(f.limiter.hits) != 7 || f.limiter.hits[0] != "2001:db8::1" || f.seen != nil {
 		t.Errorf("hits %v passed %v", f.limiter.hits, f.seen)
 	}
 	if strings.Contains(f.logs.String(), "sk_") || strings.Contains(f.logs.String(), "scim_unknown") {
