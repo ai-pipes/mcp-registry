@@ -712,7 +712,7 @@ func TestBootstrapIssuesNothingWhenLinksAreOff(t *testing.T) {
 // A person the directory suspended is refused before any write: the link is spent, the suspension
 // stays, nothing is recorded as restored.
 func TestCompleteLinkLoginRefusesADirectorySuspendedPerson(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	user := person(t, f, "alice", false)
 	link := issue(t, f, "alice")
 	at := f.Clock.Now().Add(-time.Hour)

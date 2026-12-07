@@ -28,6 +28,11 @@ func (w identityWiring) commands() []CLICommand {
       now sends another (OIDC_SUBJECT_CLAIM, SCIM externalId). A <to> already in use, a service
       account and an unknown <from> are errors.
 `, Guard: GuardWarn, Run: w.rekeyUser},
+		{Name: "unlink-user", Usage: `  unlink-user <sub>
+      Take a person back from the identity provider (SCIM): the gateway manages them from now
+      on, as they are (an enabled person stays enabled, a disabled one disabled). The identity
+      provider links them again when it provisions them again.
+`, Guard: GuardWarn, Run: w.unlinkUser},
 		{Name: "create-token", Usage: `  create-token <sub> --name <name> [--days <days>]
       Create an API token for <sub>; prints the token and the claude mcp add command.
       The token expires after <days> days (default and maximum: API_TOKEN_MAX_DAYS).
@@ -125,6 +130,24 @@ func (w identityWiring) rekeyUser(ctx context.Context, cio CLIIO, args []string)
 		return err
 	}
 	out(cio, fmt.Sprintf("rekeyed %s -> %s", from, to))
+	return nil
+}
+
+// unlinkUser is `unlink-user <sub>`: an unknown sub and a person the directory does not keep are
+// not_found (exit 1).
+func (w identityWiring) unlinkUser(ctx context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(1); err != nil {
+		return err
+	}
+	sub := kernel.JSTrim(p.positionals[0])
+	if err := idapp.UnlinkDirectoryPersonBySub(ctx, w.deps, sub); err != nil {
+		return err
+	}
+	out(cio, "unlinked "+sub)
 	return nil
 }
 

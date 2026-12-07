@@ -462,21 +462,59 @@ func TestCLICreateUserOnAnExistingPersonSetsLastLogin(t *testing.T) {
 	}
 }
 
-// create-user with a role flag on a directory-managed person is refused (the role follows the
-// identity provider's groups); without one it changes nothing the provider owns.
-func TestCLICreateUserOfADirectoryManagedPerson(t *testing.T) {
+// create-user on a linked person in the CLI, whose identity runs without the directory mode (the
+// core): the person is the operator's as anyone (a role flag is taken).
+func TestCLICreateUserOfALinkedPersonWithoutTheDirectoryMode(t *testing.T) {
 	e := newCLIEnv(t)
 	e.ok("create-user", "--sub", "linked", "--name", "Directory Name")
 	exec(t, e.url, `update identity.users set directory_managed = true where oidc_sub = 'linked'`)
-	for _, flag := range []string{"--admin", "--member"} {
-		r := e.run("create-user", "--sub", "linked", "--name", "Other", flag)
-		if r.code != 1 || r.stdout != "" || r.stderr != "error: directory_managed: managed by the identity provider: change it there\n" {
-			t.Fatalf("%s: %+v", flag, r)
+	e.ok("create-user", "--sub", "linked", "--name", "Other", "--admin")
+	if got := e.text(`select concat_ws('|', name, role, directory_managed) from identity.users where oidc_sub = 'linked'`); got != "Other|admin|t" {
+		t.Fatalf("row = %s", got)
+	}
+}
+
+// unlink-user <sub>: the mark dropped with user.directory_unlinked {sub, via: cli} and no actor;
+// an unknown sub and an unlinked person are exit 1, a missing sub exit 2. Listed after rekey-user.
+func TestCLIUnlinkUser(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "linked", "--name", "Ann")
+	e.ok("create-user", "--sub", "plain", "--name", "Bob")
+	exec(t, e.url, `update identity.users set directory_managed = true, blocked = true, directory_active = false, disabled = true where oidc_sub = 'linked'`)
+	r := e.run("unlink-user", " linked ")
+	if r.code != 0 || r.stdout != "unlinked linked\n" || r.stderr != "" {
+		t.Fatalf("unlink: %+v", r)
+	}
+	if got := e.text(`select concat_ws('|', directory_managed, blocked, directory_active, disabled) from identity.users where oidc_sub = 'linked'`); got != "f|f|t|t" {
+		t.Fatalf("row = %s", got)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.directory_unlinked' and actor_id is null and via = 'cli' and meta = '{"sub":"linked","via":"cli"}'::jsonb`); n != 1 {
+		t.Fatalf("audit rows %d", n)
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"unlink-user", "linked"}, 1, "error: not_found: user is not linked to the identity provider\n"},
+		{[]string{"unlink-user", "plain"}, 1, "error: not_found: user is not linked to the identity provider\n"},
+		{[]string{"unlink-user", "ghost"}, 1, "error: not_found: user not found\n"},
+		{[]string{"unlink-user"}, 2, "error: expected 1 argument(s), got 0\n"},
+	} {
+		r := e.run(c.args...)
+		if r.code != c.code || r.stdout != "" || !strings.HasPrefix(r.stderr, c.want) {
+			t.Errorf("%v: %+v", c.args, r)
 		}
 	}
-	e.ok("create-user", "--sub", "linked", "--name", "Other")
-	if got := e.text(`select concat_ws('|', name, role) from identity.users where oidc_sub = 'linked'`); got != "Directory Name|member" {
-		t.Fatalf("row = %s", got)
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.directory_unlinked'`); n != 1 {
+		t.Fatalf("a refusal wrote: %d", n)
+	}
+	usage := e.run("no-such-command").stderr
+	i := strings.Index(usage, "  rekey-user --from <sub> --to <sub>")
+	j := strings.Index(usage, "  unlink-user <sub>")
+	k := strings.Index(usage, "  create-token <sub>")
+	if i < 0 || j < i || k < j {
+		t.Errorf("usage order: %s", usage)
 	}
 }
 

@@ -251,9 +251,9 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 				return app.UpsertedUser{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 			}
 			next := *u
-			// As the store's upsert: what the directory owns of a directory-managed person stays.
+			// As the store's upsert: what the directory owns of a person it owns (the mode on) stays.
 			next.Role = in.Role
-			if u.DirectoryManaged {
+			if in.DirectoryMode && u.DirectoryManaged {
 				next.Role = domain.DirectoryRole(u.Groups, domain.GroupPolicy{AdminGroup: in.AdminGroup})
 			} else {
 				next.Name, next.Email = in.Claims.Name, in.Claims.Email
@@ -299,7 +299,7 @@ func (r fakeUsers) CountEnabledPeople(context.Context) (int, error) {
 	return n, nil
 }
 
-func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
+func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil {
 		return false, nil
@@ -307,7 +307,20 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audi
 	if err := r.s.commit("users.setDisabled", audit); err != nil {
 		return false, err
 	}
-	u.Disabled = disabled
+	// As the store's statement: a linked person's flag is their block with the mode on; with it off
+	// enabling also clears the directory's deactivation.
+	switch {
+	case u.DirectoryManaged && directoryMode:
+		u.Blocked = disabled
+		u.Disabled = domain.EffectiveDisabled(disabled, u.DirectoryActive)
+	case u.DirectoryManaged:
+		u.Blocked, u.Disabled = disabled, disabled
+		if !disabled {
+			u.DirectoryActive = true
+		}
+	default:
+		u.Disabled = disabled
+	}
 	r.s.calls = append(r.s.calls, "users.setDisabled")
 	return true, nil
 }
@@ -362,7 +375,8 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, au
 	}
 	r.s.calls = append(r.s.calls, "users.disableTx")
 	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now})
-	u.Disabled = true
+	// As the store's statement: a linked person is blocked too, so the directory never lifts it.
+	u.Disabled, u.Blocked = true, u.Blocked || u.DirectoryManaged
 	for k, sess := range r.s.sessions {
 		if sess.UserID == id {
 			delete(r.s.sessions, k)
@@ -382,13 +396,13 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, au
 	return true, nil
 }
 
-func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	if err := r.s.commit("users.touchLastLogin", audit); err != nil {
 		return err
 	}
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
-		if !u.DirectoryManaged {
+		if !directoryMode || !u.DirectoryManaged {
 			u.AccessSuspendedAt = nil
 		}
 	}
@@ -704,8 +718,9 @@ func newFixture() *fixture {
 	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
 		Users: fakeUsers{st}, Groups: fakeGroups{st}, Directory: fakeDirectory{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
-		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
-		Hasher: fakeHasher{}, Random: f.Random,
+		DirectoryMode: &app.DirectoryMode{},
+		Policy:        domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
+		Hasher:        fakeHasher{}, Random: f.Random,
 		TokenLimiter: f.TokenLimiter, LinkLimiter: f.LinkLimiter, CallbackLimiter: f.CallbackLimit,
 		Audit: f.Audit, Clock: f.Clock,
 		TokenMaxDays: domain.DefaultTokenMaxDays, TokensURL: "https://mcp.example/tokens",
@@ -713,3 +728,6 @@ func newFixture() *fixture {
 	st.audit = f.Audit
 	return f
 }
+
+// directoryModeOn switches the fixture's directory mode on, as the scim extension does.
+func (f *fixture) directoryModeOn() *fixture { f.Deps.DirectoryMode.Enable(); return f }

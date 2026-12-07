@@ -51,7 +51,7 @@ func (u users) CountEnabledPeople(context.Context) (int, error) {
 	return n, nil
 }
 
-func (u users) SetDisabled(context.Context, string, bool, []kernel.AuditEntry) (bool, error) {
+func (u users) SetDisabled(context.Context, string, bool, bool, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 
@@ -63,7 +63,7 @@ func (u users) Rekey(context.Context, string, string, []kernel.AuditEntry) (bool
 	return false, nil
 }
 
-func (u users) TouchLastLogin(context.Context, string, time.Time, []kernel.AuditEntry) error {
+func (u users) TouchLastLogin(context.Context, string, time.Time, bool, []kernel.AuditEntry) error {
 	return nil
 }
 
@@ -746,5 +746,23 @@ func TestChallengeUnchangedWhenOAuthOff(t *testing.T) {
 		if r.StatusCode != 401 || r.Header.Values("WWW-Authenticate")[0] != c.want || len(r.Header.Values("WWW-Authenticate")) != 1 {
 			t.Errorf("%q: %d %v", c.header, r.StatusCode, r.Header.Values("WWW-Authenticate"))
 		}
+	}
+}
+
+// The directory mode is off until the composition switches it on, and the switch reaches every
+// copy of the dependencies that shares the mode (the routes are built from the same Deps).
+func TestEnableDirectoryMode(t *testing.T) {
+	if s := identity.New(app.Deps{}, identity.Options{}); s.DirectoryModeOn() {
+		t.Fatal("on without a mode")
+	}
+	d := app.Deps{DirectoryMode: &app.DirectoryMode{}}
+	routes := d
+	s := identity.New(d, identity.Options{})
+	if s.DirectoryModeOn() || routes.DirectoryMode.On() {
+		t.Fatal("on by default")
+	}
+	s.EnableDirectoryMode()
+	if !s.DirectoryModeOn() || !routes.DirectoryMode.On() {
+		t.Fatal("the switch did not reach the shared mode")
 	}
 }

@@ -40,7 +40,7 @@ func wantAdminRecord(t *testing.T, f *fixture, id, action string) {
 // An admin's disable of a directory-managed person is a block the directory cannot lift, and an
 // unblock lifts only the block (Review Focus 3).
 func TestSetDisabledBlocksADirectoryManagedPerson(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	f.linked("root", "mcp-admins")
 	f.linked("m", "mcp-users")
 	f.Store.tokens = append(f.Store.tokens, &app.TokenRecord{ID: "t", UserID: "m"})
@@ -118,7 +118,7 @@ func TestSetDisabledOfAnUnlinkedPersonIsUnchanged(t *testing.T) {
 // A block whose store reports no directory-managed row (gone meanwhile) is not_found; a store
 // error is returned as it is.
 func TestSetBlockedNotFoundAndFailure(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	f.linked("m", "mcp-users")
 	d := f.Deps
 	d.Directory = goneDirectory{DirectoryRepository: d.Directory}
@@ -142,7 +142,7 @@ func (g goneDirectory) SetBlocked(_ context.Context, _ string, _ bool, _ string,
 // create-user on a directory-managed sub: a role flag is refused, without one nothing the
 // provider owns changes.
 func TestProvisionUserOfADirectoryManagedPerson(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	email := "[EMAIL_REDACTED]"
 	m := f.linked("m", "mcp-users")
 	f.Store.userByID("m").Email = &email
@@ -167,12 +167,12 @@ func TestProvisionUserOfADirectoryManagedPerson(t *testing.T) {
 }
 
 func TestUserSummaryCarriesTheDirectoryFlags(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	f.linked("m", "mcp-users")
 	f.Store.userByID("m").Blocked = true
 	f.seed(domain.User{ID: "p", OIDCSub: "p", Name: "p", Role: domain.RoleMember})
 	rows, err := app.ListUsers(ctx, f.Deps, adminPrincipal("root"))
-	if err != nil || len(rows) != 2 {
+	if err != nil || len(rows) != 2 || !rows[0].Linked || rows[1].Linked {
 		t.Fatalf("%+v %v", rows, err)
 	}
 	if !rows[0].DirectoryManaged || !rows[0].Blocked || rows[1].DirectoryManaged || rows[1].Blocked {
@@ -183,7 +183,7 @@ func TestUserSummaryCarriesTheDirectoryFlags(t *testing.T) {
 // create-user without a flag on a linked person: the role follows the stored groups under the
 // current policy, and the directory's suspension is neither lifted nor recorded as lifted.
 func TestProvisionUserOfADirectoryManagedPersonFollowsThePolicyAndKeepsTheSuspension(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	at := f.Clock.Now().Add(-time.Hour)
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-m", Name: "m", Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin,
@@ -329,4 +329,8 @@ func TestRekeyUserKeepsTheTokensWorking(t *testing.T) {
 	if err != nil || got.UserID != p.UserID {
 		t.Fatalf("%+v %v", got, err)
 	}
+}
+
+func (g goneDirectory) Unlink(context.Context, string, []kernel.AuditEntry) (bool, error) {
+	return false, g.err
 }

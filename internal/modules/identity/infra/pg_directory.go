@@ -12,6 +12,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -206,4 +207,18 @@ func (r *pgDirectoryRepository) SetBlocked(ctx context.Context, id string, block
 		return false, err
 	}
 	return true, nil
+}
+
+// Unlink drops the mark of the directory-managed person id in one statement: directory_managed
+// false, blocked false, directory_active true, disabled as it is; the audit records only when a
+// row changed, in its transaction.
+func (r *pgDirectoryRepository) Unlink(ctx context.Context, id string, audit []kernel.AuditEntry) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `
+      update identity.users set directory_managed = false, blocked = false, directory_active = true
+      where id = $1 and kind = 'person' and directory_managed`, id)
+	})
 }

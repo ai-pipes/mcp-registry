@@ -176,4 +176,72 @@ describe('UsersPage', () => {
       ]),
     );
   });
+
+  it('unlinks a linked person after confirming, and offers it only for linked people', async () => {
+    const unlinked: string[] = [];
+    const person = {
+      email: null,
+      role: 'member',
+      groups: ['mcp-users'],
+      createdAt: '2026-10-01T10:00:00Z',
+      lastLoginAt: null,
+      accessSuspendedAt: null,
+      kind: 'person',
+      disabled: false,
+      blocked: false,
+    };
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...person, id: 'u1', name: 'Anna', sub: 'anna', directoryManaged: true, linked: true },
+          // Linked while the directory mode is off: not managed, still unlinkable.
+          {
+            ...person,
+            id: 'u2',
+            name: 'Boris',
+            sub: 'boris',
+            directoryManaged: false,
+            linked: true,
+            blocked: true,
+          },
+          {
+            ...person,
+            id: 'u3',
+            name: 'Clara',
+            sub: 'clara',
+            directoryManaged: false,
+            linked: false,
+          },
+        ]),
+      ),
+      http.post('/api/users/:id/unlink', ({ params }) => {
+        unlinked.push(String(params.id));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const anna = (await screen.findByText('Anna')).closest('tr')!;
+    const boris = screen.getByText('Boris').closest('tr')!;
+    const clara = screen.getByText('Clara').closest('tr')!;
+    expect(
+      within(clara).queryByRole('button', { name: 'Unlink from identity provider' }),
+    ).toBeNull();
+    expect(within(boris).getByRole('button', { name: 'Disable' })).toBeTruthy();
+    expect(within(boris).queryByText('Blocked')).toBeNull();
+    expect(
+      within(boris).getByRole('button', { name: 'Unlink from identity provider' }),
+    ).toBeTruthy();
+
+    await user.click(within(anna).getByRole('button', { name: 'Unlink from identity provider' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Unlink Anna from the identity provider?')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'The gateway will manage this person from now on; if the identity provider provisions them again they are linked again.',
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => expect(unlinked).toEqual(['u1']));
+    expect(await screen.findByText('Unlinked')).toBeTruthy();
+  });
 });

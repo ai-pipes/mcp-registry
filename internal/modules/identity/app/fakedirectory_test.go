@@ -144,3 +144,16 @@ func (s *store) directoryWrites() int {
 	}
 	return n
 }
+
+// Unlink drops the mark of a directory-managed person, as the store's one statement.
+func (r fakeDirectory) Unlink(_ context.Context, id string, audit []kernel.AuditEntry) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || !u.DirectoryManaged {
+		return false, nil
+	}
+	if err := r.s.commit("directory.unlink", audit); err != nil {
+		return false, err
+	}
+	u.DirectoryManaged, u.Blocked, u.DirectoryActive = false, false, true
+	return true, nil
+}

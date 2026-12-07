@@ -117,7 +117,7 @@ func TestThePlainDisableOfALinkedPersonIsABlock(t *testing.T) {
 	if err := app.SetDirectoryActive(ctx, d, f.u.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	must(f.a.Users.SetDisabled(ctx, f.u.ID, false, nil))
+	must(f.a.Users.SetDisabled(ctx, f.u.ID, false, true, nil))
 	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.Disabled || u.Blocked {
 		t.Fatalf("enable while inactive: %+v", u)
 	}
@@ -126,9 +126,36 @@ func TestThePlainDisableOfALinkedPersonIsABlock(t *testing.T) {
 	if u := must(f.a.Users.FindByID(ctx, f.o.ID)); !u.Disabled || u.Blocked {
 		t.Fatalf("unlinked disable: %+v", u)
 	}
-	must(f.a.Users.SetDisabled(ctx, f.o.ID, false, nil))
+	must(f.a.Users.SetDisabled(ctx, f.o.ID, false, true, nil))
 	if u := must(f.a.Users.FindByID(ctx, f.o.ID)); u.Disabled || u.Blocked {
 		t.Fatalf("unlinked enable: %+v", u)
+	}
+}
+
+// With the directory mode off the admin's enable of a linked person the directory deactivated
+// clears the deactivation too, in the same statement; the mark stays. An unlinked person's
+// directory_active is left alone.
+func TestTheEnableWithTheModeOffClearsTheDirectorysDeactivation(t *testing.T) {
+	ctx := context.Background()
+	f, d, _ := linkedFixture(t)
+	if err := app.SetDirectoryActive(ctx, d, f.u.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.Disabled || u.DirectoryActive {
+		t.Fatalf("deactivated %+v", u)
+	}
+	if !must(f.a.Users.SetDisabled(ctx, f.u.ID, false, false, nil)) {
+		t.Fatal("not found")
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.Disabled || u.Blocked || !u.DirectoryActive || !u.DirectoryManaged {
+		t.Fatalf("enabled with the mode off: %+v", u)
+	}
+	if _, err := f.pool.Exec(ctx, `update identity.users set directory_active = false, disabled = true where id = $1`, f.o.ID); err != nil {
+		t.Fatal(err)
+	}
+	must(f.a.Users.SetDisabled(ctx, f.o.ID, false, false, nil))
+	if u := must(f.a.Users.FindByID(ctx, f.o.ID)); u.Disabled || u.DirectoryActive {
+		t.Fatalf("unlinked %+v", u)
 	}
 }
 
@@ -155,7 +182,7 @@ func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	// group); the directory's suspension stays.
 	got := must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name", Email: &other, Groups: []string{"mcp-admins"}},
-		Role:   domain.RoleAdmin, AdminGroup: "mcp-admins", At: at,
+		Role:   domain.RoleAdmin, AdminGroup: "mcp-admins", At: at, DirectoryMode: true,
 	}, nil))
 	u := got.User
 	if got.Inserted || u.Name != "Directory Name" || *u.Email != email || !slices.Equal(u.Groups, []string{"mcp-users", "dev"}) ||
@@ -169,9 +196,20 @@ func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	}
 	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name"}, Role: domain.RoleMember, AdminGroup: "mcp-admins", At: at,
+		DirectoryMode: true,
 	}, nil)).User
 	if u.Role != domain.RoleAdmin {
 		t.Fatalf("admin group stored: %+v", u)
+	}
+	// With the mode off the linked person is refreshed from the claim and lifted, as anyone.
+	must(f.a.Users.SuspendAccess(ctx, f.u.ID, suspended, nil))
+	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name", Email: &other, Groups: []string{"dev"}},
+		Role:   domain.RoleMember, AdminGroup: "mcp-admins", At: at,
+	}, nil)).User
+	if u.Name != "Claim Name" || *u.Email != other || u.Role != domain.RoleMember || !slices.Equal(u.Groups, []string{"dev"}) ||
+		u.AccessSuspendedAt != nil || !u.DirectoryManaged {
+		t.Fatalf("mode off %+v", u)
 	}
 	// An unlinked person is refreshed from the claim and lifted as before.
 	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
@@ -213,14 +251,14 @@ func TestDirectoryLockLetsReferencingInsertsThrough(t *testing.T) {
 	}
 }
 
-// TouchLastLogin (a link sign-in) keeps a directory-managed person's suspension and lifts an
-// unlinked person's.
+// TouchLastLogin (a link sign-in) keeps a directory-managed person's suspension with the mode on
+// and lifts an unlinked person's; with the mode off it lifts the linked person's too.
 func TestTouchLastLoginKeepsTheDirectorysSuspension(t *testing.T) {
 	ctx := context.Background()
 	f, _, _ := linkedFixture(t)
 	for _, id := range []string{f.u.ID, f.o.ID} {
 		must(f.a.Users.SuspendAccess(ctx, id, t0, nil))
-		if err := f.a.Users.TouchLastLogin(ctx, id, t0.Add(time.Hour), nil); err != nil {
+		if err := f.a.Users.TouchLastLogin(ctx, id, t0.Add(time.Hour), true, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,5 +267,11 @@ func TestTouchLastLoginKeepsTheDirectorysSuspension(t *testing.T) {
 	}
 	if u := must(f.a.Users.FindByID(ctx, f.o.ID)); u.AccessSuspendedAt != nil {
 		t.Fatalf("unlinked %+v", u)
+	}
+	if err := f.a.Users.TouchLastLogin(ctx, f.u.ID, t0.Add(2*time.Hour), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.AccessSuspendedAt != nil {
+		t.Fatalf("mode off %+v", u)
 	}
 }

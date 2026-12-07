@@ -30,10 +30,10 @@ func TestCountEnabledPeopleCountsEnabledPeopleOnly(t *testing.T) {
 	if n := count(); n != 2 {
 		t.Fatalf("two people and a service account: %d", n)
 	}
-	if _, err := a.Users.SetDisabled(ctx, ann.ID, true, nil); err != nil {
+	if _, err := a.Users.SetDisabled(ctx, ann.ID, true, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Users.SetDisabled(ctx, bot.ID, true, nil); err != nil {
+	if _, err := a.Users.SetDisabled(ctx, bot.ID, true, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(); n != 1 {

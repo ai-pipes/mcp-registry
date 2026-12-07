@@ -84,11 +84,14 @@ export const UserSummary = z.object({
   /** The OIDC subject of a person; the `svc-...` name of a service account (`create-token <sub>`). */
   sub: z.string(),
   /**
-   * Whether an identity provider keeps the person through SCIM: their name, email, groups, role
-   * and being enabled are the provider's. Optional in the schema only because 2.4.0, which the
-   * compatibility suite validates against the same schema, does not send it; this server always does.
+   * Whether the identity provider owns the person now (linked through SCIM and the directory mode
+   * on): their name, email, groups, role and being enabled are the provider's. Optional in the
+   * schema only because 2.4.0, which the compatibility suite validates against the same schema,
+   * does not send it; this server always does.
    */
   directoryManaged: z.boolean().optional(),
+  /** Whether the person is linked to the identity provider, whatever the directory mode (`POST /api/users/:id/unlink` drops it). Optional for the same reason. */
+  linked: z.boolean().optional(),
   /** Whether an admin blocked a directory-managed person; the identity provider cannot lift it. Sent as `directoryManaged`. */
   blocked: z.boolean().optional(),
 });

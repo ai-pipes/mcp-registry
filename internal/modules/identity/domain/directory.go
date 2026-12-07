@@ -8,8 +8,8 @@ import (
 )
 
 // The directory rules: a person an identity provider keeps through SCIM (DirectoryManaged) has
-// their name, email, groups, role and being enabled from the provider. They apply only to such
-// people.
+// their name, email, groups, role and being enabled from the provider while the directory mode is
+// on (IDPOwns). They apply only to such people.
 
 // CodeLastAdmin refuses a directory change that would leave no active admin (LastAdminMessage).
 const CodeLastAdmin = "conflict"
@@ -78,6 +78,15 @@ func DirectoryCreated(sub string, active bool) AuditFact {
 func DirectoryLinked(sub string) AuditFact {
 	return AuditFact{Action: "user.directory_linked", Meta: map[string]any{"sub": sub}}
 }
+
+// DirectoryUnlinked is the record of an admin (or the operator) taking a person back from the
+// directory.
+func DirectoryUnlinked(sub string) AuditFact {
+	return AuditFact{Action: "user.directory_unlinked", Meta: map[string]any{"sub": sub}}
+}
+
+// NotLinkedMessage is the not_found text for a person the directory does not keep.
+const NotLinkedMessage = "user is not linked to the identity provider"
 
 // PlanDirectoryLink is u as the directory takes them over with its active flag: directory-managed,
 // an earlier disable (an admin's) kept as a block the directory cannot lift, and the directory's
@@ -194,14 +203,22 @@ func PlanBlock(u User, blocked bool) (User, ActiveChange) {
 	return u, ActiveUnchanged
 }
 
+// IDPOwns is whether the identity provider owns u now: u is directory-managed and the directory
+// mode is on (the scim extension switches it on when it serves /scim/v2). With the mode off a
+// linked person is treated as anyone else (the link mark stays, so turning the mode on again makes
+// the provider the owner again). Every "the provider owns it" rule asks this, never the mark alone.
+func IDPOwns(u *User, directoryMode bool) bool {
+	return directoryMode && u != nil && u.DirectoryManaged
+}
+
 // SignInAccess is the group policy's verdict on a sign-in whose claim carries claimGroups, for the
-// person existing as stored (nil: unknown). A directory-managed person is judged on their stored
-// groups under the current policy, and the role is what that policy gives them now (a stored role
-// is never trusted: the policy may have changed since the directory wrote it); the claim's groups
-// are ignored, the directory owns them. A directory-managed person whose access is suspended is
-// refused: the directory lifts its own suspensions. Anyone else is judged on the claim (AccessFor).
-func SignInAccess(existing *User, claimGroups []string, policy GroupPolicy) (Role, bool) {
-	if existing == nil || !existing.DirectoryManaged {
+// person existing as stored (nil: unknown). A person the provider owns (IDPOwns) is judged on their
+// stored groups under the current policy, and the role is what that policy gives them now (a stored
+// role is never trusted: the policy may have changed since the directory wrote it); the claim's
+// groups are ignored, the directory owns them. Such a person whose access is suspended is refused:
+// the directory lifts its own suspensions. Anyone else is judged on the claim (AccessFor).
+func SignInAccess(existing *User, claimGroups []string, policy GroupPolicy, directoryMode bool) (Role, bool) {
+	if !IDPOwns(existing, directoryMode) {
 		return AccessFor(claimGroups, policy)
 	}
 	if existing.AccessSuspendedAt != nil {

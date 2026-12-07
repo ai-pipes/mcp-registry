@@ -216,7 +216,7 @@ func (r fakeUsers) List(context.Context) ([]domain.User, error) {
 	return out, nil
 }
 
-func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
+func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled, _ bool, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil {
 		return false, nil
@@ -249,7 +249,7 @@ func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string, audi
 
 // DisableTx is the fake of the one transaction: the flag, sessions, links and live tokens.
 func (r fakeUsers) DisableTx(ctx context.Context, id, _ string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
-	if ok, err := r.SetDisabled(ctx, id, true, audit); !ok || err != nil {
+	if ok, err := r.SetDisabled(ctx, id, true, false, audit); !ok || err != nil {
 		return false, err
 	}
 	_ = fakeSessions(r).LogoutAll(ctx, id, nil)
@@ -257,7 +257,7 @@ func (r fakeUsers) DisableTx(ctx context.Context, id, _ string, now time.Time, a
 	return true, nil
 }
 
-func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, _ bool, audit []kernel.AuditEntry) error {
 	if err := r.s.commit(audit); err != nil {
 		return err
 	}
@@ -549,7 +549,7 @@ func newFixture() *fixture {
 		Random:        &fakeRandom{},
 	}
 	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
-		Users: fakeUsers{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
+		Users: fakeUsers{st}, Directory: fakeDirectory{s: st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
 		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
 		Hasher: fakeHasher{}, Random: f.Random,
@@ -559,4 +559,22 @@ func newFixture() *fixture {
 	}
 	st.audit = f.Audit
 	return f
+}
+
+// fakeDirectory is the directory store as far as the HTTP tests reach it: Unlink.
+type fakeDirectory struct {
+	app.DirectoryRepository
+	s *store
+}
+
+func (r fakeDirectory) Unlink(_ context.Context, id string, audit []kernel.AuditEntry) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || !u.DirectoryManaged {
+		return false, nil
+	}
+	if err := r.s.commit(audit); err != nil {
+		return false, err
+	}
+	u.DirectoryManaged, u.Blocked, u.DirectoryActive = false, false, true
+	return true, nil
 }

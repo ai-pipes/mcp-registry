@@ -106,7 +106,7 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeInvalidLink, &consumedLink{})
 	case user.Disabled:
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeDisabled, consumed)
-	case user.DirectoryManaged && user.AccessSuspendedAt != nil:
+	case deps.idpOwns(user) && user.AccessSuspendedAt != nil:
 		// Only the directory lifts its suspensions: refused before any write.
 		return "", rejectLink(ctx, deps, in.IP, reasonSuspended, consumed)
 	}
@@ -125,8 +125,8 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		return "", err
 	}
 	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in (not a
-	// directory-managed person's, refused above when suspended).
-	if err := deps.Users.TouchLastLogin(ctx, user.ID, now, withRestored(nil, liftable(user), "link")); err != nil {
+	// suspension of a person the identity provider owns, refused above).
+	if err := deps.Users.TouchLastLogin(ctx, user.ID, now, deps.DirectoryMode.On(), withRestored(nil, liftable(deps, user), "link")); err != nil {
 		return "", err
 	}
 	return sessionID, nil

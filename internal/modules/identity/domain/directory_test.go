@@ -255,29 +255,74 @@ func TestDirectoryManagedRefusal(t *testing.T) {
 func TestSignInAccess(t *testing.T) {
 	claim := []string{"mcp-admins"}
 	// Unknown and unlinked people: the claim decides.
-	if role, ok := domain.SignInAccess(nil, claim, dirPolicy); !ok || role != domain.RoleAdmin {
+	if role, ok := domain.SignInAccess(nil, claim, dirPolicy, true); !ok || role != domain.RoleAdmin {
 		t.Fatalf("unknown: %v %v", role, ok)
 	}
 	plain := &domain.User{Groups: []string{"mcp-users"}, Role: domain.RoleMember}
-	if role, ok := domain.SignInAccess(plain, claim, dirPolicy); !ok || role != domain.RoleAdmin {
+	if role, ok := domain.SignInAccess(plain, claim, dirPolicy, true); !ok || role != domain.RoleAdmin {
 		t.Fatalf("unlinked: %v %v", role, ok)
 	}
 	// A linked person: the stored groups decide, whatever the claim says, and give the role.
 	linked := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, Role: domain.RoleMember}
-	if role, ok := domain.SignInAccess(linked, claim, dirPolicy); !ok || role != domain.RoleMember {
+	if role, ok := domain.SignInAccess(linked, claim, dirPolicy, true); !ok || role != domain.RoleMember {
 		t.Fatalf("linked: %v %v", role, ok)
 	}
 	// The role follows the stored groups under the current policy, never a stale stored role.
 	stale := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin}
-	if role, ok := domain.SignInAccess(stale, claim, dirPolicy); !ok || role != domain.RoleMember {
+	if role, ok := domain.SignInAccess(stale, claim, dirPolicy, true); !ok || role != domain.RoleMember {
 		t.Fatalf("stale admin: %v %v", role, ok)
 	}
 	promoted := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-admins"}, Role: domain.RoleMember}
-	if role, ok := domain.SignInAccess(promoted, nil, dirPolicy); !ok || role != domain.RoleAdmin {
+	if role, ok := domain.SignInAccess(promoted, nil, dirPolicy, true); !ok || role != domain.RoleAdmin {
 		t.Fatalf("admin group: %v %v", role, ok)
 	}
 	outside := &domain.User{DirectoryManaged: true, Groups: []string{"dev"}, Role: domain.RoleMember}
-	if _, ok := domain.SignInAccess(outside, claim, dirPolicy); ok {
+	if _, ok := domain.SignInAccess(outside, claim, dirPolicy, true); ok {
 		t.Fatal("linked outside the login group let in by the claim")
+	}
+	// With the directory mode off a linked person is judged on the claim, as anyone; a suspension
+	// is the sign-in's to lift.
+	if role, ok := domain.SignInAccess(outside, claim, dirPolicy, false); !ok || role != domain.RoleAdmin {
+		t.Fatalf("mode off: %v %v", role, ok)
+	}
+	at := time.Unix(0, 0)
+	suspended := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, AccessSuspendedAt: &at}
+	if _, ok := domain.SignInAccess(suspended, claim, dirPolicy, true); ok {
+		t.Fatal("mode on: a suspended linked person let in")
+	}
+	if role, ok := domain.SignInAccess(suspended, claim, dirPolicy, false); !ok || role != domain.RoleAdmin {
+		t.Fatalf("mode off, suspended: %v %v", role, ok)
+	}
+}
+
+func TestIDPOwns(t *testing.T) {
+	linked := &domain.User{DirectoryManaged: true}
+	plain := &domain.User{}
+	for _, c := range []struct {
+		name string
+		u    *domain.User
+		mode bool
+		want bool
+	}{
+		{"nobody, mode on", nil, true, false},
+		{"nobody, mode off", nil, false, false},
+		{"unlinked, mode on", plain, true, false},
+		{"unlinked, mode off", plain, false, false},
+		{"linked, mode on", linked, true, true},
+		{"linked, mode off", linked, false, false},
+	} {
+		if got := domain.IDPOwns(c.u, c.mode); got != c.want {
+			t.Errorf("%s: IDPOwns = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestDirectoryUnlinked(t *testing.T) {
+	f := domain.DirectoryUnlinked("oid-1")
+	if f.Action != "user.directory_unlinked" || len(f.Meta) != 1 || f.Meta["sub"] != "oid-1" {
+		t.Fatalf("%+v", f)
+	}
+	if domain.NotLinkedMessage != "user is not linked to the identity provider" {
+		t.Fatal(domain.NotLinkedMessage)
 	}
 }

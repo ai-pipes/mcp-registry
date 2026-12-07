@@ -22,7 +22,7 @@ import (
 // v1.0.1:apps/server/src/platform/cli-commands.ts, with rotate-token of 2.2 after create-token and
 // create-service-account of 2.2 after login-link); registered commands not listed follow by name.
 var usageOrder = []string{
-	"create-user", "rekey-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex",
+	"create-user", "rekey-user", "unlink-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex",
 	"rotate-secrets-key", "reset-key-check",
 }
 

@@ -75,8 +75,8 @@ type OIDCLoginResult struct {
 // suspended. The sub is looked up before the group policy: a policy refusal of a known person
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
-// when the person read before the upsert was suspended. A directory-managed person (SCIM) is judged
-// on their stored groups under the current policy, which gives the role the sign-in writes, and
+// when the person read before the upsert was suspended. A person the identity provider owns
+// (domain.IDPOwns: linked through SCIM, the directory mode on) is judged on their stored groups under the current policy, which gives the role the sign-in writes, and
 // keeps their stored name, email, groups and suspension whatever the claim says
 // (domain.SignInAccess; the upsert keeps them); a suspended one is refused, and their refusal
 // suspends nothing (the directory suspends and restores them).
@@ -140,11 +140,11 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
 	}
-	role, ok := domain.SignInAccess(existing, claims.Groups, deps.Policy)
+	role, ok := domain.SignInAccess(existing, claims.Groups, deps.Policy, deps.DirectoryMode.On())
 	if !ok {
 		// A directory-managed person's access follows the directory, which suspends and restores
 		// it itself: their refused sign-in writes nothing about them.
-		if existing != nil && !existing.DirectoryManaged {
+		if existing != nil && !deps.idpOwns(existing) {
 			if err := suspendAccess(ctx, deps, existing.ID); err != nil {
 				return OIDCLoginResult{}, err
 			}
@@ -169,9 +169,9 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 
 	now := deps.Clock.Now()
-	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, AdminGroup: deps.Policy.AdminGroup, At: now},
+	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, AdminGroup: deps.Policy.AdminGroup, At: now, DirectoryMode: deps.DirectoryMode.On()},
 		func(stored UpsertedUser) []kernel.AuditEntry {
-			return withRestored(loginChanges(existing, stored), liftable(existing), "oidc")
+			return withRestored(loginChanges(existing, stored), liftable(deps, existing), "oidc")
 		})
 	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
 		// A service account of this sub was created after FindBySub: refused as above, without
@@ -255,10 +255,11 @@ func withRestored(entries []kernel.AuditEntry, before *domain.User, via string) 
 	return append(entries, entry)
 }
 
-// liftable is before as far as a sign-in or create-user may lift its suspension: nil for a
-// directory-managed person, whose suspension only the directory lifts (the upsert keeps it).
-func liftable(before *domain.User) *domain.User {
-	if before != nil && before.DirectoryManaged {
+// liftable is before as far as a sign-in or create-user may lift its suspension: nil for a person
+// the identity provider owns (domain.IDPOwns), whose suspension only the directory lifts (the
+// upsert keeps it).
+func liftable(deps Deps, before *domain.User) *domain.User {
+	if deps.idpOwns(before) {
 		return nil
 	}
 	return before

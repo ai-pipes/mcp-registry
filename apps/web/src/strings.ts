@@ -382,6 +382,12 @@ export const strings = {
       'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
     blockedToast: 'User blocked',
     unblockedToast: 'User unblocked',
+    unlink: 'Unlink from identity provider',
+    unlinkConfirm: 'Unlink',
+    unlinkTitle: (name: string) => `Unlink ${name} from the identity provider?`,
+    unlinkDescription:
+      'The gateway will manage this person from now on; if the identity provider provisions them again they are linked again.',
+    unlinkedToast: 'Unlinked',
   },
   people: {
     placeholder: 'Search by name',

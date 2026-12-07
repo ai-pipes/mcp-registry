@@ -128,7 +128,7 @@ func TestRotateWithoutALiveTokenInsertsNothing(t *testing.T) {
 	}
 	// A disabled owner (whose tokens DisableTx revoked; here only the flag is set) stores nothing.
 	live := insertToken(t, a, owner.ID, "live", "d", t0.Add(day))
-	must(a.Users.SetDisabled(ctx, owner.ID, true, nil))
+	must(a.Users.SetDisabled(ctx, owner.ID, true, false, nil))
 	got, err := a.Tokens.Rotate(ctx, rotation(owner.ID, "live", "e", now, time.Hour), nil)
 	if err != nil || got.Record != nil {
 		t.Fatalf("disabled owner: %+v, %v", got, err)

@@ -92,8 +92,24 @@ type Options struct {
 	CookieSecure bool
 }
 
-// New builds the service over the module's dependencies.
-func New(d app.Deps, o Options) *Service { return &Service{d: d, o: o} }
+// New builds the service over the module's dependencies. Without a DirectoryMode in d the service
+// gets its own, off.
+func New(d app.Deps, o Options) *Service {
+	if d.DirectoryMode == nil {
+		d.DirectoryMode = &app.DirectoryMode{}
+	}
+	return &Service{d: d, o: o}
+}
+
+// EnableDirectoryMode makes the identity provider the owner of the people it linked through SCIM
+// (domain.IDPOwns): their name, email, groups, role and being enabled follow the directory, and the
+// admin's disable becomes a block. Off until called; the scim extension calls it while the
+// composition builds the modules, before anything serves (the mode is an atomic flag every copy of
+// the dependencies shares, so the routes built earlier see it too). It cannot be switched off.
+func (s *Service) EnableDirectoryMode() { s.d.DirectoryMode.Enable() }
+
+// DirectoryModeOn is whether EnableDirectoryMode was called.
+func (s *Service) DirectoryModeOn() bool { return s.d.DirectoryMode.On() }
 
 // CookieSecure is the COOKIE_SECURE the service was built with; identity/http sets its cookies by
 // it, so the setting has one source.

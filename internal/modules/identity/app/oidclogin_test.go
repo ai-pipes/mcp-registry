@@ -532,7 +532,7 @@ func TestOIDCSecretsAre32RandomBytes(t *testing.T) {
 // A directory-managed person's sign-in: the claim's groups are ignored, access is judged on the
 // stored groups and nothing the directory owns is overwritten (Review Focus 4).
 func TestCompleteOIDCLoginOfADirectoryManagedPersonKeepsWhatTheDirectoryOwns(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	email := "[EMAIL_REDACTED]"
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Email: &email, Groups: []string{"mcp-users"},
@@ -553,7 +553,7 @@ func TestCompleteOIDCLoginOfADirectoryManagedPersonKeepsWhatTheDirectoryOwns(t *
 }
 
 func TestCompleteOIDCLoginRefusesADirectoryManagedPersonOutsideTheLoginGroupWithoutWriting(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"dev"},
 		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true,
@@ -577,7 +577,7 @@ func TestCompleteOIDCLoginRefusesADirectoryManagedPersonOutsideTheLoginGroupWith
 // A linked admin whose stored groups no longer hold the admin group of the current policy signs in
 // as a member, and the change is recorded as at any sign-in.
 func TestCompleteOIDCLoginOfADirectoryManagedPersonFollowsTheCurrentPolicy(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users", "old-admins"},
 		Role: domain.RoleAdmin, DirectoryManaged: true, DirectoryActive: true,
@@ -597,7 +597,7 @@ func TestCompleteOIDCLoginOfADirectoryManagedPersonFollowsTheCurrentPolicy(t *te
 // The directory owns a linked person's suspension: a sign-in neither lifts it nor records a lift;
 // it is refused before anything is written.
 func TestCompleteOIDCLoginKeepsADirectoryManagedPersonsSuspension(t *testing.T) {
-	f := newFixture()
+	f := newFixture().directoryModeOn()
 	at := f.Clock.Now().Add(-time.Hour)
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users"},

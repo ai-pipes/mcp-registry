@@ -17,7 +17,7 @@ import {
 import { TokenTable } from '@/tokens/TokenTable.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
-import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
+import { useRevokeUserToken, useSetDisabled, useUnlink } from './mutations.ts';
 import { ServiceAccountsSection } from './ServiceAccountsSection.tsx';
 
 const t = strings.users;
@@ -80,6 +80,27 @@ function AccessButton({ user }: { user: UserSummary }) {
   );
 }
 
+/**
+ * Unlink of a person linked to the identity provider (SCIM): from then on the gateway manages
+ * them; the provider links them again when it provisions them again.
+ */
+function UnlinkButton({ user }: { user: UserSummary }) {
+  const unlink = useUnlink();
+  return (
+    <ConfirmDialog
+      trigger={
+        <Button size="sm" variant="outline" className="mr-2">
+          {t.unlink}
+        </Button>
+      }
+      title={t.unlinkTitle(user.name)}
+      description={t.unlinkDescription}
+      confirmLabel={t.unlinkConfirm}
+      onConfirm={() => unlink.mutateAsync(user.id)}
+    />
+  );
+}
+
 function UserRow({ user }: { user: UserSummary }) {
   const [showTokens, setShowTokens] = useState(false);
   return (
@@ -103,7 +124,9 @@ function UserRow({ user }: { user: UserSummary }) {
             <Badge variant={user.disabled ? 'secondary' : 'outline'}>
               {user.disabled ? t.disabled : t.active}
             </Badge>
-            {user.blocked === true && <Badge variant="destructive">{t.blocked}</Badge>}
+            {user.directoryManaged === true && user.blocked === true && (
+              <Badge variant="destructive">{t.blocked}</Badge>
+            )}
             {user.directoryManaged === true && (
               <Badge variant="outline" title={t.managedByIdpHint}>
                 {t.managedByIdp}
@@ -126,6 +149,7 @@ function UserRow({ user }: { user: UserSummary }) {
           >
             {showTokens ? t.hideTokens : t.showTokens}
           </Button>
+          {user.linked === true && <UnlinkButton user={user} />}
           <AccessButton user={user} />
         </TableCell>
       </TableRow>

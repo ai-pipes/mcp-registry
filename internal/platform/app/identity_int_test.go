@@ -780,12 +780,21 @@ func TestRateLimitRetentionJobDeletesFinishedRows(t *testing.T) {
 	s.stop("SIGTERM")
 }
 
+// withDirectoryMode is the module list of a server whose identity runs in the directory mode: an
+// extension switches it on while the modules are built, as the scim extension does.
+func withDirectoryMode(rt Runtime) []Module {
+	return modules(rt, func(_ Runtime, core Core) Module {
+		core.Identity.EnableDirectoryMode()
+		return Module{}
+	})
+}
+
 // A sign-in link of a person the directory suspended is refused (403 forbidden) on the composed
-// server: the link is spent, the suspension stays and no auth.access_restored is written. An
-// unlinked suspended person's link still lifts their suspension.
+// server in the directory mode: the link is spent, the suspension stays and no
+// auth.access_restored is written. An unlinked suspended person's link still lifts their suspension.
 func TestLinkSignInOfADirectorySuspendedPerson(t *testing.T) {
 	url := pgtest.StartURL(t)
-	s := startReal(t, url, newKey(t), nil)
+	s := startRealWith(t, url, newKey(t), nil, withDirectoryMode)
 	defer s.stop("SIGTERM")
 	ctx := context.Background()
 	for _, sub := range []string{"linked", "plain"} {
@@ -827,5 +836,62 @@ func TestLinkSignInOfADirectorySuspendedPerson(t *testing.T) {
 	}
 	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.access_restored' and meta->>'via' = 'link'`); n != 1 {
 		t.Fatalf("access_restored via link: %d", n)
+	}
+}
+
+// The admin and a linked person on the composed server: with the directory mode on, the enable of
+// a person the directory deactivated only lifts the block; unlinking (204, user.directory_unlinked
+// by the admin) makes them the admin's, and the plain enable then enables them. With the mode off
+// the admin's enable clears the directory's deactivation at once.
+func TestUnlinkAndTheDirectoryModeOverREST(t *testing.T) {
+	for _, mode := range []bool{true, false} {
+		url := pgtest.StartURL(t)
+		build := func(rt Runtime) []Module { return modules(rt) }
+		if mode {
+			build = withDirectoryMode
+		}
+		s := startRealWith(t, url, newKey(t), nil, build)
+		admin := s.person("root", idapp.RoleAdmin)
+		if _, err := idapp.ProvisionUser(context.Background(), s.deps, idapp.ProvisionInput{Sub: "ann", Name: "Ann", Role: idapp.RoleMember}); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, url, `update identity.users set directory_managed = true, directory_active = false, disabled = true where oidc_sub = 'ann'`)
+		id := queryText(t, url, `select id::text from identity.users where oidc_sub = 'ann'`)
+		enable := func() {
+			t.Helper()
+			if status, body, _ := call(t, "POST", s.base+"/api/users/"+id+"/disabled", admin, map[string]bool{"disabled": false}); status != 204 {
+				t.Fatalf("enable: %d %s", status, body)
+			}
+		}
+		enable()
+		enabled := queryInt(t, url, `select count(*) from identity.users where oidc_sub = 'ann' and not disabled and directory_active and not blocked`)
+		if mode && enabled != 0 || !mode && enabled != 1 {
+			t.Fatalf("mode %v: enabled rows %d", mode, enabled)
+		}
+		if !mode {
+			s.stop("SIGTERM")
+			continue
+		}
+		status, body, _ := call(t, "POST", s.base+"/api/users/"+id+"/unlink", admin, nil)
+		if status != 204 {
+			t.Fatalf("unlink: %d %s", status, body)
+		}
+		if n := queryInt(t, url, `select count(*) from platform.audit_log a join identity.users u on u.id::text = a.target
+			where a.action = 'user.directory_unlinked' and a.actor_id = (select id from identity.users where oidc_sub = 'root') and u.oidc_sub = 'ann'
+			and a.meta->>'sub' = 'ann' and a.via = 'session'`); n != 1 {
+			t.Fatalf("unlink records %d", n)
+		}
+		if n := queryInt(t, url, `select count(*) from identity.users where oidc_sub = 'ann' and not directory_managed and disabled and directory_active and not blocked`); n != 1 {
+			t.Fatal("unlink did not fold the state")
+		}
+		status, body, _ = call(t, "POST", s.base+"/api/users/"+id+"/unlink", admin, nil)
+		if code, msg := errorCode(t, body); status != 404 || code != "not_found" || msg != "user is not linked to the identity provider" {
+			t.Fatalf("again: %d %s", status, body)
+		}
+		enable()
+		if n := queryInt(t, url, `select count(*) from identity.users where oidc_sub = 'ann' and not disabled`); n != 1 {
+			t.Fatal("the plain enable did not enable the unlinked person")
+		}
+		s.stop("SIGTERM")
 	}
 }

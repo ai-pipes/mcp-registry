@@ -84,10 +84,10 @@ func TestUsers(t *testing.T) {
 	if v, err := closed.Users.FindByID(ctx, "not-a-uuid"); v != nil || err != nil {
 		t.Fatalf("FindByID(bad) = %v, %v", v, err)
 	}
-	if ok, err := closed.Users.SetDisabled(ctx, "not-a-uuid", true, nil); ok || err != nil {
+	if ok, err := closed.Users.SetDisabled(ctx, "not-a-uuid", true, false, nil); ok || err != nil {
 		t.Fatalf("SetDisabled(bad) = %v, %v", ok, err)
 	}
-	if err := closed.Users.TouchLastLogin(ctx, "../x", t0, nil); err != nil {
+	if err := closed.Users.TouchLastLogin(ctx, "../x", t0, false, nil); err != nil {
 		t.Fatalf("TouchLastLogin(bad) = %v", err)
 	}
 	if v, err := closed.Tokens.FindByID(ctx, "zzz"); v != nil || err != nil {
@@ -99,7 +99,7 @@ func TestUsers(t *testing.T) {
 	}
 
 	// upsert refreshes everything but disabled; created_at stays
-	if ok := must(a.Users.SetDisabled(ctx, u.ID, true, nil)); !ok {
+	if ok := must(a.Users.SetDisabled(ctx, u.ID, true, false, nil)); !ok {
 		t.Fatal("SetDisabled existing = false")
 	}
 	later := t0.Add(time.Hour)
@@ -118,14 +118,14 @@ func TestUsers(t *testing.T) {
 		u2.Role != domain.RoleAdmin || !u2.Disabled || !u2.CreatedAt.Equal(t0) || !u2.LastLoginAt.Equal(later) {
 		t.Fatalf("after upsert = %+v", u2)
 	}
-	if ok := must(a.Users.SetDisabled(ctx, u.ID, false, nil)); !ok {
+	if ok := must(a.Users.SetDisabled(ctx, u.ID, false, false, nil)); !ok {
 		t.Fatal("re-enable")
 	}
-	if ok := must(a.Users.SetDisabled(ctx, noSuchID, true, nil)); ok {
+	if ok := must(a.Users.SetDisabled(ctx, noSuchID, true, false, nil)); ok {
 		t.Fatal("SetDisabled unknown = true")
 	}
 
-	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(time.Minute), nil); err != nil {
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(time.Minute), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := must(a.Users.FindByID(ctx, u.ID))
@@ -162,7 +162,7 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("UpsertFromLogin kept the suspension: %v", got.AccessSuspendedAt)
 	}
 	_ = must(a.Users.SuspendAccess(ctx, u.ID, later, nil))
-	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute), nil); err != nil {
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil || !got.LastLoginAt.Equal(later.Add(2*time.Minute)) {
@@ -683,7 +683,7 @@ func TestInsertRefusesADisabledOwner(t *testing.T) {
 	ctx := context.Background()
 	pool, a := setup(t)
 	u := newUser(t, a, "disabled-owner")
-	if !must(a.Users.SetDisabled(ctx, u.ID, true, nil)) {
+	if !must(a.Users.SetDisabled(ctx, u.ID, true, false, nil)) {
 		t.Fatal("SetDisabled = false")
 	}
 	in := app.NewToken{UserID: u.ID, Name: "late", Prefix: "sk_late", Hash: strings.Repeat("d", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}
@@ -702,7 +702,7 @@ func TestInsertRefusesADisabledOwner(t *testing.T) {
 		t.Fatalf("rows = %d, want 0", n)
 	}
 	// Enabled again: the same insert writes the row.
-	must(a.Users.SetDisabled(ctx, u.ID, false, nil))
+	must(a.Users.SetDisabled(ctx, u.ID, false, false, nil))
 	in.UserID, in.Hash = u.ID, strings.Repeat("d", 64)
 	if got := must(a.Tokens.Insert(ctx, in, nil)); got == nil || got.UserID != u.ID || got.Name != "late" {
 		t.Fatalf("Insert for an enabled owner = %+v", got)

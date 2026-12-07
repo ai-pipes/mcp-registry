@@ -56,8 +56,8 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 }
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
-// created_at, and clears access_suspended_at in the same statement. A directory-managed person keeps
-// name, email, groups and access_suspended_at (the directory's: only it lifts its suspensions); their
+// created_at, and clears access_suspended_at in the same statement. With in.DirectoryMode ($9) a
+// directory-managed person keeps name, email, groups and access_suspended_at (the directory's: only it lifts its suspensions); their
 // role is decided in the statement from the row's groups as stored now (domain.DirectoryRole:
 // AccessFor's exact name match of in.AdminGroup, else member), so a directory change that committed
 // after the caller's read is never overwritten by a role computed from that read. The row of a service account is
@@ -74,16 +74,16 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
-        set name = case when identity.users.directory_managed then identity.users.name else excluded.name end,
-            email = case when identity.users.directory_managed then identity.users.email else excluded.email end,
-            groups = case when identity.users.directory_managed then identity.users.groups else excluded.groups end,
-            role = case when not identity.users.directory_managed then excluded.role
+        set name = case when $9::boolean and identity.users.directory_managed then identity.users.name else excluded.name end,
+            email = case when $9::boolean and identity.users.directory_managed then identity.users.email else excluded.email end,
+            groups = case when $9::boolean and identity.users.directory_managed then identity.users.groups else excluded.groups end,
+            role = case when not ($9::boolean and identity.users.directory_managed) then excluded.role
                         when $8 = any(identity.users.groups) then 'admin' else 'member' end,
             last_login_at = excluded.last_login_at,
-            access_suspended_at = case when identity.users.directory_managed then identity.users.access_suspended_at else null end
+            access_suspended_at = case when $9::boolean and identity.users.directory_managed then identity.users.access_suspended_at else null end
         where identity.users.kind = 'person'
       returning `+userColumns+`, (xmax = 0)`,
-			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at, in.AdminGroup))
+			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at, in.AdminGroup, in.DirectoryMode))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 		}
@@ -196,19 +196,22 @@ func (r *pgUserRepository) CountEnabledPeople(ctx context.Context) (int, error) 
 }
 
 // SetDisabled updates the flag and writes the audit records in one transaction; an unknown person
-// writes neither. A person the directory linked after the caller read them (the use case blocks a
-// directory-managed person through DirectoryRepository.SetBlocked) gets the flag as their block,
-// so the directory never lifts it, with Disabled as domain.EffectiveDisabled.
-func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
+// writes neither. With directoryMode ($3) a person the directory linked after the caller read them
+// (the use case blocks a person the directory owns through DirectoryRepository.SetBlocked) gets the
+// flag as their block, so the directory never lifts it, with Disabled as
+// domain.EffectiveDisabled. Without it a linked person's flag is the plain one, and the admin's
+// enable also clears the directory's deactivation (directory_active true, blocked false).
+func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		return tx.Exec(ctx, `
       update identity.users
-      set disabled = case when directory_managed then $1 or not directory_active else $1 end,
-          blocked = case when directory_managed then $1 else blocked end
-      where id = $2`, disabled, id)
+      set disabled = case when $3::boolean and directory_managed then $1 or not directory_active else $1 end,
+          blocked = case when directory_managed then $1 else blocked end,
+          directory_active = case when directory_managed and not $3::boolean and not $1 then true else directory_active end
+      where id = $2`, disabled, id, directoryMode)
 	})
 }
 
@@ -278,9 +281,9 @@ func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time)
 }
 
 // TouchLastLogin records a sign-in and lifts a suspension in the same statement (not a
-// directory-managed person's: only the directory lifts those), with the audit records in its
-// transaction.
-func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+// directory-managed person's with directoryMode, $3: only the directory lifts those), with the
+// audit records in its transaction.
+func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	if !isUUID(id) {
 		return nil
 	}
@@ -288,8 +291,8 @@ func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at tim
 		_, err := tx.Exec(ctx, `
       update identity.users
       set last_login_at = $1,
-          access_suspended_at = case when directory_managed then access_suspended_at else null end
-      where id = $2`, us(at), id)
+          access_suspended_at = case when $3::boolean and directory_managed then access_suspended_at else null end
+      where id = $2`, us(at), id, directoryMode)
 		return err
 	})
 }

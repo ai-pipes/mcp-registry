@@ -17,7 +17,9 @@ import (
 var dirTestPolicy = domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"}
 
 func directoryDeps(a Adapters) app.Deps {
-	return app.Deps{Users: a.Users, Directory: a.Directory, Policy: dirTestPolicy, Clock: kernel.FixedClock{T: t0}}
+	mode := &app.DirectoryMode{}
+	mode.Enable()
+	return app.Deps{Users: a.Users, Directory: a.Directory, DirectoryMode: mode, Policy: dirTestPolicy, Clock: kernel.FixedClock{T: t0}}
 }
 
 // provisioned is a linked person with groups, through the use cases.
@@ -376,5 +378,70 @@ func TestDirectoryLinkingAsInactiveDisables(t *testing.T) {
 	}
 	if len(f.events(t)) != 1 {
 		t.Fatal("an event for the refused link")
+	}
+}
+
+// Unlink folds the directory's state into the ordinary flag in one write with its record: the mark,
+// the block and the deactivation dropped, disabled as it was; the person is then the admin's to
+// enable, and provisioning the same subject links them again.
+func TestUnlinkDropsTheMarkAndProvisioningLinksAgain(t *testing.T) {
+	ctx := context.Background()
+	f, d, admin := linkedFixture(t)
+	if err := app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: admin, UserID: f.u.ID, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetDirectoryActive(ctx, d, f.u.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.UnlinkDirectoryPerson(ctx, d, &admin, f.u.ID); err != nil {
+		t.Fatal(err)
+	}
+	u := must(f.a.Users.FindByID(ctx, f.u.ID))
+	if u.DirectoryManaged || u.Blocked || !u.DirectoryActive || !u.Disabled {
+		t.Fatalf("unlinked %+v", u)
+	}
+	recs := scimAudit(t, f, "user.directory_unlinked")
+	if len(recs) != 1 || recs[0].Actor == nil || *recs[0].Actor != admin.UserID || recs[0].Target == nil || *recs[0].Target != f.u.ID ||
+		recs[0].Meta["sub"] != f.u.OIDCSub {
+		t.Fatalf("records %+v", recs)
+	}
+	// Not linked any more: refused, nothing written.
+	err := app.UnlinkDirectoryPerson(ctx, d, &admin, f.u.ID)
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeNotFound || e.Message != domain.NotLinkedMessage {
+		t.Fatalf("again: %v", err)
+	}
+	if found := must(f.a.Directory.Unlink(ctx, f.u.ID, nil)); found {
+		t.Fatal("store unlinked an unlinked person")
+	}
+	if found := must(f.a.Directory.Unlink(ctx, "not-a-uuid", nil)); found {
+		t.Fatal("bad id")
+	}
+	// The admin's to enable now (the plain enable, the mode on).
+	if err := app.SetDisabled(ctx, d, app.SetDisabledInput{Principal: admin, UserID: f.u.ID, Disabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.Disabled {
+		t.Fatalf("enabled %+v", u)
+	}
+	// The directory provisions the subject again: linked again.
+	res, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: f.u.Name, Active: true})
+	if err != nil || res.UserID != f.u.ID {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged {
+		t.Fatalf("not linked again %+v", u)
+	}
+}
+
+// A failed record rolls the unlink back.
+func TestUnlinkRollsBackOnAFailedRecord(t *testing.T) {
+	ctx := context.Background()
+	f, _, admin := linkedFixture(t)
+	failAuditInserts(t, f.pool)
+	if _, err := f.a.Directory.Unlink(ctx, f.u.ID, records(auditEntry(&admin.UserID, "user.directory_unlinked", f.u.ID))); err == nil {
+		t.Fatal("no error")
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged {
+		t.Fatalf("unlinked anyway %+v", u)
 	}
 }

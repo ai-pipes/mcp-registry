@@ -135,12 +135,16 @@ type LoginLinkRecord struct {
 // UpsertLogin is the input of UserRepository.UpsertFromLogin.
 type UpsertLogin struct {
 	Claims domain.OIDCClaims
-	// Role is written for a person the provider's claim decides. A directory-managed person's role
-	// is decided by the store from their groups as stored at the write (admin when AdminGroup is
-	// among them, else member: domain.DirectoryRole), never from a read the caller made earlier.
+	// Role is written for a person the provider's claim decides. The role of a person the identity
+	// provider owns (directory-managed, with DirectoryMode) is decided by the store from their groups
+	// as stored at the write (admin when AdminGroup is among them, else member:
+	// domain.DirectoryRole), never from a read the caller made earlier.
 	Role       domain.Role
 	AdminGroup string
 	At         time.Time
+	// DirectoryMode is the directory mode (domain.IDPOwns): off, a directory-managed person is
+	// upserted as anyone else.
+	DirectoryMode bool
 }
 
 // UpsertedUser is what UserRepository.UpsertFromLogin stored: the row, and whether the upsert
@@ -174,12 +178,13 @@ type AuditFor[T any] = kernel.AuditFor[T]
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
-	// UpsertFromLogin creates the person or refreshes name, email, groups and role (a
-	// directory-managed person keeps name, email, groups and AccessSuspendedAt: the directory's;
-	// their role is domain.DirectoryRole of the stored groups under in.AdminGroup, decided in the
-	// write); it never touches Disabled, and it never changes a service account: that sub is a
-	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
-	// It clears AccessSuspendedAt (not a directory-managed person's) in the same statement, so a sign-in lifts a suspension with no window.
+	// UpsertFromLogin creates the person or refreshes name, email, groups and role (with
+	// in.DirectoryMode a directory-managed person keeps name, email, groups and AccessSuspendedAt:
+	// the directory's; their role is domain.DirectoryRole of the stored groups under in.AdminGroup,
+	// decided in the write); it never touches Disabled, and it never changes a service account: that
+	// sub is a domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on
+	// update LastLoginAt does. It clears AccessSuspendedAt (not that of a person the directory owns
+	// under in.DirectoryMode) in the same statement, so a sign-in lifts a suspension with no window.
 	// audit is called with the stored row and whether it was inserted (not for the
 	// service_account refusal).
 	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[UpsertedUser]) (UpsertedUser, error)
@@ -202,8 +207,11 @@ type UserRepository interface {
 	// signed in at least once, service accounts left out.
 	CountEnabledPeople(ctx context.Context) (int, error)
 	// SetDisabled reports whether the person exists; the audit records are written only when they
-	// do. Only enabling uses it; disabling is DisableTx.
-	SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error)
+	// do. Only enabling uses it; disabling is DisableTx. A directory-managed person gets the flag as
+	// their block with directoryMode (Disabled as domain.EffectiveDisabled); without it the flag is
+	// the plain one, and enabling also clears the directory's deactivation (DirectoryActive true,
+	// Blocked false).
+	SetDisabled(ctx context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error)
 	// DisableTx disables the person in ONE transaction: the flag, every session and pending login
 	// link deleted, every live token revoked at now (earlier revocations keep their time), and the
 	// event domain.UserDisabledEvent(id, by, at) appended to the outbox, at being the store's own
@@ -212,9 +220,9 @@ type UserRepository interface {
 	// not exist; an error (a failed audit insert included) rolls everything back.
 	DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
 	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt (not a directory-managed
-	// person's) in the same statement, with the audit records in its transaction; everything else
-	// stays as it is.
-	TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error
+	// person's with directoryMode: the directory lifts those) in the same statement, with the audit
+	// records in its transaction; everything else stays as it is.
+	TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error
 	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false, and
 	// the audit records are not written, when the person is unknown or already suspended (the
 	// earlier time is kept).
@@ -281,6 +289,11 @@ type DirectoryRepository interface {
 	// written in the same transaction. found is false, and nothing is written, when id is not a
 	// directory-managed person.
 	SetBlocked(ctx context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
+	// Unlink drops the directory's mark of the person id in one statement: not directory-managed,
+	// not blocked, directory_active true, Disabled as it is (the state folds into the ordinary
+	// flag), with the audit records in its transaction. found is false, and nothing is written, when
+	// id is not a directory-managed person.
+	Unlink(ctx context.Context, id string, audit []kernel.AuditEntry) (found bool, err error)
 }
 
 // TokenRepository stores API tokens.
@@ -566,7 +579,10 @@ type Deps struct {
 	// Groups stores the local groups.
 	Groups GroupRepository
 	// Directory stores what an identity provider changes through SCIM.
-	Directory     DirectoryRepository
+	Directory DirectoryRepository
+	// DirectoryMode is whether the identity provider owns the people it linked (domain.IDPOwns);
+	// shared by every copy of Deps, so switching it on reaches them all. Nil: off.
+	DirectoryMode *DirectoryMode
 	Tokens        TokenRepository
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
