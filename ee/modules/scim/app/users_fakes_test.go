@@ -265,14 +265,26 @@ func (s *fakeUsers) List(_ context.Context, f *domain.Filter, offset, limit int)
 }
 
 // fakeAudit records what Record got.
+// fakeAudit records entries; like a database write, it fails on a context that is done, and it
+// keeps what the context of the last call was at the call: its error and deadline.
 type fakeAudit struct {
-	entries []kernel.AuditEntry
-	err     error
+	entries      []kernel.AuditEntry
+	err          error
+	called       bool
+	lastErr      error
+	lastDeadline *time.Time
 }
 
-func (a *fakeAudit) Record(_ context.Context, e kernel.AuditEntry) error {
+func (a *fakeAudit) Record(ctx context.Context, e kernel.AuditEntry) error {
+	a.called, a.lastErr, a.lastDeadline = true, ctx.Err(), nil
+	if d, ok := ctx.Deadline(); ok {
+		a.lastDeadline = &d
+	}
 	if a.err != nil {
 		return a.err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	a.entries = append(a.entries, e)
 	return nil

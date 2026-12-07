@@ -61,9 +61,22 @@ func emailPtr(u domain.UserResource) *string {
 	return nil
 }
 
+// recordBound bounds a record written after a refusal (recordDetached).
+const recordBound = 5 * time.Second
+
+// recordDetached records e on a context the request's cancellation does not reach, bounded at
+// recordBound: a record written after a refusal (no change goes with it) is written whether or not
+// the client is still there, so a client that hung up never turns the refusal into a failure. The
+// context keeps the request's values (address, request id, via).
+func recordDetached(ctx context.Context, d Deps, e kernel.AuditEntry) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
+	defer cancel()
+	return d.Audit.Record(ctx, e)
+}
+
 // refusal turns an identity refusal into a SCIM error: the last-admin refusal is a 409 recorded as
 // scim.change_refused {reason: last_admin} (target the person when known; no change happened, so the
-// record goes on its own), a service account's subject a 409 uniqueness, invalid input a 400
+// record goes on its own, detached from the request: recordDetached), a service account's subject a 409 uniqueness, invalid input a 400
 // invalidValue, not found a 404. Anything else is returned as it is.
 func refusal(ctx context.Context, d Deps, userID string, err error) error {
 	de, ok := kernel.AsDomainError(err)
@@ -76,7 +89,7 @@ func refusal(ctx context.Context, d Deps, userID string, err error) error {
 		if userID != "" {
 			e.Target = &userID
 		}
-		if rerr := d.Audit.Record(ctx, e); rerr != nil {
+		if rerr := recordDetached(ctx, d, e); rerr != nil {
 			return rerr
 		}
 		return domain.LastAdmin()

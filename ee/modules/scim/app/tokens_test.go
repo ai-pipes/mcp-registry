@@ -294,3 +294,20 @@ func TestAuthenticateRecordsTheLockout(t *testing.T) {
 		t.Errorf("cap failure: %v", err)
 	}
 }
+
+// The lockout's record is written whatever happened to the request (the client may have gone).
+func TestTheLockoutRecordOutlivesTheRequest(t *testing.T) {
+	s := newSetup()
+	audit := &fakeAudit{}
+	s.d.Audit = audit
+	s.limiter.allowed, s.limiter.retry, s.limiter.lockedNow = false, 60, true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Authenticate(ctx, s.d, kernel.NewSecret("scim_bad"), "2001:db8::9"); scimErr(t, err).Status != 429 {
+		t.Fatalf("lock: %v", err)
+	}
+	if len(audit.entries) != 1 {
+		t.Fatalf("entries %+v", audit.entries)
+	}
+	wantDetachedRecord(t, audit)
+}

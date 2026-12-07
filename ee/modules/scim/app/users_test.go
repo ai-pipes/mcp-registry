@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -638,4 +639,30 @@ func TestPatchUserOfOneNamePartKeepsTheName(t *testing.T) {
 	if got := mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Path: "name.familyName", Value: "Smith"}}); got.DisplayName != "Ann Lee" {
 		t.Errorf("name %q", got.DisplayName)
 	}
+}
+
+// wantDetachedRecord checks the last record ran on a context the caller's cancellation does not
+// reach, bounded at 5 seconds.
+func wantDetachedRecord(t *testing.T, a *fakeAudit) {
+	t.Helper()
+	if !a.called || a.lastErr != nil {
+		t.Fatalf("record context: called %v, err %v", a.called, a.lastErr)
+	}
+	if a.lastDeadline == nil || time.Until(*a.lastDeadline) > 5*time.Second {
+		t.Errorf("record deadline %v", a.lastDeadline)
+	}
+}
+
+// A client that hung up still gets its refusal recorded and answered as a 409, never a 500.
+func TestTheRefusalRecordOutlivesTheRequest(t *testing.T) {
+	s := newUsersSetup()
+	s.people.add("admin-sub", "Admin", true, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := CreateUser(ctx, s.d, user(mail("admin"), "admin-sub", false))
+	wantErr(t, err, 409, "")
+	if len(s.audit.entries) != 1 || s.audit.entries[0].Action != ActionChangeRefused {
+		t.Fatalf("audit %+v", s.audit.entries)
+	}
+	wantDetachedRecord(t, s.audit)
 }

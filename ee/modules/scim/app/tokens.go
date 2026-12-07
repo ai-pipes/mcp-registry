@@ -148,8 +148,11 @@ const lockAuditKey = "lockouts"
 // recordLockout records that the scim_auth limiter has just locked ip out for retryAfterSec
 // seconds: scim.token_ip_locked, no actor and no target, the address as the record's IP (the trail
 // a brute force against /mcp leaves too, auth.token_ip_locked). Over all addresses at most what
-// LockAuditLimiter lets through is recorded; past that the lock applies unrecorded.
+// LockAuditLimiter lets through is recorded; past that the lock applies unrecorded. Both run on a
+// context the request's cancellation does not reach, bounded at recordBound.
 func recordLockout(ctx context.Context, d Deps, ip string, retryAfterSec int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
+	defer cancel()
 	if d.LockAuditLimiter != nil {
 		allowed, _, _, err := d.LockAuditLimiter.Hit(ctx, lockAuditKey)
 		if err != nil {
