@@ -19,6 +19,7 @@ func TestTheUserRefusalsCarryTheirStatusAndType(t *testing.T) {
 		{SubjectOfServiceAccount(), 409, ScimTypeUniqueness},
 		{SubjectChanged(), 400, ScimTypeMutability},
 		{LastAdmin(), 409, ""},
+		{BodyTooLarge(), 413, ""},
 		{BadRequest(ScimTypeInvalidSyntax, "x"), 400, ScimTypeInvalidSyntax},
 	} {
 		if c.e.Status != c.status || c.e.ScimType != c.scimType || c.e.Detail == "" {

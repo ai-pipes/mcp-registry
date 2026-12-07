@@ -315,3 +315,24 @@ func TestAnUnexpectedFailureIsA500WithoutItsText(t *testing.T) {
 		t.Errorf("log %s", f.logs.String())
 	}
 }
+
+// A body cut by a size limit while it is read is a 413 SCIM error (no scimType), never a 400.
+func TestAnOversizedBodyIsA413(t *testing.T) {
+	f := newUsersFixture()
+	for _, method := range []string{http.MethodPost, http.MethodPatch} {
+		target := UsersPath
+		if method == http.MethodPatch {
+			target = UsersPath + "/" + aliceID
+		}
+		r := httptest.NewRequest(method, target, strings.NewReader(`{"userName":"`+strings.Repeat("a", 4096)+`"}`))
+		r.Header.Set("Content-Type", ContentType)
+		w := httptest.NewRecorder()
+		r.Body = http.MaxBytesReader(w, r.Body, 64)
+		f.h.ServeHTTP(w, r)
+		m := decode(t, w)
+		if w.Code != 413 || m["status"] != "413" || m["detail"] != "request body too large" || m["scimType"] != nil ||
+			w.Header().Get("Content-Type") != ContentType {
+			t.Errorf("%s: %d %v", method, w.Code, m)
+		}
+	}
+}

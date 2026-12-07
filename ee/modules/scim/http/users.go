@@ -133,8 +133,8 @@ func answerError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, er
 }
 
 // readObject reads a JSON object body sent as application/scim+json or application/json (or
-// without a Content-Type); another media type is a 415, a body that is not one JSON object a 400
-// invalidSyntax.
+// without a Content-Type); another media type is a 415, a body cut by the size limit a 413, a body
+// that is not one JSON object a 400 invalidSyntax.
 func readObject(r *http.Request) (map[string]any, error) {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mt, _, err := mime.ParseMediaType(ct)
@@ -144,7 +144,11 @@ func readObject(r *http.Request) (map[string]any, error) {
 	}
 	dec := json.NewDecoder(r.Body)
 	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil || obj == nil || dec.More() {
+	err := dec.Decode(&obj)
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		return nil, domain.BodyTooLarge()
+	}
+	if err != nil || obj == nil || dec.More() {
 		return nil, domain.BadRequest(domain.ScimTypeInvalidSyntax, "the body must be one JSON object")
 	}
 	return obj, nil

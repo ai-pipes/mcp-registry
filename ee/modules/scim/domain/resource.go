@@ -39,6 +39,9 @@ func SubjectChanged() Error {
 	return Error{Status: 400, ScimType: ScimTypeMutability, Detail: "the subject (externalId, else userName) cannot change; re-key the person with rekey-user"}
 }
 
+// BodyTooLarge is the 413 of a request body over the server's size limit (no scimType).
+func BodyTooLarge() Error { return Error{Status: 413, Detail: "request body too large"} }
+
 // LastAdmin is the 409 of a change that would leave no active admin (no scimType).
 func LastAdmin() Error { return Error{Status: 409, Detail: LastAdminDetail} }
 
