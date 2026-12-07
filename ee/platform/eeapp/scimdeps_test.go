@@ -16,9 +16,6 @@ func TestSCIMDepsUseSHA256AndCryptoRandom(t *testing.T) {
 	if got := d.Hasher.Hex("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Errorf("Hex = %s", got)
 	}
-	if !d.Hasher.Equal("x", "x") || d.Hasher.Equal("x", "y") {
-		t.Error("Equal")
-	}
 	a, err := d.Random.Base64URL(32)
 	b, _ := d.Random.Base64URL(32)
 	if err != nil || len(a) != 43 || a == b {

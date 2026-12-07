@@ -138,6 +138,14 @@ func TestRevokeToken(t *testing.T) {
 	if len(s.store.audit) != n {
 		t.Error("a refused revoke was audited")
 	}
+	// The revoked name is free again; the old token stays refused.
+	old := row.Hash
+	if _, err := CreateToken(context.Background(), s.d, "entra"); err != nil {
+		t.Fatalf("name of a revoked token: %v", err)
+	}
+	if s.store.rows["entra"].Hash == old || s.store.rows["entra"].RevokedAt != nil {
+		t.Errorf("new token %+v", s.store.rows["entra"])
+	}
 	s.store.err = errors.New("db down")
 	if err := RevokeToken(context.Background(), s.d, "entra"); !errors.Is(err, s.store.err) {
 		t.Errorf("store failure: %v", err)

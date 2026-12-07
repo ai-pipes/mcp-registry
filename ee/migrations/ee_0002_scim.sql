@@ -1,7 +1,8 @@
 -- Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
 -- The SCIM module's schema. tokens holds the bearer tokens of the identity provider's SCIM client
--- (only the SHA-256 of each, hex); users and groups keep the SCIM-only attributes of the people and
+-- (only the SHA-256 of each, hex; a name is unique among the live tokens, so a revoked name can be
+-- used again); users and groups keep the SCIM-only attributes of the people and
 -- groups the directory provisions (the people themselves live in the core's identity module, read
 -- and written through its root package, so no foreign key reaches identity.*); group_members is a
 -- group's member list by user id. userName and a group's displayName are unique without regard to
@@ -10,7 +11,7 @@ create schema ee_scim;
 
 create table ee_scim.tokens (
   id uuid primary key default gen_random_uuid(),
-  name text not null unique,
+  name text not null,
   hash text not null unique,
   created_at timestamptz not null default now(),
   last_used_at timestamptz,
@@ -39,6 +40,7 @@ create table ee_scim.group_members (
   primary key (group_id, user_id)
 );
 
+create unique index tokens_live_name_idx on ee_scim.tokens (name) where revoked_at is null;
 create unique index users_user_name_idx on ee_scim.users (lower(user_name));
 create unique index groups_display_name_idx on ee_scim.groups (lower(display_name));
 create index group_members_user_idx on ee_scim.group_members (user_id);

@@ -23,8 +23,7 @@ const goodToken = "scim_good"
 
 type hasher struct{}
 
-func (hasher) Hex(s string) string    { return "h:" + s }
-func (hasher) Equal(a, b string) bool { return a == b }
+func (hasher) Hex(s string) string { return "h:" + s }
 
 type store struct {
 	err     error

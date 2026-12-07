@@ -24,7 +24,6 @@ func (fakeHasher) Hex(s string) string {
 	}
 	return "h:" + string(r)
 }
-func (fakeHasher) Equal(a, b string) bool { return a == b }
 
 // fakeRandom returns n bytes of a counter, base64url.
 type fakeRandom struct {
@@ -73,7 +72,7 @@ func (s *fakeStore) Insert(_ context.Context, name, hash string, audit kernel.Au
 	if s.err != nil {
 		return nil, s.err
 	}
-	if _, ok := s.rows[name]; ok {
+	if r, ok := s.rows[name]; ok && r.RevokedAt == nil {
 		return nil, nil
 	}
 	s.nextID++

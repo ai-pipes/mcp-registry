@@ -50,7 +50,7 @@ func ShouldTouchLastUsed(lastUsedAt *time.Time, now time.Time) bool {
 	return lastUsedAt == nil || now.Sub(*lastUsedAt) >= LastUsedGranularity
 }
 
-// ErrTokenNameTaken refuses a new token whose name another token (live or revoked) has.
+// ErrTokenNameTaken refuses a new token whose name a live token has.
 func ErrTokenNameTaken(name string) error {
 	return kernel.NewDomainError(CodeTokenExists, fmt.Sprintf("a SCIM token named %q already exists", name))
 }

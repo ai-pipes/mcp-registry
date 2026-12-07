@@ -42,8 +42,8 @@ func tokenAudit(action string) kernel.AuditFor[TokenRecord] {
 
 // CreateToken issues a SCIM token named name: scim_ followed by 32 random bytes as base64url. Only
 // its SHA-256 is stored, with the audit record scim.token_create in the same transaction; the
-// value is returned once and never kept. A name taken by another token, live or revoked, is
-// refused (scim_token_exists).
+// value is returned once and never kept. A name a live token has is refused (scim_token_exists);
+// a revoked token's name may be used again.
 func CreateToken(ctx context.Context, d Deps, name string) (kernel.Secret, error) {
 	name, err := domain.TokenName(name)
 	if err != nil {
@@ -79,7 +79,7 @@ func ListTokens(ctx context.Context, d Deps) ([]TokenSummary, error) {
 
 // RevokeToken revokes the live token named name at once, with the audit record scim.token_revoke
 // in the same transaction; a name with no live token is not_found and records nothing. The row is
-// kept, so the name stays taken.
+// kept (revoked), and the name is free for a new token.
 func RevokeToken(ctx context.Context, d Deps, name string) error {
 	name, err := domain.TokenName(name)
 	if err != nil {
@@ -109,7 +109,7 @@ func Authenticate(ctx context.Context, d Deps, token kernel.Secret, ip string) (
 		if err != nil {
 			return Caller{}, err
 		}
-		if found != nil && found.RevokedAt == nil && d.Hasher.Equal(found.Hash, hash) {
+		if found != nil && found.RevokedAt == nil {
 			rec = found
 		}
 	}

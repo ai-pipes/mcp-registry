@@ -119,6 +119,33 @@ func TestSCIMTokensOnPostgres(t *testing.T) {
 	if list, _ := scimapp.ListTokens(ctx, d); len(list) != 1 || list[0].RevokedAt == nil {
 		t.Fatalf("after revoke: %+v", list)
 	}
+
+	// The name is unique among the live tokens only: it can be used again, the old token stays
+	// refused, and revoking the name now revokes the new one.
+	tok2, err := scimapp.CreateToken(ctx, d, "entra")
+	if err != nil {
+		t.Fatalf("name of a revoked token: %v", err)
+	}
+	if _, err := scimapp.CreateToken(ctx, d, "entra"); err == nil {
+		t.Fatal("a second live token of one name")
+	}
+	c2, err := scimapp.Authenticate(ctx, d, tok2, "2001:db8::3")
+	if err != nil || c2.TokenID == id {
+		t.Fatalf("new token: %+v, %v", c2, err)
+	}
+	if _, err := scimapp.Authenticate(ctx, d, tok, "2001:db8::3"); !errors.As(err, &e) || e.Status != 401 {
+		t.Fatalf("old token after reuse of its name: %v", err)
+	}
+	if err := scimapp.RevokeToken(ctx, d, "entra"); err != nil {
+		t.Fatal(err)
+	}
+	assertAudit(t, pool, "scim.token_revoke", c2.TokenID, 1)
+	if _, err := scimapp.Authenticate(ctx, d, tok2, "2001:db8::3"); !errors.As(err, &e) || e.Status != 401 {
+		t.Fatalf("new token after revoke: %v", err)
+	}
+	if list, _ := scimapp.ListTokens(ctx, d); len(list) != 2 || list[0].RevokedAt == nil || list[1].RevokedAt == nil {
+		t.Fatalf("both revoked: %+v", list)
+	}
 }
 
 // Failed checks are counted per address in identity.rate_limits under scim_auth: the 31st within

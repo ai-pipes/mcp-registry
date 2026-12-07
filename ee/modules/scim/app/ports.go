@@ -15,8 +15,6 @@ import (
 type Hasher interface {
 	// Hex is the lower-case hex SHA-256 of a UTF-8 string.
 	Hex(s string) string
-	// Equal compares two strings in constant time.
-	Equal(a, b string) bool
 }
 
 // Random is the source of secrets.
@@ -47,8 +45,8 @@ type TokenRecord struct {
 // audit from the stored row and written in the write's transaction; audit is not called when
 // nothing was stored.
 type TokenStore interface {
-	// Insert stores a token by name and hash; a name already taken (by a live or revoked token)
-	// stores nothing and returns (nil, nil).
+	// Insert stores a token by name and hash; a name a live token already has stores nothing and
+	// returns (nil, nil). A revoked token's name may be used again.
 	Insert(ctx context.Context, name, hash string, audit kernel.AuditFor[TokenRecord]) (*TokenRecord, error)
 	// List is every token, live and revoked, by name.
 	List(ctx context.Context) ([]TokenRecord, error)

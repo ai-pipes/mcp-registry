@@ -57,10 +57,10 @@ func (s *PgTokens) writeWithAudit(ctx context.Context, audit kernel.AuditFor[app
 	return stored, nil
 }
 
-// Insert stores a token; a name already taken stores nothing and returns (nil, nil).
+// Insert stores a token; a name a live token has stores nothing and returns (nil, nil).
 func (s *PgTokens) Insert(ctx context.Context, name, hash string, audit kernel.AuditFor[app.TokenRecord]) (*app.TokenRecord, error) {
 	return s.writeWithAudit(ctx, audit, `insert into ee_scim.tokens (name, hash) values ($1, $2)
-		on conflict (name) do nothing returning `+tokenColumns, name, hash)
+		on conflict (name) where revoked_at is null do nothing returning `+tokenColumns, name, hash)
 }
 
 // List is every token by name.
