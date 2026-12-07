@@ -119,6 +119,32 @@ func TestCLIVersion(t *testing.T) {
 	if u := s.CLI(t, "", "version"); u.Code != 2 || !strings.HasPrefix(u.Stderr, `error: unknown command "version"`) {
 		t.Errorf("version without dashes: %+v", u)
 	}
+
+	// help, --help and -h: under cli-own-usage they print every command's usage on stdout and exit
+	// 0, with or without the configuration (like --version); the reference knows none of them: an
+	// unknown command, after the configuration.
+	for _, arg := range []string{"help", "--help", "-h"} {
+		configured, unconfigured := s.CLI(t, "", arg), s.CLIWithEnv(t, bare, "", arg)
+		if s.Fixed(harness.DevCLIOwnUsage) {
+			for what, r := range map[string]harness.CLIResult{"configured": configured, "without configuration": unconfigured} {
+				if r.Code != 0 || r.Stderr != "" || !strings.HasPrefix(r.Stdout, "Usage: ") {
+					t.Errorf("%s %s: want exit 0 and the usage on stdout: %+v", arg, what, r)
+				}
+				for _, c := range cliCommands {
+					if !strings.Contains(r.Stdout, "\n  "+c+" ") && !strings.Contains(r.Stdout, "\n  "+c+"\n") {
+						t.Errorf("%s %s: the usage does not name %s", arg, what, c)
+					}
+				}
+			}
+			continue
+		}
+		if configured.Code != 2 || configured.Stdout != "" || !strings.HasPrefix(configured.Stderr, `error: unknown command "`+arg+`"`+"\nUsage: ") {
+			t.Errorf("%s: want the unknown-command refusal of the reference: %+v", arg, configured)
+		}
+		if unconfigured.Code != 1 || unconfigured.Stdout != "" || !strings.HasPrefix(unconfigured.Stderr, "Invalid configuration:\n") {
+			t.Errorf("%s without configuration: want the configuration error of the reference: %+v", arg, unconfigured)
+		}
+	}
 }
 
 // ---- create-user ----

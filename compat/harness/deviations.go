@@ -62,7 +62,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevCLIOwnUsage,
-		Description: "a known command given wrong arguments (exit 2): the reference prints the usage of every command after the error line -> the image under test prints only that command's usage and one line telling how to see every command",
+		Description: "a known command given wrong arguments (exit 2): the reference prints the usage of every command after the error line -> the image under test prints only that command's usage and the line `Run \"mcp-registry help\" to see every command.`; help, --help and -h: the reference refuses them as an unknown command (exit 2; without the configuration exit 1) -> the image under test prints every command's usage on stdout, exit 0, with or without the configuration",
 	},
 }
 
@@ -78,7 +78,8 @@ const (
 	DevMigrations26 Deviation = "migrations-2-6"
 	// DevCLIOwnUsage: owner decision of 2026-12-07 (asked for directly by the owner): a known command
 	// given wrong arguments prints only its own usage and one hint line, not every command's. An
-	// unknown command or none still prints every command's usage. Exit codes are unchanged.
+	// unknown command or none still prints every command's usage. Exit codes are unchanged. help,
+	// --help and -h print every command's usage on stdout, exit 0, before the configuration.
 	DevCLIOwnUsage Deviation = "cli-own-usage"
 )
 

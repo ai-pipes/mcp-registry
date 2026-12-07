@@ -39,7 +39,7 @@ func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 			"  Without a command the server starts. Operator commands arrive in a later release.\n"
 	}
 	var b strings.Builder
-	b.WriteString("Usage: mcp-registry <command>\n       mcp-registry --version\n       mcp-registry (the server starts)\n" +
+	b.WriteString("Usage: mcp-registry <command>\n       mcp-registry --version\n       mcp-registry help (this text; also --help, -h)\n       mcp-registry (the server starts)\n" +
 		"       mcp-registry healthcheck (no configuration needed: exit 0 when GET /healthz on 127.0.0.1:$PORT answers 200)\n\n")
 	for _, n := range usageOrder {
 		if c, ok := cmds[n]; ok {
@@ -80,6 +80,35 @@ func invocationUsage(cmds map[string]CLICommand, registered []string, name strin
 		return usageOrdered(cmds, registered)
 	}
 	return "Usage: mcp-registry\n" + c.Usage + msgEveryCommandHint + "\n"
+}
+
+// helpEnv is the placeholder configuration HelpUsage builds the modules with: the three required
+// variables, no real database, address or key (the key is 32 zero bytes, never used).
+var helpEnv = map[string]string{
+	"DATABASE_URL": "postgres://help/help",
+	"PUBLIC_URL":   "http://localhost:3000",
+	"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+}
+
+// HelpUsage is the usage of every command of a binary (the core's and its extensions'), for `help`,
+// `--help` and `-h` (decided cli-own-usage). It needs neither the configuration nor the database:
+// the commands are registered by module constructors, which do no I/O, so they are built here from
+// the Runtime of placeholder settings (helpEnv, every other setting at its default) and no pool, only
+// to read their names and usage texts; none of them runs, nothing is sealed or connected.
+func HelpUsage(ext []Extension) (string, error) {
+	cfg, err := config.Load(helpEnv, func(string) (string, error) { return "", errors.New("no file") })
+	if err != nil {
+		return "", err
+	}
+	rt, err := newRuntime(cfg, slog.New(slog.DiscardHandler), nil, "")
+	if err != nil {
+		return "", err
+	}
+	asm, err := assemble(modules(rt, ext...))
+	if err != nil {
+		return "", err
+	}
+	return usageOrdered(asm.commands, asm.commandOrder), nil
 }
 
 // UsageErr is a bad invocation: `error: <msg>`, the command's usage, exit 2.

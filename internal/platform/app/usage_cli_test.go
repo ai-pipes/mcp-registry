@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,5 +46,25 @@ func TestAnUnknownOrMissingCommandGetsEveryCommandsUsage(t *testing.T) {
 				t.Fatalf("%q: the usage does not name %s", name, c)
 			}
 		}
+	}
+}
+
+// HelpUsage is the usage of every command a binary has, assembled without a database or a
+// configuration: the core's commands in their fixed order, then the extensions'.
+func TestHelpUsageListsEveryCommandWithoutADatabase(t *testing.T) {
+	ext := func(Runtime, Core) Module {
+		return Module{Commands: []CLICommand{{Name: "license", Usage: "  license\n      Show the licence.\n"}}}
+	}
+	got, err := HelpUsage([]Extension{ext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range append(slices.Clone(usageOrder), "license") {
+		if !strings.Contains(got, "\n  "+c+" ") && !strings.Contains(got, "\n  "+c+"\n") {
+			t.Errorf("the usage does not name %s:\n%s", c, got)
+		}
+	}
+	if !strings.HasPrefix(got, "Usage: mcp-registry <command>\n") || strings.Index(got, "\n  license\n") < strings.Index(got, "\n  reset-key-check") {
+		t.Errorf("usage:\n%s", got)
 	}
 }

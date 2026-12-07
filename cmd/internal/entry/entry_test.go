@@ -129,3 +129,34 @@ func TestAnEditionsExtensionErrorIsAConfigurationError(t *testing.T) {
 		t.Fatalf("code=%d asked=%v stderr=%q", code, seen != nil, errOut.String())
 	}
 }
+
+// help, --help and -h print the usage of every command, the edition's included, on stdout and exit
+// 0 before the configuration (decided cli-own-usage): no database, no variable needed.
+func TestHelpPrintsEveryCommandWithoutConfiguration(t *testing.T) {
+	ed := Edition{Name: "ee", Version: version, Extensions: func(env map[string]string) ([]app.Extension, error) {
+		if len(env) != 0 {
+			t.Errorf("help handed the edition the environment: %v", env)
+		}
+		return []app.Extension{func(app.Runtime, app.Core) app.Module {
+			return app.Module{Commands: []app.CLICommand{{Name: "license", Usage: "  license\n      Show the licence.\n"}}}
+		}}, nil
+	}}
+	bad := map[string]string{"PORT": "99999", "LICENSE_KEY_FILE": "/nonexistent"}
+	for _, arg := range []string{"help", "--help", "-h"} {
+		for _, e := range []Edition{core, ed} {
+			var out, errOut bytes.Buffer
+			code := Run(context.Background(), e, []string{arg}, bad, strings.NewReader(""), &out, &errOut)
+			if code != 0 || errOut.Len() != 0 || !strings.HasPrefix(out.String(), "Usage: mcp-registry <command>\n") {
+				t.Fatalf("%s (%s): code=%d stdout=%q stderr=%q", arg, e.Name, code, out.String(), errOut.String())
+			}
+			for _, c := range []string{"create-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex", "rotate-secrets-key", "reset-key-check"} {
+				if !strings.Contains(out.String(), "\n  "+c+" ") && !strings.Contains(out.String(), "\n  "+c+"\n") {
+					t.Errorf("%s (%s): the usage does not name %s", arg, e.Name, c)
+				}
+			}
+			if hasLicense := strings.Contains(out.String(), "\n  license\n"); hasLicense != (e.Name == "ee") {
+				t.Errorf("%s (%s): the edition's command listed = %v", arg, e.Name, hasLicense)
+			}
+		}
+	}
+}
