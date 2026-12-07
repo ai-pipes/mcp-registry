@@ -264,14 +264,19 @@ func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time)
 	return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
 }
 
-// TouchLastLogin records a sign-in and lifts a suspension in the same statement, with the audit
-// records in its transaction.
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement (not a
+// directory-managed person's: only the directory lifts those), with the audit records in its
+// transaction.
 func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
 	if !isUUID(id) {
 		return nil
 	}
 	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
+		_, err := tx.Exec(ctx, `
+      update identity.users
+      set last_login_at = $1,
+          access_suspended_at = case when directory_managed then access_suspended_at else null end
+      where id = $2`, us(at), id)
 		return err
 	})
 }

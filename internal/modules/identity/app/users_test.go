@@ -193,6 +193,10 @@ func TestProvisionUserOfADirectoryManagedPersonFollowsThePolicyAndKeepsTheSuspen
 	if err != nil || res.Role != domain.RoleMember {
 		t.Fatalf("%+v %v", res, err)
 	}
+	// user.provision names the role the write stored, not the one read before it.
+	if recs := f.lastWrite(t).Audit; len(recs) == 0 || recs[0].Action != "user.provision" || recs[0].Meta["role"] != "member" {
+		t.Fatalf("records %+v", recs)
+	}
 	u := f.Store.userByID("m")
 	if u.Role != domain.RoleMember || u.AccessSuspendedAt == nil || !u.AccessSuspendedAt.Equal(at) {
 		t.Fatalf("stored %+v", u)

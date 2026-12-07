@@ -779,3 +779,53 @@ func TestRateLimitRetentionJobDeletesFinishedRows(t *testing.T) {
 	}
 	s.stop("SIGTERM")
 }
+
+// A sign-in link of a person the directory suspended is refused (403 forbidden) on the composed
+// server: the link is spent, the suspension stays and no auth.access_restored is written. An
+// unlinked suspended person's link still lifts their suspension.
+func TestLinkSignInOfADirectorySuspendedPerson(t *testing.T) {
+	url := pgtest.StartURL(t)
+	s := startReal(t, url, newKey(t), nil)
+	defer s.stop("SIGTERM")
+	ctx := context.Background()
+	for _, sub := range []string{"linked", "plain"} {
+		if _, err := idapp.ProvisionUser(ctx, s.deps, idapp.ProvisionInput{Sub: sub, Name: sub, Role: idapp.RoleMember}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(t, url, `update identity.users set access_suspended_at = now() where oidc_sub in ('linked', 'plain')`)
+	exec(t, url, `update identity.users set directory_managed = true where oidc_sub = 'linked'`)
+	issue := func(sub string) string {
+		t.Helper()
+		link, err := idapp.IssueLoginLink(ctx, s.deps, idapp.IssueLoginLinkInput{Sub: sub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return link.Code.Reveal()
+	}
+
+	status, body, _ := call(t, "POST", s.base+"/api/auth/link", "", map[string]string{"code": issue("linked")})
+	if code, msg := errorCode(t, body); status != 403 || code != "forbidden" || msg != "access is suspended by the identity provider" {
+		t.Fatalf("linked: %d %s", status, body)
+	}
+	if n := queryInt(t, url, `select count(*) from identity.users where oidc_sub = 'linked' and access_suspended_at is not null and last_login_at is not null`); n != 1 {
+		t.Fatal("the suspension of the linked person was lifted")
+	}
+	if n := queryInt(t, url, `select count(*) from identity.login_links l join identity.users u on u.id = l.user_id where u.oidc_sub = 'linked'`); n != 0 {
+		t.Fatal("the refused link was kept")
+	}
+	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.access_restored'`); n != 0 {
+		t.Fatalf("access_restored records: %d", n)
+	}
+	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.login_failed' and meta->>'reason' = 'suspended'`); n != 1 {
+		t.Fatalf("login_failed suspended records: %d", n)
+	}
+
+	s.signIn(issue("plain"))
+	if n := queryInt(t, url, `select count(*) from identity.users where oidc_sub = 'plain' and access_suspended_at is null`); n != 1 {
+		t.Fatal("the unlinked person is still suspended")
+	}
+	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.access_restored' and meta->>'via' = 'link'`); n != 1 {
+		t.Fatalf("access_restored via link: %d", n)
+	}
+}

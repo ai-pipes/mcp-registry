@@ -367,7 +367,9 @@ func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, au
 	}
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
-		u.AccessSuspendedAt = nil
+		if !u.DirectoryManaged {
+			u.AccessSuspendedAt = nil
+		}
 	}
 	return nil
 }

@@ -262,7 +262,7 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		return withRestored([]kernel.AuditEntry{{
 			Action: "user.provision",
 			Target: ptr(stored.User.ID),
-			Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
+			Meta:   map[string]any{"via": viaCLI, "role": string(stored.User.Role), "created": created},
 		}}, liftable(existing), viaCLI)
 	})
 	if err != nil {

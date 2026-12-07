@@ -86,6 +86,9 @@ export const strings = {
       invalid_state: 'The sign-in attempt expired or was interrupted. Try signing in again.',
       not_allowed: 'Your account is not in a group that is allowed to sign in.',
       disabled: 'Your account has been disabled by an administrator.',
+      // POST /api/auth/link answers forbidden when the identity provider (SCIM) suspended the person.
+      forbidden:
+        'Your access is suspended by your identity provider. Ask your administrator to restore your groups there.',
       idp_unavailable: 'The sign-in provider is unavailable. Try again later.',
       invalid_link: 'This sign-in link is invalid, expired or already used. Create a new one.',
       rate_limited: 'Too many failed sign-in attempts. Wait a minute and try again.',

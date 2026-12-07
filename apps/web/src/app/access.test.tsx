@@ -22,6 +22,7 @@ describe('routes and access', () => {
     ['invalid_state', 'The sign-in attempt expired'],
     ['not_allowed', 'not in a group'],
     ['disabled', 'disabled by an administrator'],
+    ['forbidden', 'suspended by your identity provider'],
     ['idp_unavailable', 'The sign-in provider is unavailable'],
     ['internal', 'Internal gateway error'],
     ['something_new', 'Sign-in failed'],

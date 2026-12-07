@@ -36,7 +36,7 @@ func linkStatus(code string) int {
 		return http.StatusNotFound
 	case domain.CodeInvalidLink:
 		return http.StatusUnauthorized
-	case domain.CodeDisabled:
+	case domain.CodeDisabled, domain.CodeForbidden:
 		return http.StatusForbidden
 	case domain.CodeRateLimited:
 		return http.StatusTooManyRequests

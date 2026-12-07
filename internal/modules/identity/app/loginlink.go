@@ -71,7 +71,9 @@ type CompleteLinkLoginInput struct {
 // already used codes are all invalid_link. Order of effects (pinned by the compatibility suite):
 // shape check without the store; the link is consumed (burned even when refused afterwards); the
 // person is looked up; a refusal of a consumed link is audited first and only then counted by the
-// limiter, and a locked limiter turns any refusal into rate_limited. Success never touches the
+// limiter, and a locked limiter turns any refusal into rate_limited. A directory-managed person
+// whose access the directory suspended is refused (forbidden, audit reason suspended): only the
+// directory lifts it. Success never touches the
 // limiter, so a valid code works from a locked-out address.
 func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput) (string, error) {
 	if deps.LinksDisabled {
@@ -104,6 +106,9 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeInvalidLink, &consumedLink{})
 	case user.Disabled:
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeDisabled, consumed)
+	case user.DirectoryManaged && user.AccessSuspendedAt != nil:
+		// Only the directory lifts its suspensions: refused before any write.
+		return "", rejectLink(ctx, deps, in.IP, reasonSuspended, consumed)
 	}
 
 	sessionID, err := deps.Random.Base64URL(32)
@@ -119,12 +124,17 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 	}, []kernel.AuditEntry{{ActorID: ptr(user.ID), Action: "auth.login", Meta: map[string]any{"via": "link"}}}); err != nil {
 		return "", err
 	}
-	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in.
-	if err := deps.Users.TouchLastLogin(ctx, user.ID, now, withRestored(nil, user, "link")); err != nil {
+	// A link is the operator's emergency access: it lifts a suspension like an OIDC sign-in (not a
+	// directory-managed person's, refused above when suspended).
+	if err := deps.Users.TouchLastLogin(ctx, user.ID, now, withRestored(nil, liftable(user), "link")); err != nil {
 		return "", err
 	}
 	return sessionID, nil
 }
+
+// reasonSuspended is the audit reason of a link refused because the directory suspended the person;
+// the caller gets forbidden.
+const reasonSuspended = "suspended"
 
 func errLinksDisabled() error { return domain.Err(domain.CodeNotFound, "login links are disabled") }
 
@@ -152,8 +162,11 @@ func rejectLink(ctx context.Context, deps Deps, ip, reason string, consumed *con
 		kernel.MetricsOr(deps.Metrics).LimiterHit(kernel.LimiterLinkLogin)
 		return domain.ErrRetryAfter(domain.CodeRateLimited, "too many failed attempts", retryAfterSec)
 	}
-	if reason == domain.CodeDisabled {
+	switch reason {
+	case domain.CodeDisabled:
 		return domain.Err(domain.CodeDisabled, "account is disabled")
+	case reasonSuspended:
+		return domain.Err(domain.CodeForbidden, "access is suspended by the identity provider")
 	}
 	return domain.Err(domain.CodeInvalidLink, "the link is invalid or has expired")
 }

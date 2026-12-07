@@ -262,7 +262,7 @@ func TestSignInAccess(t *testing.T) {
 	if role, ok := domain.SignInAccess(plain, claim, dirPolicy); !ok || role != domain.RoleAdmin {
 		t.Fatalf("unlinked: %v %v", role, ok)
 	}
-	// A linked person: the stored groups decide and the stored role stays, whatever the claim says.
+	// A linked person: the stored groups decide, whatever the claim says, and give the role.
 	linked := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, Role: domain.RoleMember}
 	if role, ok := domain.SignInAccess(linked, claim, dirPolicy); !ok || role != domain.RoleMember {
 		t.Fatalf("linked: %v %v", role, ok)

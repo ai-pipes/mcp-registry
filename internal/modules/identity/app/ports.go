@@ -205,8 +205,9 @@ type UserRepository interface {
 	// and the audit records written. found is false, and nothing is written, when the person does
 	// not exist; an error (a failed audit insert included) rolls everything back.
 	DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
-	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt in the same statement, with
-	// the audit records in its transaction; everything else stays as it is.
+	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt (not a directory-managed
+	// person's) in the same statement, with the audit records in its transaction; everything else
+	// stays as it is.
 	TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error
 	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false, and
 	// the audit records are not written, when the person is unknown or already suspended (the

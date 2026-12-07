@@ -212,3 +212,22 @@ func TestDirectoryLockLetsReferencingInsertsThrough(t *testing.T) {
 		t.Fatal("a second directory change did not wait for the lock")
 	}
 }
+
+// TouchLastLogin (a link sign-in) keeps a directory-managed person's suspension and lifts an
+// unlinked person's.
+func TestTouchLastLoginKeepsTheDirectorysSuspension(t *testing.T) {
+	ctx := context.Background()
+	f, _, _ := linkedFixture(t)
+	for _, id := range []string{f.u.ID, f.o.ID} {
+		must(f.a.Users.SuspendAccess(ctx, id, t0, nil))
+		if err := f.a.Users.TouchLastLogin(ctx, id, t0.Add(time.Hour), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.AccessSuspendedAt == nil || !u.LastLoginAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("linked %+v", u)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.o.ID)); u.AccessSuspendedAt != nil {
+		t.Fatalf("unlinked %+v", u)
+	}
+}
