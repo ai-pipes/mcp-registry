@@ -40,9 +40,12 @@ const releaseBound = 2 * time.Second
 // database's now().
 type Store interface {
 	// Acquire takes the lease when it is free or expired, or renews it when holder holds it, and
-	// reports whether holder holds it now.
+	// reports whether holder holds it now. It must return (with an error) once ctx ends: the
+	// elector bounds each attempt by what is left of its trust, and an attempt that outlived that
+	// bound would keep a stepped-down replica waiting while another one takes the lease.
 	Acquire(ctx context.Context, name, holder string, ttl time.Duration) (held bool, err error)
-	// Release ends the lease at once when holder holds it, and does nothing otherwise.
+	// Release ends the lease at once when holder holds it, and does nothing otherwise. It must
+	// return once ctx ends.
 	Release(ctx context.Context, name, holder string) error
 }
 

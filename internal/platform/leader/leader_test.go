@@ -75,6 +75,10 @@ type fakeStore struct {
 	acquires   int
 	released   []string
 	releaseErr error
+	// deadlines records, per Acquire, how long its context had left (-1 without a deadline).
+	deadlines []time.Duration
+	// during runs inside Acquire, before it answers (to let fake time pass during the call).
+	during func()
 }
 
 type answer struct {
@@ -88,10 +92,18 @@ func (s *fakeStore) answer(a ...answer) {
 	s.answers = append(s.answers, a...)
 }
 
-func (s *fakeStore) Acquire(_ context.Context, name, holder string, ttl time.Duration) (bool, error) {
+func (s *fakeStore) Acquire(ctx context.Context, name, holder string, ttl time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.acquires++
+	left := time.Duration(-1)
+	if d, ok := ctx.Deadline(); ok {
+		left = time.Until(d)
+	}
+	s.deadlines = append(s.deadlines, left)
+	if s.during != nil {
+		s.during()
+	}
 	if name != "leader" || holder != "me" || ttl != TTL {
 		return false, errors.New("unexpected arguments")
 	}
@@ -107,6 +119,12 @@ func (s *fakeStore) Release(_ context.Context, name, holder string) error {
 	defer s.mu.Unlock()
 	s.released = append(s.released, name+"/"+holder)
 	return s.releaseErr
+}
+
+func (s *fakeStore) deadline(i int) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deadlines[i]
 }
 
 func (s *fakeStore) acquired() int {
@@ -389,27 +407,68 @@ func TestRegainingLeadershipRunsOnLeadAgain(t *testing.T) {
 
 func TestRunReturnsOnceOnLeadHasReturned(t *testing.T) {
 	h := newHarness(t, answer{held: true})
-	exited := make(chan struct{})
+	release := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		h.e.Run(ctx, func(ctx context.Context) {
 			<-ctx.Done()
-			close(exited)
+			<-release // onLead takes its time to wind down
 		})
 	}()
 	h.waitIdle()
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(wait):
-		t.Fatal("Run did not return")
+		t.Fatal("Run returned while onLead was still running")
+	case <-time.After(100 * time.Millisecond):
 	}
+	close(release)
 	select {
-	case <-exited:
-	default:
-		t.Fatal("Run returned before onLead did")
+	case <-done:
+	case <-time.After(wait):
+		t.Fatal("Run did not return once onLead had")
+	}
+}
+
+// Each renewal's context ends no later than the leader's trust: a renewal that hangs cannot keep
+// onLead running past TrustFor. A follower's attempt is bounded by Renew.
+func TestARenewalIsBoundedByTheTrustLeft(t *testing.T) {
+	h := newHarness(t, answer{held: true}, answer{err: errors.New("timeout")})
+	h.e.renew = 8 * time.Second
+	h.run()
+	h.lead()
+	h.step(8 * time.Second) // t=8: 2 s of trust left
+	if got := h.store.acquired(); got != 2 {
+		t.Fatalf("acquires = %d, want 2", got)
+	}
+	if first := h.store.deadline(0); first <= 0 || first > 8*time.Second {
+		t.Fatalf("the follower's first attempt had %v, want at most Renew (8 s)", first)
+	}
+	if renewal := h.store.deadline(1); renewal <= 0 || renewal > 2*time.Second {
+		t.Fatalf("the renewal at t=8 had %v, want at most the 2 s of trust left", renewal)
+	}
+}
+
+// The trust runs from the moment a renewal was sent, not from its answer: a renewal answered
+// 3 s later still ends the lead 10 s after it began.
+func TestTheTrustRunsFromTheStartOfTheRenewal(t *testing.T) {
+	h := newHarness(t, answer{held: true}, answer{err: errors.New("connection refused")})
+	h.store.during = func() {
+		if h.store.acquires == 1 {
+			h.time.Advance(3 * time.Second) // the first answer takes 3 s
+		}
+	}
+	h.run() // t=3 now; the lease was taken by a renewal sent at t=0
+	ctx := h.lead()
+	h.step(2 * time.Second) // t=5: renewal fails
+	if !h.e.IsLeader() {
+		t.Fatal("stepped down 5 s after the renewal began")
+	}
+	h.step(5 * time.Second) // t=10: 10 s after the renewal began, 7 s after it answered
+	if h.e.IsLeader() || !cancelled(ctx) {
+		t.Fatal("still leading TrustFor after the successful renewal began")
 	}
 }
 
