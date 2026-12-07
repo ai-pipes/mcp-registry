@@ -134,19 +134,25 @@ func TestBootstrapIsNotDueForAServiceAccountAlone(t *testing.T) {
 	}
 }
 
-// A seat of the enterprise licence is an enabled person: neither a service account nor a disabled
-// person takes one.
-func TestTakesASeat(t *testing.T) {
-	u := baseUser()
-	if !domain.TakesASeat(u) {
-		t.Fatal("an enabled person takes no seat")
+// A seat of the enterprise licence is a person who has signed in at least once and is enabled:
+// neither a service account, a disabled person nor one the directory pre-provisioned takes one.
+func TestANeverSignedInPersonTakesNoSeat(t *testing.T) {
+	at := time.Unix(100, 0)
+	cases := []struct {
+		name string
+		mod  func(u *domain.User)
+		want bool
+	}{
+		{"signed in", func(u *domain.User) { u.LastLoginAt = &at }, true},
+		{"never signed in", func(*domain.User) {}, false},
+		{"disabled", func(u *domain.User) { u.LastLoginAt = &at; u.Disabled = true }, false},
+		{"service account", func(u *domain.User) { u.LastLoginAt = &at; u.Kind = domain.KindService }, false},
 	}
-	u.Disabled = true
-	if domain.TakesASeat(u) {
-		t.Fatal("a disabled person takes a seat")
-	}
-	u.Disabled, u.Kind = false, domain.KindService
-	if domain.TakesASeat(u) {
-		t.Fatal("a service account takes a seat")
+	for _, c := range cases {
+		u := baseUser()
+		c.mod(&u)
+		if got := domain.TakesASeat(u); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -1030,7 +1030,7 @@ func TestPruneExpiredSessionsPrunesTheOAuthState(t *testing.T) {
 	}
 }
 
-// The seats the enterprise licence counts: enabled people only. Service accounts (enabled or not)
+// The seats the enterprise licence counts: enabled people who signed in. Service accounts (enabled or not)
 // and disabled people are left out; enabling again counts again.
 func TestCountEnabledPeopleSkipsServiceAccountsAndTheDisabled(t *testing.T) {
 	f := newFixture()

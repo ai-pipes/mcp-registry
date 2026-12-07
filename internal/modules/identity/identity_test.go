@@ -406,6 +406,11 @@ func TestIsUserEnabled(t *testing.T) {
 
 func TestCountEnabledPeople(t *testing.T) {
 	s := newSetup()
+	signedIn := time.Unix(100, 0)
+	for _, id := range []string{"u1", "u2"} {
+		s.deps.Users.(users)[id].LastLoginAt = &signedIn
+	}
+	s.deps.Users.(users)["u5"] = &domain.User{ID: "u5", Name: "Di", Role: domain.RoleMember} // never signed in
 	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
 	s.deps.Users.(users)["u4"] = &domain.User{ID: "u4", Name: "Bot", Role: domain.RoleMember, Kind: domain.KindService}
 	if n, err := identity.New(s.deps, identity.Options{}).CountEnabledPeople(context.Background()); err != nil || n != 2 {

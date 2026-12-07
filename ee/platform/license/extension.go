@@ -67,7 +67,7 @@ func parsed(cfg Config, keys map[string]ed25519.PublicKey) *licence {
 // Extension is the enterprise edition's licence module: `GET /api/license` (admins), the command
 // `license` and one start-up record. A missing or refused key never stops the server: it runs as
 // the core edition (in 2.5.0 the edition has no paid feature to switch off). Seats are enabled
-// people (identity's CountEnabledPeople); more than the licence grants only warns.
+// people who signed in (identity's CountEnabledPeople); more than the licence grants only warns.
 func Extension(cfg Config, keys map[string]ed25519.PublicKey) app.Extension {
 	l := parsed(cfg, keys)
 	return func(rt app.Runtime, core app.Core) app.Module {

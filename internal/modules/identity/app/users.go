@@ -112,8 +112,8 @@ func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) 
 	return u != nil && !u.Disabled, nil
 }
 
-// CountEnabledPeople is the number of seats in use for the enterprise licence: enabled people,
-// service accounts left out (domain.TakesASeat).
+// CountEnabledPeople is the number of seats in use for the enterprise licence: enabled people who
+// signed in at least once, service accounts left out (domain.TakesASeat).
 func CountEnabledPeople(ctx context.Context, deps Deps) (int, error) {
 	return deps.Users.CountEnabledPeople(ctx)
 }
