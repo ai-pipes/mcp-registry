@@ -871,3 +871,38 @@ func TestBacklogWrittenWithoutAWorkerIsDeliveredInIDOrderOnce(t *testing.T) {
 		t.Fatalf("processed rows with one attempt: %d %v", n, err)
 	}
 }
+
+// With several replicas only the leader sweeps; every replica delivers. A follower runs no sweep
+// and still delivers; once it leads, its next pass sweeps.
+func TestASweepRunsOnlyWhileLeading(t *testing.T) {
+	pool := fresh(t)
+	timers := newFakeTimers()
+	var leading atomic.Bool
+	var sweeps atomic.Int32
+	delivered := make(chan struct{}, 4)
+	stop := startWorker(WorkerOptions{
+		Pool: pool, Interval: time.Hour, Logger: logging.New("info", io.Discard),
+		Handlers: map[string]Handler{"x": func(context.Context, map[string]any) error {
+			delivered <- struct{}{}
+			return nil
+		}},
+		Sweep:   &Sweep{Every: time.Hour, Run: func(context.Context) error { sweeps.Add(1); return nil }},
+		Leading: leading.Load,
+	}, timers.clock())
+	defer stopWorker(t, stop)
+
+	next := timers.passDone(t)
+	appendEvents(t, pool, ev("x", 1))
+	next <- time.Time{}
+	recv(t, delivered, "the follower's delivery")
+	next = timers.passDone(t)
+	if n := sweeps.Load(); n != 0 {
+		t.Fatalf("a follower swept %d times", n)
+	}
+	leading.Store(true)
+	next <- time.Time{}
+	timers.passDone(t)
+	if n := sweeps.Load(); n != 1 {
+		t.Fatalf("sweeps once leading = %d, want 1", n)
+	}
+}

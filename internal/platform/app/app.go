@@ -72,6 +72,8 @@ type Options struct {
 	modules         func(Runtime) []Module // replaces modules (a stub module); nil means modules
 	shutdownTimeout time.Duration          // replaces shutdownLimit when > 0
 	callsGrace      time.Duration          // replaces callsGrace when > 0
+	// The leader lease's timings; zero means leader.TTL, leader.RenewEvery and leader.TrustFor.
+	leaseTTL, leaseRenew, leaseTrust time.Duration
 }
 
 // Signal is the cancellation cause of the context given to Run when the process got a signal; its
