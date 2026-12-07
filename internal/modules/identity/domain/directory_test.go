@@ -263,20 +263,20 @@ func TestSignInAccess(t *testing.T) {
 		t.Fatalf("unlinked: %v %v", role, ok)
 	}
 	// A linked person: the stored groups decide, whatever the claim says, and give the role.
-	linked := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, Role: domain.RoleMember}
+	linked := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, Groups: []string{"mcp-users"}, Role: domain.RoleMember}
 	if role, ok := domain.SignInAccess(linked, claim, dirPolicy, true); !ok || role != domain.RoleMember {
 		t.Fatalf("linked: %v %v", role, ok)
 	}
 	// The role follows the stored groups under the current policy, never a stale stored role.
-	stale := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin}
+	stale := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin}
 	if role, ok := domain.SignInAccess(stale, claim, dirPolicy, true); !ok || role != domain.RoleMember {
 		t.Fatalf("stale admin: %v %v", role, ok)
 	}
-	promoted := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-admins"}, Role: domain.RoleMember}
+	promoted := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, Groups: []string{"mcp-admins"}, Role: domain.RoleMember}
 	if role, ok := domain.SignInAccess(promoted, nil, dirPolicy, true); !ok || role != domain.RoleAdmin {
 		t.Fatalf("admin group: %v %v", role, ok)
 	}
-	outside := &domain.User{DirectoryManaged: true, Groups: []string{"dev"}, Role: domain.RoleMember}
+	outside := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, Groups: []string{"dev"}, Role: domain.RoleMember}
 	if _, ok := domain.SignInAccess(outside, claim, dirPolicy, true); ok {
 		t.Fatal("linked outside the login group let in by the claim")
 	}
@@ -286,12 +286,51 @@ func TestSignInAccess(t *testing.T) {
 		t.Fatalf("mode off: %v %v", role, ok)
 	}
 	at := time.Unix(0, 0)
-	suspended := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, AccessSuspendedAt: &at}
+	suspended := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, Groups: []string{"mcp-users"}, AccessSuspendedAt: &at}
 	if _, ok := domain.SignInAccess(suspended, claim, dirPolicy, true); ok {
 		t.Fatal("mode on: a suspended linked person let in")
 	}
 	if role, ok := domain.SignInAccess(suspended, claim, dirPolicy, false); !ok || role != domain.RoleAdmin {
 		t.Fatalf("mode off, suspended: %v %v", role, ok)
+	}
+}
+
+func TestSignInAccessBeforeTheFirstGroupPush(t *testing.T) {
+	// An adopted person whose groups the directory has not set yet: the claim decides, as for an
+	// unlinked person, so an admin who left the admin group is demoted at the next sign-in.
+	adopted := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-admins"}, Role: domain.RoleAdmin}
+	if role, ok := domain.SignInAccess(adopted, []string{"mcp-users"}, dirPolicy, true); !ok || role != domain.RoleMember {
+		t.Fatalf("adopted, claim without the admin group: %v %v", role, ok)
+	}
+	if _, ok := domain.SignInAccess(adopted, []string{"dev"}, dirPolicy, true); ok {
+		t.Fatal("adopted, claim outside the login group let in")
+	}
+	at := time.Unix(0, 0)
+	suspended := &domain.User{DirectoryManaged: true, Groups: []string{"dev"}, AccessSuspendedAt: &at}
+	if role, ok := domain.SignInAccess(suspended, []string{"mcp-users"}, dirPolicy, true); !ok || role != domain.RoleMember {
+		t.Fatalf("adopted, suspended by a sign-in: %v %v", role, ok)
+	}
+	if domain.DirectoryOwnsGroups(adopted, true) {
+		t.Fatal("groups owned before the first push")
+	}
+	pushed := &domain.User{DirectoryManaged: true, DirectoryGroupsSet: true}
+	if !domain.DirectoryOwnsGroups(pushed, true) || domain.DirectoryOwnsGroups(pushed, false) || domain.DirectoryOwnsGroups(nil, true) {
+		t.Fatal("DirectoryOwnsGroups")
+	}
+	if domain.DirectoryOwnsGroups(&domain.User{DirectoryGroupsSet: true}, true) {
+		t.Fatal("an unlinked person's groups owned by the directory")
+	}
+}
+
+func TestTheGroupMarker(t *testing.T) {
+	// Setting the groups (also to none) marks them the directory's; linking starts unmarked.
+	u := domain.User{DirectoryManaged: true, Role: domain.RoleMember, Groups: []string{}}
+	if got, _ := domain.PlanDirectoryGroups(u, []string{}, dirPolicy, time.Unix(0, 0)); !got.DirectoryGroupsSet {
+		t.Fatal("an empty push left the marker unset")
+	}
+	linked, _, _ := domain.PlanDirectoryLink(domain.User{DirectoryActive: true, DirectoryGroupsSet: true}, true)
+	if linked.DirectoryGroupsSet {
+		t.Fatal("a link kept the marker")
 	}
 }
 

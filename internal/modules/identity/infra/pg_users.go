@@ -23,14 +23,14 @@ var _ app.UserRepository = (*pgUserRepository)(nil)
 
 // userColumns end with the user's local groups (localGroupsOfUser), so every read of a user, and
 // every write that returns the row, carries them in its one statement.
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, ` + localGroupsOfUser
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, directory_groups_set, ` + localGroupsOfUser
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role, kind string
 	var groups, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &local)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &local)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -84,8 +84,9 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
 // created_at, and clears access_suspended_at in the same statement. With in.DirectoryMode ($9) a
-// directory-managed person keeps name, email, groups and access_suspended_at (the directory's: only it lifts its suspensions); their
-// role is decided in the statement from the row's groups as stored now (domain.DirectoryRole:
+// directory-managed person keeps name and email and, once the directory has set their groups
+// (directory_groups_set, domain.DirectoryOwnsGroups), groups and access_suspended_at (the
+// directory's: only it lifts its suspensions); their role is then decided in the statement from the row's groups as stored now (domain.DirectoryRole:
 // AccessFor's exact name match of in.AdminGroup, else member), so a directory change that committed
 // after the caller's read is never overwritten by a role computed from that read. The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
@@ -103,11 +104,13 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
       on conflict (oidc_sub) do update
         set name = case when $9::boolean and identity.users.directory_managed then identity.users.name else excluded.name end,
             email = case when $9::boolean and identity.users.directory_managed then identity.users.email else excluded.email end,
-            groups = case when $9::boolean and identity.users.directory_managed then identity.users.groups else excluded.groups end,
-            role = case when not ($9::boolean and identity.users.directory_managed) then excluded.role
+            groups = case when $9::boolean and identity.users.directory_managed and identity.users.directory_groups_set
+                          then identity.users.groups else excluded.groups end,
+            role = case when not ($9::boolean and identity.users.directory_managed and identity.users.directory_groups_set) then excluded.role
                         when $8 = any(identity.users.groups) then 'admin' else 'member' end,
             last_login_at = excluded.last_login_at,
-            access_suspended_at = case when $9::boolean and identity.users.directory_managed then identity.users.access_suspended_at else null end
+            access_suspended_at = case when $9::boolean and identity.users.directory_managed and identity.users.directory_groups_set
+                                       then identity.users.access_suspended_at else null end
         where identity.users.kind = 'person'
       returning `+userColumns+`, (xmax = 0)`,
 			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at, in.AdminGroup, in.DirectoryMode))
@@ -307,8 +310,8 @@ func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time)
 	return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
 }
 
-// TouchLastLogin records a sign-in and lifts a suspension in the same statement (not a
-// directory-managed person's with directoryMode, $3: only the directory lifts those), with the
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement (not that of a
+// person whose groups the directory set, with directoryMode, $3: only the directory lifts those), with the
 // audit records in its transaction.
 func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	if !isUUID(id) {
@@ -318,7 +321,7 @@ func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at tim
 		_, err := tx.Exec(ctx, `
       update identity.users
       set last_login_at = $1,
-          access_suspended_at = case when $3::boolean and directory_managed then access_suspended_at else null end
+          access_suspended_at = case when $3::boolean and directory_managed and directory_groups_set then access_suspended_at else null end
       where id = $2`, us(at), id, directoryMode)
 		return err
 	})

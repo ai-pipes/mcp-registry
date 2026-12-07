@@ -130,7 +130,8 @@ func UpdateDirectoryProfile(ctx context.Context, deps Deps, userID, name string,
 	})
 }
 
-// ApplyDirectoryGroups replaces the groups of each linked person of the batch, in one transaction:
+// ApplyDirectoryGroups replaces the groups of each linked person of the batch, in one transaction,
+// and marks them as the directory's (DirectoryGroupsSet: from then on a sign-in's claim is ignored):
 // the role follows the group policy, losing access suspends and regaining it lifts the suspension
 // (domain.PlanDirectoryGroups). The whole batch is refused, nothing written, when a person is not
 // a linked one (not_found), a name is a local: one (invalid_input), a person is named twice
@@ -164,7 +165,8 @@ func ApplyDirectoryGroups(ctx context.Context, deps Deps, batch []DirectoryGroup
 			}
 			next, facts := domain.PlanDirectoryGroups(u, sets[id], deps.Policy, now)
 			after[slices.IndexFunc(after, func(a domain.User) bool { return a.ID == id })] = next
-			if facts != nil {
+			// The first push also marks an unchanged set as the directory's (no record).
+			if facts != nil || !u.DirectoryGroupsSet {
 				writes = append(writes, DirectoryWrite{After: next})
 				audit = append(audit, directoryAudit(id, facts)...)
 			}

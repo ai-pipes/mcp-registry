@@ -76,10 +76,13 @@ type OIDCLoginResult struct {
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
 // when the person read before the upsert was suspended. A person the identity provider owns
-// (domain.IDPOwns: linked through SCIM, the directory mode on) is judged on their stored groups under the current policy, which gives the role the sign-in writes, and
-// keeps their stored name, email, groups and suspension whatever the claim says
-// (domain.SignInAccess; the upsert keeps them); a suspended one is refused, and their refusal
-// suspends nothing (the directory suspends and restores them).
+// (domain.IDPOwns: linked through SCIM, the directory mode on) keeps their stored name and email;
+// once the directory has set their groups (domain.DirectoryOwnsGroups) they are judged on the
+// stored groups under the current policy, which gives the role the sign-in writes, and keep their
+// groups and suspension whatever the claim says (domain.SignInAccess; the upsert keeps them); a
+// suspended one is refused, and their refusal suspends nothing (the directory suspends and restores
+// them). Before that first group push an adopted person's groups, role and suspension follow the
+// claim as anyone's.
 // The upsert's transaction also records what
 // the sign-in changed: user.create for a new person, user.role_changed and user.groups_changed for
 // a known one (loginChanges), before auth.access_restored; auth.login follows with the session.
@@ -142,9 +145,9 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 	role, ok := domain.SignInAccess(existing, claims.Groups, deps.Policy, deps.DirectoryMode.On())
 	if !ok {
-		// A directory-managed person's access follows the directory, which suspends and restores
-		// it itself: their refused sign-in writes nothing about them.
-		if existing != nil && !deps.idpOwns(existing) {
+		// The access of a person whose groups the directory owns follows the directory, which
+		// suspends and restores it itself: their refused sign-in writes nothing about them.
+		if existing != nil && !deps.ownsGroups(existing) {
 			if err := suspendAccess(ctx, deps, existing.ID); err != nil {
 				return OIDCLoginResult{}, err
 			}
@@ -256,10 +259,10 @@ func withRestored(entries []kernel.AuditEntry, before *domain.User, via string) 
 }
 
 // liftable is before as far as a sign-in or create-user may lift its suspension: nil for a person
-// the identity provider owns (domain.IDPOwns), whose suspension only the directory lifts (the
-// upsert keeps it).
+// whose groups the directory owns (domain.DirectoryOwnsGroups), whose suspension only the directory
+// lifts (the upsert keeps it).
 func liftable(deps Deps, before *domain.User) *domain.User {
-	if deps.idpOwns(before) {
+	if deps.ownsGroups(before) {
 		return nil
 	}
 	return before

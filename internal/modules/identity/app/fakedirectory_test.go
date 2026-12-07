@@ -45,7 +45,7 @@ func (r fakeDirectory) Provision(_ context.Context, in app.NewDirectoryPerson, a
 	u := &domain.User{
 		ID: fmt.Sprintf("user-%d", r.s.nextID+1), OIDCSub: in.Sub, Name: in.Name, Email: in.Email,
 		Groups: []string{}, Role: domain.RoleMember, Kind: domain.KindPerson, CreatedAt: in.At,
-		DirectoryManaged: true, DirectoryActive: in.Active, Disabled: !in.Active,
+		DirectoryManaged: true, DirectoryActive: in.Active, Disabled: !in.Active, DirectoryGroupsSet: true,
 	}
 	p := app.ProvisionedPerson{User: *u, Created: true}
 	if err := r.s.commit("directory.provision", auditOf(audit, p)); err != nil {
@@ -81,6 +81,7 @@ func (r fakeDirectory) Change(_ context.Context, ids []string, guard bool, now t
 		u := r.s.userByID(w.After.ID)
 		u.Name, u.Email, u.Groups, u.Role = w.After.Name, w.After.Email, slices.Clone(w.After.Groups), w.After.Role
 		u.AccessSuspendedAt, u.DirectoryActive, u.Disabled = w.After.AccessSuspendedAt, w.After.DirectoryActive, w.After.Disabled
+		u.DirectoryGroupsSet = w.After.DirectoryGroupsSet
 		if w.Change == domain.ActiveDisables {
 			r.endAccess(u.ID, now)
 		}
@@ -154,6 +155,6 @@ func (r fakeDirectory) Unlink(_ context.Context, id string, audit []kernel.Audit
 	if err := r.s.commit("directory.unlink", audit); err != nil {
 		return false, err
 	}
-	u.DirectoryManaged, u.Blocked, u.DirectoryActive = false, false, true
+	u.DirectoryManaged, u.Blocked, u.DirectoryActive, u.DirectoryGroupsSet = false, false, true, false
 	return true, nil
 }

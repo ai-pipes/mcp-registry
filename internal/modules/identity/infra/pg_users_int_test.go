@@ -255,7 +255,11 @@ func TestDirectoryLockLetsReferencingInsertsThrough(t *testing.T) {
 // and lifts an unlinked person's; with the mode off it lifts the linked person's too.
 func TestTouchLastLoginKeepsTheDirectorysSuspension(t *testing.T) {
 	ctx := context.Background()
-	f, _, _ := linkedFixture(t)
+	f, d, _ := linkedFixture(t)
+	// The directory has set the linked person's groups: their suspension is the directory's.
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: f.u.ID, Groups: []string{"mcp-users"}}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{f.u.ID, f.o.ID} {
 		must(f.a.Users.SuspendAccess(ctx, id, t0, nil))
 		if err := f.a.Users.TouchLastLogin(ctx, id, t0.Add(time.Hour), true, nil); err != nil {

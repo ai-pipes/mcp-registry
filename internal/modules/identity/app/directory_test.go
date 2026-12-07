@@ -24,13 +24,14 @@ func (f *fixture) seed(u domain.User) domain.User {
 	return u
 }
 
-// linked is a directory-managed person with groups (role by the fixture's policy).
+// linked is a directory-managed person whose groups the directory has set (role by the fixture's
+// policy).
 func (f *fixture) linked(id string, groups ...string) domain.User {
 	role, ok := domain.AccessFor(groups, f.Deps.Policy)
 	if !ok {
 		role = domain.RoleMember
 	}
-	return f.seed(domain.User{ID: id, OIDCSub: "sub-" + id, Name: id, Groups: groups, Role: role, DirectoryManaged: true, DirectoryActive: true})
+	return f.seed(domain.User{ID: id, OIDCSub: "sub-" + id, Name: id, Groups: groups, Role: role, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true})
 }
 
 // wantSCIMRecords checks that every record of the last write is the directory's: no actor, via scim,
@@ -372,5 +373,90 @@ func TestProvisionDirectoryPersonLinksAnInactivePersonDisabled(t *testing.T) {
 	_ = wantCode(t, err, domain.CodeLastAdmin)
 	if root := f.Store.userByID("root"); root.Disabled || root.DirectoryManaged || len(f.Store.writes) != writes {
 		t.Fatalf("root %+v", root)
+	}
+}
+
+// An adopted person (an admin who signed in before the link) follows the sign-in claim until the
+// directory sets their groups: a claim without the admin group demotes them and a claim outside
+// the login group suspends them; from the first group push on the claim is ignored. The name and
+// email are the directory's from the link on.
+func TestAnAdoptedPersonFollowsTheClaimUntilTheFirstGroupPush(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	f.linked("root", "mcp-admins")
+	f.seed(domain.User{ID: "ann", OIDCSub: "sub-1", Name: "Ann", Role: domain.RoleAdmin, Groups: []string{"mcp-admins"}, DirectoryActive: true})
+	if _, err := app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "sub-1", Name: "Ann", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if u := f.Store.userByID("ann"); !u.DirectoryManaged || u.DirectoryGroupsSet {
+		t.Fatalf("adopted %+v", u)
+	}
+
+	// Refused by the claim: suspended as anyone (the sign-in's suspension) ...
+	_, _, err := oidcLogin(t, f, claims("dev"), "/")
+	_ = wantCode(t, err, domain.CodeNotAllowed)
+	if u := f.Store.userByID("ann"); u.AccessSuspendedAt == nil {
+		t.Fatalf("not suspended %+v", u)
+	}
+	// ... and the next sign-in with access lifts it; the claim without the admin group demotes.
+	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	u := f.Store.userByID("ann")
+	if u.Role != domain.RoleMember || !slices.Equal(u.Groups, []string{"mcp-users"}) || u.AccessSuspendedAt != nil || u.Name != "Ann" {
+		t.Fatalf("after the claim %+v", u)
+	}
+	if n := len(f.Audit.Actions("auth.access_restored")); n != 1 {
+		t.Fatalf("access_restored %d", n)
+	}
+
+	// The first push, also of the set the person holds, marks the groups the directory's.
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "ann", Groups: []string{"mcp-admins"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if u := f.Store.userByID("ann"); !u.DirectoryGroupsSet || u.Role != domain.RoleAdmin {
+		t.Fatalf("after the push %+v", u)
+	}
+	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if u := f.Store.userByID("ann"); u.Role != domain.RoleAdmin || !slices.Equal(u.Groups, []string{"mcp-admins"}) {
+		t.Fatalf("claim not ignored %+v", u)
+	}
+}
+
+// The first push of the groups a person already holds (also of none) still writes the marker,
+// with no record; the same push again writes nothing.
+func TestApplyDirectoryGroupsMarksAnUnchangedSet(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{ID: "m", OIDCSub: "sub-m", Name: "m", Role: domain.RoleMember, Groups: []string{}, DirectoryManaged: true, DirectoryActive: true})
+	writes := f.Store.directoryWrites()
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "m", Groups: nil}}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Store.userByID("m").DirectoryGroupsSet || f.Store.directoryWrites() != writes+1 || len(f.lastWrite(t).Audit) != 0 {
+		t.Fatalf("marker %+v, writes %d", f.Store.userByID("m"), f.Store.directoryWrites()-writes)
+	}
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "m", Groups: nil}}); err != nil || f.Store.directoryWrites() != writes+1 {
+		t.Fatalf("repeat wrote: %v", err)
+	}
+}
+
+// A person the directory creates starts with the groups marked as the directory's; unlinking
+// clears the marker, so a later re-link starts from the sign-in again.
+func TestTheGroupMarkerOnCreateAndUnlink(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	res, err := app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "oid-new", Name: "New", Active: true})
+	if err != nil || !f.Store.userByID(res.UserID).DirectoryGroupsSet {
+		t.Fatalf("created %+v %v", f.Store.userByID(res.UserID), err)
+	}
+	if err := app.UnlinkDirectoryPersonBySub(ctx, f.Deps, "oid-new"); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.userByID(res.UserID).DirectoryGroupsSet {
+		t.Fatal("unlink kept the marker")
+	}
+	if _, err := app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "oid-new", Name: "New", Active: true}); err != nil ||
+		f.Store.userByID(res.UserID).DirectoryGroupsSet {
+		t.Fatalf("relink %+v %v", f.Store.userByID(res.UserID), err)
 	}
 }

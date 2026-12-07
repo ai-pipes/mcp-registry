@@ -135,8 +135,8 @@ type LoginLinkRecord struct {
 // UpsertLogin is the input of UserRepository.UpsertFromLogin.
 type UpsertLogin struct {
 	Claims domain.OIDCClaims
-	// Role is written for a person the provider's claim decides. The role of a person the identity
-	// provider owns (directory-managed, with DirectoryMode) is decided by the store from their groups
+	// Role is written for a person the provider's claim decides. The role of a person whose groups
+	// the directory owns (domain.DirectoryOwnsGroups, with DirectoryMode) is decided by the store from their groups
 	// as stored at the write (admin when AdminGroup is among them, else member:
 	// domain.DirectoryRole), never from a read the caller made earlier.
 	Role       domain.Role
@@ -182,8 +182,9 @@ type UserRepository interface {
 	FindByIDs(ctx context.Context, ids []string) ([]domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role (with
-	// in.DirectoryMode a directory-managed person keeps name, email, groups and AccessSuspendedAt:
-	// the directory's; their role is domain.DirectoryRole of the stored groups under in.AdminGroup,
+	// in.DirectoryMode a directory-managed person keeps name and email, and once the directory has
+	// set their groups (domain.DirectoryOwnsGroups) also groups and AccessSuspendedAt: the
+	// directory's; their role is then domain.DirectoryRole of the stored groups under in.AdminGroup,
 	// decided in the write); it never touches Disabled, and it never changes a service account: that
 	// sub is a domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on
 	// update LastLoginAt does. It clears AccessSuspendedAt (not that of a person the directory owns
@@ -257,7 +258,7 @@ type ProvisionedPerson struct {
 
 // DirectoryWrite is one person as a directory change leaves them: the store writes the
 // directory-owned fields of After (name, email, groups, role, access_suspended_at,
-// directory_active, disabled) and, when Change is domain.ActiveDisables, the rest of a disable.
+// directory_active, disabled, directory_groups_set) and, when Change is domain.ActiveDisables, the rest of a disable.
 type DirectoryWrite struct {
 	After  domain.User
 	Change domain.ActiveChange
@@ -271,7 +272,8 @@ type DirectoryPlan func(locked []domain.User) ([]DirectoryWrite, []kernel.AuditE
 // one transaction with its audit records.
 type DirectoryRepository interface {
 	// Provision creates the person with in.Sub (kind person, role member, groups {}, last login
-	// null, directory-managed, directory_active and disabled from in.Active) or links the existing
+	// null, directory-managed, directory_active and disabled from in.Active, groups marked as the
+	// directory's: DirectoryGroupsSet) or links the existing
 	// person with that exact sub by domain.PlanDirectoryLink (directory-managed; a disabled person
 	// becomes blocked, so the directory never lifts what an admin did; in.Active applied, and a link
 	// that disables runs the whole disable, as Change does, under the last-admin guard: the person
@@ -293,7 +295,7 @@ type DirectoryRepository interface {
 	// directory-managed person.
 	SetBlocked(ctx context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
 	// Unlink drops the directory's mark of the person id in one statement: not directory-managed,
-	// not blocked, directory_active true, Disabled as it is (the state folds into the ordinary
+	// not blocked, directory_active true, DirectoryGroupsSet false, Disabled as it is (the state folds into the ordinary
 	// flag), with the audit records in its transaction. found is false, and nothing is written, when
 	// id is not a directory-managed person.
 	Unlink(ctx context.Context, id string, audit []kernel.AuditEntry) (found bool, err error)

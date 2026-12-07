@@ -717,7 +717,7 @@ func TestCompleteLinkLoginRefusesADirectorySuspendedPerson(t *testing.T) {
 	link := issue(t, f, "alice")
 	at := f.Clock.Now().Add(-time.Hour)
 	u := f.Store.userByID(user.ID)
-	u.DirectoryManaged, u.DirectoryActive, u.AccessSuspendedAt = true, true, &at
+	u.DirectoryManaged, u.DirectoryActive, u.DirectoryGroupsSet, u.AccessSuspendedAt = true, true, true, &at
 	writes := len(f.Store.writes)
 	_, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]")
 	e := wantCode(t, err, domain.CodeForbidden)
@@ -746,6 +746,27 @@ func TestCompleteLinkLoginStillLiftsAnUnlinkedSuspension(t *testing.T) {
 	link := issue(t, f, "bob")
 	at := f.Clock.Now().Add(-time.Hour)
 	f.Store.userByID(user.ID).AccessSuspendedAt = &at
+	if _, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]"); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {
+		t.Fatal("still suspended")
+	}
+	restored := f.lastWrite(t).Audit
+	if len(restored) != 1 || restored[0].Action != "auth.access_restored" || restored[0].Meta["via"] != "link" {
+		t.Fatalf("records %+v", restored)
+	}
+}
+
+// Mode on, an adopted person whose groups the directory has not set yet: the suspension a refused
+// sign-in set is the sign-in's, so a link lifts it as anyone's.
+func TestCompleteLinkLoginLiftsAnAdoptedPersonsSuspensionBeforeTheFirstGroupPush(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	user := person(t, f, "carol", false)
+	link := issue(t, f, "carol")
+	at := f.Clock.Now().Add(-time.Hour)
+	u := f.Store.userByID(user.ID)
+	u.DirectoryManaged, u.DirectoryActive, u.AccessSuspendedAt = true, true, &at
 	if _, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]"); err != nil {
 		t.Fatal(err)
 	}

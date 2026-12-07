@@ -20,3 +20,9 @@ func (m *DirectoryMode) On() bool { return m != nil && m.on.Load() }
 
 // idpOwns is domain.IDPOwns under the mode of deps.
 func (d Deps) idpOwns(u *domain.User) bool { return domain.IDPOwns(u, d.DirectoryMode.On()) }
+
+// ownsGroups is domain.DirectoryOwnsGroups under the mode of deps: the directory owns u's groups,
+// role and access suspension (not before its first group push names an adopted person).
+func (d Deps) ownsGroups(u *domain.User) bool {
+	return domain.DirectoryOwnsGroups(u, d.DirectoryMode.On())
+}

@@ -187,7 +187,7 @@ func TestProvisionUserOfADirectoryManagedPersonFollowsThePolicyAndKeepsTheSuspen
 	at := f.Clock.Now().Add(-time.Hour)
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-m", Name: "m", Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin,
-		DirectoryManaged: true, DirectoryActive: true, AccessSuspendedAt: &at,
+		DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true, AccessSuspendedAt: &at,
 	})
 	res, err := app.ProvisionUser(ctx, f.Deps, app.ProvisionInput{Sub: "sub-m", Name: "Other", Role: app.RoleKeep})
 	if err != nil || res.Role != domain.RoleMember {

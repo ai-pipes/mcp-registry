@@ -102,8 +102,9 @@ func New(d app.Deps, o Options) *Service {
 }
 
 // EnableDirectoryMode makes the identity provider the owner of the people it linked through SCIM
-// (domain.IDPOwns): their name, email, groups, role and being enabled follow the directory, and the
-// admin's disable becomes a block. Off until called; the scim extension calls it while the
+// (domain.IDPOwns): their name, email and being enabled follow the directory, their groups and role
+// too once the directory has set them (domain.DirectoryOwnsGroups), and the admin's disable becomes
+// a block. Off until called; the scim extension calls it while the
 // composition builds the modules, before anything serves (the mode is an atomic flag every copy of
 // the dependencies shares, so the routes built earlier see it too). It cannot be switched off.
 func (s *Service) EnableDirectoryMode() { s.d.DirectoryMode.Enable() }

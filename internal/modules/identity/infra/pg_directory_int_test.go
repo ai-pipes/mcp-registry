@@ -445,3 +445,92 @@ func TestUnlinkRollsBackOnAFailedRecord(t *testing.T) {
 		t.Fatalf("unlinked anyway %+v", u)
 	}
 }
+
+// signIn is the use case's sign-in write under the directory mode: the verdict of
+// domain.SignInAccess on the row as read, then the upsert.
+func signIn(t *testing.T, f disableFixture, d app.Deps, sub string, at time.Time, groups ...string) domain.User {
+	t.Helper()
+	ctx := context.Background()
+	existing := must(f.a.Users.FindBySub(ctx, sub))
+	role, ok := domain.SignInAccess(existing, groups, d.Policy, true)
+	if !ok {
+		t.Fatalf("sign-in of %s with %v refused", sub, groups)
+	}
+	return must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: sub, Name: "Claim Name", Groups: groups}, Role: role,
+		AdminGroup: d.Policy.AdminGroup, At: at, DirectoryMode: true,
+	}, nil)).User
+}
+
+// An admin the directory adopts keeps following the sign-in claim until the directory sets their
+// groups: a claim without the admin group demotes them and the sign-in lifts a suspension the
+// claim set; from the first push on (also of the set they hold) the claim is ignored. A person the
+// directory creates starts with the groups as the directory's; unlinking clears the marker and a
+// re-link starts without it.
+func TestAnAdoptedAdminFollowsTheClaimUntilTheFirstGroupPush(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	provisioned(t, d, "keeper", "mcp-admins")
+	if keeper := must(f.a.Users.FindBySub(ctx, "keeper")); !keeper.DirectoryGroupsSet {
+		t.Fatalf("created %+v", keeper)
+	}
+	// Ann signed in as an admin before the link.
+	must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
+		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: f.u.Name, Groups: []string{"mcp-admins"}},
+		Role:   domain.RoleAdmin, AdminGroup: "mcp-admins", At: t0,
+	}, nil))
+	if _, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: f.u.Name, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged || u.DirectoryGroupsSet || u.Role != domain.RoleAdmin {
+		t.Fatalf("adopted %+v", u)
+	}
+
+	// Before any push: the claim without the admin group demotes, and lifts the suspension.
+	must(f.a.Users.SuspendAccess(ctx, f.u.ID, t0, nil))
+	u := signIn(t, f, d, f.u.OIDCSub, t0.Add(time.Hour), "mcp-users")
+	if u.Role != domain.RoleMember || !slices.Equal(u.Groups, []string{"mcp-users"}) || u.AccessSuspendedAt != nil || u.Name != f.u.Name {
+		t.Fatalf("before the push %+v", u)
+	}
+	// A link sign-in lifts a suspension too.
+	must(f.a.Users.SuspendAccess(ctx, f.u.ID, t0, nil))
+	if err := f.a.Users.TouchLastLogin(ctx, f.u.ID, t0.Add(2*time.Hour), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.AccessSuspendedAt != nil {
+		t.Fatalf("link kept the suspension %+v", u)
+	}
+
+	// The first push of the set held, then the claim is ignored.
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: f.u.ID, Groups: []string{"mcp-users"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryGroupsSet {
+		t.Fatalf("unchanged push left the marker %+v", u)
+	}
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: f.u.ID, Groups: []string{"mcp-admins"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u = signIn(t, f, d, f.u.OIDCSub, t0.Add(3*time.Hour), "mcp-users")
+	if u.Role != domain.RoleAdmin || !slices.Equal(u.Groups, []string{"mcp-admins"}) {
+		t.Fatalf("after the push %+v", u)
+	}
+
+	// Unlink clears the marker; a re-link starts without it.
+	if err := app.UnlinkDirectoryPersonBySub(ctx, d, f.u.OIDCSub); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.DirectoryGroupsSet {
+		t.Fatalf("unlinked %+v", u)
+	}
+	if _, err := f.pool.Exec(ctx, `update identity.users set directory_groups_set = true where id = $1`, f.u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: f.u.Name, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged || u.DirectoryGroupsSet {
+		t.Fatalf("re-linked %+v", u)
+	}
+}

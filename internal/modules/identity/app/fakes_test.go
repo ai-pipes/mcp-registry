@@ -262,11 +262,15 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 			}
 			next := *u
 			// As the store's upsert: what the directory owns of a person it owns (the mode on) stays.
+			// The name and email are the provider's from the link on; the groups, the role and the
+			// suspension only once the directory has set the groups (DirectoryGroupsSet).
 			next.Role = in.Role
-			if in.DirectoryMode && u.DirectoryManaged {
+			if !in.DirectoryMode || !u.DirectoryManaged {
+				next.Name, next.Email = in.Claims.Name, in.Claims.Email
+			}
+			if in.DirectoryMode && u.DirectoryManaged && u.DirectoryGroupsSet {
 				next.Role = domain.DirectoryRole(u.Groups, domain.GroupPolicy{AdminGroup: in.AdminGroup})
 			} else {
-				next.Name, next.Email = in.Claims.Name, in.Claims.Email
 				next.Groups = slices.Clone(in.Claims.Groups)
 				next.AccessSuspendedAt = nil
 			}
@@ -412,7 +416,7 @@ func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, di
 	}
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
-		if !directoryMode || !u.DirectoryManaged {
+		if !directoryMode || !u.DirectoryManaged || !u.DirectoryGroupsSet {
 			u.AccessSuspendedAt = nil
 		}
 	}

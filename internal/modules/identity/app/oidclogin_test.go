@@ -536,7 +536,7 @@ func TestCompleteOIDCLoginOfADirectoryManagedPersonKeepsWhatTheDirectoryOwns(t *
 	email := "[EMAIL_REDACTED]"
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Email: &email, Groups: []string{"mcp-users"},
-		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true,
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true,
 	})
 	// The claim says admin under another name: the stored member signs in as a member.
 	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
@@ -556,7 +556,7 @@ func TestCompleteOIDCLoginRefusesADirectoryManagedPersonOutsideTheLoginGroupWith
 	f := newFixture().directoryModeOn()
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"dev"},
-		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true,
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true,
 	})
 	// The claim would let them in; the directory's groups do not.
 	_, _, err := oidcLogin(t, f, claims("mcp-users"), "/")
@@ -580,7 +580,7 @@ func TestCompleteOIDCLoginOfADirectoryManagedPersonFollowsTheCurrentPolicy(t *te
 	f := newFixture().directoryModeOn()
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users", "old-admins"},
-		Role: domain.RoleAdmin, DirectoryManaged: true, DirectoryActive: true,
+		Role: domain.RoleAdmin, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true,
 	})
 	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
 		t.Fatal(err)
@@ -601,7 +601,7 @@ func TestCompleteOIDCLoginKeepsADirectoryManagedPersonsSuspension(t *testing.T) 
 	at := f.Clock.Now().Add(-time.Hour)
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users"},
-		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, AccessSuspendedAt: &at,
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true, AccessSuspendedAt: &at,
 	})
 	_, _, err := oidcLogin(t, f, claims("mcp-users"), "/")
 	_ = wantCode(t, err, domain.CodeNotAllowed)

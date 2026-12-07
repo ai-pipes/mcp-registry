@@ -32,8 +32,8 @@ func (r *pgDirectoryRepository) Provision(ctx context.Context, in app.NewDirecto
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		created, err := scanUser(tx.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind,
-                                  directory_managed, directory_active, disabled)
-      values ($1, $2, $3, '{}', 'member', $4, null, 'person', true, $5, not $5)
+                                  directory_managed, directory_active, disabled, directory_groups_set)
+      values ($1, $2, $3, '{}', 'member', $4, null, 'person', true, $5, not $5, true)
       on conflict (oidc_sub) do nothing
       returning `+userColumns, in.Sub, in.Name, in.Email, us(in.At), in.Active))
 		if err == nil {
@@ -73,8 +73,9 @@ func (r *pgDirectoryRepository) Provision(ctx context.Context, in app.NewDirecto
 		}
 		var at time.Time
 		u, err := scanUser(rowWithTail{tx.QueryRow(ctx, `
-      update identity.users set directory_managed = true, blocked = $2, directory_active = $3, disabled = $4
-      where id = $1 returning `+userColumns+`, now()`, id, next.Blocked, next.DirectoryActive, next.Disabled), &at})
+      update identity.users set directory_managed = true, blocked = $2, directory_active = $3, disabled = $4,
+                                directory_groups_set = $5
+      where id = $1 returning `+userColumns+`, now()`, id, next.Blocked, next.DirectoryActive, next.Disabled, next.DirectoryGroupsSet), &at})
 		if err != nil {
 			return err
 		}
@@ -156,10 +157,12 @@ func writeDirectoryRow(ctx context.Context, tx pgx.Tx, w app.DirectoryWrite, now
 	var at time.Time
 	err := tx.QueryRow(ctx, `
     update identity.users
-    set name = $2, email = $3, groups = $4, role = $5, access_suspended_at = $6, directory_active = $7, disabled = $8
+    set name = $2, email = $3, groups = $4, role = $5, access_suspended_at = $6, directory_active = $7, disabled = $8,
+        directory_groups_set = $9
     where id = $1
     returning now()`,
-		a.ID, a.Name, a.Email, domain.CopyGroups(a.Groups), string(a.Role), usPtr(a.AccessSuspendedAt), a.DirectoryActive, a.Disabled).Scan(&at)
+		a.ID, a.Name, a.Email, domain.CopyGroups(a.Groups), string(a.Role), usPtr(a.AccessSuspendedAt), a.DirectoryActive, a.Disabled,
+		a.DirectoryGroupsSet).Scan(&at)
 	if err != nil {
 		return err
 	}
@@ -210,7 +213,7 @@ func (r *pgDirectoryRepository) SetBlocked(ctx context.Context, id string, block
 }
 
 // Unlink drops the mark of the directory-managed person id in one statement: directory_managed
-// false, blocked false, directory_active true, disabled as it is; the audit records only when a
+// false, blocked false, directory_active true, directory_groups_set false, disabled as it is; the audit records only when a
 // row changed, in its transaction.
 func (r *pgDirectoryRepository) Unlink(ctx context.Context, id string, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
@@ -218,7 +221,7 @@ func (r *pgDirectoryRepository) Unlink(ctx context.Context, id string, audit []k
 	}
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		return tx.Exec(ctx, `
-      update identity.users set directory_managed = false, blocked = false, directory_active = true
+      update identity.users set directory_managed = false, blocked = false, directory_active = true, directory_groups_set = false
       where id = $1 and kind = 'person' and directory_managed`, id)
 	})
 }

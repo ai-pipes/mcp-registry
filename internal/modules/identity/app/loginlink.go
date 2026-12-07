@@ -106,7 +106,7 @@ func CompleteLinkLogin(ctx context.Context, deps Deps, in CompleteLinkLoginInput
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeInvalidLink, &consumedLink{})
 	case user.Disabled:
 		return "", rejectLink(ctx, deps, in.IP, domain.CodeDisabled, consumed)
-	case deps.idpOwns(user) && user.AccessSuspendedAt != nil:
+	case deps.ownsGroups(user) && user.AccessSuspendedAt != nil:
 		// Only the directory lifts its suspensions: refused before any write.
 		return "", rejectLink(ctx, deps, in.IP, reasonSuspended, consumed)
 	}

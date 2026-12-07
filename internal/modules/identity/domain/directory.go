@@ -91,9 +91,11 @@ const NotLinkedMessage = "user is not linked to the identity provider"
 // PlanDirectoryLink is u as the directory takes them over with its active flag: directory-managed,
 // an earlier disable (an admin's) kept as a block the directory cannot lift, and the directory's
 // flag applied as PlanDirectoryActive applies it (an inactive person is disabled now, with
-// user.disable {via: scim}). Linking never enables anyone.
+// user.disable {via: scim}). Linking never enables anyone, and leaves the groups the sign-in's
+// until the directory sets them (DirectoryGroupsSet false).
 func PlanDirectoryLink(u User, active bool) (User, ActiveChange, []AuditFact) {
 	u.DirectoryManaged = true
+	u.DirectoryGroupsSet = false
 	u.Blocked = u.Blocked || u.Disabled
 	return PlanDirectoryActive(u, active)
 }
@@ -123,7 +125,8 @@ func sameEmail(a, b *string) bool {
 	return *a == *b
 }
 
-// PlanDirectoryGroups is u with the directory's groups (already DirectoryGroupNames): the role
+// PlanDirectoryGroups is u with the directory's groups (already DirectoryGroupNames), marked as the
+// directory's (DirectoryGroupsSet, also for an empty set): the role
 // follows the group policy on the new set (admin group: admin, else member). A person who had
 // access and loses it is suspended at now (auth.access_suspended {reason: scim}), as a refused
 // sign-in suspends; a suspended person whose new set gives access is restored
@@ -137,6 +140,7 @@ func PlanDirectoryGroups(u User, groups []string, policy GroupPolicy, now time.T
 	role := DirectoryRole(groups, policy)
 	u.Groups = CopyGroups(groups)
 	u.Role = role
+	u.DirectoryGroupsSet = true
 	facts := LoginChanges(&before, u)
 	switch {
 	case !ok && hadAccess && u.AccessSuspendedAt == nil:
@@ -211,14 +215,22 @@ func IDPOwns(u *User, directoryMode bool) bool {
 	return directoryMode && u != nil && u.DirectoryManaged
 }
 
+// DirectoryOwnsGroups is whether the directory owns u's groups, role and access suspension now: the
+// provider owns u (IDPOwns) and the directory has set their groups (DirectoryGroupsSet). An adopted
+// person keeps following the sign-in claim until the first group push names them, so nobody is
+// frozen on the groups of their last sign-in when the provider assigns people individually.
+func DirectoryOwnsGroups(u *User, directoryMode bool) bool {
+	return IDPOwns(u, directoryMode) && u.DirectoryGroupsSet
+}
+
 // SignInAccess is the group policy's verdict on a sign-in whose claim carries claimGroups, for the
-// person existing as stored (nil: unknown). A person the provider owns (IDPOwns) is judged on their
+// person existing as stored (nil: unknown). A person whose groups the directory owns (DirectoryOwnsGroups) is judged on their
 // stored groups under the current policy, and the role is what that policy gives them now (a stored
 // role is never trusted: the policy may have changed since the directory wrote it); the claim's
 // groups are ignored, the directory owns them. Such a person whose access is suspended is refused:
 // the directory lifts its own suspensions. Anyone else is judged on the claim (AccessFor).
 func SignInAccess(existing *User, claimGroups []string, policy GroupPolicy, directoryMode bool) (Role, bool) {
-	if !IDPOwns(existing, directoryMode) {
+	if !DirectoryOwnsGroups(existing, directoryMode) {
 		return AccessFor(claimGroups, policy)
 	}
 	if existing.AccessSuspendedAt != nil {

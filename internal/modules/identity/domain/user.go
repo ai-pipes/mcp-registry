@@ -74,6 +74,10 @@ type User struct {
 	Blocked bool
 	// DirectoryActive is the provider's own active flag for a directory-managed person.
 	DirectoryActive bool
+	// DirectoryGroupsSet is true once the directory has set a directory-managed person's groups
+	// (a group push, also an empty set; a person the directory created starts so). Before that an
+	// adopted person's groups and role still follow the sign-in claim (DirectoryOwnsGroups).
+	DirectoryGroupsSet bool
 	// LocalGroups are the names of the local groups the person is a member of, sorted; read with
 	// the row (identity.local_group_members), never stored through Groups.
 	LocalGroups []string
