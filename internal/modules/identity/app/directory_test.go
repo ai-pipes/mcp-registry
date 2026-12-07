@@ -320,3 +320,32 @@ func TestDirectoryReads(t *testing.T) {
 		}
 	}
 }
+
+// The directory links an enabled person as inactive: they are disabled in the same write.
+func TestProvisionDirectoryPersonLinksAnInactivePersonDisabled(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	f.seed(domain.User{ID: "root", OIDCSub: "oid-root", Name: "Root", Role: domain.RoleAdmin, DirectoryActive: true})
+	f.seed(domain.User{ID: "ann", OIDCSub: "oid-ann", Name: "Ann", Role: domain.RoleMember, DirectoryActive: true})
+	f.Store.tokens = append(f.Store.tokens, &app.TokenRecord{ID: "t", UserID: "ann"})
+	res, err := app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "oid-ann", Name: "Ann", Active: false})
+	if err != nil || res.Created || res.UserID != "ann" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	ann := f.Store.userByID("ann")
+	if !ann.Disabled || ann.DirectoryActive || ann.Blocked || !ann.DirectoryManaged || f.Store.tokens[0].RevokedAt == nil ||
+		len(f.Store.disables) != 1 || f.Store.disables[0].by != "" {
+		t.Fatalf("ann %+v, disables %+v", ann, f.Store.disables)
+	}
+	recs := wantSCIMRecords(t, f, "ann", "user.directory_linked", "user.disable")
+	if !reflect.DeepEqual(recs[1].Meta, map[string]any{"via": "scim"}) {
+		t.Fatalf("meta %v", recs[1].Meta)
+	}
+	// The last active admin linked as inactive is refused, nothing written.
+	writes := len(f.Store.writes)
+	_, err = app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "oid-root", Name: "Root", Active: false})
+	_ = wantCode(t, err, domain.CodeLastAdmin)
+	if root := f.Store.userByID("root"); root.Disabled || root.DirectoryManaged || len(f.Store.writes) != writes {
+		t.Fatalf("root %+v", root)
+	}
+}

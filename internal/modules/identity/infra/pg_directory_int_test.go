@@ -273,3 +273,56 @@ func waitForLockWaiters(t *testing.T, f disableFixture, n int) {
 	}
 	t.Fatalf("fewer than %d sessions waiting on a lock", n)
 }
+
+// Linking an enabled person as inactive disables them in the same transaction: tokens, sessions
+// and links ended, identity.user_disabled without by, user.disable via scim. The last active admin
+// linked as inactive is refused and nothing changes.
+func TestDirectoryLinkingAsInactiveDisables(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	keeper := provisioned(t, d, "keeper", "mcp-admins")
+
+	res, err := app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: f.u.OIDCSub, Name: f.u.Name, Active: false})
+	if err != nil || res.Created || res.UserID != f.u.ID {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if dis, s, l, tk := f.state(t, f.u.ID); !dis || s != 0 || l != 0 || tk != 0 {
+		t.Fatalf("disabled %v, sessions %d, links %d, live tokens %d", dis, s, l, tk)
+	}
+	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); !u.DirectoryManaged || u.DirectoryActive || u.Blocked {
+		t.Fatalf("flags %+v", u)
+	}
+	ev := f.events(t)
+	if len(ev) != 1 || ev[0].Type != domain.EventUserDisabled || ev[0].Payload["userId"] != f.u.ID {
+		t.Fatalf("outbox %+v", ev)
+	}
+	if _, present := ev[0].Payload["by"]; present {
+		t.Fatalf("by in %v", ev[0].Payload)
+	}
+	if recs := scimAudit(t, f, "user.disable"); len(recs) != 1 || recs[0].Actor != nil || *recs[0].Via != "scim" || *recs[0].Target != f.u.ID {
+		t.Fatalf("user.disable %+v", recs)
+	}
+	if recs := scimAudit(t, f, "user.directory_linked"); len(recs) != 1 {
+		t.Fatalf("user.directory_linked %+v", recs)
+	}
+
+	// A person-admin who is the only active admin (the keeper demoted first).
+	root := newUser(t, f.a, "root-admin")
+	if _, err := f.pool.Exec(ctx, `update identity.users set role = 'admin' where id = $1`, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: keeper, Groups: []string{"mcp-users"}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: root.OIDCSub, Name: "Root", Active: false})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeLastAdmin {
+		t.Fatalf("last admin: %v", err)
+	}
+	if u := must(f.a.Users.FindByID(ctx, root.ID)); u.Disabled || u.DirectoryManaged {
+		t.Fatalf("root changed %+v", u)
+	}
+	if len(f.events(t)) != 1 {
+		t.Fatal("an event for the refused link")
+	}
+}

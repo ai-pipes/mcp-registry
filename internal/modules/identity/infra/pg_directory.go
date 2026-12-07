@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
@@ -18,44 +19,70 @@ type pgDirectoryRepository struct{ pool *pgxpool.Pool }
 
 var _ app.DirectoryRepository = (*pgDirectoryRepository)(nil)
 
-// Provision inserts the person unless the sub is taken; a taken sub is read under a row lock and
-// linked (a person not linked yet: directory_managed, and a disabled one blocked), returned as it is
-// (linked already) or refused (a service account). Two concurrent provisions of one sub store one
-// row: the loser of the insert waits on the winner's row and links or returns it.
+// Provision inserts the person unless the sub is taken; a taken sub is refused (a service account)
+// or locked with every active admin (in id order, as Change) and linked by domain.PlanDirectoryLink
+// (directory_managed, a disabled person blocked, the directory's active flag applied: a link that
+// disables runs endAccess, the event without by, under the last-admin guard), or returned as it is
+// (linked already). Two concurrent provisions of one sub store one row: the loser of the insert
+// waits on the winner's row and links or returns it.
 func (r *pgDirectoryRepository) Provision(ctx context.Context, in app.NewDirectoryPerson, audit app.AuditFor[app.ProvisionedPerson]) (app.ProvisionedPerson, error) {
 	var p app.ProvisionedPerson
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		u, err := scanUser(tx.QueryRow(ctx, `
+		created, err := scanUser(tx.QueryRow(ctx, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind,
                                   directory_managed, directory_active, disabled)
       values ($1, $2, $3, '{}', 'member', $4, null, 'person', true, $5, not $5)
       on conflict (oidc_sub) do nothing
       returning `+userColumns, in.Sub, in.Name, in.Email, us(in.At), in.Active))
 		if err == nil {
-			p = app.ProvisionedPerson{User: u, Created: true}
+			p = app.ProvisionedPerson{User: created, Created: true}
 			return appendAudit(ctx, tx, audit, p)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		existing, err := scanUser(tx.QueryRow(ctx, `select `+userColumns+` from identity.users where oidc_sub = $1 for update`, in.Sub))
+		var id, kind string
+		if err := tx.QueryRow(ctx, `select id::text, kind from identity.users where oidc_sub = $1`, in.Sub).Scan(&id, &kind); err != nil {
+			return err
+		}
+		if kind == string(domain.KindService) {
+			return domain.Err(domain.CodeServiceAccount, `"`+in.Sub+`" is a service account, not a person`)
+		}
+		// The person and every active admin, locked in id order as Change locks them: a link
+		// that disables is judged by the last-admin guard like any directory change.
+		locked, err := lockDirectoryRows(ctx, tx, []string{id}, true)
 		if err != nil {
 			return err
 		}
-		if existing.Kind == domain.KindService {
-			return domain.Err(domain.CodeServiceAccount, `"`+in.Sub+`" is a service account, not a person`)
+		i := slices.IndexFunc(locked, func(u domain.User) bool { return u.ID == id })
+		if i < 0 || locked[i].OIDCSub != in.Sub {
+			return errors.New("directory provision: the person changed while it was linked")
 		}
+		existing := locked[i]
 		if existing.DirectoryManaged {
 			p = app.ProvisionedPerson{User: existing}
 			return errNothingStored
 		}
-		u, err = scanUser(tx.QueryRow(ctx, `
-      update identity.users set directory_managed = true, blocked = blocked or disabled
-      where id = $1 returning `+userColumns, existing.ID))
+		next, change, _ := domain.PlanDirectoryLink(existing, in.Active)
+		after := slices.Clone(locked)
+		after[i] = next
+		if domain.WouldLeaveNoAdmin(locked, after) {
+			return domain.Err(domain.CodeLastAdmin, domain.LastAdminMessage)
+		}
+		var at time.Time
+		u, err := scanUser(rowWithTail{tx.QueryRow(ctx, `
+      update identity.users set directory_managed = true, blocked = $2, directory_active = $3, disabled = $4
+      where id = $1 returning `+userColumns+`, now()`, id, next.Blocked, next.DirectoryActive, next.Disabled), &at})
 		if err != nil {
 			return err
 		}
-		p = app.ProvisionedPerson{User: u, Linked: true}
+		disabled := change == domain.ActiveDisables
+		if disabled {
+			if err := endAccess(ctx, tx, id, "", in.At, at); err != nil {
+				return err
+			}
+		}
+		p = app.ProvisionedPerson{User: u, Linked: true, Disabled: disabled}
 		return appendAudit(ctx, tx, audit, p)
 	})
 	if err != nil && !errors.Is(err, errNothingStored) {

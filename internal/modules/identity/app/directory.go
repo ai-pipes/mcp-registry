@@ -54,9 +54,12 @@ func directoryAudit(target string, facts []domain.AuditFact) []kernel.AuditEntry
 func errUserNotFound() *domain.Error { return domain.Err(domain.CodeNotFound, "user not found") }
 
 // ProvisionDirectoryPerson creates the person with that exact subject (never matched by email) or
-// links the existing one: user.create {sub, via: scim} or user.directory_linked {sub}. A person
-// linked already is returned with nothing written; a service account's subject is refused. It
-// never suspends: a person with no groups simply has no access at sign-in.
+// links the existing one: user.create {sub, via: scim} or user.directory_linked {sub}. Linking applies
+// the directory's active flag: an enabled person linked as inactive is disabled in the same write
+// (the whole disable, user.disable {via: scim}; refused with domain.CodeLastAdmin when that would
+// leave no active admin). A person linked already is returned with nothing written; a service
+// account's subject is refused. It never suspends: a person with no groups simply has no access at
+// sign-in.
 func ProvisionDirectoryPerson(ctx context.Context, deps Deps, in DirectoryPerson) (DirectoryResult, error) {
 	sub := kernel.JSTrim(in.Sub)
 	if sub == "" {
@@ -79,6 +82,11 @@ func ProvisionDirectoryPerson(ctx context.Context, deps Deps, in DirectoryPerson
 		switch {
 		case p.Created:
 			return directoryAudit(p.User.ID, []domain.AuditFact{domain.DirectoryCreated(sub)})
+		case p.Linked && p.Disabled:
+			return directoryAudit(p.User.ID, []domain.AuditFact{
+				domain.DirectoryLinked(sub),
+				{Action: "user.disable", Meta: map[string]any{"via": domain.DirectoryVia}},
+			})
 		case p.Linked:
 			return directoryAudit(p.User.ID, []domain.AuditFact{domain.DirectoryLinked(sub)})
 		}

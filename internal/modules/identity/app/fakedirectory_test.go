@@ -27,14 +27,18 @@ func (r fakeDirectory) Provision(_ context.Context, in app.NewDirectoryPerson, a
 		if u.DirectoryManaged {
 			return app.ProvisionedPerson{User: *u}, nil
 		}
-		next := *u
-		next.DirectoryManaged = true
-		next.Blocked = next.Blocked || next.Disabled
-		p := app.ProvisionedPerson{User: next, Linked: true}
+		next, change, _ := domain.PlanDirectoryLink(*u, in.Active)
+		if change == domain.ActiveDisables && domain.IsActiveAdmin(u) && !u.Blocked && !r.otherActiveAdmin(u.ID) {
+			return app.ProvisionedPerson{}, domain.Err(domain.CodeLastAdmin, domain.LastAdminMessage)
+		}
+		p := app.ProvisionedPerson{User: next, Linked: true, Disabled: change == domain.ActiveDisables}
 		if err := r.s.commit("directory.provision", auditOf(audit, p)); err != nil {
 			return app.ProvisionedPerson{}, err
 		}
 		*u = next
+		if p.Disabled {
+			r.endAccess(u.ID, in.At)
+		}
 		return p, nil
 	}
 	u := &domain.User{
@@ -77,21 +81,36 @@ func (r fakeDirectory) Change(_ context.Context, ids []string, guard bool, now t
 		u.Name, u.Email, u.Groups, u.Role = w.After.Name, w.After.Email, slices.Clone(w.After.Groups), w.After.Role
 		u.AccessSuspendedAt, u.DirectoryActive, u.Disabled = w.After.AccessSuspendedAt, w.After.DirectoryActive, w.After.Disabled
 		if w.Change == domain.ActiveDisables {
-			r.s.disables = append(r.s.disables, disableCall{userID: u.ID, at: now})
-			for k, sess := range r.s.sessions {
-				if sess.UserID == u.ID {
-					delete(r.s.sessions, k)
-				}
-			}
-			for _, t := range r.s.tokens {
-				if t.UserID == u.ID && t.RevokedAt == nil {
-					at := now
-					t.RevokedAt = &at
-				}
-			}
+			r.endAccess(u.ID, now)
 		}
 	}
 	return nil
+}
+
+// endAccess is the rest of a disable without an actor: sessions gone, live tokens revoked at now.
+func (r fakeDirectory) endAccess(id string, now time.Time) {
+	r.s.disables = append(r.s.disables, disableCall{userID: id, at: now})
+	for k, sess := range r.s.sessions {
+		if sess.UserID == id {
+			delete(r.s.sessions, k)
+		}
+	}
+	for _, t := range r.s.tokens {
+		if t.UserID == id && t.RevokedAt == nil {
+			at := now
+			t.RevokedAt = &at
+		}
+	}
+}
+
+// otherActiveAdmin is whether an active admin other than id is stored.
+func (r fakeDirectory) otherActiveAdmin(id string) bool {
+	for _, u := range r.s.users {
+		if u.ID != id && domain.IsActiveAdmin(u) && !u.Blocked {
+			return true
+		}
+	}
+	return false
 }
 
 // directoryWrites counts the committed directory changes.

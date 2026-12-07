@@ -186,3 +186,22 @@ func TestPlanDirectoryActive(t *testing.T) {
 		t.Fatalf("blocked: %+v %v", after, change)
 	}
 }
+
+func TestPlanDirectoryLink(t *testing.T) {
+	// An enabled person linked as inactive is disabled now.
+	off, change, facts := domain.PlanDirectoryLink(domain.User{DirectoryActive: true}, false)
+	if change != domain.ActiveDisables || !off.Disabled || off.DirectoryActive || !off.DirectoryManaged || off.Blocked ||
+		!reflect.DeepEqual(actions(facts), []string{"user.disable"}) {
+		t.Fatalf("inactive: %+v %v %+v", off, change, facts)
+	}
+	// An admin's earlier disable becomes a block: linking as active does not enable.
+	kept, change, facts := domain.PlanDirectoryLink(domain.User{Disabled: true, DirectoryActive: true}, true)
+	if change != domain.ActiveUnchanged || !kept.Disabled || !kept.Blocked || facts != nil {
+		t.Fatalf("disabled: %+v %v %+v", kept, change, facts)
+	}
+	// An enabled person linked as active stays as they are.
+	on, change, _ := domain.PlanDirectoryLink(domain.User{DirectoryActive: true}, true)
+	if change != domain.ActiveUnchanged || on.Disabled || on.Blocked || !on.DirectoryManaged {
+		t.Fatalf("active: %+v %v", on, change)
+	}
+}

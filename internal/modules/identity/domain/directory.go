@@ -79,6 +79,16 @@ func DirectoryLinked(sub string) AuditFact {
 	return AuditFact{Action: "user.directory_linked", Meta: map[string]any{"sub": sub}}
 }
 
+// PlanDirectoryLink is u as the directory takes them over with its active flag: directory-managed,
+// an earlier disable (an admin's) kept as a block the directory cannot lift, and the directory's
+// flag applied as PlanDirectoryActive applies it (an inactive person is disabled now, with
+// user.disable {via: scim}). Linking never enables anyone.
+func PlanDirectoryLink(u User, active bool) (User, ActiveChange, []AuditFact) {
+	u.DirectoryManaged = true
+	u.Blocked = u.Blocked || u.Disabled
+	return PlanDirectoryActive(u, active)
+}
+
 // PlanDirectoryProfile is u with the directory's name and email (already DirectoryProfile) and
 // user.profile_changed {fields} naming what changed; nothing changed is no record.
 func PlanDirectoryProfile(u User, name string, email *string) (User, []AuditFact) {

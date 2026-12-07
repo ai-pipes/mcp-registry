@@ -218,12 +218,14 @@ type NewDirectoryPerson struct {
 }
 
 // ProvisionedPerson is what DirectoryRepository.Provision stored: the row, and whether it created
-// the person (Created) or took over an existing one not linked yet (Linked); neither when the
-// person was linked already (nothing written).
+// the person (Created) or took over an existing one not linked yet (Linked; Disabled when the
+// directory's inactive flag disabled them in that write); neither when the person was linked
+// already (nothing written).
 type ProvisionedPerson struct {
-	User    domain.User
-	Created bool
-	Linked  bool
+	User     domain.User
+	Created  bool
+	Linked   bool
+	Disabled bool
 }
 
 // DirectoryWrite is one person as a directory change leaves them: the store writes the
@@ -243,10 +245,12 @@ type DirectoryPlan func(locked []domain.User) ([]DirectoryWrite, []kernel.AuditE
 type DirectoryRepository interface {
 	// Provision creates the person with in.Sub (kind person, role member, groups {}, last login
 	// null, directory-managed, directory_active and disabled from in.Active) or links the existing
-	// person with that exact sub (directory-managed; a disabled person becomes blocked, so the
-	// directory never lifts what an admin did); a person linked already is returned as stored. A
-	// service account's sub is a domain.CodeServiceAccount refusal. audit is called with what was
-	// stored when it created or linked.
+	// person with that exact sub by domain.PlanDirectoryLink (directory-managed; a disabled person
+	// becomes blocked, so the directory never lifts what an admin did; in.Active applied, and a link
+	// that disables runs the whole disable, as Change does, under the last-admin guard: the person
+	// and every active admin locked in id order, domain.CodeLastAdmin when it would leave none); a
+	// person linked already is returned as stored. A service account's sub is a
+	// domain.CodeServiceAccount refusal. audit is called with what was stored when it created or linked.
 	Provision(ctx context.Context, in NewDirectoryPerson, audit AuditFor[ProvisionedPerson]) (ProvisionedPerson, error)
 	// Change locks, in id order and for update, the people of ids (persons only; unknown ids and
 	// service accounts are not among them) and, with guard, every active admin (enabled, unblocked,
