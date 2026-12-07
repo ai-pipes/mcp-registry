@@ -474,6 +474,12 @@ func TestSCIMCredentialsStayApart(t *testing.T) {
 	if code, _ := s.scim(sk, "GET", "/scim/v2/Users", ""); code != 401 {
 		t.Errorf("an sk_ token at /scim: %d", code)
 	}
+	// No OAuth grant helper exists at this level (consent needs a browser session and PKCE), so
+	// this is a syntactically valid oat_ the gateway never issued; a real one is judged by the
+	// bearer guard the same way (not a SCIM token).
+	if code, _ := s.scim("oat_"+strings.Repeat("A", 43), "GET", "/scim/v2/Users", ""); code != 401 {
+		t.Errorf("an oat_ token at /scim: %d", code)
+	}
 	if code := s.toolsList(token); code != 401 {
 		t.Errorf("a SCIM token at /mcp: %d", code)
 	}
@@ -549,19 +555,115 @@ func TestSCIMOffAddsNothing(t *testing.T) {
 	}
 }
 
-// A licence that allowed scim at the start and has since expired (a trial: no grace) answers every
-// /scim/v2 request 403, before the token is even read.
+// A licence that allowed scim at the start and has since expired (a trial: no grace): the bearer
+// check runs first (an unknown or missing token is the plain 401 and counts toward the limiter),
+// then an authenticated identity provider is answered 403 "the licence does not include scim".
+// Directory mode stays on in the running server until a restart: the person SCIM linked is still
+// reported as directory-managed to an admin (the CLI judges the licence afresh on each run, so
+// it is the server that proves it).
 func TestSCIMAfterTheLicenceExpired(t *testing.T) {
 	clock := &movableClock{t: time.Now().UTC()}
 	s := newEEStack(t, map[string]string{"SCIM": "on", "LICENSE_KEY": testLicence(t, clock.Now().Add(time.Hour), true, "scim")}, clock)
 	s.serve()
 	token := s.mustCLI("create-scim-token", "--name", "idp")
+	s.mustSCIM(201, token, "POST", "/scim/v2/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+		"userName":"linked@example.com","externalId":"linked-sub","displayName":"Linked","active":true}`)
 	s.mustSCIM(200, token, "GET", "/scim/v2/Users", "")
+	s.mustCLI("create-user", "--sub", "root", "--name", "root", "--admin")
+	session := s.signIn("root")
 	clock.add(2 * time.Hour)
-	for _, bearer := range []string{token, "scim_unknown"} {
-		m := s.mustSCIM(403, bearer, "GET", "/scim/v2/Users", "")
-		if m["detail"] != "the licence does not include scim" || m["status"] != "403" {
-			t.Errorf("%v", m)
+	for _, bearer := range []string{"scim_unknown", ""} {
+		if code, m := s.scim(bearer, "GET", "/scim/v2/Users", ""); code != 401 || m["detail"] == "the licence does not include scim" {
+			t.Errorf("bearer %q: %d %v", bearer, code, m)
 		}
+	}
+	m := s.mustSCIM(403, token, "GET", "/scim/v2/Users", "")
+	if m["detail"] != "the licence does not include scim" || m["status"] != "403" {
+		t.Errorf("%v", m)
+	}
+	_, users, _ := s.request("GET", "/api/users", "", "Cookie", session.Name+"="+session.Value)
+	var list []struct {
+		Sub              string `json:"sub"`
+		DirectoryManaged bool   `json:"directoryManaged"`
+	}
+	if err := json.Unmarshal([]byte(users), &list); err != nil {
+		t.Fatalf("/api/users: %v %q", err, users)
+	}
+	found := false
+	for _, u := range list {
+		if u.Sub == "linked-sub" {
+			found = true
+			if !u.DirectoryManaged {
+				t.Errorf("directory mode went off with the licence: %+v", u)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("linked-sub not listed: %s", users)
+	}
+}
+
+// The token commands parse their arguments with the core's parser: an option-like value after
+// --name is ambiguous (exit 2, the core's text) and nothing is created or revoked.
+func TestSCIMTokenCommandsRefuseWhatTheCoreRefuses(t *testing.T) {
+	s := newEEStack(t, map[string]string{"SCIM": "on", "LICENSE_KEY": testLicence(t, time.Now().Add(365*24*time.Hour), false, "scim")}, nil)
+	s.serve()
+	code, out, errOut := s.cli("create-scim-token", "--name", "--foo")
+	if code != 2 || out != "" || !strings.Contains(errOut, "Option '--name' argument is ambiguous.") {
+		t.Errorf("create-scim-token --name --foo: %d %q %q", code, out, errOut)
+	}
+	if _, list, _ := s.cli("list-scim-tokens"); list != "" {
+		t.Errorf("a token was created: %q", list)
+	}
+	live := s.mustCLI("create-scim-token", "--name", "idp")
+	if live == "" {
+		t.Fatal("no token")
+	}
+	code, out, errOut = s.cli("revoke-scim-token", "--name", "-x")
+	if code != 2 || !strings.Contains(errOut, "Option '--name' argument is ambiguous.") {
+		t.Errorf("revoke-scim-token --name -x: %d %q %q", code, out, errOut)
+	}
+	if _, list, _ := s.cli("list-scim-tokens"); strings.Contains(list, "revoked") {
+		t.Errorf("a token was revoked: %q", list)
+	}
+}
+
+// Profile updates as the identity providers send them: Okta's PUT of the whole profile, Entra
+// ID's PATCH on attribute paths (with a filter on emails) and a path-less replace of a value
+// object. The stored name and email follow.
+func TestSCIMProfileUpdates(t *testing.T) {
+	s, token := licensedStack(t, nil)
+	created := s.mustSCIM(201, token, "POST", "/scim/v2/Users", `{
+		"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"pat@example.com",
+		"name":{"givenName":"Pat","familyName":"Doe"},"displayName":"Pat Doe",
+		"emails":[{"primary":true,"value":"pat@example.com","type":"work"}],"externalId":"upd-sub","active":true}`)
+	uid, _ := created["id"].(string)
+	if p := s.person(uid); p.name != "Pat Doe" || p.email != "pat@example.com" {
+		t.Fatalf("after create: %+v", p)
+	}
+
+	// Okta: PUT of the whole profile.
+	s.mustSCIM(200, token, "PUT", "/scim/v2/Users/"+uid, `{
+		"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"patricia@example.com",
+		"name":{"givenName":"Patricia","familyName":"Doe"},"displayName":"Patricia Doe",
+		"emails":[{"primary":true,"value":"patricia@example.com","type":"work"}],"externalId":"upd-sub","active":true}`)
+	if p := s.person(uid); p.name != "Patricia Doe" || p.email != "patricia@example.com" || p.sub != "upd-sub" {
+		t.Fatalf("after the Okta PUT: %+v", p)
+	}
+
+	// Entra ID: PATCH on attribute paths, "Replace" in any case.
+	s.mustSCIM(200, token, "PATCH", "/scim/v2/Users/"+uid, `{`+patchOp+`,"Operations":[
+		{"op":"Replace","path":"emails[type eq \"work\"].value","value":"trish@example.com"},
+		{"op":"Replace","path":"name.givenName","value":"Trish"},
+		{"op":"Replace","path":"displayName","value":"Trish Doe"}]}`)
+	if p := s.person(uid); p.name != "Trish Doe" || p.email != "trish@example.com" {
+		t.Fatalf("after the Entra PATCH on paths: %+v", p)
+	}
+
+	// A path-less replace with a value object.
+	s.mustSCIM(200, token, "PATCH", "/scim/v2/Users/"+uid, `{`+patchOp+`,"Operations":[
+		{"op":"Replace","value":{"displayName":"Tricia Doe","emails":[{"primary":true,"value":"tricia@example.com","type":"work"}]}}]}`)
+	if p := s.person(uid); p.name != "Tricia Doe" || p.email != "tricia@example.com" {
+		t.Fatalf("after the path-less replace: %+v", p)
 	}
 }

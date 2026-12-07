@@ -75,8 +75,9 @@ func bearerToken(header string) (string, bool) {
 }
 
 // RequireFeature answers every request 403 (a SCIM error, `the licence does not include scim`)
-// while allowed reports false, before anything else of /scim/v2 runs, the bearer check included:
-// the licence that allowed scim at the start has expired past its grace since. It is judged on
+// while allowed reports false. The composition runs it AFTER RequireSCIMToken, so only an
+// authenticated identity provider learns of it (an anonymous caller gets the plain 401, which the
+// limiter counts): the licence that allowed scim at the start has expired past its grace since. It is judged on
 // every request.
 func RequireFeature(allowed func() bool) httpx.Middleware {
 	return func(next http.Handler) http.Handler {

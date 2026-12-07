@@ -160,14 +160,11 @@ func TestSCIMTokenCommandArguments(t *testing.T) {
 		args []string
 		want string
 	}{
+		// The texts are the core parser's (app.NameOption, app.NoArguments, tested there); here
+		// only that each command refuses through it.
 		{"create-scim-token", nil, "--name is required"},
-		{"create-scim-token", []string{"--name"}, "Option '--name <value>' argument missing"},
-		{"create-scim-token", []string{"--name="}, "--name is required"},
-		{"create-scim-token", []string{"--name", "a", "extra"}, "expected 0 argument(s), got 1"},
-		{"create-scim-token", []string{"--nam", "a"}, "Unknown option '--nam'"},
-		{"revoke-scim-token", []string{"-x"}, "Unknown option '-x'"},
+		{"revoke-scim-token", []string{"--name", "-x"}, "Option '--name' argument is ambiguous."},
 		{"list-scim-tokens", []string{"x"}, "expected 0 argument(s), got 1"},
-		{"list-scim-tokens", []string{"--name", "x"}, "Unknown option '--name'"},
 	} {
 		err := cmds[tc.cmd].Run(context.Background(), cio, tc.args)
 		var usage *app.UsageErr

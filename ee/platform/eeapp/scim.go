@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	scimapp "github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	scimdomain "github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
@@ -65,8 +63,9 @@ func scimSettingsOf(env map[string]string) (scimSettings, error) {
 // scimExtension is the SCIM module (SCIM=on). Whether lic allows scim is judged once, while the
 // modules are built (the start, and every CLI run):
 //
-//   - allowed: the routes of /scim/v2 (Users, Groups, discovery) behind the licence check and the
-//     SCIM bearer guard (no session guard: a session or an sk_/oat_ token never opens them), /scim
+//   - allowed: the routes of /scim/v2 (Users, Groups, discovery) behind the SCIM bearer guard and then the
+//     licence check (an anonymous caller gets the plain 401, which the scim_auth limiter counts;
+//     an authenticated identity provider the 403) (no session guard: a session or an sk_/oat_ token never opens them), /scim
 //     kept from the web UI, the token commands, and identity's directory mode on. A licence that
 //     stops allowing scim later (expired past its grace) makes every /scim/v2 request a 403,
 //     judged on rt.Clock per request; the directory mode stays on until a restart.
@@ -97,7 +96,7 @@ func scimExtension(s scimSettings, lic *license.License) app.Extension {
 			scimhttp.DiscoveryRoutes(rt.Config.PublicURL),
 		)
 		m.Prefixes = []httpx.Prefix{{Path: scimPrefix, Middleware: []httpx.Middleware{
-			scimhttp.RequireFeature(allowed), scimhttp.RequireSCIMToken(d, rt.Logger),
+			scimhttp.RequireSCIMToken(d, rt.Logger), scimhttp.RequireFeature(allowed),
 		}}}
 		m.Reserved = []string{scimReserved}
 		return m
@@ -112,7 +111,7 @@ func scimCommands(d scimapp.Deps) []app.CLICommand {
       Create a bearer token for an identity provider's SCIM client (/scim/v2) and print it as the
       only line of stdout. It is shown once; only its SHA-256 is kept.
 `, Run: func(ctx context.Context, cio app.CLIIO, args []string) error {
-			name, err := nameOption(args)
+			name, err := app.NameOption(args)
 			if err != nil {
 				return err
 			}
@@ -126,7 +125,7 @@ func scimCommands(d scimapp.Deps) []app.CLICommand {
 		{Name: "list-scim-tokens", Usage: `  list-scim-tokens
       List the SCIM tokens, live and revoked, one per line: name, created, last used, state.
 `, Run: func(ctx context.Context, cio app.CLIIO, args []string) error {
-			if err := noArguments(args); err != nil {
+			if err := app.NoArguments(args); err != nil {
 				return err
 			}
 			tokens, err := scimapp.ListTokens(ctx, d)
@@ -143,7 +142,7 @@ func scimCommands(d scimapp.Deps) []app.CLICommand {
 		{Name: "revoke-scim-token", Usage: `  revoke-scim-token --name <name>
       Revoke the live SCIM token of that name at once; the name may then be used again.
 `, Run: func(ctx context.Context, cio app.CLIIO, args []string) error {
-			name, err := nameOption(args)
+			name, err := app.NameOption(args)
 			if err != nil {
 				return err
 			}
@@ -170,78 +169,4 @@ func stateOf(t scimapp.TokenSummary) string {
 		return "revoked " + stamp(t.RevokedAt)
 	}
 	return "live"
-}
-
-// nameOption reads `--name <value>` or `--name=<value>` and nothing else, with the core CLI's
-// texts for the refusals (usage errors, exit 2).
-func nameOption(args []string) (string, error) {
-	var name string
-	var positionals int
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--":
-			positionals += len(args) - i - 1
-			i = len(args)
-		case arg == "--name" || strings.HasPrefix(arg, "--name="):
-			v, hasValue := strings.CutPrefix(arg, "--name=")
-			if !hasValue {
-				if i+1 == len(args) {
-					return "", app.UsageError("Option '--name <value>' argument missing")
-				}
-				i++
-				v = args[i]
-			}
-			name = v
-		case isOptionLike(arg):
-			return "", unknownOption(arg)
-		default:
-			positionals++
-		}
-	}
-	if positionals > 0 {
-		return "", expected0(positionals)
-	}
-	if name == "" {
-		return "", app.UsageError("--name is required")
-	}
-	return name, nil
-}
-
-// noArguments refuses any argument.
-func noArguments(args []string) error {
-	positionals := 0
-	for i, arg := range args {
-		if arg == "--" {
-			positionals += len(args) - i - 1
-			break
-		}
-		if isOptionLike(arg) {
-			return unknownOption(arg)
-		}
-		positionals++
-	}
-	if positionals > 0 {
-		return expected0(positionals)
-	}
-	return nil
-}
-
-func expected0(n int) error {
-	return app.UsageError("expected 0 argument(s), got " + strconv.Itoa(n))
-}
-
-func isOptionLike(arg string) bool { return len(arg) > 1 && strings.HasPrefix(arg, "-") }
-
-// unknownOption is the core CLI's refusal of an unknown option: it names only the option.
-func unknownOption(arg string) error {
-	name := arg
-	if strings.HasPrefix(arg, "--") {
-		name, _, _ = strings.Cut(arg, "=")
-	} else {
-		_, size := utf8.DecodeRuneInString(arg[1:])
-		name = arg[:1+size]
-	}
-	return app.UsageError("Unknown option '" + name + "'. To specify a positional argument starting with a '-', " +
-		"place it at the end of the command after '--', as in '-- \"" + name + "\"")
 }
