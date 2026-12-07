@@ -1,0 +1,188 @@
+package domain_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+)
+
+var dirPolicy = domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"}
+
+func TestEffectiveDisabled(t *testing.T) {
+	for _, c := range []struct {
+		blocked, active, disabled bool
+	}{
+		{false, true, false},
+		{false, false, true},
+		{true, true, true},
+		{true, false, true},
+	} {
+		if got := domain.EffectiveDisabled(c.blocked, c.active); got != c.disabled {
+			t.Errorf("EffectiveDisabled(blocked %v, active %v) = %v", c.blocked, c.active, got)
+		}
+	}
+}
+
+func admin(id string) domain.User {
+	return domain.User{ID: id, Role: domain.RoleAdmin, Kind: domain.KindPerson, DirectoryActive: true}
+}
+
+func member(u domain.User) domain.User {
+	u.Role = domain.RoleMember
+	return u
+}
+
+func TestWouldLeaveNoAdmin(t *testing.T) {
+	at := time.Now()
+	suspended := admin("s")
+	suspended.AccessSuspendedAt = &at
+	blocked := admin("b")
+	blocked.Blocked = true
+	blocked.Disabled = true
+	a, b := admin("a"), admin("b2")
+	for name, c := range map[string]struct {
+		before, after []domain.User
+		want          bool
+	}{
+		"the last admin demoted":           {[]domain.User{a}, []domain.User{member(a)}, true},
+		"one of two demoted":               {[]domain.User{a, b}, []domain.User{member(a), b}, false},
+		"both of two demoted":              {[]domain.User{a, b}, []domain.User{member(a), member(b)}, true},
+		"a suspended admin does not count": {[]domain.User{a, suspended}, []domain.User{member(a), suspended}, true},
+		"a blocked admin does not count":   {[]domain.User{a, blocked}, []domain.User{member(a), blocked}, true},
+		"no admin before stays allowed":    {[]domain.User{member(a)}, []domain.User{member(a)}, false},
+		"nothing at all":                   {nil, nil, false},
+	} {
+		if got := domain.WouldLeaveNoAdmin(c.before, c.after); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	disabled := a
+	disabled.Disabled = true
+	if !domain.WouldLeaveNoAdmin([]domain.User{a}, []domain.User{disabled}) {
+		t.Fatal("disabling the last admin")
+	}
+}
+
+func TestDirectoryGroupNames(t *testing.T) {
+	got, err := domain.DirectoryGroupNames([]string{" a ", "", "b", "a", "\t"})
+	if err != nil || !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := domain.DirectoryGroupNames(nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("nil: %v %v", got, err)
+	}
+	_, err = domain.DirectoryGroupNames([]string{"a", " LOCAL:ops"})
+	if err == nil || err.Code != domain.CodeInvalidInput {
+		t.Fatalf("local: %v", err)
+	}
+}
+
+func TestDirectoryProfile(t *testing.T) {
+	if _, _, err := domain.DirectoryProfile("  ", nil); err == nil || err.Code != domain.CodeInvalidInput {
+		t.Fatalf("blank: %v", err)
+	}
+	name, email, err := domain.DirectoryProfile(" Ann ", nil)
+	if err != nil || name != "Ann" || email != nil {
+		t.Fatalf("%q %v %v", name, email, err)
+	}
+	blank := "  "
+	if _, email, _ := domain.DirectoryProfile("Ann", &blank); email != nil {
+		t.Fatalf("blank email: %v", *email)
+	}
+	addr := " ann@example.com "
+	if _, email, _ := domain.DirectoryProfile("Ann", &addr); email == nil || *email != "ann@example.com" {
+		t.Fatalf("email %v", email)
+	}
+}
+
+func TestDirectoryFacts(t *testing.T) {
+	if f := domain.DirectoryCreated("s"); f.Action != "user.create" || !reflect.DeepEqual(f.Meta, map[string]any{"sub": "s", "via": "scim"}) {
+		t.Fatalf("%+v", f)
+	}
+	if f := domain.DirectoryLinked("s"); f.Action != "user.directory_linked" || !reflect.DeepEqual(f.Meta, map[string]any{"sub": "s"}) {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestPlanDirectoryProfile(t *testing.T) {
+	old := "a@x"
+	u := domain.User{Name: "Ann", Email: &old}
+	same := "a@x"
+	if after, facts := domain.PlanDirectoryProfile(u, "Ann", &same); facts != nil || after.Name != "Ann" {
+		t.Fatalf("unchanged: %+v", facts)
+	}
+	after, facts := domain.PlanDirectoryProfile(u, "Anna", nil)
+	if after.Name != "Anna" || after.Email != nil || len(facts) != 1 || facts[0].Action != "user.profile_changed" ||
+		!reflect.DeepEqual(facts[0].Meta["fields"], []string{"name", "email"}) {
+		t.Fatalf("%+v %+v", after, facts)
+	}
+	_, facts = domain.PlanDirectoryProfile(domain.User{Name: "Ann"}, "Ann", &same)
+	if !reflect.DeepEqual(facts[0].Meta["fields"], []string{"email"}) {
+		t.Fatalf("%+v", facts)
+	}
+}
+
+func actions(facts []domain.AuditFact) []string {
+	out := []string{}
+	for _, f := range facts {
+		out = append(out, f.Action)
+	}
+	return out
+}
+
+func TestPlanDirectoryGroups(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	u := domain.User{ID: "u", Role: domain.RoleMember, Groups: []string{"mcp-users", "dev"}}
+
+	// Losing the login group suspends, with the role kept member.
+	lost, facts := domain.PlanDirectoryGroups(u, []string{"dev"}, dirPolicy, now)
+	if lost.AccessSuspendedAt == nil || !lost.AccessSuspendedAt.Equal(now) || lost.Role != domain.RoleMember ||
+		!reflect.DeepEqual(actions(facts), []string{"user.groups_changed", "auth.access_suspended"}) ||
+		facts[1].Meta["reason"] != "scim" {
+		t.Fatalf("lost: %+v %+v", lost, facts)
+	}
+	// Losing it again (still suspended) writes nothing more.
+	if again, facts := domain.PlanDirectoryGroups(lost, []string{"dev"}, dirPolicy, now.Add(time.Hour)); facts != nil || !again.AccessSuspendedAt.Equal(now) {
+		t.Fatalf("again: %+v", facts)
+	}
+	// Regaining it lifts the suspension; the admin group makes an admin.
+	back, facts := domain.PlanDirectoryGroups(lost, []string{"mcp-admins"}, dirPolicy, now)
+	if back.AccessSuspendedAt != nil || back.Role != domain.RoleAdmin ||
+		!reflect.DeepEqual(actions(facts), []string{"user.role_changed", "user.groups_changed", "auth.access_restored"}) ||
+		facts[2].Meta["via"] != "scim" {
+		t.Fatalf("back: %+v %+v", back, facts)
+	}
+	// Someone who never had access is not suspended for still having none.
+	none, facts := domain.PlanDirectoryGroups(domain.User{Role: domain.RoleMember, Groups: []string{}}, []string{"dev"}, dirPolicy, now)
+	if none.AccessSuspendedAt != nil || !reflect.DeepEqual(actions(facts), []string{"user.groups_changed"}) {
+		t.Fatalf("none: %+v %+v", none, facts)
+	}
+	// The same set changes nothing.
+	if _, facts := domain.PlanDirectoryGroups(u, []string{"dev", "mcp-users"}, dirPolicy, now); facts != nil {
+		t.Fatalf("same: %+v", facts)
+	}
+}
+
+func TestPlanDirectoryActive(t *testing.T) {
+	u := domain.User{DirectoryActive: true}
+	off, change, facts := domain.PlanDirectoryActive(u, false)
+	if change != domain.ActiveDisables || !off.Disabled || off.DirectoryActive ||
+		!reflect.DeepEqual(actions(facts), []string{"user.disable"}) || facts[0].Meta["via"] != "scim" {
+		t.Fatalf("off: %+v %v %+v", off, change, facts)
+	}
+	on, change, facts := domain.PlanDirectoryActive(off, true)
+	if change != domain.ActiveEnables || on.Disabled || !on.DirectoryActive ||
+		!reflect.DeepEqual(actions(facts), []string{"user.enable"}) || facts[0].Meta["via"] != "scim" {
+		t.Fatalf("on: %+v %v %+v", on, change, facts)
+	}
+	if _, change, facts := domain.PlanDirectoryActive(on, true); change != domain.ActiveUnchanged || facts != nil {
+		t.Fatalf("repeat: %v %+v", change, facts)
+	}
+	// A block holds: the directory's true does not enable, its false changes nothing visible.
+	blocked := domain.User{Blocked: true, Disabled: true, DirectoryActive: false}
+	if after, change, _ := domain.PlanDirectoryActive(blocked, true); change != domain.ActiveUnchanged || !after.Disabled || !after.DirectoryActive {
+		t.Fatalf("blocked: %+v %v", after, change)
+	}
+}
