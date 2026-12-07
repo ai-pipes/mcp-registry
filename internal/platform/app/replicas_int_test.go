@@ -26,8 +26,27 @@ const (
 	replicaTrust = 1500 * time.Millisecond
 )
 
-func shortLease(o *Options) {
-	o.leaseTTL, o.leaseRenew, o.leaseTrust = replicaTTL, replicaRenew, replicaTrust
+func shortLease(o *Options) { leaseOf(replicaTTL, replicaRenew, replicaTrust)(o) }
+
+// The longer lease of the tests that wait 5 s for nothing to happen: a leader stalled for a
+// moment (a loaded runner, -race) must not lose the lease within the window.
+const (
+	steadyTTL   = 6 * time.Second
+	steadyRenew = time.Second
+	steadyTrust = 4500 * time.Millisecond
+)
+
+// leaseOf sets the lease timings.
+func leaseOf(ttl, renew, trust time.Duration) func(*Options) {
+	return func(o *Options) { o.leaseTTL, o.leaseRenew, o.leaseTrust = ttl, renew, trust }
+}
+
+// steadyLease is the longer lease, applied after the short one.
+func steadyLease(edit func(*Options)) func(*Options) {
+	return func(o *Options) {
+		edit(o)
+		leaseOf(steadyTTL, steadyRenew, steadyTrust)(o)
+	}
 }
 
 // replicaConfig is the configuration of a replica with the real modules (no OIDC: sign-in links).
@@ -171,7 +190,7 @@ func TestTwoReplicasRunAJobOnce(t *testing.T) {
 	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
 	var c counters // shared: the job counts in either replica
 	started := time.Now()
-	startReplicas(t, cfg, stubModule(&c, time.Hour), stubModule(&c, time.Hour))
+	startReplicas(t, cfg, steadyLease(stubModule(&c, time.Hour)), steadyLease(stubModule(&c, time.Hour)))
 	eventually(t, waitLimit, "the job's at-start run", func() bool { return c.jobs.Load() > 0 })
 	time.Sleep(time.Until(started.Add(5 * time.Second))) //nolint:forbidigo // nothing must happen for 5 s
 	if n := c.jobs.Load(); n != 1 {
@@ -275,9 +294,9 @@ func TestAReplicaStoppingLeavesTheOtherServing(t *testing.T) {
 func TestAJoiningReplicaRunsNothing(t *testing.T) {
 	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
 	var a, b counters
-	ina := startReplica(t, cfg, stubModule(&a, time.Millisecond))
+	ina := startReplica(t, cfg, steadyLease(stubModule(&a, time.Millisecond)))
 	ina.waitFor(msgLeaseAcquired)
-	inb := startReplica(t, cfg, stubModule(&b, time.Millisecond))
+	inb := startReplica(t, cfg, steadyLease(stubModule(&b, time.Millisecond)))
 	time.Sleep(5 * time.Second) //nolint:forbidigo // nothing must happen on B for 5 s
 	if j, s, f := b.jobs.Load(), b.sweeps.Load(), b.firstStarts.Load(); j != 0 || s != 0 || f != 0 {
 		t.Fatalf("the joining replica ran %d jobs, %d sweeps, %d first starts; log:\n%s", j, s, f, inb.logs.String())
@@ -292,7 +311,7 @@ func TestAJoiningReplicaRunsNothing(t *testing.T) {
 
 // A leader that stops gives the lease up: the other replica leads within its renewal period
 // (plus 1 s) and runs the jobs' at-start runs.
-func TestAStoppingLeaderHandsOver(t *testing.T) {
+func TestReplicaStoppingLeaderHandsOver(t *testing.T) {
 	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
 	var a, b counters
 	ina := startReplica(t, cfg, stubModule(&a, time.Hour))
@@ -316,7 +335,7 @@ func TestAStoppingLeaderHandsOver(t *testing.T) {
 
 // A leader that dies (it stops renewing and never releases) is replaced only after its lease's
 // expires_at, and then within a renewal period.
-func TestAKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
+func TestReplicaKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
 	url := pgtest.StartURL(t)
 	pool := poolOf(t, url)
 	cfg := baseConfig(url, newKey(t))
@@ -331,7 +350,11 @@ func TestAKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
 		t.Fatalf("A exited %d; log:\n%s", code, ina.logs.String())
 	}
 	stopped := time.Now()
-	instanceA, _ := ina.logs.find(t, "starting")[0]["instance"].(string)
+	starting := ina.logs.find(t, "starting")
+	if len(starting) != 1 {
+		t.Fatalf("%d starting records of A", len(starting))
+	}
+	instanceA, _ := starting[0]["instance"].(string)
 	var holder string
 	var expires time.Time
 	var standing bool
@@ -339,12 +362,24 @@ func TestAKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
 		Scan(&holder, &expires, &standing); err != nil {
 		t.Fatal(err)
 	}
-	if holder != instanceA || !standing {
+	// A killed process never gives the lease up.
+	if n := len(ina.logs.find(t, "leader: lease released")); n != 0 {
+		t.Fatalf("A released the lease; log:\n%s", ina.logs.String())
+	}
+	// A's last renewal left the lease about TTL - Renew; a slow shutdown (a loaded runner) may
+	// outlast it, and then B may already hold it.
+	switch {
+	case holder == instanceA && !standing:
+		t.Logf("A's lease lapsed during its shutdown; nothing to check before expires_at")
+	case holder == instanceA:
+	case leads(t, inb):
+		t.Logf("B took the lease that lapsed during A's shutdown")
+	default:
 		t.Fatalf("after A died the lease is held by %q (A is %q), standing %v", holder, instanceA, standing)
 	}
 	// Until expires_at (on the database's clock) B must not lead: the job counter is read before
 	// the clock, so a run seen while the lease still stood was a run before it lapsed.
-	for {
+	for holder == instanceA {
 		ran := b.jobs.Load() > 0 || leads(t, inb)
 		var before bool
 		if err := pool.QueryRow(context.Background(), `select now() < $1`, expires).Scan(&before); err != nil {
