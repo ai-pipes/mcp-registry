@@ -344,3 +344,62 @@ func TestSCIMGroupExternalIDIsUnique(t *testing.T) {
 		t.Fatalf("taken externalId: %d %v", code, e)
 	}
 }
+
+// The last-admin guard across the two writers: a Users PATCH deactivating admin A and a Groups
+// PATCH taking admin B out of the admin group, at once, with A and B the only admins. Both lock
+// the people they change and every active admin in id order, so the second judges what the first
+// left: exactly one succeeds, the other is a 409, and an active admin remains, every time.
+func TestSCIMLastAdminTwoWriters(t *testing.T) {
+	s := newSCIMUsers(t)
+	a, b := s.scimUser(t, "a"), s.scimUser(t, "b")
+	code, g := s.do(t, http.MethodPost, scimhttp.GroupsPath, groupJSON("admins", "", a, b))
+	if code != 201 {
+		t.Fatalf("create admins: %d %v", code, g)
+	}
+	adminsID := g["id"].(string)
+	activeAdmins := `select count(*) from identity.users where role = 'admin' and not disabled and not blocked and access_suspended_at is null`
+	for round := range 8 {
+		if n := s.count(t, activeAdmins); n != 2 {
+			t.Fatalf("round %d: %d active admins before", round, n)
+		}
+		var wg sync.WaitGroup
+		codes := make([]int, 2)
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			codes[0], _ = s.do(t, http.MethodPatch, scimhttp.UsersPath+"/"+a,
+				patchJSON(map[string]any{"op": "Replace", "path": "active", "value": "False"}))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			codes[1], _ = s.do(t, http.MethodPatch, scimhttp.GroupsPath+"/"+adminsID, patchJSON(membersOp("remove", b)))
+		}()
+		close(start)
+		wg.Wait()
+		ok, refused := 0, 0
+		for _, c := range codes {
+			switch c {
+			case 200:
+				ok++
+			case 409:
+				refused++
+			}
+		}
+		if ok != 1 || refused != 1 {
+			t.Fatalf("round %d: codes %v", round, codes)
+		}
+		if n := s.count(t, activeAdmins); n != 1 {
+			t.Fatalf("round %d: %d active admins after", round, n)
+		}
+		// Back to two active admins for the next round.
+		if code, _ := s.do(t, http.MethodPatch, scimhttp.UsersPath+"/"+a, patchJSON(map[string]any{"op": "Replace", "path": "active", "value": true})); code != 200 {
+			t.Fatalf("round %d: reactivate: %d", round, code)
+		}
+		if code, _ := s.do(t, http.MethodPatch, scimhttp.GroupsPath+"/"+adminsID, patchJSON(membersOp("add", b))); code != 200 {
+			t.Fatalf("round %d: re-add: %d", round, code)
+		}
+	}
+}
