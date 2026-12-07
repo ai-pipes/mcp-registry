@@ -3,7 +3,9 @@
 package domain
 
 import (
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // userURN is the core User schema's URN with its separator: a path may carry it as a prefix.
@@ -63,7 +65,47 @@ func ApplyUserPatch(u UserResource, ops []PatchOp) (UserResource, error) {
 	if strings.TrimSpace(out.UserName) == "" {
 		return u, badRequest(ScimTypeInvalidValue, "userName is required")
 	}
+	if err := checkUserLengths(out); err != nil {
+		return u, err
+	}
 	return out, nil
+}
+
+// MaxUserChars bounds each string of a User (userName, externalId, displayName, the name parts
+// and each email), counted in characters (code points).
+const MaxUserChars = 256
+
+// MaxGroupChars bounds a Group's displayName and externalId, as the core bounds the group names
+// of a service account.
+const MaxGroupChars = 200
+
+// tooLong is the 400 invalidValue of attr over limit characters, or nil.
+func tooLong(attr, value string, limit int) error {
+	if utf8.RuneCountInString(value) > limit {
+		return badRequest(ScimTypeInvalidValue, attr+" must be at most "+strconv.Itoa(limit)+" characters")
+	}
+	return nil
+}
+
+func checkUserLengths(u UserResource) error {
+	for _, f := range []struct{ attr, value string }{
+		{"userName", u.UserName},
+		{"externalId", u.ExternalID},
+		{"displayName", u.DisplayName},
+		{"name.formatted", u.Name.Formatted},
+		{"name.givenName", u.Name.GivenName},
+		{"name.familyName", u.Name.FamilyName},
+	} {
+		if err := tooLong(f.attr, f.value, MaxUserChars); err != nil {
+			return err
+		}
+	}
+	for _, e := range u.Emails {
+		if err := tooLong("emails.value", e.Value, MaxUserChars); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (u *UserResource) apply(t target) error {

@@ -148,8 +148,8 @@ func (g *GroupResource) remove(ids ...string) {
 	}
 }
 
-// CheckGroup refuses a Group without a displayName or whose displayName or externalId starts with
-// local: (the gateway's own groups), each a 400 invalidValue.
+// CheckGroup refuses a Group without a displayName, whose displayName or externalId starts with
+// local: (the gateway's own groups) or is over MaxGroupChars characters, each a 400 invalidValue.
 func CheckGroup(g GroupResource) error {
 	if strings.TrimSpace(g.DisplayName) == "" {
 		return badRequest(ScimTypeInvalidValue, "displayName is required")
@@ -157,7 +157,10 @@ func CheckGroup(g GroupResource) error {
 	if isLocal(g.DisplayName) || isLocal(g.ExternalID) {
 		return badRequest(ScimTypeInvalidValue, "a group name may not start with local: (the gateway's own groups)")
 	}
-	return nil
+	if err := tooLong("displayName", g.DisplayName, MaxGroupChars); err != nil {
+		return err
+	}
+	return tooLong("externalId", g.ExternalID, MaxGroupChars)
 }
 
 // memberIDsOf reads the members given: objects with a non-empty value, never of type Group.
