@@ -784,6 +784,23 @@ func TestMCPOAuthSetting(t *testing.T) {
 	}
 }
 
+func TestOIDCSubjectClaim(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{{"", "sub"}, {"  ", "sub"}, {"oid", "oid"}, {" oid ", "oid"}} {
+		e := baseEnv(t)
+		if tc.value != "" {
+			e = e.with("OIDC_SUBJECT_CLAIM", tc.value)
+		}
+		c, err := config.Load(e, noFiles)
+		if err != nil || c.OIDCSubjectClaim != tc.want {
+			t.Errorf("%q: %v %q", tc.value, err, c.OIDCSubjectClaim)
+		}
+	}
+	c, err := config.Load(baseEnv(t).with("OIDC_SUBJECT_CLAIM", ""), noFiles)
+	if err != nil || c.OIDCSubjectClaim != "sub" {
+		t.Errorf("set empty: %v %q", err, c.OIDCSubjectClaim)
+	}
+}
+
 func TestOAuthMaxSessionDays(t *testing.T) {
 	for _, tc := range []struct {
 		value string

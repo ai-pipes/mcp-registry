@@ -63,6 +63,7 @@ type Config struct {
 	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes               string
 	OIDCGroupsClaim          string
+	OIDCSubjectClaim         string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
 	LoginLinks               string // "auto" | "off"
 	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
 	AllowEEDowngrade         bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
@@ -272,6 +273,10 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCScopes = strings.Join(scopes, " ")
 	cfg.OIDCGroupsClaim = stringVar(set, "OIDC_GROUPS_CLAIM", "groups")
+	cfg.OIDCSubjectClaim = strings.TrimSpace(stringVar(set, "OIDC_SUBJECT_CLAIM", "sub"))
+	if cfg.OIDCSubjectClaim == "" {
+		cfg.OIDCSubjectClaim = "sub"
+	}
 }
 
 // loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.

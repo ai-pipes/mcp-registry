@@ -69,6 +69,7 @@ func oidcConfigFor(cfg config.Config, logger *slog.Logger) idinfra.OIDCConfig {
 		RedirectURI:  resolveURL(cfg.PublicURL, "/api/auth/callback"),
 		Scopes:       cfg.OIDCScopes,
 		GroupsClaim:  cfg.OIDCGroupsClaim,
+		SubjectClaim: cfg.OIDCSubjectClaim,
 		Logger:       logger,
 	}
 }
