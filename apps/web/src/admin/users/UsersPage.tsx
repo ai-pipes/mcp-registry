@@ -106,7 +106,12 @@ function UserRow({ user }: { user: UserSummary }) {
   return (
     <>
       <TableRow>
-        <TableCell className="font-medium">{user.name}</TableCell>
+        <TableCell>
+          <div className="font-medium">{user.name}</div>
+          <div className="font-mono text-xs text-muted-foreground" title={t.subTitle}>
+            {user.sub}
+          </div>
+        </TableCell>
         <TableCell>{user.email ?? strings.common.empty}</TableCell>
         <TableCell>
           {user.role === 'admin' ? strings.nav.roleAdmin : strings.nav.roleMember}

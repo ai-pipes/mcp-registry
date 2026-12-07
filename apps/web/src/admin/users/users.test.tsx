@@ -89,6 +89,34 @@ describe('UsersPage', () => {
     expect(await screen.findByText('Revoked')).toBeTruthy();
   });
 
+  it("shows each person's subject under their name", async () => {
+    const person = {
+      email: null,
+      role: 'member',
+      groups: [],
+      disabled: false,
+      createdAt: '2026-10-01T10:00:00Z',
+      lastLoginAt: null,
+      accessSuspendedAt: null,
+      kind: 'person',
+    };
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...person, id: 'u1', name: 'Anna', sub: '6f1c2a90-oid-of-anna' },
+          { ...person, id: 'u2', name: 'Boris', sub: '00u1boris' },
+        ]),
+      ),
+    );
+    renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const anna = (await screen.findByText('Anna')).closest('tr')!;
+    const boris = screen.getByText('Boris').closest('tr')!;
+    const sub = within(anna).getByText('6f1c2a90-oid-of-anna');
+    expect(sub.getAttribute('title')).toBe('Subject (sub)');
+    expect(within(boris).getByText('00u1boris')).toBeTruthy();
+    expect(within(anna).queryByText('00u1boris')).toBeNull();
+  });
+
   it('marks a person whose access a refused sign-in suspended', async () => {
     const person = {
       email: null,

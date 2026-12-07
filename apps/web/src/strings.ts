@@ -371,6 +371,7 @@ export const strings = {
       'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
     disabledToast: 'User disabled',
     enabledToast: 'User enabled',
+    subTitle: 'Subject (sub)',
     managedByIdp: 'Managed by IdP',
     managedByIdpHint:
       'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there.',
