@@ -218,8 +218,8 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// edition (ee/**, another licence).
 	{"core-imports-ee (the composition imports ee)", "core-imports-ee", "platform", eePath + "platform/eeapp"},
 	{"core-imports-ee (the core binary imports ee)", "core-imports-ee-cmd", "cmd-core", eePath + "platform/eeapp"},
-	// The enterprise module template holds the core's layer rules.
-	{"ee module template (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-module-domain", eePath + "modules/demo/infra"},
+	// The enterprise modules hold the core's layer rules.
+	{"ee module layers (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-scim-domain", eePath + "modules/scim/infra"},
 }
 
 const eePath = "github.com/ai-pipes/mcp-registry/ee/"
@@ -268,6 +268,7 @@ func TestAPackageOfNoComponentFailsTheLint(t *testing.T) {
 		{"unattached-platform-package", "platform/newpkg"},
 		{"unattached-module-package", "modules/identity/util"},
 		{"unattached-ee-package", "ee/tools"},
+		{"unattached-ee-module-package", "ee/modules/other"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			rep, code := archLint(t, fixtureProject(t, tc.fixture))
@@ -301,7 +302,7 @@ func TestLeavesAndSelfImportsAreAllowed(t *testing.T) {
 }
 
 // TestTheEnterpriseEditionMayUseTheCore is the positive side of core-imports-ee and of the
-// enterprise module template: the enterprise binary imports the entry program and the edition, the
+// enterprise modules' layer rules: the enterprise binary imports the entry program and the edition, the
 // edition's composition imports the core's composition, its migration set and its modules, and an
 // enterprise module's layers import what the core's may. It must raise nothing.
 func TestTheEnterpriseEditionMayUseTheCore(t *testing.T) {
@@ -468,7 +469,7 @@ var goRuleFixtures = []struct {
 		v, err := EEFilesWithoutHeader("testdata/" + f)
 		return len(v), err
 	}},
-	{"every component matches a directory (except the ee module template)", "component-unmatched", "component-matched", func(f string) (int, error) {
+	{"every component matches a directory", "component-unmatched", "component-matched", func(f string) (int, error) {
 		v, err := UnmatchedComponents("testdata/" + f)
 		return len(v), err
 	}},

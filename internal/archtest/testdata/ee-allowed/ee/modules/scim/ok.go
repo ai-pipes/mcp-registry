@@ -1,7 +1,7 @@
 // Fixture: an enterprise module's root exposes its app.
-package demo
+package scim
 
 import (
-	_ "github.com/ai-pipes/mcp-registry/ee/modules/demo/app"
+	_ "github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	_ "github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )

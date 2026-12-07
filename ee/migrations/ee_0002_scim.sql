@@ -1,0 +1,41 @@
+-- Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+-- The SCIM module's schema. tokens holds the bearer tokens of the identity provider's SCIM client
+-- (only the SHA-256 of each, hex); users and groups keep the SCIM-only attributes of the people and
+-- groups the directory provisions (the people themselves live in the core's identity module, read
+-- and written through its root package, so no foreign key reaches identity.*); group_members is a
+-- group's member list by user id.
+create schema ee_scim;
+
+create table ee_scim.tokens (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  hash text not null unique,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+
+create table ee_scim.users (
+  user_id uuid primary key,
+  user_name text not null unique,
+  external_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table ee_scim.groups (
+  id uuid primary key default gen_random_uuid(),
+  display_name text not null unique,
+  external_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table ee_scim.group_members (
+  group_id uuid not null references ee_scim.groups (id) on delete cascade,
+  user_id uuid not null,
+  primary key (group_id, user_id)
+);
+
+create index group_members_user_idx on ee_scim.group_members (user_id);

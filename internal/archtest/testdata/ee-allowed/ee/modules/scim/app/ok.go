@@ -2,6 +2,6 @@
 package app
 
 import (
-	_ "github.com/ai-pipes/mcp-registry/ee/modules/demo/domain"
+	_ "github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
 	_ "github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )

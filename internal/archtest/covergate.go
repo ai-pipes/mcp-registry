@@ -22,13 +22,15 @@ const CoverageThreshold = 90.0
 var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway"}
 
 // GatedEEModules are the enterprise edition's modules (ee/modules/<m>) whose domain and app the
-// gate covers, keyed "ee/<m>/<layer>". Empty in 2.5.0: the edition has no module yet, and a
-// directory under ee/modules that is not listed fails the gate.
-var GatedEEModules = []string{}
+// gate covers, keyed "ee/<m>/<layer>". A directory under ee/modules that is not listed fails the
+// gate.
+var GatedEEModules = []string{"scim"}
 
-// GateExemptions are "<module>/<layer>" packages that are deliberately not gated, each with the
-// reason. Empty today: every module has both layers. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{}
+// GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
+// deliberately not gated, each with the reason. An entry needs a non-empty reason.
+var GateExemptions = map[string]string{
+	"ee/scim/app": "the module skeleton has no use case yet: they come with the SCIM endpoints, which remove this exemption",
+}
 
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}

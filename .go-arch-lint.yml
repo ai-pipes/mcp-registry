@@ -48,8 +48,8 @@
 #                           licence); the enterprise binary (cmd/mcp-registry-ee) and the edition's
 #                           composition (ee/platform) may depend on the core. Also checked on the
 #                           linked binary: internal/archtest TestCoreBinaryLinksNoEE
-#   ee module template      ee/modules/<m>/{domain,app,infra,http} and its root follow the core's
-#                           layer rules (components ee-module-*)
+#   ee modules              ee/modules/<m>/{domain,app,infra,http} and its root follow the core's
+#                           layer rules (components ee-<m>-*, one set per module, as the core's)
 #
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
@@ -65,11 +65,10 @@ version: 3
 workdir: .
 allow:
   depOnAnyVendor: false
-  # On for the template components of the enterprise edition's modules (ee-module-*), which
-  # match no directory while ee/ has no module. A component that matches nothing is reported by
-  # internal/archtest instead (TestEveryComponentMatchesADirectory), which names the template
-  # components as the only exception.
-  ignoreNotFoundComponents: true
+  # Off: every component matches a directory (internal/archtest TestEveryComponentMatchesADirectory
+  # checks it too). It was on only for the template of the enterprise modules, which matched
+  # nothing until the first module (scim) got components of its own.
+  ignoreNotFoundComponents: false
   # Off on purpose: the deep scan treats the concrete argument passed to an interface parameter as
   # a dependency of the callee's package, which forbids dependency inversion itself. Pinned by
   # TestInjectingAnAdapterIntoAPortIsAllowed.
@@ -144,21 +143,21 @@ components:
     in: ee/platform/**
   ee-migrations:
     in: ee/migrations
-  # The template of an enterprise module, ee/modules/<m>/{domain,app,infra,http} plus its root:
-  # the core's layer rules (domain-is-pure, application-only-domain, no-inward-infra,
-  # deps-only-in-infra, platform-leaves). One component per layer across the edition's modules,
-  # since none exists yet (ignoreNotFoundComponents); the first module gets components of its own,
-  # named like the core's, which also keep the edition's modules apart (modules-via-index).
-  ee-module-root:
-    in: ee/modules/*
-  ee-module-domain:
-    in: ee/modules/*/domain/**
-  ee-module-app:
-    in: ee/modules/*/app/**
-  ee-module-infra:
-    in: ee/modules/*/infra/**
-  ee-module-http:
-    in: ee/modules/*/http/**
+  # The enterprise modules, ee/modules/<m>/{domain,app,infra,http} plus its root: the core's layer
+  # rules (domain-is-pure, application-only-domain, no-inward-infra, deps-only-in-infra,
+  # platform-leaves), one set of components per module, named like the core's, so the edition's
+  # modules also stay apart (modules-via-index). A new module copies the set (a package under
+  # ee/modules that no component lists is reported).
+  ee-scim-root:
+    in: ee/modules/scim
+  ee-scim-domain:
+    in: ee/modules/scim/domain/**
+  ee-scim-app:
+    in: ee/modules/scim/app/**
+  ee-scim-infra:
+    in: ee/modules/scim/infra/**
+  ee-scim-http:
+    in: ee/modules/scim/http/**
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
@@ -648,32 +647,32 @@ deps:
       - platform-logging
     canUse:
       - mcp-sdk
-  # The template of an enterprise module (see components): the core's layer rules.
-  ee-module-root:
+  # The enterprise module scim (see components): the core's layer rules.
+  ee-scim-root:
     mayDependOn:
-      - ee-module-root
-      - ee-module-domain
-      - ee-module-app
+      - ee-scim-root
+      - ee-scim-domain
+      - ee-scim-app
       - platform-httpx
-  ee-module-domain:
+  ee-scim-domain:
     mayDependOn:
-      - ee-module-domain
-  ee-module-app:
+      - ee-scim-domain
+  ee-scim-app:
     mayDependOn:
-      - ee-module-app
-      - ee-module-domain
-      - ee-module-root
+      - ee-scim-app
+      - ee-scim-domain
+      - ee-scim-root
       - identity-root
       - catalog-root
       - connections-root
       - search-root
       - gateway-root
-  ee-module-infra:
+  ee-scim-infra:
     mayDependOn:
-      - ee-module-infra
-      - ee-module-domain
-      - ee-module-app
-      - ee-module-root
+      - ee-scim-infra
+      - ee-scim-domain
+      - ee-scim-app
+      - ee-scim-root
       - identity-root
       - catalog-root
       - connections-root
@@ -690,12 +689,12 @@ deps:
       - go-oidc
       - x-oauth2
       - mcp-sdk
-  ee-module-http:
+  ee-scim-http:
     mayDependOn:
-      - ee-module-http
-      - ee-module-domain
-      - ee-module-app
-      - ee-module-root
+      - ee-scim-http
+      - ee-scim-domain
+      - ee-scim-app
+      - ee-scim-root
       - identity-root
       - catalog-root
       - connections-root
