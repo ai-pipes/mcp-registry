@@ -226,4 +226,46 @@ func TestSCIMUsersOnPostgres(t *testing.T) {
 	if via != kernel.AuditViaSCIM || string(meta) != `{"reason": "last_admin"}` {
 		t.Errorf("record via %q meta %s", via, meta)
 	}
+
+	// A rename and a deactivation in one PATCH of the only admin: refused whole (the guarded write
+	// goes first), exactly one more refusal record, the name unchanged.
+	code, m = s.do(t, http.MethodPatch, scimhttp.UsersPath+"/"+adminID, `{"Operations":[`+
+		`{"op":"replace","path":"displayName","value":"Renamed"},{"op":"Replace","path":"active","value":"False"}]}`)
+	var name string
+	var refused int
+	if err := s.pool.QueryRow(ctx, `select name, (select count(*) from platform.audit_log where action = 'scim.change_refused' and target = $1::text)
+		from identity.users where id = $1::uuid`, adminID).Scan(&name, &refused); err != nil {
+		t.Fatal(err)
+	}
+	if code != 409 || refused != 2 || name == "Renamed" || s.disabled(t, adminID) {
+		t.Errorf("rename and deactivate: %d %v, name %q, refusals %d", code, m, name, refused)
+	}
+}
+
+// A record whose person an admin unlinked is absent to SCIM: dropped from the list and its total,
+// and its userName free for another subject.
+func TestSCIMUsersDropAnUnlinkedPersonsRecord(t *testing.T) {
+	s := newSCIMUsers(t)
+	ctx := context.Background()
+	s.provision(t, "admin-sub", iddomain.ChooseAdmin)
+	code, alice := s.do(t, http.MethodPost, scimhttp.UsersPath, userJSON(mail("alice"), "alice-oid", true))
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, alice)
+	}
+	aliceID := alice["id"].(string)
+	admin, err := idapp.ActAs(ctx, s.id, "admin-sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idapp.UnlinkDirectoryPerson(ctx, s.id, &admin, aliceID); err != nil {
+		t.Fatal(err)
+	}
+	code, m := s.do(t, http.MethodGet, scimhttp.UsersPath, "")
+	if code != 200 || m["totalResults"] != float64(0) {
+		t.Errorf("list: %d %v", code, m)
+	}
+	code, m = s.do(t, http.MethodPost, scimhttp.UsersPath, userJSON(mail("alice"), "alice-new-oid", true))
+	if code != 201 || m["id"] == aliceID {
+		t.Errorf("userName of the unlinked record: %d %v", code, m)
+	}
 }

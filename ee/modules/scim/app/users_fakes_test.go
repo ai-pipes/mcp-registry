@@ -165,10 +165,11 @@ func (f *fakePeople) DirectoryPersonBySub(_ context.Context, sub string) (*ident
 
 // fakeUsers is the User store over a map, userName unique without case.
 type fakeUsers struct {
-	rows  map[string]*UserRecord
-	tick  int
-	err   error
-	taken bool // Put reports the userName taken (a race only the unique index catches)
+	rows      map[string]*UserRecord
+	tick      int
+	err       error
+	taken     bool // Put reports the userName taken (a race only the unique index catches)
+	deleteErr error
 }
 
 func newUsers() *fakeUsers { return &fakeUsers{rows: map[string]*UserRecord{}} }
@@ -220,6 +221,14 @@ func (s *fakeUsers) Put(_ context.Context, rec UserRecord) (*UserRecord, error) 
 	s.rows[rec.UserID] = &rec
 	c := rec
 	return &c, nil
+}
+
+func (s *fakeUsers) Delete(_ context.Context, id string) error {
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	delete(s.rows, id)
+	return nil
 }
 
 func (s *fakeUsers) List(_ context.Context, f *domain.Filter, offset, limit int) ([]UserRecord, int, error) {

@@ -47,6 +47,36 @@ func wantErr(t *testing.T, err error, status int, scimType string) string {
 	return e.Detail
 }
 
+// mail is an address at the example domain.
+func mail(local string) string { return local + "@" + "example.com" }
+
+func mustCreate(t *testing.T, s *usersSetup, u domain.UserResource) UserView {
+	t.Helper()
+	v, err := CreateUser(s.ctx, s.d, u)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	return v
+}
+
+func mustList(t *testing.T, s *usersSetup, filter string, page domain.Page) UserList {
+	t.Helper()
+	l, err := ListUsers(s.ctx, s.d, filter, page)
+	if err != nil {
+		t.Fatalf("ListUsers: %v", err)
+	}
+	return l
+}
+
+func mustPatch(t *testing.T, s *usersSetup, id string, ops []domain.PatchOp) UserView {
+	t.Helper()
+	v, err := PatchUser(s.ctx, s.d, id, ops)
+	if err != nil {
+		t.Fatalf("PatchUser: %v", err)
+	}
+	return v
+}
+
 func TestCreateUserCreatesThePersonAndTheRecord(t *testing.T) {
 	s := newUsersSetup()
 	v, err := CreateUser(s.ctx, s.d, user("alice@example.com", " alice-oid ", true))
@@ -157,7 +187,7 @@ func TestCreateUserRepairsAMissingRecordAndReactivatesADeletedUser(t *testing.T)
 
 func TestCreateUserTakesBackAnUnlinkedPersonsRecord(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	s.people.people[v.ID].view.DirectoryManaged = false // an admin unlinked her
 	if _, err := GetUser(s.ctx, s.d, v.ID); err == nil {
 		t.Fatal("an unlinked person is still a User")
@@ -255,7 +285,7 @@ func (putFails) Put(context.Context, UserRecord) (*UserRecord, error) { return n
 
 func TestGetUser(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	got, err := GetUser(s.ctx, s.d, strings.ToUpper(v.ID))
 	if err != nil || got.ID != v.ID || got.UserName != "alice@example.com" {
 		t.Fatalf("GetUser = %+v, %v", got, err)
@@ -294,13 +324,13 @@ func TestListUsers(t *testing.T) {
 		t.Fatalf("all: %+v %v", all, err)
 	}
 	two, three := 2, 1
-	page, _ := ListUsers(s.ctx, s.d, "", domain.PageOf(&two, &three))
+	page := mustList(t, s, "", domain.PageOf(&two, &three))
 	if page.Total != 3 || page.StartIndex != 2 || len(page.Users) != 1 || page.Users[0].ID != ids[1] {
 		t.Errorf("page: %+v", page)
 	}
-	byName, _ := ListUsers(s.ctx, s.d, `userName eq "B@EXAMPLE.COM"`, domain.PageOf(nil, nil))
-	byExt, _ := ListUsers(s.ctx, s.d, `externalId eq "c-oid"`, domain.PageOf(nil, nil))
-	none, _ := ListUsers(s.ctx, s.d, `externalId eq "C-OID"`, domain.PageOf(nil, nil))
+	byName := mustList(t, s, `userName eq "B@EXAMPLE.COM"`, domain.PageOf(nil, nil))
+	byExt := mustList(t, s, `externalId eq "c-oid"`, domain.PageOf(nil, nil))
+	none := mustList(t, s, `externalId eq "C-OID"`, domain.PageOf(nil, nil))
 	if byName.Total != 1 || byName.Users[0].ID != ids[1] || byExt.Total != 1 || byExt.Users[0].ID != ids[2] || none.Total != 0 || none.Users == nil {
 		t.Errorf("filters: %+v %+v %+v", byName, byExt, none)
 	}
@@ -310,7 +340,7 @@ func TestListUsers(t *testing.T) {
 	}
 	// An unlinked person is left out of the window.
 	s.people.people[ids[0]].view.DirectoryManaged = false
-	if got, _ := ListUsers(s.ctx, s.d, "", domain.PageOf(nil, nil)); len(got.Users) != 2 {
+	if got := mustList(t, s, "", domain.PageOf(nil, nil)); len(got.Users) != 2 {
 		t.Errorf("unlinked listed: %+v", got)
 	}
 	s.people.err = errDown
@@ -326,8 +356,8 @@ func TestListUsers(t *testing.T) {
 
 func TestReplaceUser(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
-	other, _ := CreateUser(s.ctx, s.d, user("bob@example.com", "bob-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
+	other := mustCreate(t, s, user("bob@example.com", "bob-oid", true))
 	u := user("alice.new@example.com", "alice-oid", false)
 	u.DisplayName = "Alice New"
 	got, err := ReplaceUser(s.ctx, s.d, v.ID, u)
@@ -362,7 +392,7 @@ func TestReplaceUser(t *testing.T) {
 
 func TestPatchUserTheEntraDeactivation(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	got, err := PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "Replace", Path: "active", Value: "False"}})
 	if err != nil || got.Active || s.people.people[v.ID].view.Active {
 		t.Fatalf("deactivate: %+v %v", got, err)
@@ -374,20 +404,20 @@ func TestPatchUserTheEntraDeactivation(t *testing.T) {
 
 func TestPatchUserNames(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	got, err := PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "replace", Path: "name.formatted", Value: "Alice Formatted"}})
 	if err != nil || got.DisplayName != "Alice Formatted" {
 		t.Fatalf("name.formatted: %+v %v", got, err)
 	}
-	got, _ = PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "replace", Value: map[string]any{"displayName": "Alice D", "name": map[string]any{"formatted": "ignored"}}}})
+	got = mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Value: map[string]any{"displayName": "Alice D", "name": map[string]any{"formatted": "ignored"}}}})
 	if got.DisplayName != "Alice D" {
 		t.Errorf("displayName wins: %+v", got)
 	}
-	got, _ = PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "replace", Path: `emails[type eq "work"].value`, Value: "alice@new.example.com"}})
-	if got.Email != "alice@example.com" && got.Email != "alice@new.example.com" {
-		t.Errorf("email: %+v", got)
+	got = mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Path: `emails[type eq "work"].value`, Value: mail("alice.new")}})
+	if got.Email != mail("alice.new") || *s.people.people[v.ID].view.Email != mail("alice.new") {
+		t.Errorf("email: %+v, stored %v", got, *s.people.people[v.ID].view.Email)
 	}
-	got, _ = PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "remove", Path: "emails"}})
+	got = mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "remove", Path: "emails"}})
 	if got.Email != "" || s.people.people[v.ID].view.Email != nil {
 		t.Errorf("emails removed: %+v", got)
 	}
@@ -395,7 +425,7 @@ func TestPatchUserNames(t *testing.T) {
 
 func TestPatchUserRefusals(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	_, err := PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "move", Path: "active", Value: true}})
 	wantErr(t, err, 400, domain.ScimTypeInvalidValue)
 	_, err = PatchUser(s.ctx, s.d, v.ID, []domain.PatchOp{{Op: "replace", Path: "externalId", Value: "other"}})
@@ -409,7 +439,7 @@ func TestPatchUserRefusals(t *testing.T) {
 
 func TestDeleteUser(t *testing.T) {
 	s := newUsersSetup()
-	v, _ := CreateUser(s.ctx, s.d, user("alice@example.com", "alice-oid", true))
+	v := mustCreate(t, s, user("alice@example.com", "alice-oid", true))
 	if err := DeleteUser(s.ctx, s.d, v.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -424,5 +454,107 @@ func TestDeleteUser(t *testing.T) {
 	s.people.failOn, s.people.failWith = "active", errDown
 	if err := DeleteUser(s.ctx, s.d, v.ID); !errors.Is(err, errDown) {
 		t.Errorf("failure: %v", err)
+	}
+}
+
+// Fix round 1.
+
+// The guarded write (the directory's active flag) goes first: a PATCH that renames the only admin
+// and deactivates them is refused whole.
+func TestAPatchRefusedForTheLastAdminChangesNothing(t *testing.T) {
+	s := newUsersSetup()
+	admin := s.people.add("admin-sub", "Admin", true, false)
+	v := mustCreate(t, s, user(mail("admin"), "admin-sub", true))
+	if v.ID != admin {
+		t.Fatalf("adopted %s, want %s", v.ID, admin)
+	}
+	name := s.people.people[admin].view.Name
+	_, err := PatchUser(s.ctx, s.d, admin, []domain.PatchOp{
+		{Op: "replace", Path: "displayName", Value: "Renamed"},
+		{Op: "Replace", Path: "active", Value: "False"},
+	})
+	wantErr(t, err, 409, "")
+	if len(s.audit.entries) != 1 || s.audit.entries[0].Action != ActionChangeRefused {
+		t.Errorf("audit %+v", s.audit.entries)
+	}
+	if p := s.people.people[admin].view; p.Name != name || !p.Active {
+		t.Errorf("the refused PATCH changed the person: %+v", p)
+	}
+	// PUT likewise.
+	u := user(mail("admin"), "admin-sub", false)
+	u.DisplayName = "Renamed"
+	_, err = ReplaceUser(s.ctx, s.d, admin, u)
+	wantErr(t, err, 409, "")
+	if p := s.people.people[admin].view; p.Name != name {
+		t.Errorf("the refused PUT renamed: %+v", p)
+	}
+}
+
+// Entra changes the work email by its type: the stored email is replaced, not joined by another.
+func TestAPatchOfTheWorkEmailReplacesIt(t *testing.T) {
+	s := newUsersSetup()
+	u := user(mail("alice"), "alice-oid", true)
+	u.Emails = []domain.Email{{Value: mail("alice"), Type: "work", Primary: true}}
+	v := mustCreate(t, s, u)
+	got := mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "Replace", Path: `emails[type eq "work"].value`, Value: mail("alice.new")}})
+	if got.Email != mail("alice.new") || *s.people.people[v.ID].view.Email != mail("alice.new") {
+		t.Errorf("email %q, stored %q", got.Email, *s.people.people[v.ID].view.Email)
+	}
+}
+
+// A record whose person an admin unlinked is treated as absent and removed on sight.
+func TestAStaleRecordIsAbsent(t *testing.T) {
+	s := newUsersSetup()
+	old := mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	s.people.people[old.ID].view.DirectoryManaged = false // an admin unlinked her
+	// Listed: neither in the window nor in the total, and the record is gone.
+	if l := mustList(t, s, "", domain.PageOf(nil, nil)); l.Total != 0 || len(l.Users) != 0 {
+		t.Errorf("list %+v", l)
+	}
+	if s.users.rows[old.ID] != nil {
+		t.Error("the stale record was kept by the list")
+	}
+
+	// POST of another subject with the stale holder's userName: the holder is dropped.
+	s = newUsersSetup()
+	old = mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	s.people.people[old.ID].view.DirectoryManaged = false
+	v := mustCreate(t, s, user(mail("alice"), "alice-new-oid", true))
+	if v.ID == old.ID || s.users.rows[old.ID] != nil || s.users.rows[v.ID] == nil {
+		t.Errorf("new %s old %s rows %v", v.ID, old.ID, s.users.rows)
+	}
+
+	// PUT taking a stale holder's userName.
+	s = newUsersSetup()
+	old = mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	bob := mustCreate(t, s, user(mail("bob"), "bob-oid", true))
+	s.people.people[old.ID].view.DirectoryManaged = false
+	u := user(mail("alice"), "bob-oid", true)
+	got, err := ReplaceUser(s.ctx, s.d, bob.ID, u)
+	if err != nil || got.UserName != mail("alice") || s.users.rows[old.ID] != nil {
+		t.Errorf("put: %+v %v", got, err)
+	}
+
+	// A failed delete is the answer.
+	s = newUsersSetup()
+	old = mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	s.people.people[old.ID].view.DirectoryManaged = false
+	s.users.deleteErr = errDown
+	if _, err := CreateUser(s.ctx, s.d, user(mail("alice"), "alice-new-oid", true)); !errors.Is(err, errDown) {
+		t.Errorf("post: %v", err)
+	}
+	if _, err := ListUsers(s.ctx, s.d, "", domain.PageOf(nil, nil)); !errors.Is(err, errDown) {
+		t.Errorf("list: %v", err)
+	}
+}
+
+// A linked person without a record is not a User: DELETE is a 404 like GET and PATCH.
+func TestDeleteWithoutARecordIsNotFound(t *testing.T) {
+	s := newUsersSetup()
+	v := mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	delete(s.users.rows, v.ID)
+	wantErr(t, DeleteUser(s.ctx, s.d, v.ID), 404, "")
+	if !s.people.people[v.ID].view.Active {
+		t.Error("DELETE without a record deactivated")
 	}
 }

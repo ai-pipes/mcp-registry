@@ -90,6 +90,11 @@ func (s *userStore) Put(_ context.Context, rec app.UserRecord) (*app.UserRecord,
 	return &rec, nil
 }
 
+func (s *userStore) Delete(context.Context, string) error {
+	s.rec = nil
+	return nil
+}
+
 func (s *userStore) List(_ context.Context, f *domain.Filter, offset, limit int) ([]app.UserRecord, int, error) {
 	if s.rec == nil || (f != nil && f.Value != s.rec.UserName) {
 		return nil, 0, nil

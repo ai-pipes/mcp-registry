@@ -90,6 +90,8 @@ type UserStore interface {
 	// Put writes the record of rec.UserID (created or replaced; created_at kept, updated_at now)
 	// and returns it as stored; (nil, nil) when another user holds the userName.
 	Put(ctx context.Context, rec UserRecord) (*UserRecord, error)
+	// Delete removes the record of a user id (nothing when there is none).
+	Delete(ctx context.Context, userID string) error
 	// List is a window of the records filter picks (nil: all), oldest first, and how many it picks
 	// in all; offset counts from 0.
 	List(ctx context.Context, filter *domain.Filter, offset, limit int) ([]UserRecord, int, error)

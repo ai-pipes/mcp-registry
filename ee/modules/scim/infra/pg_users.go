@@ -62,6 +62,12 @@ func (s *PgUsers) Put(ctx context.Context, rec app.UserRecord) (*app.UserRecord,
 	return stored, err
 }
 
+// Delete removes the record of a user id (nothing when there is none).
+func (s *PgUsers) Delete(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `delete from ee_scim.users where user_id = $1`, userID)
+	return err
+}
+
 // filterSQL is the condition of a list filter and its argument: userName without case (the
 // index), externalId exactly.
 func filterSQL(f *domain.Filter) (string, []any) {

@@ -129,12 +129,8 @@ func CreateUser(ctx context.Context, d Deps, u domain.UserResource) (UserView, e
 			return UserView{}, domain.SubjectTaken()
 		}
 	}
-	holder, err := d.Users.ByUserName(ctx, strings.TrimSpace(u.UserName))
-	if err != nil {
+	if err := claimUserName(ctx, d, u.UserName, target); err != nil {
 		return UserView{}, err
-	}
-	if holder != nil && holder.UserID != target {
-		return UserView{}, domain.UserNameTaken()
 	}
 	res, err := d.People.ProvisionDirectoryPerson(ctx, identity.DirectoryPerson{
 		Sub: sub, Name: domain.PersonNameOf(u), Email: emailPtr(u), Active: u.Active,
@@ -145,13 +141,34 @@ func CreateUser(ctx context.Context, d Deps, u domain.UserResource) (UserView, e
 	return store(ctx, d, res.UserID, domain.PersonNameOf(u), u)
 }
 
-// store applies the person's profile and active flag (each a no-op when unchanged) and writes the
-// User's record, then reads the User back.
+// claimUserName checks userName is free for the User of owner ("" for a person not known yet): a
+// record of another linked person holding it (without case) is a 409 uniqueness; a record of a
+// person who is no longer linked (an admin unlinked them) is stale and deleted, so it never blocks
+// the name. The unique index stays the final guard against a concurrent write.
+func claimUserName(ctx context.Context, d Deps, userName, owner string) error {
+	holder, err := d.Users.ByUserName(ctx, strings.TrimSpace(userName))
+	if err != nil || holder == nil || holder.UserID == owner {
+		return err
+	}
+	p, err := linkedPerson(ctx, d, holder.UserID)
+	if err != nil {
+		return err
+	}
+	if p != nil {
+		return domain.UserNameTaken()
+	}
+	return d.Users.Delete(ctx, holder.UserID)
+}
+
+// store applies the person's active flag and then profile (each a no-op when unchanged) and writes
+// the User's record, then reads the User back. Each identity call is its own transaction, so the
+// guarded write (the active flag, refused when it would leave no active admin) goes FIRST: a
+// refusal then leaves nothing of the request written. Any later guarded write keeps that rule.
 func store(ctx context.Context, d Deps, userID, name string, u domain.UserResource) (UserView, error) {
-	if err := d.People.UpdateDirectoryProfile(ctx, userID, name, emailPtr(u)); err != nil {
+	if err := d.People.SetDirectoryActive(ctx, userID, u.Active); err != nil {
 		return UserView{}, refusal(ctx, d, userID, err)
 	}
-	if err := d.People.SetDirectoryActive(ctx, userID, u.Active); err != nil {
+	if err := d.People.UpdateDirectoryProfile(ctx, userID, name, emailPtr(u)); err != nil {
 		return UserView{}, refusal(ctx, d, userID, err)
 	}
 	rec, err := d.Users.Put(ctx, UserRecord{UserID: userID, UserName: strings.TrimSpace(u.UserName), ExternalID: strings.TrimSpace(u.ExternalID)})
@@ -202,28 +219,39 @@ func GetUser(ctx context.Context, d Deps, id string) (UserView, error) {
 }
 
 // ListUsers is GET /Users: the Users filter picks (domain.UserFilter), oldest first, a window of
-// page. A record whose person is gone or no longer linked is left out of the window (it is still
-// counted in Total).
+// page. A record whose person is gone or no longer linked is stale: it is deleted on sight and the
+// window read again, so it is neither listed nor counted in Total.
 func ListUsers(ctx context.Context, d Deps, filter string, page domain.Page) (UserList, error) {
 	f, err := domain.UserFilter(filter)
 	if err != nil {
 		return UserList{}, err
 	}
-	recs, total, err := d.Users.List(ctx, f, page.StartIndex-1, page.Count)
-	if err != nil {
-		return UserList{}, err
-	}
-	out := UserList{Total: total, StartIndex: page.StartIndex, Users: make([]UserView, 0, len(recs))}
-	for _, rec := range recs {
-		p, err := linkedPerson(ctx, d, rec.UserID)
+	for {
+		recs, total, err := d.Users.List(ctx, f, page.StartIndex-1, page.Count)
 		if err != nil {
 			return UserList{}, err
 		}
-		if p != nil {
+		out := UserList{Total: total, StartIndex: page.StartIndex, Users: make([]UserView, 0, len(recs))}
+		stale := false
+		for _, rec := range recs {
+			p, err := linkedPerson(ctx, d, rec.UserID)
+			if err != nil {
+				return UserList{}, err
+			}
+			if p == nil {
+				if err := d.Users.Delete(ctx, rec.UserID); err != nil {
+					return UserList{}, err
+				}
+				stale = true
+				continue
+			}
 			out.Users = append(out.Users, viewOf(rec, *p))
 		}
+		// Each pass that found a stale record deleted it, so this ends.
+		if !stale {
+			return out, nil
+		}
 	}
-	return out, nil
 }
 
 // ReplaceUser is PUT /Users/{id}: the whole resource replaces the User. Its subject must stay the
@@ -241,12 +269,8 @@ func replace(ctx context.Context, d Deps, p identity.DirectoryView, name string,
 	if domain.SubjectOf(u) != p.Sub {
 		return UserView{}, domain.SubjectChanged()
 	}
-	other, err := d.Users.ByUserName(ctx, strings.TrimSpace(u.UserName))
-	if err != nil {
+	if err := claimUserName(ctx, d, u.UserName, p.UserID); err != nil {
 		return UserView{}, err
-	}
-	if other != nil && other.UserID != p.UserID {
-		return UserView{}, domain.UserNameTaken()
 	}
 	return store(ctx, d, p.UserID, name, u)
 }
@@ -264,7 +288,9 @@ func PatchUser(ctx context.Context, d Deps, id string, ops []domain.PatchOp) (Us
 	}
 	before := domain.UserResource{UserName: rec.UserName, ExternalID: rec.ExternalID, DisplayName: p.Name, Active: p.Active}
 	if p.Email != nil {
-		before.Emails = []domain.Email{{Value: *p.Email, Primary: true}}
+		// As the User is answered (bodyOf): one work email, primary, so Entra's
+		// emails[type eq "work"].value replaces it.
+		before.Emails = []domain.Email{{Value: *p.Email, Type: "work", Primary: true}}
 	}
 	after, err := domain.ApplyUserPatch(before, ops)
 	if err != nil {
@@ -274,11 +300,15 @@ func PatchUser(ctx context.Context, d Deps, id string, ops []domain.PatchOp) (Us
 }
 
 // DeleteUser is DELETE /Users/{id}: the person is deactivated (the whole disable) and the record
-// kept, so a later POST of the same subject activates them again.
+// kept, so a later POST of the same subject activates them again. A User without a record is not
+// found (as GET and PATCH).
 func DeleteUser(ctx context.Context, d Deps, id string) error {
-	_, p, err := resource(ctx, d, id)
+	rec, p, err := resource(ctx, d, id)
 	if err != nil {
 		return err
+	}
+	if rec == nil {
+		return domain.UserNotFound()
 	}
 	if err := d.People.SetDirectoryActive(ctx, p.UserID, false); err != nil {
 		return refusal(ctx, d, p.UserID, err)
