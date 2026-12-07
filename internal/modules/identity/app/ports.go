@@ -208,6 +208,54 @@ type UserRepository interface {
 	SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (changed bool, err error)
 }
 
+// NewDirectoryPerson is a person the directory provisions (DirectoryRepository.Provision).
+type NewDirectoryPerson struct {
+	Sub    string
+	Name   string
+	Email  *string
+	Active bool
+	At     time.Time
+}
+
+// ProvisionedPerson is what DirectoryRepository.Provision stored: the row, and whether it created
+// the person (Created) or took over an existing one not linked yet (Linked); neither when the
+// person was linked already (nothing written).
+type ProvisionedPerson struct {
+	User    domain.User
+	Created bool
+	Linked  bool
+}
+
+// DirectoryWrite is one person as a directory change leaves them: the store writes the
+// directory-owned fields of After (name, email, groups, role, access_suspended_at,
+// directory_active, disabled) and, when Change is domain.ActiveDisables, the rest of a disable.
+type DirectoryWrite struct {
+	After  domain.User
+	Change domain.ActiveChange
+}
+
+// DirectoryPlan decides a directory change on the rows DirectoryRepository.Change locked: the
+// writes and their audit records. An error writes nothing and is Change's error.
+type DirectoryPlan func(locked []domain.User) ([]DirectoryWrite, []kernel.AuditEntry, error)
+
+// DirectoryRepository stores the changes an identity provider makes through SCIM. Each method is
+// one transaction with its audit records.
+type DirectoryRepository interface {
+	// Provision creates the person with in.Sub (kind person, role member, groups {}, last login
+	// null, directory-managed, directory_active and disabled from in.Active) or links the existing
+	// person with that exact sub (directory-managed; a disabled person becomes blocked, so the
+	// directory never lifts what an admin did); a person linked already is returned as stored. A
+	// service account's sub is a domain.CodeServiceAccount refusal. audit is called with what was
+	// stored when it created or linked.
+	Provision(ctx context.Context, in NewDirectoryPerson, audit AuditFor[ProvisionedPerson]) (ProvisionedPerson, error)
+	// Change locks, in id order and for update, the people of ids (persons only; unknown ids and
+	// service accounts are not among them) and, with guard, every active admin (enabled, unblocked,
+	// not suspended), so two concurrent changes judge the last-admin guard one after the other;
+	// then it calls plan with the locked rows and writes what plan returns, with its audit
+	// records. A disable's tokens are revoked at now; its identity.user_disabled event has no by.
+	Change(ctx context.Context, ids []string, guard bool, now time.Time, plan DirectoryPlan) error
+}
+
 // TokenRepository stores API tokens.
 type TokenRepository interface {
 	// Insert stores t only while its owner exists and is not disabled, locking the owner row in the
@@ -489,7 +537,9 @@ type OAuthStore interface {
 type Deps struct {
 	Users UserRepository
 	// Groups stores the local groups.
-	Groups        GroupRepository
+	Groups GroupRepository
+	// Directory stores what an identity provider changes through SCIM.
+	Directory     DirectoryRepository
 	Tokens        TokenRepository
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository

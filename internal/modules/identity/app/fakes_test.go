@@ -673,7 +673,7 @@ func newFixture() *fixture {
 		Random:        &fakeRandom{},
 	}
 	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
-		Users: fakeUsers{st}, Groups: fakeGroups{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
+		Users: fakeUsers{st}, Groups: fakeGroups{st}, Directory: fakeDirectory{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
 		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
 		Hasher: fakeHasher{}, Random: f.Random,
