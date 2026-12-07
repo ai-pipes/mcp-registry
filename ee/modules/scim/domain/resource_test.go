@@ -106,3 +106,31 @@ func TestNameAfterPatch(t *testing.T) {
 		}
 	}
 }
+
+// A PATCH of one name part keeps the stored name's other parts: with the parts stored they are
+// recomposed, without them (identity keeps the whole name only) the stored name stays.
+func TestNameAfterPatchOfOnePart(t *testing.T) {
+	ann := UserResource{UserName: aliceUserName, DisplayName: "Ann Lee"}
+	family := ann
+	family.Name.FamilyName = "Smith"
+	if got := NameAfterPatch(ann, family); got != "Ann Lee" {
+		t.Errorf("family name alone, no stored parts: %q", got)
+	}
+	given := ann
+	given.Name.GivenName = "Anne"
+	if got := NameAfterPatch(ann, given); got != "Ann Lee" {
+		t.Errorf("given name alone, no stored parts: %q", got)
+	}
+	stored := ann
+	stored.Name = Name{GivenName: "Ann", FamilyName: "Lee"}
+	changed := stored
+	changed.Name.FamilyName = "Smith"
+	if got := NameAfterPatch(stored, changed); got != "Ann Smith" {
+		t.Errorf("family name with stored parts: %q", got)
+	}
+	both := ann
+	both.Name = Name{GivenName: "Ann", FamilyName: "Smith"}
+	if got := NameAfterPatch(ann, both); got != "Ann Smith" {
+		t.Errorf("both parts: %q", got)
+	}
+}

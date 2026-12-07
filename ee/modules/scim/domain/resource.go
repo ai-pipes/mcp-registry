@@ -101,17 +101,22 @@ func UserFilter(s string) (*Filter, error) {
 }
 
 // NameAfterPatch is the person's name after a PATCH that turned before into after, where before
-// carries the stored name as its displayName and no name parts: a changed displayName wins, else
-// changed name parts (formatted, else given and family names), else the stored name.
+// carries the stored name as its displayName (and the name parts when they are stored; the identity
+// module keeps the whole name only): a changed displayName wins, else a changed name.formatted,
+// else changed given and family names when both are known after the PATCH (sent together, or one
+// sent and the other stored), else the stored name. One part alone over a stored name without parts
+// keeps that name: the other part cannot be told from it.
 func NameAfterPatch(before, after UserResource) string {
 	if strings.TrimSpace(after.DisplayName) != "" && after.DisplayName != before.DisplayName {
 		return PersonNameOf(after)
 	}
 	if after.Name != before.Name {
-		parts := after
-		parts.DisplayName = ""
-		if s := PersonNameOf(parts); s != strings.TrimSpace(parts.UserName) {
-			return s
+		if f := strings.TrimSpace(after.Name.Formatted); f != "" && after.Name.Formatted != before.Name.Formatted {
+			return f
+		}
+		given, family := strings.TrimSpace(after.Name.GivenName), strings.TrimSpace(after.Name.FamilyName)
+		if given != "" && family != "" {
+			return given + " " + family
 		}
 	}
 	if strings.TrimSpace(after.DisplayName) != "" {

@@ -767,7 +767,7 @@ func TestCompleteLinkLoginLiftsAnAdoptedPersonsSuspensionBeforeTheFirstGroupPush
 	at := f.Clock.Now().Add(-time.Hour)
 	u := f.Store.userByID(user.ID)
 	u.DirectoryManaged, u.DirectoryActive, u.AccessSuspendedAt = true, true, &at
-	if _, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]"); err != nil {
+	if _, err := redeem(f, link.Code.Reveal(), "192.0.2.10"); err != nil {
 		t.Fatal(err)
 	}
 	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {

@@ -138,7 +138,13 @@ func CreateUser(ctx context.Context, d Deps, u domain.UserResource) (UserView, e
 	if err != nil {
 		return UserView{}, refusal(ctx, d, target, err)
 	}
-	return store(ctx, d, res.UserID, domain.PersonNameOf(u), u)
+	// A creation or a link applied the flag in its own write; a person linked already (a deleted
+	// User the POST activates again) keeps theirs until store sets it.
+	active := u.Active
+	if existing != nil && existing.DirectoryManaged {
+		active = existing.Active
+	}
+	return store(ctx, d, res.UserID, active, domain.PersonNameOf(u), u)
 }
 
 // claimUserName checks userName is free for the User of owner ("" for a person not known yet): a
@@ -160,13 +166,17 @@ func claimUserName(ctx context.Context, d Deps, userName, owner string) error {
 	return d.Users.Delete(ctx, holder.UserID)
 }
 
-// store applies the person's active flag and then profile (each a no-op when unchanged) and writes
-// the User's record, then reads the User back. Each identity call is its own transaction, so the
-// guarded write (the active flag, refused when it would leave no active admin) goes FIRST: a
-// refusal then leaves nothing of the request written. Any later guarded write keeps that rule.
-func store(ctx context.Context, d Deps, userID, name string, u domain.UserResource) (UserView, error) {
-	if err := d.People.SetDirectoryActive(ctx, userID, u.Active); err != nil {
-		return UserView{}, refusal(ctx, d, userID, err)
+// store applies the person's active flag when it differs from active (the flag as read before) and
+// then the profile (a no-op when unchanged), writes the User's record, then reads the User back.
+// Each identity call is its own transaction, so the guarded write (the active flag, refused when it
+// would leave no active admin) goes FIRST: a refusal then leaves nothing of the request written. Any
+// later guarded write keeps that rule. A profile-only write never calls it, so it locks no admin
+// rows.
+func store(ctx context.Context, d Deps, userID string, active bool, name string, u domain.UserResource) (UserView, error) {
+	if u.Active != active {
+		if err := d.People.SetDirectoryActive(ctx, userID, u.Active); err != nil {
+			return UserView{}, refusal(ctx, d, userID, err)
+		}
 	}
 	if err := d.People.UpdateDirectoryProfile(ctx, userID, name, emailPtr(u)); err != nil {
 		return UserView{}, refusal(ctx, d, userID, err)
@@ -219,7 +229,7 @@ func GetUser(ctx context.Context, d Deps, id string) (UserView, error) {
 }
 
 // ListUsers is GET /Users: the Users filter picks (domain.UserFilter), oldest first, a window of
-// page. A record whose person is gone or no longer linked is stale: it is deleted on sight and the
+// page, its people read in one call. A record whose person is gone or no longer linked is stale: it is deleted on sight and the
 // window read again, so it is neither listed nor counted in Total.
 func ListUsers(ctx context.Context, d Deps, filter string, page domain.Page) (UserList, error) {
 	f, err := domain.UserFilter(filter)
@@ -232,20 +242,26 @@ func ListUsers(ctx context.Context, d Deps, filter string, page domain.Page) (Us
 			return UserList{}, err
 		}
 		out := UserList{Total: total, StartIndex: page.StartIndex, Users: make([]UserView, 0, len(recs))}
+		ids := make([]string, 0, len(recs))
+		for _, rec := range recs {
+			ids = append(ids, rec.UserID)
+		}
+		// The window's people in one read (ids as stored: lower case).
+		people, err := d.People.DirectoryPeopleOf(ctx, ids)
+		if err != nil {
+			return UserList{}, err
+		}
 		stale := false
 		for _, rec := range recs {
-			p, err := linkedPerson(ctx, d, rec.UserID)
-			if err != nil {
-				return UserList{}, err
-			}
-			if p == nil {
+			p, ok := people[rec.UserID]
+			if !ok || !p.DirectoryManaged {
 				if err := d.Users.Delete(ctx, rec.UserID); err != nil {
 					return UserList{}, err
 				}
 				stale = true
 				continue
 			}
-			out.Users = append(out.Users, viewOf(rec, *p))
+			out.Users = append(out.Users, viewOf(rec, p))
 		}
 		// Each pass that found a stale record deleted it, so this ends.
 		if !stale {
@@ -272,7 +288,7 @@ func replace(ctx context.Context, d Deps, p identity.DirectoryView, name string,
 	if err := claimUserName(ctx, d, u.UserName, p.UserID); err != nil {
 		return UserView{}, err
 	}
-	return store(ctx, d, p.UserID, name, u)
+	return store(ctx, d, p.UserID, p.Active, name, u)
 }
 
 // PatchUser is PATCH /Users/{id}: the operations (domain.ApplyUserPatch) applied to the User as

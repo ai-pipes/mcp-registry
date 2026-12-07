@@ -249,7 +249,15 @@ func TestOtherIdentityFailuresPassThrough(t *testing.T) {
 	} else if _, ok := kernel.AsDomainError(err); !ok {
 		t.Errorf("unknown refusal: %v", err)
 	}
-	for _, step := range []string{"bySub", "profile", "active", "of"} {
+	// A new person's active flag goes with the provision, so a failing flag write is met on a
+	// change of it.
+	s = newUsersSetup()
+	v := mustCreate(t, s, user(mail("a"), "a", true))
+	s.people.failOn, s.people.failWith = "active", errDown
+	if _, err := ReplaceUser(s.ctx, s.d, v.ID, user(mail("a"), "a", false)); !errors.Is(err, errDown) {
+		t.Errorf("active: %v", err)
+	}
+	for _, step := range []string{"bySub", "profile", "of"} {
 		s := newUsersSetup()
 		s.people.failOn, s.people.failWith = step, errDown
 		if _, err := CreateUser(s.ctx, s.d, user("a@example.com", "a", true)); !errors.Is(err, errDown) {
@@ -556,5 +564,78 @@ func TestDeleteWithoutARecordIsNotFound(t *testing.T) {
 	wantErr(t, DeleteUser(s.ctx, s.d, v.ID), 404, "")
 	if !s.people.people[v.ID].view.Active {
 		t.Error("DELETE without a record deactivated")
+	}
+}
+
+// count is how many times the fake identity saw a call of that name.
+func (f *fakePeople) count(name string) int {
+	n := 0
+	for _, c := range f.calls {
+		if c == name {
+			n++
+		}
+	}
+	return n
+}
+
+// A list reads the people of a window in one read, never one by one.
+func TestListUsersReadsThePeopleOncePerWindow(t *testing.T) {
+	s := newUsersSetup()
+	for _, n := range []string{"a", "b", "c"} {
+		mustCreate(t, s, user(n+"@example.com", n+"-oid", true))
+	}
+	s.people.calls = nil
+	if got := mustList(t, s, "", domain.PageOf(nil, nil)); len(got.Users) != 3 {
+		t.Fatalf("listed %+v", got)
+	}
+	if s.people.count("of") != 0 || s.people.count("people") != 1 {
+		t.Errorf("calls %v", s.people.calls)
+	}
+}
+
+// A profile-only PUT or PATCH never sets the active flag (no admin rows locked); a change of it
+// still goes first, before the profile.
+func TestAProfileOnlyWriteLeavesTheActiveFlagAlone(t *testing.T) {
+	s := newUsersSetup()
+	v := mustCreate(t, s, user(mail("alice"), "alice-oid", true))
+	s.people.calls = nil
+	mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Path: "displayName", Value: "Alice D"}})
+	u := user(mail("alice"), "alice-oid", true)
+	if _, err := ReplaceUser(s.ctx, s.d, v.ID, u); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.people.count("active"); n != 0 {
+		t.Errorf("active set on profile-only writes: %v", s.people.calls)
+	}
+	s.people.calls = nil
+	mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Path: "active", Value: false}})
+	if i, j := indexOf(s.people.calls, "active"), indexOf(s.people.calls, "profile"); i < 0 || j < 0 || i > j {
+		t.Errorf("active not first: %v", s.people.calls)
+	}
+	// A new person: the provision applied the flag already.
+	s.people.calls = nil
+	mustCreate(t, s, user(mail("bob"), "bob-oid", false))
+	if n := s.people.count("active"); n != 0 {
+		t.Errorf("active set after the provision: %v", s.people.calls)
+	}
+}
+
+func indexOf(calls []string, name string) int {
+	for i, c := range calls {
+		if c == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// A PATCH of the family name alone keeps the stored name (its given part cannot be told apart).
+func TestPatchUserOfOneNamePartKeepsTheName(t *testing.T) {
+	s := newUsersSetup()
+	u := user(mail("ann"), "ann-oid", true)
+	u.DisplayName = "Ann Lee"
+	v := mustCreate(t, s, u)
+	if got := mustPatch(t, s, v.ID, []domain.PatchOp{{Op: "replace", Path: "name.familyName", Value: "Smith"}}); got.DisplayName != "Ann Lee" {
+		t.Errorf("name %q", got.DisplayName)
 	}
 }
