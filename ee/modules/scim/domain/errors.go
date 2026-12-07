@@ -12,6 +12,8 @@ const (
 	ScimTypeInvalidPath   = "invalidPath"
 	ScimTypeNoTarget      = "noTarget"
 	ScimTypeUniqueness    = "uniqueness"
+	ScimTypeMutability    = "mutability"
+	ScimTypeInvalidSyntax = "invalidSyntax"
 )
 
 // Error is a SCIM error (RFC 7644 section 3.12): the HTTP status, the scimType (empty when the
@@ -30,3 +32,6 @@ func (e Error) Error() string { return e.Detail }
 func badRequest(scimType, detail string) Error {
 	return Error{Status: 400, ScimType: scimType, Detail: detail}
 }
+
+// BadRequest is a 400 with its scimType (a body the http layer cannot read, a bad query value).
+func BadRequest(scimType, detail string) Error { return badRequest(scimType, detail) }
