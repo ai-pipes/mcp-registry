@@ -143,7 +143,7 @@ func (g goneDirectory) SetBlocked(_ context.Context, _ string, _ bool, _ string,
 // provider owns changes.
 func TestProvisionUserOfADirectoryManagedPerson(t *testing.T) {
 	f := newFixture().directoryModeOn()
-	email := "[EMAIL_REDACTED]"
+	email := "directory@example.com"
 	m := f.linked("m", "mcp-users")
 	f.Store.userByID("m").Email = &email
 	for _, role := range []app.RoleChoice{app.RoleAdmin, app.RoleMember} {

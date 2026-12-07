@@ -49,7 +49,7 @@ func TestTheSCIMPoolOpensOnFirstUse(t *testing.T) {
 // newSCIMPool opens the configured database through db.Open (whose errors never quote the address).
 func TestNewSCIMPoolOpensTheConfiguredDatabase(t *testing.T) {
 	cfg := config.Config{
-		DatabaseURL:      config.NewSecret("postgres://u@[IPV4_REDACTED]:1/db?sslmode=disable&connect_timeout=1"),
+		DatabaseURL:      config.NewSecret("postgres://u@127.0.0.1:1/db?sslmode=disable&connect_timeout=1"),
 		DatabasePassword: config.NewSecret("pw"),
 	}
 	p := newSCIMPool(cfg)

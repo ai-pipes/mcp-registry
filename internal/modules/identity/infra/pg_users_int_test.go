@@ -164,14 +164,14 @@ func TestTheEnableWithTheModeOffClearsTheDirectorysDeactivation(t *testing.T) {
 func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	ctx := context.Background()
 	f, d, _ := linkedFixture(t)
-	email := "[EMAIL_REDACTED]"
+	email := "directory@example.com"
 	if err := app.UpdateDirectoryProfile(ctx, d, f.u.ID, "Directory Name", &email); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{{UserID: f.u.ID, Groups: []string{"mcp-users", "dev"}}}); err != nil {
 		t.Fatal(err)
 	}
-	other := "[EMAIL_REDACTED]"
+	other := "claim@example.com"
 	at := t0.Add(time.Hour)
 	suspended := t0.Add(time.Minute)
 	for _, id := range []string{f.u.ID, f.o.ID} {

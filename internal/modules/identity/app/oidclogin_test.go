@@ -533,7 +533,7 @@ func TestOIDCSecretsAre32RandomBytes(t *testing.T) {
 // stored groups and nothing the directory owns is overwritten (Review Focus 4).
 func TestCompleteOIDCLoginOfADirectoryManagedPersonKeepsWhatTheDirectoryOwns(t *testing.T) {
 	f := newFixture().directoryModeOn()
-	email := "[EMAIL_REDACTED]"
+	email := "directory@example.com"
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Email: &email, Groups: []string{"mcp-users"},
 		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, DirectoryGroupsSet: true,

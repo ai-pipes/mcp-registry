@@ -690,10 +690,10 @@ func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
 			t.Fatalf("%s exists", table)
 		}
 	}
-	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err != nil {
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '203.0.113.7', now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err == nil {
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '203.0.113.7', now())`); err == nil {
 		t.Fatal("a second counter for the same limiter and key was accepted")
 	}
 }

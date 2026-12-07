@@ -719,7 +719,7 @@ func TestCompleteLinkLoginRefusesADirectorySuspendedPerson(t *testing.T) {
 	u := f.Store.userByID(user.ID)
 	u.DirectoryManaged, u.DirectoryActive, u.DirectoryGroupsSet, u.AccessSuspendedAt = true, true, true, &at
 	writes := len(f.Store.writes)
-	_, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]")
+	_, err := redeem(f, link.Code.Reveal(), "203.0.113.7")
 	e := wantCode(t, err, domain.CodeForbidden)
 	if e.Message != "access is suspended by the identity provider" {
 		t.Fatalf("message = %q", e.Message)
@@ -746,7 +746,7 @@ func TestCompleteLinkLoginStillLiftsAnUnlinkedSuspension(t *testing.T) {
 	link := issue(t, f, "bob")
 	at := f.Clock.Now().Add(-time.Hour)
 	f.Store.userByID(user.ID).AccessSuspendedAt = &at
-	if _, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]"); err != nil {
+	if _, err := redeem(f, link.Code.Reveal(), "203.0.113.7"); err != nil {
 		t.Fatal(err)
 	}
 	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {

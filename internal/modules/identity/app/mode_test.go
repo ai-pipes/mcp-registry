@@ -31,7 +31,7 @@ func TestDirectoryModeIsOffUntilEnabledAndNilIsOff(t *testing.T) {
 // their suspension as anyone's.
 func TestCompleteOIDCLoginOfALinkedPersonWithTheModeOff(t *testing.T) {
 	f := newFixture()
-	email := "[EMAIL_REDACTED]"
+	email := "directory@example.com"
 	at := f.Clock.Now().Add(-time.Hour)
 	f.seed(domain.User{
 		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Email: &email, Groups: []string{"dev"},
@@ -72,7 +72,7 @@ func TestCompleteLinkLoginLiftsALinkedSuspensionWithTheModeOff(t *testing.T) {
 	at := f.Clock.Now().Add(-time.Hour)
 	u := f.Store.userByID(user.ID)
 	u.DirectoryManaged, u.DirectoryActive, u.AccessSuspendedAt = true, true, &at
-	if _, err := redeem(f, link.Code.Reveal(), "[IPV4_REDACTED]"); err != nil {
+	if _, err := redeem(f, link.Code.Reveal(), "203.0.113.7"); err != nil {
 		t.Fatal(err)
 	}
 	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {

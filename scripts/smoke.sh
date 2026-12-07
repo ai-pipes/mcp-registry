@@ -26,7 +26,7 @@
 # is a placeholder: discovery is lazy. The smoke exercises the CLI and the /mcp path only; it never
 # signs in to the UI.
 # SMOKE_REPLICAS=2 adds a second replica `app2` on the same database (published on
-# [IPV4_REDACTED]:38079, scripts/smoke.replicas.compose.yml) and the checks at the end: a token made in
+# 127.0.0.1:38079, scripts/smoke.replicas.compose.yml) and the checks at the end: a token made in
 # `app` works through `app2`, failed-token attempts are counted across both replicas (31 -> 429),
 # one leader lease, one run of each at-start job, and the lease passes to the other replica when
 # the leader stops. Without it nothing changes.

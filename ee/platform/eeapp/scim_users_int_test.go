@@ -211,7 +211,7 @@ func TestSCIMUsersOnPostgres(t *testing.T) {
 	if code != 200 || m["active"] != false || !s.disabled(t, bobID) || s.liveTokens(t, bobID) != 0 {
 		t.Errorf("deactivate: %d %v", code, m)
 	}
-	if _, err := idapp.AuthenticateToken(ctx, s.id, bobToken.Reveal(), "[IPV4_REDACTED]"); err == nil {
+	if _, err := idapp.AuthenticateToken(ctx, s.id, bobToken.Reveal(), "203.0.113.7"); err == nil {
 		t.Error("a deactivated person's token still works")
 	}
 

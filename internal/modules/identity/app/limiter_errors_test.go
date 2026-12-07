@@ -14,7 +14,7 @@ var errLimiterDown = errors.New("limiter store down")
 func TestRejectBearerReturnsTheLimiterError(t *testing.T) {
 	f := newFixture()
 	f.TokenLimiter.Err = errLimiterDown
-	_, err := app.AuthenticateToken(ctx, f.Deps, "sk_nope", "[IPV4_REDACTED]")
+	_, err := app.AuthenticateToken(ctx, f.Deps, "sk_nope", "203.0.113.7")
 	if !errors.Is(err, errLimiterDown) {
 		t.Fatalf("err = %v, want the limiter's", err)
 	}
@@ -26,7 +26,7 @@ func TestRejectBearerReturnsTheLimiterError(t *testing.T) {
 func TestLinkLoginReturnsTheLimiterError(t *testing.T) {
 	f := newFixture()
 	f.LinkLimiter.Err = errLimiterDown
-	if _, err := redeem(f, "ll_nope", "[IPV4_REDACTED]"); !errors.Is(err, errLimiterDown) {
+	if _, err := redeem(f, "ll_nope", "203.0.113.7"); !errors.Is(err, errLimiterDown) {
 		t.Fatalf("err = %v, want the limiter's", err)
 	}
 }
@@ -42,7 +42,7 @@ func TestTokenEndpointReturnsTheLimiterError(t *testing.T) {
 func TestRegisterReturnsTheLimiterError(t *testing.T) {
 	o := newOAuthFixture()
 	o.Register.Err = errLimiterDown
-	_, err := app.RegisterClient(ctx, o.Deps, "[IPV4_REDACTED]", app.RegisterClientInput{RedirectURIs: []string{testRedirect}})
+	_, err := app.RegisterClient(ctx, o.Deps, "203.0.113.7", app.RegisterClientInput{RedirectURIs: []string{testRedirect}})
 	if !errors.Is(err, errLimiterDown) {
 		t.Fatalf("err = %v, want the limiter's", err)
 	}
@@ -56,7 +56,7 @@ func TestCallbackLimiterErrorIsReturned(t *testing.T) {
 	f.OIDC.Next = nil
 	f.CallbackLimit.Err = errLimiterDown
 	state := start(t, f, "/").Query().Get("state")
-	if _, err := callback(f, state, "[IPV4_REDACTED]"); !errors.Is(err, errLimiterDown) {
+	if _, err := callback(f, state, "203.0.113.7"); !errors.Is(err, errLimiterDown) {
 		t.Fatalf("err = %v, want the limiter's", err)
 	}
 	if n := len(f.Audit.Actions("auth.login_failed")); n != 0 {
