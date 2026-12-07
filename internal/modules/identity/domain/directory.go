@@ -118,8 +118,9 @@ func sameEmail(a, b *string) bool {
 // follows the group policy on the new set (admin group: admin, else member). A person who had
 // access and loses it is suspended at now (auth.access_suspended {reason: scim}), as a refused
 // sign-in suspends; a suspended person whose new set gives access is restored
-// (auth.access_restored {via: scim}). A person who had no access and still has none is not
-// suspended. user.role_changed and user.groups_changed are written as at a sign-in.
+// (auth.access_restored {via: scim}) whenever the new set gives access, also when the old one gave it
+// already (a suspension set before the person was linked is never left stuck). A person who had no
+// access and still has none is not suspended. user.role_changed and user.groups_changed are written as at a sign-in.
 func PlanDirectoryGroups(u User, groups []string, policy GroupPolicy, now time.Time) (User, []AuditFact) {
 	before := u
 	_, hadAccess := AccessFor(u.Groups, policy)

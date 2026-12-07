@@ -203,3 +203,25 @@ func TestProvisionUserOfADirectoryManagedPersonFollowsThePolicyAndKeepsTheSuspen
 		}
 	}
 }
+
+// A person suspended before the directory linked them, whose stored groups already give access:
+// the directory's next set that gives access lifts it (and the same set again writes nothing).
+func TestApplyDirectoryGroupsLiftsASuspensionFromBeforeTheLink(t *testing.T) {
+	f := newFixture()
+	at := f.Clock.Now().Add(-time.Hour)
+	f.seed(domain.User{
+		ID: "s", OIDCSub: "sub-s", Name: "s", Groups: []string{"mcp-users"}, Role: domain.RoleMember,
+		DirectoryManaged: true, DirectoryActive: true, AccessSuspendedAt: &at,
+	})
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "s", Groups: []string{"mcp-users"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.userByID("s").AccessSuspendedAt != nil {
+		t.Fatal("still suspended")
+	}
+	wantSCIMRecords(t, f, "s", "auth.access_restored")
+	writes := f.Store.directoryWrites()
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "s", Groups: []string{"mcp-users"}}}); err != nil || f.Store.directoryWrites() != writes {
+		t.Fatalf("repeat wrote: %v", err)
+	}
+}

@@ -159,9 +159,20 @@ func TestPlanDirectoryGroups(t *testing.T) {
 	if none.AccessSuspendedAt != nil || !reflect.DeepEqual(actions(facts), []string{"user.groups_changed"}) {
 		t.Fatalf("none: %+v %+v", none, facts)
 	}
-	// The same set changes nothing.
+	// The same set changes nothing for a person who is not suspended.
 	if _, facts := domain.PlanDirectoryGroups(u, []string{"dev", "mcp-users"}, dirPolicy, now); facts != nil {
 		t.Fatalf("same: %+v", facts)
+	}
+	// Suspended before the link (a refused sign-in) while the stored groups already give access: a
+	// set that gives access lifts it, though no access was gained (no stuck suspension).
+	earlier := now.Add(-time.Hour)
+	stuck := domain.User{ID: "s", Role: domain.RoleMember, Groups: []string{"mcp-users"}, AccessSuspendedAt: &earlier}
+	for _, groups := range [][]string{{"mcp-users"}, {"mcp-users", "dev"}} {
+		lifted, facts := domain.PlanDirectoryGroups(stuck, groups, dirPolicy, now)
+		got := actions(facts)
+		if lifted.AccessSuspendedAt != nil || len(got) == 0 || got[len(got)-1] != "auth.access_restored" || facts[len(facts)-1].Meta["via"] != "scim" {
+			t.Fatalf("stuck %v: %+v %+v", groups, lifted, facts)
+		}
 	}
 }
 
