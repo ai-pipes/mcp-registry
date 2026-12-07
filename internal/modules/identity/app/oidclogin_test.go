@@ -528,3 +528,48 @@ func TestOIDCSecretsAre32RandomBytes(t *testing.T) {
 	}
 	wantSizes(t, r, 32) // the session id
 }
+
+// A directory-managed person's sign-in: the claim's groups are ignored, access is judged on the
+// stored groups and nothing the directory owns is overwritten (Review Focus 4).
+func TestCompleteOIDCLoginOfADirectoryManagedPersonKeepsWhatTheDirectoryOwns(t *testing.T) {
+	f := newFixture()
+	email := "[EMAIL_REDACTED]"
+	f.seed(domain.User{
+		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Email: &email, Groups: []string{"mcp-users"},
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true,
+	})
+	// The claim says admin under another name: the stored member signs in as a member.
+	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	u := onlyUser(t, f)
+	if u.Name != "Directory Name" || *u.Email != email || u.Role != domain.RoleMember ||
+		!slices.Equal(u.Groups, []string{"mcp-users"}) || u.LastLoginAt == nil {
+		t.Fatalf("stored %+v", u)
+	}
+	if len(f.Store.sessions) != 1 || len(f.Audit.Actions("user.role_changed")) != 0 || len(f.Audit.Actions("user.groups_changed")) != 0 {
+		t.Fatalf("sessions %d, audit %+v", len(f.Store.sessions), f.Audit)
+	}
+}
+
+func TestCompleteOIDCLoginRefusesADirectoryManagedPersonOutsideTheLoginGroupWithoutWriting(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{
+		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"dev"},
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true,
+	})
+	// The claim would let them in; the directory's groups do not.
+	_, _, err := oidcLogin(t, f, claims("mcp-users"), "/")
+	_ = wantCode(t, err, domain.CodeNotAllowed)
+	u := onlyUser(t, f)
+	if u.AccessSuspendedAt != nil || u.LastLoginAt != nil || !slices.Equal(u.Groups, []string{"dev"}) || len(f.Store.sessions) != 0 {
+		t.Fatalf("stored %+v", u)
+	}
+	if len(f.Store.writes) != 0 {
+		t.Fatalf("writes %+v", f.Store.writes)
+	}
+	entries := f.Audit.Actions("auth.login_failed")
+	if len(entries) != 1 || entries[0].Meta["reason"] != "not_allowed" {
+		t.Fatalf("audit %+v", entries)
+	}
+}

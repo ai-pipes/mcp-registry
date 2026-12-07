@@ -857,6 +857,9 @@ func TestUsers(t *testing.T) {
 	if rows[0]["kind"] != "person" || rows[1]["kind"] != "person" {
 		t.Errorf("kind of people = %s", b)
 	}
+	if rows[0]["directoryManaged"] != false || rows[0]["blocked"] != false {
+		t.Errorf("directory flags of an unlinked person = %s", b)
+	}
 	if _, err := app.CreateServiceAccount(context.Background(), e.f.Deps, app.CreateServiceAccountInput{Name: "CI Bot"}); err != nil {
 		t.Fatal(err)
 	}

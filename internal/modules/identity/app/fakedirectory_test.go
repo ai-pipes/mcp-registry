@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
@@ -87,9 +88,29 @@ func (r fakeDirectory) Change(_ context.Context, ids []string, guard bool, now t
 	return nil
 }
 
+// SetBlocked applies domain.PlanBlock to a directory-managed person, as the store does.
+func (r fakeDirectory) SetBlocked(_ context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
+	u := r.s.userByID(id)
+	if u == nil || !u.DirectoryManaged {
+		return false, nil
+	}
+	if err := r.s.commit("directory.setBlocked", audit); err != nil {
+		return false, err
+	}
+	next, change := domain.PlanBlock(*u, blocked)
+	*u = next
+	if change == domain.ActiveDisables {
+		r.endAccessBy(id, by, now)
+	}
+	return true, nil
+}
+
 // endAccess is the rest of a disable without an actor: sessions gone, live tokens revoked at now.
-func (r fakeDirectory) endAccess(id string, now time.Time) {
-	r.s.disables = append(r.s.disables, disableCall{userID: id, at: now})
+func (r fakeDirectory) endAccess(id string, now time.Time) { r.endAccessBy(id, "", now) }
+
+// endAccessBy is the rest of a disable whose event names by (empty: none).
+func (r fakeDirectory) endAccessBy(id, by string, now time.Time) {
+	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now})
 	for k, sess := range r.s.sessions {
 		if sess.UserID == id {
 			delete(r.s.sessions, k)

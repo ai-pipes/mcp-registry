@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
@@ -92,7 +93,7 @@ func (r *pgDirectoryRepository) Provision(ctx context.Context, in app.NewDirecto
 }
 
 // Change locks the persons of ids and, with guard, every active admin, in one statement ordered by
-// id (Postgres locks the rows of a select ... order by ... for update in that order), so changes
+// id (Postgres locks the rows of a select ... order by ... for no key update in that order), so changes
 // that touch overlapping rows wait for each other instead of deadlocking, and a change that waited
 // sees the admins as the earlier one left them (an admin demoted meanwhile no longer matches and is
 // not returned). The plan's writes and records follow in the same transaction.
@@ -121,13 +122,17 @@ func (r *pgDirectoryRepository) Change(ctx context.Context, ids []string, guard 
 	})
 }
 
+// lockDirectoryRows locks the persons of ids and, with guard, every active admin, in id order, with
+// for no key update: directory changes serialise on the rows as with for update, while the inserts
+// that only reference a person (a session, a token, a local group membership: key share) do not
+// wait for them.
 func lockDirectoryRows(ctx context.Context, tx pgx.Tx, ids []string, guard bool) ([]domain.User, error) {
 	rows, err := tx.Query(ctx, `
     select `+userColumns+` from identity.users
     where (id = any($1::uuid[]) and kind = 'person')
        or ($2 and role = 'admin' and not disabled and not blocked and access_suspended_at is null)
     order by id
-    for update`, ids, guard)
+    for no key update`, ids, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -161,4 +166,44 @@ func writeDirectoryRow(ctx context.Context, tx pgx.Tx, w app.DirectoryWrite, now
 		return endAccess(ctx, tx, a.ID, "", now, at)
 	}
 	return nil
+}
+
+// SetBlocked locks the directory-managed person id (for no key update, as lockDirectoryRows), applies
+// domain.PlanBlock and writes blocked and disabled; a block that disables runs endAccess with by as
+// the event's by, in the same transaction as the audit records. Another id writes nothing.
+func (r *pgDirectoryRepository) SetBlocked(ctx context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		u, err := scanUser(tx.QueryRow(ctx, `
+      select `+userColumns+` from identity.users
+      where id = $1 and kind = 'person' and directory_managed
+      for no key update`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNothingStored
+		}
+		if err != nil {
+			return err
+		}
+		next, change := domain.PlanBlock(u, blocked)
+		var at time.Time
+		if err := tx.QueryRow(ctx, `update identity.users set blocked = $2, disabled = $3 where id = $1 returning now()`,
+			id, next.Blocked, next.Disabled).Scan(&at); err != nil {
+			return err
+		}
+		if change == domain.ActiveDisables {
+			if err := endAccess(ctx, tx, id, by, now, at); err != nil {
+				return err
+			}
+		}
+		return auditlog.Append(ctx, tx, audit)
+	})
+	if errors.Is(err, errNothingStored) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }

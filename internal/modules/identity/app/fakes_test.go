@@ -251,8 +251,11 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 				return app.UpsertedUser{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 			}
 			next := *u
-			next.Name, next.Email, next.Role = in.Claims.Name, in.Claims.Email, in.Role
-			next.Groups = slices.Clone(in.Claims.Groups)
+			// As the store's upsert: what the directory owns of a directory-managed person stays.
+			if !u.DirectoryManaged {
+				next.Name, next.Email, next.Role = in.Claims.Name, in.Claims.Email, in.Role
+				next.Groups = slices.Clone(in.Claims.Groups)
+			}
 			next.LastLoginAt = &at
 			next.AccessSuspendedAt = nil
 			if err := r.s.commit("users.upsertFromLogin", auditOf(audit, app.UpsertedUser{User: next})); err != nil {

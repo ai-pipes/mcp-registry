@@ -24,6 +24,9 @@ const (
 	CodeServiceAccountExists = "service_account_exists"
 	// CodeGroupExists refuses a local group whose name is taken.
 	CodeGroupExists = "group_exists"
+	// CodeDirectoryManaged refuses an admin's edit of what the identity provider owns for a person
+	// it manages through SCIM (ErrDirectoryManaged).
+	CodeDirectoryManaged = "directory_managed"
 
 	// OAuth error codes of RFC 6749 / 7591 / 8707, spelled as the RFCs do.
 	CodeInvalidRedirectURI      = "invalid_redirect_uri"

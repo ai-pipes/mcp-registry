@@ -169,8 +169,8 @@ type AuditFor[T any] = kernel.AuditFor[T]
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
-	// UpsertFromLogin creates the person or refreshes name, email, groups and role; it never
-	// touches Disabled, and it never changes a service account: that sub is a
+	// UpsertFromLogin creates the person or refreshes name, email, groups and role (a
+	// directory-managed person keeps all four: the directory's); it never touches Disabled, and it never changes a service account: that sub is a
 	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
 	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
 	// audit is called with the stored row and whether it was inserted (not for the
@@ -252,12 +252,19 @@ type DirectoryRepository interface {
 	// person linked already is returned as stored. A service account's sub is a
 	// domain.CodeServiceAccount refusal. audit is called with what was stored when it created or linked.
 	Provision(ctx context.Context, in NewDirectoryPerson, audit AuditFor[ProvisionedPerson]) (ProvisionedPerson, error)
-	// Change locks, in id order and for update, the people of ids (persons only; unknown ids and
+	// Change locks, in id order and for no key update, the people of ids (persons only; unknown ids and
 	// service accounts are not among them) and, with guard, every active admin (enabled, unblocked,
 	// not suspended), so two concurrent changes judge the last-admin guard one after the other;
 	// then it calls plan with the locked rows and writes what plan returns, with its audit
 	// records. A disable's tokens are revoked at now; its identity.user_disabled event has no by.
 	Change(ctx context.Context, ids []string, guard bool, now time.Time, plan DirectoryPlan) error
+	// SetBlocked sets or lifts an admin's block on the directory-managed person id by
+	// domain.PlanBlock, with the person's row locked: a block that disables runs the whole disable
+	// (sessions, links, tokens revoked at now, OAuth grants, the identity.user_disabled event with
+	// by), lifting it leaves a person the directory deactivated disabled. The audit records are
+	// written in the same transaction. found is false, and nothing is written, when id is not a
+	// directory-managed person.
+	SetBlocked(ctx context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
 }
 
 // TokenRepository stores API tokens.

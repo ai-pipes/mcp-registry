@@ -22,6 +22,10 @@ type userSummary struct {
 	Kind string `json:"kind"`
 	// Sub is the OIDC subject of a person, the svc-... name of a service account.
 	Sub string `json:"sub"`
+	// DirectoryManaged is whether an identity provider keeps the person through SCIM.
+	DirectoryManaged bool `json:"directoryManaged"`
+	// Blocked is whether an admin blocked a directory-managed person.
+	Blocked bool `json:"blocked"`
 }
 
 func userSummaryOf(u app.UserSummary) userSummary {
@@ -33,6 +37,7 @@ func userSummaryOf(u app.UserSummary) userSummary {
 		ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
 		Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
 		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
+		DirectoryManaged: u.DirectoryManaged, Blocked: u.Blocked,
 	}
 }
 

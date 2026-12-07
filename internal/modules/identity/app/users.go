@@ -25,6 +25,10 @@ type UserSummary struct {
 	Kind domain.Kind
 	// Sub is the OIDC subject of a person, the derived svc-... name of a service account.
 	Sub string
+	// DirectoryManaged is whether an identity provider keeps the person through SCIM.
+	DirectoryManaged bool
+	// Blocked is whether an admin blocked a directory-managed person (the directory cannot lift it).
+	Blocked bool
 }
 
 // summaryOf is the admin's view of u.
@@ -33,6 +37,7 @@ func summaryOf(u domain.User) UserSummary {
 		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
 		Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
+		DirectoryManaged: u.DirectoryManaged, Blocked: u.Blocked,
 	}
 }
 
@@ -75,10 +80,19 @@ type SetDisabledInput struct {
 // identity.user_disabled written to the outbox, on which connections deletes the person's
 // connections. Enabling restores nothing. The record user.disable is written in the transaction
 // of the change, even when nothing changed (disabling a disabled person writes the event again;
-// its handler is idempotent); an unknown person writes neither.
+// its handler is idempotent); an unknown person writes neither. For a directory-managed person
+// it is the admin's block instead (setBlocked): being enabled is the directory's, the block is
+// the admin's own lock on top of it.
 func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if denied := domain.DisableDenial(in.Principal, in.UserID, in.Disabled); denied != nil {
 		return denied
+	}
+	target, err := deps.Users.FindByID(ctx, in.UserID)
+	if err != nil {
+		return err
+	}
+	if target != nil && target.DirectoryManaged {
+		return setBlocked(ctx, deps, in)
 	}
 	audit := []kernel.AuditEntry{{
 		ActorID: ptr(in.Principal.UserID),
@@ -87,7 +101,6 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 		Meta:    map[string]any{"disabled": in.Disabled},
 	}}
 	var found bool
-	var err error
 	if in.Disabled {
 		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now(), audit)
 	} else {
@@ -98,6 +111,26 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	}
 	if !found {
 		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	return nil
+}
+
+// setBlocked blocks (in.Disabled) or unblocks a directory-managed person: user.block or
+// user.unblock by the admin, in the transaction of the change. A block of a person the directory
+// already deactivated ends nothing more; an unblock leaves them disabled until the directory
+// activates them.
+func setBlocked(ctx context.Context, deps Deps, in SetDisabledInput) error {
+	action := "user.unblock"
+	if in.Disabled {
+		action = "user.block"
+	}
+	audit := []kernel.AuditEntry{{ActorID: ptr(in.Principal.UserID), Action: action, Target: ptr(in.UserID)}}
+	found, err := deps.Directory.SetBlocked(ctx, in.UserID, in.Disabled, in.Principal.UserID, deps.Clock.Now(), audit)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errUserNotFound()
 	}
 	return nil
 }
@@ -177,7 +210,9 @@ type ProvisionResult struct {
 // ProvisionUser is operator provisioning (CLI): it creates the person as their first OIDC login
 // would, with the login group or, with RoleAdmin, the admin group. It is idempotent by sub: an
 // existing person keeps their id, email and other groups, and a disabled person stays disabled. The
-// sub of a service account is refused (service_account).
+// sub of a service account is refused (service_account). For a directory-managed person a role
+// flag is refused (directory_managed) and nothing the provider owns is changed (the upsert keeps
+// name, email, groups and role).
 // Like the first login it stamps last_login_at with now, for an existing person too. Then the
 // person joins in.LocalGroups (joinLocalGroups); a bad group name is refused before anything is
 // written.
@@ -197,6 +232,11 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	}
 	if domain.IsServiceAccount(existing) {
 		return ProvisionResult{}, domain.Err(domain.CodeServiceAccount, `"`+sub+`" is a service account, not a person`)
+	}
+	// The role of a directory-managed person follows the provider's groups: a role flag is refused,
+	// without one the person is stamped as signed in and joins the local groups (the admin's).
+	if existing != nil && existing.DirectoryManaged && in.Role != RoleKeep {
+		return ProvisionResult{}, domain.ErrDirectoryManaged()
 	}
 	if existing != nil && existing.Disabled {
 		return ProvisionResult{}, domain.Err(domain.CodeDisabled, "account is disabled")

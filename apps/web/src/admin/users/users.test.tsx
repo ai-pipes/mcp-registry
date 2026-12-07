@@ -114,4 +114,66 @@ describe('UsersPage', () => {
     expect(within(anna).getByText('Suspended')).toBeTruthy();
     expect(within(boris).queryByText('Suspended')).toBeNull();
   });
+
+  it('blocks a person the identity provider keeps, and unblocks a blocked one', async () => {
+    const bodies: Array<{ id: string; body: unknown }> = [];
+    const person = {
+      email: null,
+      role: 'member',
+      groups: ['mcp-users'],
+      createdAt: '2026-10-01T10:00:00Z',
+      lastLoginAt: null,
+      accessSuspendedAt: null,
+      kind: 'person',
+      directoryManaged: true,
+    };
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...person, id: 'u1', name: 'Anna', sub: 'anna', disabled: false, blocked: false },
+          { ...person, id: 'u2', name: 'Boris', sub: 'boris', disabled: true, blocked: true },
+          {
+            ...person,
+            id: 'u3',
+            name: 'Clara',
+            sub: 'clara',
+            disabled: false,
+            directoryManaged: false,
+            blocked: false,
+          },
+        ]),
+      ),
+      http.post('/api/users/:id/disabled', async ({ params, request }) => {
+        bodies.push({ id: String(params.id), body: await request.json() });
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const anna = (await screen.findByText('Anna')).closest('tr')!;
+    const boris = screen.getByText('Boris').closest('tr')!;
+    const clara = screen.getByText('Clara').closest('tr')!;
+    expect(within(anna).getByText('Managed by IdP')).toBeTruthy();
+    expect(within(clara).queryByText('Managed by IdP')).toBeNull();
+    expect(within(clara).getByRole('button', { name: 'Disable' })).toBeTruthy();
+    expect(within(anna).queryByRole('button', { name: 'Disable' })).toBeNull();
+    expect(within(boris).getByText('Blocked')).toBeTruthy();
+
+    await user.click(within(anna).getByRole('button', { name: 'Block' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(
+      within(dialog).getByText(
+        'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Block' }));
+    await waitFor(() => expect(bodies).toEqual([{ id: 'u1', body: { disabled: true } }]));
+
+    await user.click(within(boris).getByRole('button', { name: 'Unblock' }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { id: 'u1', body: { disabled: true } },
+        { id: 'u2', body: { disabled: false } },
+      ]),
+    );
+  });
 });

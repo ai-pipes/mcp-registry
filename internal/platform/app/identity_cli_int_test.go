@@ -462,6 +462,24 @@ func TestCLICreateUserOnAnExistingPersonSetsLastLogin(t *testing.T) {
 	}
 }
 
+// create-user with a role flag on a directory-managed person is refused (the role follows the
+// identity provider's groups); without one it changes nothing the provider owns.
+func TestCLICreateUserOfADirectoryManagedPerson(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "linked", "--name", "Directory Name")
+	exec(t, e.url, `update identity.users set directory_managed = true where oidc_sub = 'linked'`)
+	for _, flag := range []string{"--admin", "--member"} {
+		r := e.run("create-user", "--sub", "linked", "--name", "Other", flag)
+		if r.code != 1 || r.stdout != "" || r.stderr != "error: directory_managed: managed by the identity provider: change it there\n" {
+			t.Fatalf("%s: %+v", flag, r)
+		}
+	}
+	e.ok("create-user", "--sub", "linked", "--name", "Other")
+	if got := e.text(`select concat_ws('|', name, role) from identity.users where oidc_sub = 'linked'`); got != "Directory Name|member" {
+		t.Fatalf("row = %s", got)
+	}
+}
+
 func TestCLICreateServiceAccount(t *testing.T) {
 	e := newCLIEnv(t)
 	r := e.run("create-service-account", "--name", "CI Bot", "--group", "ops", "--group", "dev", "--group", "ops")

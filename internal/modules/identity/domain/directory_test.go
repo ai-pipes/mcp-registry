@@ -205,3 +205,59 @@ func TestPlanDirectoryLink(t *testing.T) {
 		t.Fatalf("active: %+v %v", on, change)
 	}
 }
+
+func TestPlanBlock(t *testing.T) {
+	// Blocking an enabled person disables them; unblocking lifts only the block.
+	on := domain.User{DirectoryManaged: true, DirectoryActive: true}
+	blocked, change := domain.PlanBlock(on, true)
+	if change != domain.ActiveDisables || !blocked.Blocked || !blocked.Disabled {
+		t.Fatalf("block: %+v %v", blocked, change)
+	}
+	if again, change := domain.PlanBlock(blocked, true); change != domain.ActiveUnchanged || !again.Disabled {
+		t.Fatalf("repeat: %+v %v", again, change)
+	}
+	if lifted, change := domain.PlanBlock(blocked, false); change != domain.ActiveEnables || lifted.Blocked || lifted.Disabled {
+		t.Fatalf("unblock: %+v %v", lifted, change)
+	}
+	// The directory deactivated them too: each source lifts only itself.
+	both := domain.User{DirectoryManaged: true, DirectoryActive: false, Disabled: true}
+	both, change = domain.PlanBlock(both, true)
+	if change != domain.ActiveUnchanged || !both.Blocked || !both.Disabled {
+		t.Fatalf("block a deactivated person: %+v %v", both, change)
+	}
+	still, change := domain.PlanBlock(both, false)
+	if change != domain.ActiveUnchanged || still.Blocked || !still.Disabled {
+		t.Fatalf("unblock while deactivated: %+v %v", still, change)
+	}
+	if _, change, _ := domain.PlanDirectoryActive(both, true); change != domain.ActiveUnchanged {
+		t.Fatalf("directory active while blocked: %v", change)
+	}
+}
+
+func TestDirectoryManagedRefusal(t *testing.T) {
+	e := domain.ErrDirectoryManaged()
+	if e.Code != "directory_managed" || e.Message != "managed by the identity provider: change it there" {
+		t.Fatalf("%+v", e.DomainError)
+	}
+}
+
+func TestSignInAccess(t *testing.T) {
+	claim := []string{"mcp-admins"}
+	// Unknown and unlinked people: the claim decides.
+	if role, ok := domain.SignInAccess(nil, claim, dirPolicy); !ok || role != domain.RoleAdmin {
+		t.Fatalf("unknown: %v %v", role, ok)
+	}
+	plain := &domain.User{Groups: []string{"mcp-users"}, Role: domain.RoleMember}
+	if role, ok := domain.SignInAccess(plain, claim, dirPolicy); !ok || role != domain.RoleAdmin {
+		t.Fatalf("unlinked: %v %v", role, ok)
+	}
+	// A linked person: the stored groups decide and the stored role stays, whatever the claim says.
+	linked := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users"}, Role: domain.RoleMember}
+	if role, ok := domain.SignInAccess(linked, claim, dirPolicy); !ok || role != domain.RoleMember {
+		t.Fatalf("linked: %v %v", role, ok)
+	}
+	outside := &domain.User{DirectoryManaged: true, Groups: []string{"dev"}, Role: domain.RoleMember}
+	if _, ok := domain.SignInAccess(outside, claim, dirPolicy); ok {
+		t.Fatal("linked outside the login group let in by the claim")
+	}
+}

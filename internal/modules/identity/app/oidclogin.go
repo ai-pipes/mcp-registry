@@ -75,7 +75,10 @@ type OIDCLoginResult struct {
 // suspended. The sub is looked up before the group policy: a policy refusal of a known person
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
-// when the person read before the upsert was suspended. The upsert's transaction also records what
+// when the person read before the upsert was suspended. A directory-managed person (SCIM) is judged
+// on their stored groups and keeps their stored role, name, email and groups whatever the claim
+// says (domain.SignInAccess; the upsert keeps them), and their refusal suspends nothing.
+// The upsert's transaction also records what
 // the sign-in changed: user.create for a new person, user.role_changed and user.groups_changed for
 // a known one (loginChanges), before auth.access_restored; auth.login follows with the session.
 func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput) (OIDCLoginResult, error) {
@@ -135,9 +138,11 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
 	}
-	role, ok := domain.AccessFor(claims.Groups, deps.Policy)
+	role, ok := domain.SignInAccess(existing, claims.Groups, deps.Policy)
 	if !ok {
-		if existing != nil {
+		// A directory-managed person's access follows the directory, which suspends and restores
+		// it itself: their refused sign-in writes nothing about them.
+		if existing != nil && !existing.DirectoryManaged {
 			if err := suspendAccess(ctx, deps, existing.ID); err != nil {
 				return OIDCLoginResult{}, err
 			}

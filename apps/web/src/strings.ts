@@ -58,6 +58,7 @@ export const strings = {
       // The sub of the name is taken: by a service account, or by a person.
       service_account_exists: 'This name is already in use. Choose another.',
       group_exists: 'A group with this name already exists.',
+      directory_managed: 'Managed by the identity provider: change it there.',
     } as Record<string, string>,
   },
   login: {
@@ -367,6 +368,17 @@ export const strings = {
       'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
     disabledToast: 'User disabled',
     enabledToast: 'User enabled',
+    managedByIdp: 'Managed by IdP',
+    managedByIdpHint:
+      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there.',
+    blocked: 'Blocked',
+    block: 'Block',
+    unblock: 'Unblock',
+    blockTitle: (name: string) => `Block user "${name}"?`,
+    blockDescription:
+      'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
+    blockedToast: 'User blocked',
+    unblockedToast: 'User unblocked',
   },
   people: {
     placeholder: 'Search by name',

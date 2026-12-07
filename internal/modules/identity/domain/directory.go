@@ -171,3 +171,40 @@ func PlanDirectoryActive(u User, active bool) (User, ActiveChange, []AuditFact) 
 	}
 	return u, ActiveUnchanged, nil
 }
+
+// ErrDirectoryManaged refuses an edit of what the identity provider owns for a directory-managed
+// person (name, email, groups, role, being enabled): those change only through the directory.
+func ErrDirectoryManaged() *Error {
+	return Err(CodeDirectoryManaged, "managed by the identity provider: change it there")
+}
+
+// PlanBlock is a directory-managed u with an admin's block set or lifted and Disabled recomputed by
+// EffectiveDisabled: the block is the admin's own source of being disabled, which the directory
+// never lifts, and lifting it leaves a person the directory deactivated disabled. The change says
+// whether that disables (the whole disable goes with it) or enables them.
+func PlanBlock(u User, blocked bool) (User, ActiveChange) {
+	wasDisabled := u.Disabled
+	u.Blocked = blocked
+	u.Disabled = EffectiveDisabled(blocked, u.DirectoryActive)
+	switch {
+	case u.Disabled && !wasDisabled:
+		return u, ActiveDisables
+	case !u.Disabled && wasDisabled:
+		return u, ActiveEnables
+	}
+	return u, ActiveUnchanged
+}
+
+// SignInAccess is the group policy's verdict on a sign-in whose claim carries claimGroups, for the
+// person existing as stored (nil: unknown). A directory-managed person is judged on their stored
+// groups and keeps their stored role: the claim's groups are ignored, the directory owns them.
+// Anyone else is judged on the claim (AccessFor).
+func SignInAccess(existing *User, claimGroups []string, policy GroupPolicy) (Role, bool) {
+	if existing == nil || !existing.DirectoryManaged {
+		return AccessFor(claimGroups, policy)
+	}
+	if _, ok := AccessFor(existing.Groups, policy); !ok {
+		return "", false
+	}
+	return existing.Role, true
+}

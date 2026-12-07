@@ -56,7 +56,8 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 }
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
-// created_at, and clears access_suspended_at in the same statement. The row of a service account is
+// created_at, and clears access_suspended_at in the same statement. A directory-managed person keeps
+// name, email, groups and role (the directory's): only the sign-in time and the lift change. The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
 // refused here): no row comes back, which is the service_account refusal, and nothing is written.
 // The audit records built from the stored row go in the same transaction. Inserted is (xmax = 0)
@@ -70,8 +71,11 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
-        set name = excluded.name, email = excluded.email, groups = excluded.groups,
-            role = excluded.role, last_login_at = excluded.last_login_at,
+        set name = case when identity.users.directory_managed then identity.users.name else excluded.name end,
+            email = case when identity.users.directory_managed then identity.users.email else excluded.email end,
+            groups = case when identity.users.directory_managed then identity.users.groups else excluded.groups end,
+            role = case when identity.users.directory_managed then identity.users.role else excluded.role end,
+            last_login_at = excluded.last_login_at,
             access_suspended_at = null
         where identity.users.kind = 'person'
       returning `+userColumns+`, (xmax = 0)`,
@@ -175,13 +179,19 @@ func (r *pgUserRepository) CountEnabledPeople(ctx context.Context) (int, error) 
 }
 
 // SetDisabled updates the flag and writes the audit records in one transaction; an unknown person
-// writes neither.
+// writes neither. A person the directory linked after the caller read them (the use case blocks a
+// directory-managed person through DirectoryRepository.SetBlocked) gets the flag as their block,
+// so the directory never lifts it, with Disabled as domain.EffectiveDisabled.
 func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		return tx.Exec(ctx, `update identity.users set disabled = $1 where id = $2`, disabled, id)
+		return tx.Exec(ctx, `
+      update identity.users
+      set disabled = case when directory_managed then $1 or not directory_active else $1 end,
+          blocked = case when directory_managed then $1 else blocked end
+      where id = $2`, disabled, id)
 	})
 }
 
@@ -192,7 +202,8 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 // person writes nothing; any failure (a failed audit insert included) rolls all of it back. The
 // event's at is the database's now() of this transaction, the clock connections.created_at is
 // written with, so connections compares the two on one clock (now, the process clock, dates the
-// token revocations as before).
+// token revocations as before). A person the directory linked after the caller read them is
+// blocked too (as SetDisabled), so the directory never lifts it.
 func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
@@ -200,7 +211,7 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 	errNotFound := errors.New("no such person")
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var at time.Time
-		err := tx.QueryRow(ctx, `update identity.users set disabled = true where id = $1 returning now()`, id).Scan(&at)
+		err := tx.QueryRow(ctx, `update identity.users set disabled = true, blocked = blocked or directory_managed where id = $1 returning now()`, id).Scan(&at)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}

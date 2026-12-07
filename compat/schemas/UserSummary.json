@@ -8,8 +8,14 @@
         "null"
       ]
     },
+    "blocked": {
+      "type": "boolean"
+    },
     "createdAt": {
       "type": "string"
+    },
+    "directoryManaged": {
+      "type": "boolean"
     },
     "disabled": {
       "type": "boolean"
