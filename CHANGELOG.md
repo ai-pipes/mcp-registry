@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Upgrade notes
 
-1. **The migration `0020_replicas.sql` ends the cheap rollback.** It adds `platform.leases` and `identity.rate_limits`; once this version has started on a database, 2.5.x and 2.4.x refuse it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
+1. **The migrations `0020_replicas.sql` and `0021_directory.sql` end the cheap rollback.** They add `platform.leases` and `identity.rate_limits`, three directory columns on `identity.users` and the audit `via` value `scim`; once this version has started on a database, 2.5.x and 2.4.x refuse it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
 
 ### Added
 

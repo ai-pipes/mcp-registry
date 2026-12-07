@@ -23,14 +23,14 @@ var _ app.UserRepository = (*pgUserRepository)(nil)
 
 // userColumns end with the user's local groups (localGroupsOfUser), so every read of a user, and
 // every write that returns the row, carries them in its one statement.
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, ` + localGroupsOfUser
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, ` + localGroupsOfUser
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role, kind string
 	var groups, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &local)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &local)
 	if err != nil {
 		return domain.User{}, err
 	}

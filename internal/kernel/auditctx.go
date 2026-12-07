@@ -14,6 +14,7 @@ const (
 	AuditViaScheduler = "scheduler"
 	AuditViaSystem    = "system"
 	AuditViaOAuth     = "oauth"
+	AuditViaSCIM      = "scim"
 )
 
 // AuditContext is what an audit record learns from the context it is written in: the client

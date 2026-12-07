@@ -620,7 +620,7 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 		}
 		want := "audit_log,key_check,outbox,schema_migrations"
 		if s.Fixed(harness.DevMigrations26) {
-			want = "audit_log,key_check,leases,outbox,schema_migrations" // 0020_replicas.sql adds the leases
+			want = "audit_log,key_check,leases,outbox,schema_migrations" // 0020_replicas.sql adds the leases (0021_directory.sql adds no table)
 		}
 		if strings.Join(got, ",") != want {
 			t.Fatalf("platform tables: %v", got)

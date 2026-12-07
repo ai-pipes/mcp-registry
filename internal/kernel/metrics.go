@@ -40,6 +40,8 @@ const (
 	LimiterOAuthRegister = "oauth_register"
 	// LimiterOAuthToken: failed requests to the OAuth token endpoint per client address.
 	LimiterOAuthToken = "oauth_token" //nolint:gosec // G101: a metric label value, not a credential
+	// LimiterSCIMAuth: failed bearer checks on /scim/v2 per client address.
+	LimiterSCIMAuth = "scim_auth"
 )
 
 // NoMetrics counts nothing: the metrics of a process without METRICS_PORT, of the CLI and of tests.

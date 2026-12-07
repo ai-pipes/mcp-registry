@@ -697,3 +697,42 @@ func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
 		t.Fatal("a second counter for the same limiter and key was accepted")
 	}
 }
+
+// 0021 adds the directory columns of identity.users and lets an audit record say it came through
+// the SCIM interface.
+func TestMigration0021AddsDirectoryColumns(t *testing.T) {
+	pool := pgtest.StartMigrated(t)
+	ctx := context.Background()
+	type col struct{ typ, nullable, def string }
+	want := map[string]col{
+		"directory_managed": {"boolean", "NO", "false"},
+		"blocked":           {"boolean", "NO", "false"},
+		"directory_active":  {"boolean", "NO", "true"},
+	}
+	rows, err := pool.Query(ctx, `select column_name, data_type, is_nullable, coalesce(column_default, '') from information_schema.columns where table_schema = 'identity' and table_name = 'users' and column_name = any($1)`, []string{"directory_managed", "blocked", "directory_active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var name string
+		var c col
+		if err := rows.Scan(&name, &c.typ, &c.nullable, &c.def); err != nil {
+			t.Fatal(err)
+		}
+		if want[name] != c {
+			t.Errorf("column %s: got %+v, want %+v", name, c, want[name])
+		}
+		seen++
+	}
+	if seen != len(want) {
+		t.Fatalf("found %d of %d directory columns", seen, len(want))
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('scim.test', 'scim')`); err != nil {
+		t.Errorf("via scim refused: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('other.test', 'other')`); err == nil {
+		t.Error("via other accepted")
+	}
+}
