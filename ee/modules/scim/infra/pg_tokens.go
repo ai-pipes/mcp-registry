@@ -64,7 +64,7 @@ func (s *PgTokens) Insert(ctx context.Context, name, hash string, audit kernel.A
 
 // List is every token by name.
 func (s *PgTokens) List(ctx context.Context) ([]app.TokenRecord, error) {
-	rows, err := s.pool.Query(ctx, `select `+tokenColumns+` from ee_scim.tokens order by name`)
+	rows, err := s.pool.Query(ctx, `select `+tokenColumns+` from ee_scim.tokens order by name, created_at, id`)
 	if err != nil {
 		return nil, err
 	}

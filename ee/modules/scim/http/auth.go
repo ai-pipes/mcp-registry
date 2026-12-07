@@ -73,3 +73,19 @@ func bearerToken(header string) (string, bool) {
 	}
 	return token, true
 }
+
+// RequireFeature answers every request 403 (a SCIM error, `the licence does not include scim`)
+// while allowed reports false, before anything else of /scim/v2 runs, the bearer check included:
+// the licence that allowed scim at the start has expired past its grace since. It is judged on
+// every request.
+func RequireFeature(allowed func() bool) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !allowed() {
+				writeError(w, domain.FeatureNotLicensed())
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

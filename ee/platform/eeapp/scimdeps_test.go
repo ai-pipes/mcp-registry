@@ -22,7 +22,7 @@ func TestSCIMDepsUseSHA256AndCryptoRandom(t *testing.T) {
 	if err != nil || len(a) != 43 || a == b {
 		t.Errorf("Base64URL = %q %q %v", a, b, err)
 	}
-	if d.Tokens == nil || d.AuthLimiter == nil || d.Clock == nil || d.Metrics == nil {
+	if d.Tokens == nil || d.AuthLimiter == nil || d.LockAuditLimiter == nil || d.Clock == nil || d.Metrics == nil {
 		t.Errorf("deps %+v", d)
 	}
 }

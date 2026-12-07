@@ -5,6 +5,7 @@
 package eeapp
 
 import (
+	"crypto/ed25519"
 	"os"
 
 	"github.com/ai-pipes/mcp-registry/ee/migrations"
@@ -15,7 +16,8 @@ import (
 )
 
 // Edition is the enterprise edition: named ee, with its migration set (ee_NNNN_*.sql, applied after
-// the core's) and the modules it adds to the core: the licence (LICENSE_KEY or LICENSE_KEY_FILE).
+// the core's) and the modules it adds to the core: the licence (LICENSE_KEY or LICENSE_KEY_FILE)
+// and, with SCIM=on, SCIM provisioning.
 func Edition() app.Edition {
 	return app.Edition{
 		Name:          "ee",
@@ -29,15 +31,29 @@ func readTextFile(path string) (string, error) {
 	return string(b), err
 }
 
-// extensions are the edition's modules, read from the environment: the licence with the key of
-// LICENSE_KEY or LICENSE_KEY_FILE (by the rule of SECRETS_KEY_FILE) and the built-in public keys. A
-// refused variable is a configuration error; a key that does not verify is not (the server starts
-// as the core and logs one warn record).
+// extensions are the edition's modules, read from the environment with the built-in public keys.
 func extensions(env map[string]string) ([]app.Extension, error) {
+	return extensionsWith(env, license.Keys())
+}
+
+// extensionsWith are the edition's modules: the licence with the key of LICENSE_KEY or
+// LICENSE_KEY_FILE (by the rule of SECRETS_KEY_FILE) verified against keys, then, with SCIM=on,
+// the scim module over the same licence value (one parse for both). A refused variable (the key's,
+// SCIM, SCIM_GROUP_NAME) is a configuration error; a key that does not verify is not (the server
+// starts as the core and logs one warn record).
+func extensionsWith(env map[string]string, keys map[string]ed25519.PublicKey) ([]app.Extension, error) {
 	key, err := config.SecretVar(env, "LICENSE_KEY", readTextFile)
 	if err != nil {
 		return nil, err
 	}
-	lic := license.Load(license.Config{Key: key}, license.Keys())
-	return []app.Extension{lic.Extension()}, nil
+	scim, err := scimSettingsOf(env)
+	if err != nil {
+		return nil, err
+	}
+	lic := license.Load(license.Config{Key: key}, keys)
+	ext := []app.Extension{lic.Extension()}
+	if scim.on {
+		ext = append(ext, scimExtension(scim, lic))
+	}
+	return ext, nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/audit"
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/ai-pipes/mcp-registry/migrations"
@@ -143,17 +144,20 @@ func TestSCIMTokensOnPostgres(t *testing.T) {
 	if _, err := scimapp.Authenticate(ctx, d, tok2, "2001:db8::3"); !errors.As(err, &e) || e.Status != 401 {
 		t.Fatalf("new token after revoke: %v", err)
 	}
-	if list, _ := scimapp.ListTokens(ctx, d); len(list) != 2 || list[0].RevokedAt == nil || list[1].RevokedAt == nil {
-		t.Fatalf("both revoked: %+v", list)
+	// Two tokens of one name are listed oldest first.
+	if list, _ := scimapp.ListTokens(ctx, d); len(list) != 2 || list[0].RevokedAt == nil || list[1].RevokedAt == nil ||
+		list[0].ID != id || list[1].ID != c2.TokenID {
+		t.Fatalf("both revoked, oldest first: %+v", list)
 	}
 }
 
 // Failed checks are counted per address in identity.rate_limits under scim_auth: the 31st within
-// the minute is refused with the lock's delay, and nothing is counted under token_auth.
+// the minute is refused with the lock's delay and records scim.token_ip_locked once (the address
+// as its IP), and nothing is counted under token_auth.
 func TestSCIMAuthFailuresAreLimitedInPostgres(t *testing.T) {
 	pool := eeDatabase(t)
 	clock := &movableClock{t: time.Now().UTC().Truncate(time.Second)}
-	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics}, pool)
+	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics, Audit: audit.NewPgAuditLog(pool)}, pool)
 	ctx := context.Background()
 	bad := kernel.NewSecret("sk_not-a-scim-token")
 	for i := 1; i <= 31; i++ {
@@ -180,6 +184,14 @@ func TestSCIMAuthFailuresAreLimitedInPostgres(t *testing.T) {
 	}
 	if scim != 1 || token != 0 {
 		t.Fatalf("rate_limits: scim_auth locked %d, token_auth %d", scim, token)
+	}
+	var locks int
+	if err := pool.QueryRow(ctx, `select count(*) from platform.audit_log where action = 'scim.token_ip_locked'
+		and ip = '2001:db8::9' and actor_id is null and target is null and (meta->>'retryAfterSec')::int between 1 and 60`).Scan(&locks); err != nil {
+		t.Fatal(err)
+	}
+	if locks != 1 {
+		t.Fatalf("scim.token_ip_locked records: %d", locks)
 	}
 }
 

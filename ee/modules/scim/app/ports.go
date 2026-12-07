@@ -156,13 +156,17 @@ type Deps struct {
 	// GroupName is SCIM_GROUP_NAME: which attribute of a Group names it in its members' groups
 	// (domain.GroupNameDisplayName, the default when empty, or domain.GroupNameExternalID).
 	GroupName string
-	// Audit records what goes with no write: a change the module refused (scim.change_refused).
+	// Audit records what goes with no write: a change the module refused (scim.change_refused), an
+	// address the scim_auth limiter locked out (scim.token_ip_locked).
 	Audit  kernel.AuditLog
 	Hasher Hasher
 	Random Random
 	// AuthLimiter counts the failed bearer checks of /scim/v2 per client address (scim_auth).
 	AuthLimiter FailureLimiter
-	Clock       kernel.Clock
+	// LockAuditLimiter caps the scim.token_ip_locked records over all addresses (one key, the
+	// process's budget): past it a lock still applies, unrecorded. Nil records every lock.
+	LockAuditLimiter FailureLimiter
+	Clock            kernel.Clock
 	// Metrics may be nil (kernel.NoMetrics).
 	Metrics kernel.Metrics
 }

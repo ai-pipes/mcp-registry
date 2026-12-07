@@ -249,3 +249,48 @@ func TestAuthenticateTouchFailure(t *testing.T) {
 type touchFails struct{ *fakeStore }
 
 func (touchFails) Touch(context.Context, string, time.Time) error { return errTouch }
+
+// The failure that locks an address out records scim.token_ip_locked (no actor or target, the
+// address as the record's IP, the lock's length), at most as often as LockAuditLimiter lets it;
+// a failure that does not lock, and one past the cap, record nothing.
+func TestAuthenticateRecordsTheLockout(t *testing.T) {
+	s := newSetup()
+	audit := &fakeAudit{}
+	s.d.Audit = audit
+	if _, err := Authenticate(context.Background(), s.d, kernel.NewSecret("scim_bad"), "2001:db8::1"); err == nil {
+		t.Fatal("accepted")
+	}
+	if len(audit.entries) != 0 {
+		t.Fatalf("recorded a failure that did not lock: %+v", audit.entries)
+	}
+	s.limiter.allowed, s.limiter.retry, s.limiter.lockedNow = false, 60, true
+	if _, err := Authenticate(context.Background(), s.d, kernel.NewSecret("scim_bad"), "2001:db8::1"); scimErr(t, err).Status != 429 {
+		t.Fatalf("lock: %v", err)
+	}
+	if len(audit.entries) != 1 {
+		t.Fatalf("entries %+v", audit.entries)
+	}
+	e := audit.entries[0]
+	if e.Action != "scim.token_ip_locked" || e.IP != "2001:db8::1" || e.ActorID != nil || e.Target != nil || e.Meta["retryAfterSec"] != 60 {
+		t.Errorf("record %+v", e)
+	}
+
+	capLimiter := &fakeLimiter{allowed: false}
+	s.d.LockAuditLimiter = capLimiter
+	if _, err := Authenticate(context.Background(), s.d, kernel.NewSecret("scim_bad"), "2001:db8::2"); scimErr(t, err).Status != 429 {
+		t.Fatalf("lock past the cap: %v", err)
+	}
+	if len(audit.entries) != 1 || len(capLimiter.hits) != 1 || capLimiter.hits[0] != "lockouts" {
+		t.Errorf("past the cap: entries %d, cap hits %v", len(audit.entries), capLimiter.hits)
+	}
+
+	capLimiter.allowed = true
+	audit.err = errors.New("audit down")
+	if _, err := Authenticate(context.Background(), s.d, kernel.NewSecret("scim_bad"), "2001:db8::3"); !errors.Is(err, audit.err) {
+		t.Errorf("audit failure: %v", err)
+	}
+	capLimiter.err = errors.New("cap down")
+	if _, err := Authenticate(context.Background(), s.d, kernel.NewSecret("scim_bad"), "2001:db8::3"); !errors.Is(err, capLimiter.err) {
+		t.Errorf("cap failure: %v", err)
+	}
+}

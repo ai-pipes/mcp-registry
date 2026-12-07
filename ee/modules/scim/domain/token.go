@@ -68,3 +68,15 @@ func Unauthorized(detail string) Error { return Error{Status: 401, Detail: detai
 func TooManyAttempts(retryAfterSec int) Error {
 	return Error{Status: 429, Detail: "too many failed attempts", RetryAfterSec: max(retryAfterSec, 1)}
 }
+
+// FeatureNotLicensed is the 403 of every /scim/v2 request once the licence no longer allows scim
+// (it expired past its grace after the start).
+func FeatureNotLicensed() Error {
+	return Error{Status: 403, Detail: "the licence does not include scim"}
+}
+
+// TokenIPLockedFact is the audit record of a client address the scim_auth limiter has just locked
+// out for retryAfterSec seconds (the address itself is the record's IP): its action and meta.
+func TokenIPLockedFact(retryAfterSec int) (action string, meta map[string]any) {
+	return "scim.token_ip_locked", map[string]any{"retryAfterSec": retryAfterSec}
+}

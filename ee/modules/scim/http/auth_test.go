@@ -71,14 +71,15 @@ type fixture struct {
 	store   *store
 	limiter *limiter
 	logs    *strings.Builder
+	audit   *audit
 	h       http.Handler
 	seen    *app.Caller
 	via     string
 }
 
 func newFixture() *fixture {
-	f := &fixture{store: &store{}, limiter: &limiter{allowed: true}, logs: &strings.Builder{}}
-	d := app.Deps{Tokens: f.store, Hasher: hasher{}, AuthLimiter: f.limiter, Clock: kernel.FixedClock{T: time.Unix(100, 0)}}
+	f := &fixture{store: &store{}, limiter: &limiter{allowed: true}, logs: &strings.Builder{}, audit: &audit{}}
+	d := app.Deps{Tokens: f.store, Hasher: hasher{}, AuthLimiter: f.limiter, Audit: f.audit, Clock: kernel.FixedClock{T: time.Unix(100, 0)}}
 	logger := slog.New(slog.NewJSONHandler(f.logs, nil))
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerOf(r.Context())
@@ -174,6 +175,9 @@ func TestALockedOutAddressGets429(t *testing.T) {
 	want := `{"detail":"too many failed attempts","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"429"}`
 	if r.StatusCode != 429 || r.Header.Get("Retry-After") != "42" || r.Header.Get("WWW-Authenticate") != "" || bodyOf(t, r) != want {
 		t.Errorf("%d %v", r.StatusCode, r.Header)
+	}
+	if len(f.audit.entries) != 1 || f.audit.entries[0].Action != "scim.token_ip_locked" || f.audit.entries[0].IP != "2001:db8::1" {
+		t.Errorf("lockout record %+v", f.audit.entries)
 	}
 }
 

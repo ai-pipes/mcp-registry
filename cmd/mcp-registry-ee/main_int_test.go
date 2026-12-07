@@ -92,8 +92,8 @@ func TestTheCoreTakesOverAnEEDatabase(t *testing.T) {
 }
 
 // `license` is the enterprise binary's command (exit 0 whatever the status) and an unknown command
-// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE is a configuration
-// error of the enterprise binary.
+// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE, SCIM or
+// SCIM_GROUP_NAME is a configuration error of the enterprise binary.
 func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	env := map[string]string{
 		"DATABASE_URL": pgtest.StartURL(t),
@@ -123,5 +123,21 @@ func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 1 ||
 		errOut.String() != "Invalid configuration:\n  LICENSE_KEY_FILE: cannot read the file /nonexistent/licence\n" {
 		t.Fatalf("a missing key file: exit %d, stderr %q", code, errOut.String())
+	}
+	delete(env, "LICENSE_KEY_FILE")
+
+	// SCIM and SCIM_GROUP_NAME are the edition's settings: a bad value is a configuration error.
+	for name, want := range map[string]string{
+		"SCIM":            "SCIM: must be on or off",
+		"SCIM_GROUP_NAME": "SCIM_GROUP_NAME: must be displayName or externalId",
+	} {
+		out.Reset()
+		errOut.Reset()
+		env[name] = "yes"
+		if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 1 ||
+			errOut.String() != "Invalid configuration:\n  "+want+"\n" {
+			t.Fatalf("%s=yes: exit %d, stderr %q", name, code, errOut.String())
+		}
+		delete(env, name)
 	}
 }

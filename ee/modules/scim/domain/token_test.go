@@ -70,3 +70,14 @@ func TestTokenErrors(t *testing.T) {
 		t.Errorf("no live = %+v", de)
 	}
 }
+
+// Once the licence no longer allows scim, every request is a 403 saying so; the lockout record
+// carries the lock's length.
+func TestLicenceRefusalAndLockFact(t *testing.T) {
+	if e := FeatureNotLicensed(); e.Status != 403 || e.Detail != "the licence does not include scim" || e.ScimType != "" {
+		t.Errorf("licence refusal %+v", e)
+	}
+	if a, m := TokenIPLockedFact(42); a != "scim.token_ip_locked" || len(m) != 1 || m["retryAfterSec"] != 42 {
+		t.Errorf("lock fact %s %v", a, m)
+	}
+}

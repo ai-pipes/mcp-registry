@@ -126,13 +126,39 @@ func Authenticate(ctx context.Context, d Deps, token kernel.Secret, ip string) (
 
 // refuse counts one failed check from ip and says how it is answered.
 func refuse(ctx context.Context, d Deps, ip string) error {
-	allowed, retryAfter, _, err := d.AuthLimiter.Hit(ctx, ip)
+	allowed, retryAfter, lockedNow, err := d.AuthLimiter.Hit(ctx, ip)
 	if err != nil {
 		return err
+	}
+	if lockedNow {
+		if err := recordLockout(ctx, d, ip, retryAfter); err != nil {
+			return err
+		}
 	}
 	if !allowed {
 		kernel.MetricsOr(d.Metrics).LimiterHit(kernel.LimiterSCIMAuth)
 		return domain.TooManyAttempts(retryAfter)
 	}
 	return domain.Unauthorized("invalid token")
+}
+
+// lockAuditKey is the one key of LockAuditLimiter: the budget is the process's.
+const lockAuditKey = "lockouts"
+
+// recordLockout records that the scim_auth limiter has just locked ip out for retryAfterSec
+// seconds: scim.token_ip_locked, no actor and no target, the address as the record's IP (the trail
+// a brute force against /mcp leaves too, auth.token_ip_locked). Over all addresses at most what
+// LockAuditLimiter lets through is recorded; past that the lock applies unrecorded.
+func recordLockout(ctx context.Context, d Deps, ip string, retryAfterSec int) error {
+	if d.LockAuditLimiter != nil {
+		allowed, _, _, err := d.LockAuditLimiter.Hit(ctx, lockAuditKey)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return nil
+		}
+	}
+	action, meta := domain.TokenIPLockedFact(retryAfterSec)
+	return d.Audit.Record(ctx, kernel.AuditEntry{Action: action, Meta: meta, IP: ip})
 }
