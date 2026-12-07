@@ -39,9 +39,9 @@ func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {
 func TestLimiterLabelsAreStable(t *testing.T) {
 	got := []string{
 		kernel.LimiterTokenAuth, kernel.LimiterLinkLogin, kernel.LimiterCallbackAudit, kernel.LimiterConcurrency, kernel.LimiterQuota,
-		kernel.LimiterOAuthRegister, kernel.LimiterOAuthToken,
+		kernel.LimiterOAuthRegister, kernel.LimiterOAuthToken, kernel.LimiterSCIMAuth,
 	}
-	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota", "oauth_register", "oauth_token"}
+	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota", "oauth_register", "oauth_token", "scim_auth"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("limiter %d = %q, want %q", i, got[i], want[i])

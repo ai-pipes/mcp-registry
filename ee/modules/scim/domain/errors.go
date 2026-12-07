@@ -16,11 +16,12 @@ const (
 
 // Error is a SCIM error (RFC 7644 section 3.12): the HTTP status, the scimType (empty when the
 // status says it all) and a detail for the client. The detail names attributes and paths, never
-// a value the client sent.
+// a value the client sent. RetryAfterSec is set only on a 429 (the Retry-After header).
 type Error struct {
-	Status   int
-	ScimType string
-	Detail   string
+	Status        int
+	ScimType      string
+	Detail        string
+	RetryAfterSec int
 }
 
 func (e Error) Error() string { return e.Detail }

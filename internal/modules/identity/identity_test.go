@@ -371,6 +371,29 @@ func TestRequireBearerToken(t *testing.T) {
 	ok("Bearer sk_good")
 }
 
+// A SCIM token (the enterprise edition's scim_ bearer for /scim/v2) never opens /mcp or /api: the
+// bearer guard refuses it and counts it like any unknown token, and the session guard ignores a
+// bearer altogether.
+func TestASCIMTokenOpensNeitherMCPNorTheAPI(t *testing.T) {
+	s := newSetup()
+	svc := identity.New(s.deps, identity.Options{})
+	reached := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+	scim := auth("Bearer scim_" + strings.Repeat("a", 43))
+
+	r := serve(httpx.Chain(next, httpx.RequestID(quiet), httpx.ClientIP(false, 1), svc.RequireBearerToken()), request(scim))
+	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` || reached {
+		t.Errorf("/mcp: %d, reached %v", r.StatusCode, reached)
+	}
+	if len(s.limiter.hits) != 1 {
+		t.Errorf("token_auth hits = %v, want the one refusal", s.limiter.hits)
+	}
+	r = serve(httpx.Chain(next, httpx.RequestID(quiet), httpx.ClientIP(false, 1), svc.RequireSession()), request(scim))
+	if r.StatusCode != 401 || reached {
+		t.Errorf("/api: %d, reached %v", r.StatusCode, reached)
+	}
+}
+
 func TestBearerGuardDescribesTheRefusal(t *testing.T) {
 	s := newSetup()
 	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())

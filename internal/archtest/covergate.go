@@ -28,9 +28,7 @@ var GatedEEModules = []string{"scim"}
 
 // GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{
-	"ee/scim/app": "the module skeleton has no use case yet: they come with the SCIM endpoints, which remove this exemption",
-}
+var GateExemptions = map[string]string{}
 
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}

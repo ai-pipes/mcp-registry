@@ -18,13 +18,16 @@ var (
 	tokenAuthRule  = domain.LimiterRule{Limit: 30, Window: time.Minute, Lock: time.Minute}
 	linkLoginRule  = domain.LimiterRule{Limit: 10, Window: time.Minute, Lock: time.Minute}
 	oauthTokenRule = domain.LimiterRule{Limit: 30, Window: time.Minute, Lock: time.Minute}
+	// SCIMAuthRule is the enterprise edition's limiter of failed bearer checks on /scim/v2
+	// (kernel.LimiterSCIMAuth), whose rows live here too: listed so the prune waits for its window.
+	SCIMAuthRule = domain.LimiterRule{Limit: 30, Window: time.Minute, Lock: time.Minute}
 )
 
 // longestRateLimitWindow is the window after which no limiter above needs a row any more; it is
 // derived from the rules, so a longer window added there is pruned late rather than too early.
 func longestRateLimitWindow() time.Duration {
 	longest := time.Duration(0)
-	for _, r := range []domain.LimiterRule{tokenAuthRule, linkLoginRule, oauthTokenRule} {
+	for _, r := range []domain.LimiterRule{tokenAuthRule, linkLoginRule, oauthTokenRule, SCIMAuthRule} {
 		longest = max(longest, r.Window, r.Lock)
 	}
 	return longest
