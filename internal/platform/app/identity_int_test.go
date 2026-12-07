@@ -803,7 +803,8 @@ func TestLinkSignInOfADirectorySuspendedPerson(t *testing.T) {
 		}
 	}
 	exec(t, url, `update identity.users set access_suspended_at = now() where oidc_sub in ('linked', 'plain')`)
-	exec(t, url, `update identity.users set directory_managed = true where oidc_sub = 'linked'`)
+	// Linked, with the groups the directory's: its suspension is the directory's.
+	exec(t, url, `update identity.users set directory_managed = true, directory_groups_set = true where oidc_sub = 'linked'`)
 	issue := func(sub string) string {
 		t.Helper()
 		link, err := idapp.IssueLoginLink(ctx, s.deps, idapp.IssueLoginLinkInput{Sub: sub})
