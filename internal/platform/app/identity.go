@@ -207,7 +207,8 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 }
 
 // pruneRateLimits deletes the finished rows of identity.rate_limits. Like the other retention
-// jobs it logs a failure (without its text) and lets the schedule continue.
+// jobs it logs a failure (without its text) and lets the schedule continue. It runs every minute,
+// so a run that deleted nothing logs nothing.
 func (w identityWiring) pruneRateLimits(ctx context.Context) error {
 	n, err := idinfra.PruneRateLimits(ctx, w.rt.Pool, w.rt.Clock.Now())
 	if err != nil {
@@ -217,7 +218,9 @@ func (w identityWiring) pruneRateLimits(ctx context.Context) error {
 		w.rt.Logger.Error(msgRateLimitFail, logging.ErrAttr(err))
 		return nil
 	}
-	w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
+	if n > 0 {
+		w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
+	}
 	return nil
 }
 

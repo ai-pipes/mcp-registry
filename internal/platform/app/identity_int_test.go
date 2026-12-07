@@ -768,5 +768,14 @@ func TestRateLimitRetentionJobDeletesFinishedRows(t *testing.T) {
 	if !deleted {
 		t.Error("no done record with deleted=1")
 	}
+	// The job runs every minute: a run that deletes nothing says nothing.
+	if err := run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.logs.find(t, "rate limit retention: done") {
+		if r["deleted"] == float64(0) {
+			t.Errorf("a run that deleted nothing logged %v", r)
+		}
+	}
 	s.stop("SIGTERM")
 }
