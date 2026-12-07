@@ -485,6 +485,20 @@ func TestReleaseOnStop(t *testing.T) {
 	if h.metrics.last() != "leader=0" {
 		t.Fatalf("metrics %v", h.metrics.held)
 	}
+	// A voluntary release is said as such, not as a lost lead.
+	if log := h.log.String(); !strings.Contains(log, "leader: lease released") || strings.Contains(log, "leader: lease lost") {
+		t.Fatalf("log %q", log)
+	}
+}
+
+// A follower that shuts down releases nothing it held: no record of a release or a loss.
+func TestAFollowersReleaseSaysNothing(t *testing.T) {
+	h := newHarness(t, answer{held: false})
+	h.e.TryFirst(context.Background())
+	h.e.Release(context.Background())
+	if log := h.log.String(); strings.Contains(log, "leader: lease released") || strings.Contains(log, "leader: lease lost") {
+		t.Fatalf("log %q", log)
+	}
 }
 
 func TestNewHolderIsRandomHex(t *testing.T) {

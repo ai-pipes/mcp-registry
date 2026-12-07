@@ -618,7 +618,11 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 			}
 			got = append(got, n)
 		}
-		if strings.Join(got, ",") != "audit_log,key_check,outbox,schema_migrations" {
+		want := "audit_log,key_check,outbox,schema_migrations"
+		if s.Fixed(harness.DevMigrations26) {
+			want = "audit_log,key_check,leases,outbox,schema_migrations" // 0020_replicas.sql adds the leases
+		}
+		if strings.Join(got, ",") != want {
 			t.Fatalf("platform tables: %v", got)
 		}
 		if countSQL(t, s, "select count(*) from platform.schema_migrations where name = '0001_platform.sql'") != 1 {
@@ -657,6 +661,10 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 			t.Fatal("the key check was rewritten by a restart")
 		}
 		recs, _ := logRecords(t, s.Logs(t))
+		if harness.EE() {
+			// The licence record is a first-start record: written once the restarted app leads.
+			recs = awaitLogRecords(t, s, "the licence record after the restart", func(r map[string]any) bool { return r["msg"] == licenceNoneMsg })
+		}
 		if n := len(recordsWithMsg(recs, keyCreatedMsg)); n != 0 {
 			t.Fatalf("%d key-check records on a restart with a matching key", n)
 		}
@@ -851,6 +859,7 @@ func TestFirstStartAnnouncement(t *testing.T) {
 
 	t.Run("a restart before the admin signed in prints a new link and kills the old one", func(t *testing.T) {
 		s.SwapImage(t, image, "")
+		awaitLogRecords(t, s, "the first-start link after the restart", func(r map[string]any) bool { return r["msg"] == firstStartMsg })
 		second := linkRecords(t, s.Logs(t))
 		if len(second) != 1 || logLevel(second[0]) != "warn" || second[0]["msg"] != firstStartMsg {
 			t.Fatalf("link records after the restart: %v", second)

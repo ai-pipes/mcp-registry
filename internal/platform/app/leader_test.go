@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"log/slog"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +17,7 @@ import (
 func TestTheLeadsJobsStopPromptlyWhenTheLeadEnds(t *testing.T) {
 	started := make(chan struct{}, 1)
 	var ended atomic.Bool
-	onLead := runJobsWhileLeading(discardLogger(), []scheduler.Job{{Name: "blocked", Every: time.Hour, Run: func(ctx context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, []scheduler.Job{{Name: "blocked", Every: time.Hour, Run: func(ctx context.Context) error {
 		started <- struct{}{}
 		<-ctx.Done()
 		ended.Store(true)
@@ -43,7 +45,7 @@ func TestTheLeadsJobsStopPromptlyWhenTheLeadEnds(t *testing.T) {
 // Each lead runs the jobs' at-start runs again: a second lead is a fresh schedule.
 func TestEveryLeadRunsTheJobsAtStart(t *testing.T) {
 	runs := make(chan struct{}, 4)
-	onLead := runJobsWhileLeading(discardLogger(), []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		return nil
 	}}})
@@ -58,5 +60,57 @@ func TestEveryLeadRunsTheJobsAtStart(t *testing.T) {
 		}
 		cancel()
 		<-done
+	}
+}
+
+// A process whose first attempt did not lead runs FirstStart at the start of its first lead,
+// before that lead's jobs, and never again on a later lead.
+func TestTheFirstLeadRunsFirstStartOnceBeforeItsJobs(t *testing.T) {
+	events := make(chan string, 8)
+	first := onceFirstStart(discardLogger(), []func(context.Context){func(context.Context) { events <- "first start" }})
+	onLead := runJobsWhileLeading(discardLogger(), first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+		events <- "job"
+		return nil
+	}}})
+	var got []string
+	for lead := 1; lead <= 2; lead++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); onLead(ctx) }()
+		for {
+			select {
+			case e := <-events:
+				got = append(got, e)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("lead %d: no job run; events %v", lead, got)
+			}
+			if got[len(got)-1] == "job" {
+				break
+			}
+		}
+		cancel()
+		<-done
+	}
+	if want := []string{"first start", "job", "job"}; !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+}
+
+// FirstStart already run (the first attempt led) is not run again by the first onLead; a panic
+// in it is logged and the lead's jobs still run.
+func TestFirstStartRunsOncePerProcessAndSurvivesAPanic(t *testing.T) {
+	var runs atomic.Int32
+	logs := &logBuf{}
+	first := onceFirstStart(slog.New(slog.NewJSONHandler(logs, nil)), []func(context.Context){func(context.Context) {
+		runs.Add(1)
+		panic("boom")
+	}})
+	first(context.Background())
+	first(context.Background())
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("FirstStart ran %d times", n)
+	}
+	if len(logs.find(t, msgFirstStartPanicked)) != 1 {
+		t.Fatalf("log %s", logs.String())
 	}
 }

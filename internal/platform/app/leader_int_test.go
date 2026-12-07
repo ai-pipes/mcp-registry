@@ -74,7 +74,7 @@ func TestASingleProcessLeadsBeforeFirstStart(t *testing.T) {
 }
 
 // While another replica holds the lease, this one serves (/readyz 200) and delivers the outbox,
-// but runs no job, no sweep and no FirstStart.
+// but runs no job, no sweep and no FirstStart; its first lead, when it comes, runs FirstStart once.
 func TestANonLeaderRunsNoJobsAndNoSweeps(t *testing.T) {
 	url := pgtest.StartURL(t)
 	pool := poolOf(t, url)
@@ -85,13 +85,16 @@ func TestANonLeaderRunsNoJobsAndNoSweeps(t *testing.T) {
 		values ('leader', 'another-replica', now(), now() + interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
-	var jobs, sweeps, firstStarts atomic.Int32
+	var jobs, sweeps, firstStarts, jobsAtFirstStart atomic.Int32
 	delivered := make(chan struct{}, 1)
 	in := startInstance(t, baseConfig(url, newKey(t)), func(o *Options) {
 		o.leaseTTL, o.leaseRenew, o.leaseTrust = 2*time.Second, 500*time.Millisecond, 1500*time.Millisecond
 		o.modules = func(Runtime) []Module {
 			return []Module{{
-				FirstStart: func(context.Context) { firstStarts.Add(1) },
+				FirstStart: func(context.Context) {
+					jobsAtFirstStart.Store(jobs.Load())
+					firstStarts.Add(1)
+				},
 				Handlers: map[string]outbox.Handler{"stub.x": func(context.Context, map[string]any) error {
 					delivered <- struct{}{}
 					return nil
@@ -119,8 +122,8 @@ func TestANonLeaderRunsNoJobsAndNoSweeps(t *testing.T) {
 	if j, s, f := jobs.Load(), sweeps.Load(), firstStarts.Load(); j != 0 || s != 0 || f != 0 {
 		t.Fatalf("a follower ran %d jobs, %d sweeps, %d first starts", j, s, f)
 	}
-	// Once the other replica's lease ends, this one takes it and runs the jobs' at-start runs and
-	// the sweeps, but not FirstStart (once per process, and only for the first lead).
+	// Once the other replica's lease ends, this one takes it: its first lead runs FirstStart (once
+	// per process, before that lead's jobs), then the jobs' at-start runs and the sweeps.
 	if _, err := pool.Exec(context.Background(), `update platform.leases set expires_at = now()`); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +134,41 @@ func TestANonLeaderRunsNoJobsAndNoSweeps(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if f := firstStarts.Load(); f != 0 {
-		t.Fatalf("a later lead ran FirstStart %d times", f)
+	if f, j := firstStarts.Load(), jobsAtFirstStart.Load(); f != 1 || j != 0 {
+		t.Fatalf("the first lead ran FirstStart %d times (jobs run before it: %d)", f, j)
+	}
+	// Another replica takes the lease, then lets it lapse: this process leads a second time, and
+	// that lead runs the jobs again but not FirstStart.
+	if _, err := pool.Exec(context.Background(), `update platform.leases set holder = 'another-replica', expires_at = now() + interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	awaitLog(t, in, "leader: lease lost", 1)
+	if _, err := pool.Exec(context.Background(), `update platform.leases set expires_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	awaitLog(t, in, "leader: lease acquired", 2)
+	before := jobs.Load()
+	deadline = time.Now().Add(10 * time.Second)
+	for jobs.Load() == before {
+		if time.Now().After(deadline) {
+			t.Fatalf("the second lead ran no job; log:\n%s", in.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if f := firstStarts.Load(); f != 1 {
+		t.Fatalf("FirstStart ran %d times over two leads", f)
 	}
 	in.stop("SIGTERM")
+}
+
+// awaitLog waits up to 10 s for the n-th record msg of in.
+func awaitLog(t *testing.T, in *instance, msg string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(in.logs.find(t, msg)) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %d %q records; log:\n%s", n, msg, in.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

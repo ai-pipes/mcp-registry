@@ -312,11 +312,11 @@ func TestCleanStartAndStop(t *testing.T) {
 	}
 	tail := in.logs.messages(t)
 	// The lead is given up after the jobs and the worker stopped, before the pool closes.
-	if !slices.Equal(tail[len(tail)-3:], []string{"shutting down", "leader: lease lost", "stopped"}) {
+	if !slices.Equal(tail[len(tail)-3:], []string{"shutting down", "leader: lease released", "stopped"}) {
 		t.Fatalf("tail: %q", tail)
 	}
-	if lost := in.logs.find(t, "leader: lease lost")[0]; lost["reason"] != "released" {
-		t.Errorf("lease lost: %v", lost)
+	if lost := in.logs.find(t, "leader: lease lost"); len(lost) != 0 {
+		t.Errorf("a voluntary release logged as a lost lead: %v", lost)
 	}
 	if sd := in.logs.find(t, "shutting down")[0]; sd["signal"] != "SIGINT" {
 		t.Errorf("shutting down: %v", sd)

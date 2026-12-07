@@ -401,6 +401,29 @@ func recordsFrom(recs []map[string]any, level string) []map[string]any {
 	})
 }
 
+// afterRestartLimit bounds a wait for what a restarted app does at start once it may: its first-start
+// records and its jobs' at-start runs. A restart in the harness kills the old container, so an image
+// whose replicas share a leader lease starts them only once the dead holder's lease has lapsed (up
+// to 15 s), then runs them; the reference does them at once. A bound, not an expectation.
+const afterRestartLimit = 45 * time.Second
+
+// awaitLogRecords polls the app log until match holds for at least one record (afterRestartLimit at
+// most) and returns the records then: the records a restarted app writes once it leads.
+func awaitLogRecords(t *testing.T, s *harness.Stack, what string, match func(map[string]any) bool) []map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	harness.EventuallyWithin(t, what, afterRestartLimit, func() bool {
+		recs, _ = logRecords(t, s.Logs(t))
+		for _, r := range recs {
+			if match(r) {
+				return true
+			}
+		}
+		return false
+	})
+	return recs
+}
+
 // logCountFrom counts the records of the whole app log at level or higher.
 func logCountFrom(t *testing.T, s *harness.Stack, level string) int {
 	t.Helper()

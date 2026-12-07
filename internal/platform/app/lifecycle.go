@@ -120,12 +120,15 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	}
-	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, when it leads from
-	// its first attempt, FirstStart. Every replica serves, delivers the outbox and prepares.
+	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, on this process's
+	// first lead, FirstStart. Every replica serves, delivers the outbox and prepares.
 	elector := newElector(o, logger, pool, holder, rt.Metrics)
+	firstStart := onceFirstStart(logger, asm.firstStart)
 	if elector.TryFirst(ctx) {
-		// After the key check, before the first request: a module's one-time provisioning.
-		runFirstStart(ctx, logger, asm.firstStart)
+		// After the key check, before the first request: a module's one-time provisioning. A
+		// process that does not lead yet (another replica leads, or a holder that died has not
+		// let its lease lapse) runs it at the start of its first lead instead.
+		firstStart(ctx)
 	}
 	if ctx.Err() == nil {
 		// Slow preparation (the embedding model) is finished before the first request, so the
@@ -154,7 +157,7 @@ func Run(ctx context.Context, o Options) int {
 	}
 
 	// The election (and with it the jobs) runs once the port is open.
-	stopElection := startElection(elector, logger, asm.jobs)
+	stopElection := startElection(elector, logger, firstStart, asm.jobs)
 	stops := []func(context.Context) error{releasingAfter(elector, stopElection, stopWorker)}
 	var metricsServed chan error
 	if reg != nil {
@@ -470,27 +473,43 @@ func newElector(o Options, logger *slog.Logger, pool *pgxpool.Pool, holder strin
 	})
 }
 
-// runJobsWhileLeading is the elector's onLead: the scheduler runs the jobs (their at-start runs
-// first, at every lead) until ctx ends with the lead, then stops them. The elector waits for it
-// to return before it renews again, so it returns as soon as the running jobs have honoured
-// their cancelled context, without waiting for a next period.
-func runJobsWhileLeading(logger *slog.Logger, jobs []scheduler.Job) func(ctx context.Context) {
+// onceFirstStart returns the modules' FirstStart hooks as one function that runs them on its
+// first call only (a panic logged as msgFirstStartPanicked): once per process, at its first lead.
+func onceFirstStart(logger *slog.Logger, funcs []func(context.Context)) func(context.Context) {
+	var once sync.Once
 	return func(ctx context.Context) {
+		once.Do(func() { runFirstStart(ctx, logger, funcs) })
+	}
+}
+
+// runJobsWhileLeading is the elector's onLead: firstStart (nil: none; it runs its hooks once per
+// process, so only the first lead runs them, before that lead's jobs), then the scheduler runs the
+// jobs (their at-start runs first, at every lead) until ctx ends with the lead, then stops them.
+// The elector waits for it to return before it renews again, so it returns as soon as the running
+// jobs have honoured their cancelled context, without waiting for a next period.
+func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job) func(ctx context.Context) {
+	return func(ctx context.Context) {
+		if firstStart != nil {
+			firstStart(ctx)
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		stop := scheduler.Start(logger, jobs)
 		<-ctx.Done()
 		_ = stop(context.Background())
 	}
 }
 
-// startElection runs the elector until stop is called: the jobs run while this process leads.
-// stop ends the run (cancelling the jobs) and waits for it within its context; Release is the
-// caller's, after the worker has stopped too.
-func startElection(e *leader.Elector, logger *slog.Logger, jobs []scheduler.Job) (stop func(context.Context) error) {
+// startElection runs the elector until stop is called: the jobs (after firstStart, on the first
+// lead) run while this process leads. stop ends the run (cancelling the jobs) and waits for it
+// within its context; Release is the caller's, after the worker has stopped too.
+func startElection(e *leader.Elector, logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		e.Run(ctx, runJobsWhileLeading(logger, jobs))
+		e.Run(ctx, runJobsWhileLeading(logger, firstStart, jobs))
 	}()
 	return func(stopCtx context.Context) error {
 		cancel()

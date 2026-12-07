@@ -305,13 +305,22 @@ func (e *Elector) report(leading bool, why string) {
 }
 
 // Release gives the lease up (so another replica can take it at once) and stops counting this
-// process as the leader. Call it after Run has returned. A failure is logged: the lease then
+// process as the leader; when it was leading, it logs `leader: lease released` (not a lost lead).
+// Call it after Run has returned. A failure is logged: the lease then
 // ends by itself after TTL.
 func (e *Elector) Release(ctx context.Context) {
 	e.mu.Lock()
 	e.lastOK = time.Time{}
+	wasLeading := e.reported != nil && *e.reported
+	if e.reported == nil || wasLeading {
+		e.reported = new(bool)
+		e.metrics.LeaseHeld(e.name, false)
+	}
+	if wasLeading {
+		// Given up on purpose, not lost: said apart from a lost lead.
+		e.logger.Info("leader: lease released", "lease", e.name)
+	}
 	e.mu.Unlock()
-	e.report(false, "released")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseBound)
 	defer cancel()
 	if err := e.store.Release(rctx, e.name, e.holder); err != nil {
