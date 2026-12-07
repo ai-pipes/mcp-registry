@@ -76,7 +76,7 @@ func TestDirectoryProvisionCreatesLinksAndRefuses(t *testing.T) {
 	}
 	created := scimAudit(t, f, "user.create")
 	if len(created) != 1 || created[0].Actor != nil || *created[0].Via != "scim" || *created[0].Target != res.UserID ||
-		created[0].Meta["sub"] != "oid-new" || created[0].Meta["via"] != "scim" {
+		created[0].Meta["sub"] != "oid-new" || created[0].Meta["via"] != "scim" || created[0].Meta["active"] != false {
 		t.Fatalf("user.create %+v", created)
 	}
 
@@ -105,6 +105,20 @@ func TestDirectoryProvisionCreatesLinksAndRefuses(t *testing.T) {
 	}
 	if n := len(scimAudit(t, f, "user.directory_linked")); n != 2 {
 		t.Fatalf("records %d", n)
+	}
+
+	// The break-glass person is never adopted: refused before any write.
+	admin := newUser(t, f.a, app.LocalAdminSub)
+	before := f.count(t, `select count(*) from platform.audit_log`)
+	_, err = app.ProvisionDirectoryPerson(ctx, d, app.DirectoryPerson{Sub: app.LocalAdminSub, Name: "X", Active: true})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeInvalidInput || e.Message != "local-admin cannot be provisioned by the directory" {
+		t.Fatalf("local-admin: %v", err)
+	}
+	if a := must(f.a.Users.FindByID(ctx, admin.ID)); a.DirectoryManaged || a.Disabled || a.Name != admin.Name {
+		t.Fatalf("local-admin changed %+v", a)
+	}
+	if after := f.count(t, `select count(*) from platform.audit_log`); after != before {
+		t.Fatalf("audit rows %d -> %d", before, after)
 	}
 
 	svc, _, err := f.a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "bot", At: t0}, nil)
@@ -258,6 +272,44 @@ func TestDirectoryLastAdminUnderConcurrency(t *testing.T) {
 	}
 	if err := app.SetDirectoryActive(ctx, d, left, false); err == nil {
 		t.Fatal("deactivated the last admin")
+	}
+}
+
+// One batch that demotes the last two admins together is refused whole: groups, roles and audit
+// stay as they were.
+func TestDirectoryOneBatchDemotingTheLastAdminsIsRefusedWhole(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	d := directoryDeps(f.a)
+	a := provisioned(t, d, "batch-a", "mcp-admins")
+	b := provisioned(t, d, "batch-b", "mcp-admins")
+	m := provisioned(t, d, "batch-m", "mcp-users")
+	auditBefore := f.count(t, `select count(*) from platform.audit_log`)
+
+	err := app.ApplyDirectoryGroups(ctx, d, []app.DirectoryGroups{
+		{UserID: m, Groups: []string{"mcp-users", "dev"}},
+		{UserID: a, Groups: []string{"mcp-users"}},
+		{UserID: b, Groups: []string{"mcp-users"}},
+	})
+	if e, ok := domain.AsError(err); !ok || e.Code != domain.CodeLastAdmin {
+		t.Fatalf("batch: %v", err)
+	}
+	for _, c := range []struct {
+		id     string
+		role   domain.Role
+		groups []string
+	}{
+		{a, domain.RoleAdmin, []string{"mcp-admins"}},
+		{b, domain.RoleAdmin, []string{"mcp-admins"}},
+		{m, domain.RoleMember, []string{"mcp-users"}},
+	} {
+		u := must(f.a.Users.FindByID(ctx, c.id))
+		if u.Role != c.role || !slices.Equal(u.Groups, c.groups) {
+			t.Fatalf("%s changed: %s %v", c.id, u.Role, u.Groups)
+		}
+	}
+	if after := f.count(t, `select count(*) from platform.audit_log`); after != auditBefore {
+		t.Fatalf("audit rows %d -> %d", auditBefore, after)
 	}
 }
 

@@ -58,12 +58,15 @@ func errUserNotFound() *domain.Error { return domain.Err(domain.CodeNotFound, "u
 // the directory's active flag: an enabled person linked as inactive is disabled in the same write
 // (the whole disable, user.disable {via: scim}; refused with domain.CodeLastAdmin when that would
 // leave no active admin). A person linked already is returned with nothing written; a service
-// account's subject is refused. It never suspends: a person with no groups simply has no access at
+// account's subject and the break-glass local-admin's are refused. It never suspends: a person with no groups simply has no access at
 // sign-in.
 func ProvisionDirectoryPerson(ctx context.Context, deps Deps, in DirectoryPerson) (DirectoryResult, error) {
 	sub := kernel.JSTrim(in.Sub)
 	if sub == "" {
 		return DirectoryResult{}, domain.Err(domain.CodeInvalidInput, "sub must not be blank")
+	}
+	if sub == LocalAdminSub {
+		return DirectoryResult{}, domain.Err(domain.CodeInvalidInput, "local-admin cannot be provisioned by the directory")
 	}
 	name, email, bad := domain.DirectoryProfile(in.Name, in.Email)
 	if bad != nil {
@@ -81,7 +84,7 @@ func ProvisionDirectoryPerson(ctx context.Context, deps Deps, in DirectoryPerson
 	}, func(p ProvisionedPerson) []kernel.AuditEntry {
 		switch {
 		case p.Created:
-			return directoryAudit(p.User.ID, []domain.AuditFact{domain.DirectoryCreated(sub)})
+			return directoryAudit(p.User.ID, []domain.AuditFact{domain.DirectoryCreated(sub, in.Active)})
 		case p.Linked && p.Disabled:
 			return directoryAudit(p.User.ID, []domain.AuditFact{
 				domain.DirectoryLinked(sub),

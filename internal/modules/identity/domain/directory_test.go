@@ -98,7 +98,7 @@ func TestDirectoryProfile(t *testing.T) {
 }
 
 func TestDirectoryFacts(t *testing.T) {
-	if f := domain.DirectoryCreated("s"); f.Action != "user.create" || !reflect.DeepEqual(f.Meta, map[string]any{"sub": "s", "via": "scim"}) {
+	if f := domain.DirectoryCreated("s", true); f.Action != "user.create" || !reflect.DeepEqual(f.Meta, map[string]any{"sub": "s", "via": "scim", "active": true}) {
 		t.Fatalf("%+v", f)
 	}
 	if f := domain.DirectoryLinked("s"); f.Action != "user.directory_linked" || !reflect.DeepEqual(f.Meta, map[string]any{"sub": "s"}) {

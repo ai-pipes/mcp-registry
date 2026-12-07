@@ -70,8 +70,8 @@ func DirectoryProfile(name string, email *string) (string, *string, *Error) {
 }
 
 // DirectoryCreated is the record of a person the directory created.
-func DirectoryCreated(sub string) AuditFact {
-	return AuditFact{Action: "user.create", Meta: map[string]any{"sub": sub, "via": DirectoryVia}}
+func DirectoryCreated(sub string, active bool) AuditFact {
+	return AuditFact{Action: "user.create", Meta: map[string]any{"sub": sub, "via": DirectoryVia, "active": active}}
 }
 
 // DirectoryLinked is the record of an existing person the directory took over (same subject).

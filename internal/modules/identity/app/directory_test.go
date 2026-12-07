@@ -66,7 +66,7 @@ func TestProvisionDirectoryPersonCreates(t *testing.T) {
 		t.Fatalf("stored %+v", u)
 	}
 	recs := wantSCIMRecords(t, f, res.UserID, "user.create")
-	if !reflect.DeepEqual(recs[0].Meta, map[string]any{"sub": "oid-1", "via": "scim"}) {
+	if !reflect.DeepEqual(recs[0].Meta, map[string]any{"sub": "oid-1", "via": "scim", "active": true}) {
 		t.Fatalf("meta %v", recs[0].Meta)
 	}
 
@@ -126,6 +126,10 @@ func TestProvisionDirectoryPersonRefusals(t *testing.T) {
 	f.seed(domain.User{ID: "svc", OIDCSub: "svc-bot", Name: "bot", Kind: domain.KindService})
 	_, err := app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "svc-bot", Name: "Bot", Active: true})
 	_ = wantCode(t, err, domain.CodeServiceAccount)
+	_, err = app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: " local-admin ", Name: "Admin", Active: true})
+	if de := wantCode(t, err, domain.CodeInvalidInput); de.Message != "local-admin cannot be provisioned by the directory" {
+		t.Fatalf("message %q", de.Message)
+	}
 	_, err = app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: " ", Name: "Bot"})
 	_ = wantCode(t, err, domain.CodeInvalidInput)
 	_, err = app.ProvisionDirectoryPerson(ctx, f.Deps, app.DirectoryPerson{Sub: "s", Name: " "})
