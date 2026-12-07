@@ -519,6 +519,8 @@ export const strings = {
     via: {
       session: 'Web session',
       token: 'API token',
+      oauth: 'MCP client (OAuth)',
+      scim: 'SCIM',
       cli: 'CLI',
       scheduler: 'Scheduler',
       system: 'System',
