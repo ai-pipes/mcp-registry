@@ -262,6 +262,44 @@ func TestTwoReplicasShareTheTokenLock(t *testing.T) {
 	}
 }
 
+// The sign-in link and OAuth token-endpoint limits are the database's too: half the failures on A
+// and half on B from one address lock it, and the next one is 429 on either replica.
+func TestTwoReplicasShareTheLinkAndOAuthTokenLocks(t *testing.T) {
+	url := pgtest.StartURL(t)
+	cfg := replicaConfig(url, newKey(t))
+	cfg.TrustProxy = true // TrustProxyHops 1: the client address is X-Forwarded-For's last entry
+	cfg.MCPOAuth = "auto"
+	ins := startReplicas(t, cfg, realModules, realModules)
+	for _, tc := range []struct {
+		name, ip string
+		budget   int // failures allowed per window
+		fail     func(base, ip string) (int, []byte, http.Header)
+	}{
+		{"link_login", "203.0.113.21", 10, func(base, ip string) (int, []byte, http.Header) {
+			return call(t, "POST", base+"/api/auth/link", "", map[string]string{"code": "ll_bogus"}, "X-Forwarded-For", ip)
+		}},
+		{"oauth_token", "203.0.113.22", 30, func(base, ip string) (int, []byte, http.Header) {
+			return call(t, "POST", base+"/oauth/token", "", "grant_type=authorization_code&client_id=nope&code=oac_bogus",
+				"Content-Type", "application/x-www-form-urlencoded", "X-Forwarded-For", ip)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, in := range ins {
+				for i := range tc.budget / 2 {
+					if code, body, _ := tc.fail(in.base, tc.ip); code == http.StatusTooManyRequests || code < 400 {
+						t.Fatalf("failure %d on %s: %d %s", i+1, in.base, code, body)
+					}
+				}
+			}
+			for _, in := range ins {
+				if code, body, h := tc.fail(in.base, tc.ip); code != http.StatusTooManyRequests || h.Get("Retry-After") == "" {
+					t.Fatalf("past %d failures, on %s: %d Retry-After %q %s", tc.budget, in.base, code, h.Get("Retry-After"), body)
+				}
+			}
+		})
+	}
+}
+
 // A token the CLI created works on either replica.
 func TestATokenFromOneReplicaWorksOnTheOther(t *testing.T) {
 	cfg := replicaConfig(pgtest.StartURL(t), newKey(t))
@@ -397,4 +435,105 @@ func TestReplicaKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
 		return leads(t, inb) && b.jobs.Load() == 1
 	})
 	t.Logf("B ran the at-start job %v after A died", time.Since(stopped))
+}
+
+// slowBeforeServing adds a module whose BeforeServing takes d (the embedding model loading) and
+// whose job counts into jobs and keeps the time of its first run in firstJob.
+func slowBeforeServing(d time.Duration, jobs *atomic.Int32, firstJob *atomic.Int64) Module {
+	return Module{
+		BeforeServing: func(ctx context.Context) {
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+			}
+		},
+		Jobs: []scheduler.Job{{Name: "slow-start", Every: time.Hour, Run: func(context.Context) error {
+			if jobs.Add(1) == 1 {
+				firstJob.Store(time.Now().UnixMilli())
+			}
+			return nil
+		}}},
+	}
+}
+
+// assertJobsAfterListening fails when in's first job ran before its `listening` record.
+func assertJobsAfterListening(t *testing.T, in *instance, firstJob *atomic.Int64) {
+	t.Helper()
+	recs := in.logs.find(t, "listening")
+	if len(recs) != 1 {
+		t.Fatalf("%d listening records", len(recs))
+	}
+	if at, _ := recs[0]["time"].(float64); float64(firstJob.Load()) < at {
+		t.Fatalf("the first job ran at %d, before the listener opened at %.0f", firstJob.Load(), at)
+	}
+}
+
+// A replica whose preparation before serving outlasts the lease's TTL keeps renewing meanwhile:
+// it never logs a lost lead, still holds the lease once it listens, and starts its jobs only then.
+func TestASlowPreparationKeepsTheLease(t *testing.T) {
+	url := pgtest.StartURL(t)
+	pool := poolOf(t, url)
+	cfg := baseConfig(url, newKey(t))
+	var jobs atomic.Int32
+	var firstJob atomic.Int64
+	in := startReplica(t, cfg, func(o *Options) {
+		o.modules = func(Runtime) []Module {
+			return []Module{slowBeforeServing(replicaTTL+time.Second, &jobs, &firstJob)}
+		}
+	})
+	eventually(t, waitLimit, "the job's at-start run", func() bool { return jobs.Load() > 0 })
+	assertJobsAfterListening(t, in, &firstJob)
+	if recs := in.logs.find(t, "leader: lease lost"); len(recs) != 0 {
+		t.Fatalf("the lease was lost while the replica prepared: %v; log:\n%s", recs, in.logs.String())
+	}
+	instance, _ := in.logs.find(t, "starting")[0]["instance"].(string)
+	var holder string
+	if err := pool.QueryRow(context.Background(), `select holder from platform.leases where name = 'leader' and expires_at > now()`).Scan(&holder); err != nil || holder != instance {
+		t.Fatalf("lease holder %q (err %v), this replica %q", holder, err, instance)
+	}
+	if !leads(t, in) || len(in.logs.find(t, msgLeaseAcquired)) != 1 {
+		t.Fatalf("want one lead taken and kept; log:\n%s", in.logs.String())
+	}
+}
+
+// Two replicas on an empty database: A takes the lease and logs the link, then prepares for longer
+// than the TTL; B starts meanwhile. A keeps the lease, so B runs no first start and the one link
+// stays the only one.
+func TestASlowLeaderKeepsTheOneLink(t *testing.T) {
+	url := pgtest.StartURL(t)
+	cfg := replicaConfig(url, newKey(t))
+	slow := 2*replicaTTL + time.Second
+	var aJobs, bJobs atomic.Int32
+	var aFirst, bFirst atomic.Int64
+	withSlow := func(jobs *atomic.Int32, first *atomic.Int64) func(*Options) {
+		return func(o *Options) {
+			o.modules = func(rt Runtime) []Module {
+				return append(modules(rt), slowBeforeServing(slow, jobs, first))
+			}
+		}
+	}
+	lnA, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lnA.Close() })
+	ina := launch(t, cfg, func(o *Options) {
+		o.listener = lnA
+		shortLease(o)
+		withSlow(&aJobs, &aFirst)(o)
+	})
+	ina.waitFor(firstStartMsg)
+	time.Sleep(replicaTTL + replicaRenew) //nolint:forbidigo // A is still preparing, past its TTL
+	inb := startReplica(t, cfg, withSlow(&bJobs, &bFirst))
+	ina.waitFor("listening")
+	eventually(t, waitLimit, "A's at-start job", func() bool { return aJobs.Load() > 0 })
+	links := len(ina.logs.find(t, firstStartMsg)) + len(inb.logs.find(t, firstStartMsg))
+	if links != 1 || bJobs.Load() != 0 || leads(t, inb) {
+		t.Fatalf("%d link records, B ran %d jobs, B leads %v; want one link, from A, which kept the lease\nA:\n%s\nB:\n%s",
+			links, bJobs.Load(), leads(t, inb), ina.logs.String(), inb.logs.String())
+	}
+	if n := queryInt(t, url, `select count(*) from identity.login_links`); n != 1 {
+		t.Fatalf("%d live sign-in links, want 1", n)
+	}
+	assertJobsAfterListening(t, ina, &aFirst)
 }

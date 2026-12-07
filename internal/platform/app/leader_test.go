@@ -22,7 +22,7 @@ func TestTheLeadsJobsStopPromptlyWhenTheLeadEnds(t *testing.T) {
 		<-ctx.Done()
 		ended.Store(true)
 		return ctx.Err()
-	}}})
+	}}}, servingNow())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); onLead(ctx) }()
@@ -48,7 +48,7 @@ func TestEveryLeadRunsTheJobsAtStart(t *testing.T) {
 	onLead := runJobsWhileLeading(discardLogger(), nil, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		return nil
-	}}})
+	}}}, servingNow())
 	for lead := 1; lead <= 2; lead++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
@@ -71,7 +71,7 @@ func TestTheFirstLeadRunsFirstStartOnceBeforeItsJobs(t *testing.T) {
 	onLead := runJobsWhileLeading(discardLogger(), first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		events <- "job"
 		return nil
-	}}})
+	}}}, servingNow())
 	var got []string
 	for lead := 1; lead <= 2; lead++ {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -110,7 +110,7 @@ func TestFirstStartRunsOncePerProcessAndSurvivesAPanic(t *testing.T) {
 	onLead := runJobsWhileLeading(logger, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		jobRan <- struct{}{}
 		return nil
-	}}})
+	}}}, servingNow())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); onLead(ctx) }()
@@ -127,5 +127,56 @@ func TestFirstStartRunsOncePerProcessAndSurvivesAPanic(t *testing.T) {
 	}
 	if len(logs.find(t, msgFirstStartPanicked)) != 1 {
 		t.Fatalf("log %s", logs.String())
+	}
+}
+
+// servingNow is a serving channel already closed: the port is open.
+func servingNow() <-chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+
+// A lead taken before the port is open (the election renews while the model loads) runs neither
+// FirstStart nor a job until serving is closed; a lead that ends first runs nothing.
+func TestALeadWaitsForServing(t *testing.T) {
+	events := make(chan string, 8)
+	first := onceFirstStart(discardLogger(), []func(context.Context){func(context.Context) { events <- "first start" }})
+	serving := make(chan struct{})
+	onLead := runJobsWhileLeading(discardLogger(), first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+		events <- "job"
+		return nil
+	}}}, serving)
+
+	ended, cancelEnded := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); onLead(ended) }()
+	time.Sleep(100 * time.Millisecond) //nolint:forbidigo // nothing may run before serving
+	cancelEnded()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("a lead that ended before serving did not return")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go onLead(ctx)
+	time.Sleep(100 * time.Millisecond) //nolint:forbidigo // nothing may run before serving
+	select {
+	case e := <-events:
+		t.Fatalf("%s ran before serving", e)
+	default:
+	}
+	close(serving)
+	for _, want := range []string{"first start", "job"} {
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %s after serving", want)
+		}
 	}
 }

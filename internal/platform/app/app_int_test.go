@@ -640,8 +640,10 @@ func TestSignalDuringFirstStartStopsBeforeListening(t *testing.T) {
 	if code := await(t, done, "Run"); code != 0 {
 		t.Fatalf("exit %d; log:\n%s", code, logs.String())
 	}
+	// The election, which runs from the first attempt on, stops and gives the lease up as in a
+	// shutdown.
 	msgs := logs.messages(t)
-	if len(msgs) < 3 || msgs[len(msgs)-2] != "shutting down" || msgs[len(msgs)-1] != "stopped" {
+	if len(msgs) < 4 || !slices.Equal(msgs[len(msgs)-3:], []string{"shutting down", "leader: lease released", "stopped"}) {
 		t.Fatalf("records: %q", msgs)
 	}
 	if sd := logs.find(t, "shutting down")[0]; sd["signal"] != "SIGTERM" {
