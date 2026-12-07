@@ -158,12 +158,11 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations [
 	if after.quota != before.quota {
 		t.Errorf("gateway.quota changed:\nbefore\n%s\nafter\n%s", before.quota, after.quota)
 	}
-	// The enterprise image applies the first migration of its own set to a core database (and
-	// nothing to its own, the restart test): the journal gains exactly that name.
+	// The enterprise image applies its own set (every file of the tree's ee/migrations) to a core
+	// database (and nothing to its own, the restart test): the journal gains exactly those names.
 	want := migrations
-	if harness.EE() && !slices.Contains(want, editionRow) {
-		want = append(slices.Clone(want), editionRow)
-		slices.Sort(want)
+	if harness.EE() {
+		want = withEEMigrations(t, want)
 	}
 	if !slices.Equal(after.migrations, want) {
 		t.Errorf("schema_migrations: %v after, %v before, want %v", after.migrations, before.migrations, want)

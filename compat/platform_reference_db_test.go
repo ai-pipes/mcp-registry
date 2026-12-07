@@ -428,16 +428,15 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		t.Fatalf("the reference image recorded the migrations %v", migrations)
 	}
 	// What the image under test leaves in the journal: the reference's names, plus, for the
-	// enterprise image, the first migration of its own set (it applies its set on a core database;
-	// the core applies nothing).
+	// enterprise image, every migration of its own set (it applies its set on a core database; the
+	// core applies nothing).
 	want := migrations
 	if s.Fixed(harness.DevMigrations26) {
 		// Decided migrations-2-6: the migrations of this tree the reference lacks are applied.
 		want = withTreeMigrations(t, want)
 	}
 	if harness.EE() {
-		want = append(slices.Clone(want), editionRow)
-		slices.Sort(want)
+		want = withEEMigrations(t, want)
 	}
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
@@ -575,7 +574,7 @@ func TestPlatformReverseHandOver(t *testing.T) {
 
 	// The image that takes the database over: the reference. A database the image under test
 	// migrated holds names the reference 2.4.0 does not know: 0020_replicas.sql first, then 0021_directory.sql (decided
-	// migrations-2-6), and for the enterprise image also ee_0001_platform.sql (it goes back only to a
+	// migrations-2-6), and for the enterprise image also the files of its ee set (it goes back only to a
 	// core of 2.5.0 or later, which TestPlatformEditionHandOver judges). The reference refuses to
 	// start on it, applies nothing and changes nothing (going back means restoring the dump taken
 	// before the upgrade); the image under test then takes its database back and everything below is
@@ -584,7 +583,7 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	kept.keep(t, s)
 	if harness.EE() || s.Fixed(harness.DevMigrations26) {
 		// The first name the reference does not know, in name order.
-		unknown := editionRow
+		unknown := eeTreeMigrations(t)[0]
 		if s.Fixed(harness.DevMigrations26) {
 			unknown = "0020_replicas.sql"
 		}

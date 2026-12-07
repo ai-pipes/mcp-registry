@@ -13,11 +13,12 @@ import (
 // The edition of the image under test. Two images are built from this tree: the core
 // (mcp-registry:compat) and the enterprise edition (mcp-registry-ee:compat, make compat-image-ee).
 // Without a licence key the enterprise image answers as the core, except where the editions differ
-// by design: it applies its own migration set `ee` (ee_0001_platform.sql, ee_platform.restrictions),
-// it has no downgrade guard (it IS the edition the guard protects), the reference 2.4.0 refuses a
-// database it migrated, and every start logs one `licence none` warning. The few scenarios that
-// touch these differences have an enterprise branch (`if harness.EE()`), next to the core's and the
-// reference's, which stay as strict as before.
+// by design: it applies its own migration set `ee` (ee/migrations: ee_0001_platform.sql with
+// ee_platform.restrictions, and the files after it), it has no downgrade guard (it IS the edition
+// the guard protects), the reference 2.4.0 refuses a database it migrated, and every start logs
+// one `licence none` warning. The few scenarios that touch these differences have an enterprise
+// branch (`if harness.EE()`), next to the core's and the reference's, which stay as strict as
+// before.
 //
 // The edition is declared, not guessed: COMPAT_EDITION is `core` (unset or empty: the default, the
 // core image and the reference) or `ee` (make compat-ee). Every start of the image under test is
