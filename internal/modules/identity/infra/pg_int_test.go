@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -842,5 +843,40 @@ func TestDisableWaitsForAnInsertThatLockedTheOwner(t *testing.T) {
 	}
 	if all, live := countTokens(t, pool, u.ID, false), countTokens(t, pool, u.ID, true); all != 1 || live != 0 {
 		t.Fatalf("tokens = %d, live = %d; want 1 revoked", all, live)
+	}
+}
+
+// Rekey changes a person's sub in place (same id); a sub any row holds is ErrSubTaken from the
+// write itself, a service account's row is never rekeyed, and an unknown sub is not found.
+func TestRekey(t *testing.T) {
+	ctx := context.Background()
+	_, a := setup(t)
+	p := newUser(t, a, "old")
+	other := newUser(t, a, "other")
+	svc, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "Bot", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := []kernel.AuditEntry{{Action: "user.rekey", Target: &p.ID}}
+	if found, err := a.Users.Rekey(ctx, "old", "other", rec); !errors.Is(err, app.ErrSubTaken) || found {
+		t.Fatalf("taken: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "old", "svc-bot", rec); !errors.Is(err, app.ErrSubTaken) || found {
+		t.Fatalf("taken by a service account: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "svc-bot", "x", rec); err != nil || found {
+		t.Fatalf("service account: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "ghost", "x", rec); err != nil || found {
+		t.Fatalf("unknown: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "old", "new", rec); err != nil || !found {
+		t.Fatalf("rekey: %v %v", found, err)
+	}
+	if got := must(a.Users.FindBySub(ctx, "new")); got == nil || got.ID != p.ID {
+		t.Fatalf("after: %+v", got)
+	}
+	if must(a.Users.FindBySub(ctx, "old")) != nil || must(a.Users.FindBySub(ctx, "other")).ID != other.ID || must(a.Users.FindBySub(ctx, "svc-bot")).ID != svc.ID {
+		t.Fatal("another row changed")
 	}
 }

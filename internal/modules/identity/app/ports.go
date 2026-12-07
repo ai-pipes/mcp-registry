@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
@@ -190,6 +191,11 @@ type UserRepository interface {
 	// when id is not a service account (a person's groups come from the identity provider), the
 	// audit records included.
 	SetGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (found bool, err error)
+	// Rekey changes the sub of the person (kind person) whose sub is from to to, and writes the
+	// audit records, in one transaction; the row id stays, so sessions, tokens and memberships
+	// follow. found is false, and nothing is written, when no person holds from; a to that any row
+	// holds (the unique oidc_sub) is ErrSubTaken, decided by the write itself.
+	Rekey(ctx context.Context, from, to string, audit []kernel.AuditEntry) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
 	// CountEnabledPeople counts the users domain.TakesASeat counts: enabled people who
@@ -214,6 +220,9 @@ type UserRepository interface {
 	// earlier time is kept).
 	SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (changed bool, err error)
 }
+
+// ErrSubTaken is what UserRepository.Rekey answers when the new sub belongs to another row.
+var ErrSubTaken = errors.New("sub taken")
 
 // NewDirectoryPerson is a person the directory provisions (DirectoryRepository.Provision).
 type NewDirectoryPerson struct {

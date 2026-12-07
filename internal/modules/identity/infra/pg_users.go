@@ -158,6 +158,19 @@ func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []st
 	})
 }
 
+// Rekey sets a person's oidc_sub; the row id, and so everything that points at it, stays. A sub any
+// row holds violates the unique oidc_sub inside the same statement: ErrSubTaken, nothing written.
+func (r *pgUserRepository) Rekey(ctx context.Context, from, to string, audit []kernel.AuditEntry) (bool, error) {
+	found, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.users set oidc_sub = $2 where oidc_sub = $1 and kind = 'person'`, from, to)
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return false, app.ErrSubTaken
+	}
+	return found, err
+}
+
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users order by created_at, name`)
 	if err != nil {

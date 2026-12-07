@@ -229,6 +229,11 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audi
 	return true, nil
 }
 
+// Rekey is not used by the HTTP tests.
+func (r fakeUsers) Rekey(context.Context, string, string, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
 // SetGroups replaces the groups of a service account only, as the store's "where kind = 'service'".
 func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)

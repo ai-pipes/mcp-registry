@@ -229,3 +229,104 @@ func TestApplyDirectoryGroupsLiftsASuspensionFromBeforeTheLink(t *testing.T) {
 		t.Fatalf("repeat wrote: %v", err)
 	}
 }
+
+func rekeyAs(f *fixture, from, to string) error { return app.RekeyUser(ctx, f.Deps, from, to) }
+
+func TestRekeyUserChangesTheSubAndKeepsTheRow(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{ID: "p", OIDCSub: "old", Name: "P", Role: domain.RoleMember})
+	if err := rekeyAs(f, "  old ", " new "); err != nil {
+		t.Fatal(err)
+	}
+	if u := f.Store.userByID("p"); u.OIDCSub != "new" {
+		t.Fatalf("sub %q", u.OIDCSub)
+	}
+	w := f.lastWrite(t)
+	if len(w.Audit) != 1 || w.Audit[0].Action != "user.rekey" || *w.Audit[0].Target != "p" ||
+		w.Audit[0].Meta["from"] != "old" || w.Audit[0].Meta["to"] != "new" || w.Audit[0].Meta["via"] != "cli" {
+		t.Fatalf("audit %+v", w.Audit)
+	}
+}
+
+func TestRekeyUserRefusals(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{ID: "p", OIDCSub: "old", Name: "P", Role: domain.RoleMember})
+	f.seed(domain.User{ID: "q", OIDCSub: "taken", Name: "Q", Role: domain.RoleMember})
+	f.seed(domain.User{ID: "s", OIDCSub: "svc-bot", Name: "Bot", Role: domain.RoleMember, Kind: domain.KindService})
+	cases := []struct{ from, to, code, msg string }{
+		{"old", "taken", domain.CodeSubTaken, "the sub taken is already in use"},
+		{"old", "svc-bot", domain.CodeSubTaken, "the sub svc-bot is already in use"},
+		{"nobody", "x", domain.CodeNotFound, "user not found"},
+		{"svc-bot", "x", domain.CodeServiceAccount, ""},
+		{"old", "old", domain.CodeInvalidInput, "from and to must differ"},
+		{"old", " ", domain.CodeInvalidInput, ""},
+	}
+	for _, c := range cases {
+		e := wantCode(t, rekeyAs(f, c.from, c.to), c.code)
+		if c.msg != "" && e.Message != c.msg {
+			t.Fatalf("%v: message %q", c, e.Message)
+		}
+	}
+	if len(f.Store.writes) != 0 || f.Store.userByID("p").OIDCSub != "old" {
+		t.Fatalf("a refusal wrote: %+v", f.Store.writes)
+	}
+}
+
+func TestRekeyUserAllowsADirectoryManagedPersonAndPassesStoreFailures(t *testing.T) {
+	f := newFixture()
+	m := f.linked("m", "mcp-users")
+	if err := rekeyAs(f, m.OIDCSub, "oid-1"); err != nil || f.Store.userByID("m").OIDCSub != "oid-1" {
+		t.Fatalf("%v", err)
+	}
+	for _, at := range []string{"users.FindBySub", "users.Rekey"} {
+		g := newFixture()
+		g.seed(domain.User{ID: "p", OIDCSub: "old", Name: "P", Role: domain.RoleMember})
+		g.Deps.Users = faultyRekey{faultyUsers{g.Deps.Users, faults{at: true}}, faults{at: true}}
+		if err := rekeyAs(g, "old", "new"); !errors.Is(err, errBoom) {
+			t.Fatalf("%s: %v", at, err)
+		}
+	}
+}
+
+type faultyRekey struct {
+	faultyUsers
+	f faults
+}
+
+func (r faultyRekey) Rekey(c context.Context, from, to string, a []kernel.AuditEntry) (bool, error) {
+	if err := r.f.at("users.Rekey"); err != nil {
+		return false, err
+	}
+	return r.UserRepository.Rekey(c, from, to, a)
+}
+
+// A store that finds no row at the write (the person went between the read and the write) is not found.
+func TestRekeyUserLostRaceIsNotFound(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{ID: "p", OIDCSub: "old", Name: "P", Role: domain.RoleMember})
+	f.Deps.Users = vanishing{f.Deps.Users}
+	_ = wantCode(t, rekeyAs(f, "old", "new"), domain.CodeNotFound)
+}
+
+type vanishing struct{ app.UserRepository }
+
+func (vanishing) Rekey(context.Context, string, string, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
+// The row id does not change, so a token made before the rekey still authenticates the same person.
+func TestRekeyUserKeepsTheTokensWorking(t *testing.T) {
+	f := newFixture()
+	p, _ := signIn(t, f, "anna", []string{"mcp-users"})
+	tok, err := app.CreateToken(ctx, f.Deps, p, app.CreateTokenInput{Name: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rekeyAs(f, f.Store.userByID(p.UserID).OIDCSub, "anna-oid"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.AuthenticateToken(ctx, f.Deps, tok.Token.Reveal(), "ip")
+	if err != nil || got.UserID != p.UserID {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

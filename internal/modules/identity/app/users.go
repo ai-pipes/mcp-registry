@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -272,6 +273,48 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		return ProvisionResult{}, err
 	}
 	return ProvisionResult{ID: stored.User.ID, Role: stored.User.Role, Created: created}, nil
+}
+
+// RekeyUser changes the sub of an existing person from from to to (the operator's `rekey-user`,
+// for a person created under one subject whose provider now sends another, such as Entra's oid
+// instead of sub). Both are trimmed and must differ and be non-blank (invalid_input); the row id
+// stays, so sessions, tokens, connections and memberships follow. An unknown from is not_found, a
+// service account service_account, a to any row holds conflict (the write itself decides, so two
+// concurrent rekeys cannot both win). A directory-managed person may be rekeyed: the admin's.
+// Audit user.rekey {from, to, via: cli} goes with the write.
+func RekeyUser(ctx context.Context, deps Deps, from, to string) error {
+	from, to = kernel.JSTrim(from), kernel.JSTrim(to)
+	if from == "" || to == "" {
+		return domain.Err(domain.CodeInvalidInput, "from and to must not be blank")
+	}
+	if from == to {
+		return domain.Err(domain.CodeInvalidInput, "from and to must differ")
+	}
+	user, err := deps.Users.FindBySub(ctx, from)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	if domain.IsServiceAccount(user) {
+		return domain.Err(domain.CodeServiceAccount, `"`+from+`" is a service account, not a person`)
+	}
+	found, err := deps.Users.Rekey(ctx, from, to, []kernel.AuditEntry{{
+		Action: "user.rekey",
+		Target: ptr(user.ID),
+		Meta:   map[string]any{"from": from, "to": to, "via": viaCLI},
+	}})
+	if errors.Is(err, ErrSubTaken) {
+		return domain.Err(domain.CodeSubTaken, "the sub "+to+" is already in use")
+	}
+	if err != nil {
+		return err
+	}
+	if !found {
+		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	return nil
 }
 
 // ActAs is the principal of an enabled person, for operator commands (CLI) run on their behalf.

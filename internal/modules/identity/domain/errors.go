@@ -24,6 +24,8 @@ const (
 	CodeServiceAccountExists = "service_account_exists"
 	// CodeGroupExists refuses a local group whose name is taken.
 	CodeGroupExists = "group_exists"
+	// CodeSubTaken refuses a rekey to a sub another row already holds (the same code as CodeLastAdmin).
+	CodeSubTaken = "conflict"
 	// CodeDirectoryManaged refuses an admin's edit of what the identity provider owns for a person
 	// it manages through SCIM (ErrDirectoryManaged).
 	CodeDirectoryManaged = "directory_managed"

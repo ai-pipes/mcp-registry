@@ -326,6 +326,27 @@ func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string, audi
 	return true, nil
 }
 
+// Rekey changes a person's sub as the store's update does: a sub any row holds is ErrSubTaken.
+func (r fakeUsers) Rekey(_ context.Context, from, to string, audit []kernel.AuditEntry) (bool, error) {
+	var target *domain.User
+	for _, u := range r.s.users {
+		if u.OIDCSub == to {
+			return false, app.ErrSubTaken
+		}
+		if u.OIDCSub == from && u.Kind != domain.KindService {
+			target = u
+		}
+	}
+	if target == nil {
+		return false, nil
+	}
+	if err := r.s.commit("users.rekey", audit); err != nil {
+		return false, err
+	}
+	target.OIDCSub = to
+	return true, nil
+}
+
 // DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens, the event
 // and the audit records.
 func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {

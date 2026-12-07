@@ -59,6 +59,10 @@ func (u users) SetGroups(context.Context, string, []string, []kernel.AuditEntry)
 	return false, nil
 }
 
+func (u users) Rekey(context.Context, string, string, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
 func (u users) TouchLastLogin(context.Context, string, time.Time, []kernel.AuditEntry) error {
 	return nil
 }
