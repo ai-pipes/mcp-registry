@@ -319,16 +319,20 @@ func TestMCPMetaTools(t *testing.T) {
 			}
 			return strings.TrimSpace(b.String())
 		}
+		// query is what the case is searched by (default mcpshort<n>). The oneword description is one
+		// token (mcpshort3zzz...), which full-text search never matches with mcpshort3; only the vector
+		// path could find it, with a similarity near SEARCH_MIN_SIMILARITY that depends on the CPU. It is
+		// searched by its tool name instead: short_oneword is tokenised into short and oneword.
 		cases := []struct {
-			tool, desc string
-			check      func(t *testing.T, got string)
+			tool, desc, query string
+			check             func(t *testing.T, got string)
 		}{
-			{"exact", "mcpshort1 " + strings.Repeat("e", 190), func(t *testing.T, got string) {
+			{"exact", "mcpshort1 " + strings.Repeat("e", 190), "", func(t *testing.T, got string) {
 				if got != "mcpshort1 "+strings.Repeat("e", 190) {
 					t.Errorf("a description of exactly 200 characters is cut: %q", got)
 				}
 			}},
-			{"over", "mcpshort2 " + words(400), func(t *testing.T, got string) {
+			{"over", "mcpshort2 " + words(400), "", func(t *testing.T, got string) {
 				if !strings.HasSuffix(got, "…") || len([]rune(got)) > 200 || strings.HasSuffix(strings.TrimSuffix(got, "…"), " ") {
 					t.Errorf("a long description: %q", got)
 				}
@@ -339,23 +343,23 @@ func TestMCPMetaTools(t *testing.T) {
 					t.Errorf("not cut at a word boundary: %q", got)
 				}
 			}},
-			{"oneword", "mcpshort3" + strings.Repeat("z", 400), func(t *testing.T, got string) {
+			{"oneword", "mcpshort3" + strings.Repeat("z", 400), "oneword", func(t *testing.T, got string) {
 				if want := "mcpshort3" + strings.Repeat("z", 190) + "…"; got != want {
 					t.Errorf("a single word longer than the limit: %d characters %q", len([]rune(got)), got)
 				}
 			}},
-			{"spaces", "mcpshort4   a \n\n b\t c  ", func(t *testing.T, got string) {
+			{"spaces", "mcpshort4   a \n\n b\t c  ", "", func(t *testing.T, got string) {
 				if got != "mcpshort4 a b c" {
 					t.Errorf("whitespace: %q", got)
 				}
 			}},
-			{"emoji", "mcpshort5" + strings.Repeat("😀", 250), func(t *testing.T, got string) {
+			{"emoji", "mcpshort5" + strings.Repeat("😀", 250), "", func(t *testing.T, got string) {
 				want := "mcpshort5" + strings.Repeat("😀", 190) + "…"
 				if got != want || strings.ContainsRune(got, '\uFFFD') {
 					t.Errorf("code points are counted, a surrogate pair is never split: %d runes %q", len([]rune(got)), got)
 				}
 			}},
-			{"punctuation", "mcpshort6 " + strings.Repeat("abcdefgh, ", 30), func(t *testing.T, got string) {
+			{"punctuation", "mcpshort6 " + strings.Repeat("abcdefgh, ", 30), "", func(t *testing.T, got string) {
 				if !strings.HasSuffix(got, "abcdefgh…") {
 					t.Errorf("trailing punctuation is dropped before the ellipsis: %q", got)
 				}
@@ -368,7 +372,11 @@ func TestMCPMetaTools(t *testing.T) {
 		desc := gwNewServer(t, led, admin, tools, "none")
 		catalogWaitDocs(t, s, desc.slug, len(tools))
 		for i, c := range cases {
-			hits := catalogSearch(t, alice.mcp, fmt.Sprintf("mcpshort%d", i+1), 25, []string{desc.slug})
+			query := c.query
+			if query == "" {
+				query = fmt.Sprintf("mcpshort%d", i+1)
+			}
+			hits := catalogSearch(t, alice.mcp, query, 25, []string{desc.slug})
 			var got *catalogHit
 			for j := range hits {
 				if hits[j].Tool == desc.slug+".short_"+c.tool {
