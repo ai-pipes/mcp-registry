@@ -22,7 +22,8 @@ type fakePeople struct {
 	people   map[string]*fakePerson // by id
 	nextID   int
 	calls    []string
-	err      error // returned by every call when set
+	batches  [][]identity.DirectoryGroups // what ApplyDirectoryGroups got
+	err      error                        // returned by every call when set
 	failOn   string
 	failWith error
 }

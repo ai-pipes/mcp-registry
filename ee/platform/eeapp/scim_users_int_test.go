@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	scimapp "github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	scimhttp "github.com/ai-pipes/mcp-registry/ee/modules/scim/http"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -26,11 +27,25 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// scimUsers is the User resource over a real database and the real identity module.
+// scimUsers is the User and Group resources over a real database and the real identity module
+// (OIDC_LOGIN_GROUP staff, OIDC_ADMIN_GROUP admins).
 type scimUsers struct {
 	pool *pgxpool.Pool
 	id   idapp.Deps
+	d    scimapp.Deps
 	h    http.Handler
+}
+
+// routes builds the handler of the User and Group resources over d, with the audit via scim.
+func routes(d scimapp.Deps) http.Handler {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	viaSCIM := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(kernel.WithAuditVia(r.Context(), kernel.AuditViaSCIM)))
+		})
+	}
+	return httpx.NewRouter(append(scimhttp.UserRoutes(d, "https://gw.example.com", logger), scimhttp.GroupRoutes(d, "https://gw.example.com", logger)...),
+		[]httpx.Prefix{{Path: "/scim/v2", Middleware: []httpx.Middleware{viaSCIM}}}, http.NotFoundHandler())
 }
 
 func newSCIMUsers(t *testing.T) *scimUsers {
@@ -51,15 +66,7 @@ func newSCIMUsers(t *testing.T) *scimUsers {
 	service.EnableDirectoryMode()
 	d := scimDeps(app.Runtime{Pool: pool, Clock: clock, Metrics: kernel.NoMetrics, Audit: auditLog})
 	d.People = service
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	viaSCIM := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(kernel.WithAuditVia(r.Context(), kernel.AuditViaSCIM)))
-		})
-	}
-	h := httpx.NewRouter(scimhttp.UserRoutes(d, "https://gw.example.com", logger),
-		[]httpx.Prefix{{Path: "/scim/v2", Middleware: []httpx.Middleware{viaSCIM}}}, http.NotFoundHandler())
-	return &scimUsers{pool: pool, id: id, h: h}
+	return &scimUsers{pool: pool, id: id, d: d, h: routes(d)}
 }
 
 func (s *scimUsers) do(t *testing.T, method, target, body string) (int, map[string]any) {

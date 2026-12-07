@@ -59,11 +59,8 @@ func ApplyGroupPatch(g GroupResource, ops []PatchOp) (GroupResource, MemberChang
 			return g, MemberChange{}, err
 		}
 	}
-	if strings.TrimSpace(out.DisplayName) == "" {
-		return g, MemberChange{}, badRequest(ScimTypeInvalidValue, "displayName is required")
-	}
-	if isLocal(out.DisplayName) || isLocal(out.ExternalID) {
-		return g, MemberChange{}, badRequest(ScimTypeInvalidValue, "a group name may not start with local: (the gateway's own groups)")
+	if err := CheckGroup(out); err != nil {
+		return g, MemberChange{}, err
 	}
 	if len(out.Members) == 0 {
 		out.Members = nil
@@ -149,6 +146,18 @@ func (g *GroupResource) remove(ids ...string) {
 			g.Members = append(g.Members[:i], g.Members[i+1:]...)
 		}
 	}
+}
+
+// CheckGroup refuses a Group without a displayName or whose displayName or externalId starts with
+// local: (the gateway's own groups), each a 400 invalidValue.
+func CheckGroup(g GroupResource) error {
+	if strings.TrimSpace(g.DisplayName) == "" {
+		return badRequest(ScimTypeInvalidValue, "displayName is required")
+	}
+	if isLocal(g.DisplayName) || isLocal(g.ExternalID) {
+		return badRequest(ScimTypeInvalidValue, "a group name may not start with local: (the gateway's own groups)")
+	}
+	return nil
 }
 
 // memberIDsOf reads the members given: objects with a non-empty value, never of type Group.

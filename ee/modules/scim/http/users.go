@@ -117,14 +117,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(bytes.TrimRight(buf.Bytes(), "\n"))
 }
 
-// fail answers err: a SCIM error as itself, anything else a 500 logged without its text.
+// fail answers err (answerError).
 func (h *users) fail(w http.ResponseWriter, r *http.Request, err error) {
+	answerError(w, r, h.logger, err)
+}
+
+// answerError answers err: a SCIM error as itself, anything else a 500 logged without its text.
+func answerError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	var e domain.Error
 	if errors.As(err, &e) {
 		writeError(w, e)
 		return
 	}
-	writeInternal(w, r, h.logger, err)
+	writeInternal(w, r, logger, err)
 }
 
 // readObject reads a JSON object body sent as application/scim+json or application/json (or

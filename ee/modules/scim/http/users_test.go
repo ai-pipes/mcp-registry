@@ -27,9 +27,11 @@ const aliceID = "0b8f9c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f"
 
 // people is one person (alice) the directory may create, link and change; err fails every call.
 type people struct {
-	view  *identity.DirectoryView
-	err   error
-	admin bool
+	view      *identity.DirectoryView
+	err       error
+	admin     bool
+	groupsErr error                        // ApplyDirectoryGroups fails with it
+	batches   [][]identity.DirectoryGroups // what ApplyDirectoryGroups got
 }
 
 func (p *people) ProvisionDirectoryPerson(_ context.Context, in identity.DirectoryPerson) (identity.DirectoryResult, error) {
@@ -65,6 +67,14 @@ func (p *people) DirectoryPersonOf(_ context.Context, id string) (identity.Direc
 
 func (p *people) DirectoryPersonBySub(context.Context, string) (*identity.DirectoryView, error) {
 	return nil, p.err
+}
+
+func (p *people) ApplyDirectoryGroups(_ context.Context, batch []identity.DirectoryGroups) error {
+	if p.groupsErr != nil {
+		return p.groupsErr
+	}
+	p.batches = append(p.batches, batch)
+	return nil
 }
 
 type userStore struct{ rec *app.UserRecord }

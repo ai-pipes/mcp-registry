@@ -69,6 +69,9 @@ type People interface {
 	SetDirectoryActive(ctx context.Context, userID string, active bool) error
 	DirectoryPersonOf(ctx context.Context, userID string) (identity.DirectoryView, error)
 	DirectoryPersonBySub(ctx context.Context, sub string) (*identity.DirectoryView, error)
+	// ApplyDirectoryGroups replaces the whole group sets of several linked people in one
+	// transaction, refused whole (identity.CodeLastAdmin) when it would leave no active admin.
+	ApplyDirectoryGroups(ctx context.Context, batch []identity.DirectoryGroups) error
 }
 
 // UserRecord is what the module keeps of a User (ee_scim.users): the SCIM attributes the person
@@ -97,11 +100,55 @@ type UserStore interface {
 	List(ctx context.Context, filter *domain.Filter, offset, limit int) ([]UserRecord, int, error)
 }
 
+// GroupRecord is a stored Group (ee_scim.groups): its id, its names and its members' user ids
+// (sorted; nil when there are none or they were not read).
+type GroupRecord struct {
+	ID        string
+	Resource  domain.GroupResource
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// GroupStore keeps the Groups (ee_scim.groups, ee_scim.group_members). displayName is unique
+// without case.
+type GroupStore interface {
+	// ByID is the Group of an id (a UUID; the caller checks the shape), with its members.
+	ByID(ctx context.Context, id string) (*GroupRecord, error)
+	// List is a window of the Groups filter picks (nil: all; displayName without case), oldest
+	// first, and how many it picks in all; members says whether to read the members.
+	List(ctx context.Context, filter *domain.Filter, offset, limit int, members bool) ([]GroupRecord, int, error)
+	// Write runs fn in one transaction of ee_scim: committed when fn returns nil, rolled back
+	// otherwise (fn's error is returned).
+	Write(ctx context.Context, fn func(tx GroupTx) error) error
+}
+
+// GroupTx is the Group store inside a Write's transaction.
+type GroupTx interface {
+	// Lock locks the Group's row (for update) and reads it with its members; nil when absent.
+	Lock(ctx context.Context, id string) (*GroupRecord, error)
+	// Insert stores a new Group with its members; nil when another Group holds the displayName.
+	Insert(ctx context.Context, g domain.GroupResource) (*GroupRecord, error)
+	// Update replaces a Group's names and members; nil when another Group holds the displayName.
+	Update(ctx context.Context, id string, g domain.GroupResource) (*GroupRecord, error)
+	// Delete removes a Group and its members.
+	Delete(ctx context.Context, id string) error
+	// LockUsers locks the ee_scim.users rows of ids (for update, in user id order, so two writes
+	// touching one person serialise without a deadlock) and returns the ids that have one.
+	LockUsers(ctx context.Context, ids []string) ([]string, error)
+	// GroupsOf is, for each of ids, the Groups (without members) they are a member of now, as this
+	// transaction sees them.
+	GroupsOf(ctx context.Context, ids []string) (map[string][]domain.GroupResource, error)
+}
+
 // Deps are the module's ports and settings.
 type Deps struct {
 	Tokens TokenStore
 	Users  UserStore
+	Groups GroupStore
 	People People
+	// GroupName is SCIM_GROUP_NAME: which attribute of a Group names it in its members' groups
+	// (domain.GroupNameDisplayName, the default when empty, or domain.GroupNameExternalID).
+	GroupName string
 	// Audit records what goes with no write: a change the module refused (scim.change_refused).
 	Audit  kernel.AuditLog
 	Hasher Hasher
