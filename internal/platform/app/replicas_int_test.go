@@ -1,0 +1,365 @@
+//go:build integration
+
+package app
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
+	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+)
+
+// The lease timings every replica of this file runs with (the leader package's are 15 s / 5 s /
+// 10 s): short, so a hand-over is quick.
+const (
+	replicaTTL   = 2 * time.Second
+	replicaRenew = 500 * time.Millisecond
+	replicaTrust = 1500 * time.Millisecond
+)
+
+func shortLease(o *Options) {
+	o.leaseTTL, o.leaseRenew, o.leaseTrust = replicaTTL, replicaRenew, replicaTrust
+}
+
+// replicaConfig is the configuration of a replica with the real modules (no OIDC: sign-in links).
+func replicaConfig(url string, key []byte) config.Config {
+	cfg := baseConfig(url, key)
+	cfg.OIDCLoginGroup, cfg.OIDCAdminGroup = "mcp-users", "mcp-admins" // the defaults of config.Load
+	return cfg
+}
+
+// realModules runs a replica with the real module list.
+func realModules(o *Options) { o.modules = func(rt Runtime) []Module { return modules(rt) } }
+
+// startReplicas launches len(edits) servers on cfg's database at once (each on its own listener,
+// with the short lease and its edit) and waits until every one listens.
+func startReplicas(t *testing.T, cfg config.Config, edits ...func(*Options)) []*instance {
+	t.Helper()
+	ins := make([]*instance, len(edits))
+	errs := make(chan error, len(edits))
+	for i, edit := range edits {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		ins[i] = launch(t, cfg, func(o *Options) {
+			o.listener = ln
+			shortLease(o)
+			if edit != nil {
+				edit(o)
+			}
+		})
+		ins[i].base = "http://" + ln.Addr().String()
+	}
+	for _, in := range ins {
+		go func() { errs <- in.waitErr("listening") }()
+	}
+	for range ins {
+		if err := await(t, errs, "a replica to listen"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ins
+}
+
+// startReplica starts one more server on cfg's database with the short lease and waits until it
+// listens.
+func startReplica(t *testing.T, cfg config.Config, edit func(*Options)) *instance {
+	t.Helper()
+	return startInstance(t, cfg, func(o *Options) {
+		shortLease(o)
+		if edit != nil {
+			edit(o)
+		}
+	})
+}
+
+// counters counts what one replica's stub module ran.
+type counters struct{ jobs, sweeps, firstStarts atomic.Int32 }
+
+// stubModule is a module whose job (every `every`), sweep (every millisecond, with a handler so
+// the worker runs) and FirstStart count into c.
+func stubModule(c *counters, every time.Duration) func(*Options) {
+	return func(o *Options) {
+		o.modules = func(Runtime) []Module {
+			return []Module{{
+				FirstStart: func(context.Context) { c.firstStarts.Add(1) },
+				Handlers:   map[string]outbox.Handler{"stub.x": func(context.Context, map[string]any) error { return nil }},
+				Sweeps:     []outbox.Sweep{{Every: time.Millisecond, Run: func(context.Context) error { c.sweeps.Add(1); return nil }}},
+				Jobs:       []scheduler.Job{{Name: "stub", Every: every, Run: func(context.Context) error { c.jobs.Add(1); return nil }}},
+			}}
+		}
+	}
+}
+
+// eventually polls cond every 20 ms until it holds or limit has passed (then it fails with what).
+func eventually(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("not within %v: %s", limit, what)
+		}
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // polling with a deadline
+	}
+}
+
+// leads reports whether in's last lease record says it leads.
+func leads(t *testing.T, in *instance) bool {
+	t.Helper()
+	lead := false
+	for _, m := range in.logs.messages(t) {
+		switch m {
+		case msgLeaseAcquired:
+			lead = true
+		case "leader: lease lost", "leader: lease released":
+			lead = false
+		}
+	}
+	return lead
+}
+
+// mcpPost sends one JSON-RPC body to base's /mcp with the bearer token and the extra headers.
+func mcpPost(t *testing.T, base, token, body string, header ...string) (int, []byte, http.Header) {
+	t.Helper()
+	return call(t, "POST", base+"/mcp", "", body, append([]string{
+		"Authorization", "Bearer " + token, "Content-Type", "application/json", "Accept", "application/json, text/event-stream",
+	}, header...)...)
+}
+
+// createToken provisions a member through the CLI and returns the sk_ token create-token prints
+// on its first line.
+func createToken(t *testing.T, cfg config.Config) string {
+	t.Helper()
+	cli(t, cfg, "create-user", "--sub", "agent-owner", "--name", "Agent Owner", "--member")
+	token, _, _ := strings.Cut(cli(t, cfg, "create-token", "agent-owner", "--name", "replicas").stdout, "\n")
+	if !strings.HasPrefix(token, "sk_") {
+		t.Fatal("create-token printed no sk_ token first")
+	}
+	return token
+}
+
+const toolsList = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
+// cli runs the real CLI on cfg's database.
+func cli(t *testing.T, cfg config.Config, args ...string) cliRun {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := RunCLI(context.Background(), CLIOptions{
+		Config: cfg, Version: "9.9.9-test", Args: args, Stdin: strings.NewReader(""),
+		Stdout: &out, Stderr: &errOut, Env: map[string]string{},
+	})
+	r := cliRun{code, out.String(), errOut.String()}
+	if code != 0 {
+		t.Fatalf("%v: %+v", args, r)
+	}
+	return r
+}
+
+// A scheduled job registered in both replicas runs once: only the leader runs its at-start run.
+func TestTwoReplicasRunAJobOnce(t *testing.T) {
+	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
+	var c counters // shared: the job counts in either replica
+	started := time.Now()
+	startReplicas(t, cfg, stubModule(&c, time.Hour), stubModule(&c, time.Hour))
+	eventually(t, waitLimit, "the job's at-start run", func() bool { return c.jobs.Load() > 0 })
+	time.Sleep(time.Until(started.Add(5 * time.Second))) //nolint:forbidigo // nothing must happen for 5 s
+	if n := c.jobs.Load(); n != 1 {
+		t.Fatalf("the job ran %d times across two replicas in 5 s, want 1", n)
+	}
+}
+
+// Two replicas started at once on an empty database without OIDC: one of them leads and its first
+// start issues the one sign-in link for local-admin; the other serves without one.
+func TestTwoReplicasOnAnEmptyDatabaseIssueOneLink(t *testing.T) {
+	url := pgtest.StartURL(t)
+	ins := startReplicas(t, replicaConfig(url, newKey(t)), realModules, realModules)
+	links := func() int { return len(ins[0].logs.find(t, firstStartMsg)) + len(ins[1].logs.find(t, firstStartMsg)) }
+	eventually(t, waitLimit, "the first-start link", func() bool { return links() > 0 })
+	for _, in := range ins {
+		eventually(t, waitLimit, "/readyz 200 on "+in.base, func() bool {
+			code, _, _ := get(t, in.base+"/readyz")
+			return code == http.StatusOK
+		})
+	}
+	var leaders, linkers []int
+	for i, in := range ins {
+		if leads(t, in) {
+			leaders = append(leaders, i)
+		}
+		for _, r := range in.logs.find(t, firstStartMsg) {
+			if levelOf(r) != levelWarn || !strings.Contains(r["url"].(string), "#link=") {
+				t.Fatalf("link record: %v", r)
+			}
+			linkers = append(linkers, i)
+		}
+	}
+	if len(linkers) != 1 || len(leaders) != 1 || leaders[0] != linkers[0] {
+		t.Fatalf("link records from replicas %v, leaders %v; want one link from the one leader\nA:\n%s\nB:\n%s",
+			linkers, leaders, ins[0].logs.String(), ins[1].logs.String())
+	}
+	if n := queryInt(t, url, `select count(*) from identity.login_links`); n != 1 {
+		t.Fatalf("%d live sign-in links, want 1", n)
+	}
+}
+
+// The failed-token limit is the database's: 15 failures on A and 15 on B from one address lock it,
+// the 31st (on either) is 429 with Retry-After: 60, and the lock is audited once.
+func TestTwoReplicasShareTheTokenLock(t *testing.T) {
+	url := pgtest.StartURL(t)
+	cfg := replicaConfig(url, newKey(t))
+	cfg.TrustProxy = true // TrustProxyHops 1: the client address is X-Forwarded-For's last entry
+	ins := startReplicas(t, cfg, realModules, realModules)
+	const ip = "203.0.113.7"
+	bad := "sk_" + strings.Repeat("x", 43)
+	for _, in := range ins {
+		for i := range 15 {
+			if code, body, _ := mcpPost(t, in.base, bad, toolsList, "X-Forwarded-For", ip); code != http.StatusUnauthorized {
+				t.Fatalf("failure %d on %s: %d %s", i+1, in.base, code, body)
+			}
+		}
+	}
+	for _, in := range []*instance{ins[0], ins[1]} {
+		code, body, h := mcpPost(t, in.base, bad, toolsList, "X-Forwarded-For", ip)
+		if code != http.StatusTooManyRequests || h.Get("Retry-After") != "60" {
+			t.Fatalf("past 30 failures, on %s: %d Retry-After %q %s", in.base, code, h.Get("Retry-After"), body)
+		}
+	}
+	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.token_ip_locked' and ip = $1::inet`, ip); n != 1 {
+		t.Fatalf("%d auth.token_ip_locked records, want 1", n)
+	}
+	if n := queryInt(t, url, `select count(*) from platform.audit_log where action = 'auth.token_ip_locked'`); n != 1 {
+		t.Fatalf("%d auth.token_ip_locked records in all, want 1", n)
+	}
+}
+
+// A token the CLI created works on either replica.
+func TestATokenFromOneReplicaWorksOnTheOther(t *testing.T) {
+	cfg := replicaConfig(pgtest.StartURL(t), newKey(t))
+	ins := startReplicas(t, cfg, realModules, realModules)
+	token := createToken(t, cfg)
+	for _, in := range []*instance{ins[1], ins[0]} {
+		if code, body, _ := mcpPost(t, in.base, token, toolsList); code != http.StatusOK || !strings.Contains(string(body), `"search_tools"`) {
+			t.Fatalf("tools/list on %s: %d %s", in.base, code, body)
+		}
+	}
+}
+
+// When one replica stops, the other keeps serving: /readyz and /mcp.
+func TestAReplicaStoppingLeavesTheOtherServing(t *testing.T) {
+	cfg := replicaConfig(pgtest.StartURL(t), newKey(t))
+	ins := startReplicas(t, cfg, realModules, realModules)
+	token := createToken(t, cfg)
+	if code := ins[0].stop("SIGTERM"); code != 0 {
+		t.Fatalf("A exited %d; log:\n%s", code, ins[0].logs.String())
+	}
+	if code, body, _ := get(t, ins[1].base+"/readyz"); code != http.StatusOK {
+		t.Fatalf("B /readyz: %d %s", code, body)
+	}
+	if code, body, _ := mcpPost(t, ins[1].base, token, toolsList); code != http.StatusOK || !strings.Contains(string(body), `"search_tools"`) {
+		t.Fatalf("B tools/list: %d %s", code, body)
+	}
+}
+
+// A replica that joins while another leads runs no job, no sweep and no first start.
+func TestAJoiningReplicaRunsNothing(t *testing.T) {
+	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
+	var a, b counters
+	ina := startReplica(t, cfg, stubModule(&a, time.Millisecond))
+	ina.waitFor(msgLeaseAcquired)
+	inb := startReplica(t, cfg, stubModule(&b, time.Millisecond))
+	time.Sleep(5 * time.Second) //nolint:forbidigo // nothing must happen on B for 5 s
+	if j, s, f := b.jobs.Load(), b.sweeps.Load(), b.firstStarts.Load(); j != 0 || s != 0 || f != 0 {
+		t.Fatalf("the joining replica ran %d jobs, %d sweeps, %d first starts; log:\n%s", j, s, f, inb.logs.String())
+	}
+	if j, s, f := a.jobs.Load(), a.sweeps.Load(), a.firstStarts.Load(); j == 0 || s == 0 || f != 1 {
+		t.Fatalf("the leader ran %d jobs, %d sweeps, %d first starts", j, s, f)
+	}
+	if leads(t, inb) {
+		t.Fatalf("the joining replica leads; log:\n%s", inb.logs.String())
+	}
+}
+
+// A leader that stops gives the lease up: the other replica leads within its renewal period
+// (plus 1 s) and runs the jobs' at-start runs.
+func TestAStoppingLeaderHandsOver(t *testing.T) {
+	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
+	var a, b counters
+	ina := startReplica(t, cfg, stubModule(&a, time.Hour))
+	ina.waitFor(msgLeaseAcquired)
+	inb := startReplica(t, cfg, stubModule(&b, time.Hour))
+	if code := ina.stop("SIGTERM"); code != 0 {
+		t.Fatalf("A exited %d; log:\n%s", code, ina.logs.String())
+	}
+	if len(ina.logs.find(t, "leader: lease released")) != 1 {
+		t.Fatalf("A did not release the lease; log:\n%s", ina.logs.String())
+	}
+	stopped := time.Now()
+	eventually(t, replicaRenew+time.Second, "B leads and runs the job's at-start run", func() bool {
+		return leads(t, inb) && b.jobs.Load() == 1
+	})
+	t.Logf("B ran the at-start job %v after A stopped", time.Since(stopped))
+	if f := b.firstStarts.Load(); f != 1 {
+		t.Fatalf("B's first lead ran FirstStart %d times", f)
+	}
+}
+
+// A leader that dies (it stops renewing and never releases) is replaced only after its lease's
+// expires_at, and then within a renewal period.
+func TestAKilledLeaderIsReplacedAfterTheTTL(t *testing.T) {
+	url := pgtest.StartURL(t)
+	pool := poolOf(t, url)
+	cfg := baseConfig(url, newKey(t))
+	var a, b counters
+	ina := startReplica(t, cfg, func(o *Options) {
+		stubModule(&a, time.Hour)(o)
+		o.keepLease = true
+	})
+	ina.waitFor(msgLeaseAcquired)
+	inb := startReplica(t, cfg, stubModule(&b, time.Hour))
+	if code := ina.stop("SIGTERM"); code != 0 {
+		t.Fatalf("A exited %d; log:\n%s", code, ina.logs.String())
+	}
+	stopped := time.Now()
+	instanceA, _ := ina.logs.find(t, "starting")[0]["instance"].(string)
+	var holder string
+	var expires time.Time
+	var standing bool
+	if err := pool.QueryRow(context.Background(), `select holder, expires_at, expires_at > now() from platform.leases where name = 'leader'`).
+		Scan(&holder, &expires, &standing); err != nil {
+		t.Fatal(err)
+	}
+	if holder != instanceA || !standing {
+		t.Fatalf("after A died the lease is held by %q (A is %q), standing %v", holder, instanceA, standing)
+	}
+	// Until expires_at (on the database's clock) B must not lead: the job counter is read before
+	// the clock, so a run seen while the lease still stood was a run before it lapsed.
+	for {
+		ran := b.jobs.Load() > 0 || leads(t, inb)
+		var before bool
+		if err := pool.QueryRow(context.Background(), `select now() < $1`, expires).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		if !before {
+			break
+		}
+		if ran {
+			t.Fatalf("B led before A's lease expired; log:\n%s", inb.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // polling the database's clock
+	}
+	eventually(t, time.Until(stopped.Add(replicaTTL+replicaRenew+time.Second)), "B leads after the lease lapsed", func() bool {
+		return leads(t, inb) && b.jobs.Load() == 1
+	})
+	t.Logf("B ran the at-start job %v after A died", time.Since(stopped))
+}

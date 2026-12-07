@@ -74,6 +74,9 @@ type Options struct {
 	callsGrace      time.Duration          // replaces callsGrace when > 0
 	// The leader lease's timings; zero means leader.TTL, leader.RenewEvery and leader.TrustFor.
 	leaseTTL, leaseRenew, leaseTrust time.Duration
+	// keepLease makes the shutdown keep the leader lease instead of giving it up, as a killed
+	// process would: it lapses after its TTL.
+	keepLease bool
 }
 
 // Signal is the cancellation cause of the context given to Run when the process got a signal; its

@@ -142,6 +142,10 @@ func Run(ctx context.Context, o Options) int {
 		return stopBeforeServing(ctx, logger, pool, asm.closers)
 	}
 	stopWorker := startOutbox(logger, pool, asm.handlers, asm.sweep, elector.IsLeader)
+	release := elector.Release
+	if o.keepLease {
+		release = func(context.Context) {}
+	}
 
 	ln := o.listener
 	if ln == nil {
@@ -151,14 +155,14 @@ func Run(ctx context.Context, o Options) int {
 		logging.Fatal(logger, "cannot listen on port "+strconv.Itoa(cfg.Port), logging.ErrAttr(err))
 		limit, cancel := context.WithTimeout(context.Background(), shutdownLimitOf(o))
 		defer cancel()
-		_ = stopAllThenClose(limit, []func(context.Context) error{releasingAfter(elector, stopWorker)}, asm.closers)
+		_ = stopAllThenClose(limit, []func(context.Context) error{releasingAfter(release, stopWorker)}, asm.closers)
 		pool.Close()
 		return 1
 	}
 
 	// The election (and with it the jobs) runs once the port is open.
 	stopElection := startElection(elector, logger, firstStart, asm.jobs)
-	stops := []func(context.Context) error{releasingAfter(elector, stopElection, stopWorker)}
+	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 	var metricsServed chan error
 	if reg != nil {
 		mln, err := metricsListenerOf(o, cfg.MetricsPort)
@@ -523,14 +527,15 @@ func startElection(e *leader.Elector, logger *slog.Logger, firstStart func(conte
 }
 
 // releasingAfter stops the election and the worker at once and, once both have returned, gives
-// the lease up so another replica can take it at once. When a stop fails (a job or a delivery is
-// still running) the lease is kept: it lapses by itself after its TTL.
-func releasingAfter(e *leader.Elector, stops ...func(context.Context) error) func(context.Context) error {
+// the lease up (release: the elector's Release) so another replica can take it at once. When a
+// stop fails (a job or a delivery is still running) the lease is kept: it lapses by itself after
+// its TTL.
+func releasingAfter(release func(context.Context), stops ...func(context.Context) error) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if err := stopAll(ctx, stops...); err != nil {
 			return err
 		}
-		e.Release(ctx)
+		release(ctx)
 		return nil
 	}
 }
