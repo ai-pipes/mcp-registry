@@ -169,7 +169,7 @@ func (l *licence) command(ctx context.Context, cio app.CLIIO, args []string) err
 // logStart writes the start-up record: info `licence valid` with the customer and expiry; warn in
 // the grace (the licence still counts) with the end of the grace; otherwise warn
 // `licence <status>: running as the core edition` with the reason. While the licence counts, more
-// enabled people than seats is one more warn; a failed count is an error record without its text.
+// enabled people who signed in than seats is one more warn; a failed count is an error record without its text.
 func (l *licence) logStart(ctx context.Context, logger *slog.Logger) {
 	s := l.status()
 	exp := l.claims.ExpiresAt.Format(time.RFC3339)

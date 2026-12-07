@@ -56,7 +56,7 @@ OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRE
 
 #### Switching to OIDC later
 
-`local-admin` and every person created with `create-user` remain as they are. OIDC people are matched by the provider's `sub`; a local person whose `sub` equals a provider `sub` becomes that provider account and keeps its `sk_` tokens and stored service connections. After enabling OIDC, disable `local-admin` and other locally created people (Users page), or create local people with the provider's real `sub` from the start.
+`local-admin` and every person created with `create-user` remain as they are. OIDC people are matched by the provider's `sub` (or the claim `OIDC_SUBJECT_CLAIM` names: use an immutable identifier the provider never reassigns, `sub` or `oid` on Microsoft Entra ID, never `email` or `preferred_username`, which can be edited or reassigned and would let one account take over another); a local person whose `sub` equals a provider `sub` becomes that provider account and keeps its `sk_` tokens and stored service connections. After enabling OIDC, disable `local-admin` and other locally created people (Users page), or create local people with the provider's real `sub` from the start.
 
 ### Quick start compose file
 

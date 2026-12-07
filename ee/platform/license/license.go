@@ -30,7 +30,7 @@ var (
 	ErrUnsupportedVersion = errors.New("licence key: unsupported version")
 )
 
-// Claims is what a valid key grants: whose it is, how many seats (enabled people, service
+// Claims is what a valid key grants: whose it is, how many seats (enabled people who signed in, service
 // accounts excluded), which features, from when until when, and whether it is a trial.
 type Claims struct {
 	KeyID, Customer     string
