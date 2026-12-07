@@ -179,3 +179,27 @@ func TestUserSummaryCarriesTheDirectoryFlags(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// create-user without a flag on a linked person: the role follows the stored groups under the
+// current policy, and the directory's suspension is neither lifted nor recorded as lifted.
+func TestProvisionUserOfADirectoryManagedPersonFollowsThePolicyAndKeepsTheSuspension(t *testing.T) {
+	f := newFixture()
+	at := f.Clock.Now().Add(-time.Hour)
+	f.seed(domain.User{
+		ID: "m", OIDCSub: "sub-m", Name: "m", Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin,
+		DirectoryManaged: true, DirectoryActive: true, AccessSuspendedAt: &at,
+	})
+	res, err := app.ProvisionUser(ctx, f.Deps, app.ProvisionInput{Sub: "sub-m", Name: "Other", Role: app.RoleKeep})
+	if err != nil || res.Role != domain.RoleMember {
+		t.Fatalf("%+v %v", res, err)
+	}
+	u := f.Store.userByID("m")
+	if u.Role != domain.RoleMember || u.AccessSuspendedAt == nil || !u.AccessSuspendedAt.Equal(at) {
+		t.Fatalf("stored %+v", u)
+	}
+	for _, e := range f.lastWrite(t).Audit {
+		if e.Action == "auth.access_restored" {
+			t.Fatalf("records %+v", f.lastWrite(t).Audit)
+		}
+	}
+}

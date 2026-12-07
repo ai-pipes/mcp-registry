@@ -573,3 +573,43 @@ func TestCompleteOIDCLoginRefusesADirectoryManagedPersonOutsideTheLoginGroupWith
 		t.Fatalf("audit %+v", entries)
 	}
 }
+
+// A linked admin whose stored groups no longer hold the admin group of the current policy signs in
+// as a member, and the change is recorded as at any sign-in.
+func TestCompleteOIDCLoginOfADirectoryManagedPersonFollowsTheCurrentPolicy(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{
+		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users", "old-admins"},
+		Role: domain.RoleAdmin, DirectoryManaged: true, DirectoryActive: true,
+	})
+	if _, _, err := oidcLogin(t, f, claims("mcp-admins"), "/"); err != nil {
+		t.Fatal(err)
+	}
+	if u := onlyUser(t, f); u.Role != domain.RoleMember || !slices.Equal(u.Groups, []string{"mcp-users", "old-admins"}) {
+		t.Fatalf("stored %+v", u)
+	}
+	changed := f.Audit.Actions("user.role_changed")
+	if len(changed) != 1 || changed[0].Meta["from"] != "admin" || changed[0].Meta["to"] != "member" {
+		t.Fatalf("user.role_changed %+v", changed)
+	}
+}
+
+// The directory owns a linked person's suspension: a sign-in neither lifts it nor records a lift;
+// it is refused before anything is written.
+func TestCompleteOIDCLoginKeepsADirectoryManagedPersonsSuspension(t *testing.T) {
+	f := newFixture()
+	at := f.Clock.Now().Add(-time.Hour)
+	f.seed(domain.User{
+		ID: "m", OIDCSub: "sub-1", Name: "Directory Name", Groups: []string{"mcp-users"},
+		Role: domain.RoleMember, DirectoryManaged: true, DirectoryActive: true, AccessSuspendedAt: &at,
+	})
+	_, _, err := oidcLogin(t, f, claims("mcp-users"), "/")
+	_ = wantCode(t, err, domain.CodeNotAllowed)
+	u := onlyUser(t, f)
+	if u.AccessSuspendedAt == nil || !u.AccessSuspendedAt.Equal(at) || u.LastLoginAt != nil || len(f.Store.sessions) != 0 || len(f.Store.writes) != 0 {
+		t.Fatalf("stored %+v, writes %+v", u, f.Store.writes)
+	}
+	if n := len(f.Audit.Actions("auth.access_restored")); n != 0 {
+		t.Fatalf("access_restored %d", n)
+	}
+}

@@ -252,12 +252,13 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 			}
 			next := *u
 			// As the store's upsert: what the directory owns of a directory-managed person stays.
+			next.Role = in.Role
 			if !u.DirectoryManaged {
-				next.Name, next.Email, next.Role = in.Claims.Name, in.Claims.Email, in.Role
+				next.Name, next.Email = in.Claims.Name, in.Claims.Email
 				next.Groups = slices.Clone(in.Claims.Groups)
+				next.AccessSuspendedAt = nil
 			}
 			next.LastLoginAt = &at
-			next.AccessSuspendedAt = nil
 			if err := r.s.commit("users.upsertFromLogin", auditOf(audit, app.UpsertedUser{User: next})); err != nil {
 				return app.UpsertedUser{}, err
 			}

@@ -212,7 +212,8 @@ type ProvisionResult struct {
 // existing person keeps their id, email and other groups, and a disabled person stays disabled. The
 // sub of a service account is refused (service_account). For a directory-managed person a role
 // flag is refused (directory_managed) and nothing the provider owns is changed (the upsert keeps
-// name, email, groups and role).
+// name, email, groups and the suspension; the role is the one the current policy gives the stored
+// groups).
 // Like the first login it stamps last_login_at with now, for an existing person too. Then the
 // person joins in.LocalGroups (joinLocalGroups); a bad group name is refused before anything is
 // written.
@@ -242,6 +243,10 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		return ProvisionResult{}, domain.Err(domain.CodeDisabled, "account is disabled")
 	}
 	groups, role := domain.PlanProvision(existing, in.Role, deps.Policy)
+	if existing != nil && existing.DirectoryManaged {
+		// The role follows the directory's groups under the current policy, as at a sign-in.
+		role = domain.DirectoryRole(existing.Groups, deps.Policy)
+	}
 	var email *string
 	if existing != nil {
 		email = existing.Email
@@ -257,7 +262,7 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 			Action: "user.provision",
 			Target: ptr(stored.User.ID),
 			Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
-		}}, existing, viaCLI)
+		}}, liftable(existing), viaCLI)
 	})
 	if err != nil {
 		return ProvisionResult{}, err

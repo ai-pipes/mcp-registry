@@ -132,8 +132,8 @@ func TestThePlainDisableOfALinkedPersonIsABlock(t *testing.T) {
 	}
 }
 
-// A linked person's sign-in keeps the directory's name, email, groups and role; only the sign-in
-// time and the lift of a suspension are written.
+// A linked person's sign-in keeps the directory's name, email, groups and suspension; the sign-in
+// time and the role the use case gives are written.
 func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	ctx := context.Background()
 	f, d, _ := linkedFixture(t)
@@ -146,21 +146,29 @@ func TestUpsertFromLoginKeepsWhatTheDirectoryOwns(t *testing.T) {
 	}
 	other := "[EMAIL_REDACTED]"
 	at := t0.Add(time.Hour)
+	suspended := t0.Add(time.Minute)
+	for _, id := range []string{f.u.ID, f.o.ID} {
+		must(f.a.Users.SuspendAccess(ctx, id, suspended, nil))
+	}
+	// The role is written as the use case gives it (the current policy on the stored groups); the
+	// directory's suspension stays.
 	got := must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: f.u.OIDCSub, Name: "Claim Name", Email: &other, Groups: []string{"mcp-admins"}},
 		Role:   domain.RoleAdmin, At: at,
 	}, nil))
 	u := got.User
 	if got.Inserted || u.Name != "Directory Name" || *u.Email != email || !slices.Equal(u.Groups, []string{"mcp-users", "dev"}) ||
-		u.Role != domain.RoleMember || u.LastLoginAt == nil || !u.LastLoginAt.Equal(at) {
+		u.Role != domain.RoleAdmin || u.LastLoginAt == nil || !u.LastLoginAt.Equal(at) ||
+		u.AccessSuspendedAt == nil || !u.AccessSuspendedAt.Equal(suspended) {
 		t.Fatalf("stored %+v", u)
 	}
-	// An unlinked person is refreshed from the claim as before.
+	// An unlinked person is refreshed from the claim and lifted as before.
 	u = must(f.a.Users.UpsertFromLogin(ctx, app.UpsertLogin{
 		Claims: domain.OIDCClaims{Sub: f.o.OIDCSub, Name: "Claim Name", Email: &other, Groups: []string{"mcp-admins"}},
 		Role:   domain.RoleAdmin, At: at,
 	}, nil)).User
-	if u.Name != "Claim Name" || *u.Email != other || u.Role != domain.RoleAdmin || !slices.Equal(u.Groups, []string{"mcp-admins"}) {
+	if u.Name != "Claim Name" || *u.Email != other || u.Role != domain.RoleAdmin || !slices.Equal(u.Groups, []string{"mcp-admins"}) ||
+		u.AccessSuspendedAt != nil {
 		t.Fatalf("unlinked %+v", u)
 	}
 }

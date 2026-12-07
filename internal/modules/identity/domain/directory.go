@@ -123,10 +123,8 @@ func sameEmail(a, b *string) bool {
 func PlanDirectoryGroups(u User, groups []string, policy GroupPolicy, now time.Time) (User, []AuditFact) {
 	before := u
 	_, hadAccess := AccessFor(u.Groups, policy)
-	role, ok := AccessFor(groups, policy)
-	if !ok {
-		role = RoleMember
-	}
+	_, ok := AccessFor(groups, policy)
+	role := DirectoryRole(groups, policy)
 	u.Groups = CopyGroups(groups)
 	u.Role = role
 	facts := LoginChanges(&before, u)
@@ -197,14 +195,25 @@ func PlanBlock(u User, blocked bool) (User, ActiveChange) {
 
 // SignInAccess is the group policy's verdict on a sign-in whose claim carries claimGroups, for the
 // person existing as stored (nil: unknown). A directory-managed person is judged on their stored
-// groups and keeps their stored role: the claim's groups are ignored, the directory owns them.
-// Anyone else is judged on the claim (AccessFor).
+// groups under the current policy, and the role is what that policy gives them now (a stored role
+// is never trusted: the policy may have changed since the directory wrote it); the claim's groups
+// are ignored, the directory owns them. A directory-managed person whose access is suspended is
+// refused: the directory lifts its own suspensions. Anyone else is judged on the claim (AccessFor).
 func SignInAccess(existing *User, claimGroups []string, policy GroupPolicy) (Role, bool) {
 	if existing == nil || !existing.DirectoryManaged {
 		return AccessFor(claimGroups, policy)
 	}
-	if _, ok := AccessFor(existing.Groups, policy); !ok {
+	if existing.AccessSuspendedAt != nil {
 		return "", false
 	}
-	return existing.Role, true
+	return AccessFor(existing.Groups, policy)
+}
+
+// DirectoryRole is the role the policy gives a directory-managed person's groups: admin with the
+// admin group, else member (also without access, which the login group decides).
+func DirectoryRole(groups []string, policy GroupPolicy) Role {
+	if role, ok := AccessFor(groups, policy); ok {
+		return role
+	}
+	return RoleMember
 }

@@ -76,8 +76,10 @@ type OIDCLoginResult struct {
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
 // when the person read before the upsert was suspended. A directory-managed person (SCIM) is judged
-// on their stored groups and keeps their stored role, name, email and groups whatever the claim
-// says (domain.SignInAccess; the upsert keeps them), and their refusal suspends nothing.
+// on their stored groups under the current policy, which gives the role the sign-in writes, and
+// keeps their stored name, email, groups and suspension whatever the claim says
+// (domain.SignInAccess; the upsert keeps them); a suspended one is refused, and their refusal
+// suspends nothing (the directory suspends and restores them).
 // The upsert's transaction also records what
 // the sign-in changed: user.create for a new person, user.role_changed and user.groups_changed for
 // a known one (loginChanges), before auth.access_restored; auth.login follows with the session.
@@ -169,7 +171,7 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	now := deps.Clock.Now()
 	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
 		func(stored UpsertedUser) []kernel.AuditEntry {
-			return withRestored(loginChanges(existing, stored), existing, "oidc")
+			return withRestored(loginChanges(existing, stored), liftable(existing), "oidc")
 		})
 	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
 		// A service account of this sub was created after FindBySub: refused as above, without
@@ -251,6 +253,15 @@ func withRestored(entries []kernel.AuditEntry, before *domain.User, via string) 
 		entry.ActorID, entry.Target = nil, ptr(before.ID)
 	}
 	return append(entries, entry)
+}
+
+// liftable is before as far as a sign-in or create-user may lift its suspension: nil for a
+// directory-managed person, whose suspension only the directory lifts (the upsert keeps it).
+func liftable(before *domain.User) *domain.User {
+	if before != nil && before.DirectoryManaged {
+		return nil
+	}
+	return before
 }
 
 // viaCLI is the via of what an operator's command did (create-user).

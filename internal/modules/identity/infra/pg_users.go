@@ -57,7 +57,8 @@ func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.U
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
 // created_at, and clears access_suspended_at in the same statement. A directory-managed person keeps
-// name, email, groups and role (the directory's): only the sign-in time and the lift change. The row of a service account is
+// name, email, groups and access_suspended_at (the directory's: only it lifts its suspensions); their
+// role is written as given (the use cases derive it from the stored groups and the current policy). The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
 // refused here): no row comes back, which is the service_account refusal, and nothing is written.
 // The audit records built from the stored row go in the same transaction. Inserted is (xmax = 0)
@@ -74,9 +75,9 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
         set name = case when identity.users.directory_managed then identity.users.name else excluded.name end,
             email = case when identity.users.directory_managed then identity.users.email else excluded.email end,
             groups = case when identity.users.directory_managed then identity.users.groups else excluded.groups end,
-            role = case when identity.users.directory_managed then identity.users.role else excluded.role end,
+            role = excluded.role,
             last_login_at = excluded.last_login_at,
-            access_suspended_at = null
+            access_suspended_at = case when identity.users.directory_managed then identity.users.access_suspended_at else null end
         where identity.users.kind = 'person'
       returning `+userColumns+`, (xmax = 0)`,
 			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))

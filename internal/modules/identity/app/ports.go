@@ -170,9 +170,10 @@ type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
 	// UpsertFromLogin creates the person or refreshes name, email, groups and role (a
-	// directory-managed person keeps all four: the directory's); it never touches Disabled, and it never changes a service account: that sub is a
+	// directory-managed person keeps name, email, groups and AccessSuspendedAt: the directory's;
+	// their role is written as given); it never touches Disabled, and it never changes a service account: that sub is a
 	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
-	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
+	// It clears AccessSuspendedAt (not a directory-managed person's) in the same statement, so a sign-in lifts a suspension with no window.
 	// audit is called with the stored row and whether it was inserted (not for the
 	// service_account refusal).
 	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[UpsertedUser]) (UpsertedUser, error)

@@ -256,6 +256,15 @@ func TestSignInAccess(t *testing.T) {
 	if role, ok := domain.SignInAccess(linked, claim, dirPolicy); !ok || role != domain.RoleMember {
 		t.Fatalf("linked: %v %v", role, ok)
 	}
+	// The role follows the stored groups under the current policy, never a stale stored role.
+	stale := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-users", "old-admins"}, Role: domain.RoleAdmin}
+	if role, ok := domain.SignInAccess(stale, claim, dirPolicy); !ok || role != domain.RoleMember {
+		t.Fatalf("stale admin: %v %v", role, ok)
+	}
+	promoted := &domain.User{DirectoryManaged: true, Groups: []string{"mcp-admins"}, Role: domain.RoleMember}
+	if role, ok := domain.SignInAccess(promoted, nil, dirPolicy); !ok || role != domain.RoleAdmin {
+		t.Fatalf("admin group: %v %v", role, ok)
+	}
 	outside := &domain.User{DirectoryManaged: true, Groups: []string{"dev"}, Role: domain.RoleMember}
 	if _, ok := domain.SignInAccess(outside, claim, dirPolicy); ok {
 		t.Fatal("linked outside the login group let in by the claim")
