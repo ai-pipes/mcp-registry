@@ -67,7 +67,22 @@ func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 	return b.String()
 }
 
-// UsageErr is a bad invocation: `error: <msg>`, the usage text, exit 2.
+// msgEveryCommandHint ends the usage of one command: how to see the usage of every command (an
+// unknown command prints it).
+const msgEveryCommandHint = `Run "mcp-registry help" to see every command.`
+
+// invocationUsage is the usage printed after a bad invocation of the command name: a known
+// command's own usage and msgEveryCommandHint (decided cli-own-usage); for an unknown command or
+// none, the usage of every command. The one place that chooses which usage a refusal prints.
+func invocationUsage(cmds map[string]CLICommand, registered []string, name string) string {
+	c, ok := cmds[name]
+	if !ok {
+		return usageOrdered(cmds, registered)
+	}
+	return "Usage: mcp-registry\n" + c.Usage + msgEveryCommandHint + "\n"
+}
+
+// UsageErr is a bad invocation: `error: <msg>`, the command's usage, exit 2.
 type UsageErr struct{ Msg string }
 
 func (e *UsageErr) Error() string { return e.Msg }
@@ -85,7 +100,8 @@ func (e *CommandErr) Error() string { return e.Msg }
 func CommandError(msg string) error { return &CommandErr{Msg: msg} }
 
 // exitFor maps what a command returned to what the operator sees and the exit code, mirroring
-// runCli in v1.0.1:apps/server/src/platform/cli-commands.ts: a usage error is exit 2 with the usage, a command error and a domain
+// runCli in v1.0.1:apps/server/src/platform/cli-commands.ts: a usage error is exit 2 with the usage (the command's own,
+// invocationUsage), a command error and a domain
 // error are exit 1. Any other error is `error: unexpected failure` and exit 1: the TypeScript CLI
 // lets it escape as a stack trace, this one never prints the text of an unexpected error (it may
 // quote values).
@@ -157,7 +173,7 @@ type CLIOptions struct {
 // (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts, with
 // the enterprise guard added: the configuration (already loaded by the caller), the pool, the
 // enterprise downgrade guard (core only; before any migration), the migrations, then the command is
-// looked up (an unknown one is exit 2 with the usage), the key guard (read-only; a mismatch is one
+// looked up (an unknown one is exit 2 with the usage of every command), the key guard (read-only; a mismatch is one
 // `warning:` line on stderr and the command still runs), and the command. The CLI never starts the
 // HTTP server, the outbox worker, the scheduler or FirstStart, and closes the pool before it
 // returns. Logs go to stderr at warn and above, command output to stdout.
@@ -222,7 +238,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 			// The name is printed raw between double quotes, as the TypeScript template string does.
 			reason = `unknown command "` + name + `"`
 		}
-		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageOrdered(asm.commands, asm.commandOrder))
+		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+invocationUsage(asm.commands, asm.commandOrder, name))
 		return 2
 	}
 
@@ -244,7 +260,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		stdin = strings.NewReader("")
 	}
 	cio := CLIIO{Stdin: stdin, Stdout: o.Stdout, Stderr: o.Stderr, Env: o.Env, Terminal: terminalOf(stdin)}
-	return runCommand(ctx, command, cio, args, logger, usageOrdered(asm.commands, asm.commandOrder))
+	return runCommand(ctx, command, cio, args, logger, invocationUsage(asm.commands, asm.commandOrder, name))
 }
 
 // closeModules runs the modules' closers after a command; a failure is logged and does not change

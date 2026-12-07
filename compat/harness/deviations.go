@@ -22,7 +22,8 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds three deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard and migrations-2-6. The earlier ones are
+// The registry holds four deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6 and cli-own-usage. The earlier ones are
 // the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -59,6 +60,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevEEDowngradeGuard,
 		Description: "a database whose enterprise restrictions are active (ee_platform.restrictions.active): the reference does not look at the table and starts -> the image under test refuses (exit 1, one fatal record) unless ALLOW_EE_DOWNGRADE=true, then starts with one warn record",
 	},
+	{
+		ID:          DevCLIOwnUsage,
+		Description: "a known command given wrong arguments (exit 2): the reference prints the usage of every command after the error line -> the image under test prints only that command's usage and one line telling how to see every command",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -71,6 +76,10 @@ const (
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.
 	DevMigrations26 Deviation = "migrations-2-6"
+	// DevCLIOwnUsage: owner decision of 2026-12-07 (asked for directly by the owner): a known command
+	// given wrong arguments prints only its own usage and one hint line, not every command's. An
+	// unknown command or none still prints every command's usage. Exit codes are unchanged.
+	DevCLIOwnUsage Deviation = "cli-own-usage"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

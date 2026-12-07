@@ -167,6 +167,10 @@ func TestCLIMapsTheErrorsACommandReturns(t *testing.T) {
 		if r.code != tc.code || r.stdout != "" || (tc.cmd != "boom" && !strings.HasPrefix(r.stderr, tc.stderr)) || (tc.code == 1 && tc.cmd != "boom" && r.stderr != tc.stderr) || (tc.cmd == "boom" && !strings.HasSuffix(r.stderr, tc.stderr)) {
 			t.Errorf("%s: %+v, want %d %q", tc.cmd, r, tc.code, tc.stderr)
 		}
+		// A known command's bad arguments print its own usage, not every command's (cli-own-usage).
+		if tc.cmd == "bad-args" && (strings.Contains(r.stderr, "--version") || !strings.HasSuffix(r.stderr, msgEveryCommandHint+"\n")) {
+			t.Errorf("bad-args printed another usage: %q", r.stderr)
+		}
 	}
 }
 

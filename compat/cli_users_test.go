@@ -264,12 +264,12 @@ func TestCLICreateUser(t *testing.T) {
 		}
 		for _, c := range cases {
 			r := s.CLI(t, "", c.args...)
-			cliExpectUsage(t, c.name, r)
+			cliExpectUsage(t, s, "create-user", c.name, r)
 			cliGolden(t, s, c.golden, r, 2, missing, "<SUB>")
 		}
 		// An unknown flag is refused too; the wording is node's, so only the shape is pinned.
 		r := s.CLI(t, "", "create-user", "--sub", missing, "--name", "x", "--bogus")
-		cliExpectUsage(t, "an unknown flag", r)
+		cliExpectUsage(t, s, "create-user", "an unknown flag", r)
 		if n := countSQL(t, s, `select count(*) from identity.users`); n != before {
 			t.Fatalf("a refused invocation changed the number of people: %d -> %d", before, n)
 		}
@@ -384,10 +384,10 @@ func TestCLICreateToken(t *testing.T) {
 		cliGolden(t, s, "create-token-disabled", disabled, 1)
 
 		noName := s.CLI(t, "", "create-token", sub)
-		cliExpectUsage(t, "create-token without --name", noName)
+		cliExpectUsage(t, s, "create-token", "create-token without --name", noName)
 		cliGolden(t, s, "create-token-missing-name", noName, 2)
 		noSub := s.CLI(t, "", "create-token", "--name", "x")
-		cliExpectUsage(t, "create-token without a sub", noSub)
+		cliExpectUsage(t, s, "create-token", "create-token without a sub", noSub)
 		cliGolden(t, s, "create-token-missing-sub", noSub, 2)
 		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
 			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
@@ -624,10 +624,10 @@ func TestCLILoginLink(t *testing.T) {
 			t.Fatalf("a link was stored for a disabled person")
 		}
 		none := s.CLI(t, "", "login-link")
-		cliExpectUsage(t, "login-link without a sub", none)
+		cliExpectUsage(t, s, "login-link", "login-link without a sub", none)
 		cliGolden(t, s, "login-link-missing-sub", none, 2)
 		two := s.CLI(t, "", "login-link", sub, "extra")
-		cliExpectUsage(t, "login-link with two arguments", two)
+		cliExpectUsage(t, s, "login-link", "login-link with two arguments", two)
 		cliGolden(t, s, "login-link-two-arguments", two, 2, sub, "<SUB>")
 	})
 }
