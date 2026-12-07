@@ -62,6 +62,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash scripts/smoke.sh
+      # The same box with a second replica on the one database: shared limiters, one leader.
+      - run: SMOKE_REPLICAS=2 bash scripts/smoke.sh
 
   quickstart:
     needs: verify
