@@ -184,15 +184,26 @@ func objectsOf(v any, attr string) ([]map[string]any, error) {
 }
 
 // field reads a key of a decoded object by its name in any case (SCIM attribute names are case
-// insensitive).
+// insensitive); nil when absent.
 func field(obj map[string]any, name string) any {
-	if v, ok := obj[name]; ok {
-		return v
-	}
-	for k, v := range obj {
-		if strings.EqualFold(k, name) {
-			return v
-		}
+	if k, ok := fieldKey(obj, name); ok {
+		return obj[k]
 	}
 	return nil
+}
+
+// fieldKey is the key of obj that field reads for name: the exact name, else the first key in
+// byte order that equals it without case, so an object holding several spellings is read the
+// same way every time.
+func fieldKey(obj map[string]any, name string) (string, bool) {
+	if _, ok := obj[name]; ok {
+		return name, true
+	}
+	found, ok := "", false
+	for k := range obj {
+		if strings.EqualFold(k, name) && (!ok || k < found) {
+			found, ok = k, true
+		}
+	}
+	return found, ok
 }

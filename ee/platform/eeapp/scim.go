@@ -60,7 +60,10 @@ func scimSettingsOf(env map[string]string) (scimSettings, error) {
 	return s, nil
 }
 
-// scimExtension is the SCIM module (SCIM=on). Whether lic allows scim is judged once, while the
+// scimExtension is the SCIM module, whatever SCIM says. With SCIM off it is the token commands
+// only (they touch only ee_scim, through the module's own pool, which opens only when one runs):
+// no route, no reserved path, no record, the directory mode off; an operator creates the token
+// first and then turns SCIM on. With SCIM=on, whether lic allows scim is judged once, while the
 // modules are built (the start, and every CLI run):
 //
 //   - allowed: the routes of /scim/v2 (Users, Groups, discovery) behind the SCIM bearer guard and then the
@@ -82,6 +85,9 @@ func scimExtension(s scimSettings, lic *license.License) app.Extension {
 		d.People = core.Identity
 		d.GroupName = s.groupName
 		m := app.Module{Commands: scimCommands(d), Closers: []func(context.Context) error{pool.Close}}
+		if !s.on {
+			return m
+		}
 		clock := rt.Clock
 		if !lic.Allows(scimFeature, clock.Now()) {
 			logger := rt.Logger

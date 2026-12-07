@@ -56,20 +56,25 @@ func TestSCIMSettings(t *testing.T) {
 	}
 }
 
-// SCIM=off adds nothing; SCIM=on adds the scim module after the licence's.
-func TestSCIMIsAnExtensionOnlyWhenOn(t *testing.T) {
-	if ext, err := Edition().Extensions(map[string]string{"SCIM": "off"}); err != nil || len(ext) != 1 {
-		t.Fatalf("off: %d (%v)", len(ext), err)
-	}
-	if ext, err := Edition().Extensions(map[string]string{"SCIM": "on"}); err != nil || len(ext) != 2 {
-		t.Fatalf("on: %d (%v)", len(ext), err)
+// The scim module is there whatever SCIM says, after the licence's: with SCIM off it carries
+// only the token commands, so an operator can create the token before turning SCIM on.
+func TestTheSCIMModuleIsAlwaysThere(t *testing.T) {
+	for _, v := range []string{"", "off", "on"} {
+		if ext, err := Edition().Extensions(map[string]string{"SCIM": v}); err != nil || len(ext) != 2 {
+			t.Fatalf("SCIM=%q: %d (%v)", v, len(ext), err)
+		}
 	}
 }
 
 // buildSCIM builds the scim module of SCIM=on with the licence key over a fresh identity service.
 func buildSCIM(t *testing.T, key string, logs io.Writer) (app.Module, *identity.Service) {
 	t.Helper()
-	env := map[string]string{"SCIM": "on"}
+	return buildSCIMWith(t, map[string]string{"SCIM": "on"}, key, logs)
+}
+
+// buildSCIMWith builds the scim module of env with the licence key over a fresh identity service.
+func buildSCIMWith(t *testing.T, env map[string]string, key string, logs io.Writer) (app.Module, *identity.Service) {
+	t.Helper()
 	if key != "" {
 		env["LICENSE_KEY"] = key
 	}
@@ -83,6 +88,35 @@ func buildSCIM(t *testing.T, key string, logs io.Writer) (app.Module, *identity.
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
 	}
 	return ext[1](rt, app.Core{Identity: id}), id
+}
+
+// SCIM=off (or unset), whatever the licence: the three token commands and the pool's closer only;
+// no route, no reserved path, directory mode off and no record.
+func TestSCIMOffHasOnlyTheTokenCommands(t *testing.T) {
+	for name, key := range map[string]string{
+		"no key": "",
+		"scim":   testLicence(t, time.Now().Add(time.Hour), false, "scim"),
+	} {
+		for _, v := range []string{"", "off"} {
+			var logs bytes.Buffer
+			m, id := buildSCIMWith(t, map[string]string{"SCIM": v}, key, &logs)
+			if len(m.Routes) != 0 || len(m.Prefixes) != 0 || len(m.Reserved) != 0 || id.DirectoryModeOn() {
+				t.Errorf("%s SCIM=%q: routes %d prefixes %d reserved %v directory mode %v", name, v, len(m.Routes), len(m.Prefixes), m.Reserved, id.DirectoryModeOn())
+			}
+			if got := commandNames(m); !slices.Equal(got, []string{"create-scim-token", "list-scim-tokens", "revoke-scim-token"}) || len(m.Closers) != 1 {
+				t.Errorf("%s SCIM=%q: commands %v closers %d", name, v, got, len(m.Closers))
+			}
+			if m.BeforeServing != nil || m.FirstStart != nil || len(m.Jobs) != 0 {
+				t.Errorf("%s SCIM=%q: a hook", name, v)
+			}
+			if err := m.Closers[0](context.Background()); err != nil {
+				t.Errorf("closing a pool never opened: %v", err)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("%s SCIM=%q: %s", name, v, logs.String())
+			}
+		}
+	}
 }
 
 func commandNames(m app.Module) []string {

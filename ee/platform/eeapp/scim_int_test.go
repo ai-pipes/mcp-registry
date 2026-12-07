@@ -540,18 +540,34 @@ func TestSCIMWithoutTheFeatureIsOff(t *testing.T) {
 	}
 }
 
-// SCIM=off: nothing at all, not even the commands.
-func TestSCIMOffAddsNothing(t *testing.T) {
+// SCIM=off: the token commands only (an operator creates the token before turning SCIM on), no
+// route, no reserved path, no record, directory mode off.
+func TestSCIMOffServesOnlyTheTokenCommands(t *testing.T) {
 	s := newEEStack(t, map[string]string{"SCIM": "off", "LICENSE_KEY": testLicence(t, time.Now().Add(365*24*time.Hour), false, "scim")}, nil)
 	s.serve()
-	if code, _, errOut := s.cli("create-scim-token", "--name", "idp"); code != 2 || !strings.Contains(errOut, `unknown command "create-scim-token"`) {
-		t.Errorf("create-scim-token: %d %q", code, errOut)
+	token := s.mustCLI("create-scim-token", "--name", "idp")
+	if n := s.auditCount("scim.token_create", "cli"); n != 1 {
+		t.Errorf("scim.token_create via cli: %d", n)
 	}
-	if code, _, _ := s.request("GET", "/scim/v2/Users", "", "Accept", "application/scim+json"); code != 404 {
-		t.Errorf("/scim/v2/Users: %d", code)
+	if code, out, _ := s.cli("list-scim-tokens"); code != 0 || !strings.HasPrefix(out, "idp\tcreated ") {
+		t.Errorf("list-scim-tokens: %d %q", code, out)
+	}
+	code, body, _ := s.request("GET", "/scim/v2/Users", "", "Accept", "application/scim+json", "Authorization", "Bearer "+token)
+	if code != 404 || body != "Not found" {
+		t.Errorf("/scim/v2/Users: %d %q", code, body)
+	}
+	if code, body, _ := s.request("GET", "/scim/v2/Users", "", "Accept", "text/html"); code != 200 || body != shell {
+		t.Errorf("a browser: %d %q", code, body)
 	}
 	if strings.Contains(s.logs.String(), "scim:") {
 		t.Errorf("a scim record: %s", s.logs.String())
+	}
+	// Directory mode is off: create-user sets anyone's role as in the core.
+	if code, _, errOut := s.cli("create-user", "--sub", "x", "--name", "x", "--admin"); code != 0 {
+		t.Errorf("create-user: %d %q", code, errOut)
+	}
+	if code, _, _ := s.cli("revoke-scim-token", "--name", "idp"); code != 0 {
+		t.Errorf("revoke: %d", code)
 	}
 }
 

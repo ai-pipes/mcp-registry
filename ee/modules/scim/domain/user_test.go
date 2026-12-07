@@ -280,17 +280,36 @@ func TestEmailOfIsThePrimaryElseTheFirst(t *testing.T) {
 	}
 }
 
-// A name object that carries one part under two spellings (SCIM names ignore case) applies them in
-// the order of their keys, so the same body always gives the same name: the last key in byte
-// order wins ("givenname" after "givenName").
+// A name part given under several spellings applies the same way every time: the exact
+// canonical spelling wins, else the first of the others in byte order.
 func TestApplyNameIsDeterministicForKeysThatDifferOnlyInCase(t *testing.T) {
 	for range 50 {
-		got, err := ApplyUserPatch(alice(), ops(t, `[{"op":"Replace","path":"name","value":{"givenName":"A","givenname":"B","GIVENNAME":"C"}}]`))
-		if err != nil {
-			t.Fatal(err)
+		for value, want := range map[string]string{
+			`{"givenname":"B","givenName":"A","GIVENNAME":"C"}`: "A",
+			`{"givenname":"B","GIVENNAME":"C"}`:                 "C",
+		} {
+			got, err := ApplyUserPatch(alice(), ops(t, `[{"op":"Replace","path":"name","value":`+value+`}]`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name.GivenName != want {
+				t.Fatalf("%s: given name %q, want %q", value, got.Name.GivenName, want)
+			}
 		}
-		if got.Name.GivenName != "B" {
-			t.Fatalf("given name %q, want B (the last key in byte order)", got.Name.GivenName)
+	}
+}
+
+// field reads a key in any case: the exact name wins, else the first matching key in byte order.
+func TestFieldPrefersTheExactNameThenByteOrder(t *testing.T) {
+	for range 50 {
+		if got := field(map[string]any{"Value": "a", "value": "b", "VALUE": "c"}, "value"); got != "b" {
+			t.Fatalf("exact: %v", got)
+		}
+		if got := field(map[string]any{"Value": "a", "VALUE": "c", "vALUE": "d"}, "value"); got != "c" {
+			t.Fatalf("byte order: %v", got)
+		}
+		if got := field(map[string]any{"type": "work"}, "value"); got != nil {
+			t.Fatalf("absent: %v", got)
 		}
 	}
 }

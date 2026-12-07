@@ -3,8 +3,6 @@
 package domain
 
 import (
-	"maps"
-	"slices"
 	"strings"
 )
 
@@ -132,17 +130,18 @@ func (u *UserResource) applyName(t target) error {
 	if !ok {
 		return badRequest(ScimTypeInvalidValue, "name must be an object")
 	}
-	// Keys in byte order, so parts given under two spellings apply the same way every time.
-	for _, k := range slices.Sorted(maps.Keys(obj)) {
-		part := u.namePart(strings.ToLower(k))
-		if part == nil {
+	// Each part by its canonical name: the exact spelling wins, else the first other spelling in
+	// byte order (fieldKey), so parts given under several spellings apply the same way every time.
+	for _, name := range []string{"formatted", "givenName", "familyName"} {
+		k, ok := fieldKey(obj, name)
+		if !ok {
 			continue
 		}
 		s, err := stringOf(obj[k], "name."+k)
 		if err != nil {
 			return err
 		}
-		*part = s
+		*u.namePart(strings.ToLower(name)) = s
 	}
 	return nil
 }

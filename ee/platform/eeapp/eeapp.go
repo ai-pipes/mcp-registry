@@ -17,7 +17,7 @@ import (
 
 // Edition is the enterprise edition: named ee, with its migration set (ee_NNNN_*.sql, applied after
 // the core's) and the modules it adds to the core: the licence (LICENSE_KEY or LICENSE_KEY_FILE)
-// and, with SCIM=on, SCIM provisioning.
+// and SCIM provisioning (its token commands always, the rest with SCIM=on).
 func Edition() app.Edition {
 	return app.Edition{
 		Name:          "ee",
@@ -37,8 +37,9 @@ func extensions(env map[string]string) ([]app.Extension, error) {
 }
 
 // extensionsWith are the edition's modules: the licence with the key of LICENSE_KEY or
-// LICENSE_KEY_FILE (by the rule of SECRETS_KEY_FILE) verified against keys, then, with SCIM=on,
-// the scim module over the same licence value (one parse for both). A refused variable (the key's,
+// LICENSE_KEY_FILE (by the rule of SECRETS_KEY_FILE) verified against keys, then the scim module
+// over the same licence value (one parse for both; with SCIM off it carries only the token
+// commands). A refused variable (the key's,
 // SCIM, SCIM_GROUP_NAME) is a configuration error; a key that does not verify is not (the server
 // starts as the core and logs one warn record).
 func extensionsWith(env map[string]string, keys map[string]ed25519.PublicKey) ([]app.Extension, error) {
@@ -51,9 +52,5 @@ func extensionsWith(env map[string]string, keys map[string]ed25519.PublicKey) ([
 		return nil, err
 	}
 	lic := license.Load(license.Config{Key: key}, keys)
-	ext := []app.Extension{lic.Extension()}
-	if scim.on {
-		ext = append(ext, scimExtension(scim, lic))
-	}
-	return ext, nil
+	return []app.Extension{lic.Extension(), scimExtension(scim, lic)}, nil
 }
