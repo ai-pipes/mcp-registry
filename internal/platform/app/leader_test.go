@@ -101,12 +101,27 @@ func TestTheFirstLeadRunsFirstStartOnceBeforeItsJobs(t *testing.T) {
 func TestFirstStartRunsOncePerProcessAndSurvivesAPanic(t *testing.T) {
 	var runs atomic.Int32
 	logs := &logBuf{}
-	first := onceFirstStart(slog.New(slog.NewJSONHandler(logs, nil)), []func(context.Context){func(context.Context) {
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	first := onceFirstStart(logger, []func(context.Context){func(context.Context) {
 		runs.Add(1)
 		panic("boom")
 	}})
-	first(context.Background())
-	first(context.Background())
+	jobRan := make(chan struct{}, 1)
+	onLead := runJobsWhileLeading(logger, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+		jobRan <- struct{}{}
+		return nil
+	}}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); onLead(ctx) }()
+	select {
+	case <-jobRan:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lead's job did not run after FirstStart panicked")
+	}
+	cancel()
+	<-done
+	first(context.Background()) // a later call (TryFirst's, or a second lead's) runs nothing
 	if n := runs.Load(); n != 1 {
 		t.Fatalf("FirstStart ran %d times", n)
 	}

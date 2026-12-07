@@ -285,7 +285,9 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	// ---- the swap ----
 	kept.keep(t, s)
+	atStartJobsRan := plantAtStartMarker(t, s) // on the source's database, before the swap
 	s.SwapImage(t, platformImage(), newCLI)
+	atStartJobsRan()
 
 	if n := logCountFrom(t, s, "error"); n != 0 {
 		t.Fatalf("%d error-level or fatal records in the log after the swap", n)
@@ -296,7 +298,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	// The app synchronises every server at start; wait for that and for the outbox before the
 	// index is compared.
-	harness.Eventually(t, "every server to be synchronised after the swap", func() bool {
+	harness.EventuallyWithin(t, "every server to be synchronised after the swap", afterRestartLimit, func() bool {
 		var n int
 		err := s.DB.QueryRow(t.Context(), `select count(*) from catalog.servers where last_sync_at is null or last_sync_at < $1::timestamptz`, swapAt).Scan(&n)
 		return err == nil && n == 0
