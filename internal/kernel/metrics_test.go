@@ -13,6 +13,7 @@ func (m *countingMetrics) CallFinished(string, string, time.Duration) { m.calls+
 func (m *countingMetrics) UpstreamError(string, string)               { m.calls++ }
 func (m *countingMetrics) LimiterHit(string)                          { m.calls++ }
 func (m *countingMetrics) CallLogWriteFailed()                        { m.calls++ }
+func (m *countingMetrics) LeaseHeld(string, bool)                     { m.calls++ }
 
 func TestNoMetricsCountsNothingAndNeverPanics(_ *testing.T) {
 	m := kernel.NoMetrics
@@ -20,6 +21,7 @@ func TestNoMetricsCountsNothingAndNeverPanics(_ *testing.T) {
 	m.UpstreamError("s", "timeout")
 	m.LimiterHit(kernel.LimiterQuota)
 	m.CallLogWriteFailed()
+	m.LeaseHeld("leader", true)
 }
 
 func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {

@@ -162,7 +162,7 @@ components:
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
-  # box implementations and the scheduler. May depend on anything.
+  # box implementations, the scheduler and the leader lease. May depend on anything.
   platform:
     in:
       - internal/platform
@@ -170,6 +170,7 @@ components:
       - internal/platform/audit/**
       - internal/platform/config/**
       - internal/platform/crypto/**
+      - internal/platform/leader/**
       - internal/platform/scheduler/**
   # Leaves: what a module's http and infra layers may import (see deps below).
   platform-httpx:

@@ -18,6 +18,9 @@ type Metrics interface {
 	LimiterHit(limiter string)
 	// CallLogWriteFailed counts one call-log row that could not be written.
 	CallLogWriteFailed()
+	// LeaseHeld reports whether this process holds the lease name (a fixed name such as "leader",
+	// never a value a person or an agent chose).
+	LeaseHeld(name string, held bool)
 }
 
 // The values of LimiterHit's label. They are stable within 2.x (the metric names and labels are
@@ -56,3 +59,4 @@ func (noMetrics) CallFinished(string, string, time.Duration) {}
 func (noMetrics) UpstreamError(string, string)               {}
 func (noMetrics) LimiterHit(string)                          {}
 func (noMetrics) CallLogWriteFailed()                        {}
+func (noMetrics) LeaseHeld(string, bool)                     {}

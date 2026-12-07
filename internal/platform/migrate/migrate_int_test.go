@@ -666,7 +666,7 @@ func TestRunStillRefusesANewerCoreMigration(t *testing.T) {
 	}
 }
 
-// 0020 adds the tables the replicas share: job leases, rate limiter counters and the instance list.
+// 0020 adds the tables the replicas share: the leader lease and the rate limiter counters.
 func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
 	pool := pgtest.Start(t)
 	ctx := context.Background()
@@ -676,19 +676,24 @@ func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
 	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0020_replicas.sql") {
 		t.Fatalf("%v %v", applied, err)
 	}
-	if _, err := pool.Exec(ctx, `insert into platform.job_runs (name) values ('catalog-sync')`); err != nil {
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder, holder_started_at, expires_at) values ('leader', 'a', now(), now() + interval '15 seconds')`); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `select count(*) from platform.job_runs where name = 'catalog-sync' and owner is null and locked_until is null and next_run_at <= now()`); n != 1 {
-		t.Fatalf("a new job row: %d", n)
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder, holder_started_at, expires_at) values ('leader', 'b', now(), now())`); err == nil {
+		t.Fatal("a second lease of the same name was accepted")
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder_started_at, expires_at) values ('other', now(), now())`); err == nil {
+		t.Fatal("a lease without a holder was accepted")
+	}
+	for _, table := range []string{"platform.job_runs", "platform.instances"} {
+		if n := count(t, pool, `select count(*) from (select to_regclass('`+table+`') as r) x where r is not null`); n != 0 {
+			t.Fatalf("%s exists", table)
+		}
 	}
 	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '[IPV4_REDACTED]', now())`); err == nil {
 		t.Fatal("a second counter for the same limiter and key was accepted")
-	}
-	if _, err := pool.Exec(ctx, `insert into platform.instances (id) values ('a')`); err != nil {
-		t.Fatal(err)
 	}
 }

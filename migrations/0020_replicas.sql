@@ -1,13 +1,13 @@
--- State the replicas share. A scheduled job runs on one replica at a time: the row names the owner
--- of its lease and when the lease ends, and when the job is due next. The rate limiters count in
--- the database, so one address meets one limit whichever replica answers: a counter per limiter
--- name and key, its window and, once the limit is passed, the end of the lock. Every replica
--- lists itself, so the number of running replicas is known.
-create table platform.job_runs (
+-- State the replicas share. One replica at a time leads (runs the scheduled jobs): a lease per
+-- name holds its holder, since when that holder has held it, and when it ends; every time is the
+-- database's now(), so the replicas' clocks never matter. The rate limiters count in the
+-- database, so one address meets one limit whichever replica answers: a counter per limiter name
+-- and key, its window and, once the limit is passed, the end of the lock.
+create table platform.leases (
   name text primary key,
-  owner text,
-  locked_until timestamptz,
-  next_run_at timestamptz not null default now()
+  holder text not null,
+  holder_started_at timestamptz not null,
+  expires_at timestamptz not null
 );
 
 create table identity.rate_limits (
@@ -20,9 +20,3 @@ create table identity.rate_limits (
 );
 
 create index rate_limits_expiry_idx on identity.rate_limits (window_start);
-
-create table platform.instances (
-  id text primary key,
-  started_at timestamptz not null default now(),
-  seen_at timestamptz not null default now()
-);
