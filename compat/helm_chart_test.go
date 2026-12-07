@@ -205,7 +205,7 @@ func securityProblems(src string) []string {
 		add("terminationGracePeriodSeconds is %d, want at least the preStop pause (%d s) + 15 (the server stops within 10 s)", grace, pauseSeconds)
 	}
 	if got, _ := asInt(yamlAt(doc, "spec", "replicas")); got != 1 {
-		add("the Deployment runs %v replicas, want exactly 1 (2.x runs one process)", yamlAt(doc, "spec", "replicas"))
+		add("the Deployment runs %v replicas, want exactly 1 (the chart runs one replica; several replicas: README; the HA chart is in the enterprise edition)", yamlAt(doc, "spec", "replicas"))
 	}
 	if got := yamlAt(doc, "spec", "template", "spec", "automountServiceAccountToken"); got != false {
 		add("the pod mounts its service account token (automountServiceAccountToken: %v): the gateway never talks to the Kubernetes API", got)
@@ -384,7 +384,7 @@ func TestTheChartRequiresPublicURLAndExistingSecret(t *testing.T) {
 		}
 	}
 	if _, ok := yamlAt(schema, "properties", "replicaCount").(map[string]any); ok {
-		t.Error("values.schema.json offers replicaCount: 2.x runs one replica")
+		t.Error("values.schema.json offers replicaCount: the chart runs one replica")
 	}
 }
 
@@ -394,7 +394,7 @@ func TestTheChartRollsOutWithoutDowntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := values["replicaCount"]; ok {
-		t.Error("values.yaml offers replicaCount: 2.x runs one replica")
+		t.Error("values.yaml offers replicaCount: the chart runs one replica")
 	}
 	strategy := values["strategy"]
 	if yamlAt(strategy, "type") != "RollingUpdate" || yamlAt(strategy, "rollingUpdate", "maxSurge") != 1 || yamlAt(strategy, "rollingUpdate", "maxUnavailable") != 0 {

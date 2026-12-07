@@ -70,7 +70,7 @@ env:
   # OAUTH_MAX_SESSION_DAYS: '7'
 ```
 
-Not configurable on purpose: one replica (2.x runs one process), the probes (`startupProbe` on `/livez` for up to 180 s, `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`), the 5 s `preStop` pause and the 20 s grace period, and the security context (uid and gid 1000, non-root, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, no capabilities).
+Not configurable on purpose: one replica (several replicas: the project README; the chart for them is planned for the enterprise edition), the probes (`startupProbe` on `/livez` for up to 180 s, `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`), the 5 s `preStop` pause and the 20 s grace period, and the security context (uid and gid 1000, non-root, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, no capabilities).
 
 ## Development
 

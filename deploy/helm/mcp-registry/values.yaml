@@ -1,6 +1,6 @@
 # Values of the mcp-registry chart. Required: publicUrl, database.url, existingSecret (README.md).
-# The chart runs exactly one replica (2.x runs one process: its limiters and token renewals are
-# per process), so there is no replicaCount.
+# The chart runs one replica, so there is no replicaCount. Several replicas: see the project README
+# ("Running several replicas"); the chart for them is planned for the enterprise edition.
 
 image:
   repository: ghcr.io/ai-pipes/mcp-registry
