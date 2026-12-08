@@ -45,4 +45,13 @@ func TestFingerprint(t *testing.T) {
 
 func TestSecretCarryingTypesAreUnprintableHoweverHeld(t *testing.T) {
 	secrettest.AssertUnprintable(t, "ChainMAC", NewChainMAC(kernel.NewSecretBytes([]byte("top-secret-chain-key-material!!"))), []string{"top-secret-chain-key-material!!"})
+	secrettest.AssertUnprintable(t, "WebhookSigner", NewWebhookSigner(kernel.NewSecret("top-secret-webhook-secret!!")), []string{"top-secret-webhook-secret!!"})
+}
+
+// RFC 4231 test case 2: the webhook signature is HMAC-SHA256 with the secret's bytes as the key.
+func TestWebhookSignerIsHMACSHA256(t *testing.T) {
+	got := hex.EncodeToString(NewWebhookSigner(kernel.NewSecret("Jefe")).Sum([]byte("what do ya want for nothing?")))
+	if got != "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" {
+		t.Fatal(got)
+	}
 }

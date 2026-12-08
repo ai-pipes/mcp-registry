@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
 // Package eecrypto is the enterprise edition's cryptography behind its modules' ports (the
-// modules import no crypto/*): the audit chain's HMAC-SHA256.
+// modules import no crypto/*): the audit chain's HMAC-SHA256 and the audit webhook's signature.
 package eecrypto
 
 import (
@@ -36,4 +36,20 @@ func (m *ChainMAC) Sum(prev, data []byte) []byte {
 // HMAC-SHA256(key, "mcp-registry audit chain key v1").
 func (m *ChainMAC) Fingerprint() string {
 	return hex.EncodeToString(m.Sum(nil, []byte(fingerprintText))[:16])
+}
+
+// WebhookSigner signs the audit webhook's deliveries: HMAC-SHA256 with AUDIT_WEBHOOK_SECRET's
+// bytes as the key (the module's infra.WebhookSigner).
+type WebhookSigner struct {
+	secret kernel.Secret
+}
+
+// NewWebhookSigner is the signer of secret.
+func NewWebhookSigner(secret kernel.Secret) *WebhookSigner { return &WebhookSigner{secret: secret} }
+
+// Sum is HMAC-SHA256(secret, message), 32 bytes.
+func (s *WebhookSigner) Sum(message []byte) []byte {
+	h := hmac.New(sha256.New, []byte(s.secret.Reveal()))
+	h.Write(message)
+	return h.Sum(nil)
 }

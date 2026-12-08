@@ -56,9 +56,11 @@ func TestAuditExportSettings(t *testing.T) {
 	if s, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY": long}); err != nil || s.key.Len() != 64 {
 		t.Fatalf("a longer key: %v", err)
 	}
-	for _, v := range []string{"AUDIT_WEBHOOK_URL", "AUDIT_SYSLOG_URL"} {
-		if s, err := auditExportSettingsOf(map[string]string{v: "x"}); err != nil || !s.configured || s.retention {
-			t.Errorf("%s: %+v %v", v, s, err)
+	for _, e := range []map[string]string{
+		{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": "s"}, {"AUDIT_WEBHOOK_SECRET": "s"}, {"AUDIT_SYSLOG_URL": "x"},
+	} {
+		if s, err := auditExportSettingsOf(e); err != nil || !s.configured || s.retention {
+			t.Errorf("%v: %+v %v", e, s, err)
 		}
 	}
 	// AUDIT_STDOUT on or off, AUDIT_EXPORT_FROM start or unset.

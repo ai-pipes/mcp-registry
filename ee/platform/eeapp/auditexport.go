@@ -8,6 +8,9 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,16 +79,21 @@ var auditFeatureVars = []string{
 
 // auditSettings are AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS (decoded; unset is no key),
 // AUDIT_RETENTION (rules by action prefix), AUDIT_STDOUT (on: the stdout sink) and
-// AUDIT_EXPORT_FROM (start: a sink configured for the first time starts at the chain's anchor);
-// configured says some variable of the feature is set, retention that AUDIT_RETENTION is.
+// AUDIT_EXPORT_FROM (start: a sink configured for the first time starts at the chain's anchor),
+// AUDIT_WEBHOOK_URL with AUDIT_WEBHOOK_SECRET and AUDIT_WEBHOOK_AUTHORIZATION (the webhook sink;
+// no URL = none); configured says some variable of the feature is set, retention that
+// AUDIT_RETENTION is.
 type auditSettings struct {
-	key        kernel.SecretBytes
-	previous   kernel.SecretBytes
-	rules      []auditdomain.Rule
-	stdout     bool
-	fromStart  bool
-	configured bool
-	retention  bool
+	key                  kernel.SecretBytes
+	previous             kernel.SecretBytes
+	rules                []auditdomain.Rule
+	stdout               bool
+	fromStart            bool
+	webhookURL           string
+	webhookSecret        kernel.Secret
+	webhookAuthorization kernel.Secret
+	configured           bool
+	retention            bool
 }
 
 // The values of AUDIT_STDOUT and AUDIT_EXPORT_FROM, and their refusals.
@@ -93,6 +101,10 @@ const (
 	msgAuditStdoutShape     = "must be on or off"
 	msgAuditStdoutLevel     = "needs LOG_LEVEL info or debug"
 	msgAuditExportFromShape = "must be start or unset"
+	msgWebhookURLShape      = "must be https, or http to a loopback or private address or a host name"
+	msgWebhookURLUserinfo   = "must not carry credentials"
+	msgWebhookSecretNeeded  = "is required with AUDIT_WEBHOOK_URL"
+	msgWebhookAuthShape     = "must be a header value on one line"
 )
 
 // auditExportSettingsOf reads the settings; a refusal is a config.Issue naming the variable
@@ -138,7 +150,73 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 	default:
 		return auditSettings{}, config.Issue{Name: "AUDIT_EXPORT_FROM", Message: msgAuditExportFromShape}
 	}
+	if err := webhookSettings(env, &s); err != nil {
+		return auditSettings{}, err
+	}
 	return s, nil
+}
+
+// webhookSettings reads AUDIT_WEBHOOK_URL, AUDIT_WEBHOOK_SECRET and AUDIT_WEBHOOK_AUTHORIZATION
+// (each secret also from its _FILE twin). The URL is https, or http to a loopback or private
+// address literal or to a host name (the operator chose the address: UPSTREAM_DENY_PRIVATE does
+// not apply), and carries no credentials; the secret is required with it. A refusal names the
+// variable, never a value.
+func webhookSettings(env map[string]string, s *auditSettings) error {
+	secret, err := config.SecretVar(env, "AUDIT_WEBHOOK_SECRET", readTextFile)
+	if err != nil {
+		return err
+	}
+	auth, err := config.SecretVar(env, "AUDIT_WEBHOOK_AUTHORIZATION", readTextFile)
+	if err != nil {
+		return err
+	}
+	raw := env["AUDIT_WEBHOOK_URL"]
+	if raw == "" {
+		return nil
+	}
+	if err := webhookURLProblem(raw); err != "" {
+		return config.Issue{Name: "AUDIT_WEBHOOK_URL", Message: err}
+	}
+	if !secret.IsSet() || secret.Reveal() == "" {
+		return config.Issue{Name: "AUDIT_WEBHOOK_SECRET", Message: msgWebhookSecretNeeded}
+	}
+	if auth.IsSet() && strings.ContainsFunc(auth.Reveal(), func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return config.Issue{Name: "AUDIT_WEBHOOK_AUTHORIZATION", Message: msgWebhookAuthShape}
+	}
+	s.webhookURL, s.webhookSecret, s.webhookAuthorization = raw, secret, auth
+	return nil
+}
+
+// webhookURLProblem is the refusal of a webhook URL, "" when it is fine. The parser's error is
+// never quoted (it repeats the URL, credentials included).
+func webhookURLProblem(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		if strings.Contains(raw, "@") {
+			return msgWebhookURLUserinfo
+		}
+		return msgWebhookURLShape
+	}
+	if u.User != nil {
+		return msgWebhookURLUserinfo
+	}
+	host := u.Hostname()
+	if host == "" {
+		return msgWebhookURLShape
+	}
+	switch u.Scheme {
+	case "https":
+		return ""
+	case "http":
+		addr, err := netip.ParseAddr(host)
+		if err != nil {
+			return "" // a host name: the operator's choice
+		}
+		if addr = addr.Unmap(); addr.IsLoopback() || addr.IsPrivate() {
+			return ""
+		}
+	}
+	return msgWebhookURLShape
 }
 
 // chainKeyVar reads one chain key variable (or its _FILE twin), decoded; unset is no key. A refusal
@@ -196,6 +274,9 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Streaks: auditapp.NewSinkStreaks(), Logger: logger,
 		}
 		var senders []auditapp.Sender
+		if s.webhookURL != "" {
+			senders = append(senders, webhookSender(s, clock))
+		}
 		if s.stdout {
 			senders = append(senders, auditinfra.NewStdoutSink(logger))
 		}
@@ -260,6 +341,13 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		return m
 	}
+}
+
+// webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET.
+func webhookSender(s auditSettings, clock kernel.Clock) auditapp.Sender {
+	return auditinfra.NewWebhookSink(auditinfra.WebhookConfig{
+		URL: s.webhookURL, Authorization: s.webhookAuthorization, Signer: eecrypto.NewWebhookSigner(s.webhookSecret), Clock: clock,
+	})
 }
 
 // sealRun is one audit-seal run: passes until one seals fewer than a batch (or the bound).
