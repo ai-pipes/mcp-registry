@@ -395,10 +395,43 @@ func TestVerifyAuditResistsEditsOfTheChainTables(t *testing.T) {
 		s := verifyStack(t, map[string]string{})
 		insertAudit(t, s.db, "test.a")
 		sealAll(t, auditDeps(t, s.db))
-		exec(s, `update ee_auditexport.segments set seg_mac = '\x00'`)
+		// Its creation time moved (it picks the segments that judge a pruning).
+		exec(s, `update ee_auditexport.segments set created_at = created_at - interval '1 day'`)
 		code, out, errOut := s.verifyAudit()
 		expectFailure(t, code, errOut)
 		if !strings.Contains(out, "\nchanged segment from_seq=1\n") {
+			t.Fatalf("%q", out)
+		}
+		exec(s, `update ee_auditexport.segments set seg_mac = '\x00'`)
+		code, out, errOut = s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchanged segment from_seq=1\n") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("the key removed after a keyed segment", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		insertAudit(t, s.db, "test.a")
+		sealAll(t, auditDeps(t, s.db))
+		d := auditDeps(t, s.db)
+		d.MAC, d.KeyFingerprint = nil, ""
+		insertAudit(t, s.db, "test.b")
+		sealAll(t, d)
+		sealAll(t, d) // its announcement sealed too
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, ": not verified: no hash\n") || !strings.Contains(out, "\nchanged segment from_seq=") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("a row's seal time moved", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		id := insertAudit(t, s.db, "test.a")
+		sealAll(t, auditDeps(t, s.db))
+		exec(s, `update ee_auditexport.chain set sealed_at = sealed_at - interval '1 day' where audit_id = $1`, id)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchanged seq=") {
 			t.Fatalf("%q", out)
 		}
 	})

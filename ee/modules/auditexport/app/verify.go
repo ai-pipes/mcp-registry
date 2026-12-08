@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"slices"
 
@@ -149,6 +150,8 @@ type walk struct {
 	segs   []domain.Segment
 	runs   []domain.PruningRun
 	anchor Mark
+	// anyKeyed: some segment was sealed with a key, so nothing unkeyed vouches for anything.
+	anyKeyed bool
 	// anchorTrusted is false when the anchor's MAC did not verify: its hash proves nothing.
 	anchorTrusted bool
 	head          Mark
@@ -176,6 +179,7 @@ func newWalk(ctx context.Context, rd ChainReader, keys map[string]domain.MAC, r 
 	if err != nil {
 		return nil, err
 	}
+	w.anyKeyed = slices.ContainsFunc(w.segs, func(s domain.Segment) bool { return s.Fingerprint != nil })
 	w.anchorTrusted = w.judgeAnchor()
 	for _, s := range w.segs {
 		if m := w.keyOf(s.Fingerprint); m != nil && !domain.SegmentAuthentic(s, m) {
@@ -184,14 +188,43 @@ func newWalk(ctx context.Context, rd ChainReader, keys map[string]domain.MAC, r 
 	}
 	var accepted []domain.PruningRecord
 	for _, p := range prs {
-		if domain.PruningAccepted(p.Pruning, p.MAC, w.judges(p.Pruning)) {
+		if w.takePruning(p) {
 			accepted = append(accepted, p.Pruning)
 			continue
 		}
 		r.add(Problem{Kind: ProblemChangedPruning, PruningID: p.ID})
 	}
 	w.runs = domain.RunsOf(accepted)
+	// No run removed a record sealed after it.
+	for i := range w.runs {
+		through, err := rd.SealedThrough(ctx, w.runs[i].At)
+		if err != nil {
+			return nil, err
+		}
+		w.runs[i] = w.runs[i].Capped(through)
+	}
 	return w, nil
+}
+
+// takePruning judges a recorded pruning by the segments around its run (chosen by created_at,
+// which seg_mac covers for a keyed segment): taken when one of them accepts it, and a segment that
+// took it without verifying its MAC (its key not given, or unkeyed while no segment is keyed) is
+// listed as not verified, behind the anchor or not, so the run fails.
+func (w *walk) takePruning(p StoredPruning) bool {
+	around := domain.SegmentsAround(w.segs, p.Pruning.RunAt)
+	judges := make([]domain.PruningJudge, len(around))
+	for k, i := range around {
+		fp := w.segs[i].Fingerprint
+		judges[k] = domain.PruningJudge{Keyed: fp != nil, MAC: w.keyOf(fp)}
+	}
+	j := domain.JudgePruning(p.Pruning, p.MAC, judges, w.anyKeyed)
+	if j < 0 {
+		return false
+	}
+	if s := w.segs[around[j]]; judges[j].MAC == nil {
+		w.list(s, domain.SegmentCheckOf(s.Fingerprint, false))
+	}
+	return true
 }
 
 // keyOf is the given key of a fingerprint (nil: unkeyed or not given).
@@ -221,7 +254,8 @@ func (w *walk) list(s domain.Segment, check domain.SegmentCheck) {
 // judgeAnchor judges the anchor's MAC by the keys of the segments from the anchor's on (the chain
 // prune ran with the key of one of them): one verifies it; with none of their keys given it is
 // taken unverified and the first such segment is listed as not verified; without a MAC it is taken
-// when one of them was sealed without a key. Otherwise it is changed and its hash is not used.
+// only while no segment anywhere was sealed with a key (that unkeyed segment listed). Otherwise it
+// is changed and its hash is not used.
 func (w *walk) judgeAnchor() bool {
 	a := w.anchor
 	if a.Seq == 0 {
@@ -230,13 +264,15 @@ func (w *walk) judgeAnchor() bool {
 	from := domain.SegmentHolding(w.segs, a.Seq)
 	if from >= 0 {
 		data := domain.CanonicalAnchor(a.Seq, a.Hash)
-		unkeyed, missing := false, -1
+		unkeyed, missing := -1, -1
 		for i := from; i < len(w.segs); i++ {
 			fp := w.segs[i].Fingerprint
 			m := w.keyOf(fp)
 			switch {
 			case fp == nil:
-				unkeyed = true
+				if unkeyed < 0 {
+					unkeyed = i
+				}
 			case m == nil:
 				if missing < 0 {
 					missing = i
@@ -245,7 +281,8 @@ func (w *walk) judgeAnchor() bool {
 				return true
 			}
 		}
-		if a.MAC == nil && unkeyed {
+		if a.MAC == nil && unkeyed >= 0 && !w.anyKeyed {
+			w.list(w.segs[unkeyed], domain.SegmentNoHash)
 			return true
 		}
 		if a.MAC != nil && missing >= 0 {
@@ -255,16 +292,6 @@ func (w *walk) judgeAnchor() bool {
 	}
 	w.r.add(Problem{Kind: ProblemChangedAnchor})
 	return false
-}
-
-// judges are the segments that may have keyed p, with their keys when given.
-func (w *walk) judges(p domain.PruningRecord) []domain.PruningJudge {
-	var out []domain.PruningJudge
-	for _, i := range domain.SegmentsAround(w.segs, p.RunAt) {
-		fp := w.segs[i].Fingerprint
-		out = append(out, domain.PruningJudge{Keyed: fp != nil, MAC: w.keyOf(fp)})
-	}
-	return out
 }
 
 // chain reads the rows after the anchor in batches and judges each, then the head.
@@ -303,6 +330,7 @@ func (w *walk) chain(ctx context.Context, rd ChainReader, batch int) error {
 		}
 		after = rows[len(rows)-1].Seq
 	}
+	slices.SortFunc(w.r.Segments, func(a, b SegmentStatus) int { return cmp.Compare(a.FromSeq, b.FromSeq) })
 	switch {
 	case w.head.Seq >= expected:
 		w.r.add(Problem{Kind: ProblemChainBroken, Seq: expected})
@@ -343,7 +371,7 @@ func (w *walk) row(e ChainEntry, prev *[]byte, prevKnown *bool) (keyed, ok bool)
 		*prev, *prevKnown = domain.SegmentStart(mac), true
 	}
 	checkable := keyed && mac != nil
-	if checkable && !domain.MACMatches(mac, domain.CanonicalRow(e.Seq, e.AuditID, e.At, e.Action, e.Hash), e.RowMAC) {
+	if checkable && !domain.MACMatches(mac, domain.CanonicalRow(e.Seq, e.AuditID, e.At, e.Action, e.Hash, e.SealedAt), e.RowMAC) {
 		kind := ProblemChanged
 		if e.Record == nil {
 			kind = ProblemDeleted
@@ -359,12 +387,10 @@ func (w *walk) row(e ChainEntry, prev *[]byte, prevKnown *bool) (keyed, ok bool)
 			return keyed, true
 		}
 		w.r.Pruned++
-		if announcement {
+		if announcement && checkable {
 			w.prunedAnnouncements = append(w.prunedAnnouncements, e.Seq)
 		}
-	case !checkable:
-		w.announce(announcement, e.Record)
-	case !*prevKnown:
+	case !checkable, !*prevKnown:
 	case domain.HashMatches(mac, *prev, *e.Record, e.Hash):
 		w.r.Verified++
 		w.announce(announcement, e.Record)
@@ -383,17 +409,22 @@ func (w *walk) announce(announcement bool, r *domain.Record) {
 	}
 }
 
-// announcements reports the segments after the first that must be announced (a keyed one, or an
-// unkeyed one after a keyed one) and are not: no audit.chain_segment record names them (sealed and
-// verified, sealed in a segment nobody can check, or not sealed yet), nor did retention remove an
-// authenticated one sealed after their start. Segments wholly behind the anchor are not judged.
+// announcements reports, as changed, every unkeyed segment after a keyed one (behind the anchor or
+// not), and every keyed segment after the first, not wholly behind the anchor, that no
+// authenticated audit.chain_segment names: none sealed and verified under a given key, and no
+// authenticated row of one that retention removed sealed at or after its start. An unsealed
+// record, or one in a segment nobody can check, announces nothing.
 func (w *walk) announcements() {
-	for i := 1; i < len(w.segs); i++ {
-		s := w.segs[i]
-		if s.FromSeq <= w.anchor.Seq || w.announced[s.FromSeq] {
+	keyedBefore := false
+	for i, s := range w.segs {
+		if s.Fingerprint == nil {
+			if keyedBefore {
+				w.changedSegment(s.FromSeq)
+			}
 			continue
 		}
-		if s.Fingerprint == nil && w.segs[i-1].Fingerprint == nil {
+		keyedBefore = true
+		if i == 0 || s.FromSeq <= w.anchor.Seq || w.announced[s.FromSeq] {
 			continue
 		}
 		if slices.ContainsFunc(w.prunedAnnouncements, func(seq int64) bool { return seq >= s.FromSeq }) {
@@ -404,7 +435,7 @@ func (w *walk) announcements() {
 }
 
 // unsealed counts the records without a chain row, keeping the first MaxProblems ids (the others
-// counted in extra); an audit.chain_segment record among them announces its segment.
+// counted in extra).
 func (w *walk) unsealed(ctx context.Context, rd ChainReader, scan int) (ids []int64, extra int64, err error) {
 	var after int64
 	for {
@@ -414,7 +445,6 @@ func (w *walk) unsealed(ctx context.Context, rd ChainReader, scan int) (ids []in
 		}
 		for i := range recs {
 			w.r.Unsealed++
-			w.announce(recs[i].Action == ActionChainSegment, &recs[i])
 			if len(ids) < MaxProblems {
 				ids = append(ids, recs[i].ID)
 				continue

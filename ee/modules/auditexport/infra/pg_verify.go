@@ -93,7 +93,7 @@ func (s snapshot) Prunings(ctx context.Context) ([]app.StoredPruning, error) {
 
 // ChainAfter reads the rows by the chain's primary key and each record by the audit log's.
 func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]app.ChainEntry, error) {
-	rows, err := s.tx.Query(ctx, `select c.seq, c.audit_id, c.at, c.action, c.hash, c.row_mac, a.id is not null, `+recordColumns+`
+	rows, err := s.tx.Query(ctx, `select c.seq, c.audit_id, c.at, c.action, c.hash, c.sealed_at, c.row_mac, a.id is not null, `+recordColumns+`
 		from ee_auditexport.chain c left join platform.audit_log a on a.id = c.audit_id
 		where c.seq > $1 order by c.seq limit $2`, afterSeq, limit)
 	if err != nil {
@@ -108,7 +108,7 @@ func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]
 		var at *time.Time
 		var action *string
 		var r domain.Record
-		if err := rows.Scan(&e.Seq, &e.AuditID, &e.At, &e.Action, &e.Hash, &e.RowMAC, &present,
+		if err := rows.Scan(&e.Seq, &e.AuditID, &e.At, &e.Action, &e.Hash, &e.SealedAt, &e.RowMAC, &present,
 			&id, &at, &r.ActorID, &action, &r.Target, &r.MetaText, &r.IP, &r.RequestID, &r.Via); err != nil {
 			return nil, fmt.Errorf("audit export: chain row: %w", err)
 		}
@@ -125,6 +125,15 @@ func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]
 		return nil, fmt.Errorf("audit export: chain rows: %w", err)
 	}
 	return out, nil
+}
+
+// SealedThrough reads the largest audit id among the rows sealed by at.
+func (s snapshot) SealedThrough(ctx context.Context, at time.Time) (int64, error) {
+	var id int64
+	if err := s.tx.QueryRow(ctx, `select coalesce(max(audit_id), 0) from ee_auditexport.chain where sealed_at <= $1`, at).Scan(&id); err != nil {
+		return 0, fmt.Errorf("audit export: sealed through: %w", err)
+	}
+	return id, nil
 }
 
 // UnsealedRecords scans by the audit log's primary key, as the catch-up does.

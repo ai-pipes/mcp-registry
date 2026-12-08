@@ -36,6 +36,13 @@ type PruningRun struct {
 	Items    []Pruning
 }
 
+// Capped is the run excusing only records whose id is at most sealedThrough (the largest audit id
+// sealed at or before the run): no run removed a record sealed after it.
+func (r PruningRun) Capped(sealedThrough int64) PruningRun {
+	r.BeforeID = min(r.BeforeID, sealedThrough+1)
+	return r
+}
+
 // JudgeMissing says why a sealed record is gone: pruned when some run deleted it by the rule in
 // force for it in that run (the item with the longest prefix of its action among that run's
 // prefixes, or the "" item when none matches), its cutoff after the record's time and the record

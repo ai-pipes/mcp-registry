@@ -70,8 +70,8 @@ func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build 
 		p := build(h, fresh)
 		if p.NewSegment {
 			var id int64
-			if err := tx.QueryRow(ctx, `insert into ee_auditexport.segments (from_seq, key_fingerprint) values ($1, $2) returning id`,
-				h.Seq+1, p.Fingerprint).Scan(&id); err != nil {
+			if err := tx.QueryRow(ctx, `insert into ee_auditexport.segments (from_seq, key_fingerprint, created_at) values ($1, $2, $3) returning id`,
+				h.Seq+1, p.Fingerprint, p.At).Scan(&id); err != nil {
 				return fmt.Errorf("audit export: new segment: %w", err)
 			}
 			segment = &id
@@ -87,10 +87,10 @@ func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build 
 		for i, s := range p.Rows {
 			seqs[i], auditIDs[i], ats[i], actions[i], hashes[i], macs[i] = s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash, s.RowMAC
 		}
-		if _, err := tx.Exec(ctx, `insert into ee_auditexport.chain (seq, audit_id, at, action, hash, row_mac, segment_id)
-			select seq, audit_id, at, action, hash, row_mac, $7
+		if _, err := tx.Exec(ctx, `insert into ee_auditexport.chain (seq, audit_id, at, action, hash, row_mac, segment_id, sealed_at)
+			select seq, audit_id, at, action, hash, row_mac, $7, $8
 			from unnest($1::bigint[], $2::bigint[], $3::timestamptz[], $4::text[], $5::bytea[], $6::bytea[]) as x(seq, audit_id, at, action, hash, row_mac)`,
-			seqs, auditIDs, ats, actions, hashes, macs, *segment); err != nil {
+			seqs, auditIDs, ats, actions, hashes, macs, *segment, p.At); err != nil {
 			return fmt.Errorf("audit export: chain rows: %w", err)
 		}
 		last := p.Rows[n-1]

@@ -20,15 +20,24 @@ func (newMAC) Sum(prev, data []byte) []byte {
 	return append(append([]byte("new:"), prev...), data...)
 }
 
-// sealed is a fake log with ids sealed under the key "k1" (testMAC).
+// sealedLog is a fake log with ids sealed under the key "k1" (testMAC) at time.Unix(60, 0).
 func sealedLog(t *testing.T, ids ...int64) *fakeLog {
 	t.Helper()
 	f := &fakeLog{}
 	f.add(ids...)
-	if _, err := SealPass(context.Background(), depsOver(f, true, "k1")); err != nil {
+	pass(t, f, testMAC{}, "k1", 60)
+	return f
+}
+
+// pass runs one sealing pass with the key m (fingerprint fp; nil: none) at time.Unix(at, 0).
+func pass(t *testing.T, f *fakeLog, m domain.MAC, fp string, at int64) {
+	t.Helper()
+	d := depsOver(f, m != nil, fp)
+	d.MAC = m
+	d.Clock = fixedAt(time.Unix(at, 0))
+	if _, err := SealPass(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	return f
 }
 
 func verifyOver(t *testing.T, f *fakeLog, keys map[string]domain.MAC) (Report, *fakeAudit) {
@@ -146,37 +155,123 @@ func TestVerifyFindsABrokenChain(t *testing.T) {
 func TestVerifySegments(t *testing.T) {
 	f := &fakeLog{}
 	f.add(1, 2)
-	ctx := context.Background()
-	if _, err := SealPass(ctx, depsOver(f, true, "k1")); err != nil {
-		t.Fatal(err)
+	pass(t, f, testMAC{}, "k1", 10)
+	publishAudit(f) // audit.chain_started, id 3
+	f.add(4)
+	pass(t, f, newMAC{}, "k2", 20) // seq 3, 4: a segment from 3
+	publishAudit(f)                // its audit.chain_segment, id 5
+	pass(t, f, newMAC{}, "k2", 25) // seq 5: the announcement sealed
+	f.add(6)
+	pass(t, f, nil, "", 30) // seq 6: an unkeyed segment from 6
+	publishAudit(f)
+	pass(t, f, nil, "", 35) // seq 7: its announcement
+	both := map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}}
+	// Both keys: every keyed record verifies; the unkeyed segment after a keyed one is changed.
+	r, _ := verifyOver(t, f, both)
+	want := []SegmentStatus{{1, domain.SegmentVerified}, {3, domain.SegmentVerified}, {6, domain.SegmentNoHash}}
+	if !slices.Equal(r.Segments, want) || r.Sealed != 7 || r.Verified != 5 ||
+		!slices.Equal(r.Problems, []Problem{{Kind: ProblemChangedSegment, Seq: 6}}) || !r.Failed() {
+		t.Fatalf("%+v", r)
 	}
+	// Only the new key: the old segment is not verified, the announcement of 3 still is.
+	r, _ = verifyOver(t, f, map[string]domain.MAC{"k2": newMAC{}})
+	if r.Segments[0].Check != domain.SegmentKeyNotGiven || !slices.Equal(r.Problems, []Problem{{Kind: ProblemChangedSegment, Seq: 6}}) {
+		t.Fatalf("%+v", r)
+	}
+	// Only the old key: the announcement of 3 cannot be authenticated.
+	r, _ = verifyOver(t, f, k1)
+	if !slices.Equal(r.Problems, []Problem{{Kind: ProblemChangedSegment, Seq: 3}, {Kind: ProblemChangedSegment, Seq: 6}}) {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// An announcement counts only once sealed and verified: an unsealed audit.chain_segment record
+// announces nothing.
+func TestVerifyCountsOnlyAuthenticatedAnnouncements(t *testing.T) {
+	f := &fakeLog{}
+	f.add(1)
+	pass(t, f, testMAC{}, "k1", 10)
+	f.add(2)
+	pass(t, f, newMAC{}, "k2", 20)
+	f.audit = nil
+	f.add(3)
+	f.records[2].Action, f.records[2].MetaText = ActionChainSegment, `{"fromSeq":2}`
+	both := map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}}
+	if r, _ := verifyOver(t, f, both); !slices.Contains(kinds(r), "changed_segment") {
+		t.Fatalf("%+v", r)
+	}
+	pass(t, f, newMAC{}, "k2", 30)
+	if r, _ := verifyOver(t, f, both); r.Failed() {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A pruning taken without a verified MAC lists the segment that took it as not verified, even one
+// wholly behind the anchor; an unkeyed segment takes none once a keyed one exists.
+func TestVerifyListsTheSegmentThatTookAPruning(t *testing.T) {
+	f := &fakeLog{}
+	f.add(1, 2)
+	pass(t, f, testMAC{}, "k1", 10)
+	f.audit = nil
 	f.add(3, 4)
-	d := depsOver(f, true, "k2")
-	d.MAC = newMAC{}
-	if _, err := SealPass(ctx, d); err != nil {
-		t.Fatal(err)
-	}
-	f.add(5)
-	if _, err := SealPass(ctx, depsOver(f, false, "")); err != nil {
-		t.Fatal(err)
-	}
-	publishAudit(f) // the audit.chain_segment records, not sealed yet
-	// Only the new key: the old segment and the unkeyed one are not verified: the run fails.
+	pass(t, f, newMAC{}, "k2", 20)
+	publishAudit(f)
+	pass(t, f, newMAC{}, "k2", 30)
+	f.anchor = &domain.Sealed{Seq: 2, Hash: f.chain[1].Hash}
+	f.anchorMAC = domain.KeyedMAC(newMAC{}, domain.CanonicalAnchor(2, f.anchor.Hash))
+	f.chain = f.chain[2:]
+	f.remove(1, 2)
+	f.prunings = append(f.prunings, domain.PruningRecord{RunAt: time.Unix(15, 0), Prefix: "x", Cutoff: time.Unix(5, 0), BeforeID: 4, Deleted: 1})
+	f.macs = append(f.macs, []byte("forged"))
 	r, _ := verifyOver(t, f, map[string]domain.MAC{"k2": newMAC{}})
-	want := []SegmentStatus{{1, domain.SegmentKeyNotGiven}, {3, domain.SegmentVerified}, {5, domain.SegmentNoHash}}
-	if !slices.Equal(r.Segments, want) || r.Sealed != 5 || r.Verified != 2 || slices.Contains(kinds(r), "changed_segment") || !r.Failed() {
+	want := []SegmentStatus{{1, domain.SegmentKeyNotGiven}, {3, domain.SegmentVerified}}
+	if !slices.Equal(r.Segments, want) || len(r.Problems) != 0 || !r.Failed() {
 		t.Fatalf("%+v", r)
 	}
-	// Both keys: all keyed records verify; the unkeyed stretch still fails the run.
-	r, _ = verifyOver(t, f, map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}})
-	if r.Verified != 4 || r.Segments[0].Check != domain.SegmentVerified || r.Failures != 0 || !r.Failed() {
+	if r, _ := verifyOver(t, f, map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}}); !slices.Equal(kinds(r), []string{"changed_pruning"}) {
 		t.Fatalf("%+v", r)
 	}
-	// Without their announcements, the later segments are changed.
-	f.records = slices.DeleteFunc(f.records, func(x domain.Record) bool { return x.Action == ActionChainSegment })
-	r, _ = verifyOver(t, f, map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}})
-	if !slices.Equal(r.Problems[:2], []Problem{{Kind: ProblemChangedSegment, Seq: 3}, {Kind: ProblemChangedSegment, Seq: 5}}) {
+
+	f = &fakeLog{}
+	f.add(1)
+	pass(t, f, nil, "", 10)
+	f.audit = nil
+	f.add(2)
+	pass(t, f, testMAC{}, "k1", 20)
+	publishAudit(f)
+	pass(t, f, testMAC{}, "k1", 30)
+	f.prunings = append(f.prunings, domain.PruningRecord{RunAt: time.Unix(15, 0), Prefix: "x", Cutoff: time.Unix(1, 0), BeforeID: 2})
+	f.macs = append(f.macs, nil)
+	if r, _ := verifyOver(t, f, k1); !slices.Contains(kinds(r), "changed_pruning") {
 		t.Fatalf("%+v", r)
+	}
+	// Nor the anchor without a MAC.
+	f.anchor = &domain.Sealed{Seq: 1}
+	f.chain = f.chain[1:]
+	if r, _ := verifyOver(t, f, k1); !slices.Contains(kinds(r), "changed_anchor") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A run excuses no record sealed after it, whatever its before_id says.
+func TestVerifyCapsAPruningByWhatWasSealedBeforeIt(t *testing.T) {
+	f := sealedLog(t, 1, 2, 3)
+	f.remove(2)
+	add := func(runAt int64) {
+		p := domain.PruningRecord{RunAt: time.Unix(runAt, 0), Prefix: "x", Cutoff: time.Unix(10, 0), BeforeID: 100, Deleted: 1}
+		f.prunings, f.macs = []domain.PruningRecord{p}, [][]byte{domain.PruningMAC(testMAC{}, p)}
+	}
+	add(30) // before the seal at 60
+	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemDeleted, Seq: 2, AuditID: 2}}) {
+		t.Fatalf("%+v", r)
+	}
+	add(100)
+	if r, _ := verifyOver(t, f, k1); r.Failed() || r.Pruned != 1 {
+		t.Fatalf("%+v", r)
+	}
+	f.failOn = "sealed"
+	if _, err := Verify(context.Background(), Deps{Verify: f, Journal: f, Audit: &fakeAudit{}}, k1); !errors.Is(err, errStore) {
+		t.Fatal(err)
 	}
 }
 
@@ -306,6 +401,11 @@ func TestVerifyAuthenticatesTheRowMetadata(t *testing.T) {
 	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemChanged, Seq: 1, AuditID: 1}}) || r.Verified != 1 {
 		t.Fatalf("%+v", r)
 	}
+	f = sealedLog(t, 1, 2)
+	f.chain[0].SealedAt = time.Unix(1, 0)
+	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemChanged, Seq: 1, AuditID: 1}}) {
+		t.Fatalf("%+v", r)
+	}
 }
 
 // A segment row that its key did not write is changed; downgrading one (no key, an unknown key)
@@ -318,16 +418,18 @@ func TestVerifyJudgesTheSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.add(2)
-	d := depsOver(f, true, "k2")
-	d.MAC = newMAC{}
-	if _, err := SealPass(ctx, d); err != nil {
-		t.Fatal(err)
-	}
+	pass(t, f, newMAC{}, "k2", 20)
 	publishAudit(f)
+	pass(t, f, newMAC{}, "k2", 30)
 	both := map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}}
 	if r, _ := verifyOver(t, f, both); r.Failed() {
 		t.Fatalf("%+v", r)
 	}
+	f.segments[1].createdAt = time.Unix(5, 0)
+	if r, _ := verifyOver(t, f, both); r.Failures != 1 || r.Problems[0] != (Problem{Kind: ProblemChangedSegment, Seq: 2}) {
+		t.Fatalf("%+v", r)
+	}
+	f.segments[1].createdAt = time.Unix(20, 0)
 	f.segments[1].mac = []byte("x")
 	if r, _ := verifyOver(t, f, both); r.Failures != 1 || r.Problems[0] != (Problem{Kind: ProblemChangedSegment, Seq: 2}) {
 		t.Fatalf("%+v", r)
@@ -378,32 +480,25 @@ func TestVerifyARowAtTheAnchor(t *testing.T) {
 	}
 }
 
-// An unkeyed segment after a keyed one must be announced; one announced by a record retention
-// removed is taken.
-func TestVerifyAnUnkeyedSegmentAfterAKeyedOne(t *testing.T) {
+// An unkeyed segment after a keyed one is changed, announced or not; a keyed one announced by an
+// authenticated audit.chain_segment row sealed after its start, whose record retention removed, is
+// taken.
+func TestVerifyAnnouncementsOfLaterSegments(t *testing.T) {
 	f := sealedLog(t, 1)
 	f.add(2)
-	if _, err := SealPass(context.Background(), depsOver(f, false, "")); err != nil {
-		t.Fatal(err)
-	}
-	f.audit = nil
+	pass(t, f, nil, "", 70)
+	publishAudit(f)
+	pass(t, f, nil, "", 80)
 	r, _ := verifyOver(t, f, k1)
 	if !slices.Equal(r.Problems, []Problem{{Kind: ProblemChangedSegment, Seq: 2}}) {
 		t.Fatalf("%+v", r)
 	}
-	// A keyed segment announced by an authenticated audit.chain_segment row sealed after its
-	// start, whose record retention removed.
 	f = sealedLog(t, 1)
 	f.add(2)
-	f.segmentAt = time.Unix(200, 0)
-	d := depsOver(f, true, "k2")
-	d.MAC = newMAC{}
-	if _, err := SealPass(context.Background(), d); err != nil {
-		t.Fatal(err)
-	}
+	pass(t, f, newMAC{}, "k2", 200)
 	row := &f.chain[1]
 	row.Record.Action = ActionChainSegment
-	row.RowMAC = domain.KeyedMAC(newMAC{}, domain.CanonicalRow(2, 2, row.Record.At, ActionChainSegment, row.Hash))
+	row.RowMAC = domain.KeyedMAC(newMAC{}, domain.CanonicalRow(2, 2, row.Record.At, ActionChainSegment, row.Hash, row.SealedAt))
 	f.remove(2)
 	f.prunings = append(f.prunings, domain.PruningRecord{RunAt: time.Unix(300, 0), Prefix: "audit.", Cutoff: time.Unix(50, 0), BeforeID: 3, Deleted: 1})
 	f.macs = append(f.macs, domain.PruningMAC(newMAC{}, f.prunings[0]))

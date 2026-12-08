@@ -2,18 +2,22 @@
 
 package domain
 
-// Sealed is one chain entry: the record it seals, its number, its hash and the MAC of its
-// metadata (CanonicalRow; both nil in an unkeyed segment).
+import "time"
+
+// Sealed is one chain entry: the record it seals, its number, its hash, when it was sealed and the
+// MAC of its metadata (CanonicalRow; hash and MAC nil in an unkeyed segment).
 type Sealed struct {
-	Seq    int64
-	Record Record
-	Hash   []byte
-	RowMAC []byte
+	Seq      int64
+	Record   Record
+	Hash     []byte
+	SealedAt time.Time
+	RowMAC   []byte
 }
 
 // Seal numbers recs from seq in the order given (the order the sealer saw them, not their ids) and
-// hashes each after its predecessor, starting from prev; without a key (m nil) the hashes are nil.
-func Seal(m MAC, prev []byte, seq int64, recs []Record) []Sealed {
+// hashes each after its predecessor, starting from prev, all sealed at at; without a key (m nil)
+// the hashes are nil.
+func Seal(m MAC, prev []byte, seq int64, recs []Record, at time.Time) []Sealed {
 	if len(recs) == 0 {
 		return nil
 	}
@@ -25,7 +29,7 @@ func Seal(m MAC, prev []byte, seq int64, recs []Record) []Sealed {
 			prev = h
 		}
 		n := seq + int64(i)
-		out[i] = Sealed{Seq: n, Record: r, Hash: h, RowMAC: KeyedMAC(m, CanonicalRow(n, r.ID, r.At, r.Action, h))}
+		out[i] = Sealed{Seq: n, Record: r, Hash: h, SealedAt: at, RowMAC: KeyedMAC(m, CanonicalRow(n, r.ID, r.At, r.Action, h, at))}
 	}
 	return out
 }

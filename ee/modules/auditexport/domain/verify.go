@@ -32,7 +32,7 @@ type Segment struct {
 
 // SegmentAuthentic says whether a keyed segment's row is the one its key wrote.
 func SegmentAuthentic(s Segment, m MAC) bool {
-	return MACMatches(m, CanonicalSegment(s.ID, s.FromSeq, s.Fingerprint), s.MAC)
+	return MACMatches(m, CanonicalSegment(s.ID, s.FromSeq, s.Fingerprint, s.CreatedAt), s.MAC)
 }
 
 // ChainSegmentFrom reads the fromSeq an audit.chain_segment record's meta names (a positive
@@ -103,24 +103,31 @@ type PruningJudge struct {
 	MAC   MAC
 }
 
-// PruningAccepted says whether a recorded pruning may excuse missing records: some judge accepts
-// it (a keyed segment whose key was given when its MAC verifies, one whose key was not given
-// unverified, an unkeyed one when it carries no MAC). A pruning no judge accepts, or one with no
-// segment to judge it by, is changed (a forged pruning excuses nothing).
-func PruningAccepted(p PruningRecord, mac []byte, judges []PruningJudge) bool {
-	for _, j := range judges {
+// JudgePruning is the judge that accepts a recorded pruning, -1 when none does: never one whose
+// cutoff is after its run; else a keyed judge whose key verifies its MAC (preferred), else one
+// whose key was not given (unverified: the caller lists that segment as not verified), else, only
+// while no segment anywhere was sealed with a key (anyKeyed false), an unkeyed one when it carries
+// no MAC. With no judge (no segment) nothing is accepted: a forged pruning excuses nothing.
+func JudgePruning(p PruningRecord, mac []byte, judges []PruningJudge, anyKeyed bool) int {
+	if p.Cutoff.After(p.RunAt) {
+		return -1
+	}
+	fallback := -1
+	for i, j := range judges {
 		switch {
 		case !j.Keyed:
-			if mac == nil {
-				return true
+			if !anyKeyed && mac == nil && fallback < 0 {
+				fallback = i
 			}
 		case j.MAC == nil:
-			return true
+			if fallback < 0 {
+				fallback = i
+			}
 		case mac != nil && bytes.Equal(PruningMAC(j.MAC, p), mac):
-			return true
+			return i
 		}
 	}
-	return false
+	return fallback
 }
 
 // HashMatches says whether stored is the seal of r after prev.

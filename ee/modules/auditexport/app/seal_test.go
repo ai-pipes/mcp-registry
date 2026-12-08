@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 )
@@ -181,12 +182,12 @@ func TestSealPassAuthenticatesTheMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range f.chain {
-		if !domain.MACMatches(testMAC{}, domain.CanonicalRow(s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash), s.RowMAC) {
+		if !domain.MACMatches(testMAC{}, domain.CanonicalRow(s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash, s.SealedAt), s.RowMAC) || !s.SealedAt.Equal(time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)) {
 			t.Fatalf("row %d", s.Seq)
 		}
 	}
 	seg := f.segments[0]
-	if seg.id != 1 || !domain.MACMatches(testMAC{}, domain.CanonicalSegment(1, 1, seg.fingerprint), seg.mac) {
+	if seg.id != 1 || !domain.MACMatches(testMAC{}, domain.CanonicalSegment(1, 1, seg.fingerprint, seg.createdAt), seg.mac) || !seg.createdAt.Equal(time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("segment %+v", seg)
 	}
 	if !domain.MACMatches(testMAC{}, domain.CanonicalHead(2, f.chain[1].Hash), f.headMAC) {

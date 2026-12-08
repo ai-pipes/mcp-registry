@@ -17,7 +17,7 @@ func recs(ids ...int64) []Record {
 }
 
 func TestSealNumbersInTheOrderGiven(t *testing.T) {
-	got := Seal(fakeMAC{}, ZeroHash, 7, recs(30, 10, 20))
+	got := Seal(fakeMAC{}, ZeroHash, 7, recs(30, 10, 20), time.Unix(0, 0))
 	if len(got) != 3 {
 		t.Fatalf("%d", len(got))
 	}
@@ -33,12 +33,12 @@ func TestSealNumbersInTheOrderGiven(t *testing.T) {
 }
 
 func TestSealWithoutAKeyHasNoHash(t *testing.T) {
-	for _, s := range Seal(nil, nil, 1, recs(1, 2)) {
+	for _, s := range Seal(nil, nil, 1, recs(1, 2), time.Unix(0, 0)) {
 		if s.Hash != nil {
 			t.Fatalf("%+v", s)
 		}
 	}
-	if Seal(fakeMAC{}, ZeroHash, 1, nil) != nil {
+	if Seal(fakeMAC{}, ZeroHash, 1, nil, time.Unix(0, 0)) != nil {
 		t.Fatal("nothing to seal")
 	}
 }

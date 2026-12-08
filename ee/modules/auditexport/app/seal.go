@@ -74,7 +74,8 @@ func catchUp(ctx context.Context, d Deps, scan, batch int) (int, error) {
 // audit.chain_started on the first seal ever, audit.chain_segment on a later segment.
 func (d Deps) plan(head Head, fresh []domain.Record) Plan {
 	fp := d.fingerprint()
-	p := Plan{NewSegment: domain.NeedsSegment(head.HasSegment, head.Fingerprint, fp), Fingerprint: fp}
+	at := d.Clock.Now().UTC().Truncate(time.Microsecond)
+	p := Plan{At: at, NewSegment: domain.NeedsSegment(head.HasSegment, head.Fingerprint, fp), Fingerprint: fp}
 	prev := head.Hash
 	if p.NewSegment {
 		prev = domain.SegmentStart(d.MAC)
@@ -82,9 +83,9 @@ func (d Deps) plan(head Head, fresh []domain.Record) Plan {
 	seq := head.Seq + 1
 	if p.NewSegment && d.MAC != nil {
 		mac := d.MAC
-		p.SegmentMAC = func(id int64) []byte { return domain.KeyedMAC(mac, domain.CanonicalSegment(id, seq, fp)) }
+		p.SegmentMAC = func(id int64) []byte { return domain.KeyedMAC(mac, domain.CanonicalSegment(id, seq, fp, at)) }
 	}
-	p.Rows = domain.Seal(d.MAC, prev, seq, fresh)
+	p.Rows = domain.Seal(d.MAC, prev, seq, fresh, at)
 	last := p.Rows[len(p.Rows)-1]
 	p.HeadMAC = domain.KeyedMAC(d.MAC, domain.CanonicalHead(last.Seq, last.Hash))
 	switch {

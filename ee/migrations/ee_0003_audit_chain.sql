@@ -10,8 +10,10 @@
 -- one row per item of a run (run_at is shared by the rows of one run, mac is null without a key);
 -- anchor is the last chain entry the chain prune removed, where verification starts.
 -- The MAC columns (null without a key) authenticate what verification reads besides the hash
--- chain: each chain row's metadata (row_mac), each keyed segment's row under its own key
--- (seg_mac), the head (head_mac, every sealing pass) and the anchor (mac, every chain prune).
+-- chain: each chain row's metadata with its sealed_at (row_mac), each keyed segment's row with its
+-- created_at under its own key (seg_mac), the head (head_mac, every sealing pass) and the anchor
+-- (mac, every chain prune). The sealer writes created_at and sealed_at itself, with the time the
+-- MACs cover.
 create schema ee_auditexport;
 
 create table ee_auditexport.state (

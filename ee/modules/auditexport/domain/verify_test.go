@@ -60,7 +60,7 @@ func TestSegmentsAroundATime(t *testing.T) {
 	}
 }
 
-func TestPruningAccepted(t *testing.T) {
+func TestPruningJudge(t *testing.T) {
 	p := PruningRecord{RunAt: mustTime(t, "2026-01-01T00:00:00Z"), Prefix: "auth.", Cutoff: mustTime(t, "2025-10-01T00:00:00Z"), BeforeID: 9, Deleted: 3}
 	good := PruningMAC(fakeMAC{}, p)
 	forged := []byte("forged")
@@ -68,31 +68,49 @@ func TestPruningAccepted(t *testing.T) {
 	keyless := PruningJudge{Keyed: true}
 	unkeyed := PruningJudge{}
 	for _, tc := range []struct {
-		name   string
-		mac    []byte
-		judges []PruningJudge
-		want   bool
+		name     string
+		mac      []byte
+		judges   []PruningJudge
+		anyKeyed bool
+		want     int
 	}{
-		{"no segment at all", forged, nil, false},
-		{"verifies", good, []PruningJudge{keyed}, true},
-		{"forged", forged, []PruningJudge{keyed}, false},
-		{"no mac under a key", nil, []PruningJudge{keyed}, false},
-		{"key not given", forged, []PruningJudge{keyless}, true},
-		{"unkeyed segment, no mac", nil, []PruningJudge{unkeyed}, true},
-		{"unkeyed segment, a mac", good, []PruningJudge{unkeyed}, false},
-		{"the next segment's key verifies", good, []PruningJudge{{Keyed: true, MAC: otherMAC{}}, keyed}, true},
-		{"the next segment is unkeyed (key removed)", nil, []PruningJudge{keyed, unkeyed}, true},
-		{"neither verifies", forged, []PruningJudge{keyed, unkeyed}, false},
+		{"no segment at all", forged, nil, false, -1},
+		{"verifies", good, []PruningJudge{keyed}, true, 0},
+		{"forged", forged, []PruningJudge{keyed}, true, -1},
+		{"no mac under a key", nil, []PruningJudge{keyed}, true, -1},
+		{"key not given", forged, []PruningJudge{keyless}, true, 0},
+		{"a verifying judge before one whose key was not given", good, []PruningJudge{keyless, keyed}, true, 1},
+		{"unkeyed segment, no mac, no keyed segment anywhere", nil, []PruningJudge{unkeyed}, false, 0},
+		{"unkeyed segment, no mac, a keyed segment elsewhere", nil, []PruningJudge{unkeyed}, true, -1},
+		{"unkeyed segment, a mac", good, []PruningJudge{unkeyed}, false, -1},
+		{"the next segment's key verifies", good, []PruningJudge{{Keyed: true, MAC: otherMAC{}}, keyed}, true, 1},
+		{"the next segment is unkeyed (key removed)", nil, []PruningJudge{keyed, unkeyed}, true, -1},
+		{"neither verifies", forged, []PruningJudge{keyed, unkeyed}, true, -1},
 	} {
-		if got := PruningAccepted(p, tc.mac, tc.judges); got != tc.want {
+		if got := JudgePruning(p, tc.mac, tc.judges, tc.anyKeyed); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
 		}
 	}
 	// A changed field fails the MAC.
 	q := p
 	q.Deleted = 4
-	if PruningAccepted(q, good, []PruningJudge{keyed}) {
+	if JudgePruning(q, good, []PruningJudge{keyed}, true) >= 0 {
 		t.Fatal("a changed pruning verified")
+	}
+	// A cutoff after the run never happened, whatever the MAC.
+	q = p
+	q.Cutoff = p.RunAt.Add(time.Second)
+	if JudgePruning(q, PruningMAC(fakeMAC{}, q), []PruningJudge{keyed}, true) >= 0 {
+		t.Fatal("a cutoff after its run accepted")
+	}
+}
+
+// A run excuses only records sealed by its time: its BeforeID is capped one above the largest
+// audit id sealed at or before it.
+func TestPruningRunCapped(t *testing.T) {
+	r := PruningRun{BeforeID: 100}
+	if r.Capped(9).BeforeID != 10 || r.Capped(500).BeforeID != 100 || r.Capped(0).BeforeID != 1 {
+		t.Fatal(r)
 	}
 }
 
@@ -135,8 +153,8 @@ func TestRunsOfGroupsByRunTime(t *testing.T) {
 }
 
 func TestSegmentAuthentic(t *testing.T) {
-	s := Segment{ID: 2, FromSeq: 5, Fingerprint: sp("fp")}
-	s.MAC = KeyedMAC(fakeMAC{}, CanonicalSegment(2, 5, sp("fp")))
+	s := Segment{ID: 2, FromSeq: 5, Fingerprint: sp("fp"), CreatedAt: time.Unix(7, 0)}
+	s.MAC = KeyedMAC(fakeMAC{}, CanonicalSegment(2, 5, sp("fp"), time.Unix(7, 0)))
 	if !SegmentAuthentic(s, fakeMAC{}) {
 		t.Fatal("its own MAC")
 	}
@@ -145,6 +163,7 @@ func TestSegmentAuthentic(t *testing.T) {
 		func(x *Segment) { x.ID = 3 },
 		func(x *Segment) { x.Fingerprint = sp("other") },
 		func(x *Segment) { x.MAC = nil },
+		func(x *Segment) { x.CreatedAt = time.Unix(8, 0) },
 	} {
 		c := s
 		change(&c)

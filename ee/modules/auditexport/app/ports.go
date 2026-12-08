@@ -39,6 +39,8 @@ type Head struct {
 // rows (non-empty, each with its row_mac); the head's head_mac (nil without a key); and the
 // audit records that go with them.
 type Plan struct {
+	// At is the pass's time (microseconds): the new segment's created_at and every row's sealed_at.
+	At          time.Time
 	NewSegment  bool
 	Fingerprint *string
 	SegmentMAC  func(id int64) []byte
@@ -75,13 +77,14 @@ type ChainStore interface {
 
 // ChainEntry is a chain row as the verifier reads it, with its record (nil when it is gone).
 type ChainEntry struct {
-	Seq     int64
-	AuditID int64
-	At      time.Time
-	Action  string
-	Hash    []byte
-	RowMAC  []byte
-	Record  *domain.Record
+	Seq      int64
+	AuditID  int64
+	At       time.Time
+	Action   string
+	Hash     []byte
+	SealedAt time.Time
+	RowMAC   []byte
+	Record   *domain.Record
 }
 
 // StoredPruning is a row of ee_auditexport.prunings with its id and MAC (nil without a key).
@@ -110,6 +113,8 @@ type ChainReader interface {
 	Prunings(ctx context.Context) ([]StoredPruning, error)
 	// ChainAfter is at most limit chain rows after afterSeq, by seq, each with its record.
 	ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]ChainEntry, error)
+	// SealedThrough is the largest audit id among the chain rows sealed at or before at (0: none).
+	SealedThrough(ctx context.Context, at time.Time) (int64, error)
 	// UnsealedRecords scans at most scan records with ids above afterID, in id order, and returns
 	// those without a chain entry and the last id it scanned (afterID when there was none).
 	UnsealedRecords(ctx context.Context, afterID int64, scan int) (recs []domain.Record, next int64, err error)

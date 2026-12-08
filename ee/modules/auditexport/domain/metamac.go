@@ -21,14 +21,16 @@ const (
 // Canonical writes them, hashes as their raw bytes.
 
 // CanonicalRow is a chain row's metadata (row_mac covers it): the tag, seq, audit_id, at, action,
-// hash. It keeps the row's copies of at and action, which judge a record once it is gone.
-func CanonicalRow(seq, auditID int64, at time.Time, action string, hash []byte) []byte {
-	return encode(rowTag, num(seq), num(auditID), str(at.UTC().Format(atLayout)), str(action), raw(hash))
+// hash, sealed_at. It keeps the row's copies of at and action, which judge a record once it is
+// gone, and when it was sealed, which bounds what a later recorded pruning can excuse.
+func CanonicalRow(seq, auditID int64, at time.Time, action string, hash []byte, sealedAt time.Time) []byte {
+	return encode(rowTag, num(seq), num(auditID), tm(at), str(action), raw(hash), tm(sealedAt))
 }
 
-// CanonicalSegment is a segment's row (seg_mac covers it): the tag, id, from_seq, fingerprint.
-func CanonicalSegment(id, fromSeq int64, fingerprint *string) []byte {
-	return encode(segmentTag, num(id), num(fromSeq), fingerprint)
+// CanonicalSegment is a segment's row (seg_mac covers it): the tag, id, from_seq, fingerprint,
+// created_at (which picks the segments that judge a recorded pruning).
+func CanonicalSegment(id, fromSeq int64, fingerprint *string, createdAt time.Time) []byte {
+	return encode(segmentTag, num(id), num(fromSeq), fingerprint, tm(createdAt))
 }
 
 // CanonicalAnchor is the anchor (its MAC covers it): the tag, seq, hash.
@@ -66,6 +68,8 @@ func encode(tag string, fields ...*string) []byte {
 func num(n int64) *string { s := strconv.FormatInt(n, 10); return &s }
 
 func str(s string) *string { return &s }
+
+func tm(t time.Time) *string { return str(t.UTC().Format(atLayout)) }
 
 func raw(b []byte) *string {
 	if b == nil {

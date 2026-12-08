@@ -27,8 +27,6 @@ type fakeLog struct {
 	anchor    *domain.Sealed
 	anchorMAC []byte
 	headMAC   []byte
-	// segmentAt is the creation time of the segments Append opens.
-	segmentAt time.Time
 	// failOn names the one reader call that fails (with errStore) when set.
 	failOn   string
 	err      error // returned by every call when set
@@ -151,7 +149,7 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 	p := build(f.head, fresh)
 	if p.NewSegment {
 		id := int64(len(f.segments) + 1)
-		seg := fakeSegment{id: id, fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: f.segmentAt}
+		seg := fakeSegment{id: id, fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: p.At}
 		if p.SegmentMAC != nil {
 			seg.mac = p.SegmentMAC(id)
 		}
