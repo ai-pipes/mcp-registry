@@ -101,3 +101,10 @@ func (h HeadView) shapeHolds() bool {
 	l := h.Last
 	return l.Seq == h.Seq && bytes.Equal(l.Hash, h.Hash) && l.SegmentID == h.Segment.ID && h.Segment.FromSeq <= l.Seq
 }
+
+// Chained says a chain exists: a segment, a sealed state, a chain row or an anchor. Once it does, a
+// retention run must be recorded even while the feature is off, or verify-audit would judge its
+// deletions as tampering.
+func (h HeadView) Chained() bool {
+	return h.AnySegment || h.Seq > 0 || h.Last != nil || h.AnchorSeq > 0
+}

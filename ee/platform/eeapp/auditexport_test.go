@@ -142,11 +142,15 @@ func TestAuditExportWithoutTheFeature(t *testing.T) {
 		"other feature": testLicence(t, time.Now().Add(time.Hour), false, "scim"),
 		"expired":       testLicence(t, time.Now().Add(-time.Hour), true, "audit_export"),
 	} {
-		// Nothing of the feature set: nothing at all.
+		// Nothing of the feature set: no job and no warn; only the policy that records the runs of
+		// AUDIT_RETENTION_DAYS (no rules, no hold), so pruning while lapsed never looks like tampering.
 		var quiet bytes.Buffer
 		m := buildAudit(t, map[string]string{}, key, now, &quiet)
-		if m.BeforeServing != nil || m.AuditRetention != nil || len(m.Jobs) != 0 || !slices.Equal(commandNames(m), []string{"verify-audit", "audit-export-status"}) {
+		if m.BeforeServing != nil || len(m.Jobs) != 0 || !slices.Equal(commandNames(m), []string{"verify-audit", "audit-export-status"}) {
 			t.Errorf("%s: %+v", name, m)
+		}
+		if p := m.AuditRetention; p == nil || len(p.Rules) != 0 || p.Hold != nil || p.Applied == nil {
+			t.Errorf("%s: policy %+v", name, p)
 		}
 		// A variable of the feature: one warn; AUDIT_RETENTION also its own.
 		for env, want := range map[string][]string{
@@ -159,7 +163,7 @@ func TestAuditExportWithoutTheFeature(t *testing.T) {
 			}
 			var logs bytes.Buffer
 			m := buildAudit(t, map[string]string{env: value}, key, now, &logs)
-			if m.AuditRetention != nil || len(m.Jobs) != 0 || m.BeforeServing == nil || len(m.Commands) != 2 {
+			if p := m.AuditRetention; p == nil || len(p.Rules) != 0 || p.Hold != nil || len(m.Jobs) != 0 || m.BeforeServing == nil || len(m.Commands) != 2 {
 				t.Fatalf("%s %s: %+v", name, env, m)
 			}
 			m.BeforeServing(context.Background())

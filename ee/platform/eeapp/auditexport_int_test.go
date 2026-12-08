@@ -544,3 +544,40 @@ func TestWithoutTheFeatureNothingIsSealed(t *testing.T) {
 		t.Fatalf("chain %d, kept %d, %v", chain, kept, err)
 	}
 }
+
+// A restart while the licence is lapsed: sealing stays off, but AUDIT_RETENTION_DAYS deleting
+// sealed records is still recorded (under the held key), so verify-audit excuses them.
+func TestALapsedLicenceAtStartStillRecordsTheRetentionRun(t *testing.T) {
+	s := newEEStack(t, map[string]string{
+		"LICENSE_KEY":     testLicence(t, time.Now().Add(-time.Hour), true, "audit_export"),
+		"AUDIT_CHAIN_KEY": chainKey,
+	}, nil)
+	s.cfg.AuditRetentionDays = 30
+	ctx := context.Background()
+	s.migrate()
+	var old []int64
+	for range 2 {
+		var id int64
+		if err := s.db.QueryRow(ctx, `insert into platform.audit_log (at, action) values (now() - interval '100 days', 'x.old') returning id`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		old = append(old, id)
+	}
+	insertAudit(t, s.db, "x.new")
+	if n := sealAll(t, auditDeps(t, s.db)); n < 3 {
+		t.Fatalf("sealed %d", n)
+	}
+	s.serve()
+	waitFor(t, 30*time.Second, func() bool {
+		var left, runs int
+		if err := s.db.QueryRow(ctx, `select (select count(*) from platform.audit_log where id = any($1)),
+			(select count(*) from ee_auditexport.prunings where prefix = '' and deleted = 2 and mac is not null)`, old).Scan(&left, &runs); err != nil {
+			t.Fatal(err)
+		}
+		return left == 0 && runs == 1
+	}, s.logs.String)
+	code, out, errOut := s.verifyAudit()
+	if code != 0 || !strings.Contains(out, "\npruned: 2\n") {
+		t.Fatalf("exit %d\n%s%s", code, out, errOut)
+	}
+}

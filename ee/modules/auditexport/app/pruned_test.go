@@ -275,3 +275,25 @@ func TestChainPruneDropFails(t *testing.T) {
 }
 
 func sp(v string) *string { return &v }
+
+// With the feature off at start (a lapsed licence), a run is still recorded once a chain exists,
+// so verify-audit excuses what it deleted; an install that never sealed records nothing.
+func TestRecordPrunedIfChained(t *testing.T) {
+	run := PrunedRun{RunAt: time.Unix(10, 0), BeforeID: math.MaxInt64, Items: []PrunedItem{{Cutoff: time.Unix(1, 0), Deleted: 2}}}
+	f := &fakeLog{}
+	if err := RecordPrunedIfChained(context.Background(), depsOver(f, true, "fp"), run); err != nil || len(f.prunings) != 0 || len(f.audit) != 0 {
+		t.Fatalf("no chain: %v %+v %+v", err, f.prunings, f.audit)
+	}
+	f = sealedLog(t, 3)
+	if err := RecordPrunedIfChained(context.Background(), depsOver(f, true, "fp"), run); err != nil || len(f.prunings) != 1 || f.macs[0] == nil {
+		t.Fatalf("chained: %v %+v", err, f.prunings)
+	}
+	f = sealedLog(t, 3)
+	if err := RecordPrunedIfChained(context.Background(), depsOver(f, false, ""), run); err != nil || len(f.prunings) != 1 || f.macs[0] != nil {
+		t.Fatalf("chained, no key: %v %+v", err, f.macs)
+	}
+	f.err = errStore
+	if err := RecordPrunedIfChained(context.Background(), depsOver(f, false, ""), run); !errors.Is(err, errStore) {
+		t.Fatal(err)
+	}
+}

@@ -87,3 +87,20 @@ func TestHeadJudge(t *testing.T) {
 		t.Fatal("another anchor")
 	}
 }
+
+func TestHeadChained(t *testing.T) {
+	if (HeadView{}).Chained() {
+		t.Fatal("an empty head is no chain")
+	}
+	for name, h := range map[string]HeadView{
+		"a segment": {AnySegment: true},
+		"a state":   {Seq: 3},
+		"a row":     {Last: &LastRow{Seq: 1}},
+		"an anchor": {AnchorSeq: 4},
+		"sealed":    trustedHead(),
+	} {
+		if !h.Chained() {
+			t.Errorf("%s: not chained", name)
+		}
+	}
+}

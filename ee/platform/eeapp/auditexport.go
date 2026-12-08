@@ -346,9 +346,10 @@ func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error)
 // licence says (an auditor checks an install whose licence lapsed). Whether lic allows
 // audit_export is judged once, while the modules are built:
 //
-//   - not allowed: nothing, except one warn record before serving when a variable of the feature
-//     is set (and one more for AUDIT_RETENTION, whose rules are ignored: the core's
-//     AUDIT_RETENTION_DAYS alone applies).
+//   - not allowed: no job, and a retention policy without rules or hold that records each run of
+//     AUDIT_RETENTION_DAYS once a chain exists (lapsedRetention); one warn record before serving
+//     when a variable of the feature is set (and one more for AUDIT_RETENTION, whose rules are
+//     ignored: the core's AUDIT_RETENTION_DAYS alone applies).
 //   - allowed: the jobs audit-seal (every 5 s), audit-seal-catchup and audit-chain-prune (daily),
 //     audit-export-stdout (every 2 s) with AUDIT_STDOUT=on, and the audit retention policy: the
 //     AUDIT_RETENTION rules, the hold (no record the sealer has not sealed, nor one a configured
@@ -363,16 +364,18 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit, Status: auditinfra.NewPgStatus(rt.Pool), Configured: s.sinkNames(),
 		})
 		if !lic.Allows(auditExportFeature, clock.Now()) {
+			m := app.Module{Commands: commands, AuditRetention: lapsedRetention(s, rt)}
 			if !s.configured {
-				return app.Module{Commands: commands}
+				return m
 			}
 			retention := s.retention
-			return app.Module{Commands: commands, BeforeServing: func(context.Context) {
+			m.BeforeServing = func(context.Context) {
 				logger.Warn(msgAuditNotLicensed)
 				if retention {
 					logger.Warn(msgAuditRetentionIgnored)
 				}
-			}}
+			}
+			return m
 		}
 		d := auditapp.Deps{
 			Journal: auditinfra.NewPgJournal(rt.Pool), Chain: auditinfra.NewPgChain(rt.Pool), Clock: clock,
@@ -455,6 +458,22 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		return m
 	}
+}
+
+// lapsedRetention is the retention policy while the feature is off at start (a lapsed licence, or
+// none): no rules (AUDIT_RETENTION is ignored), no hold, only the record of each run that deleted,
+// once a chain exists (a pruning row under AUDIT_CHAIN_KEY when set, without a MAC otherwise), so
+// records sealed before the lapse that AUDIT_RETENTION_DAYS deletes stay excused for verify-audit.
+// Without AUDIT_RETENTION_DAYS the core registers no job for it.
+func lapsedRetention(s auditSettings, rt app.Runtime) *app.AuditRetentionPolicy {
+	d := auditapp.Deps{Chain: auditinfra.NewPgChain(rt.Pool), Clock: rt.Clock}
+	if s.key.IsSet() {
+		mac := eecrypto.NewChainMAC(s.key)
+		d.MAC, d.KeyFingerprint = mac, mac.Fingerprint()
+	}
+	return &app.AuditRetentionPolicy{Applied: func(ctx context.Context, run app.AuditPrunedRun) error {
+		return auditapp.RecordPrunedIfChained(ctx, d, prunedRunOf(run))
+	}}
 }
 
 // webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET.

@@ -50,6 +50,21 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 	return d.Chain.RecordPruned(ctx, rows, macs, audit)
 }
 
+// RecordPrunedIfChained is RecordPruned once a chain exists (domain.HeadView.Chained), else nothing:
+// the record of a retention run while the feature is off at start (a lapsed licence), so the
+// records it deleted that were sealed before stay excused; an install that never sealed records
+// nothing.
+func RecordPrunedIfChained(ctx context.Context, d Deps, run PrunedRun) error {
+	h, err := d.Chain.HeadView(ctx)
+	if err != nil {
+		return err
+	}
+	if !h.Chained() {
+		return nil
+	}
+	return RecordPruned(ctx, d, run)
+}
+
 // ErrChainDoesNotVerify is the chain prune's refusal: a row in the range it would remove, or the
 // chain before it, does not verify; nothing is removed.
 var ErrChainDoesNotVerify = errors.New("audit export: the chain does not verify; chain pruning stopped")
