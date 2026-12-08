@@ -54,6 +54,17 @@ With `SCIM=on` and a licence that includes `scim`, an identity provider manages 
 - **Guessing is limited and recorded.** Failed bearer checks on `/scim/v2` are limited per client address (30 a minute, then 429 for 60 seconds, counted in the database and shared by the replicas; behind a reverse proxy set `TRUST_PROXY`). Each lock writes one `scim.token_ip_locked` audit record with the address (at most 60 a minute per replica; the lockouts past that still apply).
 - **What SCIM requests write.** Every change is audited with `via: scim` and the provider's client address. Attribute values and group names are never logged; logs carry ids and counts only.
 
+### Audit export (enterprise edition)
+
+With a licence that includes `audit_export` the audit log is sealed in a keyed hash chain and copied to your own collector (README, "Audit export"). Know what it proves:
+
+- **What `verify-audit` detects.** An audit record changed or deleted in the database (other than by a recorded retention run), a record slipped into the chain with a forged chain entry, and inconsistent edits of the chain's own tables: their rows, segments, head and anchor carry a MAC under `AUDIT_CHAIN_KEY`.
+- **What it cannot detect.** Someone with write access to the database can reset the chain's tables or rewrite them consistently (empty them so the sealer starts a new chain, or put back an earlier state of the chain and delete the rows after it), and so rewrite everything sealed after that point. That is visible only against a copy kept outside the database: the export carries each record's `seq` and `hash`, so compare it with the chain. The export is the evidence; keep the collector's copy where the gateway's database administrators cannot write.
+- **Out of scope.** An attacker who holds `AUDIT_CHAIN_KEY` (with database access they can forge a consistent chain) or who controls the gateway process. Keep the key out of the database and its backups, like `SECRETS_KEY`.
+- **Records before they are sealed.** Sealing runs every 5 seconds on the leader, so a record is unsealed for a few seconds; a record whose transaction stayed open for more than an hour and that lies more than 10 000 records behind waits for the daily catch-up. Retention never deletes a record the sealer can see unsealed, nor one a configured sink has not delivered.
+- **Secrets.** `AUDIT_CHAIN_KEY`, `AUDIT_CHAIN_KEY_PREVIOUS`, `AUDIT_WEBHOOK_SECRET` and `AUDIT_WEBHOOK_AUTHORIZATION` (or their `_FILE` forms) are never stored, logged or written to an error; only a fingerprint of a chain key is stored. Records go out exactly as stored, and the audit log holds no credentials.
+- **Transport.** The webhook goes over `https` to any address, or over plain `http` only to a loopback, private, link-local or `100.64/10` address, checked on every connection after name resolution, since records and the authorization value travel in clear; syslog `tls://` verifies the receiver's certificate, and `tcp://` follows the plain-`http` rule. The webhook signs each batch (`X-Audit-Signature`, HMAC-SHA256 with `AUDIT_WEBHOOK_SECRET` over the timestamp and the body): check it and the timestamp's age in the receiver.
+
 ### Running without OIDC
 
 OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, people sign in with one-time links (`ll_...`, valid 15 minutes, used once, only the SHA-256 stored). This mode is meant for one person or a small trusted team; OIDC is recommended for a team. Know what it means:

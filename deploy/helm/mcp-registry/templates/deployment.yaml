@@ -91,6 +91,26 @@ spec:
             - name: LICENSE_KEY_FILE
               value: /run/secrets/mcp-registry/license-key
             {{- end }}
+            {{- if .Values.auditExport.chainKey }}
+            - name: AUDIT_CHAIN_KEY_FILE
+              value: /run/secrets/mcp-registry/audit-chain-key
+            {{- end }}
+            {{- if .Values.auditExport.chainKeyPrevious }}
+            - name: AUDIT_CHAIN_KEY_PREVIOUS_FILE
+              value: /run/secrets/mcp-registry/audit-chain-key-previous
+            {{- end }}
+            {{- if .Values.auditExport.webhookSecret }}
+            - name: AUDIT_WEBHOOK_SECRET_FILE
+              value: /run/secrets/mcp-registry/audit-webhook-secret
+            {{- end }}
+            {{- if .Values.auditExport.webhookAuthorization }}
+            - name: AUDIT_WEBHOOK_AUTHORIZATION_FILE
+              value: /run/secrets/mcp-registry/audit-webhook-authorization
+            {{- end }}
+            {{- if .Values.auditExport.syslogCA }}
+            - name: AUDIT_SYSLOG_CA_FILE
+              value: /run/secrets/mcp-registry/audit-syslog-ca
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: METRICS_PORT
               value: {{ include "mcp-registry.metricsPort" . | quote }}
@@ -150,6 +170,26 @@ spec:
               {{- if .Values.license.enabled }}
               - key: license-key
                 path: license-key
+              {{- end }}
+              {{- if .Values.auditExport.chainKey }}
+              - key: audit-chain-key
+                path: audit-chain-key
+              {{- end }}
+              {{- if .Values.auditExport.chainKeyPrevious }}
+              - key: audit-chain-key-previous
+                path: audit-chain-key-previous
+              {{- end }}
+              {{- if .Values.auditExport.webhookSecret }}
+              - key: audit-webhook-secret
+                path: audit-webhook-secret
+              {{- end }}
+              {{- if .Values.auditExport.webhookAuthorization }}
+              - key: audit-webhook-authorization
+                path: audit-webhook-authorization
+              {{- end }}
+              {{- if .Values.auditExport.syslogCA }}
+              - key: audit-syslog-ca
+                path: audit-syslog-ca
               {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
