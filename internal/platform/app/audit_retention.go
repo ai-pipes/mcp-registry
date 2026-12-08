@@ -41,7 +41,8 @@ type AuditPrunedRun struct {
 type AuditRetentionPolicy struct {
 	Rules []AuditRetentionRule
 	// Hold returns the id from which no record may be removed in this run; nil holds nothing. Its
-	// error fails the run before anything is deleted.
+	// error fails the run before anything is deleted. The run's time (RunAt, the cutoffs) is read
+	// after Hold returns.
 	Hold func(ctx context.Context) (beforeID int64, err error)
 	// Applied is called once per run that removed records, after the deletes (they are
 	// committed: its error is logged as a failed run, nothing is undone); nil does nothing.
@@ -65,7 +66,8 @@ func auditRetentionJob(rt Runtime, policy *AuditRetentionPolicy) func(context.Co
 			return audit.Prune(ctx, rt.Pool, now.AddDate(0, 0, -days))
 		})
 	}
-	return pruneJob(rt, "audit retention", func(ctx context.Context, now time.Time) (int64, error) {
+	// The job's own clock read is not used: the run's time is read after the hold.
+	return pruneJob(rt, "audit retention", func(ctx context.Context, _ time.Time) (int64, error) {
 		beforeID := audit.NoHold
 		if policy.Hold != nil {
 			id, err := policy.Hold(ctx)
@@ -74,6 +76,10 @@ func auditRetentionJob(rt Runtime, policy *AuditRetentionPolicy) func(context.Co
 			}
 			beforeID = id
 		}
+		// The run's time is read once the hold is known: every record the run may remove was
+		// sealed (or held) before it, so a verifier never sees a run older than a seal it covers.
+		// The cutoffs follow it, so none lies after the run's time.
+		now := rt.Clock.Now()
 		rules := make([]audit.Rule, len(policy.Rules))
 		for i, r := range policy.Rules {
 			rules[i] = audit.Rule{Prefix: r.Prefix, Days: r.Days}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/platform/audit"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 )
 
@@ -113,5 +114,51 @@ func TestAFailedLaterRuleStillReportsWhatEarlierOnesDeleted(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "audit retention: run failed") {
 		t.Fatalf("logs %q", logs.String())
+	}
+}
+
+// steppedClock is a clock a test moves.
+type steppedClock struct{ t *time.Time }
+
+func (c steppedClock) Now() time.Time { return *c.t }
+
+// A record sealed while the hold is computed must have been sealed before the run's time: the run
+// reads its clock only once Hold returned, and its cutoffs follow that time.
+func TestTheRunTimeIsReadAfterTheHold(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (at, action) values ($1, 'auth.login')`, start.AddDate(0, 0, -100)); err != nil {
+		t.Fatal(err)
+	}
+	clock := start
+	rt := bareRuntime(t)
+	rt.Pool = pool
+	rt.Clock = steppedClock{t: &clock}
+	var sealedAt time.Time
+	var runs []AuditPrunedRun
+	policy := &AuditRetentionPolicy{
+		Rules: []AuditRetentionRule{{Prefix: "auth.", Days: 90}},
+		Hold: func(context.Context) (int64, error) {
+			// a seal pass commits in between: its time is after the job's start
+			clock = clock.Add(2 * time.Millisecond)
+			sealedAt = clock
+			clock = clock.Add(time.Millisecond)
+			return audit.NoHold, nil
+		},
+		Applied: func(_ context.Context, r AuditPrunedRun) error { runs = append(runs, r); return nil },
+	}
+	if err := auditRetentionJob(rt, policy)(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs %+v", runs)
+	}
+	r := runs[0]
+	if r.RunAt.Before(sealedAt) {
+		t.Fatalf("run at %v is before the seal at %v", r.RunAt, sealedAt)
+	}
+	if !r.Items[0].Cutoff.Equal(r.RunAt.AddDate(0, 0, -90)) {
+		t.Fatalf("cutoff %v for run at %v", r.Items[0].Cutoff, r.RunAt)
 	}
 }
