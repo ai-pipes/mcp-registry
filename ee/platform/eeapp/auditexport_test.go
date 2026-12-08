@@ -57,7 +57,7 @@ func TestAuditExportSettings(t *testing.T) {
 		t.Fatalf("a longer key: %v", err)
 	}
 	for _, e := range []map[string]string{
-		{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": "s"}, {"AUDIT_WEBHOOK_SECRET": "s"}, {"AUDIT_SYSLOG_URL": "x"},
+		{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": hookKey}, {"AUDIT_SYSLOG_URL": "x"},
 	} {
 		if s, err := auditExportSettingsOf(e); err != nil || !s.configured || s.retention {
 			t.Errorf("%v: %+v %v", e, s, err)

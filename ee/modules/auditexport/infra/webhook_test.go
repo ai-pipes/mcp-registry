@@ -4,11 +4,13 @@ package infra
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -164,7 +166,7 @@ func TestWebhookTransportAndTimeout(t *testing.T) {
 	}))
 	defer slow.Close()
 	defer close(release)
-	s := newWebhookSink(WebhookConfig{URL: slow.URL, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, nil, 200*time.Millisecond)
+	s := newWebhookSink(WebhookConfig{URL: slow.URL, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, webhookSeams{timeout: 200 * time.Millisecond})
 	start := time.Now()
 	if err := s.Send(context.Background(), [][]byte{[]byte(`{}`)}); reasonOf(t, err) != "timeout" {
 		t.Fatal(err)
@@ -200,7 +202,7 @@ func TestWebhookOverTLS(t *testing.T) {
 	defer srv.Close()
 	base := srv.Client().Transport.(*http.Transport).Clone()
 	base.Proxy = http.ProxyFromEnvironment
-	s := newWebhookSink(WebhookConfig{URL: srv.URL, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, base, WebhookTimeout)
+	s := newWebhookSink(WebhookConfig{URL: srv.URL, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, webhookSeams{base: base})
 	if s.client.Transport.(*http.Transport).Proxy != nil {
 		t.Fatal("the base transport's proxy stayed")
 	}
@@ -219,5 +221,129 @@ func TestWebhookOverTLS(t *testing.T) {
 func TestWebhookName(t *testing.T) {
 	if sink("https://audit.example.com", kernel.Secret{}).Name() != "webhook" {
 		t.Fatal("name")
+	}
+}
+
+func v4(a, b, c, d byte) netip.Addr { return netip.AddrFrom4([4]byte{a, b, c, d}) }
+
+// Plain http goes only to an address that stays off the internet: loopback, private, link-local
+// or CGNAT 100.64/10 (overlays such as Tailscale), IPv4-mapped ones unmapped.
+func TestPlainHTTPAllowed(t *testing.T) {
+	for _, c := range []struct {
+		a    netip.Addr
+		want bool
+	}{
+		{v4(127, 0, 0, 1), true},
+		{netip.IPv6Loopback(), true},
+		{v4(10, 1, 2, 3), true},
+		{v4(172, 16, 0, 9), true},
+		{v4(192, 168, 1, 20), true},
+		{netip.MustParseAddr("fd00::5"), true},
+		{netip.MustParseAddr("fe80::1"), true},
+		{v4(169, 254, 1, 1), true},
+		{v4(100, 64, 0, 1), true},
+		{v4(100, 127, 255, 254), true},
+		{netip.AddrFrom16(v4(10, 0, 0, 1).As16()), true},
+		{v4(192, 0, 2, 10), false},
+		{v4(100, 63, 255, 255), false},
+		{v4(100, 128, 0, 1), false},
+		{netip.MustParseAddr("2001:db8::1"), false},
+		{netip.AddrFrom16(v4(192, 0, 2, 10).As16()), false},
+		{netip.IPv4Unspecified(), false},
+		{netip.Addr{}, false},
+	} {
+		if got := PlainHTTPAllowed(c.a); got != c.want {
+			t.Errorf("%v: %v", c.a, got)
+		}
+	}
+}
+
+// fakeResolver answers A and AAAA queries from names (no other name exists), over the stream
+// framing the Go resolver uses on a connection that is not a PacketConn.
+func fakeResolver(names map[string]netip.Addr) *net.Resolver {
+	return &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		c, s := net.Pipe()
+		go serveDNS(s, names)
+		return c, nil
+	}}
+}
+
+func serveDNS(c net.Conn, names map[string]netip.Addr) {
+	defer func() { _ = c.Close() }()
+	for {
+		var l [2]byte
+		if _, err := io.ReadFull(c, l[:]); err != nil {
+			return
+		}
+		q := make([]byte, binary.BigEndian.Uint16(l[:]))
+		if _, err := io.ReadFull(c, q); err != nil {
+			return
+		}
+		i := 12
+		var labels []string
+		for q[i] != 0 {
+			n := int(q[i])
+			labels = append(labels, string(q[i+1:i+1+n]))
+			i += 1 + n
+		}
+		qtype := binary.BigEndian.Uint16(q[i+1:])
+		qend := i + 5
+		addr, known := names[strings.Join(labels, ".")]
+		var answer []byte
+		if known && ((qtype == 1 && addr.Is4()) || (qtype == 28 && addr.Is6())) {
+			kind, rdlen := byte(1), byte(4)
+			if addr.Is6() {
+				kind, rdlen = 28, 16
+			}
+			answer = append([]byte{0xc0, 0x0c, 0, kind, 0, 1, 0, 0, 0, 60, 0, rdlen}, addr.AsSlice()...)
+		}
+		resp := append([]byte{}, q[:2]...)
+		rcode := byte(0x80)
+		if !known {
+			rcode = 0x83
+		}
+		ancount := byte(0)
+		if answer != nil {
+			ancount = 1
+		}
+		resp = append(resp, 0x81, rcode, 0, 1, 0, ancount, 0, 0, 0, 0)
+		resp = append(append(resp, q[12:qend]...), answer...)
+		out := binary.BigEndian.AppendUint16(nil, uint16(len(resp))) //nolint:gosec // G115: one question and one record, far below 65535 bytes
+		if _, err := c.Write(append(out, resp...)); err != nil {
+			return
+		}
+	}
+}
+
+// For an http URL the address actually dialled, after resolution, is checked: a name resolving to
+// a public address is refused before any connection (http_public_address), one resolving to
+// loopback is delivered. https is not restricted.
+func TestPlainHTTPIsCheckedOnTheDialledAddress(t *testing.T) {
+	got := &seen{}
+	srv := receiver(t, http.StatusOK, got)
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	res := fakeResolver(map[string]netip.Addr{"public.example.com": v4(192, 0, 2, 10), "local.example.com": v4(127, 0, 0, 1)})
+	send := func(url string) error {
+		s := newWebhookSink(WebhookConfig{URL: url, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, webhookSeams{resolver: res, timeout: 2 * time.Second})
+		return s.Send(context.Background(), [][]byte{[]byte(`{}`)})
+	}
+	if err := send("http://local.example.com:" + port + "/hook"); err != nil || len(got.reqs) != 1 {
+		t.Fatalf("%v %d", err, len(got.reqs))
+	}
+	start := time.Now()
+	if err := send("http://public.example.com:" + port + "/hook"); reasonOf(t, err) != "http_public_address" || time.Since(start) > time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+	if err := send("http://192.0.2.10:" + port + "/hook"); reasonOf(t, err) != "http_public_address" {
+		t.Fatal(err)
+	}
+	if len(got.reqs) != 1 {
+		t.Fatal("a refused address was asked")
+	}
+	// https to the same public address is dialled (and fails for want of a receiver, not by the rule).
+	s := newWebhookSink(WebhookConfig{URL: "https://public.example.com:" + port + "/hook", Signer: tagSigner{}, Clock: kernel.SystemClock{}},
+		webhookSeams{resolver: res, timeout: 300 * time.Millisecond})
+	if err := s.Send(context.Background(), [][]byte{[]byte(`{}`)}); reasonOf(t, err) == "http_public_address" {
+		t.Fatal(err)
 	}
 }

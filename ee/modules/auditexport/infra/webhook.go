@@ -10,7 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
@@ -26,8 +29,9 @@ const (
 
 // Webhook failure labels (stored and logged as the reason; never the answer's body).
 const (
-	webhookTimeout   = "timeout"
-	webhookTransport = "transport"
+	webhookTimeout       = "timeout"
+	webhookTransport     = "transport"
+	webhookPublicAddress = "http_public_address"
 )
 
 // WebhookSigner signs a delivery: HMAC-SHA256 with AUDIT_WEBHOOK_SECRET over the message
@@ -50,31 +54,49 @@ type WebhookConfig struct {
 // export encoding) with X-Audit-Timestamp (Unix seconds) and X-Audit-Signature
 // (sha256=<hex HMAC(secret, timestamp "." body)>). Any 2xx is delivered; anything else, a
 // redirect included (never followed), is status_<code>; no answer within WebhookTimeout is
-// timeout, any other failure transport. No proxy from the environment.
+// timeout, an http URL whose dialled address is not loopback, private, link-local or CGNAT
+// http_public_address, any other failure transport. No proxy from the environment.
 type WebhookSink struct {
 	cfg    WebhookConfig
 	client *http.Client
 }
 
 // NewWebhookSink is the webhook sink of cfg.
-func NewWebhookSink(cfg WebhookConfig) *WebhookSink { return newWebhookSink(cfg, nil, WebhookTimeout) }
+func NewWebhookSink(cfg WebhookConfig) *WebhookSink { return newWebhookSink(cfg, webhookSeams{}) }
 
-// newWebhookSink takes a base transport (a test's roots for its TLS receiver; nil = the default)
-// whose proxy is dropped, and the timeout.
-func newWebhookSink(cfg WebhookConfig, base *http.Transport, timeout time.Duration) *WebhookSink {
-	tr := base
-	if tr == nil {
+// webhookSeams are the tests' seams: a base transport (a TLS receiver's roots; nil = the default)
+// whose proxy is dropped, a resolver (nil = the system's) and the timeout (0 = WebhookTimeout).
+type webhookSeams struct {
+	base     *http.Transport
+	resolver *net.Resolver
+	timeout  time.Duration
+}
+
+func newWebhookSink(cfg WebhookConfig, seams webhookSeams) *WebhookSink {
+	timeout := seams.timeout
+	if timeout == 0 {
+		timeout = WebhookTimeout
+	}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Resolver: seams.resolver}
+	var tr *http.Transport
+	if seams.base == nil {
 		tr = &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           dialer.DialContext,
 			TLSHandshakeTimeout:   timeout,
 			ResponseHeaderTimeout: timeout,
 			IdleConnTimeout:       30 * time.Second,
 			MaxIdleConnsPerHost:   2,
 		}
 	} else {
-		tr = tr.Clone()
+		tr = seams.base.Clone()
 	}
 	tr.Proxy = nil
+	if u, err := url.Parse(cfg.URL); err != nil || u.Scheme != "https" {
+		// Plain http: every connection's address, as dialled after resolution, must stay off the
+		// internet (the records and the Authorization value travel in clear).
+		dialer.Control = plainHTTPControl
+		tr.DialContext = dialer.DialContext
+	}
 	return &WebhookSink{cfg: cfg, client: &http.Client{
 		Transport: tr,
 		Timeout:   timeout,
@@ -82,6 +104,30 @@ func newWebhookSink(cfg WebhookConfig, base *http.Transport, timeout time.Durati
 			return http.ErrUseLastResponse
 		},
 	}}
+}
+
+// cgnat is the shared address space 100.64.0.0/10 (RFC 6598), where overlays such as Tailscale
+// put their addresses.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// PlainHTTPAllowed reports whether plain http may go to a: loopback, private (RFC 1918,
+// fc00::/7), link-local or CGNAT 100.64/10, an IPv4-mapped address unmapped. The rule of
+// AUDIT_WEBHOOK_URL's http literals at start and of every dialled address of an http webhook.
+func PlainHTTPAllowed(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || (a.Is4() && cgnat.Contains(a))
+}
+
+// errPlainHTTPPublic refuses a dial of an http webhook to a public address.
+var errPlainHTTPPublic = errors.New("audit webhook: plain http to a public address")
+
+// plainHTTPControl is the dialer's check of the address actually dialled.
+func plainHTTPControl(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil || !PlainHTTPAllowed(ap.Addr()) {
+		return errPlainHTTPPublic
+	}
+	return nil
 }
 
 // Name is the sink's name.
@@ -113,6 +159,9 @@ func (s *WebhookSink) Send(ctx context.Context, batch [][]byte) error {
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, errPlainHTTPPublic) {
+			return app.SendError{Reason: webhookPublicAddress}
 		}
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {

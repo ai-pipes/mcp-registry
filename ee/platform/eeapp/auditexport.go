@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 	auditdomain "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -101,10 +102,13 @@ const (
 	msgAuditStdoutShape     = "must be on or off"
 	msgAuditStdoutLevel     = "needs LOG_LEVEL info or debug"
 	msgAuditExportFromShape = "must be start or unset"
-	msgWebhookURLShape      = "must be https, or http to a loopback or private address or a host name"
+	msgWebhookURLShape      = "must be https, or http to a loopback, private, link-local or 100.64/10 address or a host name"
 	msgWebhookURLUserinfo   = "must not carry credentials"
 	msgWebhookSecretNeeded  = "is required with AUDIT_WEBHOOK_URL"
 	msgWebhookAuthShape     = "must be a header value on one line"
+	msgWebhookSecretShort   = "must be at least 16 characters"
+	// minWebhookSecret is the shortest AUDIT_WEBHOOK_SECRET, in characters.
+	minWebhookSecret = 16
 )
 
 // auditExportSettingsOf reads the settings; a refusal is a config.Issue naming the variable
@@ -158,9 +162,11 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 
 // webhookSettings reads AUDIT_WEBHOOK_URL, AUDIT_WEBHOOK_SECRET and AUDIT_WEBHOOK_AUTHORIZATION
 // (each secret also from its _FILE twin). The URL is https, or http to a loopback or private
-// address literal or to a host name (the operator chose the address: UPSTREAM_DENY_PRIVATE does
-// not apply), and carries no credentials; the secret is required with it. A refusal names the
-// variable, never a value.
+// address literal (loopback, private, link-local, CGNAT 100.64/10) or to a host name, whose
+// resolved address the sink's dialer holds to the same rule; https goes anywhere (the operator
+// chose the address: UPSTREAM_DENY_PRIVATE does not apply). It carries no credentials; the secret,
+// at least 16 characters, is required with it, and neither secret is set without it. A refusal
+// names the variable, never a value.
 func webhookSettings(env map[string]string, s *auditSettings) error {
 	secret, err := config.SecretVar(env, "AUDIT_WEBHOOK_SECRET", readTextFile)
 	if err != nil {
@@ -172,6 +178,13 @@ func webhookSettings(env map[string]string, s *auditSettings) error {
 	}
 	raw := env["AUDIT_WEBHOOK_URL"]
 	if raw == "" {
+		// A secret without the URL is a mistake (a misspelt URL variable, a removed sink).
+		if secret.IsSet() {
+			return config.Issue{Name: "AUDIT_WEBHOOK_URL", Message: "required with AUDIT_WEBHOOK_SECRET"}
+		}
+		if auth.IsSet() {
+			return config.Issue{Name: "AUDIT_WEBHOOK_URL", Message: "required with AUDIT_WEBHOOK_AUTHORIZATION"}
+		}
 		return nil
 	}
 	if err := webhookURLProblem(raw); err != "" {
@@ -179,6 +192,9 @@ func webhookSettings(env map[string]string, s *auditSettings) error {
 	}
 	if !secret.IsSet() || secret.Reveal() == "" {
 		return config.Issue{Name: "AUDIT_WEBHOOK_SECRET", Message: msgWebhookSecretNeeded}
+	}
+	if utf8.RuneCountInString(secret.Reveal()) < minWebhookSecret {
+		return config.Issue{Name: "AUDIT_WEBHOOK_SECRET", Message: msgWebhookSecretShort}
 	}
 	if auth.IsSet() && strings.ContainsFunc(auth.Reveal(), func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return config.Issue{Name: "AUDIT_WEBHOOK_AUTHORIZATION", Message: msgWebhookAuthShape}
@@ -212,8 +228,8 @@ func webhookURLProblem(raw string) string {
 		if err != nil {
 			return "" // a host name: the operator's choice
 		}
-		if addr = addr.Unmap(); addr.IsLoopback() || addr.IsPrivate() {
-			return ""
+		if auditinfra.PlainHTTPAllowed(addr) {
+			return "" // and every address dialled is checked again (the sink's dialer)
 		}
 	}
 	return msgWebhookURLShape

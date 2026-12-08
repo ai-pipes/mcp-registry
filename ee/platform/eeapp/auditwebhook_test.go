@@ -28,6 +28,9 @@ import (
 
 // testWebhookSecret and testWebhookAuthorization are the tests' secrets (long enough for the
 // 9-character scan of a log).
+// hookKey is a valid webhook secret for the cases where its value does not matter.
+var hookKey = testWebhookSecret
+
 const (
 	testWebhookSecret        = "whsec-0123456789-abcdefghij-klmnop"
 	testWebhookAuthorization = "Splunk 4f1c2e9a-77b0-4c1d-9e3f-0a1b2c3d4e5f"
@@ -57,8 +60,9 @@ func TestWebhookSettings(t *testing.T) {
 	for _, u := range []string{
 		"https://192.0.2.10/hook", "https://audit.example.com:8443/a?b=c", "http://10.1.2.3:8080/hook", "http://[::1]:9000/",
 		"http://localhost:9000/", "http://collector.internal/hook", "http://172.16.0.9/", "http://192.168.1.20/", "http://[fd00::5]/",
+		"http://100.64.1.2:8088/hook", "http://169.254.10.20/hook", "http://[fe80::1]/",
 	} {
-		if s, err := auditExportSettingsOf(map[string]string{"AUDIT_WEBHOOK_URL": u, "AUDIT_WEBHOOK_SECRET": "s"}); err != nil || s.webhookURL != u {
+		if s, err := auditExportSettingsOf(map[string]string{"AUDIT_WEBHOOK_URL": u, "AUDIT_WEBHOOK_SECRET": hookKey}); err != nil || s.webhookURL != u {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
@@ -66,7 +70,7 @@ func TestWebhookSettings(t *testing.T) {
 
 // A refusal names the variable, never a secret or the URL's credentials.
 func TestWebhookSettingsRefusals(t *testing.T) {
-	const shape = "AUDIT_WEBHOOK_URL: must be https, or http to a loopback or private address or a host name"
+	const shape = "AUDIT_WEBHOOK_URL: must be https, or http to a loopback, private, link-local or 100.64/10 address or a host name"
 	absent := filepath.Join(t.TempDir(), "absent")
 	withPassword := (&url.URL{Scheme: "https", User: url.UserPassword("ops", "pa55w0rd-xyz"), Host: "audit.example.com", Path: "/hook"}).String()
 	for _, c := range []struct {
@@ -74,17 +78,21 @@ func TestWebhookSettingsRefusals(t *testing.T) {
 		want string
 	}{
 		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com/hook"}, "AUDIT_WEBHOOK_SECRET: is required with AUDIT_WEBHOOK_URL"},
-		{map[string]string{"AUDIT_WEBHOOK_URL": withPassword, "AUDIT_WEBHOOK_SECRET": "s"}, "AUDIT_WEBHOOK_URL: must not carry credentials"},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "http://ops@10.1.2.3/hook", "AUDIT_WEBHOOK_SECRET": "s"}, "AUDIT_WEBHOOK_URL: must not carry credentials"},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "http://192.0.2.10/hook", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "http://[2001:db8::1]/hook", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "ftp://audit.example.com/hook", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "audit.example.com/hook", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "https:///hook", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com/%zz", "AUDIT_WEBHOOK_SECRET": "s"}, shape},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": "s", "AUDIT_WEBHOOK_AUTHORIZATION": "Bearer a\nX-Injected: 1"}, "AUDIT_WEBHOOK_AUTHORIZATION: must be a header value on one line"},
+		{map[string]string{"AUDIT_WEBHOOK_URL": withPassword, "AUDIT_WEBHOOK_SECRET": hookKey}, "AUDIT_WEBHOOK_URL: must not carry credentials"},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "http://ops@10.1.2.3/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, "AUDIT_WEBHOOK_URL: must not carry credentials"},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "http://192.0.2.10/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "http://100.128.0.1/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_SECRET": hookKey}, "AUDIT_WEBHOOK_URL: required with AUDIT_WEBHOOK_SECRET"},
+		{map[string]string{"AUDIT_WEBHOOK_AUTHORIZATION": testWebhookAuthorization}, "AUDIT_WEBHOOK_URL: required with AUDIT_WEBHOOK_AUTHORIZATION"},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": "fifteen-chars!!"}, "AUDIT_WEBHOOK_SECRET: must be at least 16 characters"},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "http://[2001:db8::1]/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "ftp://audit.example.com/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "audit.example.com/hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "https:///hook", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com/%zz", "AUDIT_WEBHOOK_SECRET": hookKey}, shape},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": hookKey, "AUDIT_WEBHOOK_AUTHORIZATION": "Bearer a\nX-Injected: 1"}, "AUDIT_WEBHOOK_AUTHORIZATION: must be a header value on one line"},
 		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": testWebhookSecret, "AUDIT_WEBHOOK_SECRET_FILE": absent}, "AUDIT_WEBHOOK_SECRET_FILE: "},
-		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": "s", "AUDIT_WEBHOOK_AUTHORIZATION_FILE": absent}, "AUDIT_WEBHOOK_AUTHORIZATION_FILE: "},
+		{map[string]string{"AUDIT_WEBHOOK_URL": "https://audit.example.com", "AUDIT_WEBHOOK_SECRET": hookKey, "AUDIT_WEBHOOK_AUTHORIZATION_FILE": absent}, "AUDIT_WEBHOOK_AUTHORIZATION_FILE: "},
 	} {
 		_, err := auditExportSettingsOf(c.env)
 		var issue config.Issue
@@ -92,7 +100,7 @@ func TestWebhookSettingsRefusals(t *testing.T) {
 			t.Errorf("%v: %v", c.env, err)
 			continue
 		}
-		for _, secret := range []string{"pa55w0rd-xyz", testWebhookSecret, "X-Injected"} {
+		for _, secret := range []string{"pa55w0rd-xyz", testWebhookSecret, "X-Injected", "fifteen-chars", testWebhookAuthorization} {
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("%v: the secret shows: %v", c.env, err)
 			}
