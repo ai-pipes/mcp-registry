@@ -1,0 +1,86 @@
+//go:build integration
+
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
+)
+
+func TestTheJobAsksHoldAndReportsApplied(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	var ids []int64
+	for _, a := range []string{"auth.login", "token.create", "user.create"} {
+		var id int64
+		if err := pool.QueryRow(ctx, `insert into platform.audit_log (at, action) values ($1, $2) returning id`, now.AddDate(0, 0, -100), a).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	var logs bytes.Buffer
+	rt := bareRuntime(t)
+	rt.Pool = pool
+	rt.Clock = kernel.FixedClock{T: now}
+	rt.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	rt.Config.AuditRetentionDays = 30
+
+	var runs []AuditPrunedRun
+	var holdErr error
+	policy := &AuditRetentionPolicy{
+		Rules:   []AuditRetentionRule{{Prefix: "auth.", Days: 90}, {Prefix: "x.", Days: 1}},
+		Hold:    func(context.Context) (int64, error) { return ids[2], holdErr },
+		Applied: func(_ context.Context, r AuditPrunedRun) error { runs = append(runs, r); return nil },
+	}
+	job := auditRetentionJob(rt, policy)
+	if err := job(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("Applied called %d times", len(runs))
+	}
+	r := runs[0]
+	if r.BeforeID != ids[2] || !r.RunAt.Equal(now) || len(r.Items) != 3 {
+		t.Fatalf("run %+v", r)
+	}
+	if r.Items[0].Prefix != "auth." || r.Items[0].Deleted != 1 || !r.Items[0].Cutoff.Equal(now.AddDate(0, 0, -90)) ||
+		r.Items[1].Prefix != "x." || r.Items[1].Deleted != 0 ||
+		r.Items[2].Prefix != "" || r.Items[2].Deleted != 1 || !r.Items[2].Cutoff.Equal(now.AddDate(0, 0, -30)) {
+		t.Fatalf("items %+v", r.Items)
+	}
+	// user.create sits at the hold: kept
+	var n int
+	if err := pool.QueryRow(ctx, `select count(*) from platform.audit_log`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("left %d, %v", n, err)
+	}
+	// nothing deleted: Applied is not called
+	if err := job(ctx); err != nil || len(runs) != 1 {
+		t.Fatalf("second run: %v, %d calls", err, len(runs))
+	}
+	// Hold fails: nothing deleted, failure logged
+	holdErr = errors.New("boom")
+	logs.Reset()
+	if err := job(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "audit retention: run failed") || len(runs) != 1 {
+		t.Fatalf("logs %q", logs.String())
+	}
+	// Applied fails: logged as a failed run
+	holdErr = nil
+	policy.Hold = func(context.Context) (int64, error) { return ids[2] + 1000, nil }
+	policy.Applied = func(context.Context, AuditPrunedRun) error { return errors.New("sink down") }
+	logs.Reset()
+	if err := job(ctx); err != nil || !strings.Contains(logs.String(), "audit retention: run failed") {
+		t.Fatalf("err %v logs %q", err, logs.String())
+	}
+}

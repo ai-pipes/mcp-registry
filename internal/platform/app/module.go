@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -113,6 +114,13 @@ type Module struct {
 	// They must be safe to call on something that never loaded.
 	Closers  []func(ctx context.Context) error
 	Commands []CLICommand
+	// AuditRetention is an extension's per-action-prefix retention of the audit log (at most one
+	// across all modules: a second is the start-up error `audit retention policy is registered
+	// twice`). The platform's audit-retention job is built after the merge, so it sees it.
+	AuditRetention *AuditRetentionPolicy
+
+	// auditJobs, set by the platform module, builds the audit-retention job from the merged policy.
+	auditJobs func(policy *AuditRetentionPolicy) []scheduler.Job
 }
 
 // Runtime is what the per-module wiring inside internal/platform/app reads plain values from
@@ -254,7 +262,8 @@ func platformModule(rt Runtime, id identityWiring) Module {
 			{Path: "/api/version", Middleware: []httpx.Middleware{session}},
 			{Path: "/api/audit", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		},
-		Jobs: platformJobs(rt),
+		Jobs:      platformJobs(rt),
+		auditJobs: func(p *AuditRetentionPolicy) []scheduler.Job { return auditRetentionJobs(rt, p) },
 	}
 }
 
@@ -264,8 +273,9 @@ const (
 	retentionEvery  = 24 * time.Hour
 )
 
-// platformJobs are the daily prunings of the platform's own tables: delivered outbox events
-// always, the audit log only when AUDIT_RETENTION_DAYS is set (otherwise it is kept for good).
+// platformJobs are the daily prunings of the platform's own tables: delivered outbox events. The
+// audit log's job (AUDIT_RETENTION_DAYS or an extension's policy; otherwise it is kept for good)
+// is built by auditRetentionJobs once the modules are merged.
 func platformJobs(rt Runtime) []scheduler.Job {
 	jobs := []scheduler.Job{{
 		Name: "outbox-retention", Every: retentionEvery,
@@ -273,14 +283,6 @@ func platformJobs(rt Runtime) []scheduler.Job {
 			return outbox.Prune(ctx, rt.Pool, now.Add(-outboxRetention))
 		}),
 	}}
-	if days := rt.Config.AuditRetentionDays; days > 0 {
-		jobs = append(jobs, scheduler.Job{
-			Name: "audit-retention", Every: retentionEvery,
-			Run: pruneJob(rt, "audit retention", func(ctx context.Context, now time.Time) (int64, error) {
-				return audit.Prune(ctx, rt.Pool, now.AddDate(0, 0, -days))
-			}),
-		})
-	}
 	return jobs
 }
 
@@ -336,6 +338,8 @@ func assemble(mods []Module) (assembled, error) {
 	a := assembled{handlers: map[string]outbox.Handler{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
+	var policy *AuditRetentionPolicy
+	var auditJobs func(*AuditRetentionPolicy) []scheduler.Job
 	seenRoutes, seenPrefixes, seenReserved := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, m := range mods {
 		for _, r := range m.Routes {
@@ -357,6 +361,15 @@ func assemble(mods []Module) (assembled, error) {
 			}
 			seenReserved[p] = true
 			a.reserved = append(a.reserved, p)
+		}
+		if m.AuditRetention != nil {
+			if policy != nil {
+				return assembled{}, errors.New("audit retention policy is registered twice")
+			}
+			policy = m.AuditRetention
+		}
+		if m.auditJobs != nil {
+			auditJobs = m.auditJobs
 		}
 		emitted = append(emitted, m.Emits...)
 		sweeps = append(sweeps, m.Sweeps...)
@@ -386,6 +399,9 @@ func assemble(mods []Module) (assembled, error) {
 	}
 	if err := checkHandlerTable(a.handlers, emitted); err != nil {
 		return assembled{}, err
+	}
+	if auditJobs != nil {
+		a.jobs = append(a.jobs, auditJobs(policy)...)
 	}
 	a.sweep = outbox.ComposeSweeps(sweeps...)
 	return a, nil
