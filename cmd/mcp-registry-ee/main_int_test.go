@@ -156,7 +156,7 @@ func TestAnEnterpriseCommandsBadArgumentsPrintItsOwnUsage(t *testing.T) {
 	}
 	ed := eeapp.Edition()
 	ed.Version = "9.9.9-test"
-	for _, args := range [][]string{{"create-scim-token", "--foo"}, {"list-scim-tokens", "x"}, {"revoke-scim-token"}, {"verify-audit", "--foo"}} {
+	for _, args := range [][]string{{"create-scim-token", "--foo"}, {"list-scim-tokens", "x"}, {"revoke-scim-token"}, {"verify-audit", "--foo"}, {"audit-export-status", "x"}} {
 		var out, errOut bytes.Buffer
 		code := entry.Run(context.Background(), ed, args, env, strings.NewReader(""), &out, &errOut)
 		got := errOut.String()
@@ -164,7 +164,7 @@ func TestAnEnterpriseCommandsBadArgumentsPrintItsOwnUsage(t *testing.T) {
 			!strings.HasSuffix(got, "Run \"mcp-registry help\" to see every command.\n") {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out.String(), got)
 		}
-		for _, other := range []string{"create-user", "license", "create-scim-token", "list-scim-tokens", "revoke-scim-token", "verify-audit"} {
+		for _, other := range []string{"create-user", "license", "create-scim-token", "list-scim-tokens", "revoke-scim-token", "verify-audit", "audit-export-status"} {
 			if other != args[0] && strings.Contains(got, other) {
 				t.Errorf("%v: the usage names %s: %q", args, other, got)
 			}

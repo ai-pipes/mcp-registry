@@ -200,6 +200,38 @@ func TestChainPruneMovesOnlyOverVerifiedRows(t *testing.T) {
 	}
 }
 
+// A chain whose oldest segment was sealed without a key: the prune can vouch for none of its rows,
+// so it stops there and says so (PruneStoppedError, Unkeyed), as for a key that is not held.
+func TestPruneStopsAtUnkeyed(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLog{}
+	f.add(1, 2)
+	unkeyed := depsOver(f, false, "")
+	unkeyed.Clock = fixedAt(time.Unix(100, 0))
+	if _, err := SealPass(ctx, unkeyed); err != nil {
+		t.Fatal(err)
+	}
+	d := depsOver(f, true, "fp")
+	d.Clock = fixedAt(time.Unix(100, 0))
+	f.add(3)
+	if _, err := SealPass(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordPruned(ctx, d, PrunedRun{RunAt: time.Unix(200, 0), BeforeID: 4, Items: []PrunedItem{{Prefix: "x", Cutoff: time.Unix(50, 0), Deleted: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.remove(1)
+	d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
+	d.Clock = depsOver(f, true, "fp").Clock
+	var stopped PruneStoppedError
+	if n, err := ChainPrune(ctx, d); !errors.As(err, &stopped) || stopped.FromSeq != 1 || !stopped.Unkeyed || n != 0 || f.anchor != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	if stopped.Error() != "audit export: chain pruning stopped at segment 1: it was sealed without a key" {
+		t.Fatal(stopped.Error())
+	}
+}
+
 // otherKeyMAC is a key nobody holds.
 type otherKeyMAC struct{}
 

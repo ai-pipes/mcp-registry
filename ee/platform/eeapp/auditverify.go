@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"time"
 
 	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 	auditdomain "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -18,11 +20,73 @@ import (
 // msgChainDoesNotVerify ends verify-audit's output when something was changed, deleted or broken.
 const msgChainDoesNotVerify = "the audit chain does not verify"
 
-// auditCommands are the audit export module's commands: verify-audit (GuardNone: it reads only
-// the module's tables and the audit log, with keys of its own). envKeys are AUDIT_CHAIN_KEY and
-// AUDIT_CHAIN_KEY_PREVIOUS as the CLI's environment gives them (unset ones are skipped).
+// auditCommands are the audit export module's commands, both GuardNone (they read only the
+// module's tables and the audit log, with keys of their own): verify-audit and
+// audit-export-status. envKeys are AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS as the CLI's
+// environment gives them (unset ones are skipped); d.Configured the sinks it configures.
 func auditCommands(envKeys []kernel.SecretBytes, d auditapp.Deps) []app.CLICommand {
-	return []app.CLICommand{{Name: "verify-audit", Guard: app.GuardNone, Usage: `  verify-audit [--key-file <path> ...]
+	return []app.CLICommand{verifyAuditCommand(envKeys, d), auditExportStatusCommand(d)}
+}
+
+// auditExportStatusCommand is audit-export-status: the chain's end and every sink's state.
+func auditExportStatusCommand(d auditapp.Deps) app.CLICommand {
+	return app.CLICommand{Name: "audit-export-status", Guard: app.GuardNone, Usage: `  audit-export-status
+      Show the audit chain's last seq, the records not sealed yet and the current segment, then
+      for each sink (webhook, syslog, stdout) whether this environment configures it, its
+      position, how many sealed records it is behind, its last success, the start of its failing
+      streak and its last error label. Works without the licence.
+`, Run: func(ctx context.Context, cio app.CLIIO, args []string) error {
+		if len(args) != 0 {
+			return app.UsageError("audit-export-status takes no arguments")
+		}
+		st, err := auditapp.ExportStatus(ctx, d)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(cio.Stdout, statusText(st))
+		return err
+	}}
+}
+
+// statusText is audit-export-status's output: the chain line, then one line per sink; "-" stands
+// for what is not known (no segment yet, a sink with no stored row, no time, no error).
+func statusText(st auditapp.Status) string {
+	var b strings.Builder
+	segment, keyed := "-", "no key"
+	if st.SegmentFrom != nil {
+		segment = strconv.FormatInt(*st.SegmentFrom, 10)
+	}
+	if st.Keyed {
+		keyed = "key"
+	}
+	fmt.Fprintf(&b, "chain: last seq %d, unsealed %d, segment %s (%s)\n", st.LastSeq, st.Unsealed, segment, keyed)
+	for _, s := range st.Sinks {
+		configured, position, behind, lastError := "not configured", "-", "-", "-"
+		if s.Configured {
+			configured = "configured"
+		}
+		if s.Known {
+			position, behind = strconv.FormatInt(s.Position, 10), strconv.FormatInt(s.Behind, 10)
+		}
+		if s.LastError != "" {
+			lastError = s.LastError
+		}
+		fmt.Fprintf(&b, "%s: %s, position %s, behind %s, last success %s, failing since %s, last error %s\n",
+			s.Name, configured, position, behind, timeOrDash(s.LastSuccess), timeOrDash(s.FailingSince), lastError)
+	}
+	return b.String()
+}
+
+func timeOrDash(t *time.Time) string {
+	if t == nil {
+		return "-"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// verifyAuditCommand is verify-audit.
+func verifyAuditCommand(envKeys []kernel.SecretBytes, d auditapp.Deps) app.CLICommand {
+	return app.CLICommand{Name: "verify-audit", Guard: app.GuardNone, Usage: `  verify-audit [--key-file <path> ...]
       Check the audit chain from its anchor: every sealed record against its seal, sealed records
       gone without a recorded retention run covering them, gaps in the chain, records not sealed
       yet. The keys are AUDIT_CHAIN_KEY, AUDIT_CHAIN_KEY_PREVIOUS and each --key-file (an earlier key in
@@ -50,7 +114,7 @@ func auditCommands(envKeys []kernel.SecretBytes, d auditapp.Deps) []app.CLIComma
 			return app.CommandError(msgChainDoesNotVerify)
 		}
 		return nil
-	}}}
+	}}
 }
 
 // verifyKeys are the chain keys by fingerprint: the environment's and each file's (its content

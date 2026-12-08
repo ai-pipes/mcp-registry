@@ -113,3 +113,58 @@ func (s *PgSinks) LowestAuditIDAfter(ctx context.Context, seq int64) (*int64, er
 	}
 	return id, nil
 }
+
+// PgStatus is what audit-export-status reads: the state row with its segment, the sinks' rows and
+// the count of unsealed records in the sealer's window.
+type PgStatus struct{ pool *pgxpool.Pool }
+
+var _ app.StatusSource = (*PgStatus)(nil)
+
+// NewPgStatus is the status source over pool.
+func NewPgStatus(pool *pgxpool.Pool) *PgStatus { return &PgStatus{pool: pool} }
+
+// ChainState reads the state row and its segment (one row each).
+func (s *PgStatus) ChainState(ctx context.Context) (app.ChainState, error) {
+	var c app.ChainState
+	err := s.pool.QueryRow(ctx, `select st.last_seq, g.from_seq, coalesce(g.key_fingerprint is not null, false)
+		from ee_auditexport.state st left join ee_auditexport.segments g on g.id = st.segment_id`).Scan(&c.LastSeq, &c.SegmentFrom, &c.Keyed)
+	if err != nil {
+		return app.ChainState{}, fmt.Errorf("audit export: chain state: %w", err)
+	}
+	return c, nil
+}
+
+// UnsealedCount counts what Journal.Unsealed would read without its limit: the same two indexed
+// scans (ids above the largest sealed id minus margin; records written within window).
+func (s *PgStatus) UnsealedCount(ctx context.Context, window time.Duration, margin int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `select count(*) from (
+		  (select b.id from platform.audit_log b
+		    where b.id > (select coalesce(max(audit_id), 0) from ee_auditexport.chain) - $1
+		      and not exists (select 1 from ee_auditexport.chain c where c.audit_id = b.id))
+		  union
+		  (select b.id from platform.audit_log b
+		    where b.at > now() - make_interval(secs => $2)
+		      and not exists (select 1 from ee_auditexport.chain c where c.audit_id = b.id))) u`, margin, window.Seconds()).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("audit export: unsealed records: %w", err)
+	}
+	return n, nil
+}
+
+// SinkStates reads every row of ee_auditexport.sinks (at most three).
+func (s *PgStatus) SinkStates(ctx context.Context) ([]app.SinkState, error) {
+	rows, err := s.pool.Query(ctx, `select name, position, last_success_at, failing_since, last_error from ee_auditexport.sinks order by name`)
+	if err != nil {
+		return nil, fmt.Errorf("audit export: sinks: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (app.SinkState, error) {
+		var st app.SinkState
+		err := r.Scan(&st.Name, &st.Position, &st.LastSuccess, &st.FailingSince, &st.LastError)
+		return st, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("audit export: sinks: %w", err)
+	}
+	return out, nil
+}

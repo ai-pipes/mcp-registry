@@ -145,7 +145,7 @@ func TestAuditExportWithoutTheFeature(t *testing.T) {
 		// Nothing of the feature set: nothing at all.
 		var quiet bytes.Buffer
 		m := buildAudit(t, map[string]string{}, key, now, &quiet)
-		if m.BeforeServing != nil || m.AuditRetention != nil || len(m.Jobs) != 0 || len(m.Commands) != 1 || m.Commands[0].Name != "verify-audit" {
+		if m.BeforeServing != nil || m.AuditRetention != nil || len(m.Jobs) != 0 || !slices.Equal(commandNames(m), []string{"verify-audit", "audit-export-status"}) {
 			t.Errorf("%s: %+v", name, m)
 		}
 		// A variable of the feature: one warn; AUDIT_RETENTION also its own.
@@ -159,7 +159,7 @@ func TestAuditExportWithoutTheFeature(t *testing.T) {
 			}
 			var logs bytes.Buffer
 			m := buildAudit(t, map[string]string{env: value}, key, now, &logs)
-			if m.AuditRetention != nil || len(m.Jobs) != 0 || m.BeforeServing == nil || len(m.Commands) != 1 {
+			if m.AuditRetention != nil || len(m.Jobs) != 0 || m.BeforeServing == nil || len(m.Commands) != 2 {
 				t.Fatalf("%s %s: %+v", name, env, m)
 			}
 			m.BeforeServing(context.Background())
@@ -178,7 +178,7 @@ func TestAuditExportWithTheFeature(t *testing.T) {
 	if got := jobNames(m); !slices.Equal(got, []string{"audit-seal/5s", "audit-seal-catchup/24h0m0s", "audit-chain-prune/24h0m0s"}) {
 		t.Fatalf("jobs %v", got)
 	}
-	if len(m.Commands) != 1 || m.Commands[0].Name != "verify-audit" || m.Commands[0].Guard != app.GuardNone {
+	if !slices.Equal(commandNames(m), []string{"verify-audit", "audit-export-status"}) || m.Commands[0].Guard != app.GuardNone || m.Commands[1].Guard != app.GuardNone {
 		t.Fatalf("commands %+v", m.Commands)
 	}
 	p := m.AuditRetention

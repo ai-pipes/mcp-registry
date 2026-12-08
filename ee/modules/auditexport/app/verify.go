@@ -317,8 +317,8 @@ func (w *walk) takePruning(p StoredPruning) (taken, checked bool) {
 // verified anchor that the walk judged with no problem, whose metadata verified under a held key,
 // whose record is gone and judged pruned by a run whose MAC verified under a held key, and that
 // are older than the cutoff. It closes at the first row that is not such: failed when that row (or
-// the chain before the first row) has a problem; stopAt the segment whose key is not held when
-// that is what stopped it (the row's own segment, the judge of the run that excused it, or the
+// the chain before the first row) has a problem; stopAt the segment whose key is not held (or that
+// was sealed without a key, stopUnkeyed) when that is what stopped it (the row's own segment, the judge of the run that excused it, or the
 // segment that took the anchor).
 type pruneScan struct {
 	cutoff time.Time
@@ -326,8 +326,10 @@ type pruneScan struct {
 	open   bool
 	failed bool
 	stopAt *int64
-	seq    int64
-	hash   []byte
+	// stopUnkeyed: the segment of stopAt was sealed without a key.
+	stopUnkeyed bool
+	seq         int64
+	hash        []byte
 }
 
 func (p *pruneScan) judge(w *walk, e ChainEntry, failures, pruned int64) {
@@ -340,10 +342,8 @@ func (p *pruneScan) judge(w *walk, e ChainEntry, failures, pruned int64) {
 	case w.r.Failures != failures:
 		p.open, p.failed = false, true
 	case c == rowUnchecked:
-		p.open = false
-		if i := domain.SegmentHolding(w.segs, e.Seq); w.segs[i].Fingerprint != nil {
-			p.stopAt = &w.segs[i].FromSeq
-		}
+		i := domain.SegmentHolding(w.segs, e.Seq)
+		p.open, p.stopAt, p.stopUnkeyed = false, &w.segs[i].FromSeq, w.segs[i].Fingerprint == nil
 	case c != rowVerified || w.r.Pruned != pruned+1 || !domain.ChainRowPrunable(e.At, true, p.cutoff):
 		p.open = false
 	case domain.JudgeMissing(e.AuditID, e.At, e.Action, e.SealedAt, w.verifiedRuns) != domain.VerdictPruned:

@@ -19,7 +19,7 @@ func TestHelpListsTheEnterpriseCommands(t *testing.T) {
 	}
 	got := out.String()
 	last := strings.Index(got, "\n  reset-key-check")
-	for _, c := range []string{"license", "create-scim-token", "list-scim-tokens", "revoke-scim-token", "verify-audit"} {
+	for _, c := range []string{"license", "create-scim-token", "list-scim-tokens", "revoke-scim-token", "verify-audit", "audit-export-status"} {
 		i := strings.Index(got, "\n  "+c)
 		if i < 0 || i < last {
 			t.Errorf("%s is not listed after the core's commands:\n%s", c, got)

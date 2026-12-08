@@ -635,6 +635,20 @@ func TestTheJobsVouchOnlyForHeldKeys(t *testing.T) {
 		code, _, errOut := s.verifyAudit()
 		expectFailure(t, code, errOut)
 	})
+	t.Run("AUDIT_CHAIN_KEY removed after a keyed chain", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		insertAudit(t, s.db, "x.a")
+		run(auditModule(t, s.db, map[string]string{}, logs), 0)
+		insertAudit(t, s.db, "x.b")
+		keyless := auditModule(t, s.db, map[string]string{"AUDIT_CHAIN_KEY": ""}, logs)
+		run(keyless, 0)
+		run(keyless, 0)
+		const msg = "audit export: the chain head was sealed with a key that is not configured; restore AUDIT_CHAIN_KEY"
+		if logged(logs, msg) != 1 || logged(logs, headKeyMsg) != 0 {
+			t.Fatal(logs.String())
+		}
+	})
 	t.Run("a rotation K, K2, K", func(t *testing.T) {
 		s := verifyStack(t, map[string]string{})
 		logs := &logSink{}

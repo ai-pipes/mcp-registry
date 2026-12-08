@@ -55,10 +55,17 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 var ErrChainDoesNotVerify = errors.New("audit export: the chain does not verify; chain pruning stopped")
 
 // PruneStoppedError says the chain prune stopped at a segment whose key is not held (AUDIT_CHAIN_KEY
-// or AUDIT_CHAIN_KEY_PREVIOUS); what it verified before that segment was removed.
-type PruneStoppedError struct{ FromSeq int64 }
+// or AUDIT_CHAIN_KEY_PREVIOUS), or, Unkeyed, at one sealed without a key (nothing can vouch for its
+// rows); what it verified before that segment was removed.
+type PruneStoppedError struct {
+	FromSeq int64
+	Unkeyed bool
+}
 
 func (e PruneStoppedError) Error() string {
+	if e.Unkeyed {
+		return fmt.Sprintf("audit export: chain pruning stopped at segment %d: it was sealed without a key", e.FromSeq)
+	}
 	return fmt.Sprintf("audit export: chain pruning stopped at segment %d: its key is not configured", e.FromSeq)
 }
 
@@ -120,7 +127,7 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 		n = scan.seq - from
 	}
 	if scan.stopAt != nil {
-		return n, PruneStoppedError{FromSeq: *scan.stopAt}
+		return n, PruneStoppedError{FromSeq: *scan.stopAt, Unkeyed: scan.stopUnkeyed}
 	}
 	return n, nil
 }

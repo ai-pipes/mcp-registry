@@ -169,6 +169,8 @@ type Deps struct {
 	ExportFromStart bool
 	Streaks         *SinkStreaks
 	Logger          *slog.Logger
+	// Status is what audit-export-status reads.
+	Status StatusSource
 }
 
 // held are the keys the jobs hold, by fingerprint: the configured one and the previous one. The

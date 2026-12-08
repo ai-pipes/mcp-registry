@@ -40,6 +40,7 @@ const (
 	msgAuditHeadUnverified   = "audit export: the chain head does not verify; sealing stopped"
 	msgAuditChainUnverified  = "audit export: the chain does not verify; chain pruning stopped"
 	msgAuditHeadKeyNotHeld   = "audit export: the chain head was sealed with a key that is not configured; set AUDIT_CHAIN_KEY_PREVIOUS"
+	msgAuditHeadKeyRemoved   = "audit export: the chain head was sealed with a key that is not configured; restore AUDIT_CHAIN_KEY"
 )
 
 // The module's jobs (leader only) and their periods.
@@ -309,6 +310,21 @@ func syslogURL(raw string) (addr string, tls bool, problem string) {
 	return u.Host, tls, ""
 }
 
+// sinkNames are the sinks s configures, in auditapp.SinkNames' order.
+func (s auditSettings) sinkNames() []string {
+	var out []string
+	if s.webhookURL != "" {
+		out = append(out, "webhook")
+	}
+	if s.syslogAddress != "" {
+		out = append(out, "syslog")
+	}
+	if s.stdout {
+		out = append(out, "stdout")
+	}
+	return out
+}
+
 // chainKeyVar reads one chain key variable (or its _FILE twin), decoded; unset is no key. A refusal
 // names the variable it came from, never the key.
 func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error) {
@@ -343,7 +359,9 @@ func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error)
 func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 	return func(rt app.Runtime, _ app.Core) app.Module {
 		logger, clock := rt.Logger, rt.Clock
-		commands := auditCommands([]kernel.SecretBytes{s.key, s.previous}, auditapp.Deps{Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit})
+		commands := auditCommands([]kernel.SecretBytes{s.key, s.previous}, auditapp.Deps{
+			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit, Status: auditinfra.NewPgStatus(rt.Pool), Configured: s.sinkNames(),
+		})
 		if !lic.Allows(auditExportFeature, clock.Now()) {
 			if !s.configured {
 				return app.Module{Commands: commands}
@@ -387,7 +405,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			d.Previous, d.PreviousFingerprint = mac, mac.Fingerprint()
 		}
 		gate := &auditGate{lic: lic, clock: clock, logger: logger}
-		head := &headAlarm{logger: logger}
+		head := &headAlarm{logger: logger, keyless: d.MAC == nil}
 		m := app.Module{
 			Commands: commands,
 			Closers:  closers,
@@ -478,11 +496,13 @@ func sealRun(ctx context.Context, d auditapp.Deps) error {
 
 // headAlarm turns the sealer's refusal of a head it cannot trust into one error record per failing
 // streak (the seal and catch-up jobs share it; a refusal for another reason starts a new streak); a
-// run that seals again ends the streak.
+// run that seals again ends the streak. keyless: AUDIT_CHAIN_KEY is not set, so a keyed head asks
+// for the key to be restored (a key cannot be dropped once a chain was sealed with it).
 type headAlarm struct {
-	logger *slog.Logger
-	mu     sync.Mutex
-	on     string // the message of the current streak, "" outside one
+	logger  *slog.Logger
+	keyless bool
+	mu      sync.Mutex
+	on      string // the message of the current streak, "" outside one
 }
 
 func (a *headAlarm) judge(err error) error {
@@ -492,6 +512,8 @@ func (a *headAlarm) judge(err error) error {
 	switch {
 	case errors.Is(err, auditapp.ErrHeadUnverified):
 		msg = msgAuditHeadUnverified
+	case errors.Is(err, auditapp.ErrHeadKeyNotHeld) && a.keyless:
+		msg = msgAuditHeadKeyRemoved
 	case errors.Is(err, auditapp.ErrHeadKeyNotHeld):
 		msg = msgAuditHeadKeyNotHeld
 	case err == nil:
