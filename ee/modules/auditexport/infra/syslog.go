@@ -10,13 +10,22 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 )
 
 // SyslogTimeout bounds the connect (and the TLS handshake) and the writing of one batch.
-const SyslogTimeout = 10 * time.Second
+// SyslogUserTimeout (TCP_USER_TIMEOUT, Linux) and syslogKeepAlive bound a silent network failure
+// (no FIN, no RST): data a receiver no longer acknowledges for 30 s ends the connection, so the
+// next write fails instead of every batch being taken by the local buffer for the ~15 minutes
+// Linux would otherwise retransmit (keep-alive probes an idle connection only).
+const (
+	SyslogTimeout     = 10 * time.Second
+	SyslogUserTimeout = 30 * time.Second
+	syslogKeepAlive   = 30 * time.Second
+)
 
 // Syslog failure labels (stored and logged as the reason).
 const (
@@ -55,10 +64,12 @@ type SyslogConfig struct {
 // over one connection it keeps: TCP, or TLS (RFC 5425). The MSG is the export record byte for
 // byte (a receiver can recompute its hash), TIMESTAMP the record's at, MSGID its action (cut to
 // 32 printable ASCII characters). A batch counts as delivered once written without error: TCP
-// gives no application acknowledgement, so a receiver that drops a connection may lose what the
-// kernel had accepted; a connection the receiver closed is noticed before the next batch. Any
-// failure closes the connection and the next send opens a new one. Labels: timeout (connect,
-// handshake or the batch's write past SyslogTimeout), tls (a refused handshake), tcp_public_address
+// gives no application acknowledgement, so records written up to about SyslogUserTimeout (30 s)
+// before a silent network failure, or just before the receiver drops the connection, may be lost
+// (a connection the receiver closed is noticed before the next batch); the webhook, delivered on
+// the receiver's answer, has no such window. Any failure closes the connection and the next send
+// opens a new one. Labels: timeout (connect, handshake or the batch's write past SyslogTimeout),
+// tls (the TLS handshake failed, e.g. the certificate refused), tcp_public_address
 // (tcp:// to an address PlainTextAllowed rejects, as dialled after resolution), transport.
 type SyslogSink struct {
 	cfg     SyslogConfig
@@ -87,12 +98,31 @@ func newSyslogSink(cfg SyslogConfig, seams syslogSeams) *SyslogSink {
 	if timeout == 0 {
 		timeout = SyslogTimeout
 	}
-	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Resolver: seams.resolver}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: syslogKeepAlive, Resolver: seams.resolver}
+	var check func(string, string, syscall.RawConn) error
 	if cfg.TLS == nil {
 		// Plain tcp: records travel in clear, so only to addresses that stay off the internet.
-		dialer.Control = plainTextControl(errSyslogPublic)
+		check = plainTextControl(errSyslogPublic)
 	}
+	dialer.Control = withUserTimeout(check)
 	return &SyslogSink{cfg: cfg, timeout: timeout, dialer: dialer}
+}
+
+// withUserTimeout runs check (nil: none), then sets the socket's TCP_USER_TIMEOUT to
+// SyslogUserTimeout (the core upstream dialer's pattern). A refusal of check is the dial's error; a
+// failure to set the option is not (the connection works without it, as on other platforms).
+func withUserTimeout(check func(string, string, syscall.RawConn) error) func(string, string, syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		if check != nil {
+			if err := check(network, address, c); err != nil {
+				return err
+			}
+		}
+		if c != nil && strings.HasPrefix(network, "tcp") {
+			_ = setUserTimeout(c, SyslogUserTimeout)
+		}
+		return nil
+	}
 }
 
 // Name is the sink's name.

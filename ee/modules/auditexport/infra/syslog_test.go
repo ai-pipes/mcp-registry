@@ -410,3 +410,45 @@ func TestSyslogPlainTCPIsCheckedOnTheDialledAddress(t *testing.T) {
 		t.Fatalf("%d connections", conns)
 	}
 }
+
+// dialSyslogLocal dials a loopback listener with the syslog sink's dialer (tcp:// or tls://).
+func dialSyslogLocal(t *testing.T, plain bool) *net.TCPConn {
+	t.Helper()
+	ln, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cfg := SyslogConfig{Address: ln.Addr().String()}
+	if !plain {
+		cfg.TLS = &fakeTLS{}
+	}
+	c, err := NewSyslogSink(cfg).dialer.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c.(*net.TCPConn)
+}
+
+// A silent network failure (no FIN, no RST) must end the connection within a bound: keep-alive
+// 30 s and TCP_USER_TIMEOUT 30 s on every socket (the core upstream dialer's values), and the
+// plain-text check still runs first on tcp://.
+func TestSyslogDialerBoundsASilentFailure(t *testing.T) {
+	if SyslogUserTimeout != 30*time.Second {
+		t.Fatal(SyslogUserTimeout)
+	}
+	for _, tls := range []SyslogTLS{nil, &fakeTLS{}} {
+		d := NewSyslogSink(SyslogConfig{Address: "collector.example.com:6514", TLS: tls}).dialer
+		if d.KeepAlive != 30*time.Second || d.Control == nil {
+			t.Fatalf("tls %v: keep-alive %v, control %v", tls != nil, d.KeepAlive, d.Control != nil)
+		}
+	}
+	plain := NewSyslogSink(SyslogConfig{Address: "collector.example.com:514"}).dialer
+	if err := plain.Control("tcp4", net.JoinHostPort(v4(192, 0, 2, 10).String(), "514"), nil); !errors.Is(err, errSyslogPublic) {
+		t.Fatal(err)
+	}
+	if err := plain.Control("tcp4", net.JoinHostPort(v4(127, 0, 0, 1).String(), "514"), nil); err != nil {
+		t.Fatal(err)
+	}
+}

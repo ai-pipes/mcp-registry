@@ -259,3 +259,45 @@ func TestSyslogJob(t *testing.T) {
 		t.Fatalf("%d closers", len(m.Closers))
 	}
 }
+
+// The licence lapsing stops audit-export-syslog like every job: it returns without touching the
+// database (the runtime has no pool) or dialling the receiver, and the lapse is logged once.
+func TestSyslogJobStopsWhenTheLicenceLapses(t *testing.T) {
+	ln, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	dialled := make(chan struct{}, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			dialled <- struct{}{}
+			_ = c.Close()
+		}
+	}()
+	clock := &stepClock{t: time.Now()}
+	var logs bytes.Buffer
+	lic := testLicence(t, time.Now().Add(time.Hour), true, "audit_export")
+	m := buildAudit(t, map[string]string{"AUDIT_CHAIN_KEY": chainKey, "AUDIT_SYSLOG_URL": "tcp://" + ln.Addr().String()}, lic, clock, &logs)
+	clock.set(time.Now().Add(2 * time.Hour))
+	ran := false
+	for _, j := range m.Jobs {
+		if j.Name == "audit-export-syslog" {
+			ran = true
+			if err := j.Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !ran {
+		t.Fatal("no audit-export-syslog job")
+	}
+	if got := warnings(t, logs.String()); !slices.Equal(got, []string{msgAuditLapsed}) {
+		t.Fatalf("%v", got)
+	}
+	select {
+	case <-dialled:
+		t.Fatal("the receiver was dialled after the lapse")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
