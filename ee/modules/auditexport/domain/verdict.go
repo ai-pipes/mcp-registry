@@ -45,11 +45,12 @@ func (r PruningRun) Capped(sealedThrough int64) PruningRun {
 
 // JudgeMissing says why a sealed record is gone: pruned when some run deleted it by the rule in
 // force for it in that run (the item with the longest prefix of its action among that run's
-// prefixes, or the "" item when none matches), its cutoff after the record's time and the record
-// below the run's BeforeID; otherwise deleted.
-func JudgeMissing(auditID int64, at time.Time, action string, runs []PruningRun) Verdict {
+// prefixes, or the "" item when none matches), its cutoff after the record's time, the record
+// below the run's BeforeID, and the run not before the record was sealed (sealedAt: retention
+// waits for the seal, so no run removed a record sealed after it); otherwise deleted.
+func JudgeMissing(auditID int64, at time.Time, action string, sealedAt time.Time, runs []PruningRun) Verdict {
 	for _, run := range runs {
-		if auditID >= run.BeforeID {
+		if auditID >= run.BeforeID || run.At.Before(sealedAt) {
 			continue
 		}
 		if item, ok := governing(run, action); ok && item.Cutoff.After(at) {

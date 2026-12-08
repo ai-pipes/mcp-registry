@@ -117,6 +117,9 @@ func verify(ctx context.Context, d Deps, keys map[string]domain.MAC, batch, scan
 		if err != nil {
 			return err
 		}
+		if err := w.capRuns(ctx, rd, batch); err != nil {
+			return err
+		}
 		if err := w.chain(ctx, rd, batch); err != nil {
 			return err
 		}
@@ -195,15 +198,71 @@ func newWalk(ctx context.Context, rd ChainReader, keys map[string]domain.MAC, r 
 		r.add(Problem{Kind: ProblemChangedPruning, PruningID: p.ID})
 	}
 	w.runs = domain.RunsOf(accepted)
-	// No run removed a record sealed after it.
-	for i := range w.runs {
-		through, err := rd.SealedThrough(ctx, w.runs[i].At)
-		if err != nil {
-			return nil, err
-		}
-		w.runs[i] = w.runs[i].Capped(through)
-	}
 	return w, nil
+}
+
+// capRuns caps each accepted run's BeforeID one above the largest audit id sealed at or before it,
+// counting only the rows after the anchor whose metadata (row_mac, sealed_at included) verified
+// under a given key, or that lie in a segment nobody can check (listed as not verified, so the run
+// fails anyway, without a line per pruned record): no run removed a record sealed after it. A pass over the chain of its own,
+// since a run must be capped before the first missing record is judged.
+func (w *walk) capRuns(ctx context.Context, rd ChainReader, batch int) error {
+	if len(w.runs) == 0 {
+		return nil
+	}
+	through := make([]int64, len(w.runs))
+	after := w.anchor.Seq
+	for {
+		rows, err := rd.ChainAfter(ctx, after, batch)
+		if err != nil {
+			return err
+		}
+		for _, e := range rows {
+			if c := w.rowCheck(e); c != rowVerified && c != rowUnchecked {
+				continue
+			}
+			for i, run := range w.runs {
+				if !run.At.Before(e.SealedAt) {
+					through[i] = max(through[i], e.AuditID)
+				}
+			}
+		}
+		if len(rows) < batch {
+			break
+		}
+		after = rows[len(rows)-1].Seq
+	}
+	for i := range w.runs {
+		w.runs[i] = w.runs[i].Capped(through[i])
+	}
+	return nil
+}
+
+// rowState is what a chain row's own metadata says.
+type rowState int
+
+const (
+	rowOutside    rowState = iota // in no segment
+	rowUnchecked                  // in a segment nobody can check (unkeyed, or its key not given)
+	rowVerified                   // its row_mac verified
+	rowChangedRow                 // its row_mac did not verify
+)
+
+// rowCheck judges a chain row's metadata by its segment's key.
+func (w *walk) rowCheck(e ChainEntry) rowState {
+	i := domain.SegmentHolding(w.segs, e.Seq)
+	if i < 0 {
+		return rowOutside
+	}
+	mac := w.keyOf(w.segs[i].Fingerprint)
+	switch {
+	case mac == nil:
+		return rowUnchecked
+	case domain.MACMatches(mac, domain.CanonicalRow(e.Seq, e.AuditID, e.At, e.Action, e.Hash, e.SealedAt), e.RowMAC):
+		return rowVerified
+	default:
+		return rowChangedRow
+	}
 }
 
 // takePruning judges a recorded pruning by the segments around its run (chosen by created_at,
@@ -300,15 +359,8 @@ func (w *walk) chain(ctx context.Context, rd ChainReader, batch int) error {
 	prev, prevKnown := w.anchor.Hash, w.anchor.Seq > 0 && w.anchorTrusted
 	lastSeq, lastHash := w.anchor.Seq, w.anchor.Hash
 	after := w.anchor.Seq
-	if after > 0 {
-		// The row at the anchor is normally gone with it; one still there must agree with it.
-		rows, err := rd.ChainAfter(ctx, after-1, 1)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 1 && rows[0].Seq == after && !bytes.Equal(rows[0].Hash, w.anchor.Hash) {
-			w.r.add(Problem{Kind: ProblemChainBroken, Seq: after})
-		}
+	if err := w.behindAnchor(ctx, rd, batch); err != nil {
+		return err
 	}
 	for {
 		rows, err := rd.ChainAfter(ctx, after, batch)
@@ -354,6 +406,35 @@ func (w *walk) headAuthentic() bool {
 	return m == nil || domain.MACMatches(m, domain.CanonicalHead(w.head.Seq, w.head.Hash), w.head.MAC)
 }
 
+// behindAnchor judges the rows the chain prune left at or behind the anchor (normally none): each
+// one's metadata must verify (else changed; one in no segment is changed too), and the one at the
+// anchor must carry the anchor's hash (else a broken chain).
+func (w *walk) behindAnchor(ctx context.Context, rd ChainReader, batch int) error {
+	var after int64
+	for after < w.anchor.Seq {
+		rows, err := rd.ChainAfter(ctx, after, batch)
+		if err != nil {
+			return err
+		}
+		for _, e := range rows {
+			if e.Seq > w.anchor.Seq {
+				return nil
+			}
+			if c := w.rowCheck(e); c == rowOutside || c == rowChangedRow {
+				w.r.add(Problem{Kind: ProblemChanged, Seq: e.Seq, AuditID: e.AuditID})
+			}
+			if e.Seq == w.anchor.Seq && !bytes.Equal(e.Hash, w.anchor.Hash) {
+				w.r.add(Problem{Kind: ProblemChainBroken, Seq: e.Seq})
+			}
+		}
+		if len(rows) < batch {
+			return nil
+		}
+		after = rows[len(rows)-1].Seq
+	}
+	return nil
+}
+
 // row judges one chain row; it reports whether the row is in a keyed segment and whether its
 // stored hash may serve its successor (false when the row lies outside every segment).
 func (w *walk) row(e ChainEntry, prev *[]byte, prevKnown *bool) (keyed, ok bool) {
@@ -371,7 +452,7 @@ func (w *walk) row(e ChainEntry, prev *[]byte, prevKnown *bool) (keyed, ok bool)
 		*prev, *prevKnown = domain.SegmentStart(mac), true
 	}
 	checkable := keyed && mac != nil
-	if checkable && !domain.MACMatches(mac, domain.CanonicalRow(e.Seq, e.AuditID, e.At, e.Action, e.Hash, e.SealedAt), e.RowMAC) {
+	if w.rowCheck(e) == rowChangedRow {
 		kind := ProblemChanged
 		if e.Record == nil {
 			kind = ProblemDeleted
@@ -382,7 +463,7 @@ func (w *walk) row(e ChainEntry, prev *[]byte, prevKnown *bool) (keyed, ok bool)
 	announcement := e.Action == ActionChainSegment
 	switch {
 	case e.Record == nil:
-		if domain.JudgeMissing(e.AuditID, e.At, e.Action, w.runs) != domain.VerdictPruned {
+		if domain.JudgeMissing(e.AuditID, e.At, e.Action, e.SealedAt, w.runs) != domain.VerdictPruned {
 			w.r.add(Problem{Kind: ProblemDeleted, Seq: e.Seq, AuditID: e.AuditID})
 			return keyed, true
 		}

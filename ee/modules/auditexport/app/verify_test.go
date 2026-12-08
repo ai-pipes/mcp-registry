@@ -269,9 +269,86 @@ func TestVerifyCapsAPruningByWhatWasSealedBeforeIt(t *testing.T) {
 	if r, _ := verifyOver(t, f, k1); r.Failed() || r.Pruned != 1 {
 		t.Fatalf("%+v", r)
 	}
-	f.failOn = "sealed"
-	if _, err := Verify(context.Background(), Deps{Verify: f, Journal: f, Audit: &fakeAudit{}}, k1); !errors.Is(err, errStore) {
+	// The cap counts only rows whose metadata verified: a row whose seal time was moved back is
+	// changed and raises nothing.
+	add(40)
+	f.chain[2].SealedAt = time.Unix(30, 0)
+	r, _ := verifyOver(t, f, k1)
+	want := []Problem{{Kind: ProblemDeleted, Seq: 2, AuditID: 2}, {Kind: ProblemChanged, Seq: 3, AuditID: 3}}
+	if !slices.Equal(r.Problems, want) {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestPruningCaps(t *testing.T) {
+	f := sealedLog(t, 1, 2, 3)
+	f.chain[2].SealedAt = time.Unix(90, 0) // changed: not counted
+	f.chain[1].SealedAt = time.Unix(80, 0)
+	f.chain[1].RowMAC = domain.KeyedMAC(testMAC{}, domain.CanonicalRow(2, 2, f.chain[1].Record.At, "x", f.chain[1].Hash, f.chain[1].SealedAt))
+	w := &walk{r: &Report{}, keys: k1, segs: mustSegments(t, f), runs: []domain.PruningRun{
+		{At: time.Unix(70, 0), BeforeID: 100}, {At: time.Unix(85, 0), BeforeID: 100}, {At: time.Unix(95, 0), BeforeID: 2},
+	}}
+	if err := w.capRuns(context.Background(), f, 2); err != nil {
 		t.Fatal(err)
+	}
+	if w.runs[0].BeforeID != 2 || w.runs[1].BeforeID != 3 || w.runs[2].BeforeID != 2 {
+		t.Fatalf("%+v", w.runs)
+	}
+	f.failOn = "chain"
+	if err := w.capRuns(context.Background(), f, 2); !errors.Is(err, errStore) {
+		t.Fatal(err)
+	}
+}
+
+func mustSegments(t *testing.T, f *fakeLog) []domain.Segment {
+	t.Helper()
+	segs, err := f.Segments(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return segs
+}
+
+// A missing record sealed after a run is not that run's: deleted, even when the id cap would let
+// the run cover it (a later id was sealed before the run).
+func TestVerifyARecordSealedAfterTheRun(t *testing.T) {
+	f := &fakeLog{}
+	f.add(1, 3)
+	pass(t, f, testMAC{}, "k1", 50)
+	f.audit = nil
+	f.add(2) // committed late, sealed by a later pass
+	pass(t, f, testMAC{}, "k1", 60)
+	f.remove(2)
+	p := domain.PruningRecord{RunAt: time.Unix(59, 0), Prefix: "x", Cutoff: time.Unix(10, 0), BeforeID: 4, Deleted: 1}
+	f.prunings, f.macs = []domain.PruningRecord{p}, [][]byte{domain.PruningMAC(testMAC{}, p)}
+	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemDeleted, Seq: 3, AuditID: 2}}) {
+		t.Fatalf("%+v", r)
+	}
+	// Run at the seal's time or later: pruned.
+	p.RunAt = time.Unix(60, 0)
+	f.prunings, f.macs = []domain.PruningRecord{p}, [][]byte{domain.PruningMAC(testMAC{}, p)}
+	if r, _ := verifyOver(t, f, k1); r.Failed() || r.Pruned != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Rows the chain prune left at or behind the anchor are authenticated too.
+func TestVerifyRowsBehindTheAnchor(t *testing.T) {
+	f := sealedLog(t, 1, 2, 3)
+	f.anchor = &domain.Sealed{Seq: 2, Hash: f.chain[1].Hash}
+	f.anchorMAC = domain.KeyedMAC(testMAC{}, domain.CanonicalAnchor(2, f.anchor.Hash))
+	if r, _ := verifyOver(t, f, k1); r.Failed() || r.Sealed != 1 {
+		t.Fatalf("%+v", r)
+	}
+	f.chain[0].Record.Action = "moved"
+	f.segments = append([]fakeSegment(nil), f.segments...)
+	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemChanged, Seq: 1, AuditID: 1}}) {
+		t.Fatalf("%+v", r)
+	}
+	f.chain[0].Record.Action = "x"
+	f.segments[0].fromSeq = 2 // seq 1 outside every segment
+	if r, _ := verifyOver(t, f, k1); !slices.Contains(kinds(r), "changed") {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -470,8 +547,8 @@ func TestVerifyARowAtTheAnchor(t *testing.T) {
 	if r, _ := verifyOver(t, f, k1); r.Failed() || r.Sealed != 2 {
 		t.Fatalf("%+v", r)
 	}
-	f.chain[0].Hash = []byte("other")
-	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemChainBroken, Seq: 1}}) {
+	f.chain[0].Hash = []byte("other") // its row_mac covers the hash too
+	if r, _ := verifyOver(t, f, k1); !slices.Equal(r.Problems, []Problem{{Kind: ProblemChanged, Seq: 1, AuditID: 1}, {Kind: ProblemChainBroken, Seq: 1}}) {
 		t.Fatalf("%+v", r)
 	}
 	f.failOn = "chain"

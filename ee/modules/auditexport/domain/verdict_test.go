@@ -60,9 +60,17 @@ func TestVerdictForAMissingRecord(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		if got := JudgeMissing(c.id, at, c.act, c.runs); got != c.want {
+		if got := JudgeMissing(c.id, at, c.act, at, c.runs); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+	// A run never removed a record sealed after it; one sealed at the run's time it may have.
+	covering := []PruningRun{run(10, Pruning{"auth.", after})}
+	if JudgeMissing(5, at, "auth.login", after.Add(time.Microsecond), covering) != VerdictDeleted {
+		t.Fatal("sealed after the run")
+	}
+	if JudgeMissing(5, at, "auth.login", after, covering) != VerdictPruned {
+		t.Fatal("sealed at the run's time")
 	}
 }
 

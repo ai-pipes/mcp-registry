@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -83,16 +82,6 @@ func (f *fakeLog) ChainAfter(_ context.Context, afterSeq int64, limit int) ([]Ch
 		out = append(out, e)
 	}
 	return out, nil
-}
-
-func (f *fakeLog) SealedThrough(_ context.Context, at time.Time) (int64, error) {
-	var top int64
-	for _, s := range f.chain {
-		if !s.SealedAt.After(at) {
-			top = max(top, s.Record.ID)
-		}
-	}
-	return top, f.fail("sealed")
 }
 
 func (f *fakeLog) UnsealedRecords(ctx context.Context, afterID int64, scan int) ([]domain.Record, int64, error) {

@@ -127,15 +127,6 @@ func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]
 	return out, nil
 }
 
-// SealedThrough reads the largest audit id among the rows sealed by at.
-func (s snapshot) SealedThrough(ctx context.Context, at time.Time) (int64, error) {
-	var id int64
-	if err := s.tx.QueryRow(ctx, `select coalesce(max(audit_id), 0) from ee_auditexport.chain where sealed_at <= $1`, at).Scan(&id); err != nil {
-		return 0, fmt.Errorf("audit export: sealed through: %w", err)
-	}
-	return id, nil
-}
-
 // UnsealedRecords scans by the audit log's primary key, as the catch-up does.
 func (s snapshot) UnsealedRecords(ctx context.Context, afterID int64, scan int) ([]domain.Record, int64, error) {
 	next := afterID

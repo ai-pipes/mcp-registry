@@ -113,8 +113,6 @@ type ChainReader interface {
 	Prunings(ctx context.Context) ([]StoredPruning, error)
 	// ChainAfter is at most limit chain rows after afterSeq, by seq, each with its record.
 	ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]ChainEntry, error)
-	// SealedThrough is the largest audit id among the chain rows sealed at or before at (0: none).
-	SealedThrough(ctx context.Context, at time.Time) (int64, error)
 	// UnsealedRecords scans at most scan records with ids above afterID, in id order, and returns
 	// those without a chain entry and the last id it scanned (afterID when there was none).
 	UnsealedRecords(ctx context.Context, afterID int64, scan int) (recs []domain.Record, next int64, err error)
