@@ -9,9 +9,17 @@ import (
 )
 
 // HoldBound is the id from which retention must keep every record: the lowest record the sealer's
-// window shows unsealed, else one above the newest record. (The sinks' positions join it with the
-// export.)
+// window shows unsealed, else one above the newest record; 1 (keep everything) while the sealer
+// cannot trust the chain's head, since it seals nothing then. (The sinks' positions join it with
+// the export.)
 func HoldBound(ctx context.Context, d Deps) (int64, error) {
+	head, err := d.Chain.HeadView(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !head.Trusted(d.MAC, d.fingerprint()) {
+		return 1, nil
+	}
 	newest, err := d.Journal.Newest(ctx)
 	if err != nil {
 		return 0, err

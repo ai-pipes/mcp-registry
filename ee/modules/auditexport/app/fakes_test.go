@@ -131,7 +131,7 @@ func (f *fakeLog) Newest(context.Context) (int64, error) {
 	return m, nil
 }
 
-func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build func(Head, []domain.Record) Plan) (int, error) {
+func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build func(Head, []domain.Record) (Plan, error)) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -146,7 +146,10 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 	if len(fresh) == 0 {
 		return 0, nil
 	}
-	p := build(f.head, fresh)
+	p, err := build(f.view(), fresh)
+	if err != nil {
+		return 0, err
+	}
 	if p.NewSegment {
 		id := int64(len(f.segments) + 1)
 		seg := fakeSegment{id: id, fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: p.At}
@@ -154,12 +157,12 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 			seg.mac = p.SegmentMAC(id)
 		}
 		f.segments = append(f.segments, seg)
-		f.head.HasSegment, f.head.Fingerprint = true, p.Fingerprint
+		f.head.SegmentID, f.head.Fingerprint = &id, p.Fingerprint
 	}
 	f.chain = append(f.chain, p.Rows...)
 	last := p.Rows[len(p.Rows)-1]
 	f.head.Seq, f.head.Hash = last.Seq, last.Hash
-	f.headMAC = p.HeadMAC
+	f.head.MAC, f.headMAC = nil, p.HeadMAC
 	f.audit = append(f.audit, p.Audit...)
 	return len(p.Rows), nil
 }
@@ -176,21 +179,35 @@ func (f *fakeLog) RecordPruned(_ context.Context, rows []domain.PruningRecord, m
 	return nil
 }
 
-func (f *fakeLog) Oldest(_ context.Context, limit int) ([]ChainRow, error) {
+func (f *fakeLog) HeadView(context.Context) (Head, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return nil, f.err
+		return Head{}, f.err
 	}
-	var out []ChainRow
-	for _, s := range f.chain {
-		if len(out) == limit {
-			break
+	return f.view(), nil
+}
+
+// view is the head as the real store reads it: the state (f.head with f.headMAC), the last row
+// with its segment, the anchor, and whether any segment is keyed.
+func (f *fakeLog) view() Head {
+	h := f.head
+	h.MAC = f.headMAC
+	if n := len(f.chain); n > 0 {
+		s := f.chain[n-1]
+		last := &domain.LastRow{Seq: s.Seq, AuditID: s.Record.ID, At: s.Record.At, Action: s.Record.Action, Hash: s.Hash, SealedAt: s.SealedAt, RowMAC: s.RowMAC}
+		for _, g := range f.segments {
+			if g.fromSeq <= s.Seq {
+				last.SegmentID = g.id
+			}
 		}
-		gone := !slices.ContainsFunc(f.records, func(r domain.Record) bool { return r.ID == s.Record.ID })
-		out = append(out, ChainRow{Seq: s.Seq, At: s.Record.At, Gone: gone, Hash: s.Hash})
+		h.Last = last
 	}
-	return out, nil
+	if f.anchor != nil {
+		h.AnchorSeq, h.AnchorHash = f.anchor.Seq, f.anchor.Hash
+	}
+	h.AnyKeyed = slices.ContainsFunc(f.segments, func(g fakeSegment) bool { return g.fingerprint != nil })
+	return h
 }
 
 func (f *fakeLog) DropThrough(_ context.Context, seq int64, hash, mac []byte) error {
@@ -227,7 +244,7 @@ func (testMAC) Sum(prev, data []byte) []byte {
 }
 
 func depsOver(f *fakeLog, keyed bool, fingerprint string) Deps {
-	d := Deps{Journal: f, Chain: f, Clock: kernel.FixedClock{T: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}}
+	d := Deps{Journal: f, Chain: f, Verify: f, Clock: kernel.FixedClock{T: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}}
 	if keyed {
 		d.MAC, d.KeyFingerprint = testMAC{}, fingerprint
 	}

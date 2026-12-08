@@ -5,6 +5,7 @@ package eeapp
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -30,6 +31,8 @@ const (
 	msgAuditNoKey            = "audit export: AUDIT_CHAIN_KEY is not set; records are numbered and exported without a hash"
 	msgAuditLapsed           = "audit export: the licence no longer includes audit_export; export and sealing stopped"
 	msgAuditRetentionIgnored = "audit export: AUDIT_RETENTION needs the audit_export feature; ignored"
+	msgAuditHeadUnverified   = "audit export: the chain head does not verify; sealing stopped"
+	msgAuditChainUnverified  = "audit export: the chain does not verify; chain pruning stopped"
 )
 
 // The module's jobs (leader only) and their periods.
@@ -144,25 +147,31 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		d := auditapp.Deps{
 			Journal: auditinfra.NewPgJournal(rt.Pool), Chain: auditinfra.NewPgChain(rt.Pool), Clock: clock,
-			Rules: s.rules, RestDays: rt.Config.AuditRetentionDays,
+			Verify: auditinfra.NewPgVerify(rt.Pool),
+			Rules:  s.rules, RestDays: rt.Config.AuditRetentionDays,
 		}
 		if s.key.IsSet() {
 			mac := eecrypto.NewChainMAC(s.key)
 			d.MAC, d.KeyFingerprint = mac, mac.Fingerprint()
 		}
 		gate := &auditGate{lic: lic, clock: clock, logger: logger}
+		head := &headAlarm{logger: logger}
 		m := app.Module{
 			Commands: commands,
 			Jobs: []scheduler.Job{
 				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
-					return sealRun(ctx, d)
+					return head.judge(sealRun(ctx, d))
 				})},
 				{Name: jobAuditCatchUp, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.CatchUp(ctx, d)
-					return err
+					return head.judge(err)
 				})},
 				{Name: jobAuditChainPrune, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.ChainPrune(ctx, d)
+					if errors.Is(err, auditapp.ErrChainDoesNotVerify) {
+						logger.Error(msgAuditChainUnverified)
+						return nil
+					}
 					return err
 				})},
 			},
@@ -195,6 +204,30 @@ func sealRun(ctx context.Context, d auditapp.Deps) error {
 		}
 	}
 	return nil
+}
+
+// headAlarm turns the sealer's refusal of a head it cannot trust into one error record per failing
+// streak (the seal and catch-up jobs share it); a run that seals again ends the streak.
+type headAlarm struct {
+	logger *slog.Logger
+	mu     sync.Mutex
+	on     bool
+}
+
+func (a *headAlarm) judge(err error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if errors.Is(err, auditapp.ErrHeadUnverified) {
+		if !a.on {
+			a.on = true
+			a.logger.Error(msgAuditHeadUnverified)
+		}
+		return nil
+	}
+	if err == nil {
+		a.on = false
+	}
+	return err
 }
 
 // auditGate judges the licence at each run; the first refusal is logged once per process.

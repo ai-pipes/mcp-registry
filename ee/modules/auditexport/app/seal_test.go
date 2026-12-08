@@ -203,3 +203,38 @@ func TestSealPassAuthenticatesTheMetadata(t *testing.T) {
 		t.Fatalf("%+v %+v", f.chain[0], f.segments[0])
 	}
 }
+
+// The sealer appends only after a head it can trust: chain rows cut with the state reset to match,
+// or the state pointed at another segment, seal nothing (and open no segment).
+func TestSealRefusesAHeadItCannotTrust(t *testing.T) {
+	for name, attack := range map[string]func(*fakeLog){
+		"rows cut, state reset": func(f *fakeLog) {
+			f.chain = f.chain[:1]
+			f.head.Seq, f.head.Hash = 1, f.chain[0].Hash
+		},
+		"state pointed at another segment": func(f *fakeLog) {
+			other := int64(9)
+			f.head.SegmentID = &other
+		},
+		"state reset to empty": func(f *fakeLog) {
+			f.chain, f.head = nil, Head{}
+		},
+	} {
+		f := &fakeLog{}
+		f.add(1, 2, 3)
+		d := depsOver(f, true, "fp")
+		if _, err := SealPass(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+		attack(f)
+		f.records[1].Action = "edited"
+		f.add(4)
+		chain, segments := len(f.chain), len(f.segments)
+		if n, err := SealPass(context.Background(), d); !errors.Is(err, ErrHeadUnverified) || n != 0 || len(f.chain) != chain || len(f.segments) != segments {
+			t.Errorf("%s: %d %v", name, n, err)
+		}
+		if _, err := CatchUp(context.Background(), d); !errors.Is(err, ErrHeadUnverified) {
+			t.Errorf("%s: catch-up %v", name, err)
+		}
+	}
+}

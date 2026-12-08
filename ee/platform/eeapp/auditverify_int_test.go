@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 	auditdomain "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/ee/platform/eecrypto"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -416,11 +418,15 @@ func TestVerifyAuditResistsEditsOfTheChainTables(t *testing.T) {
 		d := auditDeps(t, s.db)
 		d.MAC, d.KeyFingerprint = nil, ""
 		insertAudit(t, s.db, "test.b")
-		sealAll(t, d)
-		sealAll(t, d) // its announcement sealed too
+		// Without the key the sealer opens no unkeyed stretch after a keyed one: it seals nothing.
+		if n, err := auditapp.SealPass(ctx, d); !errors.Is(err, auditapp.ErrHeadUnverified) || n != 0 {
+			t.Fatalf("%d %v", n, err)
+		}
+		// An unkeyed segment after a keyed one, even with no row in it, is reported as changed.
+		exec(s, `insert into ee_auditexport.segments (from_seq, key_fingerprint) select last_seq + 1, null from ee_auditexport.state`)
 		code, out, errOut := s.verifyAudit()
 		expectFailure(t, code, errOut)
-		if !strings.Contains(out, ": not verified: no hash\n") || !strings.Contains(out, "\nchanged segment from_seq=") {
+		if !strings.Contains(out, "\nchanged segment from_seq=") {
 			t.Fatalf("%q", out)
 		}
 	})
@@ -476,6 +482,94 @@ func TestVerifyAuditResistsEditsOfTheChainTables(t *testing.T) {
 		code, out, errOut := s.verifyAudit()
 		expectFailure(t, code, errOut)
 		if !strings.Contains(out, "\nchanged anchor\n") {
+			t.Fatalf("%q", out)
+		}
+	})
+}
+
+// The jobs never authenticate what an attacker wrote: the chain prune does not move the anchor over
+// deleted records whose chain rows were backdated, and the sealer does not re-seal after a head
+// that was cut back; both say so once, and verify-audit still fails.
+func TestTheJobsRefuseToAuthenticateAnEditedChain(t *testing.T) {
+	ctx := context.Background()
+	exec := func(s *eeStack, sql string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(s *eeStack, sql string) int64 {
+		t.Helper()
+		var n int64
+		if err := s.db.QueryRow(ctx, sql).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	t.Run("the chain prune over deleted, backdated records", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		m := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "x.=1"}, logs)
+		a := insertAuditAt(t, s, "x.a", 40*day)
+		b := insertAuditAt(t, s, "x.b", 40*day)
+		insertAuditAt(t, s, "x.c", time.Hour)
+		if err := m.Jobs[0].Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		exec(s, `delete from platform.audit_log where id in ($1, $2)`, a, b)
+		exec(s, `update ee_auditexport.chain set at = at - interval '3650 days' where audit_id in ($1, $2)`, a, b)
+		for range 2 {
+			if err := m.Jobs[2].Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := count(s, `select count(*) from ee_auditexport.anchor where seq is not null`); n != 0 {
+			t.Fatal("the anchor moved")
+		}
+		if got := strings.Count(logs.String(), `"msg":"audit export: the chain does not verify; chain pruning stopped"`); got != 2 {
+			t.Fatalf("%d records: %s", got, logs.String())
+		}
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		for _, id := range []int64{a, b} {
+			if !strings.Contains(out, "\ndeleted seq="+strconv.FormatInt(seqOf(t, s.db, id), 10)+" id="+strconv.FormatInt(id, 10)+"\n") {
+				t.Fatalf("%q", out)
+			}
+		}
+	})
+	t.Run("the sealer after a head cut back", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		m := auditModule(t, s.db, map[string]string{}, logs)
+		insertAudit(t, s.db, "x.a")
+		b := insertAudit(t, s.db, "x.b")
+		insertAudit(t, s.db, "x.c")
+		if err := m.Jobs[0].Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		exec(s, `delete from ee_auditexport.chain where seq > 1`)
+		exec(s, `update ee_auditexport.state set last_seq = 1, last_hash = (select hash from ee_auditexport.chain where seq = 1)`)
+		exec(s, `update platform.audit_log set action = 'x.edited' where id = $1`, b)
+		for range 2 {
+			if err := m.Jobs[0].Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.Jobs[1].Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(s, `select count(*) from ee_auditexport.chain`); n != 1 {
+			t.Fatalf("%d chain rows", n)
+		}
+		if got := strings.Count(logs.String(), `"msg":"audit export: the chain head does not verify; sealing stopped"`); got != 1 {
+			t.Fatalf("%d records: %s", got, logs.String())
+		}
+		if bound, err := m.AuditRetention.Hold(ctx); err != nil || bound != 1 {
+			t.Fatalf("hold %d %v", bound, err)
+		}
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchain broken at seq=2\n") {
 			t.Fatalf("%q", out)
 		}
 	})

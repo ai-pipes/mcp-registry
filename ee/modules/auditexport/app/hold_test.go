@@ -32,6 +32,11 @@ func TestHoldBound(t *testing.T) {
 	if f.lastScan.limit != 1 {
 		t.Fatalf("one row is enough: %+v", f.lastScan)
 	}
+	// A head the sealer cannot trust holds every record: retention deletes nothing.
+	f.headMAC = []byte("x")
+	if b, err := HoldBound(ctx, d); err != nil || b != 1 {
+		t.Fatalf("untrusted head: %d %v", b, err)
+	}
 	f.err = errStore
 	if _, err := HoldBound(ctx, d); !errors.Is(err, errStore) {
 		t.Fatal(err)

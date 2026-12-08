@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -26,6 +27,10 @@ const (
 	ActionChainSegment = "audit.chain_segment"
 	ActionPruned       = "audit.pruned"
 )
+
+// ErrHeadUnverified is the sealer's refusal of a head it cannot trust (domain.HeadView.Trusted):
+// nothing is sealed, and the retention hold keeps every record, until the chain is repaired.
+var ErrHeadUnverified = errors.New("audit export: the chain head does not verify")
 
 // SealPass seals the records the window shows unsealed (at most SealBatch) in the order read,
 // after the chain's head: the number sealed.
@@ -72,10 +77,13 @@ func catchUp(ctx context.Context, d Deps, scan, batch int) (int, error) {
 
 // plan seals fresh after head: a segment first when the key changed (or on the very first seal),
 // audit.chain_started on the first seal ever, audit.chain_segment on a later segment.
-func (d Deps) plan(head Head, fresh []domain.Record) Plan {
+func (d Deps) plan(head Head, fresh []domain.Record) (Plan, error) {
 	fp := d.fingerprint()
+	if !head.Trusted(d.MAC, fp) {
+		return Plan{}, ErrHeadUnverified
+	}
 	at := d.Clock.Now().UTC().Truncate(time.Microsecond)
-	p := Plan{At: at, NewSegment: domain.NeedsSegment(head.HasSegment, head.Fingerprint, fp), Fingerprint: fp}
+	p := Plan{At: at, NewSegment: domain.NeedsSegment(head.SegmentID != nil, head.Fingerprint, fp), Fingerprint: fp}
 	prev := head.Hash
 	if p.NewSegment {
 		prev = domain.SegmentStart(d.MAC)
@@ -94,5 +102,5 @@ func (d Deps) plan(head Head, fresh []domain.Record) Plan {
 	case p.NewSegment:
 		p.Audit = []kernel.AuditEntry{{Action: ActionChainSegment, Meta: map[string]any{"fromSeq": seq}}}
 	}
-	return p
+	return p, nil
 }

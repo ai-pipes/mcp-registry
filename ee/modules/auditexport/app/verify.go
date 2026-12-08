@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -153,6 +154,8 @@ type walk struct {
 	segs   []domain.Segment
 	runs   []domain.PruningRun
 	anchor Mark
+	// prune, when set, is the chain prune's scan: the walk stops once it closes.
+	prune *pruneScan
 	// anyKeyed: some segment was sealed with a key, so nothing unkeyed vouches for anything.
 	anyKeyed bool
 	// anchorTrusted is false when the anchor's MAC did not verify: its hash proves nothing.
@@ -286,6 +289,29 @@ func (w *walk) takePruning(p StoredPruning) bool {
 	return true
 }
 
+// pruneScan is the chain prune's use of the walk: the contiguous rows from the anchor that the walk
+// judged with no problem, whose metadata verified under the configured key, whose record is gone
+// and judged pruned by an accepted run, and that are older than the cutoff. It closes at the first
+// row that is not such; failed when that row (or the chain before the first row) has a problem.
+type pruneScan struct {
+	cutoff time.Time
+	open   bool
+	failed bool
+	seq    int64
+	hash   []byte
+}
+
+func (p *pruneScan) judge(w *walk, e ChainEntry, failures, pruned int64) {
+	switch {
+	case w.r.Failures != failures:
+		p.open, p.failed = false, true
+	case w.rowCheck(e) == rowVerified && w.r.Pruned == pruned+1 && domain.ChainRowPrunable(e.At, true, p.cutoff):
+		p.seq, p.hash = e.Seq, e.Hash
+	default:
+		p.open = false
+	}
+}
+
 // keyOf is the given key of a fingerprint (nil: unkeyed or not given).
 func (w *walk) keyOf(fp *string) domain.MAC {
 	if fp == nil {
@@ -362,12 +388,18 @@ func (w *walk) chain(ctx context.Context, rd ChainReader, batch int) error {
 	if err := w.behindAnchor(ctx, rd, batch); err != nil {
 		return err
 	}
+	if w.prune != nil && w.r.Failures > 0 {
+		// The chain prune moves nothing over a chain that already fails before its first row.
+		w.prune.failed = true
+		return nil
+	}
 	for {
 		rows, err := rd.ChainAfter(ctx, after, batch)
 		if err != nil {
 			return err
 		}
 		for _, e := range rows {
+			failures, pruned := w.r.Failures, w.r.Pruned
 			if e.Seq != expected {
 				w.r.add(Problem{Kind: ProblemChainBroken, Seq: expected})
 				prevKnown = false
@@ -376,11 +408,20 @@ func (w *walk) chain(ctx context.Context, rd ChainReader, batch int) error {
 			// A keyed row without a hash leaves its successor without a predecessor to check by.
 			prev, prevKnown = e.Hash, hashed && (!keyed || e.Hash != nil)
 			expected, lastSeq, lastHash = e.Seq+1, e.Seq, e.Hash
+			if w.prune != nil {
+				w.prune.judge(w, e, failures, pruned)
+				if !w.prune.open {
+					return nil
+				}
+			}
 		}
 		if len(rows) < batch {
 			break
 		}
 		after = rows[len(rows)-1].Seq
+	}
+	if w.prune != nil {
+		return nil
 	}
 	slices.SortFunc(w.r.Segments, func(a, b SegmentStatus) int { return cmp.Compare(a.FromSeq, b.FromSeq) })
 	switch {

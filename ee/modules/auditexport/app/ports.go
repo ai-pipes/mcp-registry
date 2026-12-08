@@ -25,14 +25,10 @@ type Journal interface {
 	Newest(ctx context.Context) (int64, error)
 }
 
-// Head is the chain's end as the state row holds it: the last seq and hash, and the segment it
-// belongs to (HasSegment false before the first seal; Fingerprint nil for an unkeyed segment).
-type Head struct {
-	Seq         int64
-	Hash        []byte
-	HasSegment  bool
-	Fingerprint *string
-}
+// Head is what the sealer reads before it appends (domain.HeadView): the state row with its
+// segment (SegmentID nil before the first seal; Fingerprint nil for an unkeyed segment), the last
+// chain row and the anchor; the sealer appends only after a head it trusts.
+type Head = domain.HeadView
 
 // Plan is what one append writes: a new segment (from Head.Seq+1, with Fingerprint) when
 // NewSegment, with seg_mac SegmentMAC(its id) when SegmentMAC is set (a keyed segment); the chain
@@ -49,14 +45,6 @@ type Plan struct {
 	Audit       []kernel.AuditEntry
 }
 
-// ChainRow is a chain entry as the chain prune sees it: Gone when its record no longer exists.
-type ChainRow struct {
-	Seq  int64
-	At   time.Time
-	Gone bool
-	Hash []byte
-}
-
 // ChainStore is the module's own tables (ee_auditexport).
 type ChainStore interface {
 	// Append locks the state row, keeps of candidates those that have no chain entry yet (in the
@@ -64,12 +52,13 @@ type ChainStore interface {
 	// segment, the rows, the new head and the audit records, in that one transaction. It returns
 	// the number of rows written. Two concurrent appends never fork the chain: the second sees the
 	// first's head and drops what the first sealed.
-	Append(ctx context.Context, candidates []domain.Record, build func(head Head, fresh []domain.Record) Plan) (int, error)
+	// A build error writes nothing and is Append's answer.
+	Append(ctx context.Context, candidates []domain.Record, build func(head Head, fresh []domain.Record) (Plan, error)) (int, error)
+	// HeadView reads the head as Append's build sees it, without the lock.
+	HeadView(ctx context.Context) (Head, error)
 	// RecordPruned writes the pruning rows (macs[i] is rows[i]'s, nil without a key) and the audit
 	// records in one transaction.
 	RecordPruned(ctx context.Context, rows []domain.PruningRecord, macs [][]byte, audit []kernel.AuditEntry) error
-	// Oldest is the first limit chain entries by seq.
-	Oldest(ctx context.Context, limit int) ([]ChainRow, error)
 	// DropThrough removes the chain entries up to seq and makes (seq, hash) the anchor with its
 	// MAC (nil without a key), in one transaction; the anchor never moves back.
 	DropThrough(ctx context.Context, seq int64, hash, mac []byte) error

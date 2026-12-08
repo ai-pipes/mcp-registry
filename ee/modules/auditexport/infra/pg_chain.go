@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,20 +29,17 @@ func NewPgChain(pool *pgxpool.Pool) *PgChain { return &PgChain{pool: pool} }
 
 // Append holds the state row's lock (select ... for update) for the whole write, so concurrent
 // appends (two leaders for a moment) queue and the second drops what the first sealed.
-func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build func(app.Head, []domain.Record) app.Plan) (int, error) {
+func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build func(app.Head, []domain.Record) (app.Plan, error)) (int, error) {
 	if len(candidates) == 0 {
 		return 0, nil
 	}
 	written := 0
 	err := db.InTx(ctx, c.pool, func(tx pgx.Tx) error {
-		var h app.Head
-		var segment *int64
-		if err := tx.QueryRow(ctx, `select st.last_seq, st.last_hash, st.segment_id, s.key_fingerprint
-			from ee_auditexport.state st left join ee_auditexport.segments s on s.id = st.segment_id
-			for update of st`).Scan(&h.Seq, &h.Hash, &segment, &h.Fingerprint); err != nil {
-			return fmt.Errorf("audit export: chain head: %w", err)
+		h, err := readHead(ctx, tx, true)
+		if err != nil {
+			return err
 		}
-		h.HasSegment = segment != nil
+		segment := h.SegmentID
 		ids := make([]int64, len(candidates))
 		for i, r := range candidates {
 			ids[i] = r.ID
@@ -67,7 +65,10 @@ func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build 
 		if len(fresh) == 0 {
 			return nil
 		}
-		p := build(h, fresh)
+		p, err := build(h, fresh)
+		if err != nil {
+			return err
+		}
 		if p.NewSegment {
 			var id int64
 			if err := tx.QueryRow(ctx, `insert into ee_auditexport.segments (from_seq, key_fingerprint, created_at) values ($1, $2, $3) returning id`,
@@ -126,23 +127,48 @@ func (c *PgChain) RecordPruned(ctx context.Context, rows []domain.PruningRecord,
 	})
 }
 
-// Oldest reads the first chain rows by seq (primary key) and whether their record still exists
-// (the audit log's primary key).
-func (c *PgChain) Oldest(ctx context.Context, limit int) ([]app.ChainRow, error) {
-	rows, err := c.pool.Query(ctx, `select c.seq, c.at, not exists (select 1 from platform.audit_log a where a.id = c.audit_id), c.hash
-		from ee_auditexport.chain c order by c.seq limit $1`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("audit export: oldest chain rows: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (app.ChainRow, error) {
-		var x app.ChainRow
-		err := r.Scan(&x.Seq, &x.At, &x.Gone, &x.Hash)
-		return x, err
+// HeadView reads the head as Append does, without the lock.
+func (c *PgChain) HeadView(ctx context.Context) (app.Head, error) {
+	var h app.Head
+	err := db.InTx(ctx, c.pool, func(tx pgx.Tx) error {
+		var err error
+		h, err = readHead(ctx, tx, false)
+		return err
 	})
-	if err != nil {
-		return nil, fmt.Errorf("audit export: oldest chain rows: %w", err)
+	return h, err
+}
+
+// readHead reads the state row (locked for the append when lock), its segment, the last chain row,
+// the anchor and whether any segment is keyed.
+func readHead(ctx context.Context, tx pgx.Tx, lock bool) (app.Head, error) {
+	q := `select st.last_seq, st.last_hash, st.head_mac, st.segment_id, s.key_fingerprint
+		from ee_auditexport.state st left join ee_auditexport.segments s on s.id = st.segment_id`
+	if lock {
+		q += ` for update of st`
 	}
-	return out, nil
+	var h app.Head
+	if err := tx.QueryRow(ctx, q).Scan(&h.Seq, &h.Hash, &h.MAC, &h.SegmentID, &h.Fingerprint); err != nil {
+		return app.Head{}, fmt.Errorf("audit export: chain head: %w", err)
+	}
+	var last domain.LastRow
+	err := tx.QueryRow(ctx, `select seq, audit_id, at, action, hash, sealed_at, row_mac, segment_id
+		from ee_auditexport.chain order by seq desc limit 1`).Scan(
+		&last.Seq, &last.AuditID, &last.At, &last.Action, &last.Hash, &last.SealedAt, &last.RowMAC, &last.SegmentID)
+	switch {
+	case err == nil:
+		h.Last = &last
+	case !errors.Is(err, pgx.ErrNoRows):
+		return app.Head{}, fmt.Errorf("audit export: last chain row: %w", err)
+	}
+	var anchor *int64
+	if err := tx.QueryRow(ctx, `select a.seq, a.hash, exists (select 1 from ee_auditexport.segments where key_fingerprint is not null)
+		from ee_auditexport.anchor a`).Scan(&anchor, &h.AnchorHash, &h.AnyKeyed); err != nil {
+		return app.Head{}, fmt.Errorf("audit export: anchor: %w", err)
+	}
+	if anchor != nil {
+		h.AnchorSeq = *anchor
+	}
+	return h, nil
 }
 
 // DropThrough deletes the rows up to seq and moves the anchor there with its MAC (never back).

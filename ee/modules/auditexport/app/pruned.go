@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -48,10 +49,17 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 	return d.Chain.RecordPruned(ctx, rows, macs, audit)
 }
 
-// ChainPrune removes the oldest chain entries whose record is gone and which were sealed for a
-// record older than the longest retention plus 30 days, up to the first entry that does not
-// qualify (the chain stays contiguous from the anchor), and moves the anchor to the last one
-// removed, with its MAC under the configured key: the number removed. Without any retention nothing is removed.
+// ErrChainDoesNotVerify is the chain prune's refusal: a row in the range it would remove, or the
+// chain before it, does not verify; nothing is removed.
+var ErrChainDoesNotVerify = errors.New("audit export: the chain does not verify; chain pruning stopped")
+
+// ChainPrune removes the oldest chain entries from the anchor on that verify-audit's walk (with the
+// configured key alone) judges clean: metadata verified under the configured key, record gone and
+// judged pruned by an authenticated run, sealed for a record older than the longest retention plus
+// 30 days; up to the first entry that is not (a row the configured key cannot check, an earlier
+// key's or an unkeyed one, stops it quietly). It moves the anchor to the last one removed, with its
+// MAC under the configured key: the number removed. A problem in that range, or before it, moves
+// nothing and is ErrChainDoesNotVerify. Without any retention nothing is removed.
 func ChainPrune(ctx context.Context, d Deps) (int64, error) {
 	return chainPrune(ctx, d, ChainPruneBatch)
 }
@@ -61,29 +69,35 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 	if !ok {
 		return 0, nil
 	}
-	var total int64
-	for {
-		rows, err := d.Chain.Oldest(ctx, batch)
-		if err != nil {
-			return total, err
-		}
-		k := -1
-		for i, r := range rows {
-			if !domain.ChainRowPrunable(r.At, r.Gone, cutoff) {
-				break
-			}
-			k = i
-		}
-		if k < 0 {
-			return total, nil
-		}
-		mac := domain.KeyedMAC(d.MAC, domain.CanonicalAnchor(rows[k].Seq, rows[k].Hash))
-		if err := d.Chain.DropThrough(ctx, rows[k].Seq, rows[k].Hash, mac); err != nil {
-			return total, err
-		}
-		total += int64(k + 1)
-		if k < len(rows)-1 || len(rows) < batch {
-			return total, nil
-		}
+	keys := map[string]domain.MAC{}
+	if d.MAC != nil {
+		keys[d.KeyFingerprint] = d.MAC
 	}
+	scan := &pruneScan{cutoff: cutoff, open: true}
+	var from int64
+	err := d.Verify.InSnapshot(ctx, func(rd ChainReader) error {
+		var r Report
+		w, err := newWalk(ctx, rd, keys, &r)
+		if err != nil {
+			return err
+		}
+		if err := w.capRuns(ctx, rd, batch); err != nil {
+			return err
+		}
+		from, w.prune = w.anchor.Seq, scan
+		return w.chain(ctx, rd, batch)
+	})
+	switch {
+	case err != nil:
+		return 0, err
+	case scan.failed:
+		return 0, ErrChainDoesNotVerify
+	case scan.seq == 0:
+		return 0, nil
+	}
+	mac := domain.KeyedMAC(d.MAC, domain.CanonicalAnchor(scan.seq, scan.hash))
+	if err := d.Chain.DropThrough(ctx, scan.seq, scan.hash, mac); err != nil {
+		return 0, err
+	}
+	return scan.seq - from, nil
 }

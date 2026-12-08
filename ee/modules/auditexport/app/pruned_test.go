@@ -56,14 +56,31 @@ func TestRecordPrunedWithoutAKeyOrAHold(t *testing.T) {
 	}
 }
 
-func TestChainPrune(t *testing.T) {
-	ctx := context.Background()
+// prunedLog seals records 1..n (at Unix 1..n) under "fp" at Unix 100 and records one retention
+// run at Unix 200 that removed ids below n+1 older than Unix 50.
+func prunedLog(t *testing.T, n int64) (*fakeLog, Deps) {
+	t.Helper()
 	f := &fakeLog{}
-	f.add(1, 2, 3, 4, 5)
+	for id := int64(1); id <= n; id++ {
+		f.add(id)
+	}
 	d := depsOver(f, true, "fp")
-	if _, err := SealPass(ctx, d); err != nil {
+	d.Clock = fixedAt(time.Unix(100, 0))
+	if _, err := SealPass(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
+	f.audit = nil
+	if err := RecordPruned(context.Background(), d, PrunedRun{RunAt: time.Unix(200, 0), BeforeID: n + 1, Items: []PrunedItem{{Prefix: "x", Cutoff: time.Unix(50, 0), Deleted: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.audit = nil
+	d.Clock = depsOver(f, true, "fp").Clock
+	return f, d
+}
+
+func TestChainPrune(t *testing.T) {
+	ctx := context.Background()
+	f, d := prunedLog(t, 5)
 	// Without retention nothing is pruned, even a gone record's row.
 	f.remove(1, 2)
 	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || len(f.chain) != 5 {
@@ -90,9 +107,49 @@ func TestChainPrune(t *testing.T) {
 	if n, err := ChainPrune(ctx, d); err != nil || n != 1 || f.anchor.Seq != 3 {
 		t.Fatalf("%d %v %+v", n, err, f.anchor)
 	}
-	f.err = errStore
+	f.failOn = "snapshot"
 	if _, err := ChainPrune(ctx, d); !errors.Is(err, errStore) {
 		t.Fatal(err)
+	}
+}
+
+// The chain prune moves the anchor only over rows it verified as verify-audit does: a record gone
+// without a recorded run covering it, or a chain row whose metadata was edited, stops it before it
+// moves anything (ErrChainDoesNotVerify).
+func TestChainPruneMovesOnlyOverVerifiedRows(t *testing.T) {
+	ctx := context.Background()
+	for name, attack := range map[string]func(*fakeLog){
+		"no recorded run": func(f *fakeLog) {
+			f.prunings, f.macs = nil, nil
+		},
+		"a row moved back in time": func(f *fakeLog) {
+			f.chain[1].Record.At = time.Unix(0, 0)
+		},
+		"a forged anchor": func(f *fakeLog) {
+			f.anchor, f.anchorMAC = &domain.Sealed{Seq: 1, Hash: f.chain[0].Hash}, []byte("x")
+			f.chain = f.chain[1:]
+		},
+	} {
+		f, d := prunedLog(t, 3)
+		d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
+		f.remove(1, 2)
+		attack(f)
+		anchor := f.anchor
+		if n, err := ChainPrune(ctx, d); !errors.Is(err, ErrChainDoesNotVerify) || n != 0 || f.anchor != anchor {
+			t.Errorf("%s: %d %v", name, n, err)
+		}
+	}
+	// A row the configured key cannot check (an earlier key's segment, no key) stops it quietly.
+	f, d := prunedLog(t, 2)
+	d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
+	f.remove(1)
+	d.MAC, d.KeyFingerprint = newMAC{}, "k2"
+	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || f.anchor != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	d.MAC = nil
+	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || f.anchor != nil {
+		t.Fatalf("%d %v", n, err)
 	}
 }
 
@@ -101,12 +158,7 @@ type dropFails struct{ *fakeLog }
 func (dropFails) DropThrough(context.Context, int64, []byte, []byte) error { return errStore }
 
 func TestChainPruneDropFails(t *testing.T) {
-	f := &fakeLog{}
-	f.add(1)
-	d := depsOver(f, true, "fp")
-	if _, err := SealPass(context.Background(), d); err != nil {
-		t.Fatal(err)
-	}
+	f, d := prunedLog(t, 1)
 	f.remove(1)
 	d.Chain = dropFails{f}
 	d.RestDays = 1

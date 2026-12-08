@@ -29,6 +29,24 @@ func sealedLog(t *testing.T, ids ...int64) *fakeLog {
 	return f
 }
 
+// passUnkeyed runs one pass without a key as a sealer from before the head check did: it continues
+// after a keyed segment (the stretch verify-audit must report).
+func passUnkeyed(t *testing.T, f *fakeLog, at int64) {
+	t.Helper()
+	d := depsOver(f, false, "")
+	d.Clock = fixedAt(time.Unix(at, 0))
+	recs, err := f.Unsealed(context.Background(), SealWindow, SealMargin, SealBatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Append(context.Background(), recs, func(h Head, fresh []domain.Record) (Plan, error) {
+		h.AnyKeyed = false
+		return d.plan(h, fresh)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // pass runs one sealing pass with the key m (fingerprint fp; nil: none) at time.Unix(at, 0).
 func pass(t *testing.T, f *fakeLog, m domain.MAC, fp string, at int64) {
 	t.Helper()
@@ -162,9 +180,9 @@ func TestVerifySegments(t *testing.T) {
 	publishAudit(f)                // its audit.chain_segment, id 5
 	pass(t, f, newMAC{}, "k2", 25) // seq 5: the announcement sealed
 	f.add(6)
-	pass(t, f, nil, "", 30) // seq 6: an unkeyed segment from 6
+	passUnkeyed(t, f, 30) // seq 6: an unkeyed segment from 6
 	publishAudit(f)
-	pass(t, f, nil, "", 35) // seq 7: its announcement
+	passUnkeyed(t, f, 35) // seq 7: its announcement
 	both := map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}}
 	// Both keys: every keyed record verifies; the unkeyed segment after a keyed one is changed.
 	r, _ := verifyOver(t, f, both)
@@ -563,9 +581,9 @@ func TestVerifyARowAtTheAnchor(t *testing.T) {
 func TestVerifyAnnouncementsOfLaterSegments(t *testing.T) {
 	f := sealedLog(t, 1)
 	f.add(2)
-	pass(t, f, nil, "", 70)
+	passUnkeyed(t, f, 70)
 	publishAudit(f)
-	pass(t, f, nil, "", 80)
+	passUnkeyed(t, f, 80)
 	r, _ := verifyOver(t, f, k1)
 	if !slices.Equal(r.Problems, []Problem{{Kind: ProblemChangedSegment, Seq: 2}}) {
 		t.Fatalf("%+v", r)
