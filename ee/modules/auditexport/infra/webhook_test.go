@@ -228,7 +228,7 @@ func v4(a, b, c, d byte) netip.Addr { return netip.AddrFrom4([4]byte{a, b, c, d}
 
 // Plain http goes only to an address that stays off the internet: loopback, private, link-local
 // or CGNAT 100.64/10 (overlays such as Tailscale), IPv4-mapped ones unmapped.
-func TestPlainHTTPAllowed(t *testing.T) {
+func TestPlainTextAllowed(t *testing.T) {
 	for _, c := range []struct {
 		a    netip.Addr
 		want bool
@@ -252,7 +252,7 @@ func TestPlainHTTPAllowed(t *testing.T) {
 		{netip.IPv4Unspecified(), false},
 		{netip.Addr{}, false},
 	} {
-		if got := PlainHTTPAllowed(c.a); got != c.want {
+		if got := PlainTextAllowed(c.a); got != c.want {
 			t.Errorf("%v: %v", c.a, got)
 		}
 	}

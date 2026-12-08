@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
 // Package eecrypto is the enterprise edition's cryptography behind its modules' ports (the
-// modules import no crypto/*): the audit chain's HMAC-SHA256 and the audit webhook's signature.
+// modules import no crypto/*): the audit chain's HMAC-SHA256, the audit webhook's signature and
+// the audit syslog's TLS client.
 package eecrypto
 
 import (

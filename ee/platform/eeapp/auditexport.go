@@ -10,6 +10,8 @@ import (
 	"math"
 	"net/netip"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +84,8 @@ var auditFeatureVars = []string{
 // AUDIT_RETENTION (rules by action prefix), AUDIT_STDOUT (on: the stdout sink) and
 // AUDIT_EXPORT_FROM (start: a sink configured for the first time starts at the chain's anchor),
 // AUDIT_WEBHOOK_URL with AUDIT_WEBHOOK_SECRET and AUDIT_WEBHOOK_AUTHORIZATION (the webhook sink;
-// no URL = none); configured says some variable of the feature is set, retention that
+// no URL = none), AUDIT_SYSLOG_URL with AUDIT_SYSLOG_CA_FILE (the syslog sink: host:port, TLS or
+// not, the CA bundle and the TLS client trusting it; no URL = none); configured says some variable of the feature is set, retention that
 // AUDIT_RETENTION is.
 type auditSettings struct {
 	key                  kernel.SecretBytes
@@ -93,6 +96,10 @@ type auditSettings struct {
 	webhookURL           string
 	webhookSecret        kernel.Secret
 	webhookAuthorization kernel.Secret
+	syslogAddress        string
+	syslogTLS            bool
+	syslogCA             []byte
+	syslogClient         *eecrypto.SyslogTLS
 	configured           bool
 	retention            bool
 }
@@ -107,6 +114,10 @@ const (
 	msgWebhookSecretNeeded  = "is required with AUDIT_WEBHOOK_URL"
 	msgWebhookAuthShape     = "must be a header value on one line"
 	msgWebhookSecretShort   = "must be at least 16 characters"
+	msgSyslogURLShape       = "must be tcp://host:port or tls://host:port"
+	msgSyslogURLPublic      = "tcp:// sends in clear: use tls:// for an address that is not loopback, private, link-local or 100.64/10"
+	msgSyslogCANeedsURL     = "required with AUDIT_SYSLOG_CA_FILE"
+	msgSyslogCANeedsTLS     = "needs a tls:// AUDIT_SYSLOG_URL"
 	// minWebhookSecret is the shortest AUDIT_WEBHOOK_SECRET, in characters.
 	minWebhookSecret = 16
 )
@@ -155,6 +166,9 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 		return auditSettings{}, config.Issue{Name: "AUDIT_EXPORT_FROM", Message: msgAuditExportFromShape}
 	}
 	if err := webhookSettings(env, &s); err != nil {
+		return auditSettings{}, err
+	}
+	if err := syslogSettings(env, &s); err != nil {
 		return auditSettings{}, err
 	}
 	return s, nil
@@ -228,11 +242,71 @@ func webhookURLProblem(raw string) string {
 		if err != nil {
 			return "" // a host name: the operator's choice
 		}
-		if auditinfra.PlainHTTPAllowed(addr) {
+		if auditinfra.PlainTextAllowed(addr) {
 			return "" // and every address dialled is checked again (the sink's dialer)
 		}
 	}
 	return msgWebhookURLShape
+}
+
+// syslogSettings reads AUDIT_SYSLOG_URL and AUDIT_SYSLOG_CA_FILE. The URL is exactly
+// tcp://host:port or tls://host:port (no path, query, fragment or credentials; port 1..65535);
+// tcp:// sends in clear, so an address literal must pass the webhook's plain-text rule
+// (auditinfra.PlainTextAllowed) and a host name's resolved addresses are held to it by the sink's
+// dialer; tls:// goes anywhere. The CA file (PEM, added to the system roots) needs a tls:// URL. A
+// refusal names the variable (and the CA file's path), never the URL's credentials or the file's
+// contents.
+func syslogSettings(env map[string]string, s *auditSettings) error {
+	raw, caPath := env["AUDIT_SYSLOG_URL"], env["AUDIT_SYSLOG_CA_FILE"]
+	if raw == "" {
+		if caPath != "" {
+			return config.Issue{Name: "AUDIT_SYSLOG_URL", Message: msgSyslogCANeedsURL}
+		}
+		return nil
+	}
+	addr, tls, problem := syslogURL(raw)
+	if problem != "" {
+		return config.Issue{Name: "AUDIT_SYSLOG_URL", Message: problem}
+	}
+	var ca []byte
+	if caPath != "" {
+		if !tls {
+			return config.Issue{Name: "AUDIT_SYSLOG_CA_FILE", Message: msgSyslogCANeedsTLS}
+		}
+		text, err := readTextFile(caPath)
+		if err != nil {
+			return config.Issue{Name: "AUDIT_SYSLOG_CA_FILE", Message: "cannot read the file " + caPath}
+		}
+		ca = []byte(text)
+	}
+	if tls {
+		client, err := eecrypto.NewSyslogTLS(ca)
+		if err != nil {
+			return config.Issue{Name: "AUDIT_SYSLOG_CA_FILE", Message: "the file " + caPath + " holds no PEM certificate"}
+		}
+		s.syslogClient = client
+	}
+	s.syslogAddress, s.syslogTLS, s.syslogCA = addr, tls, ca
+	return nil
+}
+
+// syslogURL is the host:port of a syslog URL and whether it is tls://, or the refusal. The
+// parser's error is never quoted (it repeats the URL, credentials included).
+func syslogURL(raw string) (addr string, tls bool, problem string) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "tcp" && u.Scheme != "tls") || u.Opaque != "" || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Hostname() == "" {
+		return "", false, msgSyslogURLShape
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return "", false, msgSyslogURLShape
+	}
+	tls = u.Scheme == "tls"
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil && !tls && !auditinfra.PlainTextAllowed(a) {
+		return "", false, msgSyslogURLPublic
+	}
+	return u.Host, tls, ""
 }
 
 // chainKeyVar reads one chain key variable (or its _FILE twin), decoded; unset is no key. A refusal
@@ -293,6 +367,11 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		if s.webhookURL != "" {
 			senders = append(senders, webhookSender(s, clock))
 		}
+		var closers []func(context.Context) error
+		if s.syslogAddress != "" {
+			snd, closer := syslogSender(s, hostname())
+			senders, closers = append(senders, snd), append(closers, closer)
+		}
 		if s.stdout {
 			senders = append(senders, auditinfra.NewStdoutSink(logger))
 		}
@@ -311,6 +390,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		head := &headAlarm{logger: logger}
 		m := app.Module{
 			Commands: commands,
+			Closers:  closers,
 			Jobs: []scheduler.Job{
 				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
 					return head.judge(sealRun(ctx, d))
@@ -364,6 +444,25 @@ func webhookSender(s auditSettings, clock kernel.Clock) auditapp.Sender {
 	return auditinfra.NewWebhookSink(auditinfra.WebhookConfig{
 		URL: s.webhookURL, Authorization: s.webhookAuthorization, Signer: eecrypto.NewWebhookSigner(s.webhookSecret), Clock: clock,
 	})
+}
+
+// syslogSender is the syslog sink of s, whose messages name host, and the closer of its connection.
+func syslogSender(s auditSettings, host string) (auditapp.Sender, func(context.Context) error) {
+	cfg := auditinfra.SyslogConfig{Address: s.syslogAddress, Hostname: host}
+	if s.syslogTLS {
+		cfg.TLS = s.syslogClient
+	}
+	snd := auditinfra.NewSyslogSink(cfg)
+	return snd, snd.Close
+}
+
+// hostname is the syslog messages' HOSTNAME: the machine's (the container's) name, "" when unknown.
+func hostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return h
 }
 
 // sealRun is one audit-seal run: passes until one seals fewer than a batch (or the bound).

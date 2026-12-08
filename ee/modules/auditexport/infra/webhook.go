@@ -10,10 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
@@ -106,29 +104,11 @@ func newWebhookSink(cfg WebhookConfig, seams webhookSeams) *WebhookSink {
 	}}
 }
 
-// cgnat is the shared address space 100.64.0.0/10 (RFC 6598), where overlays such as Tailscale
-// put their addresses.
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-// PlainHTTPAllowed reports whether plain http may go to a: loopback, private (RFC 1918,
-// fc00::/7), link-local or CGNAT 100.64/10, an IPv4-mapped address unmapped. The rule of
-// AUDIT_WEBHOOK_URL's http literals at start and of every dialled address of an http webhook.
-func PlainHTTPAllowed(a netip.Addr) bool {
-	a = a.Unmap()
-	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || (a.Is4() && cgnat.Contains(a))
-}
-
 // errPlainHTTPPublic refuses a dial of an http webhook to a public address.
 var errPlainHTTPPublic = errors.New("audit webhook: plain http to a public address")
 
 // plainHTTPControl is the dialer's check of the address actually dialled.
-func plainHTTPControl(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil || !PlainHTTPAllowed(ap.Addr()) {
-		return errPlainHTTPPublic
-	}
-	return nil
-}
+var plainHTTPControl = plainTextControl(errPlainHTTPPublic)
 
 // Name is the sink's name.
 func (*WebhookSink) Name() string { return "webhook" }
