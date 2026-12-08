@@ -277,6 +277,7 @@ func TestVerifyAuditAcrossAKeyRotation(t *testing.T) {
 	newKey, _ := chainKeyBytes(otherChainKey)
 	mac := eecrypto.NewChainMAC(kernel.NewSecretBytes(newKey))
 	d := auditDeps(t, s.db)
+	d.Previous, d.PreviousFingerprint = d.MAC, d.KeyFingerprint // the rotation keeps the old key as the previous one
 	d.MAC, d.KeyFingerprint = mac, mac.Fingerprint()
 	insertAudit(t, s.db, "test.b")
 	sealAll(t, d) // seq 3 on, under otherChainKey, with audit.chain_segment
@@ -419,7 +420,7 @@ func TestVerifyAuditResistsEditsOfTheChainTables(t *testing.T) {
 		d.MAC, d.KeyFingerprint = nil, ""
 		insertAudit(t, s.db, "test.b")
 		// Without the key the sealer opens no unkeyed stretch after a keyed one: it seals nothing.
-		if n, err := auditapp.SealPass(ctx, d); !errors.Is(err, auditapp.ErrHeadUnverified) || n != 0 {
+		if n, err := auditapp.SealPass(ctx, d); !errors.Is(err, auditapp.ErrHeadKeyNotHeld) || n != 0 {
 			t.Fatalf("%d %v", n, err)
 		}
 		// An unkeyed segment after a keyed one, even with no row in it, is reported as changed.
@@ -572,5 +573,175 @@ func TestTheJobsRefuseToAuthenticateAnEditedChain(t *testing.T) {
 		if !strings.Contains(out, "\nchain broken at seq=2\n") {
 			t.Fatalf("%q", out)
 		}
+	})
+}
+
+// chainKey2 is a second chain key, for rotations.
+var chainKey2 = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32))
+
+// The jobs vouch only for what a key they hold verifies (re-review variants): a forged segment
+// with a foreign fingerprint and a forged pruning it judges, a rotation K -> K2 -> K without the
+// previous key, a foreign fingerprint on the head's segment (or the head redirected to a forged
+// segment), and an emptied chain with a forged anchor. Each time the job refuses or does nothing,
+// says so, and verify-audit (with AUDIT_CHAIN_KEY alone) still fails.
+func TestTheJobsVouchOnlyForHeldKeys(t *testing.T) {
+	ctx := context.Background()
+	exec := func(s *eeStack, sql string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scalar := func(s *eeStack, sql string) int64 {
+		t.Helper()
+		var n *int64
+		if err := s.db.QueryRow(ctx, sql).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == nil {
+			return 0
+		}
+		return *n
+	}
+	run := func(m app.Module, job int) {
+		t.Helper()
+		if err := m.Jobs[job].Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged := func(logs *logSink, msg string) int {
+		return strings.Count(logs.String(), `"msg":"`+msg+`"`)
+	}
+	const headKeyMsg = "audit export: the chain head was sealed with a key that is not configured; set AUDIT_CHAIN_KEY_PREVIOUS"
+	t.Run("a forged segment and pruning above the head", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		m := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "auth.=90"}, logs)
+		a := insertAuditAt(t, s, "user.a", 200*day)
+		b := insertAuditAt(t, s, "user.b", 200*day)
+		insertAuditAt(t, s, "user.c", time.Hour)
+		run(m, 0)
+		exec(s, `delete from platform.audit_log where id in ($1, $2)`, a, b)
+		exec(s, `insert into ee_auditexport.segments (from_seq, key_fingerprint, created_at) values (1000, 'x', now() - interval '1 day')`)
+		exec(s, `insert into ee_auditexport.prunings (prefix, cutoff, before_id, deleted, run_at, mac)
+			values ('', now() - interval '150 days', $1, 2, now(), '\x00')`, b+1)
+		run(m, 2)
+		if n := scalar(s, `select seq from ee_auditexport.anchor`); n != 0 {
+			t.Fatalf("the anchor moved to %d", n)
+		}
+		if logged(logs, "audit export: chain pruning stopped at segment 1000: its key is not configured") != 1 {
+			t.Fatal(logs.String())
+		}
+		code, _, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+	})
+	t.Run("a rotation K, K2, K", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		k := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "x.=1"}, logs)
+		insertAuditAt(t, s, "x.a", 40*day)
+		insertAuditAt(t, s, "x.b", 40*day)
+		run(k, 0)
+		// K2 without the previous key: the head K sealed is not verified, nothing is sealed.
+		k2alone := auditModule(t, s.db, map[string]string{"AUDIT_CHAIN_KEY": chainKey2, "AUDIT_RETENTION": "x.=1"}, logs)
+		insertAudit(t, s.db, "y.c")
+		run(k2alone, 0)
+		run(k2alone, 0)
+		if n := scalar(s, `select count(*) from ee_auditexport.chain`); n != 2 || logged(logs, headKeyMsg) != 1 {
+			t.Fatalf("%d rows: %s", n, logs.String())
+		}
+		if bound, err := k2alone.AuditRetention.Hold(ctx); err != nil || bound != 1 {
+			t.Fatalf("hold %d %v", bound, err)
+		}
+		// K2 with K as the previous key: the K2 segment opens; its run deletes the x. records.
+		k2 := auditModule(t, s.db, map[string]string{"AUDIT_CHAIN_KEY": chainKey2, "AUDIT_CHAIN_KEY_PREVIOUS": chainKey, "AUDIT_RETENTION": "x.=1"}, logs)
+		run(k2, 0)
+		k2From := scalar(s, `select max(from_seq) from ee_auditexport.segments`)
+		pruneWith(t, k2, s, []audit.Rule{{Prefix: "x.", Days: 1}})
+		// Back to K, with K2 as the previous key.
+		back := auditModule(t, s.db, map[string]string{"AUDIT_CHAIN_KEY": chainKey, "AUDIT_CHAIN_KEY_PREVIOUS": chainKey2, "AUDIT_RETENTION": "x.=1"}, logs)
+		insertAudit(t, s.db, "y.d")
+		run(back, 0)
+		// K alone: the run K2 recorded cannot be verified, so the prune stops at K2's segment.
+		kAlone := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "x.=1"}, logs)
+		run(kAlone, 2)
+		if n := scalar(s, `select seq from ee_auditexport.anchor`); n != 0 {
+			t.Fatalf("the anchor moved to %d", n)
+		}
+		if logged(logs, "audit export: chain pruning stopped at segment "+strconv.FormatInt(k2From, 10)+": its key is not configured") != 1 {
+			t.Fatal(logs.String())
+		}
+		code, _, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		// With K2 as the previous key the prune moves over the two rows, and verify-audit with both
+		// keys passes.
+		run(back, 2)
+		if n := scalar(s, `select seq from ee_auditexport.anchor`); n != 2 {
+			t.Fatalf("anchor %d: %s", n, logs.String())
+		}
+		run(back, 0) // seals the announcement of K's new segment
+		key2File := filepath.Join(t.TempDir(), "k2")
+		if err := os.WriteFile(key2File, []byte(chainKey2), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errOut := s.verifyAudit("--key-file", key2File); code != 0 {
+			t.Fatalf("%d %q %q", code, out, errOut)
+		}
+	})
+	for name, attack := range map[string]string{
+		"a foreign fingerprint on the head's segment": `update ee_auditexport.segments set key_fingerprint = 'x'
+			where id = (select segment_id from ee_auditexport.state)`,
+		"the head redirected to a forged segment": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := verifyStack(t, map[string]string{})
+			logs := &logSink{}
+			m := auditModule(t, s.db, map[string]string{}, logs)
+			insertAudit(t, s.db, "x.a")
+			b := insertAudit(t, s.db, "x.b")
+			insertAudit(t, s.db, "x.c")
+			run(m, 0)
+			exec(s, `delete from ee_auditexport.chain where seq > 1`)
+			exec(s, `update ee_auditexport.state set last_seq = 1, last_hash = (select hash from ee_auditexport.chain where seq = 1)`)
+			if strings.HasPrefix(name, "the head redirected") {
+				exec(s, `insert into ee_auditexport.segments (from_seq, key_fingerprint) values (0, 'x')`)
+				exec(s, `update ee_auditexport.chain set segment_id = (select id from ee_auditexport.segments where from_seq = 0)`)
+				exec(s, `update ee_auditexport.state set segment_id = (select id from ee_auditexport.segments where from_seq = 0)`)
+			} else {
+				exec(s, attack)
+			}
+			exec(s, `update platform.audit_log set action = 'x.edited' where id = $1`, b)
+			run(m, 0)
+			run(m, 1)
+			if n := scalar(s, `select count(*) from ee_auditexport.chain`); n != 1 || logged(logs, headKeyMsg) != 1 {
+				t.Fatalf("%d rows: %s", n, logs.String())
+			}
+			if bound, err := m.AuditRetention.Hold(ctx); err != nil || bound != 1 {
+				t.Fatalf("hold %d %v", bound, err)
+			}
+			code, _, errOut := s.verifyAudit()
+			expectFailure(t, code, errOut)
+		})
+	}
+	t.Run("an emptied chain with a forged anchor", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		logs := &logSink{}
+		m := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "x.=1"}, logs)
+		insertAuditAt(t, s, "x.a", 40*day)
+		b := insertAudit(t, s.db, "x.b")
+		run(m, 0)
+		exec(s, `update ee_auditexport.anchor set seq = 2, hash = (select hash from ee_auditexport.chain where seq = 2), mac = '\x00'`)
+		exec(s, `delete from ee_auditexport.chain`)
+		exec(s, `update platform.audit_log set action = 'x.edited' where id = $1`, b)
+		insertAudit(t, s.db, "x.c")
+		run(m, 0)
+		run(m, 2)
+		if n := scalar(s, `select count(*) from ee_auditexport.chain`); n != 0 ||
+			logged(logs, "audit export: the chain head does not verify; sealing stopped") != 1 ||
+			logged(logs, "audit export: the chain does not verify; chain pruning stopped") != 1 {
+			t.Fatalf("%d rows: %s", n, logs.String())
+		}
+		code, _, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
 	})
 }

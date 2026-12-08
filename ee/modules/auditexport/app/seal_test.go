@@ -79,7 +79,17 @@ func TestANewKeyOpensASegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.add(3)
-	if _, err := SealPass(context.Background(), depsOver(f, true, "fp2")); err != nil {
+	// The new key alone cannot verify the head the old one sealed: nothing is sealed.
+	d := depsOver(f, true, "fp2")
+	if n, err := SealPass(context.Background(), d); !errors.Is(err, ErrHeadKeyNotHeld) || n != 0 || len(f.segments) != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if b, err := HoldBound(context.Background(), d); err != nil || b != 1 {
+		t.Fatalf("hold %d %v", b, err)
+	}
+	// With the old key as the previous one the head verifies and the new segment opens.
+	d.Previous, d.PreviousFingerprint = testMAC{}, "fp1"
+	if _, err := SealPass(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.segments) != 2 || f.segments[1].fromSeq != 3 || *f.segments[1].fingerprint != "fp2" {
@@ -213,11 +223,10 @@ func TestSealRefusesAHeadItCannotTrust(t *testing.T) {
 			f.head.Seq, f.head.Hash = 1, f.chain[0].Hash
 		},
 		"state pointed at another segment": func(f *fakeLog) {
-			other := int64(9)
-			f.head.SegmentID = &other
+			f.stateSeg = 9
 		},
 		"state reset to empty": func(f *fakeLog) {
-			f.chain, f.head = nil, Head{}
+			f.chain, f.head, f.stateSeg = nil, Head{}, 0
 		},
 	} {
 		f := &fakeLog{}

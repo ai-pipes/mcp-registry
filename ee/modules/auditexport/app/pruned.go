@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -53,13 +54,23 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 // chain before it, does not verify; nothing is removed.
 var ErrChainDoesNotVerify = errors.New("audit export: the chain does not verify; chain pruning stopped")
 
-// ChainPrune removes the oldest chain entries from the anchor on that verify-audit's walk (with the
-// configured key alone) judges clean: metadata verified under the configured key, record gone and
-// judged pruned by an authenticated run, sealed for a record older than the longest retention plus
-// 30 days; up to the first entry that is not (a row the configured key cannot check, an earlier
-// key's or an unkeyed one, stops it quietly). It moves the anchor to the last one removed, with its
-// MAC under the configured key: the number removed. A problem in that range, or before it, moves
-// nothing and is ErrChainDoesNotVerify. Without any retention nothing is removed.
+// PruneStoppedError says the chain prune stopped at a segment whose key is not held (AUDIT_CHAIN_KEY
+// or AUDIT_CHAIN_KEY_PREVIOUS); what it verified before that segment was removed.
+type PruneStoppedError struct{ FromSeq int64 }
+
+func (e PruneStoppedError) Error() string {
+	return fmt.Sprintf("audit export: chain pruning stopped at segment %d: its key is not configured", e.FromSeq)
+}
+
+// ChainPrune removes the oldest chain entries from the anchor on that verify-audit's walk, with the
+// held keys alone (AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS), judges clean: the anchor verified
+// under a held key, each entry's metadata verified under a held key, its record gone and judged
+// pruned by a run whose MAC verified under a held key, sealed for a record older than the longest
+// retention plus 30 days; up to the first entry that is not. It moves the anchor to the last one
+// removed, with its MAC under the configured key: the number removed. A problem in that range, or
+// before it, moves nothing and is ErrChainDoesNotVerify; a segment whose key is not held (its rows,
+// the judge of the run excusing a record, or the anchor's) stops it there with PruneStoppedError.
+// Without a key or any retention nothing is removed.
 func ChainPrune(ctx context.Context, d Deps) (int64, error) {
 	return chainPrune(ctx, d, ChainPruneBatch)
 }
@@ -69,10 +80,10 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 	if !ok {
 		return 0, nil
 	}
-	keys := map[string]domain.MAC{}
-	if d.MAC != nil {
-		keys[d.KeyFingerprint] = d.MAC
+	if d.MAC == nil {
+		return 0, nil
 	}
+	keys := d.held()
 	scan := &pruneScan{cutoff: cutoff, open: true}
 	var from int64
 	err := d.Verify.InSnapshot(ctx, func(rd ChainReader) error {
@@ -92,12 +103,17 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 		return 0, err
 	case scan.failed:
 		return 0, ErrChainDoesNotVerify
-	case scan.seq == 0:
-		return 0, nil
 	}
-	mac := domain.KeyedMAC(d.MAC, domain.CanonicalAnchor(scan.seq, scan.hash))
-	if err := d.Chain.DropThrough(ctx, scan.seq, scan.hash, mac); err != nil {
-		return 0, err
+	var n int64
+	if scan.seq > 0 {
+		mac := domain.KeyedMAC(d.MAC, domain.CanonicalAnchor(scan.seq, scan.hash))
+		if err := d.Chain.DropThrough(ctx, scan.seq, scan.hash, mac); err != nil {
+			return 0, err
+		}
+		n = scan.seq - from
 	}
-	return scan.seq - from, nil
+	if scan.stopAt != nil {
+		return n, PruneStoppedError{FromSeq: *scan.stopAt}
+	}
+	return n, nil
 }

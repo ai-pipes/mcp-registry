@@ -39,7 +39,10 @@ func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build 
 		if err != nil {
 			return err
 		}
-		segment := h.SegmentID
+		var segment *int64
+		if h.Segment != nil {
+			segment = &h.Segment.ID
+		}
 		ids := make([]int64, len(candidates))
 		for i, r := range candidates {
 			ids[i] = r.ID
@@ -141,14 +144,21 @@ func (c *PgChain) HeadView(ctx context.Context) (app.Head, error) {
 // readHead reads the state row (locked for the append when lock), its segment, the last chain row,
 // the anchor and whether any segment is keyed.
 func readHead(ctx context.Context, tx pgx.Tx, lock bool) (app.Head, error) {
-	q := `select st.last_seq, st.last_hash, st.head_mac, st.segment_id, s.key_fingerprint
+	q := `select st.last_seq, st.last_hash, st.head_mac, s.id, s.from_seq, s.key_fingerprint, s.created_at, s.seg_mac
 		from ee_auditexport.state st left join ee_auditexport.segments s on s.id = st.segment_id`
 	if lock {
 		q += ` for update of st`
 	}
 	var h app.Head
-	if err := tx.QueryRow(ctx, q).Scan(&h.Seq, &h.Hash, &h.MAC, &h.SegmentID, &h.Fingerprint); err != nil {
+	var seg domain.Segment
+	var segID, fromSeq *int64
+	var createdAt *time.Time
+	if err := tx.QueryRow(ctx, q).Scan(&h.Seq, &h.Hash, &h.MAC, &segID, &fromSeq, &seg.Fingerprint, &createdAt, &seg.MAC); err != nil {
 		return app.Head{}, fmt.Errorf("audit export: chain head: %w", err)
+	}
+	if segID != nil {
+		seg.ID, seg.FromSeq, seg.CreatedAt = *segID, *fromSeq, *createdAt
+		h.Segment = &seg
 	}
 	var last domain.LastRow
 	err := tx.QueryRow(ctx, `select seq, audit_id, at, action, hash, sealed_at, row_mac, segment_id
@@ -161,8 +171,9 @@ func readHead(ctx context.Context, tx pgx.Tx, lock bool) (app.Head, error) {
 		return app.Head{}, fmt.Errorf("audit export: last chain row: %w", err)
 	}
 	var anchor *int64
-	if err := tx.QueryRow(ctx, `select a.seq, a.hash, exists (select 1 from ee_auditexport.segments where key_fingerprint is not null)
-		from ee_auditexport.anchor a`).Scan(&anchor, &h.AnchorHash, &h.AnyKeyed); err != nil {
+	if err := tx.QueryRow(ctx, `select a.seq, a.hash, a.mac, exists (select 1 from ee_auditexport.segments),
+		exists (select 1 from ee_auditexport.segments where key_fingerprint is not null)
+		from ee_auditexport.anchor a`).Scan(&anchor, &h.AnchorHash, &h.AnchorMAC, &h.AnySegment, &h.AnyKeyed); err != nil {
 		return app.Head{}, fmt.Errorf("audit export: anchor: %w", err)
 	}
 	if anchor != nil {

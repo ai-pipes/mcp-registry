@@ -160,10 +160,19 @@ type walk struct {
 	anyKeyed bool
 	// anchorTrusted is false when the anchor's MAC did not verify: its hash proves nothing.
 	anchorTrusted bool
-	head          Mark
-	listed        map[int64]bool // segments listed, by from_seq
-	reported      map[int64]bool // segments reported changed, by from_seq
-	announced     map[int64]bool // from_seq named by an audit.chain_segment record
+	// anchorVerified: no anchor, or its MAC verified under a given key; anchorUnheld is the
+	// segment whose key was missing when the anchor was taken unverified.
+	anchorVerified bool
+	anchorUnheld   *int64
+	// verifiedRuns are the accepted runs whose MAC verified under a given key (the chain prune
+	// moves only over records these excuse); unheldJudge is the first segment that took a pruning
+	// without its key.
+	verifiedRuns []domain.PruningRun
+	unheldJudge  *int64
+	head         Mark
+	listed       map[int64]bool // segments listed, by from_seq
+	reported     map[int64]bool // segments reported changed, by from_seq
+	announced    map[int64]bool // from_seq named by an audit.chain_segment record
 	// prunedAnnouncements are the seqs of authenticated chain rows of audit.chain_segment records
 	// that retention removed (their fromSeq can no longer be read).
 	prunedAnnouncements []int64
@@ -192,15 +201,18 @@ func newWalk(ctx context.Context, rd ChainReader, keys map[string]domain.MAC, r 
 			w.changedSegment(s.FromSeq)
 		}
 	}
-	var accepted []domain.PruningRecord
+	var accepted, verified []domain.PruningRecord
 	for _, p := range prs {
-		if w.takePruning(p) {
+		if taken, checked := w.takePruning(p); taken {
 			accepted = append(accepted, p.Pruning)
+			if checked {
+				verified = append(verified, p.Pruning)
+			}
 			continue
 		}
 		r.add(Problem{Kind: ProblemChangedPruning, PruningID: p.ID})
 	}
-	w.runs = domain.RunsOf(accepted)
+	w.runs, w.verifiedRuns = domain.RunsOf(accepted), domain.RunsOf(verified)
 	return w, nil
 }
 
@@ -214,6 +226,10 @@ func (w *walk) capRuns(ctx context.Context, rd ChainReader, batch int) error {
 		return nil
 	}
 	through := make([]int64, len(w.runs))
+	at := map[int64]int{}
+	for i, run := range w.runs {
+		at[run.At.UnixNano()] = i
+	}
 	after := w.anchor.Seq
 	for {
 		rows, err := rd.ChainAfter(ctx, after, batch)
@@ -237,6 +253,9 @@ func (w *walk) capRuns(ctx context.Context, rd ChainReader, batch int) error {
 	}
 	for i := range w.runs {
 		w.runs[i] = w.runs[i].Capped(through[i])
+	}
+	for i, run := range w.verifiedRuns {
+		w.verifiedRuns[i] = run.Capped(through[at[run.At.UnixNano()]])
 	}
 	return nil
 }
@@ -271,8 +290,8 @@ func (w *walk) rowCheck(e ChainEntry) rowState {
 // takePruning judges a recorded pruning by the segments around its run (chosen by created_at,
 // which seg_mac covers for a keyed segment): taken when one of them accepts it, and a segment that
 // took it without verifying its MAC (its key not given, or unkeyed while no segment is keyed) is
-// listed as not verified, behind the anchor or not, so the run fails.
-func (w *walk) takePruning(p StoredPruning) bool {
+// listed as not verified, behind the anchor or not, so the run fails. checked says its MAC verified.
+func (w *walk) takePruning(p StoredPruning) (taken, checked bool) {
 	around := domain.SegmentsAround(w.segs, p.Pruning.RunAt)
 	judges := make([]domain.PruningJudge, len(around))
 	for k, i := range around {
@@ -281,34 +300,51 @@ func (w *walk) takePruning(p StoredPruning) bool {
 	}
 	j := domain.JudgePruning(p.Pruning, p.MAC, judges, w.anyKeyed)
 	if j < 0 {
-		return false
+		return false, false
 	}
-	if s := w.segs[around[j]]; judges[j].MAC == nil {
-		w.list(s, domain.SegmentCheckOf(s.Fingerprint, false))
+	s := w.segs[around[j]]
+	if judges[j].MAC != nil {
+		return true, true
 	}
-	return true
+	w.list(s, domain.SegmentCheckOf(s.Fingerprint, false))
+	if s.Fingerprint != nil && w.unheldJudge == nil {
+		w.unheldJudge = &s.FromSeq
+	}
+	return true, false
 }
 
-// pruneScan is the chain prune's use of the walk: the contiguous rows from the anchor that the walk
-// judged with no problem, whose metadata verified under the configured key, whose record is gone
-// and judged pruned by an accepted run, and that are older than the cutoff. It closes at the first
-// row that is not such; failed when that row (or the chain before the first row) has a problem.
+// pruneScan is the chain prune's use of the walk (with the held keys): the contiguous rows from a
+// verified anchor that the walk judged with no problem, whose metadata verified under a held key,
+// whose record is gone and judged pruned by a run whose MAC verified under a held key, and that
+// are older than the cutoff. It closes at the first row that is not such: failed when that row (or
+// the chain before the first row) has a problem; stopAt the segment whose key is not held when
+// that is what stopped it (the row's own segment, the judge of the run that excused it, or the
+// segment that took the anchor).
 type pruneScan struct {
 	cutoff time.Time
 	open   bool
 	failed bool
+	stopAt *int64
 	seq    int64
 	hash   []byte
 }
 
 func (p *pruneScan) judge(w *walk, e ChainEntry, failures, pruned int64) {
+	c := w.rowCheck(e)
 	switch {
 	case w.r.Failures != failures:
 		p.open, p.failed = false, true
-	case w.rowCheck(e) == rowVerified && w.r.Pruned == pruned+1 && domain.ChainRowPrunable(e.At, true, p.cutoff):
-		p.seq, p.hash = e.Seq, e.Hash
-	default:
+	case c == rowUnchecked:
 		p.open = false
+		if i := domain.SegmentHolding(w.segs, e.Seq); w.segs[i].Fingerprint != nil {
+			p.stopAt = &w.segs[i].FromSeq
+		}
+	case c != rowVerified || w.r.Pruned != pruned+1 || !domain.ChainRowPrunable(e.At, true, p.cutoff):
+		p.open = false
+	case domain.JudgeMissing(e.AuditID, e.At, e.Action, e.SealedAt, w.verifiedRuns) != domain.VerdictPruned:
+		p.open, p.stopAt = false, w.unheldJudge
+	default:
+		p.seq, p.hash = e.Seq, e.Hash
 	}
 }
 
@@ -344,6 +380,7 @@ func (w *walk) list(s domain.Segment, check domain.SegmentCheck) {
 func (w *walk) judgeAnchor() bool {
 	a := w.anchor
 	if a.Seq == 0 {
+		w.anchorVerified = true
 		return true
 	}
 	from := domain.SegmentHolding(w.segs, a.Seq)
@@ -363,6 +400,7 @@ func (w *walk) judgeAnchor() bool {
 					missing = i
 				}
 			case domain.MACMatches(m, data, a.MAC):
+				w.anchorVerified = true
 				return true
 			}
 		}
@@ -372,6 +410,7 @@ func (w *walk) judgeAnchor() bool {
 		}
 		if a.MAC != nil && missing >= 0 {
 			w.list(w.segs[missing], domain.SegmentKeyNotGiven)
+			w.anchorUnheld = &w.segs[missing].FromSeq
 			return true
 		}
 	}
@@ -388,10 +427,17 @@ func (w *walk) chain(ctx context.Context, rd ChainReader, batch int) error {
 	if err := w.behindAnchor(ctx, rd, batch); err != nil {
 		return err
 	}
-	if w.prune != nil && w.r.Failures > 0 {
-		// The chain prune moves nothing over a chain that already fails before its first row.
-		w.prune.failed = true
-		return nil
+	if w.prune != nil {
+		// The chain prune moves nothing over a chain that already fails before its first row, nor
+		// from an anchor no held key verifies.
+		switch {
+		case w.r.Failures > 0:
+			w.prune.open, w.prune.failed = false, true
+			return nil
+		case !w.anchorVerified:
+			w.prune.open, w.prune.stopAt = false, w.anchorUnheld
+			return nil
+		}
 	}
 	for {
 		rows, err := rd.ChainAfter(ctx, after, batch)

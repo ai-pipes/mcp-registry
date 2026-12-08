@@ -120,13 +120,30 @@ type Deps struct {
 	Chain          ChainStore
 	MAC            domain.MAC
 	KeyFingerprint string
-	Clock          kernel.Clock
-	Rules          []domain.Rule
-	RestDays       int
+	// Previous is the key before the configured one (AUDIT_CHAIN_KEY_PREVIOUS), held to verify the
+	// head and the segments it sealed after a rotation; nil without one.
+	Previous            domain.MAC
+	PreviousFingerprint string
+	Clock               kernel.Clock
+	Rules               []domain.Rule
+	RestDays            int
 	// Verify and Audit are verify-audit's: the snapshot it reads and where its record goes (no
 	// data write goes with it).
 	Verify ChainSnapshots
 	Audit  kernel.AuditLog
+}
+
+// held are the keys the jobs hold, by fingerprint: the configured one and the previous one. The
+// jobs vouch only for what these verify.
+func (d Deps) held() map[string]domain.MAC {
+	keys := map[string]domain.MAC{}
+	if d.Previous != nil {
+		keys[d.PreviousFingerprint] = d.Previous
+	}
+	if d.MAC != nil {
+		keys[d.KeyFingerprint] = d.MAC
+	}
+	return keys
 }
 
 // fingerprint is the configured key's fingerprint, nil without a key.

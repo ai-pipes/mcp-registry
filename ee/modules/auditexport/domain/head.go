@@ -18,55 +18,86 @@ type LastRow struct {
 	SegmentID    int64
 }
 
-// HeadView is what the sealer reads before it appends: the state row (Seq, Hash, MAC = head_mac,
-// SegmentID and its segment's Fingerprint), the last chain row (nil when there is none), the
-// anchor, and whether any segment was sealed with a key.
+// HeadView is what the sealer reads before it appends: the state row (Seq, Hash, MAC = head_mac)
+// with its segment (nil before the first seal), the last chain row (nil when there is none), the
+// anchor, and whether any segment exists and whether any is keyed.
 type HeadView struct {
-	Seq         int64
-	Hash        []byte
-	MAC         []byte
-	SegmentID   *int64
-	Fingerprint *string
-	Last        *LastRow
-	AnchorSeq   int64
-	AnchorHash  []byte
-	AnyKeyed    bool
+	Seq        int64
+	Hash       []byte
+	MAC        []byte
+	Segment    *Segment
+	Last       *LastRow
+	AnchorSeq  int64
+	AnchorHash []byte
+	AnchorMAC  []byte
+	AnySegment bool
+	AnyKeyed   bool
 }
 
-// Trusted says whether the sealer may append after this head (m and fp: its key and fingerprint,
-// nil without one), so it never authenticates a head someone else wrote:
+// HeadVerdict is the sealer's judgement of a head.
+type HeadVerdict int
+
+// A head the sealer may append after; one that does not verify; one whose segment was sealed with
+// a key it does not hold (it cannot tell a rotated-out key from a forged fingerprint).
+const (
+	HeadTrusted HeadVerdict = iota
+	HeadUnverified
+	HeadKeyNotHeld
+)
+
+// Judge decides whether the sealer, holding keys (by fingerprint), may append after this head; it
+// never vouches for what no held key verifies:
 //
-//   - an empty state only over an empty chain (no row, no anchor, no keyed segment);
-//   - else the state must be the last chain row (seq, hash, segment), or, every row pruned, the
-//     anchor (seq, hash);
-//   - without a key nothing is appended once any segment is keyed (that would only open a stretch
-//     verify-audit fails);
-//   - a head in the sealer's own key's segment needs its head_mac and the last row's row_mac to
-//     verify; an unkeyed head is taken only while no segment anywhere is keyed; a head of another
-//     key (a rotated one, which the sealer no longer holds) is judged by the above alone.
-func (h HeadView) Trusted(m MAC, fp *string) bool {
+//   - an empty state only while the chain was never started (no row, segment or anchor);
+//   - the state must be the last chain row (seq, hash, segment, the segment starting at or before
+//     it), or, every row pruned, the anchor (seq, hash), whose MAC a held key verifies;
+//   - a keyed head segment needs its key held (else HeadKeyNotHeld), its seg_mac, the head_mac and
+//     the last row's row_mac verified under it;
+//   - an unkeyed head segment only while no segment is keyed.
+func (h HeadView) Judge(keys map[string]MAC) HeadVerdict {
 	if h.Seq == 0 {
-		return h.Last == nil && h.AnchorSeq == 0 && h.SegmentID == nil && !h.AnyKeyed
-	}
-	if m == nil && h.AnyKeyed {
-		return false
-	}
-	if h.Last == nil {
-		if h.AnchorSeq != h.Seq || !bytes.Equal(h.AnchorHash, h.Hash) {
-			return false
+		if h.Last == nil && h.AnchorSeq == 0 && h.Segment == nil && !h.AnySegment {
+			return HeadTrusted
 		}
-	} else if h.Last.Seq != h.Seq || !bytes.Equal(h.Last.Hash, h.Hash) || h.SegmentID == nil || *h.SegmentID != h.Last.SegmentID {
-		return false
+		return HeadUnverified
 	}
+	s := h.Segment
+	if s == nil || !h.shapeHolds() {
+		return HeadUnverified
+	}
+	if s.Fingerprint == nil {
+		if h.AnyKeyed {
+			return HeadUnverified
+		}
+		return HeadTrusted
+	}
+	m := keys[*s.Fingerprint]
 	switch {
-	case h.Fingerprint == nil:
-		return !h.AnyKeyed
-	case m == nil || fp == nil || *fp != *h.Fingerprint:
-		return true
-	case !MACMatches(m, CanonicalHead(h.Seq, h.Hash), h.MAC):
-		return false
-	default:
+	case m == nil:
+		return HeadKeyNotHeld
+	case !SegmentAuthentic(*s, m), !MACMatches(m, CanonicalHead(h.Seq, h.Hash), h.MAC):
+		return HeadUnverified
+	case h.Last != nil:
 		l := h.Last
-		return l == nil || MACMatches(m, CanonicalRow(l.Seq, l.AuditID, l.At, l.Action, l.Hash, l.SealedAt), l.RowMAC)
+		if MACMatches(m, CanonicalRow(l.Seq, l.AuditID, l.At, l.Action, l.Hash, l.SealedAt), l.RowMAC) {
+			return HeadTrusted
+		}
+		return HeadUnverified
 	}
+	for _, k := range keys {
+		if MACMatches(k, CanonicalAnchor(h.AnchorSeq, h.AnchorHash), h.AnchorMAC) {
+			return HeadTrusted
+		}
+	}
+	return HeadUnverified
+}
+
+// shapeHolds says whether the state is the chain's end: the last row, or with no row the anchor,
+// inside the state's segment.
+func (h HeadView) shapeHolds() bool {
+	if h.Last == nil {
+		return h.AnchorSeq == h.Seq && bytes.Equal(h.AnchorHash, h.Hash) && h.Segment.FromSeq <= h.Seq
+	}
+	l := h.Last
+	return l.Seq == h.Seq && bytes.Equal(l.Hash, h.Hash) && l.SegmentID == h.Segment.ID && h.Segment.FromSeq <= l.Seq
 }

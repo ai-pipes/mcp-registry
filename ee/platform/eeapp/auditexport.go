@@ -33,6 +33,7 @@ const (
 	msgAuditRetentionIgnored = "audit export: AUDIT_RETENTION needs the audit_export feature; ignored"
 	msgAuditHeadUnverified   = "audit export: the chain head does not verify; sealing stopped"
 	msgAuditChainUnverified  = "audit export: the chain does not verify; chain pruning stopped"
+	msgAuditHeadKeyNotHeld   = "audit export: the chain head was sealed with a key that is not configured; set AUDIT_CHAIN_KEY_PREVIOUS"
 )
 
 // The module's jobs (leader only) and their periods.
@@ -66,17 +67,18 @@ func chainKeyBytes(raw string) ([]byte, bool) {
 // auditFeatureVars are the variables of the feature; with any of them set and the feature not
 // licensed, the server says so once.
 var auditFeatureVars = []string{
-	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_FILE", "AUDIT_RETENTION", "AUDIT_EXPORT_FROM",
+	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_FILE", "AUDIT_CHAIN_KEY_PREVIOUS", "AUDIT_CHAIN_KEY_PREVIOUS_FILE", "AUDIT_RETENTION", "AUDIT_EXPORT_FROM",
 	"AUDIT_WEBHOOK_URL", "AUDIT_WEBHOOK_SECRET", "AUDIT_WEBHOOK_SECRET_FILE",
 	"AUDIT_WEBHOOK_AUTHORIZATION", "AUDIT_WEBHOOK_AUTHORIZATION_FILE",
 	"AUDIT_SYSLOG_URL", "AUDIT_SYSLOG_CA_FILE", "AUDIT_STDOUT",
 }
 
-// auditSettings are AUDIT_CHAIN_KEY (decoded; unset is no key) and AUDIT_RETENTION (rules by
-// action prefix); configured says some variable of the feature is set, retention that
-// AUDIT_RETENTION is.
+// auditSettings are AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS (decoded; unset is no key) and
+// AUDIT_RETENTION (rules by action prefix); configured says some variable of the feature is set,
+// retention that AUDIT_RETENTION is.
 type auditSettings struct {
 	key        kernel.SecretBytes
+	previous   kernel.SecretBytes
 	rules      []auditdomain.Rule
 	configured bool
 	retention  bool
@@ -91,20 +93,12 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 			s.configured = true
 		}
 	}
-	key, err := config.SecretVar(env, "AUDIT_CHAIN_KEY", readTextFile)
-	if err != nil {
+	var err error
+	if s.key, err = chainKeyVar(env, "AUDIT_CHAIN_KEY"); err != nil {
 		return auditSettings{}, err
 	}
-	if key.IsSet() {
-		b, ok := chainKeyBytes(key.Reveal())
-		if !ok {
-			name := "AUDIT_CHAIN_KEY"
-			if env[name] == "" {
-				name += "_FILE"
-			}
-			return auditSettings{}, config.Issue{Name: name, Message: msgChainKeyShape}
-		}
-		s.key = kernel.NewSecretBytes(b)
+	if s.previous, err = chainKeyVar(env, "AUDIT_CHAIN_KEY_PREVIOUS"); err != nil {
+		return auditSettings{}, err
 	}
 	if v := env["AUDIT_RETENTION"]; v != "" {
 		rules, err := auditdomain.ParseRetention(v)
@@ -114,6 +108,23 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 		s.rules, s.retention = rules, true
 	}
 	return s, nil
+}
+
+// chainKeyVar reads one chain key variable (or its _FILE twin), decoded; unset is no key. A refusal
+// names the variable it came from, never the key.
+func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error) {
+	key, err := config.SecretVar(env, name, readTextFile)
+	if err != nil || !key.IsSet() {
+		return kernel.SecretBytes{}, err
+	}
+	b, ok := chainKeyBytes(key.Reveal())
+	if !ok {
+		if env[name] == "" {
+			name += "_FILE"
+		}
+		return kernel.SecretBytes{}, config.Issue{Name: name, Message: msgChainKeyShape}
+	}
+	return kernel.NewSecretBytes(b), nil
 }
 
 // auditExportExtension is the audit export module. The command verify-audit is there whatever the
@@ -132,7 +143,7 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 	return func(rt app.Runtime, _ app.Core) app.Module {
 		logger, clock := rt.Logger, rt.Clock
-		commands := auditCommands(s.key, auditapp.Deps{Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit})
+		commands := auditCommands([]kernel.SecretBytes{s.key, s.previous}, auditapp.Deps{Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit})
 		if !lic.Allows(auditExportFeature, clock.Now()) {
 			if !s.configured {
 				return app.Module{Commands: commands}
@@ -154,6 +165,10 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			mac := eecrypto.NewChainMAC(s.key)
 			d.MAC, d.KeyFingerprint = mac, mac.Fingerprint()
 		}
+		if s.previous.IsSet() {
+			mac := eecrypto.NewChainMAC(s.previous)
+			d.Previous, d.PreviousFingerprint = mac, mac.Fingerprint()
+		}
 		gate := &auditGate{lic: lic, clock: clock, logger: logger}
 		head := &headAlarm{logger: logger}
 		m := app.Module{
@@ -168,8 +183,13 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 				})},
 				{Name: jobAuditChainPrune, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.ChainPrune(ctx, d)
-					if errors.Is(err, auditapp.ErrChainDoesNotVerify) {
+					var stopped auditapp.PruneStoppedError
+					switch {
+					case errors.Is(err, auditapp.ErrChainDoesNotVerify):
 						logger.Error(msgAuditChainUnverified)
+						return nil
+					case errors.As(err, &stopped):
+						logger.Warn(stopped.Error())
 						return nil
 					}
 					return err
@@ -207,27 +227,34 @@ func sealRun(ctx context.Context, d auditapp.Deps) error {
 }
 
 // headAlarm turns the sealer's refusal of a head it cannot trust into one error record per failing
-// streak (the seal and catch-up jobs share it); a run that seals again ends the streak.
+// streak (the seal and catch-up jobs share it; a refusal for another reason starts a new streak); a
+// run that seals again ends the streak.
 type headAlarm struct {
 	logger *slog.Logger
 	mu     sync.Mutex
-	on     bool
+	on     string // the message of the current streak, "" outside one
 }
 
 func (a *headAlarm) judge(err error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if errors.Is(err, auditapp.ErrHeadUnverified) {
-		if !a.on {
-			a.on = true
-			a.logger.Error(msgAuditHeadUnverified)
-		}
+	msg := ""
+	switch {
+	case errors.Is(err, auditapp.ErrHeadUnverified):
+		msg = msgAuditHeadUnverified
+	case errors.Is(err, auditapp.ErrHeadKeyNotHeld):
+		msg = msgAuditHeadKeyNotHeld
+	case err == nil:
+		a.on = ""
 		return nil
+	default:
+		return err
 	}
-	if err == nil {
-		a.on = false
+	if a.on != msg {
+		a.on = msg
+		a.logger.Error(msg)
 	}
-	return err
+	return nil
 }
 
 // auditGate judges the licence at each run; the first refusal is logged once per process.

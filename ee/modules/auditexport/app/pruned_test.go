@@ -139,17 +139,63 @@ func TestChainPruneMovesOnlyOverVerifiedRows(t *testing.T) {
 			t.Errorf("%s: %d %v", name, n, err)
 		}
 	}
-	// A row the configured key cannot check (an earlier key's segment, no key) stops it quietly.
+	// A row in a segment whose key is not held stops it there (PruneStoppedError naming the
+	// segment); without any key nothing is done.
 	f, d := prunedLog(t, 2)
 	d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
 	f.remove(1)
 	d.MAC, d.KeyFingerprint = newMAC{}, "k2"
-	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || f.anchor != nil {
+	var stopped PruneStoppedError
+	if n, err := ChainPrune(ctx, d); !errors.As(err, &stopped) || stopped.FromSeq != 1 || n != 0 || f.anchor != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	if stopped.Error() != "audit export: chain pruning stopped at segment 1: its key is not configured" {
+		t.Fatal(stopped.Error())
+	}
+	// With the earlier key as the previous one it goes on, and signs the anchor with the new key.
+	d.Previous, d.PreviousFingerprint = testMAC{}, "fp"
+	if n, err := ChainPrune(ctx, d); err != nil || n != 1 || f.anchor == nil ||
+		!domain.MACMatches(newMAC{}, domain.CanonicalAnchor(1, f.anchor.Hash), f.anchorMAC) {
+		t.Fatalf("%d %v", n, err)
+	}
+	// An anchor no held key verifies: nothing moves, stopped at the anchor's segment.
+	f.remove(2)
+	d.Previous = nil
+	f.anchorMAC = domain.KeyedMAC(otherKeyMAC{}, domain.CanonicalAnchor(1, f.anchor.Hash))
+	if n, err := ChainPrune(ctx, d); !errors.As(err, &stopped) || stopped.FromSeq != 1 || n != 0 || f.anchor.Seq != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
 	d.MAC = nil
-	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || f.anchor != nil {
+	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || f.anchor.Seq != 1 {
 		t.Fatalf("%d %v", n, err)
+	}
+}
+
+// otherKeyMAC is a key nobody holds.
+type otherKeyMAC struct{}
+
+func (otherKeyMAC) Sum(prev, data []byte) []byte {
+	return append(append([]byte("nobody:"), prev...), data...)
+}
+
+// A forged segment with a foreign fingerprint, placed above the head, and a forged pruning it would
+// judge (re-review, Critical B): the prune never takes that pruning, so it moves nothing over the
+// records it would excuse.
+func TestChainPruneTakesNoPruningAForeignSegmentJudged(t *testing.T) {
+	f, d := prunedLog(t, 3)
+	d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
+	f.prunings, f.macs = nil, nil
+	f.remove(1, 2)
+	f.segments = append(f.segments, fakeSegment{id: 9, fromSeq: 50, fingerprint: sp("x"), createdAt: time.Unix(150, 0)})
+	f.prunings = []domain.PruningRecord{{Prefix: "", Cutoff: time.Unix(50, 0), BeforeID: 4, Deleted: 2, RunAt: time.Unix(200, 0)}}
+	f.macs = [][]byte{[]byte("junk")}
+	var stopped PruneStoppedError
+	if n, err := ChainPrune(context.Background(), d); !errors.As(err, &stopped) || stopped.FromSeq != 50 || n != 0 || f.anchor != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	// verify-audit fails it: the foreign segment took the pruning unverified.
+	if r, _ := verifyOver(t, f, map[string]domain.MAC{"fp": testMAC{}}); !r.Failed() {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -166,3 +212,5 @@ func TestChainPruneDropFails(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func sp(v string) *string { return &v }

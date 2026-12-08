@@ -19,13 +19,13 @@ import (
 const msgChainDoesNotVerify = "the audit chain does not verify"
 
 // auditCommands are the audit export module's commands: verify-audit (GuardNone: it reads only
-// the module's tables and the audit log, with keys of its own). envKey is AUDIT_CHAIN_KEY as the
-// CLI's environment gives it (unset: none).
-func auditCommands(envKey kernel.SecretBytes, d auditapp.Deps) []app.CLICommand {
+// the module's tables and the audit log, with keys of its own). envKeys are AUDIT_CHAIN_KEY and
+// AUDIT_CHAIN_KEY_PREVIOUS as the CLI's environment gives them (unset ones are skipped).
+func auditCommands(envKeys []kernel.SecretBytes, d auditapp.Deps) []app.CLICommand {
 	return []app.CLICommand{{Name: "verify-audit", Guard: app.GuardNone, Usage: `  verify-audit [--key-file <path> ...]
       Check the audit chain from its anchor: every sealed record against its seal, sealed records
       gone without a recorded retention run covering them, gaps in the chain, records not sealed
-      yet. The keys are AUDIT_CHAIN_KEY and each --key-file (a file holding an earlier key in
+      yet. The keys are AUDIT_CHAIN_KEY, AUDIT_CHAIN_KEY_PREVIOUS and each --key-file (an earlier key in
       base64), for the segments sealed with them. Prints the counts, each segment's state and the
       problems (at most 100 lines). Exit 0 only when every segment verified and nothing was
       changed, deleted or broken (records not sealed yet alone are fine). Works without the
@@ -35,7 +35,7 @@ func auditCommands(envKey kernel.SecretBytes, d auditapp.Deps) []app.CLICommand 
 		if err != nil {
 			return err
 		}
-		keys, err := verifyKeys(envKey, files)
+		keys, err := verifyKeys(envKeys, files)
 		if err != nil {
 			return err
 		}
@@ -55,14 +55,16 @@ func auditCommands(envKey kernel.SecretBytes, d auditapp.Deps) []app.CLICommand 
 
 // verifyKeys are the chain keys by fingerprint: the environment's and each file's (its content
 // trimmed, by AUDIT_CHAIN_KEY's rule). A refusal names the file, never its content.
-func verifyKeys(envKey kernel.SecretBytes, files []string) (map[string]auditdomain.MAC, error) {
+func verifyKeys(envKeys []kernel.SecretBytes, files []string) (map[string]auditdomain.MAC, error) {
 	keys := map[string]auditdomain.MAC{}
 	add := func(b []byte) {
 		m := eecrypto.NewChainMAC(kernel.NewSecretBytes(b))
 		keys[m.Fingerprint()] = m
 	}
-	if envKey.IsSet() {
-		add(envKey.Reveal())
+	for _, k := range envKeys {
+		if k.IsSet() {
+			add(k.Reveal())
+		}
 	}
 	for _, path := range files {
 		raw, err := readTextFile(path)

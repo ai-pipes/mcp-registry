@@ -17,7 +17,7 @@ func HoldBound(ctx context.Context, d Deps) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if !head.Trusted(d.MAC, d.fingerprint()) {
+	if head.Judge(d.held()) != domain.HeadTrusted {
 		return 1, nil
 	}
 	newest, err := d.Journal.Newest(ctx)

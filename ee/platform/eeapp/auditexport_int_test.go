@@ -407,7 +407,9 @@ func waitFor(t *testing.T, bound time.Duration, cond func() bool, log func() str
 func auditModule(t *testing.T, pool *pgxpool.Pool, env map[string]string, logs *logSink) app.Module {
 	t.Helper()
 	env["LICENSE_KEY"] = testLicence(t, time.Now().Add(time.Hour), false, "audit_export")
-	env["AUDIT_CHAIN_KEY"] = chainKey
+	if _, ok := env["AUDIT_CHAIN_KEY"]; !ok {
+		env["AUDIT_CHAIN_KEY"] = chainKey
+	}
 	ext, err := extensionsWith(env, testKeys(t))
 	if err != nil {
 		t.Fatal(err)

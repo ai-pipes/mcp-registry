@@ -20,7 +20,8 @@ type fakeLog struct {
 	records   []domain.Record // committed, any id order
 	chain     []domain.Sealed
 	segments  []fakeSegment
-	head      Head
+	head      Head  // the state's seq and hash
+	stateSeg  int64 // the state's segment id (0: none)
 	prunings  []domain.PruningRecord
 	macs      [][]byte
 	audit     []kernel.AuditEntry
@@ -157,7 +158,7 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 			seg.mac = p.SegmentMAC(id)
 		}
 		f.segments = append(f.segments, seg)
-		f.head.SegmentID, f.head.Fingerprint = &id, p.Fingerprint
+		f.stateSeg = id
 	}
 	f.chain = append(f.chain, p.Rows...)
 	last := p.Rows[len(p.Rows)-1]
@@ -191,8 +192,13 @@ func (f *fakeLog) HeadView(context.Context) (Head, error) {
 // view is the head as the real store reads it: the state (f.head with f.headMAC), the last row
 // with its segment, the anchor, and whether any segment is keyed.
 func (f *fakeLog) view() Head {
-	h := f.head
-	h.MAC = f.headMAC
+	h := Head{Seq: f.head.Seq, Hash: f.head.Hash, MAC: f.headMAC}
+	for _, g := range f.segments {
+		if g.id == f.stateSeg {
+			h.Segment = &domain.Segment{ID: g.id, FromSeq: g.fromSeq, Fingerprint: g.fingerprint, CreatedAt: g.createdAt, MAC: g.mac}
+		}
+	}
+	h.AnySegment = len(f.segments) > 0
 	if n := len(f.chain); n > 0 {
 		s := f.chain[n-1]
 		last := &domain.LastRow{Seq: s.Seq, AuditID: s.Record.ID, At: s.Record.At, Action: s.Record.Action, Hash: s.Hash, SealedAt: s.SealedAt, RowMAC: s.RowMAC}
@@ -204,7 +210,7 @@ func (f *fakeLog) view() Head {
 		h.Last = last
 	}
 	if f.anchor != nil {
-		h.AnchorSeq, h.AnchorHash = f.anchor.Seq, f.anchor.Hash
+		h.AnchorSeq, h.AnchorHash, h.AnchorMAC = f.anchor.Seq, f.anchor.Hash, f.anchorMAC
 	}
 	h.AnyKeyed = slices.ContainsFunc(f.segments, func(g fakeSegment) bool { return g.fingerprint != nil })
 	return h
@@ -242,6 +248,9 @@ type testMAC struct{}
 func (testMAC) Sum(prev, data []byte) []byte {
 	return append(append([]byte("mac:"), prev...), data...)
 }
+
+// testKeys are the test keys by fingerprint.
+var testKeys = map[string]domain.MAC{"k1": testMAC{}, "k2": newMAC{}, "fp": testMAC{}, "fp1": testMAC{}}
 
 func depsOver(f *fakeLog, keyed bool, fingerprint string) Deps {
 	d := Deps{Journal: f, Chain: f, Verify: f, Clock: kernel.FixedClock{T: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}}

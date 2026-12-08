@@ -35,6 +35,20 @@ func TestAuditExportSettings(t *testing.T) {
 		!slices.Equal(s.rules, []domain.Rule{{Prefix: "auth.", Days: 90}, {Prefix: "token.", Days: 365}}) {
 		t.Fatalf("%+v %v", s, err)
 	}
+	// The previous key, after a rotation: the same rules, its own name in a refusal.
+	s, err = auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY_PREVIOUS": chainKey})
+	if err != nil || !s.previous.IsSet() || s.key.IsSet() || !s.configured {
+		t.Fatalf("%+v %v", s, err)
+	}
+	var prev config.Issue
+	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY_PREVIOUS": "c2hvcnQ="}); !errors.As(err, &prev) ||
+		err.Error() != "AUDIT_CHAIN_KEY_PREVIOUS: must be base64 of at least 32 bytes (openssl rand -base64 32)" {
+		t.Fatalf("%v", err)
+	}
+	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY_PREVIOUS_FILE": "/run/secrets/k"}); err == nil ||
+		!strings.HasPrefix(err.Error(), "AUDIT_CHAIN_KEY_PREVIOUS_FILE: ") {
+		t.Fatalf("%v", err)
+	}
 	long := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 64))
 	if s, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY_FILE": "/run/secrets/k"}); err == nil || s.key.IsSet() {
 		t.Fatalf("an unreadable file: %v", err)

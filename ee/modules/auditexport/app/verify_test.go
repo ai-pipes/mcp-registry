@@ -41,6 +41,10 @@ func passUnkeyed(t *testing.T, f *fakeLog, at int64) {
 	}
 	if _, err := f.Append(context.Background(), recs, func(h Head, fresh []domain.Record) (Plan, error) {
 		h.AnyKeyed = false
+		if h.Segment != nil && h.Segment.Fingerprint != nil {
+			d.PreviousFingerprint = *h.Segment.Fingerprint
+			d.Previous = testKeys[d.PreviousFingerprint]
+		}
 		return d.plan(h, fresh)
 	}); err != nil {
 		t.Fatal(err)
@@ -53,6 +57,11 @@ func pass(t *testing.T, f *fakeLog, m domain.MAC, fp string, at int64) {
 	d := depsOver(f, m != nil, fp)
 	d.MAC = m
 	d.Clock = fixedAt(time.Unix(at, 0))
+	// A rotation is configured with the head's key as the previous one.
+	if h := f.view(); m != nil && h.Segment != nil && h.Segment.Fingerprint != nil && *h.Segment.Fingerprint != fp {
+		d.PreviousFingerprint = *h.Segment.Fingerprint
+		d.Previous = testKeys[d.PreviousFingerprint]
+	}
 	if _, err := SealPass(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}

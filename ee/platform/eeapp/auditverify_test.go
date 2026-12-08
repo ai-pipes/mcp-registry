@@ -67,7 +67,7 @@ func TestVerifyKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	envKey, _ := chainKeyBytes(chainKey)
-	keys, err := verifyKeys(kernel.NewSecretBytes(envKey), []string{good})
+	keys, err := verifyKeys([]kernel.SecretBytes{kernel.NewSecretBytes(envKey), {}}, []string{good})
 	if err != nil || len(keys) != 2 {
 		t.Fatalf("%d %v", len(keys), err)
 	}
@@ -77,7 +77,7 @@ func TestVerifyKeys(t *testing.T) {
 			t.Fatal("a key is missing")
 		}
 	}
-	if keys, err := verifyKeys(kernel.SecretBytes{}, nil); err != nil || len(keys) != 0 {
+	if keys, err := verifyKeys(nil, nil); err != nil || len(keys) != 0 {
 		t.Fatalf("%d %v", len(keys), err)
 	}
 	bad := filepath.Join(dir, "bad")
@@ -85,18 +85,18 @@ func TestVerifyKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ce *app.CommandErr
-	if _, err := verifyKeys(kernel.SecretBytes{}, []string{bad}); !errors.As(err, &ce) ||
+	if _, err := verifyKeys(nil, []string{bad}); !errors.As(err, &ce) ||
 		err.Error() != "--key-file "+bad+": must be base64 of at least 32 bytes (openssl rand -base64 32)" || strings.Contains(err.Error(), "c2hvcnQ") {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(dir, "missing")
-	if _, err := verifyKeys(kernel.SecretBytes{}, []string{missing}); !errors.As(err, &ce) || err.Error() != "--key-file "+missing+": cannot be read" {
+	if _, err := verifyKeys(nil, []string{missing}); !errors.As(err, &ce) || err.Error() != "--key-file "+missing+": cannot be read" {
 		t.Fatal(err)
 	}
 }
 
 func TestVerifyAuditRefusesItsArgumentsBeforeReading(t *testing.T) {
-	cmd := auditCommands(kernel.SecretBytes{}, auditapp.Deps{})[0]
+	cmd := auditCommands(nil, auditapp.Deps{})[0]
 	var ue *app.UsageErr
 	for _, args := range [][]string{{"--foo"}, {"x"}, {"--key-file"}} {
 		if err := cmd.Run(context.Background(), app.CLIIO{}, args); !errors.As(err, &ue) {

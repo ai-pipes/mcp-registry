@@ -28,9 +28,34 @@ const (
 	ActionPruned       = "audit.pruned"
 )
 
-// ErrHeadUnverified is the sealer's refusal of a head it cannot trust (domain.HeadView.Trusted):
-// nothing is sealed, and the retention hold keeps every record, until the chain is repaired.
-var ErrHeadUnverified = errors.New("audit export: the chain head does not verify")
+// ErrHeadUnverified and ErrHeadKeyNotHeld are the sealer's refusals of a head it cannot trust
+// (domain.HeadView.Judge with the held keys): one that does not verify, one whose segment was
+// sealed with a key it does not hold. Nothing is sealed, and the retention hold keeps every
+// record, until the chain is repaired or the key is configured.
+var (
+	ErrHeadUnverified = errors.New("audit export: the chain head does not verify")
+	ErrHeadKeyNotHeld = errors.New("audit export: the chain head was sealed with a key that is not configured")
+)
+
+// headFingerprint is the head segment's fingerprint (nil before the first seal or unkeyed).
+func headFingerprint(h Head) *string {
+	if h.Segment == nil {
+		return nil
+	}
+	return h.Segment.Fingerprint
+}
+
+// headRefusal is the error of a verdict (nil for a trusted head).
+func headRefusal(v domain.HeadVerdict) error {
+	switch v {
+	case domain.HeadTrusted:
+		return nil
+	case domain.HeadKeyNotHeld:
+		return ErrHeadKeyNotHeld
+	default:
+		return ErrHeadUnverified
+	}
+}
 
 // SealPass seals the records the window shows unsealed (at most SealBatch) in the order read,
 // after the chain's head: the number sealed.
@@ -79,11 +104,11 @@ func catchUp(ctx context.Context, d Deps, scan, batch int) (int, error) {
 // audit.chain_started on the first seal ever, audit.chain_segment on a later segment.
 func (d Deps) plan(head Head, fresh []domain.Record) (Plan, error) {
 	fp := d.fingerprint()
-	if !head.Trusted(d.MAC, fp) {
-		return Plan{}, ErrHeadUnverified
+	if err := headRefusal(head.Judge(d.held())); err != nil {
+		return Plan{}, err
 	}
 	at := d.Clock.Now().UTC().Truncate(time.Microsecond)
-	p := Plan{At: at, NewSegment: domain.NeedsSegment(head.SegmentID != nil, head.Fingerprint, fp), Fingerprint: fp}
+	p := Plan{At: at, NewSegment: domain.NeedsSegment(head.Segment != nil, headFingerprint(head), fp), Fingerprint: fp}
 	prev := head.Hash
 	if p.NewSegment {
 		prev = domain.SegmentStart(d.MAC)
