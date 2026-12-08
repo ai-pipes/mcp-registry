@@ -47,6 +47,19 @@ const (
 // minChainKeyBytes is the shortest AUDIT_CHAIN_KEY, after base64 decoding.
 const minChainKeyBytes = 32
 
+// msgChainKeyShape is the refusal of a chain key (AUDIT_CHAIN_KEY or a --key-file); it never
+// quotes the value.
+const msgChainKeyShape = "must be base64 of at least 32 bytes (openssl rand -base64 32)"
+
+// chainKeyBytes decodes a chain key: canonical standard base64 of at least minChainKeyBytes.
+func chainKeyBytes(raw string) ([]byte, bool) {
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(b) < minChainKeyBytes || base64.StdEncoding.EncodeToString(b) != raw {
+		return nil, false
+	}
+	return b, true
+}
+
 // auditFeatureVars are the variables of the feature; with any of them set and the feature not
 // licensed, the server says so once.
 var auditFeatureVars = []string{
@@ -80,14 +93,13 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 		return auditSettings{}, err
 	}
 	if key.IsSet() {
-		raw := key.Reveal()
-		b, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil || len(b) < minChainKeyBytes || base64.StdEncoding.EncodeToString(b) != raw {
+		b, ok := chainKeyBytes(key.Reveal())
+		if !ok {
 			name := "AUDIT_CHAIN_KEY"
 			if env[name] == "" {
 				name += "_FILE"
 			}
-			return auditSettings{}, config.Issue{Name: name, Message: "must be base64 of at least 32 bytes (openssl rand -base64 32)"}
+			return auditSettings{}, config.Issue{Name: name, Message: msgChainKeyShape}
 		}
 		s.key = kernel.NewSecretBytes(b)
 	}
@@ -101,8 +113,9 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 	return s, nil
 }
 
-// auditExportExtension is the audit export module. Whether lic allows audit_export is judged
-// once, while the modules are built:
+// auditExportExtension is the audit export module. The command verify-audit is there whatever the
+// licence says (an auditor checks an install whose licence lapsed). Whether lic allows
+// audit_export is judged once, while the modules are built:
 //
 //   - not allowed: nothing, except one warn record before serving when a variable of the feature
 //     is set (and one more for AUDIT_RETENTION, whose rules are ignored: the core's
@@ -116,12 +129,13 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 	return func(rt app.Runtime, _ app.Core) app.Module {
 		logger, clock := rt.Logger, rt.Clock
+		commands := auditCommands(s.key, auditapp.Deps{Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit})
 		if !lic.Allows(auditExportFeature, clock.Now()) {
 			if !s.configured {
-				return app.Module{}
+				return app.Module{Commands: commands}
 			}
 			retention := s.retention
-			return app.Module{BeforeServing: func(context.Context) {
+			return app.Module{Commands: commands, BeforeServing: func(context.Context) {
 				logger.Warn(msgAuditNotLicensed)
 				if retention {
 					logger.Warn(msgAuditRetentionIgnored)
@@ -138,6 +152,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		gate := &auditGate{lic: lic, clock: clock, logger: logger}
 		m := app.Module{
+			Commands: commands,
 			Jobs: []scheduler.Job{
 				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
 					return sealRun(ctx, d)

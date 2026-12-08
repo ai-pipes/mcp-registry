@@ -1,5 +1,7 @@
 package app
 
+import "strings"
+
 // NameOption parses the arguments of a command that takes `--name <value>` and nothing else,
 // with exactly the rules and texts of the core's parser (an extension's commands, such as the
 // enterprise edition's token commands, must not diverge from it): an option-like value is
@@ -23,4 +25,25 @@ func NoArguments(args []string) error {
 		return err
 	}
 	return p.expectPositionals(0)
+}
+
+// ListOption parses the arguments of a command that takes only `--<name> <value>`, any number of
+// times (the core parser's list options, as `--group`), with the core parser's texts: every value
+// in order (nil when absent); an empty or blank value, an unknown option and any positional are
+// UsageErrors (exit 2).
+func ListOption(args []string, name string) ([]string, error) {
+	p, err := argSpec{Lists: []string{name}}.parse(args)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectPositionals(0); err != nil {
+		return nil, err
+	}
+	values := p.lists[name]
+	for _, v := range values {
+		if strings.TrimSpace(v) == "" {
+			return nil, UsageError("--" + name + " must not be empty")
+		}
+	}
+	return values, nil
 }

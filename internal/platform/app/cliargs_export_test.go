@@ -39,3 +39,25 @@ func TestNoArgumentsFollowsTheCoreParser(t *testing.T) {
 		}
 	}
 }
+
+func TestListOptionFollowsTheCoreParser(t *testing.T) {
+	got, err := ListOption([]string{"--key-file", "a", "--key-file=b"}, "key-file")
+	if err != nil || len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := ListOption(nil, "key-file"); err != nil || got != nil {
+		t.Fatalf("%v %v", got, err)
+	}
+	for args, want := range map[string]string{
+		"--foo":        "Unknown option '--foo'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--foo\"",
+		"x":            "expected 0 argument(s), got 1",
+		"--key-file":   "Option '--key-file <value>' argument missing",
+		"--key-file= ": "--key-file must not be empty",
+		"--key-file=":  "--key-file must not be empty",
+	} {
+		_, err := ListOption([]string{args}, "key-file")
+		if _, ok := err.(*UsageErr); !ok || err.Error() != want {
+			t.Errorf("%q: got %v (%T), want usage error %q", args, err, err, want)
+		}
+	}
+}

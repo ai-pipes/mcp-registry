@@ -25,6 +25,10 @@ type fakeLog struct {
 	macs     [][]byte
 	audit    []kernel.AuditEntry
 	anchor   *domain.Sealed
+	// segmentAt is the creation time of the segments Append opens.
+	segmentAt time.Time
+	// failOn names the one reader call that fails (with errStore) when set.
+	failOn   string
 	err      error // returned by every call when set
 	lastScan struct {
 		window time.Duration
@@ -36,6 +40,7 @@ type fakeLog struct {
 type fakeSegment struct {
 	fromSeq     int64
 	fingerprint *string
+	createdAt   time.Time
 }
 
 func (f *fakeLog) add(ids ...int64) {
@@ -141,7 +146,7 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 	}
 	p := build(f.head, fresh)
 	if p.NewSegment {
-		f.segments = append(f.segments, fakeSegment{fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint})
+		f.segments = append(f.segments, fakeSegment{fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: f.segmentAt})
 		f.head.HasSegment, f.head.Fingerprint = true, p.Fingerprint
 	}
 	f.chain = append(f.chain, p.Rows...)
