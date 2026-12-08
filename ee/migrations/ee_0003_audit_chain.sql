@@ -1,40 +1,43 @@
 -- Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
--- The audit export module's schema: the hash chain over platform.audit_log. The chain refers to
--- audit records by id only (no foreign key into the core's table: its retention deletes them).
--- state is the one row the sealer advances; segments start where the signing key changes (a null
--- fingerprint is a stretch sealed without a key); chain holds one entry per sealed record (the
--- hash is null in an unkeyed segment); prunings records what the retention deleted, one row per
--- rule of a run (run_at is shared by the rows of one run, mac is null without a key); anchor is
--- the last chain entry that retention may no longer need.
-create schema ee_audit;
+-- The audit export module's schema (ee_auditexport: the module owns ee_<module>): the hash chain
+-- over platform.audit_log. The chain refers to audit records by id only (no foreign key into the
+-- core's table: its retention deletes them), and the module never alters the core's table: the
+-- sealer reads it through its primary key and audit_log_at_idx.
+-- state is the one row the sealer advances under its lock; segments start where the signing key
+-- changes (a null fingerprint is a stretch sealed without a key); chain holds one entry per sealed
+-- record (the hash is null in an unkeyed segment); prunings records what the retention deleted,
+-- one row per item of a run (run_at is shared by the rows of one run, mac is null without a key);
+-- anchor is the last chain entry the chain prune removed, where verification starts.
+create schema ee_auditexport;
 
-create table ee_audit.state (
+create table ee_auditexport.state (
+  id boolean primary key default true check (id),
   last_seq bigint not null default 0,
   last_hash bytea,
   segment_id bigint
 );
-insert into ee_audit.state default values;
+insert into ee_auditexport.state default values;
 
-create table ee_audit.segments (
+create table ee_auditexport.segments (
   id bigserial primary key,
   from_seq bigint unique not null,
   key_fingerprint text,
   created_at timestamptz not null default now()
 );
 
-create table ee_audit.chain (
+create table ee_auditexport.chain (
   seq bigint primary key,
   audit_id bigint unique not null,
   at timestamptz not null,
   action text not null,
   hash bytea,
   v smallint not null default 1,
-  segment_id bigint not null references ee_audit.segments (id),
+  segment_id bigint not null references ee_auditexport.segments (id),
   sealed_at timestamptz not null default now()
 );
 
-create table ee_audit.prunings (
+create table ee_auditexport.prunings (
   id bigserial primary key,
   prefix text not null,
   cutoff timestamptz not null,
@@ -44,9 +47,11 @@ create table ee_audit.prunings (
   at timestamptz not null default now(),
   mac bytea
 );
+create index prunings_run_at_idx on ee_auditexport.prunings (run_at);
 
-create table ee_audit.anchor (
+create table ee_auditexport.anchor (
+  id boolean primary key default true check (id),
   seq bigint,
   hash bytea
 );
-insert into ee_audit.anchor default values;
+insert into ee_auditexport.anchor default values;

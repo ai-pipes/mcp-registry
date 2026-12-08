@@ -1,0 +1,221 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package eeapp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log/slog"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/platform/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
+)
+
+// chainKey is a valid AUDIT_CHAIN_KEY: base64 of 32 bytes.
+var chainKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+
+func TestAuditExportSettings(t *testing.T) {
+	s, err := auditExportSettingsOf(nil)
+	if err != nil || s.key.IsSet() || s.rules != nil || s.configured || s.retention {
+		t.Fatalf("%+v %v", s, err)
+	}
+	s, err = auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY": chainKey, "AUDIT_RETENTION": "auth.=90, token.=365"})
+	if err != nil || !s.key.IsSet() || !bytes.Equal(s.key.Reveal(), bytes.Repeat([]byte{7}, 32)) || !s.configured || !s.retention ||
+		!slices.Equal(s.rules, []domain.Rule{{Prefix: "auth.", Days: 90}, {Prefix: "token.", Days: 365}}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	long := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 64))
+	if s, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY_FILE": "/run/secrets/k"}); err == nil || s.key.IsSet() {
+		t.Fatalf("an unreadable file: %v", err)
+	}
+	if s, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY": long}); err != nil || s.key.Len() != 64 {
+		t.Fatalf("a longer key: %v", err)
+	}
+	for _, v := range []string{"AUDIT_EXPORT_FROM", "AUDIT_WEBHOOK_URL", "AUDIT_SYSLOG_URL", "AUDIT_STDOUT"} {
+		if s, err := auditExportSettingsOf(map[string]string{v: "x"}); err != nil || !s.configured || s.retention {
+			t.Errorf("%s: %+v %v", v, s, err)
+		}
+	}
+}
+
+// A refusal names the variable and the rule, never the key.
+func TestSettingsRefuseABadKeyAndRetention(t *testing.T) {
+	short := base64.StdEncoding.EncodeToString([]byte("only-sixteen-byt"))
+	for env, want := range map[string]string{
+		"AUDIT_CHAIN_KEY=" + short:                            "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
+		"AUDIT_CHAIN_KEY=not base64 at all!!!!!!!!":           "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
+		"AUDIT_CHAIN_KEY=" + strings.TrimRight(chainKey, "="): "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
+		"AUDIT_RETENTION=auth.=0":                             "AUDIT_RETENTION: auth.=0: days must be an integer from 1 to 36500",
+		"AUDIT_RETENTION=a=1,,b=2":                            "AUDIT_RETENTION: item 2 is empty",
+	} {
+		name, value, _ := strings.Cut(env, "=")
+		e := map[string]string{name: value}
+		_, err := auditExportSettingsOf(e)
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: %v", env, err)
+		}
+		if _, err := Edition().Extensions(e); err == nil || err.Error() != want {
+			t.Errorf("Extensions %s: %v", env, err)
+		}
+		if name == "AUDIT_CHAIN_KEY" && err != nil && strings.Contains(err.Error(), value) {
+			t.Errorf("the key shows: %v", err)
+		}
+	}
+	// The _FILE twin: both set, or a file that cannot be read, as LICENSE_KEY_FILE.
+	e := map[string]string{"AUDIT_CHAIN_KEY": chainKey, "AUDIT_CHAIN_KEY_FILE": "/run/secrets/k"}
+	if _, err := auditExportSettingsOf(e); err == nil || !strings.HasPrefix(err.Error(), "AUDIT_CHAIN_KEY_FILE: ") || strings.Contains(err.Error(), chainKey) {
+		t.Errorf("twins: %v", err)
+	}
+	var issue config.Issue
+	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_RETENTION": "x"}); !errors.As(err, &issue) || issue.Name != "AUDIT_RETENTION" {
+		t.Errorf("%v", err)
+	}
+}
+
+// buildAudit builds the audit export module of env with the licence key and clock.
+func buildAudit(t *testing.T, env map[string]string, key string, clock kernel.Clock, logs io.Writer) app.Module {
+	t.Helper()
+	if key != "" {
+		env["LICENSE_KEY"] = key
+	}
+	ext, err := extensionsWith(env, testKeys(t))
+	if err != nil || len(ext) != 3 {
+		t.Fatalf("%d (%v)", len(ext), err)
+	}
+	rt := app.Runtime{
+		Config: config.Config{AuditRetentionDays: 400}, Clock: clock, Metrics: kernel.NoMetrics,
+		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+	}
+	return ext[2](rt, app.Core{})
+}
+
+func jobNames(m app.Module) []string {
+	var out []string
+	for _, j := range m.Jobs {
+		out = append(out, j.Name+"/"+j.Every.String())
+	}
+	return out
+}
+
+func TestAuditExportWithoutTheFeature(t *testing.T) {
+	now := kernel.FixedClock{T: time.Now()}
+	for name, key := range map[string]string{
+		"no key":        "",
+		"other feature": testLicence(t, time.Now().Add(time.Hour), false, "scim"),
+		"expired":       testLicence(t, time.Now().Add(-time.Hour), true, "audit_export"),
+	} {
+		// Nothing of the feature set: nothing at all.
+		var quiet bytes.Buffer
+		m := buildAudit(t, map[string]string{}, key, now, &quiet)
+		if m.BeforeServing != nil || m.AuditRetention != nil || len(m.Jobs) != 0 || len(m.Commands) != 0 {
+			t.Errorf("%s: %+v", name, m)
+		}
+		// A variable of the feature: one warn; AUDIT_RETENTION also its own.
+		for env, want := range map[string][]string{
+			"AUDIT_CHAIN_KEY": {msgAuditNotLicensed},
+			"AUDIT_RETENTION": {msgAuditNotLicensed, msgAuditRetentionIgnored},
+		} {
+			value := chainKey
+			if env == "AUDIT_RETENTION" {
+				value = "auth.=1"
+			}
+			var logs bytes.Buffer
+			m := buildAudit(t, map[string]string{env: value}, key, now, &logs)
+			if m.AuditRetention != nil || len(m.Jobs) != 0 || m.BeforeServing == nil {
+				t.Fatalf("%s %s: %+v", name, env, m)
+			}
+			m.BeforeServing(context.Background())
+			if got := warnings(t, logs.String()); !slices.Equal(got, want) {
+				t.Errorf("%s %s: %v", name, env, got)
+			}
+		}
+	}
+}
+
+func TestAuditExportWithTheFeature(t *testing.T) {
+	clock := &stepClock{t: time.Now()}
+	lic := testLicence(t, time.Now().Add(time.Hour), true, "audit_export")
+	var logs bytes.Buffer
+	m := buildAudit(t, map[string]string{"AUDIT_RETENTION": "auth.=90"}, lic, clock, &logs)
+	if got := jobNames(m); !slices.Equal(got, []string{"audit-seal/5s", "audit-seal-catchup/24h0m0s", "audit-chain-prune/24h0m0s"}) {
+		t.Fatalf("jobs %v", got)
+	}
+	p := m.AuditRetention
+	if p == nil || !slices.Equal(p.Rules, []app.AuditRetentionRule{{Prefix: "auth.", Days: 90}}) || p.Hold == nil || p.Applied == nil {
+		t.Fatalf("policy %+v", p)
+	}
+	// Without AUDIT_CHAIN_KEY: one warn before serving.
+	m.BeforeServing(context.Background())
+	if got := warnings(t, logs.String()); !slices.Equal(got, []string{msgAuditNoKey}) {
+		t.Fatalf("%v", got)
+	}
+	// The licence lapses (a trial: no grace): every job returns without touching the database
+	// (the runtime has no pool), Hold holds nothing, and the lapse is logged once.
+	logs.Reset()
+	clock.set(time.Now().Add(2 * time.Hour))
+	for _, j := range m.Jobs {
+		if err := j.Run(context.Background()); err != nil {
+			t.Fatalf("%s: %v", j.Name, err)
+		}
+	}
+	if b, err := p.Hold(context.Background()); err != nil || b != math.MaxInt64 {
+		t.Fatalf("hold %d %v", b, err)
+	}
+	if got := warnings(t, logs.String()); !slices.Equal(got, []string{msgAuditLapsed}) {
+		t.Fatalf("%v", got)
+	}
+
+	// With a key: no warn.
+	logs.Reset()
+	m = buildAudit(t, map[string]string{"AUDIT_CHAIN_KEY": chainKey}, lic, kernel.FixedClock{T: time.Now()}, &logs)
+	if m.BeforeServing != nil || logs.Len() != 0 || len(m.AuditRetention.Rules) != 0 {
+		t.Fatalf("%s %+v", logs.String(), m.AuditRetention)
+	}
+}
+
+func TestPrunedRunIsHandedOverWhole(t *testing.T) {
+	at := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	got := prunedRunOf(app.AuditPrunedRun{RunAt: at, BeforeID: 5, Items: []app.AuditPruned{{Prefix: "a", Cutoff: at, Deleted: 2}, {Cutoff: at}}})
+	if got.RunAt != at || got.BeforeID != 5 || len(got.Items) != 2 || got.Items[0].Prefix != "a" || got.Items[0].Deleted != 2 || got.Items[1].Prefix != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// warnings are the messages of the warn records in a JSON log.
+func warnings(t *testing.T, log string) []string {
+	t.Helper()
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+		if line == "" {
+			continue
+		}
+		if !strings.Contains(line, `"level":"WARN"`) {
+			t.Fatalf("not a warn: %s", line)
+		}
+		_, rest, _ := strings.Cut(line, `"msg":"`)
+		msg, _, _ := strings.Cut(rest, `"`)
+		out = append(out, msg)
+	}
+	return out
+}
+
+// stepClock is a clock a test moves.
+type stepClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stepClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+
+func (c *stepClock) set(t time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.t = t }

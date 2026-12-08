@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package domain
+
+// Sealed is one chain entry: the record it seals, its number and its hash (nil in an unkeyed
+// segment).
+type Sealed struct {
+	Seq    int64
+	Record Record
+	Hash   []byte
+}
+
+// Seal numbers recs from seq in the order given (the order the sealer saw them, not their ids) and
+// hashes each after its predecessor, starting from prev; without a key (m nil) the hashes are nil.
+func Seal(m MAC, prev []byte, seq int64, recs []Record) []Sealed {
+	if len(recs) == 0 {
+		return nil
+	}
+	out := make([]Sealed, len(recs))
+	for i, r := range recs {
+		var h []byte
+		if m != nil {
+			h = NextHash(m, prev, r)
+			prev = h
+		}
+		out[i] = Sealed{Seq: seq + int64(i), Record: r, Hash: h}
+	}
+	return out
+}
+
+// NeedsSegment says whether the next seal opens a segment: on the first seal ever (no segment yet)
+// and whenever the configured key's fingerprint (nil = no key) differs from the head segment's.
+func NeedsSegment(hasSegment bool, head, current *string) bool {
+	if !hasSegment {
+		return true
+	}
+	if head == nil || current == nil {
+		return head != current
+	}
+	return *head != *current
+}
+
+// SegmentStart is the predecessor of a segment's first record: every keyed segment chains from
+// ZeroHash, so it verifies with its own key alone; an unkeyed one has none.
+func SegmentStart(m MAC) []byte {
+	if m == nil {
+		return nil
+	}
+	return ZeroHash
+}
+
+// HoldBound is the id from which retention must keep every record: the lowest record not sealed
+// yet, else one above the newest record (newest 0: an empty log).
+func HoldBound(lowestUnsealed *int64, newest int64) int64 {
+	if lowestUnsealed != nil {
+		return *lowestUnsealed
+	}
+	return newest + 1
+}

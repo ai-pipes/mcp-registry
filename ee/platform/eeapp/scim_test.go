@@ -60,7 +60,7 @@ func TestSCIMSettings(t *testing.T) {
 // only the token commands, so an operator can create the token before turning SCIM on.
 func TestTheSCIMModuleIsAlwaysThere(t *testing.T) {
 	for _, v := range []string{"", "off", "on"} {
-		if ext, err := Edition().Extensions(map[string]string{"SCIM": v}); err != nil || len(ext) != 2 {
+		if ext, err := Edition().Extensions(map[string]string{"SCIM": v}); err != nil || len(ext) != 3 {
 			t.Fatalf("SCIM=%q: %d (%v)", v, len(ext), err)
 		}
 	}
@@ -79,7 +79,7 @@ func buildSCIMWith(t *testing.T, env map[string]string, key string, logs io.Writ
 		env["LICENSE_KEY"] = key
 	}
 	ext, err := extensionsWith(env, testKeys(t))
-	if err != nil || len(ext) != 2 {
+	if err != nil || len(ext) != 3 {
 		t.Fatalf("%d (%v)", len(ext), err)
 	}
 	id := identity.New(idapp.Deps{DirectoryMode: &idapp.DirectoryMode{}}, identity.Options{})

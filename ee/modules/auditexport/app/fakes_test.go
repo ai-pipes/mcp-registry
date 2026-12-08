@@ -1,0 +1,223 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package app
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+)
+
+// fakeLog is platform.audit_log and the module's tables in memory: the journal and the chain store
+// over one state.
+type fakeLog struct {
+	mu       sync.Mutex
+	records  []domain.Record // committed, any id order
+	chain    []domain.Sealed
+	segments []fakeSegment
+	head     Head
+	prunings []domain.PruningRecord
+	macs     [][]byte
+	audit    []kernel.AuditEntry
+	anchor   *domain.Sealed
+	err      error // returned by every call when set
+	lastScan struct {
+		window time.Duration
+		margin int64
+		limit  int
+	}
+}
+
+type fakeSegment struct {
+	fromSeq     int64
+	fingerprint *string
+}
+
+func (f *fakeLog) add(ids ...int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		f.records = append(f.records, domain.Record{ID: id, At: time.Unix(id, 0).UTC(), Action: "x"})
+	}
+}
+
+func (f *fakeLog) sealed(id int64) bool {
+	for _, s := range f.chain {
+		if s.Record.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeLog) maxSealed() int64 {
+	var m int64
+	for _, s := range f.chain {
+		m = max(m, s.Record.ID)
+	}
+	return m
+}
+
+func (f *fakeLog) Unsealed(_ context.Context, window time.Duration, margin int64, limit int) ([]domain.Record, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.lastScan.window, f.lastScan.margin, f.lastScan.limit = window, margin, limit
+	from := f.maxSealed() - margin
+	var out []domain.Record
+	for _, r := range f.records {
+		if r.ID > from && !f.sealed(r.ID) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Record) int { return int(a.ID - b.ID) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeLog) UnsealedAnywhere(_ context.Context, afterID int64, scan int) ([]domain.Record, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, 0, f.err
+	}
+	all := slices.Clone(f.records)
+	slices.SortFunc(all, func(a, b domain.Record) int { return int(a.ID - b.ID) })
+	next := afterID
+	var out []domain.Record
+	n := 0
+	for _, r := range all {
+		if r.ID <= afterID {
+			continue
+		}
+		if n == scan {
+			break
+		}
+		n++
+		next = r.ID
+		if !f.sealed(r.ID) {
+			out = append(out, r)
+		}
+	}
+	return out, next, nil
+}
+
+func (f *fakeLog) Newest(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return 0, f.err
+	}
+	var m int64
+	for _, r := range f.records {
+		m = max(m, r.ID)
+	}
+	return m, nil
+}
+
+func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build func(Head, []domain.Record) Plan) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return 0, f.err
+	}
+	var fresh []domain.Record
+	for _, r := range candidates {
+		if !f.sealed(r.ID) {
+			fresh = append(fresh, r)
+		}
+	}
+	if len(fresh) == 0 {
+		return 0, nil
+	}
+	p := build(f.head, fresh)
+	if p.NewSegment {
+		f.segments = append(f.segments, fakeSegment{fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint})
+		f.head.HasSegment, f.head.Fingerprint = true, p.Fingerprint
+	}
+	f.chain = append(f.chain, p.Rows...)
+	last := p.Rows[len(p.Rows)-1]
+	f.head.Seq, f.head.Hash = last.Seq, last.Hash
+	f.audit = append(f.audit, p.Audit...)
+	return len(p.Rows), nil
+}
+
+func (f *fakeLog) RecordPruned(_ context.Context, rows []domain.PruningRecord, macs [][]byte, audit []kernel.AuditEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.prunings = append(f.prunings, rows...)
+	f.macs = append(f.macs, macs...)
+	f.audit = append(f.audit, audit...)
+	return nil
+}
+
+func (f *fakeLog) Oldest(_ context.Context, limit int) ([]ChainRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []ChainRow
+	for _, s := range f.chain {
+		if len(out) == limit {
+			break
+		}
+		gone := !slices.ContainsFunc(f.records, func(r domain.Record) bool { return r.ID == s.Record.ID })
+		out = append(out, ChainRow{Seq: s.Seq, At: s.Record.At, Gone: gone, Hash: s.Hash})
+	}
+	return out, nil
+}
+
+func (f *fakeLog) DropThrough(_ context.Context, seq int64, hash []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	var keep []domain.Sealed
+	for _, s := range f.chain {
+		if s.Seq > seq {
+			keep = append(keep, s)
+		}
+	}
+	f.chain = keep
+	f.anchor = &domain.Sealed{Seq: seq, Hash: hash}
+	return nil
+}
+
+func (f *fakeLog) remove(ids ...int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records = slices.DeleteFunc(f.records, func(r domain.Record) bool { return slices.Contains(ids, r.ID) })
+}
+
+var errStore = errors.New("store down")
+
+// testMAC is a plain concatenation (enough to see what a hash depends on).
+type testMAC struct{}
+
+func (testMAC) Sum(prev, data []byte) []byte {
+	return append(append([]byte("mac:"), prev...), data...)
+}
+
+func depsOver(f *fakeLog, keyed bool, fingerprint string) Deps {
+	d := Deps{Journal: f, Chain: f, Clock: kernel.FixedClock{T: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}}
+	if keyed {
+		d.MAC, d.KeyFingerprint = testMAC{}, fingerprint
+	}
+	return d
+}
+
+func fixedAt(t time.Time) kernel.Clock { return kernel.FixedClock{T: t} }

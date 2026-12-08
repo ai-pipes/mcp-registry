@@ -1,0 +1,224 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package eeapp
+
+import (
+	"context"
+	"encoding/base64"
+	"log/slog"
+	"math"
+	"sync"
+	"time"
+
+	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
+	auditdomain "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
+	auditinfra "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/infra"
+	"github.com/ai-pipes/mcp-registry/ee/platform/eecrypto"
+	"github.com/ai-pipes/mcp-registry/ee/platform/license"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/platform/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+)
+
+// auditExportFeature is the licence feature audit export needs.
+const auditExportFeature = "audit_export"
+
+// The module's records (exact texts: stable for operators' alerts).
+const (
+	msgAuditNotLicensed      = "audit export: the licence does not include audit_export; export and sealing are off"
+	msgAuditNoKey            = "audit export: AUDIT_CHAIN_KEY is not set; records are numbered and exported without a hash"
+	msgAuditLapsed           = "audit export: the licence no longer includes audit_export; export and sealing stopped"
+	msgAuditRetentionIgnored = "audit export: AUDIT_RETENTION needs the audit_export feature; ignored"
+)
+
+// The module's jobs (leader only) and their periods.
+const (
+	jobAuditSeal       = "audit-seal"
+	jobAuditCatchUp    = "audit-seal-catchup"
+	jobAuditChainPrune = "audit-chain-prune"
+	auditSealEvery     = 5 * time.Second
+	auditDailyEvery    = 24 * time.Hour
+	// auditSealPassesPerRun bounds one audit-seal run: passes of at most auditapp.SealBatch
+	// records, each its own transaction, until a pass seals fewer or this many ran.
+	auditSealPassesPerRun = 20
+)
+
+// minChainKeyBytes is the shortest AUDIT_CHAIN_KEY, after base64 decoding.
+const minChainKeyBytes = 32
+
+// auditFeatureVars are the variables of the feature; with any of them set and the feature not
+// licensed, the server says so once.
+var auditFeatureVars = []string{
+	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_FILE", "AUDIT_RETENTION", "AUDIT_EXPORT_FROM",
+	"AUDIT_WEBHOOK_URL", "AUDIT_WEBHOOK_SECRET", "AUDIT_WEBHOOK_SECRET_FILE",
+	"AUDIT_WEBHOOK_AUTHORIZATION", "AUDIT_WEBHOOK_AUTHORIZATION_FILE",
+	"AUDIT_SYSLOG_URL", "AUDIT_SYSLOG_CA_FILE", "AUDIT_STDOUT",
+}
+
+// auditSettings are AUDIT_CHAIN_KEY (decoded; unset is no key) and AUDIT_RETENTION (rules by
+// action prefix); configured says some variable of the feature is set, retention that
+// AUDIT_RETENTION is.
+type auditSettings struct {
+	key        kernel.SecretBytes
+	rules      []auditdomain.Rule
+	configured bool
+	retention  bool
+}
+
+// auditExportSettingsOf reads the settings; a refusal is a config.Issue naming the variable
+// (AUDIT_CHAIN_KEY_FILE for the file's), never the key.
+func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
+	var s auditSettings
+	for _, v := range auditFeatureVars {
+		if env[v] != "" {
+			s.configured = true
+		}
+	}
+	key, err := config.SecretVar(env, "AUDIT_CHAIN_KEY", readTextFile)
+	if err != nil {
+		return auditSettings{}, err
+	}
+	if key.IsSet() {
+		raw := key.Reveal()
+		b, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(b) < minChainKeyBytes || base64.StdEncoding.EncodeToString(b) != raw {
+			name := "AUDIT_CHAIN_KEY"
+			if env[name] == "" {
+				name += "_FILE"
+			}
+			return auditSettings{}, config.Issue{Name: name, Message: "must be base64 of at least 32 bytes (openssl rand -base64 32)"}
+		}
+		s.key = kernel.NewSecretBytes(b)
+	}
+	if v := env["AUDIT_RETENTION"]; v != "" {
+		rules, err := auditdomain.ParseRetention(v)
+		if err != nil {
+			return auditSettings{}, config.Issue{Name: "AUDIT_RETENTION", Message: err.Error()}
+		}
+		s.rules, s.retention = rules, true
+	}
+	return s, nil
+}
+
+// auditExportExtension is the audit export module. Whether lic allows audit_export is judged
+// once, while the modules are built:
+//
+//   - not allowed: nothing, except one warn record before serving when a variable of the feature
+//     is set (and one more for AUDIT_RETENTION, whose rules are ignored: the core's
+//     AUDIT_RETENTION_DAYS alone applies).
+//   - allowed: the jobs audit-seal (every 5 s), audit-seal-catchup and audit-chain-prune (daily),
+//     and the audit retention policy: the AUDIT_RETENTION rules, the hold (no record the sealer
+//     has not sealed is deleted) and the record of every run that deleted. Without
+//     AUDIT_CHAIN_KEY one warn before serving: records are numbered without a hash. A licence
+//     that stops allowing the feature later stops the jobs and the hold at their next run, with
+//     one warn record per process; the rules stay until a restart.
+func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
+	return func(rt app.Runtime, _ app.Core) app.Module {
+		logger, clock := rt.Logger, rt.Clock
+		if !lic.Allows(auditExportFeature, clock.Now()) {
+			if !s.configured {
+				return app.Module{}
+			}
+			retention := s.retention
+			return app.Module{BeforeServing: func(context.Context) {
+				logger.Warn(msgAuditNotLicensed)
+				if retention {
+					logger.Warn(msgAuditRetentionIgnored)
+				}
+			}}
+		}
+		d := auditapp.Deps{
+			Journal: auditinfra.NewPgJournal(rt.Pool), Chain: auditinfra.NewPgChain(rt.Pool), Clock: clock,
+			Rules: s.rules, RestDays: rt.Config.AuditRetentionDays,
+		}
+		if s.key.IsSet() {
+			mac := eecrypto.NewChainMAC(s.key)
+			d.MAC, d.KeyFingerprint = mac, mac.Fingerprint()
+		}
+		gate := &auditGate{lic: lic, clock: clock, logger: logger}
+		m := app.Module{
+			Jobs: []scheduler.Job{
+				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
+					return sealRun(ctx, d)
+				})},
+				{Name: jobAuditCatchUp, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
+					_, err := auditapp.CatchUp(ctx, d)
+					return err
+				})},
+				{Name: jobAuditChainPrune, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
+					_, err := auditapp.ChainPrune(ctx, d)
+					return err
+				})},
+			},
+			AuditRetention: &app.AuditRetentionPolicy{
+				Rules: retentionRules(s.rules),
+				Hold: func(ctx context.Context) (int64, error) {
+					if !gate.allows() {
+						return math.MaxInt64, nil
+					}
+					return auditapp.HoldBound(ctx, d)
+				},
+				Applied: func(ctx context.Context, run app.AuditPrunedRun) error {
+					return auditapp.RecordPruned(ctx, d, prunedRunOf(run))
+				},
+			},
+		}
+		if d.MAC == nil {
+			m.BeforeServing = func(context.Context) { logger.Warn(msgAuditNoKey) }
+		}
+		return m
+	}
+}
+
+// sealRun is one audit-seal run: passes until one seals fewer than a batch (or the bound).
+func sealRun(ctx context.Context, d auditapp.Deps) error {
+	for range auditSealPassesPerRun {
+		n, err := auditapp.SealPass(ctx, d)
+		if err != nil || n < auditapp.SealBatch {
+			return err
+		}
+	}
+	return nil
+}
+
+// auditGate judges the licence at each run; the first refusal is logged once per process.
+type auditGate struct {
+	lic    *license.License
+	clock  kernel.Clock
+	logger *slog.Logger
+	once   sync.Once
+}
+
+func (g *auditGate) allows() bool {
+	if g.lic.Allows(auditExportFeature, g.clock.Now()) {
+		return true
+	}
+	g.once.Do(func() { g.logger.Warn(msgAuditLapsed) })
+	return false
+}
+
+func (g *auditGate) run(job func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if !g.allows() {
+			return nil
+		}
+		return job(ctx)
+	}
+}
+
+func retentionRules(rules []auditdomain.Rule) []app.AuditRetentionRule {
+	out := make([]app.AuditRetentionRule, len(rules))
+	for i, r := range rules {
+		out[i] = app.AuditRetentionRule{Prefix: r.Prefix, Days: r.Days}
+	}
+	return out
+}
+
+func prunedRunOf(run app.AuditPrunedRun) auditapp.PrunedRun {
+	items := make([]auditapp.PrunedItem, len(run.Items))
+	for i, it := range run.Items {
+		items[i] = auditapp.PrunedItem{Prefix: it.Prefix, Cutoff: it.Cutoff, Deleted: it.Deleted}
+	}
+	return auditapp.PrunedRun{RunAt: run.RunAt, BeforeID: run.BeforeID, Items: items}
+}

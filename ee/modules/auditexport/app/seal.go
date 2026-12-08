@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+)
+
+// The sealer's bounds: at most SealBatch records per pass; it looks at ids above the largest
+// sealed one minus SealMargin and at records written in the last SealWindow, so a record committed
+// late is sealed on a later pass; the daily catch-up scans CatchUpScan ids per read.
+const (
+	SealBatch   = 1000
+	SealMargin  = int64(10000)
+	SealWindow  = time.Hour
+	CatchUpScan = 10000
+)
+
+// Audit actions of the chain.
+const (
+	ActionChainStarted = "audit.chain_started"
+	ActionChainSegment = "audit.chain_segment"
+	ActionPruned       = "audit.pruned"
+)
+
+// SealPass seals the records the window shows unsealed (at most SealBatch) in the order read,
+// after the chain's head: the number sealed.
+func SealPass(ctx context.Context, d Deps) (int, error) {
+	recs, err := d.Journal.Unsealed(ctx, SealWindow, SealMargin, SealBatch)
+	if err != nil || len(recs) == 0 {
+		return 0, err
+	}
+	return d.Chain.Append(ctx, recs, d.plan)
+}
+
+// CatchUp seals every record still without a chain entry anywhere in the log, in passes of at
+// most SealBatch records over reads of CatchUpScan ids: the number sealed.
+func CatchUp(ctx context.Context, d Deps) (int, error) {
+	return catchUp(ctx, d, CatchUpScan, SealBatch)
+}
+
+func catchUp(ctx context.Context, d Deps, scan, batch int) (int, error) {
+	total := 0
+	var after int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		recs, next, err := d.Journal.UnsealedAnywhere(ctx, after, scan)
+		if err != nil {
+			return total, err
+		}
+		for len(recs) > 0 {
+			chunk := recs[:min(batch, len(recs))]
+			recs = recs[len(chunk):]
+			n, err := d.Chain.Append(ctx, chunk, d.plan)
+			total += n
+			if err != nil {
+				return total, err
+			}
+		}
+		if next == after {
+			return total, nil
+		}
+		after = next
+	}
+}
+
+// plan seals fresh after head: a segment first when the key changed (or on the very first seal),
+// audit.chain_started on the first seal ever, audit.chain_segment on a later segment.
+func (d Deps) plan(head Head, fresh []domain.Record) Plan {
+	fp := d.fingerprint()
+	p := Plan{NewSegment: domain.NeedsSegment(head.HasSegment, head.Fingerprint, fp), Fingerprint: fp}
+	prev := head.Hash
+	if p.NewSegment {
+		prev = domain.SegmentStart(d.MAC)
+	}
+	seq := head.Seq + 1
+	p.Rows = domain.Seal(d.MAC, prev, seq, fresh)
+	switch {
+	case head.Seq == 0:
+		p.Audit = []kernel.AuditEntry{{Action: ActionChainStarted, Meta: map[string]any{"fromId": fresh[0].ID}}}
+	case p.NewSegment:
+		p.Audit = []kernel.AuditEntry{{Action: ActionChainSegment, Meta: map[string]any{"fromSeq": seq}}}
+	}
+	return p
+}

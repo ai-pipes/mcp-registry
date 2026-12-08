@@ -92,8 +92,9 @@ func TestTheCoreTakesOverAnEEDatabase(t *testing.T) {
 }
 
 // `license` is the enterprise binary's command (exit 0 whatever the status) and an unknown command
-// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE, SCIM or
-// SCIM_GROUP_NAME is a configuration error of the enterprise binary.
+// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE, SCIM,
+// SCIM_GROUP_NAME, AUDIT_CHAIN_KEY or AUDIT_RETENTION is a configuration error of the enterprise
+// binary.
 func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	env := map[string]string{
 		"DATABASE_URL": pgtest.StartURL(t),
@@ -126,10 +127,13 @@ func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	}
 	delete(env, "LICENSE_KEY_FILE")
 
-	// SCIM and SCIM_GROUP_NAME are the edition's settings: a bad value is a configuration error.
+	// SCIM, SCIM_GROUP_NAME, AUDIT_CHAIN_KEY and AUDIT_RETENTION are the edition's settings: a bad
+	// value is a configuration error naming the variable (never the key).
 	for name, want := range map[string]string{
 		"SCIM":            "SCIM: must be on or off",
 		"SCIM_GROUP_NAME": "SCIM_GROUP_NAME: must be displayName or externalId",
+		"AUDIT_CHAIN_KEY": "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
+		"AUDIT_RETENTION": "AUDIT_RETENTION: yes: want <action prefix>=<days>",
 	} {
 		out.Reset()
 		errOut.Reset()
