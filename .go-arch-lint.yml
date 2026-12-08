@@ -158,6 +158,14 @@ components:
     in: ee/modules/scim/infra/**
   ee-scim-http:
     in: ee/modules/scim/http/**
+  ee-auditexport-root:
+    in: ee/modules/auditexport
+  ee-auditexport-domain:
+    in: ee/modules/auditexport/domain/**
+  ee-auditexport-app:
+    in: ee/modules/auditexport/app/**
+  ee-auditexport-infra:
+    in: ee/modules/auditexport/infra/**
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
@@ -704,3 +712,32 @@ deps:
       - platform-logging
     canUse:
       - mcp-sdk
+  # The enterprise module auditexport: the same layer rules as scim's, without a http layer yet.
+  ee-auditexport-root:
+    mayDependOn:
+      - ee-auditexport-root
+      - ee-auditexport-domain
+      - ee-auditexport-app
+      - platform-httpx
+  ee-auditexport-domain:
+    mayDependOn:
+      - ee-auditexport-domain
+  ee-auditexport-app:
+    mayDependOn:
+      - ee-auditexport-app
+      - ee-auditexport-domain
+      - ee-auditexport-root
+      - identity-root
+  ee-auditexport-infra:
+    mayDependOn:
+      - ee-auditexport-infra
+      - ee-auditexport-domain
+      - ee-auditexport-app
+      - ee-auditexport-root
+      - identity-root
+      - platform-auditlog
+      - platform-db
+      - platform-logging
+      - platform-pgtest
+    canUse:
+      - pgx

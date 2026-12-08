@@ -24,11 +24,13 @@ var GatedModules = []string{"identity", "catalog", "connections", "search", "gat
 // GatedEEModules are the enterprise edition's modules (ee/modules/<m>) whose domain and app the
 // gate covers, keyed "ee/<m>/<layer>". A directory under ee/modules that is not listed fails the
 // gate.
-var GatedEEModules = []string{"scim"}
+var GatedEEModules = []string{"scim", "auditexport"}
 
 // GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{}
+var GateExemptions = map[string]string{
+	"ee/auditexport/app": "filled in with the module's use cases (audit export, Task 3)",
+}
 
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}
