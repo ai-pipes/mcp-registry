@@ -263,3 +263,28 @@ type stepClock struct {
 func (c *stepClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 
 func (c *stepClock) set(t time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.t = t }
+
+// The stdout sink writes info records: a LOG_LEVEL that drops them would lose every record while
+// the position advances, so the combination is refused at start.
+func TestStdoutNeedsALogLevelThatWritesInfo(t *testing.T) {
+	const want = "AUDIT_STDOUT: needs LOG_LEVEL info or debug"
+	for _, level := range []string{"warn", "error", "fatal", "silent"} {
+		e := map[string]string{"AUDIT_STDOUT": "on", "LOG_LEVEL": level}
+		var issue config.Issue
+		if _, err := auditExportSettingsOf(e); !errors.As(err, &issue) || err.Error() != want || issue.Name != "AUDIT_STDOUT" {
+			t.Errorf("%s: %v", level, err)
+		}
+		if _, err := Edition().Extensions(e); err == nil || err.Error() != want {
+			t.Errorf("Extensions %s: %v", level, err)
+		}
+	}
+	for _, level := range []string{"", "info", "debug", "trace"} {
+		if s, err := auditExportSettingsOf(map[string]string{"AUDIT_STDOUT": "on", "LOG_LEVEL": level}); err != nil || !s.stdout {
+			t.Errorf("%q: %+v %v", level, s, err)
+		}
+	}
+	// With the sink off the level does not matter.
+	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_STDOUT": "off", "LOG_LEVEL": "silent"}); err != nil {
+		t.Error(err)
+	}
+}

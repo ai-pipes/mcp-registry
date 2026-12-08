@@ -113,6 +113,35 @@ func TestChainPrune(t *testing.T) {
 	}
 }
 
+// The chain prune also stays at or below the lowest position of every configured sink: chain rows
+// a configured sink has not passed are never dropped.
+func TestChainPruneStaysBelowEveryConfiguredSink(t *testing.T) {
+	ctx := context.Background()
+	f, d := prunedLog(t, 5)
+	f.remove(1, 2, 3, 4)
+	d.Rules = []domain.Rule{{Prefix: "x", Days: 1}}
+	d.Sinks, d.Configured, d.ExportFromStart = f, []string{"stdout", "webhook"}, true
+	// Both sinks start at the anchor (nothing sent): nothing may go.
+	if n, err := ChainPrune(ctx, d); err != nil || n != 0 || len(f.chain) != 5 {
+		t.Fatalf("%d %v %d", n, err, len(f.chain))
+	}
+	// The faster sink is at 4, the slower at 2: the anchor stops at 2.
+	f.sinks["stdout"].position, f.sinks["webhook"].position = 4, 2
+	if n, err := ChainPrune(ctx, d); err != nil || n != 2 || f.anchor == nil || f.anchor.Seq != 2 {
+		t.Fatalf("%d %v %+v", n, err, f.anchor)
+	}
+	// A sink that is not configured any more holds nothing back.
+	d.Configured = []string{"stdout"}
+	if n, err := ChainPrune(ctx, d); err != nil || n != 2 || f.anchor.Seq != 4 {
+		t.Fatalf("%d %v %+v", n, err, f.anchor)
+	}
+	// A failing store is the answer.
+	f.sinkFail = "ensure"
+	if _, err := ChainPrune(ctx, d); !errors.Is(err, errStore) {
+		t.Fatal(err)
+	}
+}
+
 // The chain prune moves the anchor only over rows it verified as verify-audit does: a record gone
 // without a recorded run covering it, or a chain row whose metadata was edited, stops it before it
 // moves anything (ErrChainDoesNotVerify).

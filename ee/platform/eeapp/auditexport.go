@@ -91,6 +91,7 @@ type auditSettings struct {
 // The values of AUDIT_STDOUT and AUDIT_EXPORT_FROM, and their refusals.
 const (
 	msgAuditStdoutShape     = "must be on or off"
+	msgAuditStdoutLevel     = "needs LOG_LEVEL info or debug"
 	msgAuditExportFromShape = "must be start or unset"
 )
 
@@ -120,6 +121,12 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 	switch env["AUDIT_STDOUT"] {
 	case "", "off":
 	case "on":
+		// The sink writes info records; a level that drops them would lose every one while the
+		// position advances.
+		switch env["LOG_LEVEL"] {
+		case "warn", "error", "fatal", "silent":
+			return auditSettings{}, config.Issue{Name: "AUDIT_STDOUT", Message: msgAuditStdoutLevel}
+		}
 		s.stdout = true
 	default:
 		return auditSettings{}, config.Issue{Name: "AUDIT_STDOUT", Message: msgAuditStdoutShape}

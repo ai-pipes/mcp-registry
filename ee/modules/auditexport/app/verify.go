@@ -322,6 +322,7 @@ func (w *walk) takePruning(p StoredPruning) (taken, checked bool) {
 // segment that took the anchor).
 type pruneScan struct {
 	cutoff time.Time
+	limit  *int64 // rows after this seq stay (the slowest configured sink's position); nil: none
 	open   bool
 	failed bool
 	stopAt *int64
@@ -330,6 +331,10 @@ type pruneScan struct {
 }
 
 func (p *pruneScan) judge(w *walk, e ChainEntry, failures, pruned int64) {
+	if p.limit != nil && e.Seq > *p.limit {
+		p.open = false
+		return
+	}
 	c := w.rowCheck(e)
 	switch {
 	case w.r.Failures != failures:

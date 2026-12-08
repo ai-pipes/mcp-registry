@@ -70,7 +70,8 @@ func (e PruneStoppedError) Error() string {
 // removed, with its MAC under the configured key: the number removed. A problem in that range, or
 // before it, moves nothing and is ErrChainDoesNotVerify; a segment whose key is not held (its rows,
 // the judge of the run excusing a record, or the anchor's) stops it there with PruneStoppedError.
-// Without a key or any retention nothing is removed.
+// It never moves the anchor past the lowest position of a configured sink. Without a key or any
+// retention nothing is removed.
 func ChainPrune(ctx context.Context, d Deps) (int64, error) {
 	return chainPrune(ctx, d, ChainPruneBatch)
 }
@@ -85,6 +86,12 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 	}
 	keys := d.held()
 	scan := &pruneScan{cutoff: cutoff, open: true}
+	// Rows a configured sink has not passed stay.
+	if slowest, ok, err := slowestSink(ctx, d); err != nil {
+		return 0, err
+	} else if ok {
+		scan.limit = &slowest
+	}
 	var from int64
 	err := d.Verify.InSnapshot(ctx, func(rd ChainReader) error {
 		var r Report

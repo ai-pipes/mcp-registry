@@ -37,15 +37,9 @@ func HoldBound(ctx context.Context, d Deps) (int64, error) {
 	if len(d.Configured) == 0 {
 		return bound, nil
 	}
-	slowest := int64(-1)
-	for _, name := range d.Configured {
-		pos, err := d.Sinks.Ensure(ctx, name, d.ExportFromStart)
-		if err != nil {
-			return 0, err
-		}
-		if slowest < 0 || pos < slowest {
-			slowest = pos
-		}
+	slowest, _, err := slowestSink(ctx, d)
+	if err != nil {
+		return 0, err
 	}
 	unsent, err := d.Sinks.LowestAuditIDAfter(ctx, slowest)
 	if err != nil {
@@ -55,4 +49,18 @@ func HoldBound(ctx context.Context, d Deps) (int64, error) {
 		bound = min(bound, *unsent)
 	}
 	return bound, nil
+}
+
+// slowestSink is the lowest position of the configured sinks (ok false: none is configured).
+func slowestSink(ctx context.Context, d Deps) (slowest int64, ok bool, err error) {
+	for _, name := range d.Configured {
+		pos, err := d.Sinks.Ensure(ctx, name, d.ExportFromStart)
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok || pos < slowest {
+			slowest, ok = pos, true
+		}
+	}
+	return slowest, ok, nil
 }
