@@ -28,6 +28,8 @@ func TestReportText(t *testing.T) {
 			{FromSeq: 8, Check: auditdomain.SegmentNoHash},
 		},
 		Problems: []auditapp.Problem{
+			{Kind: auditapp.ProblemChangedAnchor},
+			{Kind: auditapp.ProblemChangedSegment, Seq: 4},
 			{Kind: auditapp.ProblemChangedPruning, PruningID: 3},
 			{Kind: auditapp.ProblemChanged, Seq: 5, AuditID: 50},
 			{Kind: auditapp.ProblemDeleted, Seq: 6, AuditID: 60},
@@ -43,6 +45,8 @@ unsealed: 1
 segment 1: not verified: key not given
 segment 4: verified
 segment 8: not verified: no hash
+changed anchor
+changed segment from_seq=4
 changed pruning id=3
 changed seq=5 id=50
 deleted seq=6 id=60

@@ -35,11 +35,15 @@ type Head struct {
 }
 
 // Plan is what one append writes: a new segment (from Head.Seq+1, with Fingerprint) when
-// NewSegment, the chain rows (non-empty) and the audit records that go with them.
+// NewSegment, with seg_mac SegmentMAC(its id) when SegmentMAC is set (a keyed segment); the chain
+// rows (non-empty, each with its row_mac); the head's head_mac (nil without a key); and the
+// audit records that go with them.
 type Plan struct {
 	NewSegment  bool
 	Fingerprint *string
+	SegmentMAC  func(id int64) []byte
 	Rows        []domain.Sealed
+	HeadMAC     []byte
 	Audit       []kernel.AuditEntry
 }
 
@@ -64,9 +68,9 @@ type ChainStore interface {
 	RecordPruned(ctx context.Context, rows []domain.PruningRecord, macs [][]byte, audit []kernel.AuditEntry) error
 	// Oldest is the first limit chain entries by seq.
 	Oldest(ctx context.Context, limit int) ([]ChainRow, error)
-	// DropThrough removes the chain entries up to seq and makes (seq, hash) the anchor, in one
-	// transaction; the anchor never moves back.
-	DropThrough(ctx context.Context, seq int64, hash []byte) error
+	// DropThrough removes the chain entries up to seq and makes (seq, hash) the anchor with its
+	// MAC (nil without a key), in one transaction; the anchor never moves back.
+	DropThrough(ctx context.Context, seq int64, hash, mac []byte) error
 }
 
 // ChainEntry is a chain row as the verifier reads it, with its record (nil when it is gone).
@@ -76,6 +80,7 @@ type ChainEntry struct {
 	At      time.Time
 	Action  string
 	Hash    []byte
+	RowMAC  []byte
 	Record  *domain.Record
 }
 
@@ -86,21 +91,28 @@ type StoredPruning struct {
 	MAC     []byte
 }
 
+// Mark is a stored (seq, hash) and its MAC: the anchor or the head.
+type Mark struct {
+	Seq  int64
+	Hash []byte
+	MAC  []byte
+}
+
 // ChainReader reads the chain and the audit log for verification, all within one snapshot.
 type ChainReader interface {
-	// Anchor is where the chain prune left the chain: seq 0 when it removed nothing.
-	Anchor(ctx context.Context) (seq int64, hash []byte, err error)
-	// LastSeq is the head's seq as the state row holds it (0 before the first seal).
-	LastSeq(ctx context.Context) (int64, error)
+	// Anchor is where the chain prune left the chain: Seq 0 when it removed nothing.
+	Anchor(ctx context.Context) (Mark, error)
+	// Head is the chain's end as the state row holds it (Seq 0 before the first seal).
+	Head(ctx context.Context) (Mark, error)
 	// Segments are every segment, by from_seq.
 	Segments(ctx context.Context) ([]domain.Segment, error)
 	// Prunings are every recorded pruning.
 	Prunings(ctx context.Context) ([]StoredPruning, error)
 	// ChainAfter is at most limit chain rows after afterSeq, by seq, each with its record.
 	ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]ChainEntry, error)
-	// UnsealedIDs scans at most scan records with ids above afterID, in id order, and returns the
-	// ids without a chain entry and the last id it scanned (afterID when there was none).
-	UnsealedIDs(ctx context.Context, afterID int64, scan int) (ids []int64, next int64, err error)
+	// UnsealedRecords scans at most scan records with ids above afterID, in id order, and returns
+	// those without a chain entry and the last id it scanned (afterID when there was none).
+	UnsealedRecords(ctx context.Context, afterID int64, scan int) (recs []domain.Record, next int64, err error)
 }
 
 // ChainSnapshots runs fn over a reader that sees one consistent, read-only snapshot.

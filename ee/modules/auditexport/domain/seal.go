@@ -2,12 +2,13 @@
 
 package domain
 
-// Sealed is one chain entry: the record it seals, its number and its hash (nil in an unkeyed
-// segment).
+// Sealed is one chain entry: the record it seals, its number, its hash and the MAC of its
+// metadata (CanonicalRow; both nil in an unkeyed segment).
 type Sealed struct {
 	Seq    int64
 	Record Record
 	Hash   []byte
+	RowMAC []byte
 }
 
 // Seal numbers recs from seq in the order given (the order the sealer saw them, not their ids) and
@@ -23,7 +24,8 @@ func Seal(m MAC, prev []byte, seq int64, recs []Record) []Sealed {
 			h = NextHash(m, prev, r)
 			prev = h
 		}
-		out[i] = Sealed{Seq: seq + int64(i), Record: r, Hash: h}
+		n := seq + int64(i)
+		out[i] = Sealed{Seq: n, Record: r, Hash: h, RowMAC: KeyedMAC(m, CanonicalRow(n, r.ID, r.At, r.Action, h))}
 	}
 	return out
 }

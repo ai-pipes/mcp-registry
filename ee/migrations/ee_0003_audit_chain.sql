@@ -9,13 +9,17 @@
 -- record (the hash is null in an unkeyed segment); prunings records what the retention deleted,
 -- one row per item of a run (run_at is shared by the rows of one run, mac is null without a key);
 -- anchor is the last chain entry the chain prune removed, where verification starts.
+-- The MAC columns (null without a key) authenticate what verification reads besides the hash
+-- chain: each chain row's metadata (row_mac), each keyed segment's row under its own key
+-- (seg_mac), the head (head_mac, every sealing pass) and the anchor (mac, every chain prune).
 create schema ee_auditexport;
 
 create table ee_auditexport.state (
   id boolean primary key default true check (id),
   last_seq bigint not null default 0,
   last_hash bytea,
-  segment_id bigint
+  segment_id bigint,
+  head_mac bytea
 );
 insert into ee_auditexport.state default values;
 
@@ -23,7 +27,8 @@ create table ee_auditexport.segments (
   id bigserial primary key,
   from_seq bigint unique not null,
   key_fingerprint text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  seg_mac bytea
 );
 
 create table ee_auditexport.chain (
@@ -34,7 +39,8 @@ create table ee_auditexport.chain (
   hash bytea,
   v smallint not null default 1,
   segment_id bigint not null references ee_auditexport.segments (id),
-  sealed_at timestamptz not null default now()
+  sealed_at timestamptz not null default now(),
+  row_mac bytea
 );
 
 create table ee_auditexport.prunings (
@@ -52,6 +58,7 @@ create index prunings_run_at_idx on ee_auditexport.prunings (run_at);
 create table ee_auditexport.anchor (
   id boolean primary key default true check (id),
   seq bigint,
-  hash bytea
+  hash bytea,
+  mac bytea
 );
 insert into ee_auditexport.anchor default values;

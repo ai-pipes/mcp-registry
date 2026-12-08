@@ -51,7 +51,7 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 // ChainPrune removes the oldest chain entries whose record is gone and which were sealed for a
 // record older than the longest retention plus 30 days, up to the first entry that does not
 // qualify (the chain stays contiguous from the anchor), and moves the anchor to the last one
-// removed: the number removed. Without any retention nothing is removed.
+// removed, with its MAC under the configured key: the number removed. Without any retention nothing is removed.
 func ChainPrune(ctx context.Context, d Deps) (int64, error) {
 	return chainPrune(ctx, d, ChainPruneBatch)
 }
@@ -77,7 +77,8 @@ func chainPrune(ctx context.Context, d Deps, batch int) (int64, error) {
 		if k < 0 {
 			return total, nil
 		}
-		if err := d.Chain.DropThrough(ctx, rows[k].Seq, rows[k].Hash); err != nil {
+		mac := domain.KeyedMAC(d.MAC, domain.CanonicalAnchor(rows[k].Seq, rows[k].Hash))
+		if err := d.Chain.DropThrough(ctx, rows[k].Seq, rows[k].Hash, mac); err != nil {
 			return total, err
 		}
 		total += int64(k + 1)

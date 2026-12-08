@@ -4,6 +4,7 @@ package domain
 
 import (
 	"bytes"
+	"encoding/json"
 	"time"
 )
 
@@ -19,11 +20,31 @@ const (
 )
 
 // Segment is a stretch of the chain sealed with one key (Fingerprint nil: without a key), from
-// FromSeq to the next segment's start; CreatedAt is when the sealer opened it.
+// FromSeq to the next segment's start; CreatedAt is when the sealer opened it; MAC is seg_mac, the
+// MAC of CanonicalSegment under the segment's own key (nil for an unkeyed one).
 type Segment struct {
+	ID          int64
 	FromSeq     int64
 	Fingerprint *string
 	CreatedAt   time.Time
+	MAC         []byte
+}
+
+// SegmentAuthentic says whether a keyed segment's row is the one its key wrote.
+func SegmentAuthentic(s Segment, m MAC) bool {
+	return MACMatches(m, CanonicalSegment(s.ID, s.FromSeq, s.Fingerprint), s.MAC)
+}
+
+// ChainSegmentFrom reads the fromSeq an audit.chain_segment record's meta names (a positive
+// integer); false when it names none.
+func ChainSegmentFrom(metaText string) (int64, bool) {
+	var m struct {
+		FromSeq *int64 `json:"fromSeq"`
+	}
+	if json.Unmarshal([]byte(metaText), &m) != nil || m.FromSeq == nil || *m.FromSeq < 1 {
+		return 0, false
+	}
+	return *m.FromSeq, true
 }
 
 // SegmentCheckOf is what verification says of a segment: unkeyed, keyed and its key given (haveKey), or not.
@@ -84,12 +105,9 @@ type PruningJudge struct {
 
 // PruningAccepted says whether a recorded pruning may excuse missing records: some judge accepts
 // it (a keyed segment whose key was given when its MAC verifies, one whose key was not given
-// unverified, an unkeyed one when it carries no MAC), or there is no segment to judge it by. A
-// pruning no judge accepts is changed (a forged pruning excuses nothing).
+// unverified, an unkeyed one when it carries no MAC). A pruning no judge accepts, or one with no
+// segment to judge it by, is changed (a forged pruning excuses nothing).
 func PruningAccepted(p PruningRecord, mac []byte, judges []PruningJudge) bool {
-	if len(judges) == 0 {
-		return true
-	}
 	for _, j := range judges {
 		switch {
 		case !j.Keyed:

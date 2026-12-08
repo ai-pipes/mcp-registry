@@ -282,10 +282,12 @@ func TestVerifyAuditAcrossAKeyRotation(t *testing.T) {
 	if err := s.db.QueryRow(ctx, `select max(from_seq) from ee_auditexport.segments`).Scan(&from); err != nil || from != 3 {
 		t.Fatalf("segment from %d %v", from, err)
 	}
+	// Without the old key its segment cannot be checked: the run fails, saying why.
 	code, out, errOut := s.verifyAudit()
-	if code != 0 || errOut != "" || out != counts(4, 2, 0, 0)+"segment 1: not verified: key not given\nsegment 3: verified\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	if out != counts(4, 2, 0, 0)+"segment 1: not verified: key not given\nsegment 3: verified\n" {
+		t.Fatalf("stdout %q", out)
 	}
+	expectFailure(t, code, errOut)
 	old := filepath.Join(t.TempDir(), "old-key")
 	if err := os.WriteFile(old, []byte(chainKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -302,9 +304,11 @@ func TestVerifyAuditOfAChainSealedWithoutAKey(t *testing.T) {
 	d := auditDeps(t, s.db)
 	d.MAC = nil
 	sealAll(t, d)
-	if code, out, errOut := s.verifyAudit(); code != 0 || out != counts(2, 0, 0, 0)+"segment 1: not verified: no hash\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	code, out, errOut := s.verifyAudit()
+	if out != counts(2, 0, 0, 0)+"segment 1: not verified: no hash\n" {
+		t.Fatalf("stdout %q", out)
 	}
+	expectFailure(t, code, errOut)
 }
 
 // After the chain prune removed the oldest entries, verification starts from the anchor.
@@ -340,4 +344,106 @@ func TestVerifyAuditNeedsNoLicence(t *testing.T) {
 	if code, out, errOut := s.verifyAudit(); code != 0 || out != counts(0, 0, 0, 0) || errOut != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
+}
+
+// The attacks on the chain's own tables: a deleted record whose chain row was moved back into a
+// recorded run's cutoff, a segment downgraded to no key, a head replayed after the tail was cut, a
+// forged anchor.
+func TestVerifyAuditResistsEditsOfTheChainTables(t *testing.T) {
+	ctx := context.Background()
+	exec := func(s *eeStack, sql string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("a chain row moved back in time", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		m := auditModule(t, s.db, map[string]string{"AUDIT_RETENTION": "x.=1"}, &logSink{})
+		insertAuditAt(t, s, "x.old", 3*day)
+		recent := insertAuditAt(t, s, "x.recent", time.Hour)
+		if err := m.Jobs[0].Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pruneWith(t, m, s, []audit.Rule{{Prefix: "x.", Days: 1}})
+		exec(s, `delete from platform.audit_log where id = $1`, recent)
+		exec(s, `update ee_auditexport.chain set at = at - interval '10 days' where audit_id = $1`, recent)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\ndeleted seq="+strconv.FormatInt(seqOf(t, s.db, recent), 10)+" id=") || !strings.Contains(out, "\npruned: 1\n") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("a segment downgraded", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		insertAudit(t, s.db, "test.a")
+		sealAll(t, auditDeps(t, s.db))
+		exec(s, `update ee_auditexport.segments set key_fingerprint = null`)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "segment 1: not verified: no hash\n") {
+			t.Fatalf("%q", out)
+		}
+		exec(s, `update ee_auditexport.segments set key_fingerprint = 'feedfeedfeedfeedfeedfeedfeedfeed'`)
+		code, out, errOut = s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "segment 1: not verified: key not given\n") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("a segment row changed", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		insertAudit(t, s.db, "test.a")
+		sealAll(t, auditDeps(t, s.db))
+		exec(s, `update ee_auditexport.segments set seg_mac = '\x00'`)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchanged segment from_seq=1\n") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("the tail cut and an older head replayed", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		insertAudit(t, s.db, "test.a")
+		sealAll(t, auditDeps(t, s.db)) // seq 1, 2
+		var hash, mac []byte
+		if err := s.db.QueryRow(ctx, `select last_hash, head_mac from ee_auditexport.state`).Scan(&hash, &mac); err != nil {
+			t.Fatal(err)
+		}
+		insertAudit(t, s.db, "test.b")
+		sealAll(t, auditDeps(t, s.db)) // seq 3
+		// Cutting seq 3 alone: the head names it.
+		exec(s, `delete from ee_auditexport.chain where seq = 3`)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchain broken at seq=3\n") {
+			t.Fatalf("%q", out)
+		}
+		// A head that does not match the chain's end (its hash) is caught too.
+		exec(s, `update ee_auditexport.state set last_seq = 2, last_hash = '\x00', head_mac = $1`, mac)
+		code, out, errOut = s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchain broken at seq=3\n") {
+			t.Fatalf("%q", out)
+		}
+		// The whole old head replayed with the tail cut is not detectable from the database
+		// alone (only against an exported copy): the chain then ends where the old head says.
+		exec(s, `update ee_auditexport.state set last_seq = 2, last_hash = $1, head_mac = $2`, hash, mac)
+		if _, out, _ := s.verifyAudit(); strings.Contains(out, "chain broken") {
+			t.Fatalf("%q", out)
+		}
+	})
+	t.Run("a forged anchor", func(t *testing.T) {
+		s := verifyStack(t, map[string]string{})
+		insertAudit(t, s.db, "test.a")
+		insertAudit(t, s.db, "test.b")
+		sealAll(t, auditDeps(t, s.db))
+		exec(s, `delete from ee_auditexport.chain where seq = 1`)
+		exec(s, `update ee_auditexport.anchor set seq = 1, hash = '\x00', mac = '\x00'`)
+		code, out, errOut := s.verifyAudit()
+		expectFailure(t, code, errOut)
+		if !strings.Contains(out, "\nchanged anchor\n") {
+			t.Fatalf("%q", out)
+		}
+	})
 }

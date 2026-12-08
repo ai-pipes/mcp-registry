@@ -171,3 +171,34 @@ func TestCatchUpStopsWhenCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every keyed write authenticates what verification reads besides the hashes: each row's
+// metadata, the segment's row (with its id) and the head.
+func TestSealPassAuthenticatesTheMetadata(t *testing.T) {
+	f := &fakeLog{}
+	f.add(1, 2)
+	if _, err := SealPass(context.Background(), depsOver(f, true, "fp1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range f.chain {
+		if !domain.MACMatches(testMAC{}, domain.CanonicalRow(s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash), s.RowMAC) {
+			t.Fatalf("row %d", s.Seq)
+		}
+	}
+	seg := f.segments[0]
+	if seg.id != 1 || !domain.MACMatches(testMAC{}, domain.CanonicalSegment(1, 1, seg.fingerprint), seg.mac) {
+		t.Fatalf("segment %+v", seg)
+	}
+	if !domain.MACMatches(testMAC{}, domain.CanonicalHead(2, f.chain[1].Hash), f.headMAC) {
+		t.Fatal("head")
+	}
+	// Without a key: none.
+	f = &fakeLog{}
+	f.add(1)
+	if _, err := SealPass(context.Background(), depsOver(f, false, "")); err != nil {
+		t.Fatal(err)
+	}
+	if f.chain[0].RowMAC != nil || f.segments[0].mac != nil || f.headMAC != nil {
+		t.Fatalf("%+v %+v", f.chain[0], f.segments[0])
+	}
+}

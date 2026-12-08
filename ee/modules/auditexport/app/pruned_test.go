@@ -77,6 +77,10 @@ func TestChainPrune(t *testing.T) {
 	if err != nil || n != 2 || len(f.chain) != 3 || f.anchor == nil || f.anchor.Seq != 2 {
 		t.Fatalf("%d %v %+v", n, err, f.anchor)
 	}
+	// The anchor is authenticated with the key in force.
+	if !domain.MACMatches(testMAC{}, domain.CanonicalAnchor(2, f.anchor.Hash), f.anchorMAC) {
+		t.Fatal("anchor MAC")
+	}
 	if n, err := ChainPrune(ctx, d); err != nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
 	}
@@ -94,7 +98,7 @@ func TestChainPrune(t *testing.T) {
 
 type dropFails struct{ *fakeLog }
 
-func (dropFails) DropThrough(context.Context, int64, []byte) error { return errStore }
+func (dropFails) DropThrough(context.Context, int64, []byte, []byte) error { return errStore }
 
 func TestChainPruneDropFails(t *testing.T) {
 	f := &fakeLog{}

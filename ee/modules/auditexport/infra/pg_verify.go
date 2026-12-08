@@ -37,34 +37,35 @@ func (v *PgVerify) InSnapshot(ctx context.Context, fn func(app.ChainReader) erro
 
 type snapshot struct{ tx pgx.Tx }
 
-func (s snapshot) Anchor(ctx context.Context) (int64, []byte, error) {
+func (s snapshot) Anchor(ctx context.Context) (app.Mark, error) {
 	var seq *int64
-	var hash []byte
-	if err := s.tx.QueryRow(ctx, `select seq, hash from ee_auditexport.anchor`).Scan(&seq, &hash); err != nil {
-		return 0, nil, fmt.Errorf("audit export: anchor: %w", err)
+	var m app.Mark
+	if err := s.tx.QueryRow(ctx, `select seq, hash, mac from ee_auditexport.anchor`).Scan(&seq, &m.Hash, &m.MAC); err != nil {
+		return app.Mark{}, fmt.Errorf("audit export: anchor: %w", err)
 	}
 	if seq == nil {
-		return 0, nil, nil
+		return app.Mark{}, nil
 	}
-	return *seq, hash, nil
+	m.Seq = *seq
+	return m, nil
 }
 
-func (s snapshot) LastSeq(ctx context.Context) (int64, error) {
-	var seq int64
-	if err := s.tx.QueryRow(ctx, `select last_seq from ee_auditexport.state`).Scan(&seq); err != nil {
-		return 0, fmt.Errorf("audit export: chain head: %w", err)
+func (s snapshot) Head(ctx context.Context) (app.Mark, error) {
+	var m app.Mark
+	if err := s.tx.QueryRow(ctx, `select last_seq, last_hash, head_mac from ee_auditexport.state`).Scan(&m.Seq, &m.Hash, &m.MAC); err != nil {
+		return app.Mark{}, fmt.Errorf("audit export: chain head: %w", err)
 	}
-	return seq, nil
+	return m, nil
 }
 
 func (s snapshot) Segments(ctx context.Context) ([]domain.Segment, error) {
-	rows, err := s.tx.Query(ctx, `select from_seq, key_fingerprint, created_at from ee_auditexport.segments order by from_seq`)
+	rows, err := s.tx.Query(ctx, `select id, from_seq, key_fingerprint, created_at, seg_mac from ee_auditexport.segments order by from_seq`)
 	if err != nil {
 		return nil, fmt.Errorf("audit export: segments: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Segment, error) {
 		var x domain.Segment
-		err := r.Scan(&x.FromSeq, &x.Fingerprint, &x.CreatedAt)
+		err := r.Scan(&x.ID, &x.FromSeq, &x.Fingerprint, &x.CreatedAt, &x.MAC)
 		return x, err
 	})
 	if err != nil {
@@ -92,7 +93,7 @@ func (s snapshot) Prunings(ctx context.Context) ([]app.StoredPruning, error) {
 
 // ChainAfter reads the rows by the chain's primary key and each record by the audit log's.
 func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]app.ChainEntry, error) {
-	rows, err := s.tx.Query(ctx, `select c.seq, c.audit_id, c.at, c.action, c.hash, a.id is not null, `+recordColumns+`
+	rows, err := s.tx.Query(ctx, `select c.seq, c.audit_id, c.at, c.action, c.hash, c.row_mac, a.id is not null, `+recordColumns+`
 		from ee_auditexport.chain c left join platform.audit_log a on a.id = c.audit_id
 		where c.seq > $1 order by c.seq limit $2`, afterSeq, limit)
 	if err != nil {
@@ -107,7 +108,7 @@ func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]
 		var at *time.Time
 		var action *string
 		var r domain.Record
-		if err := rows.Scan(&e.Seq, &e.AuditID, &e.At, &e.Action, &e.Hash, &present,
+		if err := rows.Scan(&e.Seq, &e.AuditID, &e.At, &e.Action, &e.Hash, &e.RowMAC, &present,
 			&id, &at, &r.ActorID, &action, &r.Target, &r.MetaText, &r.IP, &r.RequestID, &r.Via); err != nil {
 			return nil, fmt.Errorf("audit export: chain row: %w", err)
 		}
@@ -126,8 +127,8 @@ func (s snapshot) ChainAfter(ctx context.Context, afterSeq int64, limit int) ([]
 	return out, nil
 }
 
-// UnsealedIDs scans by the audit log's primary key, as the catch-up does.
-func (s snapshot) UnsealedIDs(ctx context.Context, afterID int64, scan int) ([]int64, int64, error) {
+// UnsealedRecords scans by the audit log's primary key, as the catch-up does.
+func (s snapshot) UnsealedRecords(ctx context.Context, afterID int64, scan int) ([]domain.Record, int64, error) {
 	next := afterID
 	if err := s.tx.QueryRow(ctx, `select coalesce(max(id), $1) from (
 		select id from platform.audit_log where id > $1 order by id limit $2) s`, afterID, scan).Scan(&next); err != nil {
@@ -136,15 +137,12 @@ func (s snapshot) UnsealedIDs(ctx context.Context, afterID int64, scan int) ([]i
 	if next == afterID {
 		return nil, next, nil
 	}
-	rows, err := s.tx.Query(ctx, `select a.id from platform.audit_log a
+	rows, err := s.tx.Query(ctx, `select `+recordColumns+` from platform.audit_log a
 		where a.id > $1 and a.id <= $2 and not exists (select 1 from ee_auditexport.chain c where c.audit_id = a.id)
 		order by a.id`, afterID, next)
 	if err != nil {
-		return nil, 0, fmt.Errorf("audit export: unsealed ids: %w", err)
+		return nil, 0, fmt.Errorf("audit export: unsealed records: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return nil, 0, fmt.Errorf("audit export: unsealed ids: %w", err)
-	}
-	return ids, next, nil
+	recs, err := collectRecords(rows)
+	return recs, next, err
 }

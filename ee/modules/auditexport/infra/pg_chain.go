@@ -75,22 +75,27 @@ func (c *PgChain) Append(ctx context.Context, candidates []domain.Record, build 
 				return fmt.Errorf("audit export: new segment: %w", err)
 			}
 			segment = &id
+			if p.SegmentMAC != nil {
+				if _, err := tx.Exec(ctx, `update ee_auditexport.segments set seg_mac = $2 where id = $1`, id, p.SegmentMAC(id)); err != nil {
+					return fmt.Errorf("audit export: segment mac: %w", err)
+				}
+			}
 		}
 		n := len(p.Rows)
 		seqs, auditIDs := make([]int64, n), make([]int64, n)
-		ats, actions, hashes := make([]time.Time, n), make([]string, n), make([][]byte, n)
+		ats, actions, hashes, macs := make([]time.Time, n), make([]string, n), make([][]byte, n), make([][]byte, n)
 		for i, s := range p.Rows {
-			seqs[i], auditIDs[i], ats[i], actions[i], hashes[i] = s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash
+			seqs[i], auditIDs[i], ats[i], actions[i], hashes[i], macs[i] = s.Seq, s.Record.ID, s.Record.At, s.Record.Action, s.Hash, s.RowMAC
 		}
-		if _, err := tx.Exec(ctx, `insert into ee_auditexport.chain (seq, audit_id, at, action, hash, segment_id)
-			select seq, audit_id, at, action, hash, $6
-			from unnest($1::bigint[], $2::bigint[], $3::timestamptz[], $4::text[], $5::bytea[]) as x(seq, audit_id, at, action, hash)`,
-			seqs, auditIDs, ats, actions, hashes, *segment); err != nil {
+		if _, err := tx.Exec(ctx, `insert into ee_auditexport.chain (seq, audit_id, at, action, hash, row_mac, segment_id)
+			select seq, audit_id, at, action, hash, row_mac, $7
+			from unnest($1::bigint[], $2::bigint[], $3::timestamptz[], $4::text[], $5::bytea[], $6::bytea[]) as x(seq, audit_id, at, action, hash, row_mac)`,
+			seqs, auditIDs, ats, actions, hashes, macs, *segment); err != nil {
 			return fmt.Errorf("audit export: chain rows: %w", err)
 		}
 		last := p.Rows[n-1]
-		if _, err := tx.Exec(ctx, `update ee_auditexport.state set last_seq = $1, last_hash = $2, segment_id = $3`,
-			last.Seq, last.Hash, *segment); err != nil {
+		if _, err := tx.Exec(ctx, `update ee_auditexport.state set last_seq = $1, last_hash = $2, segment_id = $3, head_mac = $4`,
+			last.Seq, last.Hash, *segment, p.HeadMAC); err != nil {
 			return fmt.Errorf("audit export: chain head: %w", err)
 		}
 		if err := auditlog.Append(ctx, tx, p.Audit); err != nil {
@@ -140,13 +145,13 @@ func (c *PgChain) Oldest(ctx context.Context, limit int) ([]app.ChainRow, error)
 	return out, nil
 }
 
-// DropThrough deletes the rows up to seq and moves the anchor there (never back).
-func (c *PgChain) DropThrough(ctx context.Context, seq int64, hash []byte) error {
+// DropThrough deletes the rows up to seq and moves the anchor there with its MAC (never back).
+func (c *PgChain) DropThrough(ctx context.Context, seq int64, hash, mac []byte) error {
 	return db.InTx(ctx, c.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `delete from ee_auditexport.chain where seq <= $1`, seq); err != nil {
 			return fmt.Errorf("audit export: chain prune: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `update ee_auditexport.anchor set seq = $1, hash = $2 where seq is null or seq < $1`, seq, hash); err != nil {
+		if _, err := tx.Exec(ctx, `update ee_auditexport.anchor set seq = $1, hash = $2, mac = $3 where seq is null or seq < $1`, seq, hash, mac); err != nil {
 			return fmt.Errorf("audit export: anchor: %w", err)
 		}
 		return nil

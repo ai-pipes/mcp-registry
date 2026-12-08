@@ -26,18 +26,18 @@ func (f *fakeLog) fail(call string) error {
 	return nil
 }
 
-func (f *fakeLog) Anchor(context.Context) (int64, []byte, error) {
+func (f *fakeLog) Anchor(context.Context) (Mark, error) {
 	if err := f.fail("anchor"); err != nil {
-		return 0, nil, err
+		return Mark{}, err
 	}
 	if f.anchor == nil {
-		return 0, nil, nil
+		return Mark{}, nil
 	}
-	return f.anchor.Seq, f.anchor.Hash, nil
+	return Mark{Seq: f.anchor.Seq, Hash: f.anchor.Hash, MAC: f.anchorMAC}, nil
 }
 
-func (f *fakeLog) LastSeq(context.Context) (int64, error) {
-	return f.head.Seq, f.fail("last")
+func (f *fakeLog) Head(context.Context) (Mark, error) {
+	return Mark{Seq: f.head.Seq, Hash: f.head.Hash, MAC: f.headMAC}, f.fail("head")
 }
 
 func (f *fakeLog) Segments(context.Context) ([]domain.Segment, error) {
@@ -46,7 +46,7 @@ func (f *fakeLog) Segments(context.Context) ([]domain.Segment, error) {
 	}
 	out := make([]domain.Segment, len(f.segments))
 	for i, s := range f.segments {
-		out[i] = domain.Segment{FromSeq: s.fromSeq, Fingerprint: s.fingerprint, CreatedAt: s.createdAt}
+		out[i] = domain.Segment{ID: s.id, FromSeq: s.fromSeq, Fingerprint: s.fingerprint, CreatedAt: s.createdAt, MAC: s.mac}
 	}
 	return out, nil
 }
@@ -74,7 +74,7 @@ func (f *fakeLog) ChainAfter(_ context.Context, afterSeq int64, limit int) ([]Ch
 		if len(out) == limit {
 			break
 		}
-		e := ChainEntry{Seq: s.Seq, AuditID: s.Record.ID, At: s.Record.At, Action: s.Record.Action, Hash: s.Hash}
+		e := ChainEntry{Seq: s.Seq, AuditID: s.Record.ID, At: s.Record.At, Action: s.Record.Action, Hash: s.Hash, RowMAC: s.RowMAC}
 		if i := slices.IndexFunc(f.records, func(r domain.Record) bool { return r.ID == s.Record.ID }); i >= 0 {
 			r := f.records[i]
 			e.Record = &r
@@ -84,16 +84,11 @@ func (f *fakeLog) ChainAfter(_ context.Context, afterSeq int64, limit int) ([]Ch
 	return out, nil
 }
 
-func (f *fakeLog) UnsealedIDs(ctx context.Context, afterID int64, scan int) ([]int64, int64, error) {
+func (f *fakeLog) UnsealedRecords(ctx context.Context, afterID int64, scan int) ([]domain.Record, int64, error) {
 	if err := f.fail("unsealed"); err != nil {
 		return nil, 0, err
 	}
-	recs, next, err := f.UnsealedAnywhere(ctx, afterID, scan)
-	ids := make([]int64, len(recs))
-	for i, r := range recs {
-		ids[i] = r.ID
-	}
-	return ids, next, err
+	return f.UnsealedAnywhere(ctx, afterID, scan)
 }
 
 // fakeAudit records what Verify writes.

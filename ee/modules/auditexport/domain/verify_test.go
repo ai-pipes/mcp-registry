@@ -73,7 +73,7 @@ func TestPruningAccepted(t *testing.T) {
 		judges []PruningJudge
 		want   bool
 	}{
-		{"no segment at all", forged, nil, true},
+		{"no segment at all", forged, nil, false},
 		{"verifies", good, []PruningJudge{keyed}, true},
 		{"forged", forged, []PruningJudge{keyed}, false},
 		{"no mac under a key", nil, []PruningJudge{keyed}, false},
@@ -131,5 +131,38 @@ func TestRunsOfGroupsByRunTime(t *testing.T) {
 	}
 	if RunsOf(nil) != nil {
 		t.Fatal("none")
+	}
+}
+
+func TestSegmentAuthentic(t *testing.T) {
+	s := Segment{ID: 2, FromSeq: 5, Fingerprint: sp("fp")}
+	s.MAC = KeyedMAC(fakeMAC{}, CanonicalSegment(2, 5, sp("fp")))
+	if !SegmentAuthentic(s, fakeMAC{}) {
+		t.Fatal("its own MAC")
+	}
+	for _, change := range []func(*Segment){
+		func(x *Segment) { x.FromSeq = 6 },
+		func(x *Segment) { x.ID = 3 },
+		func(x *Segment) { x.Fingerprint = sp("other") },
+		func(x *Segment) { x.MAC = nil },
+	} {
+		c := s
+		change(&c)
+		if SegmentAuthentic(c, fakeMAC{}) {
+			t.Errorf("%+v verified", c)
+		}
+	}
+}
+
+func TestChainSegmentFrom(t *testing.T) {
+	for meta, want := range map[string]int64{`{"fromSeq": 12}`: 12, `{"fromSeq": 3, "x": 1}`: 3} {
+		if got, ok := ChainSegmentFrom(meta); !ok || got != want {
+			t.Errorf("%s: %d %v", meta, got, ok)
+		}
+	}
+	for _, meta := range []string{``, `[]`, `{"fromSeq": "1"}`, `{"fromSeq": 1.5}`, `{}`, `{"fromSeq": 0}`} {
+		if _, ok := ChainSegmentFrom(meta); ok {
+			t.Errorf("%s accepted", meta)
+		}
 	}
 }

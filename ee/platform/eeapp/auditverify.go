@@ -27,8 +27,9 @@ func auditCommands(envKey kernel.SecretBytes, d auditapp.Deps) []app.CLICommand 
       gone without a recorded retention run covering them, gaps in the chain, records not sealed
       yet. The keys are AUDIT_CHAIN_KEY and each --key-file (a file holding an earlier key in
       base64), for the segments sealed with them. Prints the counts, each segment's state and the
-      problems (at most 100 lines). Exit 1 when a record was changed or deleted or the chain is
-      broken. Works without the licence. Writes the audit record audit.verified.
+      problems (at most 100 lines). Exit 0 only when every segment verified and nothing was
+      changed, deleted or broken (records not sealed yet alone are fine). Works without the
+      licence. Writes the audit record audit.verified.
 `, Run: func(ctx context.Context, cio app.CLIIO, args []string) error {
 		files, err := app.ListOption(args, "key-file")
 		if err != nil {
@@ -104,6 +105,10 @@ func problemLine(p auditapp.Problem) string {
 		return fmt.Sprintf("chain broken at seq=%d", p.Seq)
 	case auditapp.ProblemChangedPruning:
 		return fmt.Sprintf("changed pruning id=%d", p.PruningID)
+	case auditapp.ProblemChangedSegment:
+		return fmt.Sprintf("changed segment from_seq=%d", p.Seq)
+	case auditapp.ProblemChangedAnchor:
+		return "changed anchor"
 	default:
 		return fmt.Sprintf("unsealed id=%d", p.AuditID)
 	}

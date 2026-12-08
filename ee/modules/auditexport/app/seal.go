@@ -80,7 +80,13 @@ func (d Deps) plan(head Head, fresh []domain.Record) Plan {
 		prev = domain.SegmentStart(d.MAC)
 	}
 	seq := head.Seq + 1
+	if p.NewSegment && d.MAC != nil {
+		mac := d.MAC
+		p.SegmentMAC = func(id int64) []byte { return domain.KeyedMAC(mac, domain.CanonicalSegment(id, seq, fp)) }
+	}
 	p.Rows = domain.Seal(d.MAC, prev, seq, fresh)
+	last := p.Rows[len(p.Rows)-1]
+	p.HeadMAC = domain.KeyedMAC(d.MAC, domain.CanonicalHead(last.Seq, last.Hash))
 	switch {
 	case head.Seq == 0:
 		p.Audit = []kernel.AuditEntry{{Action: ActionChainStarted, Meta: map[string]any{"fromId": fresh[0].ID}}}

@@ -16,15 +16,17 @@ import (
 // fakeLog is platform.audit_log and the module's tables in memory: the journal and the chain store
 // over one state.
 type fakeLog struct {
-	mu       sync.Mutex
-	records  []domain.Record // committed, any id order
-	chain    []domain.Sealed
-	segments []fakeSegment
-	head     Head
-	prunings []domain.PruningRecord
-	macs     [][]byte
-	audit    []kernel.AuditEntry
-	anchor   *domain.Sealed
+	mu        sync.Mutex
+	records   []domain.Record // committed, any id order
+	chain     []domain.Sealed
+	segments  []fakeSegment
+	head      Head
+	prunings  []domain.PruningRecord
+	macs      [][]byte
+	audit     []kernel.AuditEntry
+	anchor    *domain.Sealed
+	anchorMAC []byte
+	headMAC   []byte
 	// segmentAt is the creation time of the segments Append opens.
 	segmentAt time.Time
 	// failOn names the one reader call that fails (with errStore) when set.
@@ -38,6 +40,8 @@ type fakeLog struct {
 }
 
 type fakeSegment struct {
+	id          int64
+	mac         []byte
 	fromSeq     int64
 	fingerprint *string
 	createdAt   time.Time
@@ -146,12 +150,18 @@ func (f *fakeLog) Append(_ context.Context, candidates []domain.Record, build fu
 	}
 	p := build(f.head, fresh)
 	if p.NewSegment {
-		f.segments = append(f.segments, fakeSegment{fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: f.segmentAt})
+		id := int64(len(f.segments) + 1)
+		seg := fakeSegment{id: id, fromSeq: f.head.Seq + 1, fingerprint: p.Fingerprint, createdAt: f.segmentAt}
+		if p.SegmentMAC != nil {
+			seg.mac = p.SegmentMAC(id)
+		}
+		f.segments = append(f.segments, seg)
 		f.head.HasSegment, f.head.Fingerprint = true, p.Fingerprint
 	}
 	f.chain = append(f.chain, p.Rows...)
 	last := p.Rows[len(p.Rows)-1]
 	f.head.Seq, f.head.Hash = last.Seq, last.Hash
+	f.headMAC = p.HeadMAC
 	f.audit = append(f.audit, p.Audit...)
 	return len(p.Rows), nil
 }
@@ -185,7 +195,7 @@ func (f *fakeLog) Oldest(_ context.Context, limit int) ([]ChainRow, error) {
 	return out, nil
 }
 
-func (f *fakeLog) DropThrough(_ context.Context, seq int64, hash []byte) error {
+func (f *fakeLog) DropThrough(_ context.Context, seq int64, hash, mac []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -199,6 +209,7 @@ func (f *fakeLog) DropThrough(_ context.Context, seq int64, hash []byte) error {
 	}
 	f.chain = keep
 	f.anchor = &domain.Sealed{Seq: seq, Hash: hash}
+	f.anchorMAC = mac
 	return nil
 }
 
