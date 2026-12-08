@@ -1,9 +1,8 @@
 package app
 
 import (
-	"slices"
+	"context"
 	"testing"
-	"time"
 )
 
 func auditJobNames(t *testing.T, days int, mods ...Module) []string {
@@ -41,10 +40,10 @@ func TestTheAuditRetentionJobIsRegisteredForAPolicy(t *testing.T) {
 	if got := auditJobNames(t, 0, empty); len(got) != 0 {
 		t.Errorf("a policy with no rules and no days: %v", got)
 	}
-	if !slices.Equal(auditJobNames(t, 30), []string{"audit-retention"}) {
-		t.Error("unexpected")
+	holdOnly := Module{AuditRetention: &AuditRetentionPolicy{Hold: func(context.Context) (int64, error) { return 0, nil }}}
+	if got := auditJobNames(t, 30, holdOnly); len(got) != 1 {
+		t.Errorf("a policy with only a hold and days: %v", got)
 	}
-	_ = time.Second
 }
 
 func TestTwoPoliciesAreAnAssemblyError(t *testing.T) {

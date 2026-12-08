@@ -8,6 +8,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 )
 
+// appliedBound bounds the Applied callback of a run.
+const appliedBound = 30 * time.Second
+
 // AuditRetentionRule keeps the audit records whose action starts with Prefix for Days days (the
 // longest matching prefix wins; matched literally).
 type AuditRetentionRule struct {
@@ -49,10 +52,7 @@ type AuditRetentionPolicy struct {
 // policy that has rules; with only the days it is the plain pruning, as always.
 func auditRetentionJobs(rt Runtime, policy *AuditRetentionPolicy) []scheduler.Job {
 	days := rt.Config.AuditRetentionDays
-	if policy != nil && len(policy.Rules) == 0 {
-		policy = nil
-	}
-	if days <= 0 && policy == nil {
+	if days <= 0 && (policy == nil || len(policy.Rules) == 0) {
 		return nil
 	}
 	return []scheduler.Job{{Name: "audit-retention", Every: retentionEvery, Run: auditRetentionJob(rt, policy)}}
@@ -90,13 +90,17 @@ func auditRetentionJob(rt Runtime, policy *AuditRetentionPolicy) func(context.Co
 			total += p.Deleted
 			items[i] = AuditPruned{Prefix: p.Prefix, Cutoff: p.Cutoff, Deleted: p.Deleted}
 		}
+		if total > 0 && policy.Applied != nil {
+			// The rows are gone whatever failed after them: the consumer is told, on a context the
+			// shutdown does not cancel.
+			actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appliedBound)
+			defer cancel()
+			if aerr := policy.Applied(actx, AuditPrunedRun{RunAt: now, BeforeID: beforeID, Items: items}); aerr != nil && err == nil {
+				err = aerr
+			}
+		}
 		if err != nil {
 			return total, err
-		}
-		if total > 0 && policy.Applied != nil {
-			if err := policy.Applied(ctx, AuditPrunedRun{RunAt: now, BeforeID: beforeID, Items: items}); err != nil {
-				return total, err
-			}
 		}
 		return total, nil
 	})

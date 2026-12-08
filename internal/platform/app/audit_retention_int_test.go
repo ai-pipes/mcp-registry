@@ -84,3 +84,34 @@ func TestTheJobAsksHoldAndReportsApplied(t *testing.T) {
 		t.Fatalf("err %v logs %q", err, logs.String())
 	}
 }
+
+func TestAFailedLaterRuleStillReportsWhatEarlierOnesDeleted(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, a := range []string{"auth.login", "token.create"} {
+		if _, err := pool.Exec(ctx, `insert into platform.audit_log (at, action) values ($1, $2)`, now.AddDate(0, 0, -100), a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the second rule's delete fails: a prefix with a NUL byte is refused by Postgres
+	var runs []AuditPrunedRun
+	var logs bytes.Buffer
+	rt := bareRuntime(t)
+	rt.Pool = pool
+	rt.Clock = kernel.FixedClock{T: now}
+	rt.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	policy := &AuditRetentionPolicy{
+		Rules:   []AuditRetentionRule{{Prefix: "auth.", Days: 90}, {Prefix: "tok\x00en.", Days: 90}},
+		Applied: func(_ context.Context, r AuditPrunedRun) error { runs = append(runs, r); return nil },
+	}
+	if err := auditRetentionJob(rt, policy)(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || len(runs[0].Items) != 2 || runs[0].Items[0].Deleted != 1 || runs[0].Items[1].Deleted != 0 {
+		t.Fatalf("runs %+v", runs)
+	}
+	if !strings.Contains(logs.String(), "audit retention: run failed") {
+		t.Fatalf("logs %q", logs.String())
+	}
+}
