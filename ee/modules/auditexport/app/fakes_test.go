@@ -31,6 +31,8 @@ type fakeLog struct {
 	// failOn names the one reader call that fails (with errStore) when set.
 	failOn   string
 	err      error // returned by every call when set
+	sinks    map[string]*fakeSink
+	sinkFail string // the one sink store call that fails (with errStore) when set
 	lastScan struct {
 		window time.Duration
 		margin int64

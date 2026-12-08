@@ -9,9 +9,10 @@ import (
 )
 
 // HoldBound is the id from which retention must keep every record: the lowest record the sealer's
-// window shows unsealed, else one above the newest record; 1 (keep everything) while the sealer
-// cannot trust the chain's head, since it seals nothing then. (The sinks' positions join it with
-// the export.)
+// window shows unsealed, else one above the newest record, and at most the lowest record id of
+// the chain rows the slowest configured sink has not sent yet (a sink not configured holds
+// nothing; a configured one without a row gets it here, where it would start); 1 (keep
+// everything) while the sealer cannot trust the chain's head, since it seals nothing then.
 func HoldBound(ctx context.Context, d Deps) (int64, error) {
 	head, err := d.Chain.HeadView(ctx)
 	if err != nil {
@@ -32,5 +33,26 @@ func HoldBound(ctx context.Context, d Deps) (int64, error) {
 	if len(recs) > 0 {
 		low = &recs[0].ID
 	}
-	return domain.HoldBound(low, newest), nil
+	bound := domain.HoldBound(low, newest)
+	if len(d.Configured) == 0 {
+		return bound, nil
+	}
+	slowest := int64(-1)
+	for _, name := range d.Configured {
+		pos, err := d.Sinks.Ensure(ctx, name, d.ExportFromStart)
+		if err != nil {
+			return 0, err
+		}
+		if slowest < 0 || pos < slowest {
+			slowest = pos
+		}
+	}
+	unsent, err := d.Sinks.LowestAuditIDAfter(ctx, slowest)
+	if err != nil {
+		return 0, err
+	}
+	if unsent != nil {
+		bound = min(bound, *unsent)
+	}
+	return bound, nil
 }

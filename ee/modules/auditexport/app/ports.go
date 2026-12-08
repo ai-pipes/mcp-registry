@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
@@ -112,6 +113,34 @@ type ChainSnapshots interface {
 	InSnapshot(ctx context.Context, fn func(ChainReader) error) error
 }
 
+// ExportItem is a chain row a sink sends: its seq, the record's id and hash, and the record (nil
+// when it is gone).
+type ExportItem struct {
+	Seq     int64
+	AuditID int64
+	Hash    []byte
+	Record  *domain.Record
+}
+
+// SinkStore is the sinks' positions (ee_auditexport.sinks) and what they read.
+type SinkStore interface {
+	// Ensure creates the sink's row when it has none, at the chain's head seq, or at the anchor's
+	// (0 when nothing was pruned) when fromStart, and returns its position (the last seq sent).
+	Ensure(ctx context.Context, name string, fromStart bool) (int64, error)
+	// Pending is at most limit chain rows after the seq after and at or below the state's head,
+	// by seq, each with its record.
+	Pending(ctx context.Context, after int64, limit int) ([]ExportItem, error)
+	// Advance moves the sink from the position from to to in one statement (nothing when the
+	// position is no longer from), records the success at at and clears the failure; it reports
+	// whether the sink was failing.
+	Advance(ctx context.Context, name string, from, to int64, at time.Time) (recovered bool, err error)
+	// Failing stores the failure's reason and, when the sink was not failing, at as the start of
+	// its streak; it reports whether this failure started the streak.
+	Failing(ctx context.Context, name, reason string, at time.Time) (first bool, err error)
+	// LowestAuditIDAfter is the lowest record id of the chain rows after seq (nil when none).
+	LowestAuditIDAfter(ctx context.Context, seq int64) (*int64, error)
+}
+
 // Deps are the module's ports and settings. MAC nil is no AUDIT_CHAIN_KEY (KeyFingerprint is then
 // ignored). Rules and RestDays (AUDIT_RETENTION_DAYS, 0 = unset) are the retention in force, which
 // the chain prune keeps chain rows for.
@@ -131,6 +160,15 @@ type Deps struct {
 	// data write goes with it).
 	Verify ChainSnapshots
 	Audit  kernel.AuditLog
+	// Sinks are the sinks' positions; Configured the names of the sinks configured now (only they
+	// hold retention); ExportFromStart is AUDIT_EXPORT_FROM=start (a new sink starts at the
+	// anchor); Streaks the failing sinks' back-off (the process's memory); Logger where a failing
+	// streak and a recovery are logged. The failure records go through Audit.
+	Sinks           SinkStore
+	Configured      []string
+	ExportFromStart bool
+	Streaks         *SinkStreaks
+	Logger          *slog.Logger
 }
 
 // held are the keys the jobs hold, by fingerprint: the configured one and the previous one. The

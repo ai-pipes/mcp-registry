@@ -42,6 +42,7 @@ const (
 	jobAuditCatchUp    = "audit-seal-catchup"
 	jobAuditChainPrune = "audit-chain-prune"
 	auditSealEvery     = 5 * time.Second
+	auditExportEvery   = 2 * time.Second
 	auditDailyEvery    = 24 * time.Hour
 	// auditSealPassesPerRun bounds one audit-seal run: passes of at most auditapp.SealBatch
 	// records, each its own transaction, until a pass seals fewer or this many ran.
@@ -73,16 +74,25 @@ var auditFeatureVars = []string{
 	"AUDIT_SYSLOG_URL", "AUDIT_SYSLOG_CA_FILE", "AUDIT_STDOUT",
 }
 
-// auditSettings are AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS (decoded; unset is no key) and
-// AUDIT_RETENTION (rules by action prefix); configured says some variable of the feature is set,
-// retention that AUDIT_RETENTION is.
+// auditSettings are AUDIT_CHAIN_KEY and AUDIT_CHAIN_KEY_PREVIOUS (decoded; unset is no key),
+// AUDIT_RETENTION (rules by action prefix), AUDIT_STDOUT (on: the stdout sink) and
+// AUDIT_EXPORT_FROM (start: a sink configured for the first time starts at the chain's anchor);
+// configured says some variable of the feature is set, retention that AUDIT_RETENTION is.
 type auditSettings struct {
 	key        kernel.SecretBytes
 	previous   kernel.SecretBytes
 	rules      []auditdomain.Rule
+	stdout     bool
+	fromStart  bool
 	configured bool
 	retention  bool
 }
+
+// The values of AUDIT_STDOUT and AUDIT_EXPORT_FROM, and their refusals.
+const (
+	msgAuditStdoutShape     = "must be on or off"
+	msgAuditExportFromShape = "must be start or unset"
+)
 
 // auditExportSettingsOf reads the settings; a refusal is a config.Issue naming the variable
 // (AUDIT_CHAIN_KEY_FILE for the file's), never the key.
@@ -106,6 +116,20 @@ func auditExportSettingsOf(env map[string]string) (auditSettings, error) {
 			return auditSettings{}, config.Issue{Name: "AUDIT_RETENTION", Message: err.Error()}
 		}
 		s.rules, s.retention = rules, true
+	}
+	switch env["AUDIT_STDOUT"] {
+	case "", "off":
+	case "on":
+		s.stdout = true
+	default:
+		return auditSettings{}, config.Issue{Name: "AUDIT_STDOUT", Message: msgAuditStdoutShape}
+	}
+	switch env["AUDIT_EXPORT_FROM"] {
+	case "":
+	case "start":
+		s.fromStart = true
+	default:
+		return auditSettings{}, config.Issue{Name: "AUDIT_EXPORT_FROM", Message: msgAuditExportFromShape}
 	}
 	return s, nil
 }
@@ -135,8 +159,9 @@ func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error)
 //     is set (and one more for AUDIT_RETENTION, whose rules are ignored: the core's
 //     AUDIT_RETENTION_DAYS alone applies).
 //   - allowed: the jobs audit-seal (every 5 s), audit-seal-catchup and audit-chain-prune (daily),
-//     and the audit retention policy: the AUDIT_RETENTION rules, the hold (no record the sealer
-//     has not sealed is deleted) and the record of every run that deleted. Without
+//     audit-export-stdout (every 2 s) with AUDIT_STDOUT=on, and the audit retention policy: the
+//     AUDIT_RETENTION rules, the hold (no record the sealer has not sealed, nor one a configured
+//     sink has not delivered, is deleted) and the record of every run that deleted. Without
 //     AUDIT_CHAIN_KEY one warn before serving: records are numbered without a hash. A licence
 //     that stops allowing the feature later stops the jobs and the hold at their next run, with
 //     one warn record per process; the rules stay until a restart.
@@ -158,8 +183,17 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		d := auditapp.Deps{
 			Journal: auditinfra.NewPgJournal(rt.Pool), Chain: auditinfra.NewPgChain(rt.Pool), Clock: clock,
-			Verify: auditinfra.NewPgVerify(rt.Pool),
-			Rules:  s.rules, RestDays: rt.Config.AuditRetentionDays,
+			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit,
+			Rules: s.rules, RestDays: rt.Config.AuditRetentionDays,
+			Sinks: auditinfra.NewPgSinks(rt.Pool), ExportFromStart: s.fromStart,
+			Streaks: auditapp.NewSinkStreaks(), Logger: logger,
+		}
+		var senders []auditapp.Sender
+		if s.stdout {
+			senders = append(senders, auditinfra.NewStdoutSink(logger))
+		}
+		for _, snd := range senders {
+			d.Configured = append(d.Configured, snd.Name())
 		}
 		if s.key.IsSet() {
 			mac := eecrypto.NewChainMAC(s.key)
@@ -207,6 +241,12 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 					return auditapp.RecordPruned(ctx, d, prunedRunOf(run))
 				},
 			},
+		}
+		for _, snd := range senders {
+			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, Run: gate.run(func(ctx context.Context) error {
+				_, err := auditapp.Deliver(ctx, d, snd)
+				return err
+			})})
 		}
 		if d.MAC == nil {
 			m.BeforeServing = func(context.Context) { logger.Warn(msgAuditNoKey) }

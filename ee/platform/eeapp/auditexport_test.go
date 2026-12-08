@@ -56,9 +56,17 @@ func TestAuditExportSettings(t *testing.T) {
 	if s, err := auditExportSettingsOf(map[string]string{"AUDIT_CHAIN_KEY": long}); err != nil || s.key.Len() != 64 {
 		t.Fatalf("a longer key: %v", err)
 	}
-	for _, v := range []string{"AUDIT_EXPORT_FROM", "AUDIT_WEBHOOK_URL", "AUDIT_SYSLOG_URL", "AUDIT_STDOUT"} {
+	for _, v := range []string{"AUDIT_WEBHOOK_URL", "AUDIT_SYSLOG_URL"} {
 		if s, err := auditExportSettingsOf(map[string]string{v: "x"}); err != nil || !s.configured || s.retention {
 			t.Errorf("%s: %+v %v", v, s, err)
+		}
+	}
+	// AUDIT_STDOUT on or off, AUDIT_EXPORT_FROM start or unset.
+	for env, want := range map[string][2]bool{"AUDIT_STDOUT=on": {true, false}, "AUDIT_STDOUT=off": {false, false}, "AUDIT_EXPORT_FROM=start": {false, true}} {
+		name, value, _ := strings.Cut(env, "=")
+		s, err := auditExportSettingsOf(map[string]string{name: value})
+		if err != nil || s.stdout != want[0] || s.fromStart != want[1] || !s.configured {
+			t.Errorf("%s: %+v %v", env, s, err)
 		}
 	}
 }
@@ -72,6 +80,9 @@ func TestSettingsRefuseABadKeyAndRetention(t *testing.T) {
 		"AUDIT_CHAIN_KEY=" + strings.TrimRight(chainKey, "="): "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
 		"AUDIT_RETENTION=auth.=0":                             "AUDIT_RETENTION: auth.=0: days must be an integer from 1 to 36500",
 		"AUDIT_RETENTION=a=1,,b=2":                            "AUDIT_RETENTION: item 2 is empty",
+		"AUDIT_STDOUT=yes":                                    "AUDIT_STDOUT: must be on or off",
+		"AUDIT_STDOUT=ON":                                     "AUDIT_STDOUT: must be on or off",
+		"AUDIT_EXPORT_FROM=end":                               "AUDIT_EXPORT_FROM: must be start or unset",
 	} {
 		name, value, _ := strings.Cut(env, "=")
 		e := map[string]string{name: value}
@@ -188,6 +199,22 @@ func TestAuditExportWithTheFeature(t *testing.T) {
 	}
 	if b, err := p.Hold(context.Background()); err != nil || b != math.MaxInt64 {
 		t.Fatalf("hold %d %v", b, err)
+	}
+	if got := warnings(t, logs.String()); !slices.Equal(got, []string{msgAuditLapsed}) {
+		t.Fatalf("%v", got)
+	}
+
+	// With AUDIT_STDOUT=on: its job too, every 2 s.
+	// The licence lapsing stops it as the others (no pool: it would fail on any database call).
+	stdoutClock := &stepClock{t: time.Now()}
+	logs.Reset()
+	m = buildAudit(t, map[string]string{"AUDIT_CHAIN_KEY": chainKey, "AUDIT_STDOUT": "on"}, lic, stdoutClock, &logs)
+	if got := jobNames(m); !slices.Equal(got, []string{"audit-seal/5s", "audit-seal-catchup/24h0m0s", "audit-chain-prune/24h0m0s", "audit-export-stdout/2s"}) {
+		t.Fatalf("jobs %v", got)
+	}
+	stdoutClock.set(time.Now().Add(2 * time.Hour))
+	if err := m.Jobs[3].Run(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if got := warnings(t, logs.String()); !slices.Equal(got, []string{msgAuditLapsed}) {
 		t.Fatalf("%v", got)
