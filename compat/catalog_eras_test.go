@@ -61,14 +61,14 @@ func erasExpectVersion(t *testing.T, s *harness.Stack, v catalogView, decidedVer
 	t.Helper()
 	if s.Fixed(harness.DevMCP2026) {
 		if v.ProtocolVersion == nil || *v.ProtocolVersion != decidedVersion {
-			t.Fatalf("protocolVersion %v, want %q", deref(v.ProtocolVersion), decidedVersion)
+			t.Fatalf("protocolVersion %v, want %q", erasDeref(v.ProtocolVersion), decidedVersion)
 		}
 	} else if v.ProtocolVersion != nil {
 		t.Fatalf("protocolVersion %q: the reference has no such field", *v.ProtocolVersion)
 	}
 }
 
-func deref(p *string) string {
+func erasDeref(p *string) string {
 	if p == nil {
 		return "<absent>"
 	}
@@ -110,6 +110,11 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		if methods := erasMethods(up); !slices.Contains(methods, "initialize") || slices.Contains(methods, "server/discover") {
 			t.Fatalf("the call's requests %v: a classic call, the era known (no new probe)", methods)
 		}
+		for _, r := range up.Requests() {
+			if r.Header.Get("Mcp-Method") != "" || r.Header.Get("MCP-Protocol-Version") == "2026-07-28" {
+				t.Fatalf("a classic request %q carries a modern header: Mcp-Method %q, MCP-Protocol-Version %q", r.Method, r.Header.Get("Mcp-Method"), r.Header.Get("MCP-Protocol-Version"))
+			}
+		}
 		erasExpectVersion(t, s, v, "2025-11-25")
 	})
 
@@ -149,7 +154,7 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		if !decided {
 			// The reference's initialize is refused with 400: the sync fails as an unreachable upstream.
 			if v.ToolCount != 0 || v.LastSyncError == nil || *v.LastSyncError != catalogMsgUnreachable || v.ProtocolVersion != nil {
-				t.Fatalf("reference: toolCount %d, lastSyncError %q, protocolVersion %v, want 0 tools and %q", v.ToolCount, v.syncError(), deref(v.ProtocolVersion), catalogMsgUnreachable)
+				t.Fatalf("reference: toolCount %d, lastSyncError %q, protocolVersion %v, want 0 tools and %q", v.ToolCount, v.syncError(), erasDeref(v.ProtocolVersion), catalogMsgUnreachable)
 			}
 			if methods := erasMethods(up); len(methods) == 0 || methods[0] != "initialize" || slices.Contains(methods, "server/discover") {
 				t.Fatalf("reference: requests %v", methods)
@@ -176,7 +181,7 @@ func TestCatalogUpstreamEras(t *testing.T) {
 			// The cached modern call is refused, one server/discover finds the classic era and the
 			// call is sent again in it.
 			discover := slices.Index(methods, "server/discover")
-			if n := countOf(methods, "server/discover"); n != 1 || discover < 1 || methods[0] != "tools/call" ||
+			if n := erasCountOf(methods, "server/discover"); n != 1 || discover < 1 || methods[0] != "tools/call" ||
 				!slices.Contains(methods[discover:], "initialize") || methods[len(methods)-1] != "tools/call" {
 				t.Fatalf("the call's requests %v, want the refused modern tools/call, one server/discover, initialize, tools/call", methods)
 			}
@@ -243,7 +248,7 @@ func TestCatalogUpstreamEras(t *testing.T) {
 	})
 }
 
-func countOf(list []string, s string) int {
+func erasCountOf(list []string, s string) int {
 	n := 0
 	for _, x := range list {
 		if x == s {

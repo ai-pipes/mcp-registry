@@ -241,6 +241,14 @@ func createHandOverServer(t *testing.T, p *handOverPeople) *handOverServer {
 func checkHandOverServer(t *testing.T, s *harness.Stack, p *handOverPeople, h *handOverServer) {
 	t.Helper()
 	got := catalogGet(t, p.admin, h.slug)
+	if s.Fixed(harness.DevMCP2026) {
+		// The version is written by the at-start catalog sync, which the scheduler runs after the
+		// listener opens: wait for it (the reference branch below is unchanged).
+		harness.EventuallyWithin(t, "the at-start sync stores the protocol version", afterRestartLimit, func() bool {
+			got = catalogGet(t, p.admin, h.slug)
+			return got.ProtocolVersion != nil
+		})
+	}
 	// The image that starts synchronises every server at once (the scheduler), so the time moves
 	// forward; the rest of the view is what the other image left.
 	if got.LastSyncAt == nil || got.syncedAt(t).Before(h.view.syncedAt(t)) {
@@ -251,7 +259,7 @@ func checkHandOverServer(t *testing.T, s *harness.Stack, p *handOverPeople, h *h
 	// the reference left without one; the reference shows none.
 	if s.Fixed(harness.DevMCP2026) {
 		if got.ProtocolVersion == nil || *got.ProtocolVersion != "2026-07-28" {
-			t.Fatalf("protocolVersion after the start's sync: %v, want 2026-07-28", deref(got.ProtocolVersion))
+			t.Fatalf("protocolVersion after the start's sync: %v, want 2026-07-28", erasDeref(got.ProtocolVersion))
 		}
 		got.ProtocolVersion, h.view.ProtocolVersion = nil, nil
 	}
