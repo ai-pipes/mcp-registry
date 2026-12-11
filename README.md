@@ -765,6 +765,10 @@ An admin sees the version in use on the server's page, in the row **MCP protocol
 
 In the new era the gateway sets the headers `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` itself, and its values win over an auth header of the same name. A server whose auth header is named `Mcp-Method`, `Mcp-Name` or `Mcp-Param-*` therefore loses that credential header towards a new-era upstream: edit the server and give the header another name (the names are refused for new servers and for edits that change the header). A tool whose schema carries an invalid `x-mcp-header` annotation is left out of the catalog in the new era, and the synchronisation lists it as skipped.
 
+**Tool-list changes.** When an upstream announces `tools.listChanged` at a synchronisation, the replica that leads keeps one change stream open to it (`subscriptions/listen` in the new era, the session's event stream in the classic one) and synchronises the server about 10 seconds after the upstream reports a change, so new or changed tools appear without waiting for `SYNC_INTERVAL_HOURS` or pressing Sync. The synchronisation is the scheduler's (audit `server.sync` with `via: scheduler`, written only when something changed); its `catalog sync` log record carries `via: list_changed`. An upstream that refuses the credential, answers 401 or offers no stream is not watched until its next successful synchronisation; a broken stream is reopened after 5 seconds, doubling to 5 minutes. Every synchronisation and every edit reopens the stream once. `UPSTREAM_WATCH=off` turns it off.
+
+**Trace context.** An agent that sends a W3C trace context (`traceparent` and `tracestate`, in the `_meta` of a `2026-07-28` request or as HTTP headers) has it forwarded to the upstream of its `call_tool`: as headers in both eras and in `_meta` in the new one. `baggage` is never forwarded, an invalid `traceparent` is dropped, and a synchronisation sends none. The access log record of the request and the records of a failed call name its `traceId`. `traceparent`, `tracestate` and `baggage` cannot be chosen as a server's auth header name.
+
 ## Operations
 
 ### CLI

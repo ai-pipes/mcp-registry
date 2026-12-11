@@ -26,6 +26,11 @@ type UpstreamOptions struct {
 	RequireHeader [2]string // name and exact value; any request without it gets 401
 	PageSize      int       // tools per tools/list page; 0 = one page
 	Era           Era       // the protocol eras the upstream speaks; zero = EraDual
+	// ListChanged announces tools.listChanged and serves the change streams itself: a 2026-07-28
+	// subscriptions/listen (acknowledged with toolsListChanged) and a classic GET event stream;
+	// NotifyToolsChanged writes on every open one. Without it the tools capability says no
+	// listChanged (the SDK would infer true) and GET is the SDK's.
+	ListChanged bool
 }
 
 // Era is the set of MCP protocol eras a fake upstream speaks.
@@ -80,6 +85,8 @@ type Upstream struct {
 	results     map[string]*mcp.CallToolResult
 	rawResults  map[string]json.RawMessage
 	era         Era
+	listChanged bool
+	streams     map[chan struct{}]bool
 	calls       []Call
 	requests    []Request
 	listReqs    int
@@ -100,7 +107,7 @@ func StartUpstream(t *testing.T, o UpstreamOptions) *Upstream {
 // compat/e2e): it returns the error instead of failing the test, and registers the stop with
 // cleanup (pass t.Cleanup).
 func StartUpstreamE(cleanup func(func()), o UpstreamOptions) (*Upstream, error) {
-	u := &Upstream{tools: append([]Tool(nil), o.Tools...), pageSize: o.PageSize, require: o.RequireHeader, era: o.Era}
+	u := &Upstream{tools: append([]Tool(nil), o.Tools...), pageSize: o.PageSize, require: o.RequireHeader, era: o.Era, listChanged: o.ListChanged}
 	u.sdk = mcp.NewStreamableHTTPHandler(u.newServer, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,           // every request sees the current tools
 		DisableLocalhostProtection: true,           // the Host is host.docker.internal
@@ -179,6 +186,75 @@ func (u *Upstream) SetRawResult(tool string, raw json.RawMessage) {
 		}
 		u.rawResults[tool] = append(json.RawMessage(nil), raw...)
 	})
+}
+
+// NotifyToolsChanged writes notifications/tools/list_changed on every open change stream.
+func (u *Upstream) NotifyToolsChanged() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for c := range u.streams {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Streams is the number of change streams open now.
+func (u *Upstream) Streams() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.streams)
+}
+
+func (u *Upstream) announces() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.listChanged
+}
+
+// listChangedEvent is the notification a change stream carries.
+const listChangedEvent = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n"
+
+// stream serves one change stream until the client leaves: a subscriptions/listen stream starts
+// with its acknowledgment (the request's filter granted when it asks for toolsListChanged), a GET
+// stream with nothing.
+func (u *Upstream) stream(w http.ResponseWriter, r *http.Request, rpc rpcRequest) {
+	c := make(chan struct{}, 8)
+	u.mu.Lock()
+	if u.streams == nil {
+		u.streams = map[chan struct{}]bool{}
+	}
+	u.streams[c] = true
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		delete(u.streams, c)
+		u.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	if rpc.Method == "subscriptions/listen" {
+		ack, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+			"params": map[string]any{
+				"notifications": map[string]any{"toolsListChanged": true},
+				"_meta":         map[string]any{"io.modelcontextprotocol/subscriptionId": rpc.ID},
+			},
+		})
+		_, _ = io.WriteString(w, "data: "+string(ack)+"\n\n")
+	}
+	w.(http.Flusher).Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-c:
+			_, _ = io.WriteString(w, listChangedEvent)
+			w.(http.Flusher).Flush()
+		}
+	}
 }
 
 // SetEra changes the eras the upstream speaks from now on. Reset does not touch it.
@@ -289,6 +365,10 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad Request: Unsupported protocol version", http.StatusBadRequest)
 		return
 	}
+	if u.announces() && (rpc.Method == "subscriptions/listen" || r.Method == http.MethodGet) {
+		u.stream(w, r, rpc)
+		return
+	}
 	if delay > 0 && (rpc.Method == "tools/list" || rpc.Method == "tools/call") {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -392,9 +472,16 @@ func writeSized(w http.ResponseWriter, id json.RawMessage, size int, chunked boo
 func (u *Upstream) newServer(*http.Request) *mcp.Server {
 	u.mu.Lock()
 	tools := append([]Tool(nil), u.tools...)
-	pageSize := u.pageSize
+	pageSize, listChanged := u.pageSize, u.listChanged
 	u.mu.Unlock()
-	s := mcp.NewServer(&mcp.Implementation{Name: "fake-upstream", Version: "1.0.0"}, &mcp.ServerOptions{PageSize: pageSize})
+	// Tools when there are any (as the SDK infers), with tools.listChanged only for an upstream that
+	// serves change streams (the SDK would infer true). The SDK's inferred logging capability is
+	// gone with these options; the gateway never reads it.
+	caps := &mcp.ServerCapabilities{}
+	if len(tools) > 0 || listChanged {
+		caps.Tools = &mcp.ToolCapabilities{ListChanged: listChanged}
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "fake-upstream", Version: "1.0.0"}, &mcp.ServerOptions{PageSize: pageSize, Capabilities: caps})
 	for _, t := range tools {
 		s.AddTool(toSDK(t), u.handleCall)
 	}
