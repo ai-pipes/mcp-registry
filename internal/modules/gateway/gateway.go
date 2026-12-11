@@ -37,6 +37,8 @@ type (
 	ArgsCheck = app.ArgsCheck
 	// SecretComparer compares two secrets in constant time.
 	SecretComparer = app.SecretComparer
+	// Envelopes is app.Envelopes.
+	Envelopes = app.Envelopes
 	// ConcurrencyLimiter caps a person's calls in flight (nil in Deps: no cap).
 	ConcurrencyLimiter = app.ConcurrencyLimiter
 	// CallLog is the call log store.
@@ -77,6 +79,18 @@ const (
 	OutcomeDeniedQuota           = domain.OutcomeDeniedQuota
 	OutcomeDeniedNeedsConnection = domain.OutcomeDeniedNeedsConnection
 	OutcomeDeniedExpired         = domain.OutcomeDeniedExpired
+	OutcomeInputRequired         = domain.OutcomeInputRequired
+	OutcomeTask                  = domain.OutcomeTask
+	OutcomeCancelled             = domain.OutcomeCancelled
+)
+
+// EnvelopePurpose says what a sealed envelope is for.
+type EnvelopePurpose = domain.EnvelopePurpose
+
+// The envelope purposes.
+const (
+	PurposeInput = domain.PurposeInput
+	PurposeTask  = domain.PurposeTask
 )
 
 // DefaultCallsLimit is the page size of the call log when the caller names none.

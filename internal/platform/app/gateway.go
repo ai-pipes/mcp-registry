@@ -41,6 +41,9 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 		Clock:       rt.Clock,
 		Logger:      rt.Logger,
 		Secrets:     gwinfra.ConstantTimeSecrets{},
+		// The process's SecretBox: an envelope sealed before a SECRETS_KEY rotation still opens
+		// while SECRETS_KEY_OLD is set.
+		Envelopes: gwinfra.NewEnvelopes(rt.Box),
 		// The links in the agent's texts: `PUBLIC_URL` without trailing slashes (a path is kept).
 		PublicURL:        strings.TrimRight(rt.Config.PublicURL, "/"),
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
