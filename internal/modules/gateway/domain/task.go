@@ -82,20 +82,17 @@ func (h TaskHandle) Accepts(now time.Time, userID string) bool {
 }
 
 // TaskExpiry is when a handle issued at created stops being honoured: the upstream's ttlMs, at most
-// MaxTaskTTL; no ttlMs (null, unlimited) is MaxTaskTTL.
+// MaxTaskTTL; no ttlMs (null, unlimited) or a negative one is MaxTaskTTL. The bound is compared in
+// milliseconds before any conversion, so no ttlMs overflows the duration.
 func TaskExpiry(created time.Time, ttlMs *int64) time.Time {
-	ttl := MaxTaskTTL
-	if ttlMs != nil && time.Duration(*ttlMs)*time.Millisecond < MaxTaskTTL {
-		ttl = time.Duration(*ttlMs) * time.Millisecond
-	}
-	return created.Add(ttl)
+	return created.Add(time.Duration(ShownTTL(ttlMs)) * time.Millisecond)
 }
 
 // ShownTTL is the ttlMs shown to the agent (builder-check answer 6): the upstream's, at most
-// MaxTaskTTL; null is MaxTaskTTL.
+// MaxTaskTTL; null or negative is MaxTaskTTL.
 func ShownTTL(ttlMs *int64) int64 {
 	most := MaxTaskTTL.Milliseconds()
-	if ttlMs == nil || *ttlMs > most {
+	if ttlMs == nil || *ttlMs < 0 || *ttlMs > most {
 		return most
 	}
 	return *ttlMs

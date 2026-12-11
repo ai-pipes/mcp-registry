@@ -36,26 +36,38 @@ type InputAnswer struct {
 }
 
 // exchange is what a call knows of its input exchange: the state it came with (nil on a first
-// round) and the binding of a state it may issue.
+// round) and the binding of a state it may issue. The binding's digest is computed only when a
+// state is opened or issued (digested), never for a call that needs neither.
 type exchange struct {
-	prev   *domain.InputState
-	bind   domain.InputState
-	digest bool      // the binding has a digest (the arguments are canonicalizable)
-	now    time.Time // the call's start: a first round's exchange starts then
+	prev     *domain.InputState
+	bind     domain.InputState
+	args     json.RawMessage
+	digested bool      // bind.ArgsDigest is set (the arguments are canonicalizable)
+	now      time.Time // the call's start: a first round's exchange starts then
+}
+
+// withDigest is the exchange with the binding's digest computed; ok false when the arguments
+// cannot be canonicalized (or no envelopes are configured).
+func (x exchange) withDigest(d Deps) (exchange, bool) {
+	if x.digested {
+		return x, true
+	}
+	digest, ok := argsDigest(d, x.bind.Ref, x.args)
+	x.bind.ArgsDigest, x.digested = digest, ok
+	return x, ok
 }
 
 // openExchange judges a retry's state before anything else is done.
 func openExchange(d Deps, c CallToolCommand, args json.RawMessage, now time.Time) (exchange, error) {
 	bind := domain.InputState{UserID: c.Principal.UserID, Via: string(c.Principal.Via), TokenID: c.Principal.TokenID, Ref: c.Ref}
-	digest, ok := argsDigest(d, c.Ref, args)
-	bind.ArgsDigest = digest
-	x := exchange{bind: bind, digest: ok, now: now}
+	x := exchange{bind: bind, args: args, now: now}
 	if !c.RequestState.IsSet() {
 		if c.InputResponses != nil {
 			return exchange{}, ErrInvalidRequestState
 		}
 		return x, nil
 	}
+	x, ok := x.withDigest(d)
 	if d.Envelopes == nil || !ok {
 		return exchange{}, ErrInvalidRequestState
 	}
@@ -64,7 +76,7 @@ func openExchange(d Deps, c CallToolCommand, args json.RawMessage, now time.Time
 		return exchange{}, ErrInvalidRequestState
 	}
 	prev, err := domain.DecodeInputState(payload)
-	if err != nil || !prev.Accepts(now, bind.UserID, bind.Via, bind.TokenID, bind.Ref, bind.ArgsDigest) {
+	if b := x.bind; err != nil || !prev.Accepts(now, b.UserID, b.Via, b.TokenID, b.Ref, b.ArgsDigest) {
 		return exchange{}, ErrInvalidRequestState
 	}
 	x.prev = &prev
@@ -100,22 +112,34 @@ func upstreamOptions(c CallToolCommand, x exchange) kernel.UpstreamCall {
 }
 
 // onInputRequired answers an upstream's input_required result.
-func onInputRequired(d Deps, c CallToolCommand, x exchange, name string, raw json.RawMessage, modern bool) (ended, error) {
+func onInputRequired(d Deps, c CallToolCommand, x exchange, name string, raw json.RawMessage) (ended, error) {
 	refuse := func(text string) (ended, error) { return failed(domain.OutcomeUpstreamError, text), nil }
 	if c.ClientCapabilities == nil {
 		return refuse(domain.TextInputLegacyAgent(name))
 	}
 	ir, ok := domain.ParseInputRequired(raw)
-	if !modern || !ok || !domain.InputRequestsAllowed(ir.InputRequests, c.ClientCapabilities) || d.Envelopes == nil || !x.digest {
+	if !ok || !domain.InputRequestsAllowed(ir.InputRequests, c.ClientCapabilities) || d.Envelopes == nil {
 		return refuse(domain.TextInputUnsupported(name))
 	}
-	if domain.RoundOf(x.prev) >= domain.MaxInputRounds {
+	// At most MaxInputRounds answers are relayed; the round after the last is stopped.
+	if domain.RoundOf(x.prev) > domain.MaxInputRounds {
 		return refuse(domain.TextInputKeptAsking(name))
+	}
+	x, ok = x.withDigest(d)
+	if !ok {
+		// arguments RFC 8785 cannot canonicalize (a lone surrogate, a number past a double): no
+		// state can bind them
+		return refuse(domain.TextInputUnsupported(name))
 	}
 	next := domain.NextInputState(x.prev, x.now, x.bind, ir.UpstreamState)
 	env, err := d.Envelopes.Seal(domain.PurposeInput, next.Encode())
 	if err != nil {
 		return ended{}, err
+	}
+	if len(env.Reveal()) > domain.MaxEnvelopeChars {
+		// The upstream's state is bounded raw; its JSON escaping and the base64 can still pass the
+		// bound a retry is refused at: answer as for an oversized state, not with a dead envelope.
+		return refuse(domain.TextInputUnsupported(name))
 	}
 	return ended{outcome: domain.OutcomeInputRequired, input: &InputAnswer{InputRequests: ir.InputRequests, RequestState: env}}, nil
 }

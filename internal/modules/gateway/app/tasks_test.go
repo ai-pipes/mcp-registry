@@ -105,7 +105,6 @@ func TestTaskWithoutTheDeclaredExtensionIsATransportFailure(t *testing.T) {
 		envs bool
 	}{
 		"not declared":   {modernCaps(), modernStep(created), true},
-		"classic era":    {taskCaps(), okResult(created), true},
 		"malformed":      {taskCaps(), modernStep(`{"resultType":"task","taskId":"","status":"working","createdAt":"c","lastUpdatedAt":"l"}`), true},
 		"no envelopes":   {taskCaps(), modernStep(created), false},
 		"classic client": {nil, modernStep(created), true},

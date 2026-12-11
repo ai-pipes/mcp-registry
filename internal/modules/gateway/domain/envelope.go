@@ -33,7 +33,8 @@ const (
 	// InputExchangeTTL is how long an input exchange lasts from its first round (builder-check
 	// answer 1: fixed at the first round, never extended).
 	InputExchangeTTL = 10 * time.Minute
-	// MaxInputRounds is the most rounds of one call_tool; an upstream still asking after it is stopped.
+	// MaxInputRounds is the most input_required answers relayed to the agent in one call_tool; an
+	// upstream still asking in the round after the last is stopped.
 	MaxInputRounds = 10
 	// MaxUpstreamRequestState bounds the upstream's own requestState the gateway keeps, in bytes.
 	MaxUpstreamRequestState = 64 * 1024
@@ -106,10 +107,11 @@ func DecodeInputState(b []byte) (InputState, error) {
 }
 
 // Accepts covers: a retry is accepted only from the same person over the same token or chain, for
-// the same tool and arguments, before the exchange expires and while another round is allowed.
+// the same tool and arguments, before the exchange expires, for a state the gateway can have issued
+// (rounds 1 to MaxInputRounds; the retry of the last may still finish, never ask again).
 func (s InputState) Accepts(now time.Time, userID, via, tokenID, ref, digest string) bool {
 	return s.UserID == userID && s.Via == via && s.TokenID == tokenID && s.Ref == ref && s.ArgsDigest == digest &&
-		now.Before(s.ExpiresAt) && s.Round >= 1 && s.Round < MaxInputRounds
+		now.Before(s.ExpiresAt) && s.Round >= 1 && s.Round <= MaxInputRounds
 }
 
 // NextInputState is the state issued after a round that asked for input: the first round starts

@@ -2,10 +2,12 @@ package app_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +23,10 @@ type fakeEnvelopes struct {
 	mu      sync.Mutex
 	sealed  map[string]sealedEnvelope
 	sealErr error
+	// realSize pads an envelope to the length the real one has: base64url of the version and
+	// purpose bytes and the AES-GCM seal (12-byte nonce, 16-byte tag) of the payload.
+	realSize bool
+	digests  int
 }
 
 type sealedEnvelope struct {
@@ -38,6 +44,9 @@ func (f *fakeEnvelopes) Seal(p domain.EnvelopePurpose, payload []byte) (kernel.S
 		f.sealed = map[string]sealedEnvelope{}
 	}
 	id := fmt.Sprintf("env-%d", len(f.sealed)+1)
+	if f.realSize {
+		id += strings.Repeat("~", max(0, base64.RawURLEncoding.EncodedLen(2+12+len(payload)+16)-len(id)))
+	}
 	f.sealed[id] = sealedEnvelope{p, append([]byte(nil), payload...)}
 	return kernel.NewSecret(id), nil
 }
@@ -56,7 +65,10 @@ func (f *fakeEnvelopes) Open(p domain.EnvelopePurpose, env kernel.Secret) ([]byt
 }
 
 // Digest is a stand-in (FNV-1a): the tests need only that equal input digests equal.
-func (*fakeEnvelopes) Digest(b []byte) string {
+func (f *fakeEnvelopes) Digest(b []byte) string {
+	f.mu.Lock()
+	f.digests++
+	f.mu.Unlock()
 	h := fnv.New64a()
 	_, _ = h.Write(b)
 	return fmt.Sprintf("%016x", h.Sum64())
@@ -194,7 +206,8 @@ func TestRetryRefusals(t *testing.T) {
 		"other ref":                  {Ref: "gitea.other", Arguments: args, RequestState: good},
 		"other arguments":            {Arguments: json.RawMessage(`{"a":2}`), RequestState: good},
 		"expired":                    {Arguments: args, RequestState: reseal(func(c *domain.InputState) { c.ExpiresAt = epoch })},
-		"round 10":                   {Arguments: args, RequestState: reseal(func(c *domain.InputState) { c.Round = domain.MaxInputRounds })},
+		"round 11":                   {Arguments: args, RequestState: reseal(func(c *domain.InputState) { c.Round = domain.MaxInputRounds + 1 })},
+		"lone surrogate":             {Arguments: json.RawMessage(`{"a":"\ud800"}`), RequestState: good},
 		"task purpose":               {Arguments: args, RequestState: task},
 		"garbage":                    {Arguments: args, RequestState: kernel.NewSecret("nope")},
 		"responses, no state":        {Arguments: args, InputResponses: json.RawMessage(`{}`)},
@@ -215,11 +228,13 @@ func TestRetryRefusals(t *testing.T) {
 	}
 }
 
-func TestEveryRoundSpendsQuotaAndTheTenthStops(t *testing.T) {
+// At most MaxInputRounds (10) input_required answers are relayed: the tenth is, the eleventh ask
+// is stopped.
+func TestEveryRoundSpendsQuotaTheTenthIsRelayedAndTheEleventhStops(t *testing.T) {
 	h, env := inputHarness()
 	h.up.steps = []upstreamStep{modernStep(elicit)}
 	a, err := h.round(app.CallToolCommand{})
-	for i := 2; i <= domain.MaxInputRounds; i++ {
+	for i := 2; i <= domain.MaxInputRounds+1; i++ {
 		if err != nil || a.InputRequired == nil {
 			t.Fatalf("round %d: %+v %v", i-1, a, err)
 		}
@@ -229,10 +244,11 @@ func TestEveryRoundSpendsQuotaAndTheTenthStops(t *testing.T) {
 		a, err = h.round(app.CallToolCommand{InputResponses: json.RawMessage(`{}`), RequestState: a.InputRequired.RequestState})
 	}
 	if err != nil || a.InputRequired != nil {
-		t.Fatalf("round 10: %+v %v", a, err)
+		t.Fatalf("round 11: %+v %v", a, err)
 	}
 	wantText(t, a.Result, "Gitea kept asking for input; the call was stopped.")
-	if len(h.quota.requests) != domain.MaxInputRounds || len(h.log.entries) != domain.MaxInputRounds || h.log.entries[9].Outcome != domain.OutcomeUpstreamError {
+	rounds := domain.MaxInputRounds + 1
+	if len(h.quota.requests) != rounds || len(h.log.entries) != rounds || h.log.entries[9].Outcome != domain.OutcomeInputRequired || h.log.entries[10].Outcome != domain.OutcomeUpstreamError {
 		t.Fatalf("quota %d rows %d", len(h.quota.requests), len(h.log.entries))
 	}
 }
@@ -241,7 +257,6 @@ func TestUndeclaredOrMalformedInputRequestIsRefused(t *testing.T) {
 	cases := map[string]upstreamStep{
 		"sampling undeclared": modernStep(`{"resultType":"input_required","inputRequests":{"s":{"method":"sampling/createMessage","params":{}}}}`),
 		"neither field":       modernStep(`{"resultType":"input_required"}`),
-		"classic era":         okResult(elicit),
 	}
 	for name, step := range cases {
 		h, _ := inputHarness()
@@ -283,5 +298,87 @@ func TestTheRetryAfterA401CarriesTheSameOptions(t *testing.T) {
 	}
 	if len(h.up.calls) != 2 || string(h.up.calls[1].call.ClientCapabilities) != `{"elicitation":{}}` {
 		t.Fatalf("calls %+v", h.up.calls)
+	}
+}
+
+// An upstream state that fits MaxUpstreamRequestState raw but whose sealed envelope would pass
+// MaxEnvelopeChars (JSON escapes every quote) is answered as an oversized state: the agent never
+// gets an envelope its retry would be refused with.
+func TestAStateWhoseEnvelopeWouldBeTooLongIsRefused(t *testing.T) {
+	h, env := inputHarness()
+	env.realSize = true
+	quotes, err := json.Marshal(strings.Repeat(`"`, 60*1024)) // 60 KiB raw, 120 KiB escaped
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.up.steps = []upstreamStep{modernStep(`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":` + string(quotes) + `}`)}
+	a, err := h.round(app.CallToolCommand{})
+	if err != nil || a.InputRequired != nil {
+		t.Fatalf("%+v %v", a, err)
+	}
+	wantText(t, a.Result, "Gitea asked for input your client cannot provide.")
+	h.wantOneRow(t, domain.OutcomeUpstreamError)
+	// the same length of plain letters fits
+	h2, env2 := inputHarness()
+	env2.realSize = true
+	h2.up.steps = []upstreamStep{modernStep(`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":"` + strings.Repeat("a", 60*1024) + `"}`)}
+	if a, err := h2.round(app.CallToolCommand{}); err != nil || a.InputRequired == nil || len(a.InputRequired.RequestState.Reveal()) > domain.MaxEnvelopeChars {
+		t.Fatalf("plain state: %+v %v", a, err)
+	}
+}
+
+// A first round whose arguments RFC 8785 cannot canonicalize (a lone surrogate) cannot be bound to
+// a state: an input request is answered as one the client cannot provide.
+func TestALoneSurrogateInTheArgumentsCannotBeBound(t *testing.T) {
+	h, _ := inputHarness()
+	h.up.steps = []upstreamStep{modernStep(elicit)}
+	a, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{"a":"\ud800"}`)})
+	if err != nil || a.InputRequired != nil {
+		t.Fatalf("%+v %v", a, err)
+	}
+	wantText(t, a.Result, "Gitea asked for input your client cannot provide.")
+	h.wantOneRow(t, domain.OutcomeUpstreamError)
+}
+
+// The digest of the arguments is computed only to issue or open a state, never for a call that
+// needs neither.
+func TestTheDigestIsComputedOnlyWhenNeeded(t *testing.T) {
+	h, env := inputHarness()
+	if _, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{"a":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if env.digests != 0 {
+		t.Fatalf("a plain call computed %d digests", env.digests)
+	}
+	h.up.steps = []upstreamStep{modernStep(elicit)}
+	a, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{"a":1}`)})
+	if err != nil || a.InputRequired == nil || env.digests != 1 {
+		t.Fatalf("issuing: %+v %v, %d digests", a, err, env.digests)
+	}
+	h.up.steps = []upstreamStep{okResult(`{"content":[]}`)}
+	if _, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{"a":1}`), InputResponses: json.RawMessage(`{}`), RequestState: a.InputRequired.RequestState}); err != nil || env.digests != 2 {
+		t.Fatalf("retry: %v, %d digests", err, env.digests)
+	}
+}
+
+// resultType means something only in the 2026-07-28 era: a classic upstream's result that carries
+// one is projected as 2.4.0 did, for a modern agent too.
+func TestAClassicUpstreamsResultTypeIsProjected(t *testing.T) {
+	for name, body := range map[string]string{
+		"input_required": `{"resultType":"input_required","content":[{"type":"text","text":"x"}],"inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":"s"}`,
+		"task":           `{"resultType":"task","content":[{"type":"text","text":"x"}],"taskId":"up-7","status":"working","createdAt":"c","lastUpdatedAt":"l"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := inputHarness()
+			h.up.steps = []upstreamStep{okResult(body)}
+			a, err := h.round(app.CallToolCommand{ClientCapabilities: json.RawMessage(`{"elicitation":{},"extensions":{"io.modelcontextprotocol/tasks":{}}}`)})
+			if err != nil || a.InputRequired != nil || a.Task != nil {
+				t.Fatalf("%+v %v", a, err)
+			}
+			if got := string(a.Result.JSON()); got != `{"content":[{"type":"text","text":"x"}]}` {
+				t.Fatalf("result %s", got)
+			}
+			h.wantOneRow(t, domain.OutcomeOK)
+		})
 	}
 }

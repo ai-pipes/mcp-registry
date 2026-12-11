@@ -33,9 +33,31 @@ func TestCanonicalJSONMatchesRFC8785Fixtures(t *testing.T) {
 }
 
 func TestCanonicalJSONRefusals(t *testing.T) {
-	for _, in := range []string{``, `{`, `1e400`, `-1e999`, `{} {}`, `[1,]`} {
+	for _, in := range []string{
+		``, `{`, `1e400`, `-1e999`, `{} {}`, `[1,]`,
+		// lone surrogates (RFC 8785 refuses them; Go would read each as U+FFFD)
+		`"\ud800"`, `"\udc00"`, `"a\ud83dx"`, `"\ud83d\u0041"`, `{"\udfff":1}`, `["\ud800"]`, `"\uD800\uD800"`,
+		// invalid UTF-8
+		"\"\xff\"", "\"\xed\xa0\x80\"",
+	} {
 		if _, err := domain.CanonicalJSON([]byte(in)); !errors.Is(err, domain.ErrNotCanonicalizable) {
 			t.Errorf("CanonicalJSON(%q): %v, want ErrNotCanonicalizable", in, err)
+		}
+	}
+}
+
+// A paired surrogate escape and a literal U+FFFD are canonical and stay apart.
+func TestCanonicalJSONKeepsPairsAndTheReplacementCharacter(t *testing.T) {
+	for in, want := range map[string]string{
+		`"\ud83d\ude00"`:         "\"\U0001F600\"",
+		`"\uD83D\uDE00x"`:        "\"\U0001F600x\"",
+		`"\ufffd"`:               "\"\uFFFD\"",
+		`"\\ud800"`:              `"\\ud800"`, // an escaped backslash, not an escape
+		`"\u0041\"\ud83d\ude00"`: "\"A\\\"\U0001F600\"",
+	} {
+		got, err := domain.CanonicalJSON([]byte(in))
+		if err != nil || string(got) != want {
+			t.Errorf("CanonicalJSON(%s) = %s, %v; want %s", in, got, err, want)
 		}
 	}
 }

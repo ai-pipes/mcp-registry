@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -41,12 +42,23 @@ func TestTaskExpiryAndShownValues(t *testing.T) {
 	for _, c := range []struct {
 		ttl  *int64
 		want time.Duration
-	}{{nil, week}, {i64(60000), time.Minute}, {i64(0), 0}, {i64(week.Milliseconds() + 1), week}} {
+	}{
+		{nil, week},
+		{i64(60000), time.Minute},
+		{i64(0), 0},
+		{i64(week.Milliseconds() + 1), week},
+		// past the int64 nanoseconds of a duration (about 9.2e15 ms), and the largest: never an overflow
+		{i64(9_300_000_000_000_000), week},
+		{i64(math.MaxInt64), week},
+		// negative is treated as absent
+		{i64(-1), week},
+		{i64(math.MinInt64), week},
+	} {
 		if got := domain.TaskExpiry(now, c.ttl); !got.Equal(now.Add(c.want)) {
 			t.Errorf("TaskExpiry(%v) = %v", c.ttl, got)
 		}
 	}
-	if domain.ShownTTL(nil) != 604800000 || domain.ShownTTL(i64(60000)) != 60000 || domain.ShownTTL(i64(604800001)) != 604800000 {
+	if domain.ShownTTL(nil) != 604800000 || domain.ShownTTL(i64(60000)) != 60000 || domain.ShownTTL(i64(604800001)) != 604800000 || domain.ShownTTL(i64(-5)) != 604800000 {
 		t.Error("ShownTTL")
 	}
 	if domain.ShownPoll(nil) != 1000 || domain.ShownPoll(i64(200)) != 1000 || domain.ShownPoll(i64(5000)) != 5000 {

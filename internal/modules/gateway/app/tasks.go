@@ -48,9 +48,9 @@ type TaskFailure struct {
 // onTaskCreated answers an upstream's CreateTaskResult. It is relayed only to an agent that
 // declared the extension, in the modern era, with envelopes to seal it in; anything else (the
 // upstream answered a task it was not offered, or a malformed one) is the server unavailable.
-func onTaskCreated(d Deps, c CallToolCommand, x exchange, server *catalog.ServerCallTarget, tool string, raw json.RawMessage, modern bool) (ended, error) {
+func onTaskCreated(d Deps, c CallToolCommand, x exchange, server *catalog.ServerCallTarget, tool string, raw json.RawMessage) (ended, error) {
 	state, ok := domain.ParseCreateTaskResult(raw)
-	if !modern || !ok || !domain.TasksDeclared(c.ClientCapabilities) || d.Envelopes == nil {
+	if !ok || !domain.TasksDeclared(c.ClientCapabilities) || d.Envelopes == nil {
 		return failed(domain.OutcomeTransportError, domain.TextTransport(server.Name)), nil
 	}
 	h := domain.TaskHandle{

@@ -228,12 +228,15 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 			return upstreamFailed(ctx, d, server, err)
 		}
 		raw := answer.Result
+		// resultType means something only in the 2026-07-28 era: a classic upstream's result is
+		// projected as 2.4.0 did, whatever members it carries.
 		switch {
+		case !answer.Modern:
 		case domain.IsInputRequired(raw):
-			res, err := onInputRequired(d, c, x, server.Name, raw, answer.Modern)
+			res, err := onInputRequired(d, c, x, server.Name, raw)
 			return res, false, err
 		case domain.ResultTypeOf(raw) == domain.ResultTypeTask:
-			res, err := onTaskCreated(d, c, x, server, tool.Name, raw, answer.Modern)
+			res, err := onTaskCreated(d, c, x, server, tool.Name, raw)
 			return res, false, err
 		}
 		projected, perr := domain.ProjectUpstreamResult(raw)

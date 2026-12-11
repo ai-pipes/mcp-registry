@@ -35,10 +35,16 @@ func TestInputStateRoundTripAndAccepts(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	// The gateway issues states up to round MaxInputRounds; the retry of the last is still
+	// accepted (it may finish), a later round never was issued.
 	last := got
 	last.Round = domain.MaxInputRounds
+	if !last.Accepts(now, "u1", "token", "t1", "s.echo", "d1") {
+		t.Fatal("round 10 refused")
+	}
+	last.Round = domain.MaxInputRounds + 1
 	if last.Accepts(now, "u1", "token", "t1", "s.echo", "d1") {
-		t.Fatal("round 10 accepted")
+		t.Fatal("round 11 accepted")
 	}
 	noState := domain.NextInputState(nil, now, bind, kernel.Secret{})
 	if d, _ := domain.DecodeInputState(noState.Encode()); d.UpstreamState.IsSet() {

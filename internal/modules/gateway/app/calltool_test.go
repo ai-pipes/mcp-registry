@@ -870,7 +870,7 @@ func TestCallPassesTheStoredProtocolAndTheToolSchema(t *testing.T) {
 func TestClassicAgentGetsTheLegacyText(t *testing.T) {
 	h := newHarness()
 	h.cat.servers["gitea"].DailyLimit = ip(5)
-	h.up.steps = []upstreamStep{okResult(`{"resultType":"input_required","content":[{"type":"text","text":"x"}],"inputRequests":{}}`)}
+	h.up.steps = []upstreamStep{modernStep(`{"resultType":"input_required","content":[{"type":"text","text":"x"}],"inputRequests":{}}`)}
 	res, err := h.call(context.Background(), "gitea.create_issue", `{}`)
 	if err != nil {
 		t.Fatal(err)
