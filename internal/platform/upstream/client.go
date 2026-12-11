@@ -361,7 +361,8 @@ func (e *initializeError) Unwrap() error { return e.err }
 // reprobeTrigger reports whether a failure of the era assumed points at the other era (coordinator
 // ruling 2026-12-11). Modern: the request got a 4xx other than 401 and 429 whose body is no
 // JSON-RPC error (HTML, text, empty, unparsable), or a -32022 whose data.supported names no known
-// modern version. Legacy: initialize got a 400 carrying -32020, -32021 or -32022. Nothing else (a
+// modern version, or HTTP 400 with -32000 (a TypeScript-SDK legacy server's "Server not
+// initialized"; ruling 2). Legacy: initialize got a 400 carrying -32020, -32021 or -32022. Nothing else (a
 // 4xx with another JSON-RPC error, a 429, a 5xx, the deadline, the byte limit, no answer) is.
 func reprobeTrigger(assumed era, err error, op *operation) bool {
 	if op.tooLarge.Load() || op.unauthorized.Load() || op.ctx.Err() != nil {
@@ -372,7 +373,9 @@ func reprobeTrigger(assumed era, err error, op *operation) bool {
 	switch assumed {
 	case eraModern:
 		if isRPC {
-			return code == -32022 && supportedVerdict(data).era != eraModern
+			// -32000 at 400 is the TypeScript SDK's legacy "Server not initialized"
+			return (code == -32022 && supportedVerdict(data).era != eraModern) ||
+				(code == -32000 && status == http.StatusBadRequest)
 		}
 		return status >= 400 && status < 500 && status != http.StatusUnauthorized && status != http.StatusTooManyRequests
 	case eraLegacy:

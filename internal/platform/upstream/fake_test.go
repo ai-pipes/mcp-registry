@@ -84,6 +84,8 @@ type cfg struct {
 	// legacy only: tools/* without the session initialize issued are refused with 400 plain text,
 	// as a stateful legacy server refuses a request that skipped the handshake
 	requireSession bool
+	// with requireSession: the refusal is the TypeScript SDK's JSON body (HTTP 400, -32000) instead
+	tsNotInitialized bool
 	// SSE only: tools/call answered with one event carrying an id (a notification), then the
 	// connection is cut, so a client that resumes would follow with a GET and Last-Event-ID
 	cutAfterEvent bool
@@ -412,6 +414,11 @@ func (f *fake) raw(w http.ResponseWriter, status int, contentType, body string) 
 // headers (HeaderMismatch, at 400), or a strict legacy server refusing one without its session.
 func (f *fake) refuseLegacyRequest(w http.ResponseWriter, c cfg, r *http.Request, method string, id json.RawMessage) bool {
 	if c.requireSession && !c.modern && (c.session == "" || r.Header.Get("Mcp-Session-Id") != c.session) {
+		if c.tsNotInitialized {
+			f.raw(w, http.StatusBadRequest, "application/json",
+				`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: Server not initialized"},"id":null}`)
+			return true
+		}
 		f.raw(w, http.StatusBadRequest, "text/plain; charset=utf-8", "Bad Request: no valid session")
 		return true
 	}
