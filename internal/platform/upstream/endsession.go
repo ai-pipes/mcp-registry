@@ -26,8 +26,8 @@ const (
 
 // endSessionOf ends the operation's session, if it got one, in the background; Close waits for it.
 func (c *Client) endSessionOf(url string, op *operation) {
-	session := op.session.Load()
-	if session == nil {
+	session, ok := op.sessionID()
+	if !ok {
 		return
 	}
 	protocol := ""
@@ -38,7 +38,7 @@ func (c *Client) endSessionOf(url string, op *operation) {
 	c.ending.Add(1)
 	go func() {
 		defer c.ending.Done()
-		endSession(rt, url, op.headers, *session, protocol)
+		endSession(rt, url, op.headers, session, protocol)
 	}()
 }
 

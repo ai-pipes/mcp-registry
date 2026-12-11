@@ -29,8 +29,12 @@ type operation struct {
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
-	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go).
-	session atomic.Pointer[kernel.Secret]
+	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
+	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
+	// function whose type parameter has no methods (archtest SecretsIntoEmptyInterfaces).
+	sessionMu sync.Mutex
+	session   kernel.Secret
+	hasSess   bool
 
 	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
 	mu      sync.Mutex
@@ -216,9 +220,8 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == http.StatusUnauthorized {
 		op.unauthorized.Store(true)
 	}
-	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" && op.session.Load() == nil {
-		s := kernel.NewSecret(sid)
-		op.session.CompareAndSwap(nil, &s)
+	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
+		op.noteSession(sid)
 	}
 	if r.Context().Value(replyKey{}) != nil {
 		// An answer to a request of the server is best effort: whatever comes back is read by
@@ -318,4 +321,20 @@ func newHTTPClient(op *operation, inner http.RoundTripper) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// noteSession keeps the first session id the operation was given.
+func (op *operation) noteSession(id string) {
+	op.sessionMu.Lock()
+	defer op.sessionMu.Unlock()
+	if !op.hasSess {
+		op.session, op.hasSess = kernel.NewSecret(id), true
+	}
+}
+
+// sessionID is the session id the operation was given, ok false when none.
+func (op *operation) sessionID() (kernel.Secret, bool) {
+	op.sessionMu.Lock()
+	defer op.sessionMu.Unlock()
+	return op.session, op.hasSess
 }
