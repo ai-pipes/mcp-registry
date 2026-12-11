@@ -52,8 +52,9 @@ const (
 
 // Request is an HTTP request the upstream received.
 type Request struct {
-	Method string      // the JSON-RPC method (initialize, tools/list, tools/call...); empty for GET and DELETE
-	Header http.Header // the HTTP request headers
+	Method string          // the JSON-RPC method (initialize, tools/list, tools/call...); empty for GET and DELETE
+	Header http.Header     // the HTTP request headers
+	Params json.RawMessage // the JSON-RPC params as sent; empty when absent
 }
 
 // Call is a tools/call request the upstream received, whatever it answered.
@@ -84,6 +85,8 @@ type Upstream struct {
 	rejecting   bool
 	results     map[string]*mcp.CallToolResult
 	rawResults  map[string]json.RawMessage
+	scripts     map[string][]json.RawMessage // per tool, answered in order, the last repeats
+	scriptN     map[string]int
 	era         Era
 	listChanged bool
 	streams     map[chan struct{}]bool
@@ -287,12 +290,33 @@ func (u *Upstream) Requests() []Request {
 	return out
 }
 
+// ScriptResults makes the successive tools/call of the named tool answer with the raws in order,
+// each byte for byte as SetRawResult does; the last one repeats. No raws restores the echo. It
+// wins over SetRawResult. Reset clears it.
+func (u *Upstream) ScriptResults(tool string, raws ...json.RawMessage) {
+	u.set(func() {
+		if u.scripts == nil {
+			u.scripts, u.scriptN = map[string][]json.RawMessage{}, map[string]int{}
+		}
+		delete(u.scriptN, tool)
+		if len(raws) == 0 {
+			delete(u.scripts, tool)
+			return
+		}
+		script := make([]json.RawMessage, len(raws))
+		for i, r := range raws {
+			script[i] = append(json.RawMessage(nil), r...)
+		}
+		u.scripts[tool] = script
+	})
+}
+
 // Reset clears every failure mode and the recorded requests; the tools stay.
 func (u *Upstream) Reset() {
 	u.set(func() {
 		u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked = 0, "", 0, 0, false
 		u.rejecting, u.rejectCode, u.rejectMsg = false, 0, ""
-		u.results, u.rawResults = nil, nil
+		u.results, u.rawResults, u.scripts, u.scriptN = nil, nil, nil, nil
 		u.calls, u.requests, u.listReqs = nil, nil, 0
 	})
 }
@@ -322,9 +346,13 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var rpc rpcRequest
 	_ = json.Unmarshal(raw, &rpc) // a GET or DELETE has no JSON body: Method stays empty
+	var envelope struct {
+		Params json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(raw, &envelope)
 
 	u.mu.Lock()
-	u.requests = append(u.requests, Request{Method: rpc.Method, Header: r.Header.Clone()})
+	u.requests = append(u.requests, Request{Method: rpc.Method, Header: r.Header.Clone(), Params: envelope.Params})
 	switch rpc.Method {
 	case "tools/list":
 		u.listReqs++
@@ -334,6 +362,11 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	require, failStatus, redirectTo, delay, size, chunked := u.require, u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked
 	rejecting, rejectCode, rejectMsg := u.rejecting, u.rejectCode, u.rejectMsg
 	era, raw := u.era, u.rawResults[rpc.Params.Name]
+	if script := u.scripts[rpc.Params.Name]; rpc.Method == "tools/call" && len(script) > 0 {
+		n := u.scriptN[rpc.Params.Name]
+		raw = script[min(n, len(script)-1)]
+		u.scriptN[rpc.Params.Name] = n + 1
+	}
 	u.mu.Unlock()
 
 	if require[0] != "" && r.Header.Get(require[0]) != require[1] {

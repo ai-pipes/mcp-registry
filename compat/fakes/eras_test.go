@@ -116,6 +116,32 @@ func TestUpstreamSetRawResultAnswersByteForByte(t *testing.T) {
 	}
 }
 
+func TestUpstreamScriptResultsAnswersInOrderAndRecordsParams(t *testing.T) {
+	u := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})
+	first, second := `{"resultType":"input_required","requestState":"s1"}`, `{"content":[]}`
+	u.SetRawResult("echo", json.RawMessage(`{"content":[{"type":"text","text":"raw"}]}`))
+	u.ScriptResults("echo", json.RawMessage(first), json.RawMessage(second))
+	for i, want := range []string{first, second, second} {
+		status, _, body := send(t, "POST", u.URL, rpcCallEcho, modern("tools/call", "echo")...)
+		if w := `{"jsonrpc":"2.0","id":7,"result":` + want + `}`; status != 200 || body != w {
+			t.Fatalf("call %d: %d %s, want %s", i, status, body, w)
+		}
+	}
+	reqs := u.Requests()
+	if len(reqs) == 0 || !strings.Contains(string(reqs[0].Params), `"name":"echo"`) {
+		t.Fatalf("params not recorded: %+v", reqs)
+	}
+	u.ScriptResults("echo")
+	if _, _, body := send(t, "POST", u.URL, rpcCallEcho, modern("tools/call", "echo")...); !strings.Contains(body, `"raw"`) {
+		t.Fatalf("after clearing the script: %s", body)
+	}
+	u.ScriptResults("echo", json.RawMessage(first))
+	u.Reset()
+	if _, _, body := send(t, "POST", u.URL, rpcCallEcho, modern("tools/call", "echo")...); strings.Contains(body, "input_required") {
+		t.Fatalf("after Reset: %s", body)
+	}
+}
+
 func containsAny(list []any, want string) bool {
 	for _, v := range list {
 		if v == want {

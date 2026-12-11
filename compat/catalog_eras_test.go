@@ -6,7 +6,8 @@ package compat_test
 // under test detects the era of each upstream with server/discover, speaks 2026-07-28 to a modern
 // one and the classic protocol to a legacy one, stores the version at sync (ServerView
 // protocolVersion), re-probes when a cached era stops working, mirrors x-mcp-header arguments
-// into Mcp-Param-* headers and answers an input_required result with a text. The reference (2.4.0)
+// into Mcp-Param-* headers and answers an input_required result for a classic agent with a text
+// (the relay to a modern agent is TestGatewayInputRelay). The reference (2.4.0)
 // speaks only the classic protocol (initialize) and shows no version. Each decided branch has the
 // reference's beside it.
 
@@ -236,7 +237,7 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		delete(got, "_meta")
 		rows := gwOutcomes(gwRows(t, s, v.Slug))
 		if decided {
-			want := map[string]any{"content": []any{map[string]any{"type": "text", "text": name + " asked for user input, which the gateway does not support yet."}}, "isError": true}
+			want := map[string]any{"content": []any{map[string]any{"type": "text", "text": name + " asked for user input, which your client's protocol version does not support."}}, "isError": true}
 			if !reflect.DeepEqual(got, want) || !slices.Equal(rows, []string{"upstream_error"}) {
 				t.Fatalf("result %v (call log %v), want %v and [upstream_error]", got, rows, want)
 			}
