@@ -345,3 +345,60 @@ func TestAuditNamesTheMetadataURL(t *testing.T) {
 		}
 	}
 }
+
+// fakeWarnLog records the warn records.
+type fakeWarnLog struct{ records [][]any }
+
+func (l *fakeWarnLog) Warn(msg string, args ...any) {
+	l.records = append(l.records, append([]any{msg}, args...))
+}
+
+// An unusable document is logged once per fetch the URL budget allowed (so at most once per URL per
+// minute), with the client_id's host and the reason label only: never the body, the address or the
+// whole URL.
+func TestAnUnusableDocumentIsLoggedOncePerAllowedFetch(t *testing.T) {
+	for _, c := range []struct {
+		name, reason string
+		set          func(*fakeFetcher)
+	}{
+		{"fetch error", "timeout", func(x *fakeFetcher) { x.Err = app.FetchError{Reason: "timeout"} }},
+		{"refused document", "invalid_document", func(x *fakeFetcher) { x.Body = `{"secret-body":1}` }},
+		{"another error", "error", func(x *fakeFetcher) { x.Err = errors.New("dial [::1]:443 refused") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCIMDFixture()
+			log := &fakeWarnLog{}
+			f.Deps.Logger = log
+			c.set(f.Fetcher)
+			_, err := f.authorize(cimdRedirect)
+			wantInvalidClientPage(t, err)
+			want := []any{"oauth: client metadata document unusable", "clientHost", "app.example.com:8443", "reason", c.reason}
+			if len(log.records) != 1 || len(log.records[0]) != len(want) {
+				t.Fatalf("records %v", log.records)
+			}
+			for i := range want {
+				if log.records[0][i] != want[i] {
+					t.Fatalf("record %v, want %v", log.records[0], want)
+				}
+			}
+			// The URL budget refuses the next fetch within the minute: nothing fetched, nothing logged.
+			f.URLs.Deny = true
+			_, err = f.authorize(cimdRedirect)
+			wantInvalidClientPage(t, err)
+			if len(log.records) != 1 || len(f.Fetcher.URLs) != 1 {
+				t.Fatalf("records %v, fetches %d", log.records, len(f.Fetcher.URLs))
+			}
+		})
+	}
+	// A usable document logs nothing; no logger is fine too.
+	f := newCIMDFixture()
+	log := &fakeWarnLog{}
+	f.Deps.Logger = log
+	if _, err := f.authorize(cimdRedirect); err != nil || len(log.records) != 0 {
+		t.Fatalf("err %v, records %v", err, log.records)
+	}
+	f = newCIMDFixture()
+	f.Fetcher.Err = app.FetchError{Reason: "status"}
+	_, err := f.authorize(cimdRedirect)
+	wantInvalidClientPage(t, err)
+}

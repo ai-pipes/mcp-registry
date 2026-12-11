@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -74,6 +75,47 @@ func TestTwoUpsertsOfOneURLKeepOneRow(t *testing.T) {
 	}
 	if n := f.count(t, `select count(*) from identity.oauth_clients where metadata_url = $1`, metadataURL); n != 1 {
 		t.Fatalf("%d rows", n)
+	}
+}
+
+// Two replicas fetch one document at once and the older fetch writes last: the newer document stays,
+// and the older writer gets the stored (newer) row back.
+func TestAnOlderFetchNeverOverwritesANewerOne(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	newer := t0.Add(time.Minute)
+	must(f.a.OAuth.UpsertMetadataClient(ctx, metadataURL, metadataReg(t, "Newer", "https://app.example.com/new"), newer, 5*time.Minute))
+	got := must(f.a.OAuth.UpsertMetadataClient(ctx, metadataURL, metadataReg(t, "Older", "https://app.example.com/old"), t0, time.Hour))
+	if got == nil || got.Name != "Newer" || got.RedirectURIs[0] != "https://app.example.com/new" ||
+		!got.MetadataFetchedAt.Equal(newer) || got.MetadataMaxAge != 5*time.Minute {
+		t.Fatalf("the older write returned %+v", got)
+	}
+	stored := must(f.a.OAuth.FindClientByMetadataURL(ctx, metadataURL))
+	if stored.Name != "Newer" || !stored.MetadataFetchedAt.Equal(newer) {
+		t.Fatalf("stored %+v", stored)
+	}
+	// The same fetch time again (a repeat of one answer) still writes.
+	again := must(f.a.OAuth.UpsertMetadataClient(ctx, metadataURL, metadataReg(t, "Same", "https://app.example.com/new"), newer, 5*time.Minute))
+	if again.Name != "Same" {
+		t.Fatalf("an equal fetch time was dropped: %+v", again)
+	}
+
+	// Many writers at once, each with its own fetch time: the newest one is what stays.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			at := newer.Add(time.Duration(i+1) * time.Second)
+			if _, err := f.a.OAuth.UpsertMetadataClient(ctx, metadataURL, metadataReg(t, fmt.Sprintf("W%d", i), "https://app.example.com/cb"), at, time.Hour); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	final := must(f.a.OAuth.FindClientByMetadataURL(ctx, metadataURL))
+	if final.Name != "W7" || !final.MetadataFetchedAt.Equal(newer.Add(8*time.Second)) {
+		t.Fatalf("after concurrent writers: %+v", final)
 	}
 }
 

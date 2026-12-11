@@ -117,6 +117,9 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		ClientMetadata: idinfra.NewClientMetadataFetcher(),
 		CIMDURLLimiter: pg.CIMDURLLimiter,
 	}
+	if rt.Logger != nil {
+		deps.Logger = rt.Logger
+	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }
 

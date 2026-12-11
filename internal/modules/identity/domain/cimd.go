@@ -60,6 +60,12 @@ func metadataURL(raw string) (*url.URL, bool) {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.Hostname() == "" || u.Path == "" {
 		return nil, false
 	}
+	// A host that is not ASCII (u.Host is decoded, so %D0%B0 counts too) could imitate another one on
+	// the consent page while the fetch goes to its punycode name: refused. Punycode (xn--) is ASCII
+	// and shown as written.
+	if !isASCII(u.Host) {
+		return nil, false
+	}
 	// u.Path is decoded, so %2e%2e is seen as "..".
 	for _, seg := range strings.Split(u.Path, "/") {
 		if seg == "." || seg == ".." {
@@ -67,6 +73,15 @@ func metadataURL(raw string) (*url.URL, bool) {
 		}
 	}
 	return u, true
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // MetadataClientHost is the host (and port, as written) of a metadata document's URL: the consent

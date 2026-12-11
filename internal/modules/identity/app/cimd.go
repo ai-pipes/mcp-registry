@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -80,8 +81,24 @@ func fetchDocument(ctx context.Context, deps Deps, ip, url string) (reg domain.C
 		}
 	}
 	doc, ferr := deps.ClientMetadata.Fetch(ctx, url)
-	if ferr == nil {
-		reg, ferr = domain.NewClientMetadata(url, doc.Body)
+	reason := ""
+	if ferr != nil {
+		reason = "error"
+		var fe FetchError
+		if errors.As(ferr, &fe) {
+			reason = fe.Reason
+		}
+	} else if reg, ferr = domain.NewClientMetadata(url, doc.Body); ferr != nil {
+		reason = "invalid_document"
 	}
-	return reg, domain.MetadataMaxAge(doc.CacheControl), ferr == nil, nil
+	if ferr != nil {
+		// Once per fetch the URL budget allowed, so at most once per URL per minute; the host and the
+		// label only, never the body, the address dialled or the whole URL.
+		if deps.Logger != nil {
+			deps.Logger.Warn("oauth: client metadata document unusable",
+				"clientHost", domain.MetadataClientHost(url), "reason", reason)
+		}
+		return reg, 0, false, nil
+	}
+	return reg, domain.MetadataMaxAge(doc.CacheControl), true, nil
 }

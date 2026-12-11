@@ -455,6 +455,12 @@ type FetchedMetadata struct {
 	CacheControl string
 }
 
+// Logger is where the module writes the operator-facing records it does not return (an unusable
+// client metadata document). *slog.Logger satisfies it.
+type Logger interface {
+	Warn(msg string, args ...any)
+}
+
 // FetchError is a failed fetch of a metadata document; Reason is a label (denied_address, timeout,
 // status, content_type, too_large, transport), never the URL, an address or the body.
 type FetchError struct{ Reason string }
@@ -656,6 +662,8 @@ type Deps struct {
 	ClientMetadata ClientMetadataFetcher
 	// CIMDURLLimiter allows one fetch per document URL per minute (in memory, per process).
 	CIMDURLLimiter RateLimiter
+	// Logger receives the one warn record of an unusable client metadata document; may be nil.
+	Logger Logger
 	// TokenEndpointLimiter counts failed token requests per client IP.
 	TokenEndpointLimiter RateLimiter
 	OIDC                 OIDCProvider

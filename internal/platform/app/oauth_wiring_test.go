@@ -67,7 +67,7 @@ func TestCIMDFollowsMCPOAuth(t *testing.T) {
 			oauthOn("https://gateway.example")(cfg)
 			cfg.MCPOAuth, cfg.MCPOAuthCIMD = c.oauth, c.cimd
 		}, t.TempDir()).w.deps
-		if d.OAuthCIMD != c.want || d.ClientMetadata == nil || d.CIMDURLLimiter == nil || d.CIMDURLLimiter == d.RegisterLimiter {
+		if d.OAuthCIMD != c.want || d.ClientMetadata == nil || d.CIMDURLLimiter == nil || d.CIMDURLLimiter == d.RegisterLimiter || d.Logger == nil {
 			t.Errorf("%s/%s: cimd %v fetcher %v URL limiter %v", c.oauth, c.cimd, d.OAuthCIMD, d.ClientMetadata != nil, d.CIMDURLLimiter != nil)
 		}
 	}

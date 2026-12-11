@@ -66,6 +66,32 @@ func TestClassifyClientID(t *testing.T) {
 	}
 }
 
+// A host that is not ASCII could imitate another one on the consent page (a Cyrillic "а" in
+// "аpple.com") while net/http fetches its punycode name: such a client_id is not a metadata URL.
+// The punycode spelling is allowed and shown as written.
+func TestAMetadataURLHostMustBeASCII(t *testing.T) {
+	for _, raw := range []string{
+		"https://\u0430pple.com/x",
+		"https://%D0%B0pple.com/x",
+		"https://app.\u00e9xample.com/c.json",
+		"https://app.example.com\uff0e/x",
+	} {
+		if got := domain.ClassifyClientID(raw); got != domain.ClientIDUnknown {
+			t.Errorf("ClassifyClientID(%q) = %v, want unknown", raw, got)
+		}
+		if got := domain.MetadataClientHost(raw); got != "" {
+			t.Errorf("MetadataClientHost(%q) = %q, want none", raw, got)
+		}
+	}
+	puny := "https://xn--pple-43d.com/x"
+	if got := domain.ClassifyClientID(puny); got != domain.ClientIDMetadataURL {
+		t.Errorf("ClassifyClientID(%q) = %v, want metadata URL", puny, got)
+	}
+	if got := domain.MetadataClientHost(puny); got != "xn--pple-43d.com" {
+		t.Errorf("punycode host = %q", got)
+	}
+}
+
 func TestMetadataClientHost(t *testing.T) {
 	if got := domain.MetadataClientHost("https://App.example.com:8443/c.json"); got != "App.example.com:8443" {
 		t.Errorf("host = %q", got)
@@ -127,6 +153,8 @@ func TestNewClientMetadataRedirectRules(t *testing.T) {
 	for _, bad := range []string{
 		`["https://app.example.com:8443/cb"]`, `["https://other.example.com/cb"]`, `["http://app.example.com/cb"]`,
 		`["https://app.example.com/cb#f"]`, `["myapp:/cb"]`, `[]`, `"https://app.example.com/cb"`, `[1]`,
+		// A loopback redirect is http only, as at registration: https on a loopback host is refused.
+		`["https://localhost:4711/cb"]`, `["https://127.0.0.1/cb"]`, `["https://[::1]:9/cb"]`,
 		`["https://app.example.com/1","https://app.example.com/2","https://app.example.com/3","https://app.example.com/4","https://app.example.com/5","https://app.example.com/6","https://app.example.com/7","https://app.example.com/8","https://app.example.com/9","https://app.example.com/10","https://app.example.com/11"]`,
 	} {
 		refusedAsInvalidClient(t, "redirect_uris "+bad, cimdDoc(map[string]string{"redirect_uris": bad}))
