@@ -95,6 +95,10 @@ func TestGatewayTasksRelay(t *testing.T) {
 		if rows := gwOutcomes(gwRows(t, s, v.Slug)); !slices.Equal(rows, []string{"ok"}) {
 			t.Fatalf("reference: call log %v, want [ok]", rows)
 		}
+		l := tasksPost(t, led, s, alice.token, "subscriptions/listen", map[string]any{"notifications": map[string]any{"taskIds": []string{"up-7"}}}, nil)
+		if l.Status != 404 || l.Msg.Error == nil || l.Msg.Error.Code != -32601 {
+			t.Fatalf("reference: subscriptions/listen %d %.300s", l.Status, l.Body)
+		}
 		return
 	}
 
@@ -149,6 +153,11 @@ func TestGatewayTasksRelay(t *testing.T) {
 	want := map[string]any{"requiredCapabilities": tasksExtension}
 	if undeclared.Msg.Error == nil || undeclared.Msg.Error.Code != -32021 || !reflect.DeepEqual(undeclared.Msg.Error.Data, any(want)) {
 		t.Fatalf("without the extension: %d %.300s", undeclared.Status, undeclared.Body)
+	}
+	// Task status notifications on subscriptions/listen need the extension too.
+	listen := tasksPost(t, led, s, alice.token, "subscriptions/listen", map[string]any{"notifications": map[string]any{"taskIds": []string{id}}}, nil)
+	if listen.Msg.Error == nil || listen.Msg.Error.Code != -32021 || !reflect.DeepEqual(listen.Msg.Error.Data, any(want)) {
+		t.Fatalf("subscriptions/listen for tasks without the extension: %d %.300s", listen.Status, listen.Body)
 	}
 	if len(tasksUpstream(up)) != 3 {
 		t.Fatalf("a refused request reached the upstream: %v", tasksUpstream(up))
