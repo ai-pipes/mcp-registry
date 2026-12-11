@@ -432,6 +432,40 @@ type OAuthClient struct {
 	// LastGrantedAt is the last time a person allowed it; nil: never (Prune removes it after
 	// domain.UnusedClientTTL).
 	LastGrantedAt *time.Time
+	// MetadataURL is set for a client known by its client ID metadata document: its client_id is
+	// that URL, never ID. "" for a dynamically registered client.
+	MetadataURL string
+	// MetadataFetchedAt and MetadataMaxAge are when the document was last fetched and how long it
+	// stays fresh (domain.MetadataMaxAge); zero for a registered client.
+	MetadataFetchedAt time.Time
+	MetadataMaxAge    time.Duration
+}
+
+// ExternalID is the client_id the client presents: its metadata URL, else its id.
+func (c OAuthClient) ExternalID() string {
+	if c.MetadataURL != "" {
+		return c.MetadataURL
+	}
+	return c.ID
+}
+
+// FetchedMetadata is a client ID metadata document as fetched: its body and Cache-Control header.
+type FetchedMetadata struct {
+	Body         []byte
+	CacheControl string
+}
+
+// FetchError is a failed fetch of a metadata document; Reason is a label (denied_address, timeout,
+// status, content_type, too_large, transport), never the URL, an address or the body.
+type FetchError struct{ Reason string }
+
+func (e FetchError) Error() string { return "client metadata fetch failed: " + e.Reason }
+
+// ClientMetadataFetcher fetches a client ID metadata document (identity's only outbound call to an
+// address an anonymous caller names): never to a private address, no proxy, no redirects, bounded
+// in time and size. Any failure is an error.
+type ClientMetadataFetcher interface {
+	Fetch(ctx context.Context, url string) (FetchedMetadata, error)
 }
 
 // OAuthRequest is a started authorization (/oauth/authorize) waiting for the person's decision,
@@ -530,8 +564,14 @@ type GrantSummary struct {
 type OAuthStore interface {
 	// RegisterClient stores a registered client and returns its id.
 	RegisterClient(ctx context.Context, c domain.ClientRegistration) (clientID string, err error)
-	// FindClient returns nil for an unknown (or malformed) id.
+	// FindClient returns nil for an unknown (or malformed) id. It finds a metadata-document client
+	// by its id too: callers that read a client_id from outside refuse one (registeredClient).
 	FindClient(ctx context.Context, id string) (*OAuthClient, error)
+	// FindClientByMetadataURL returns the client of a metadata document URL; nil when none.
+	FindClientByMetadataURL(ctx context.Context, url string) (*OAuthClient, error)
+	// UpsertMetadataClient stores a fetched document's client under its URL: a new row, or the
+	// row of that URL with its name, client URI, redirect URIs and fetch time replaced (its id kept).
+	UpsertMetadataClient(ctx context.Context, url string, reg domain.ClientRegistration, fetchedAt time.Time, maxAge time.Duration) (*OAuthClient, error)
 	// SaveRequest stores a started authorization under the SHA-256 of its id and, in the same
 	// statement, deletes the requests expired at now (never an unexpired one), so anonymous starts
 	// leave at most the starts of one AuthRequestTTL behind.
@@ -606,8 +646,16 @@ type Deps struct {
 	// OAuthIssuer is the authorization server's issuer, <PUBLIC_URL>: the iss of every
 	// authorization response (RFC 9207).
 	OAuthIssuer string
-	// RegisterLimiter counts client registrations per client IP (every one, not only failures).
+	// RegisterLimiter counts client registrations per client IP (every one, not only failures), and
+	// every fetch of a client ID metadata document.
 	RegisterLimiter RateLimiter
+	// OAuthCIMD is MCP_OAUTH_CIMD=on with OAuth on: a client_id may be the URL of a client ID
+	// metadata document. Off, such a client_id is unknown everywhere.
+	OAuthCIMD bool
+	// ClientMetadata fetches client ID metadata documents; nil: none is fetched.
+	ClientMetadata ClientMetadataFetcher
+	// CIMDURLLimiter allows one fetch per document URL per minute (in memory, per process).
+	CIMDURLLimiter RateLimiter
 	// TokenEndpointLimiter counts failed token requests per client IP.
 	TokenEndpointLimiter RateLimiter
 	OIDC                 OIDCProvider

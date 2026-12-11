@@ -283,3 +283,38 @@ func (o *fakeOAuth) liveGrants() int {
 	}
 	return n
 }
+
+func (o *fakeOAuth) FindClientByMetadataURL(_ context.Context, u string) (*app.OAuthClient, error) {
+	if err := o.call("findClientByMetadataURL"); err != nil {
+		return nil, err
+	}
+	for _, c := range o.clients {
+		if c.MetadataURL == u {
+			cp := *c
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (o *fakeOAuth) UpsertMetadataClient(_ context.Context, u string, reg domain.ClientRegistration, fetchedAt time.Time, maxAge time.Duration) (*app.OAuthClient, error) {
+	if err := o.call("upsertMetadataClient"); err != nil {
+		return nil, err
+	}
+	var c *app.OAuthClient
+	for _, existing := range o.clients {
+		if existing.MetadataURL == u {
+			c = existing
+		}
+	}
+	if c == nil {
+		o.next++
+		id := fmt.Sprintf("00000000-0000-4000-8000-3%011d", o.next)
+		c = &app.OAuthClient{ID: id, MetadataURL: u, CreatedAt: fetchedAt}
+		o.clients[id] = c
+	}
+	c.Name, c.ClientURI, c.RedirectURIs, c.ApplicationType = reg.Name, reg.ClientURI, slices.Clone(reg.RedirectURIs), reg.ApplicationType
+	c.MetadataFetchedAt, c.MetadataMaxAge = fetchedAt, maxAge
+	cp := *c
+	return &cp, nil
+}

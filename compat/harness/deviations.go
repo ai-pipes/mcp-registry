@@ -54,7 +54,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0024_oauth_client_metadata.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0024_oauth_client_metadata.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -75,8 +75,8 @@ const (
 	DevMigrationSets Deviation = "migration-sets"
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
-	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql and
-	// 0022_server_protocol.sql, which 2.4.0 lacks. The
+	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
+	// 0022_server_protocol.sql and 0024_oauth_client_metadata.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.

@@ -36,7 +36,7 @@ package compat_test
 //     no revoke URL at issue time, tokens without an expiry.
 // When the image under test IS the reference image (the default) this is a restart test.
 // Decided (both branches asserted): migrations-2-6, the image under test applies the migrations of
-// this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql) and nothing else.
+// this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0024_oauth_client_metadata.sql) and nothing else.
 //
 // TestPlatformReverseHandOver is the other direction: the database is created by the image under
 // test, then the app container is swapped for the REFERENCE image with the same key. What the new
@@ -44,7 +44,7 @@ package compat_test
 // nothing applied, the key check untouched, the web shell served, and the people, sessions and
 // token that the image under test created are accepted the same way as in the forward direction.
 // This is the rollback an operator makes after trying the new image. Decided (migrations-2-6): the
-// image under test applies 0020_replicas.sql, 0021_directory.sql and 0022_server_protocol.sql, which the reference does not know, so the reference
+// image under test applies 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql and 0024_oauth_client_metadata.sql, which the reference does not know, so the reference
 // refuses the database with exit 1 and one fatal record (nothing applied, the key check untouched)
 // and the image under test takes it back for the rest of the scenario; going back to the reference
 // means restoring the dump taken before the upgrade. The catalog server created
@@ -590,7 +590,7 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	kept.scanAtEnd(t, connNoted)
 
 	// The image that takes the database over: the reference. A database the image under test
-	// migrated holds names the reference 2.4.0 does not know: 0020_replicas.sql first, then 0021_directory.sql and 0022_server_protocol.sql (decided
+	// migrated holds names the reference 2.4.0 does not know: 0020_replicas.sql first, then 0021_directory.sql, 0022_server_protocol.sql and 0024_oauth_client_metadata.sql (decided
 	// migrations-2-6), and for the enterprise image also the files of its ee set (it goes back only to a
 	// core of 2.5.0 or later, which TestPlatformEditionHandOver judges). The reference refuses to
 	// start on it, applies nothing and changes nothing (going back means restoring the dump taken
