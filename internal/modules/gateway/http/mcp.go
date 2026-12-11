@@ -541,7 +541,7 @@ func (x *exchange) classic(m message) outcome {
 	switch m.method {
 	case "initialize":
 		if issues := initializeIssues(m.params, m.params != nil); len(issues) > 0 {
-			return outcome{err: &rpcErr{Code: codeInternalError, Message: issues.text()}}
+			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: issues.text()}}
 		}
 		version := latestClassic
 		var asked string
