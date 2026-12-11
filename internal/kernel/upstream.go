@@ -89,6 +89,9 @@ type UpstreamToolList struct {
 	Tools    []UpstreamTool
 	Protocol string
 	Dropped  []UpstreamDroppedTool
+	// ToolsListChanged: the upstream announced capabilities.tools.listChanged true (in initialize,
+	// or in server/discover in the 2026-07-28 era), so it may send notifications/tools/list_changed.
+	ToolsListChanged bool
 }
 
 // UpstreamTool is a tool as upstream tools/list describes it. The schemas and annotations are

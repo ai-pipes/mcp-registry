@@ -125,8 +125,10 @@ type ServerState struct {
 	// ProtocolVersion is the MCP version the upstream spoke at the last successful
 	// synchronisation; nil = not known.
 	ProtocolVersion *string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// ToolsListChanged is whether that upstream announced tools.listChanged; nil = not known.
+	ToolsListChanged *bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // Server is the aggregate: an upstream MCP server in the catalog. It holds the secret only
@@ -141,7 +143,7 @@ type Server struct {
 	// else changed meanwhile (another admin, a key rotation).
 	secretDirty bool
 	// protocolCleared: an edit changed the URL and so cleared the stored protocol version. The
-	// repository writes protocol_version only then, so any other edit keeps what a sync stored.
+	// repository writes protocol_version (and tools_list_changed) only then, so any other edit keeps what a sync stored.
 	protocolCleared bool
 }
 
@@ -201,6 +203,10 @@ func (st ServerState) clone() ServerState {
 	st.LastSyncError = copyString(st.LastSyncError)
 	st.SyncUserID = copyString(st.SyncUserID)
 	st.ProtocolVersion = copyString(st.ProtocolVersion)
+	if st.ToolsListChanged != nil {
+		v := *st.ToolsListChanged
+		st.ToolsListChanged = &v
+	}
 	return st
 }
 
@@ -261,6 +267,12 @@ func (s *Server) LastSyncError() *string { return copyString(s.s.LastSyncError) 
 // (nil = not known).
 func (s *Server) ProtocolVersion() *string { return copyString(s.s.ProtocolVersion) }
 
+// ToolsListChanged reports whether the upstream announced tools.listChanged at the last successful
+// synchronisation that learned its protocol (unknown = false): the watcher follows only those.
+func (s *Server) ToolsListChanged() bool {
+	return s.s.ToolsListChanged != nil && *s.s.ToolsListChanged
+}
+
 // SyncUserID returns the server's SyncUserID.
 func (s *Server) SyncUserID() *string { return copyString(s.s.SyncUserID) }
 
@@ -285,8 +297,8 @@ func (s *Server) SecretGoesTo(url string, auth AuthMode) bool {
 // SecretChanged returns the server's SecretChanged.
 func (s *Server) SecretChanged() bool { return s.secretDirty }
 
-// ProtocolCleared reports whether an edit since the load cleared the stored protocol version (a
-// URL change): the repository writes protocol_version (null) only then.
+// ProtocolCleared reports whether an edit since the load cleared the stored protocol version and
+// with it tools_list_changed (a URL change): the repository writes both (null) only then.
 func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
 
 // CanBeUsedBy reports whether the actor may use this server (see CanUse).
@@ -347,7 +359,7 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 		// upstream's version as its first (no protocol-change record) and calls probe meanwhile.
 		// Accepted race: a sync that started before this save and writes after it stores the old
 		// upstream's version again; the next sync corrects it (and records it as a change).
-		s.s.ProtocolVersion = nil
+		s.s.ProtocolVersion, s.s.ToolsListChanged = nil, nil
 		s.protocolCleared = true
 	}
 	s.s.Name, s.s.Description, s.s.URL, s.s.Auth, s.s.Access = v.name, v.description, v.url, v.auth, v.access
@@ -427,6 +439,10 @@ func (s *Server) ApplySync(r SyncRecord) bool {
 	}
 	if r.Protocol != nil {
 		s.s.ProtocolVersion = copyString(r.Protocol)
+	}
+	if r.ToolsListChanged != nil {
+		v := *r.ToolsListChanged
+		s.s.ToolsListChanged = &v
 	}
 	return true
 }

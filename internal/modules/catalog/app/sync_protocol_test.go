@@ -199,3 +199,42 @@ func TestUnsupportedProtocolFailure(t *testing.T) {
 	_, err = h.sync(&admin, "gitea")
 	wantError(t, err, "sync_failed", "the server supports no MCP version the gateway knows (server: )")
 }
+
+// A sync stores whether the upstream announced tool-list changes (design Part H); a failure keeps it.
+func TestSyncStoresListChanged(t *testing.T) {
+	h := newSyncHarness()
+	h.seed(t, authNone, "gitea", nil)
+	h.upstream.tools = []kernel.UpstreamTool{utool("a")}
+	h.upstream.protocol, h.upstream.listChg = "2026-07-28", true
+	if _, err := h.sync(nil, "gitea"); err != nil {
+		t.Fatal(err)
+	}
+	if !listChangedOf(h.server(t, "gitea")) {
+		t.Fatal("stored true")
+	}
+	h.upstream.failure = kernel.NewUpstreamError(kernel.UpstreamTimeout)
+	_, _ = h.sync(nil, "gitea")
+	if !listChangedOf(h.server(t, "gitea")) {
+		t.Fatal("a failure keeps it")
+	}
+	h.upstream.failure, h.upstream.listChg = nil, false
+	if _, err := h.sync(&admin, "gitea"); err != nil {
+		t.Fatal(err)
+	}
+	if listChangedOf(h.server(t, "gitea")) {
+		t.Fatal("an admin's sync stores false")
+	}
+	// the change of the capability alone writes no audit record
+	h.audit.reset()
+	h.upstream.listChg = true
+	if _, err := h.sync(nil, "gitea"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.audit.entries) != 0 || !listChangedOf(h.server(t, "gitea")) {
+		t.Fatalf("audit %+v", h.audit.entries)
+	}
+}
+
+func listChangedOf(st domain.ServerState) bool {
+	return st.ToolsListChanged != nil && *st.ToolsListChanged
+}

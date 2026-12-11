@@ -24,6 +24,7 @@ type fakeUpstream struct {
 	mu       sync.Mutex
 	tools    []kernel.UpstreamTool
 	protocol string
+	listChg  bool // ToolsListChanged answered
 	dropped  []kernel.UpstreamDroppedTool
 	failure  error
 	targets  []kernel.UpstreamTarget
@@ -41,9 +42,9 @@ type holdAnswer struct {
 func (u *fakeUpstream) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	tools, err := u.listTools(ctx, t)
 	u.mu.Lock()
-	protocol, dropped := u.protocol, u.dropped
+	protocol, dropped, listChg := u.protocol, u.dropped, u.listChg
 	u.mu.Unlock()
-	return kernel.UpstreamToolList{Tools: tools, Protocol: protocol, Dropped: dropped}, err
+	return kernel.UpstreamToolList{Tools: tools, Protocol: protocol, Dropped: dropped, ToolsListChanged: listChg}, err
 }
 
 func (u *fakeUpstream) listTools(_ context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {

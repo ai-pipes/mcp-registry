@@ -806,3 +806,52 @@ func TestAURLChangeClearsTheProtocol(t *testing.T) {
 		t.Fatal("bad URL accepted")
 	}
 }
+
+// Whether the upstream announces tool-list changes (design Part H) is stored like the protocol: a
+// success sets it (true or false), a failure, an older attempt or a success that names no protocol
+// keeps it, and a URL change clears it.
+func TestApplySyncStoresListChanged(t *testing.T) {
+	s := make1(t)
+	if s.ToolsListChanged() {
+		t.Fatal("unknown counts as false")
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true))
+	if !s.ToolsListChanged() {
+		t.Fatal("success sets it")
+	}
+	s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2).WithListChanged(false))
+	if !s.ToolsListChanged() {
+		t.Fatal("a failure keeps it")
+	}
+	if s.ApplySync(domain.SyncSuccess(nil, t0, "2025-11-25").WithListChanged(false)) || !s.ToolsListChanged() {
+		t.Fatal("an older attempt changes nothing")
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t2, "").WithListChanged(false))
+	if !s.ToolsListChanged() {
+		t.Fatal("a success that names no protocol keeps it")
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t2, "2025-11-25").WithListChanged(false))
+	if s.ToolsListChanged() {
+		t.Fatal("a success sets false")
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t2, "2025-11-25").WithListChanged(true))
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil || !s.ToolsListChanged() {
+		t.Fatalf("another edit keeps it: %v", err)
+	}
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	if s.ToolsListChanged() || !s.ProtocolCleared() {
+		t.Fatal("a new URL clears it with the protocol")
+	}
+	st := domain.RehydrateServer(func() domain.ServerState {
+		v := true
+		return domain.ServerState{
+			Slug: "gitea", Version: 1, Name: "G", URL: "https://x.example", Auth: domain.AuthMode{Kind: domain.AuthNone},
+			Access: domain.Access{Kind: domain.AccessAll}, TimeoutMs: 1000, Status: domain.StatusActive, CreatedAt: t0, UpdatedAt: t0, ToolsListChanged: &v,
+		}
+	}())
+	if !st.ToolsListChanged() {
+		t.Fatal("rehydrated true")
+	}
+}

@@ -133,10 +133,11 @@ func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	var tools []kernel.UpstreamTool
 	var negotiated string
+	var listChanged bool
 	// A sync is no agent's request: it forwards no trace context, whatever ctx carries.
 	ctx = kernel.WithTraceContext(ctx, kernel.TraceContext{})
 	used, err := c.run(ctx, t, eraUnknown, false, func(s *session) error {
-		negotiated = modernVersion
+		negotiated, listChanged = modernVersion, s.toolsListChanged
 		if !s.modern {
 			if pv := s.op.protocol.Load(); pv != nil {
 				negotiated = *pv
@@ -181,7 +182,7 @@ func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel
 	if err != nil {
 		return kernel.UpstreamToolList{}, err
 	}
-	list := kernel.UpstreamToolList{Tools: tools, Protocol: negotiated}
+	list := kernel.UpstreamToolList{Tools: tools, Protocol: negotiated, ToolsListChanged: listChanged}
 	if used == eraModern {
 		list.Tools, list.Dropped = dropInvalidHeaders(tools)
 	}
@@ -457,7 +458,7 @@ func (c *Client) detect(s *session) (probeVerdict, error) {
 			} `json:"capabilities"`
 		}
 		_ = json.Unmarshal(a.result, &discovered) // classifyProbe read it as an object
-		s.toolsCapability = len(discovered.Capabilities.Tools) > 0 && string(discovered.Capabilities.Tools) != "null"
+		s.toolsCapability, s.toolsListChanged = toolsCapsOf(discovered.Capabilities.Tools)
 	}
 	return v, nil
 }
@@ -490,8 +491,7 @@ func (c *Client) handshake(s *session) error {
 	if json.Unmarshal(res, &init) != nil || !slices.Contains(supportedVersions, init.ProtocolVersion) {
 		return errMalformed
 	}
-	// as the TypeScript client: a missing or null tools capability means "no tools"
-	s.toolsCapability = len(init.Capabilities.Tools) > 0 && string(init.Capabilities.Tools) != "null"
+	s.toolsCapability, s.toolsListChanged = toolsCapsOf(init.Capabilities.Tools)
 	pv := init.ProtocolVersion
 	s.op.protocol.Store(&pv)
 	return s.conn.Write(s.op.ctx, &jsonrpc.Request{Method: "notifications/initialized"})
@@ -540,7 +540,23 @@ type session struct {
 	modern          bool // 2026-07-28: _meta in params and the protocol headers on every request
 	next            int64
 	toolsCapability bool
-	serverRequests  int
+	// toolsListChanged: capabilities.tools.listChanged was true (design Part H); false for a modern
+	// verdict from an error code, which read no capabilities
+	toolsListChanged bool
+	serverRequests   int
+}
+
+// toolsCapsOf reads capabilities.tools: present as the TypeScript client judges it (a missing or
+// null tools capability means "no tools"), and whether its listChanged is the JSON true.
+func toolsCapsOf(raw json.RawMessage) (present, listChanged bool) {
+	present = len(raw) > 0 && string(raw) != "null"
+	var caps struct {
+		ListChanged json.RawMessage `json:"listChanged"`
+	}
+	if present && json.Unmarshal(raw, &caps) == nil {
+		listChanged = string(caps.ListChanged) == "true"
+	}
+	return present, listChanged
 }
 
 // call sends a request and waits for its answer: the raw result, or an *rpcError. Requests and

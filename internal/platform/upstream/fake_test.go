@@ -65,6 +65,7 @@ type cfg struct {
 	repeat     bool          // every page: the first tools and nextCursor "X"
 	emptyCur   bool          // every page carries "nextCursor": ""
 	noTools    bool          // initialize without capabilities.tools
+	caps       string        // the capabilities object of initialize and server/discover ("" = {"tools":{}})
 	hugeBody   int64         // stream this many bytes as the answer to tools/call
 	declared   int64         // Content-Length announced for hugeBody (0: chunked)
 	// SSE only: after the event that answers tools/call, flush and wait this long before the
@@ -218,10 +219,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.session != "" {
 			w.Header().Set("Mcp-Session-Id", c.session)
 		}
-		caps := `{"tools":{}}`
-		if c.noTools {
-			caps = `{}`
-		}
+		caps := capsOf(c)
 		f.answer(r.Context(), w, c, in.Method, in.ID, fmt.Sprintf(`{"protocolVersion":%q,"capabilities":%s,"serverInfo":{"name":"fake","version":"1"}}`, pv, caps))
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
@@ -452,10 +450,7 @@ func (f *fake) discover(ctx context.Context, w http.ResponseWriter, c cfg, id js
 			if c.dual {
 				versions = `["2026-07-28","2025-11-25","2025-06-18"]`
 			}
-			caps := `{"tools":{}}`
-			if c.noTools {
-				caps = `{}`
-			}
+			caps := capsOf(c)
 			res = fmt.Sprintf(`{"supportedVersions":%s,"capabilities":%s,"serverInfo":{"name":"fake","version":"1"},"resultType":"complete"}`, versions, caps)
 		}
 		f.answer(ctx, w, c, "server/discover", id, res)
@@ -474,4 +469,14 @@ func (f *fake) discover(ctx context.Context, w http.ResponseWriter, c cfg, id js
 	default:
 		http.Error(w, "unknown method", http.StatusBadRequest)
 	}
+}
+
+func capsOf(c cfg) string {
+	switch {
+	case c.caps != "":
+		return c.caps
+	case c.noTools:
+		return `{}`
+	}
+	return `{"tools":{}}`
 }

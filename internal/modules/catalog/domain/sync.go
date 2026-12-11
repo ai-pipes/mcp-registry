@@ -211,6 +211,18 @@ type SyncRecord struct {
 	// Protocol is the MCP version the upstream spoke in a successful attempt; nil in a failure
 	// and when unknown, and then the stored version stays.
 	Protocol *string
+	// ToolsListChanged is whether the upstream announced tools.listChanged (design Part H); written
+	// with Protocol (a success that names one), else the stored value stays.
+	ToolsListChanged *bool
+}
+
+// WithListChanged returns the record carrying whether the upstream announced tool-list changes.
+// It counts only with a protocol (a success that learned one): otherwise it is dropped.
+func (r SyncRecord) WithListChanged(listChanged bool) SyncRecord {
+	if r.Protocol != nil {
+		r.ToolsListChanged = &listChanged
+	}
+	return r
 }
 
 // SyncSuccess records a successful attempt; startedBy is nil for the scheduler, protocol is the

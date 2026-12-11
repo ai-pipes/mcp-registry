@@ -1246,3 +1246,50 @@ func TestSaveClearsTheProtocolOnlyWithAURLChange(t *testing.T) {
 		t.Fatalf("a URL change clears it: %v", *p)
 	}
 }
+
+// tools_list_changed is written with the protocol by a success, kept by a failure and an older
+// attempt, read by FindBySlug and List, and cleared with the protocol by a URL change.
+func TestSaveSyncStateWritesListChanged(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	if load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("unknown at first")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true), nil))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a success writes it")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t0, "2025-11-25").WithListChanged(false), nil))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a failure and an older attempt keep it")
+	}
+	listed, err := r.Servers.List(ctx)
+	mustOK(t, err)
+	if !listed[0].Server.ToolsListChanged() {
+		t.Fatal("List reads it")
+	}
+	s := load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("another edit keeps it")
+	}
+	s = load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a URL change clears it")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, "2025-11-25").WithListChanged(false), nil))
+	var stored *bool
+	mustOK(t, pool.QueryRow(ctx, `select tools_list_changed from catalog.servers where slug = 'gitea'`).Scan(&stored))
+	if stored == nil || *stored {
+		t.Fatalf("false stored as false: %v", stored)
+	}
+}

@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file. The format foll
 4. **Enterprise edition: the migration `ee_0004_audit_sinks.sql`** adds `ee_auditexport.sinks` (the position, last success and failure of each audit export sink).
 
 5. **The migration `0024_oauth_client_metadata.sql`** adds three columns to `identity.oauth_clients` (`metadata_url`, `metadata_fetched_at`, `metadata_max_age_seconds`) for MCP clients known by a client ID metadata document. 2.4.0 refuses a database that has it (restore the dump taken before the upgrade to go back).
+6. **The migration `0025_upstream_list_changed.sql`** adds `catalog.servers.tools_list_changed` (whether the upstream announced tool-list change notifications at the last synchronisation). Like the other migrations of this version it is refused by 2.5.x and 2.4.x.
 
 ### Added
 

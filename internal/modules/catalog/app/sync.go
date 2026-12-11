@@ -173,7 +173,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	counts := SyncCounts{Added: len(applied.AddedRefs), Changed: len(changedOnly), Removed: len(applied.RemovedRefs)}
 	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 && !protocolChanged {
 		// Nothing to tell: a scheduled run that changed nothing leaves no trace beyond its state.
-		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol), nil); err != nil {
+		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), nil); err != nil {
 			return SyncCounts{}, nil, err
 		}
 		return counts, nil, nil
@@ -192,7 +192,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	if protocolChanged {
 		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": listed.Protocol}
 	}
-	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol), syncAudit(meta)); err != nil {
+	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), syncAudit(meta)); err != nil {
 		return SyncCounts{}, nil, err
 	}
 	if protocolChanged && deps.Logger != nil {
