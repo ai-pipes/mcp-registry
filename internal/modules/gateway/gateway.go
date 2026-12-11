@@ -61,6 +61,14 @@ type (
 	CallToolAnswer = app.CallToolAnswer
 	// InputAnswer is an upstream's request for input with the gateway's requestState.
 	InputAnswer = app.InputAnswer
+	// TaskAnswer is a Task for the agent under the gateway's taskId (or a task request's {}).
+	TaskAnswer = app.TaskAnswer
+	// TaskCommand is one tasks/get, tasks/update or tasks/cancel of an agent.
+	TaskCommand = app.TaskCommand
+	// TaskReply is a task request's result object, or its failure.
+	TaskReply = app.TaskReply
+	// TaskFailure is a refused task request: not found, or the call's text of the failure.
+	TaskFailure = app.TaskFailure
 	// ListCallsQuery is a page of the call log; nil filters are not applied.
 	ListCallsQuery = app.ListCallsQuery
 	// PruneResult is what a retention run deleted.
@@ -146,6 +154,21 @@ func New(d Deps) (*Service, error) {
 // and its log row survive the request's context (they end with Deps.BaseContext).
 func (s *Service) CallTool(ctx context.Context, c CallToolCommand) (CallToolAnswer, error) {
 	return app.CallTool(ctx, s.d, c)
+}
+
+// TaskGet relays tasks/get of a task the upstream created for one of the person's calls.
+func (s *Service) TaskGet(ctx context.Context, c TaskCommand) (TaskReply, error) {
+	return app.TaskGet(ctx, s.d, c)
+}
+
+// TaskUpdate relays tasks/update with the agent's inputResponses.
+func (s *Service) TaskUpdate(ctx context.Context, c TaskCommand) (TaskReply, error) {
+	return app.TaskUpdate(ctx, s.d, c)
+}
+
+// TaskCancel relays tasks/cancel.
+func (s *Service) TaskCancel(ctx context.Context, c TaskCommand) (TaskReply, error) {
+	return app.TaskCancel(ctx, s.d, c)
 }
 
 // ListCalls is a page of the call log, newest first; a member gets a forbidden DomainError.

@@ -23,6 +23,9 @@ var ErrInvalidRequestState = errors.New("invalid requestState")
 type CallToolAnswer struct {
 	Result        domain.ToolResult
 	InputRequired *InputAnswer
+	// Task is set when the upstream created a task (outcome task): the Task the agent gets as the
+	// result, under the gateway's taskId.
+	Task *TaskAnswer
 }
 
 // InputAnswer is an InputRequiredResult for the agent: the upstream's inputRequests as it sent

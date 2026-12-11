@@ -21,6 +21,9 @@ const (
 	MaxUpstreamTaskID = 1024
 )
 
+// ResultTypeTask is the resultType of a CreateTaskResult.
+const ResultTypeTask = "task"
+
 // The statuses of a task.
 const (
 	TaskWorking       = "working"
@@ -250,6 +253,27 @@ func (s TaskState) AgentJSON(taskID string, extra json.RawMessage) []byte {
 	}
 	out := append(head[:len(head)-1:len(head)-1], ',')
 	return append(out, inner[1:]...)
+}
+
+// FailedExtra is the error member of a failed task for the agent (coordinator ruling 1):
+// {"error":{"code":<the upstream's>,"message":<TextUpstreamRejected of the upstream's message>}};
+// the upstream's data is dropped.
+func (s TaskState) FailedExtra(serverName string) []byte {
+	var e struct {
+		Message any `json:"message"`
+	}
+	_ = json.Unmarshal(s.Error, &e) // ParseTaskResult judged the object
+	msg, _ := e.Message.(string)    // a message that is no string is an empty one
+	text := TextUpstreamRejected(serverName, kernel.UpstreamRejection{Code: int(s.ErrorCode), Message: msg})
+	return mustMarshal(struct {
+		Error struct {
+			Code    int64  `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}{Error: struct {
+		Code    int64  `json:"code"`
+		Message string `json:"message"`
+	}{s.ErrorCode, text}})
 }
 
 // TerminalOutcome is the call-log outcome of a task fetched in a terminal state: completed is the

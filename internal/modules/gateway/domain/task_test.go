@@ -155,3 +155,18 @@ func TestTerminalOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedTaskExtraCarriesTheRejectionText(t *testing.T) {
+	s, ok := domain.ParseTaskResult([]byte(`{` + taskBase + `,"status":"failed","error":{"code":-32000,"message":"disk <full>","data":{"secret":1}}}`))
+	if !ok {
+		t.Fatal("not parsed")
+	}
+	want := `{"error":{"code":-32000,"message":"Gitea rejected the call (JSON-RPC -32000): disk <full>"}}`
+	if got := string(s.FailedExtra("Gitea")); got != want {
+		t.Fatalf("\n got %s\nwant %s", got, want)
+	}
+	s, _ = domain.ParseTaskResult([]byte(`{` + taskBase + `,"status":"failed","error":{"code":7,"message":3}}`))
+	if got := string(s.FailedExtra("Gitea")); got != `{"error":{"code":7,"message":"Gitea rejected the call (JSON-RPC 7)."}}` {
+		t.Fatalf("no string message: %s", got)
+	}
+}
