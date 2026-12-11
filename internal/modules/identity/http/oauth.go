@@ -196,7 +196,7 @@ func (h *handlers) authorize(w http.ResponseWriter, r *http.Request) {
 	in := app.AuthorizeInput{
 		ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), ResponseType: q.Get("response_type"),
 		CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
-		Scope: q.Get("scope"), Resource: q.Get("resource"),
+		Scope: q.Get("scope"), Resource: q.Get("resource"), IP: httpx.ClientIPOf(r),
 	}
 	if q.Has("state") {
 		in.State = kernel.NewSecret(q.Get("state"))
@@ -349,6 +349,10 @@ type authorizationView struct {
 	ClientURI    *string `json:"clientUri"`
 	RedirectHost string  `json:"redirectHost"`
 	Scope        string  `json:"scope"`
+	// ClientHost is the host of a client known by its metadata document URL; null for a
+	// registered client. LoopbackRedirect: the code goes to an app on the person's computer.
+	ClientHost       *string `json:"clientHost"`
+	LoopbackRedirect bool    `json:"loopbackRedirect"`
 }
 
 // authorizationReadRequest is AuthorizationReadRequest of the contracts. The request id is a
@@ -426,6 +430,7 @@ func (h *handlers) readAuthorization(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, authorizationView{
 		ClientName: v.ClientName, ClientURI: nullable(v.ClientURI), RedirectHost: v.RedirectHost, Scope: v.Scope,
+		ClientHost: nullable(v.ClientHost), LoopbackRedirect: v.LoopbackRedirect,
 	})
 }
 

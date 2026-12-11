@@ -66,6 +66,7 @@ type Config struct {
 	OIDCSubjectClaim         string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
 	LoginLinks               string // "auto" | "off"
 	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD             string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
 	AllowEEDowngrade         bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
 	OAuthMaxSessionDays      int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours        int
@@ -128,6 +129,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadOIDC(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
+	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
 	cfg.AllowEEDowngrade = allowEEDowngradeVar(set, &c)
 	cfg.OAuthMaxSessionDays = intVar(set, "OAUTH_MAX_SESSION_DAYS", 30, 1, 365, &c)
 
@@ -304,6 +306,19 @@ func mcpOAuthVar(set map[string]string, c *issues) string {
 	if v != "off" {
 		c.add("MCP_OAUTH", "must be auto or off")
 		return "auto"
+	}
+	return v
+}
+
+// mcpOAuthCIMDVar: MCP_OAUTH_CIMD is on (default) or off, exactly; it means nothing with MCP_OAUTH=off.
+func mcpOAuthCIMDVar(set map[string]string, c *issues) string {
+	v, ok := set["MCP_OAUTH_CIMD"]
+	if !ok || v == "on" {
+		return "on"
+	}
+	if v != "off" {
+		c.add("MCP_OAUTH_CIMD", "must be on or off")
+		return "on"
 	}
 	return v
 }

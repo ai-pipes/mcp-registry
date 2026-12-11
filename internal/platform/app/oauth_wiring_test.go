@@ -56,6 +56,23 @@ func TestOAuthSettingsReachTheUseCases(t *testing.T) {
 	}
 }
 
+// MCP_OAUTH_CIMD reaches the use cases only with MCP_OAUTH on; the fetcher and its per-URL budget
+// are wired whatever it says (cheap: no I/O until a fetch).
+func TestCIMDFollowsMCPOAuth(t *testing.T) {
+	for _, c := range []struct {
+		oauth, cimd string
+		want        bool
+	}{{"auto", "on", true}, {"auto", "off", false}, {"off", "on", false}} {
+		d := newWiringEnvWith(t, func(cfg *config.Config) {
+			oauthOn("https://gateway.example")(cfg)
+			cfg.MCPOAuth, cfg.MCPOAuthCIMD = c.oauth, c.cimd
+		}, t.TempDir()).w.deps
+		if d.OAuthCIMD != c.want || d.ClientMetadata == nil || d.CIMDURLLimiter == nil || d.CIMDURLLimiter == d.RegisterLimiter {
+			t.Errorf("%s/%s: cimd %v fetcher %v URL limiter %v", c.oauth, c.cimd, d.OAuthCIMD, d.ClientMetadata != nil, d.CIMDURLLimiter != nil)
+		}
+	}
+}
+
 // The real registration limiter: 20 per address and minute, the 21st is 429 with Retry-After.
 func TestRegisterIsRateLimitedPerIPWithTheRealLimiter(t *testing.T) {
 	e := newWiringEnvWith(t, oauthOn(wiringOrigin), t.TempDir())

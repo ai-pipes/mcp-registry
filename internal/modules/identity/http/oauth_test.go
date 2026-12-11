@@ -295,7 +295,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 
 	r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`, withCookie(ann))
 	b := bodyOf(t, r)
-	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp"}` {
+	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp","clientHost":null,"loopbackRedirect":false}` {
 		t.Fatalf("view: %d %s", r.StatusCode, b)
 	}
 	valid(t, "AuthorizationView", b)

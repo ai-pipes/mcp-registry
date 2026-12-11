@@ -26,6 +26,8 @@ type Adapters struct {
 	TokenLockAuditLimiter app.RateLimiter
 	// OAuthRegisterLimiter counts OAuth client registrations per client address (every one).
 	OAuthRegisterLimiter app.RateLimiter
+	// CIMDURLLimiter allows one fetch of a client ID metadata document per URL and minute.
+	CIMDURLLimiter app.RateLimiter
 	// OAuthTokenLimiter counts failed requests to the OAuth token endpoint per client address.
 	OAuthTokenLimiter app.RateLimiter
 }
@@ -56,6 +58,7 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 		TokenLockAuditLimiter: NewLimiter(domain.TokenLockAuditLimit, domain.TokenLockAuditWindowSec,
 			domain.TokenLockAuditWindowSec, clock),
 		OAuthRegisterLimiter: NewLimiter(20, 60, 60, clock),
+		CIMDURLLimiter:       NewLimiter(1, 60, 60, clock),
 		OAuthTokenLimiter:    NewPgLimiter(pool, kernel.LimiterOAuthToken, oauthTokenRule, clock),
 	}
 }

@@ -111,6 +111,11 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		OAuthMaxSession:      time.Duration(cfg.OAuthMaxSessionDays) * 24 * time.Hour,
 		RegisterLimiter:      pg.OAuthRegisterLimiter,
 		TokenEndpointLimiter: pg.OAuthTokenLimiter,
+		// MCP_OAUTH_CIMD: a client_id may be the URL of a client ID metadata document, fetched
+		// through netguard only (whatever UPSTREAM_DENY_PRIVATE says).
+		OAuthCIMD:      oauthEnabled(cfg) && cfg.MCPOAuthCIMD == "on",
+		ClientMetadata: idinfra.NewClientMetadataFetcher(),
+		CIMDURLLimiter: pg.CIMDURLLimiter,
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }

@@ -111,6 +111,7 @@ services:
       LOGIN_LINKS: ${LOGIN_LINKS:-}
       MCP_OAUTH: ${MCP_OAUTH:-}
       OAUTH_MAX_SESSION_DAYS: ${OAUTH_MAX_SESSION_DAYS:-}
+      MCP_OAUTH_CIMD: ${MCP_OAUTH_CIMD:-}
       ALLOW_EE_DOWNGRADE: ${ALLOW_EE_DOWNGRADE:-}
       # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:2);
       # the core image never reads them. LICENSE_KEY_FILE names a file inside the container.

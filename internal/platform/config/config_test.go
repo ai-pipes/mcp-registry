@@ -784,6 +784,28 @@ func TestMCPOAuthSetting(t *testing.T) {
 	}
 }
 
+func TestMCPOAuthCIMD(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.MCPOAuthCIMD != "on" {
+		t.Fatalf("default: %v %q", err, c.MCPOAuthCIMD)
+	}
+	for _, v := range []string{"on", "off"} {
+		if c, err = config.Load(baseEnv(t).with("MCP_OAUTH_CIMD", v), noFiles); err != nil || c.MCPOAuthCIMD != v {
+			t.Fatalf("%s: %v %q", v, err, c.MCPOAuthCIMD)
+		}
+	}
+	// It means nothing while MCP_OAUTH is off, and is no error then.
+	if _, err = config.Load(baseEnv(t).with("MCP_OAUTH", "off").with("MCP_OAUTH_CIMD", "on"), noFiles); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"On", "auto", "true", " on"} {
+		_, err = config.Load(baseEnv(t).with("MCP_OAUTH_CIMD", v), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "MCP_OAUTH_CIMD: must be on or off") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
 func TestOIDCSubjectClaim(t *testing.T) {
 	for _, tc := range []struct{ value, want string }{{"", "sub"}, {"  ", "sub"}, {"oid", "oid"}, {" oid ", "oid"}} {
 		e := baseEnv(t)
