@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,9 +66,23 @@ const (
 	msgEmptyBatch       = "Bad Request: empty JSON-RPC batch"
 	msgInvalidInBatch   = "Bad Request: JSON-RPC batch contains an invalid message"
 	msgModernInBatch    = "Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later"
+	msgBatchRevision    = "Bad Request: JSON-RPC batches are not supported in protocol revision "
 	msgOneInitialize    = "Invalid Request: Only one initialization request is allowed"
 	msgMethodNotFound   = "Method not found"
 )
+
+// firstRevisionWithoutBatches is the revision that removed JSON-RPC batches (2025-06-18 changelog,
+// item 1).
+const firstRevisionWithoutBatches = "2025-06-18"
+
+var revisionDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+// batchesRemoved reports a MCP-Protocol-Version header that names a revision without batches: a
+// date from 2025-06-18 on, a later unknown one included (design Part G1). No header, an earlier
+// revision or a value that is no date is not (the last meets the unsupported-version refusal).
+func batchesRemoved(version string) bool {
+	return revisionDate.MatchString(version) && version >= firstRevisionWithoutBatches
+}
 
 // maxBatch is the reference's MAX_BATCH_SIZE: a JSON-RPC array of more messages is refused.
 const maxBatch = 100
@@ -383,7 +398,7 @@ func (x *exchange) classicHeaderOK() bool {
 // batch serves a JSON-RPC array. classifyBatch judges the elements in order (a modern claim, then
 // the shape); the cap of maxBatch messages is counted while the elements are read, so a larger
 // array is refused after reading at most maxBatch+1 of them, never decoded whole. Then the legacy
-// transport: Accept, the cap, one initialize alone, the header (unless it is initialize), and the
+// transport: Accept, a header naming a revision without batches (design Part G1), the cap, one initialize alone, the header (unless it is initialize), and the
 // requests answered in order (nothing for notifications and responses).
 func (x *exchange) batch(raw []byte) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -416,6 +431,10 @@ func (x *exchange) batch(raw []byte) {
 		return
 	}
 	if !x.acceptable() {
+		return
+	}
+	if batchesRemoved(x.headerVersion) {
+		writeTransportError(x.w, http.StatusBadRequest, codeInvalidRequest, msgBatchRevision+x.headerVersion)
 		return
 	}
 	if overCap {

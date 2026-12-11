@@ -57,6 +57,11 @@ var acceptedDifferences = map[string]string{
 	"init protocolVersion 5":     "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
 	"batch [bare init]":          "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
 	"batch [bare init, ping]":    "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	// Design Part G1 (deviation mcp-2026): batches were removed in 2025-06-18, so a batch sent with a
+	// MCP-Protocol-Version of that revision or a later one is refused before any element runs.
+	"batch [list] modern":      "mcp-2026 G1: batches refused under 2026-07-28",
+	"batch [init] modern":      "mcp-2026 G1: batches refused under 2026-07-28",
+	"batch [bare init] modern": "mcp-2026 G1: batches refused under 2026-07-28",
 }
 
 func readJSONFile(t *testing.T, name string, v any) {

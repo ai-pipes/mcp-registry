@@ -54,6 +54,7 @@ All notable changes to this project are documented in this file. The format foll
 - Calls to an upstream MCP server fail sooner when the network to it is cut silently (no reset, no close): a call whose request was already sent on a connection now fails as "<Server> is unavailable." after about 30 seconds without an acknowledgement (TCP_USER_TIMEOUT on Linux, which the image runs on), instead of waiting for the call timeout or for the network to come back (up to about two minutes); a slow upstream that has received the request and takes long to answer is not affected. Opening a new connection to an upstream gives up after 10 seconds instead of 30. Neither is a new setting.
 - A command given wrong arguments prints its own usage instead of every command's, followed by the line `Run "mcp-registry help" to see every command.` An unknown command or none still prints every command's usage; exit codes are unchanged.
 - `/mcp`: an `initialize` request with invalid parameters is answered with JSON-RPC `-32602` (Invalid params) instead of `-32603`; the message is unchanged.
+- `/mcp` refuses a JSON-RPC batch whose `MCP-Protocol-Version` header names `2025-06-18` or a later revision (batches were removed in `2025-06-18`): HTTP 400, `-32600`, `Bad Request: JSON-RPC batches are not supported in protocol revision <version>`, and no element runs. Without the header or with an earlier revision batches are served as before.
 
 ### Fixed
 
