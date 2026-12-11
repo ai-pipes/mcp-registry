@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
@@ -61,7 +63,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	if raw, present := m.params["arguments"]; present {
 		_ = json.Unmarshal(raw, &args) // an object (checked above)
 	}
-	ctx := x.r.Context()
+	ctx := kernel.WithTraceContext(x.r.Context(), x.trace)
 	var run func() ([]byte, error)
 	switch name {
 	case "list_servers":
@@ -91,7 +93,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	res, err := run()
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
-		x.h.log.Error("mcp tool failed", "tool", name, logging.ErrAttr(err))
+		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 		return outcome{result: failure(msgInternal)}
 	}
 	return outcome{result: res}

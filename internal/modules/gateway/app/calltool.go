@@ -118,7 +118,11 @@ func record(call context.Context, d Deps, e CallLogEntry) {
 	defer cancel()
 	if err := d.CallLog.Record(wctx, e); err != nil {
 		kernel.MetricsOr(d.Metrics).CallLogWriteFailed()
-		d.Logger.Error("gateway: call log record failed", "err", kernel.ErrorLabel(err), "server", e.Server, "tool", e.Tool, "outcome", string(e.Outcome))
+		args := []any{"err", kernel.ErrorLabel(err), "server", e.Server, "tool", e.Tool, "outcome", string(e.Outcome)}
+		if tc, ok := kernel.TraceContextOf(call); ok {
+			args = append(args, "traceId", tc.TraceID())
+		}
+		d.Logger.Error("gateway: call log record failed", args...)
 	}
 }
 

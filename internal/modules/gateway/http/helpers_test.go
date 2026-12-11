@@ -288,6 +288,12 @@ func newEnv(t *testing.T, allowedHosts ...string) *env {
 // newEnvWith is newEnv with the handler's options changed by with (nil: unchanged).
 func newEnvWith(t *testing.T, with func(*gwhttp.Options), allowedHosts ...string) *env {
 	t.Helper()
+	return newEnvWrapped(t, with, nil, allowedHosts...)
+}
+
+// newEnvWrapped is newEnvWith whose handler is wrapped (nil: not), e.g. in httpx.RequestID.
+func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) *env {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +327,11 @@ func newEnvWith(t *testing.T, with func(*gwhttp.Options), allowedHosts ...string
 		opts,
 	)
 	router := httpx.NewRouter(routes, prefixes, httpx.NotFound())
-	srv := &http.Server{Handler: httpx.LargeBodyLimit(testLimit)(router), ReadHeaderTimeout: 10 * time.Second}
+	handler := httpx.LargeBodyLimit(testLimit)(router)
+	if wrap != nil {
+		handler = wrap(logger, handler)
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	e.srv = srv
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })

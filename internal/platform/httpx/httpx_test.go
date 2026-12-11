@@ -77,6 +77,10 @@ func newApp(t *testing.T, trustProxy bool, hops int) *app {
 		httpx.SetLogIdentity(r.WithContext(context.WithValue(r.Context(), whoKey{}, 1)), "user-1", "token-1")
 		_, _ = w.Write([]byte("hi"))
 	})
+	mux.HandleFunc("GET /api/traced", func(w http.ResponseWriter, r *http.Request) {
+		httpx.SetLogTrace(r.WithContext(context.WithValue(r.Context(), whoKey{}, 1)), "0af7651916cd43dd8448eb211c80319c")
+		_, _ = w.Write([]byte("hi"))
+	})
 	mux.HandleFunc("GET /api/plain", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("hi"))
 	})
@@ -218,7 +222,7 @@ func TestAccessLogRecord(t *testing.T) {
 	if ms, ok := r["ms"].(float64); !ok || ms < 0 || ms != float64(int64(ms)) {
 		t.Fatalf("ms: %v", r["ms"])
 	}
-	for _, f := range []string{"headers", "query", "authorization", "req", "url"} {
+	for _, f := range []string{"headers", "query", "authorization", "req", "url", "traceId"} {
 		if _, ok := r[f]; ok {
 			t.Errorf("record has %q", f)
 		}
@@ -238,6 +242,21 @@ func TestAccessLogNamesTheIdentityAGuardSet(t *testing.T) {
 	}
 	// Outside RequestID there is no slot: nothing happens.
 	httpx.SetLogIdentity(httptest.NewRequest("GET", "/", nil), "user-1", "token-1")
+}
+
+// The trace id a handler read (SetLogTrace) is named by the record; without one the key is absent.
+func TestAccessLogNamesTheTraceID(t *testing.T) {
+	a := newApp(t, false, 1)
+	a.do("GET", "/api/traced", nil)
+	a.do("GET", "/api/plain", nil)
+	recs := logRecords(t, a.log)
+	if len(recs) != 2 || recs[0]["traceId"] != "0af7651916cd43dd8448eb211c80319c" {
+		t.Fatalf("records: %v", recs)
+	}
+	if _, ok := recs[1]["traceId"]; ok {
+		t.Fatalf("untraced record has traceId: %v", recs[1])
+	}
+	httpx.SetLogTrace(httptest.NewRequest("GET", "/", nil), "x") // outside RequestID: nothing
 }
 
 func TestAccessLogCoversRefusalsOfLaterMiddleware(t *testing.T) {

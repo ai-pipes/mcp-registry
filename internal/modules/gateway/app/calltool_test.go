@@ -691,6 +691,19 @@ func TestAFailedLogWriteIsLoggedAndSwallowed(t *testing.T) {
 	}
 }
 
+// The failure record names the trace id of a traced call.
+func TestAFailedLogWriteNamesTheTraceID(t *testing.T) {
+	h := newHarness()
+	h.log.err = errors.New("db down")
+	tc, _ := kernel.ParseTraceContext("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "")
+	if _, err := h.call(kernel.WithTraceContext(context.Background(), tc), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := h.lg.text(), "[{gateway: call log record failed [err errors.errorString server gitea tool create_issue outcome ok traceId 0af7651916cd43dd8448eb211c80319c]}]"; got != want {
+		t.Fatalf("log %s, want %s", got, want)
+	}
+}
+
 func TestAFailedLogWriteDoesNotHideTheOriginalError(t *testing.T) {
 	h := newHarness()
 	boom := errors.New("bug")

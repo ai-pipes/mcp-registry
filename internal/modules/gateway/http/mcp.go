@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -139,6 +141,7 @@ func (h *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		raw = nil // an unreadable body is answered like an invalid one
 	}
 	x := &exchange{h: h, w: w, r: r, p: p, headerVersion: strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))}
+	x.useTrace(nil) // the headers' trace context; a 2026-07-28 message's _meta may replace it
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || !json.Valid(raw) {
 		// No JSON body: the legacy transport answers, Accept first.
@@ -161,6 +164,8 @@ type exchange struct {
 	r             *http.Request
 	p             identity.Principal
 	headerVersion string
+	// trace is the W3C trace context of the message being served (useTrace); zero: none.
+	trace kernel.TraceContext
 }
 
 // reject answers with the status and a JSON-RPC error carrying id ("null" when nil).
@@ -324,6 +329,7 @@ func (x *exchange) modern(m message, revision string) {
 	if !x.standardHeaders(m, revision) {
 		return
 	}
+	x.useTrace(m.meta)
 	if m.method == "subscriptions/listen" {
 		x.listen(m)
 		return
