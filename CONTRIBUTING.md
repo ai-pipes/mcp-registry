@@ -33,6 +33,16 @@ bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the bui
 - **Changelog.** A change an operator can see (a setting, a CLI command, an upgrade step, a changed default, a fix they would notice) adds a line to `CHANGELOG.md` in the same pull request.
 - Keep docs in step: a new module, term, command or environment variable updates `CLAUDE.md`, `README.md` and `.env.example` in the same PR.
 
+## Fuzzing
+
+The parsers of untrusted input have Go fuzz targets: `FuzzMCPPost` (`internal/modules/gateway/http`, the `/mcp` JSON-RPC handler), `FuzzRedirectURI` and `FuzzClientRegistration` (`internal/modules/identity/domain`, MCP OAuth's redirect addresses) and `FuzzParse` (`ee/platform/license`, the licence key). Their seed inputs run in every `go test`; `.github/workflows/fuzz.yml` fuzzes each for three minutes every night. To fuzz one locally:
+
+```bash
+go test -run '^$' -fuzz '^FuzzMCPPost$' -fuzztime 2m ./internal/modules/gateway/http
+```
+
+A failing input lands in the package's `testdata/fuzz/<Name>/`: commit it together with the fix, and it runs in every `go test` from then on.
+
 ## The compatibility suite
 
 `compat/` is the black-box suite the server is judged by (details in [CLAUDE.md](./CLAUDE.md), "Compatibility suite"). It runs the image built from this tree and compares it, where the answer depends on the machine, with the reference: the last release, the published 2.4.0, pinned by digest. A change in 2.x that would drift from the reference without an owner decision fails here; the upgrade from the reference and the hand-over with it in both directions are judged too. 1.x is not judged anywhere (unsupported: no upgrade from it, no rollback to it, no parity with it).
