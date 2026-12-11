@@ -658,7 +658,7 @@ func withMeta(params json.RawMessage, tc kernel.TraceContext) json.RawMessage {
 		inner = bytes.TrimSpace(inner[1 : len(inner)-1])
 	}
 	meta := metaJSON
-	if tc.Parent != "" {
+	if tc.Traceparent != "" {
 		meta = withTraceMeta(tc)
 	}
 	out := make([]byte, 0, len(inner)+len(meta)+12)
@@ -675,7 +675,7 @@ func withMeta(params json.RawMessage, tc kernel.TraceContext) json.RawMessage {
 // withTraceMeta is metaJSON with the trace context's keys appended.
 func withTraceMeta(tc kernel.TraceContext) json.RawMessage {
 	out := append([]byte(nil), metaJSON[:len(metaJSON)-1]...)
-	for _, kv := range [][2]string{{"traceparent", tc.Parent}, {"tracestate", tc.State}} {
+	for _, kv := range [][2]string{{"traceparent", tc.Traceparent}, {"tracestate", tc.Tracestate}} {
 		if kv[1] == "" {
 			continue
 		}

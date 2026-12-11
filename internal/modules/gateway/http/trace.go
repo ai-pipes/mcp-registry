@@ -36,7 +36,7 @@ func (x *exchange) useTrace(meta map[string]json.RawMessage) {
 
 // traceAttrs are the log attributes naming the trace id, none without a trace context.
 func (x *exchange) traceAttrs() []any {
-	if x.trace.Parent == "" {
+	if x.trace.Traceparent == "" {
 		return nil
 	}
 	return []any{"traceId", x.trace.TraceID()}

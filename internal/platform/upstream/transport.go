@@ -231,10 +231,10 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 			r.Header.Set(k, op.headers[k].Reveal())
 		}
 	}
-	if op.trace.Parent != "" {
-		r.Header.Set("traceparent", op.trace.Parent) // wins over a stored target header of that name
-		if op.trace.State != "" {
-			r.Header.Set("tracestate", op.trace.State)
+	if op.trace.Traceparent != "" {
+		r.Header.Set("traceparent", op.trace.Traceparent) // wins over a stored target header of that name
+		if op.trace.Tracestate != "" {
+			r.Header.Set("tracestate", op.trace.Tracestate)
 		}
 	}
 	if pv := op.protocol.Load(); pv != nil {

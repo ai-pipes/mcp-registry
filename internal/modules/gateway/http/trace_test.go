@@ -63,10 +63,10 @@ func TestModernCallCarriesTraceToTheUseCase(t *testing.T) {
 	modernCall(t, e, map[string]any{"traceparent": metaParent}, "tracestate: h=1")
 	modernCall(t, e, map[string]any{"baggage": "k=v"})
 	want := []kernel.TraceContext{
-		{Parent: metaParent, State: "m=1"},
-		{Parent: headerParent, State: "h=1"},
-		{Parent: headerParent},
-		{Parent: metaParent},
+		{Traceparent: metaParent, Tracestate: "m=1"},
+		{Traceparent: headerParent, Tracestate: "h=1"},
+		{Traceparent: headerParent},
+		{Traceparent: metaParent},
 		{},
 	}
 	got := seen()
@@ -88,7 +88,7 @@ func TestClassicCallCarriesTheHeaderTrace(t *testing.T) {
 	classicCall(t, e, "baggage: k=v")
 	classicCall(t, e, "traceparent: "+strings.ToUpper(metaParent))
 	got := seen()
-	if len(got) != 3 || got[0] != (kernel.TraceContext{Parent: headerParent, State: "h=1"}) || got[1] != (kernel.TraceContext{}) || got[2] != (kernel.TraceContext{}) {
+	if len(got) != 3 || got[0] != (kernel.TraceContext{Traceparent: headerParent, Tracestate: "h=1"}) || got[1] != (kernel.TraceContext{}) || got[2] != (kernel.TraceContext{}) {
 		t.Fatalf("%+v", got)
 	}
 }

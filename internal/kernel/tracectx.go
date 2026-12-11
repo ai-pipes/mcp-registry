@@ -3,11 +3,11 @@ package kernel
 import "context"
 
 // TraceContext is the W3C trace context of an agent's request (2026-07-28 "_meta > OpenTelemetry
-// trace context", W3C Trace Context): Parent is a valid traceparent, State the tracestate or "".
+// trace context", W3C Trace Context): Traceparent is a valid traceparent, Tracestate the tracestate or "".
 // The zero value is "no trace context". The gateway only propagates it: it emits no spans. W3C
 // baggage is never carried.
 type TraceContext struct {
-	Parent, State string
+	Traceparent, Tracestate string
 }
 
 // maxTraceState bounds a tracestate (W3C's recommended limit for propagation).
@@ -24,15 +24,15 @@ func ParseTraceContext(parent, state string) (TraceContext, bool) {
 	if !validTraceState(state) {
 		state = ""
 	}
-	return TraceContext{Parent: parent, State: state}, true
+	return TraceContext{Traceparent: parent, Tracestate: state}, true
 }
 
 // TraceID is the 32 hex digits of the trace id ("" for the zero value).
 func (t TraceContext) TraceID() string {
-	if len(t.Parent) != 55 {
+	if len(t.Traceparent) != 55 {
 		return ""
 	}
-	return t.Parent[3:35]
+	return t.Traceparent[3:35]
 }
 
 func validTraceParent(p string) bool {
@@ -81,5 +81,5 @@ func WithTraceContext(ctx context.Context, t TraceContext) context.Context {
 // TraceContextOf returns the trace context ctx carries (false: none).
 func TraceContextOf(ctx context.Context) (TraceContext, bool) {
 	t, _ := ctx.Value(traceKey{}).(TraceContext)
-	return t, t.Parent != ""
+	return t, t.Traceparent != ""
 }

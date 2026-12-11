@@ -46,7 +46,7 @@ func TestParseTraceContext(t *testing.T) {
 			}
 			continue
 		}
-		if tc.Parent != c.parent || tc.State != c.wantState {
+		if tc.Traceparent != c.parent || tc.Tracestate != c.wantState {
 			t.Errorf("%s: %+v", c.name, tc)
 		}
 		if tc.TraceID() != "0af7651916cd43dd8448eb211c80319c" {
