@@ -3,7 +3,7 @@
 package license
 
 import (
-	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,12 +36,11 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, key string) {
 		c, err := Parse(kernel.NewSecret(key), keys)
 		if err != nil {
-			for _, s := range sentinels {
-				if errors.Is(err, s) {
-					return
-				}
+			// Exactly a fixed error, not one wrapped with more text: anything added could quote the key.
+			if !slices.Contains(sentinels, err) {
+				t.Fatalf("Parse refused with %q, which is none of its fixed errors", err)
 			}
-			t.Fatalf("Parse refused with %q, which is none of its fixed errors", err)
+			return
 		}
 		if c.Customer == "" || c.Seats < 1 || !c.ExpiresAt.After(c.IssuedAt) {
 			t.Fatalf("Parse accepted claims that break the rules: customer %q, seats %d, iat %v, exp %v", c.Customer, c.Seats, c.IssuedAt, c.ExpiresAt)

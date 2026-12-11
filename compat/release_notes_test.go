@@ -47,13 +47,14 @@ func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(t *testing.T, version string, args ...string) (string, int) {
+	runWith := func(t *testing.T, version, staged string, args ...string) (string, int) {
 		t.Helper()
 		root := t.TempDir()
 		files := map[string]string{
 			"scripts/release-notes.mjs": string(script),
 			"VERSION":                   version + "\n",
-			"CHANGELOG.md":              releaseNotesChangelog,
+			// staged goes right after the unreleased section, where the project stages a version.
+			"CHANGELOG.md": strings.Replace(releaseNotesChangelog, "## [2.7.0]", staged+"## [2.7.0]", 1),
 		}
 		for name, content := range files {
 			if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o750); err != nil {
@@ -71,6 +72,10 @@ func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(out), code
+	}
+	run := func(t *testing.T, version string, args ...string) (string, int) {
+		t.Helper()
+		return runWith(t, version, "", args...)
 	}
 	has := func(t *testing.T, out string, want ...string) {
 		t.Helper()
@@ -129,6 +134,18 @@ func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 		}
 		has(t, out, "- five added")
 		lacks(t, out, "next thing")
+	})
+	t.Run("a rehearsal takes the version's own Unreleased section", func(t *testing.T) {
+		// The project stages a release as `## [X.Y.Z] - Unreleased` until it is dated.
+		out, code := runWith(t, "2.6.0", "## [2.6.0] - Unreleased\n\n- six staged\n\n", "--rehearsal", "ai-pipes/mcp-registry")
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s", code, out)
+		}
+		has(t, out, "- six staged")
+		lacks(t, out, "next thing")
+		if out, code := runWith(t, "2.6.0", "## [2.6.0] - Unreleased\n\n- six staged\n\n", "2.6.0", "ai-pipes/mcp-registry"); code != 1 {
+			t.Errorf("a tag of an undated version: exit %d (%s), want 1", code, out)
+		}
 	})
 	t.Run("missing arguments are a usage error", func(t *testing.T) {
 		for _, args := range [][]string{{}, {"2.5.0"}, {"--rehearsal"}} {

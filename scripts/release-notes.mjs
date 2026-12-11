@@ -4,7 +4,8 @@
 // and from 2.5.0 the enterprise image). The images are named in lower case, as the registry
 // requires; `-R` keeps the repository as given.
 // `--rehearsal <owner/repo>` (every non-tag workflow run) takes the version from the VERSION file
-// and its dated section, or the `## [Unreleased]` one while the version is not dated yet.
+// and its dated section, or while it is not dated yet its staged `## [<version>] - Unreleased`
+// section, else the `## [Unreleased]` one.
 // Exit codes: 0 printed, 1 no such section or an empty one, 2 missing arguments.
 import { readFileSync } from 'node:fs';
 
@@ -36,7 +37,9 @@ const version = rehearsal
 const dated = new RegExp(`^## \\[${escape(version)}\\] - \\d{4}-\\d{2}-\\d{2}\\s*$`);
 let body = section(dated);
 if (body === null && rehearsal) {
-  body = section(/^## \[Unreleased\]\s*$/);
+  body =
+    section(new RegExp(`^## \\[${escape(version)}\\] - Unreleased\\s*$`)) ??
+    section(/^## \[Unreleased\]\s*$/);
 }
 if (body === null) {
   console.error(`CHANGELOG.md has no dated entry for ${version}`);

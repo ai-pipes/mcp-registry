@@ -10,7 +10,8 @@ import (
 )
 
 // /mcp parses JSON-RPC by hand from bodies any token holder sends. Whatever the body, the handler
-// answers without a server error or a panic, and a JSON answer is valid JSON.
+// answers without a server error, and a JSON answer is valid JSON; a panic fails the input (no
+// recovery stands between the handler and the fuzzing engine here).
 func FuzzMCPPost(f *testing.F) {
 	for _, seed := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fuzz","version":"1"}}}`,
@@ -25,8 +26,9 @@ func FuzzMCPPost(f *testing.F) {
 	} {
 		f.Add([]byte(seed))
 	}
-	e, handler := newHandler(f)
 	f.Fuzz(func(t *testing.T, body []byte) {
+		// A fresh handler per input: the fakes record every call, and a worker runs for minutes.
+		handler := newHandler(t)
 		req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+aliceToken)
 		for _, h := range mcpHeaders {
@@ -40,9 +42,6 @@ func FuzzMCPPost(f *testing.F) {
 		}
 		if strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") && rec.Body.Len() > 0 && !json.Valid(rec.Body.Bytes()) {
 			t.Fatalf("invalid JSON answer for %q: %s", body, rec.Body.Bytes())
-		}
-		if strings.Contains(e.logText(), "panic") {
-			t.Fatalf("the handler logged a panic for %q: %s", body, e.logText())
 		}
 	})
 }

@@ -170,7 +170,7 @@ When a vulnerability is known to be exploited in the wild, or an incident affect
 1. Within 24 hours: an early warning on ENISA's single reporting platform (enterprise edition).
 2. Within 72 hours: the notification with what is known (affected versions, severity, mitigation).
 3. Publish the fixed release and the GitHub Security Advisory, which informs users.
-4. Within 14 days of the fix: the final report on the same platform.
+4. The final report on the same platform: for a vulnerability, within 14 days of the fix; for an incident, within one month of the notification.
 
 The core alone is not covered as long as it is not sold; follow step 3 for it anyway.
 

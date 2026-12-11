@@ -342,9 +342,10 @@ func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Log
 
 // newHandler is the handler newEnv serves, called in process (no listener) with PUBLIC_URL
 // http://localhost.
-func newHandler(tb testing.TB) (*env, http.Handler) {
+func newHandler(tb testing.TB) http.Handler {
 	tb.Helper()
-	return buildHandler(tb, "http://localhost", nil, nil)
+	_, handler := buildHandler(tb, "http://localhost", nil, nil)
+	return handler
 }
 
 // buildHandler builds the fakes and the module's routes behind the /mcp body limit, as the
