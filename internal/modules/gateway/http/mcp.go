@@ -403,8 +403,9 @@ func (x *exchange) classicHeaderOK() bool {
 // batch serves a JSON-RPC array. classifyBatch judges the elements in order (a modern claim, then
 // the shape); the cap of maxBatch messages is counted while the elements are read, so a larger
 // array is refused after reading at most maxBatch+1 of them, never decoded whole. Then the legacy
-// transport: Accept, a header naming a revision without batches (design Part G1), the cap, one initialize alone, the header (unless it is initialize), and the
-// requests answered in order (nothing for notifications and responses).
+// transport: Accept, a header naming a revision without batches (design Part G1), the cap, one
+// initialize alone, the header (unless it is initialize), and the requests answered in order
+// (nothing for notifications and responses).
 func (x *exchange) batch(raw []byte) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	_, _ = dec.Token() // the '[' of valid JSON

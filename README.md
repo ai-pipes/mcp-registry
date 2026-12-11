@@ -392,6 +392,16 @@ The paths (see [What stays stable within 2.x](#what-stays-stable-within-2x) for 
 
 The metadata documents, `/oauth/register`, `/oauth/token` and `/oauth/revoke` answer browser clients with `Access-Control-Allow-Origin: *` (no credentials); `/mcp` and `/api` get no CORS. **A reverse proxy must route `/.well-known/oauth-*` and `/oauth/*` to the gateway.** With a path in `PUBLIC_URL` (`https://example.com/mcp-gw`) the documents are at the inserted paths of RFC 8414 and RFC 9728, `/.well-known/oauth-protected-resource/mcp-gw/mcp` and `/.well-known/oauth-authorization-server/mcp-gw`, at the **root of the host**: route those to the gateway as well. The audit log records `oauth.grant` and `oauth.deny` (by the person, the client as target), `oauth.revoke` (from the Tokens page by the person; through `/oauth/revoke`, after a chain grew older than `OAUTH_MAX_SESSION_DAYS` or for a refused person with no actor and `meta.reason`) and `oauth.refresh_reuse` (a spent refresh token presented again); registration is not audited. `MCP_OAUTH=off` removes all of it: the paths answer as in 2.3.0 and `/mcp` sends the plain `Bearer` challenge; `sk_` tokens work either way.
 
+### MCP protocol versions
+
+`/mcp` serves both eras of the protocol on one address: the classic handshake (`initialize`, revisions `2024-11-05` to `2025-11-25`) and the stateless revision `2026-07-28` (`server/discover`, the per-request `_meta` envelope with the `MCP-Protocol-Version` and `Mcp-Method` headers). An agent needs no setting for either.
+
+- JSON-RPC batches are served only to clients of a revision that still had them: a batch sent with `MCP-Protocol-Version: 2025-06-18` or a later revision is refused with HTTP 400 and `-32600`, as those revisions removed batches. Without the header (the specification then assumes `2025-03-26`) batches work as before.
+- An `initialize` with invalid parameters is answered `-32602` (Invalid params).
+- `subscriptions/listen` (`2026-07-28`) is acknowledged with an empty filter and completed at once in one event stream: the four meta-tools never change, so there is nothing to notify. A client that sees the completion does not need to reconnect.
+- `io.modelcontextprotocol/logLevel` is accepted when it names a log level and ignored (the gateway sends no log notifications); any other value is refused with `-32602`. Other `_meta` keys are ignored.
+- `call_tool` checks the arguments against the tool's `inputSchema` before calling the upstream (JSON Schema 2020-12, 2019-09 or draft-07, read from `$schema`). The check is advisory, since the upstream validates too: a schema with a remote `$ref`, a cyclic reference or an oversized body is not enforced, and the arguments go to the upstream unchecked.
+
 ## Configuration
 
 All settings are environment variables (see `.env.example`). An empty value (`KEY=`) counts as unset.
