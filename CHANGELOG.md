@@ -57,6 +57,7 @@ All notable changes to this project are documented in this file. The format foll
 - A command given wrong arguments prints its own usage instead of every command's, followed by the line `Run "mcp-registry help" to see every command.` An unknown command or none still prints every command's usage; exit codes are unchanged.
 - `/mcp`: an `initialize` request with invalid parameters is answered with JSON-RPC `-32602` (Invalid params) instead of `-32603`; the message is unchanged.
 - `/mcp` refuses a JSON-RPC batch whose `MCP-Protocol-Version` header names `2025-06-18` or a later revision (batches were removed in `2025-06-18`): HTTP 400, `-32600`, `Bad Request: JSON-RPC batches are not supported in protocol revision <version>`, and no element runs. Without the header or with an earlier revision batches are served as before.
+- Upstreams: an operation on an upstream that opened an MCP session (protocol revisions up to `2025-11-25`) now ends that session with the session-ending `DELETE`, in the background (at most 2 s, never retried, its answer ignored); calls never wait for it, and a shutdown waits at most those 2 s for the ones in flight.
 
 ### Fixed
 

@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -78,6 +79,7 @@ type Options struct {
 type Client struct {
 	denyPrivate bool
 	pool        *pool
+	ending      sync.WaitGroup // the session-ending DELETEs in flight (endsession.go)
 }
 
 var _ kernel.UpstreamClient = (*Client)(nil)
@@ -87,9 +89,13 @@ func New(o Options) *Client {
 	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now)}
 }
 
-// Close closes the idle connections of every upstream URL (at shutdown). An operation still
-// running keeps its connection until it ends; a later operation opens new ones.
-func (c *Client) Close() { c.pool.close() }
+// Close waits for the session-ending DELETEs in flight (each at most endSessionTimeout), then
+// closes the idle connections of every upstream URL (at shutdown). An operation still running
+// keeps its connection until it ends; a later operation opens new ones.
+func (c *Client) Close() {
+	c.ending.Wait() // each is bounded at endSessionTimeout
+	c.pool.close()
+}
 
 // DeniesPrivate reports whether the client refuses private addresses (Options.DenyPrivate).
 func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
@@ -209,6 +215,7 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*s
 	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
 	// answer) and lose its connection: wait for it first, briefly (drainWait).
 	op.waitBodies()
+	c.endSessionOf(t.URL, op) // in the background: the caller never waits for it
 	if err != nil {
 		return c.classify(parent, err, op)
 	}

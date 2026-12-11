@@ -29,6 +29,8 @@ type operation struct {
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]
+	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go).
+	session atomic.Pointer[kernel.Secret]
 
 	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
 	mu      sync.Mutex
@@ -184,8 +186,9 @@ var protocolHeaders = map[string]bool{
 func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	op := g.op
 	if req.Method == http.MethodDelete {
-		// The TypeScript client never ends a session, and an upstream that does not answer would
-		// hold every operation: nothing is sent.
+		// The SDK ends the session before the operation returns, and an upstream that does not
+		// answer would hold every operation: nothing is sent here. endSessionOf sends its own
+		// DELETE in the background once the operation has ended (endsession.go).
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -212,6 +215,10 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		op.unauthorized.Store(true)
+	}
+	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" && op.session.Load() == nil {
+		s := kernel.NewSecret(sid)
+		op.session.CompareAndSwap(nil, &s)
 	}
 	if r.Context().Value(replyKey{}) != nil {
 		// An answer to a request of the server is best effort: whatever comes back is read by
@@ -299,8 +306,8 @@ func newTransport(denyPrivate bool) *http.Transport {
 }
 
 // newHTTPClient builds the operation's own client over the shared transport of its URL: its own
-// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, no
-// session-ending DELETE). A connection goes back to the transport only after its response was
+// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, not
+// the SDK's session-ending DELETE: endsession.go sends that one). A connection goes back to the transport only after its response was
 // read to the end; one whose response was abandoned (the byte limit, the deadline, a cancellation,
 // a read error) is closed by the HTTP layer, so nothing of one operation's exchange is left on a
 // connection the next one takes.

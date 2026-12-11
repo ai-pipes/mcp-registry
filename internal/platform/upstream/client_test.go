@@ -363,11 +363,13 @@ func TestTargetHeadersAreOnEveryRequest(t *testing.T) {
 	if _, err := newClient().ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
+	if d := deletesOf(t, f, 1); len(d) != 1 || d[0].Header.Get("Mcp-Session-Id") != "sess-1" {
+		t.Fatalf("the session is ended with one DELETE: %v", f.methods())
+	}
 	reqs := f.requests()
 	if len(reqs) < 5 {
 		t.Fatalf("too few requests to be a test: %v", f.methods())
 	}
-	var deletes int
 	for _, r := range reqs {
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-1" {
 			t.Errorf("%s %s: Authorization = %q", r.HTTP, r.RPC, got)
@@ -375,12 +377,6 @@ func TestTargetHeadersAreOnEveryRequest(t *testing.T) {
 		if got := r.Header.Get("X-Extra"); got != "yes" {
 			t.Errorf("%s %s: X-Extra = %q", r.HTTP, r.RPC, got)
 		}
-		if r.HTTP == http.MethodDelete {
-			deletes++
-		}
-	}
-	if deletes != 0 {
-		t.Errorf("no DELETE is ever sent, got %d: %v", deletes, f.methods())
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -420,7 +421,7 @@ func TestCertificatesAreVerified(t *testing.T) {
 }
 
 // A stateful server of the official SDK (session ids, DELETE) talks to the client: ListTools and
-// CallTool work and the session is ended once.
+// CallTool work and each operation's session is ended with one DELETE carrying the credential.
 func TestInteroperatesWithTheSDKServer(t *testing.T) {
 	newServer := func(*http.Request) *mcp.Server {
 		s := mcp.NewServer(&mcp.Implementation{Name: "sdk", Version: "1"}, nil)
@@ -433,12 +434,15 @@ func TestInteroperatesWithTheSDKServer(t *testing.T) {
 			})
 		return s
 	}
+	var mu sync.Mutex
 	var seenAuth []string
 	var methods []string
 	h := mcp.NewStreamableHTTPHandler(newServer, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		methods = append(methods, r.Method)
 		seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
@@ -455,52 +459,32 @@ func TestInteroperatesWithTheSDKServer(t *testing.T) {
 	if err != nil || !strings.Contains(string(res), "hi you") {
 		t.Fatalf("CallTool: %v %s", err, res)
 	}
-	deletes := 0
-	for _, m := range methods {
-		if m == http.MethodDelete {
-			deletes++
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		deletes := 0
+		for _, m := range methods {
+			if m == http.MethodDelete {
+				deletes++
+			}
+			if m == http.MethodGet {
+				t.Errorf("a GET was sent: %v", methods)
+			}
 		}
-		if m == http.MethodGet {
-			t.Errorf("a GET was sent: %v", methods)
+		mu.Unlock()
+		if deletes == 2 {
+			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d DELETEs, want one per operation: %v", deletes, methods)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if deletes != 0 {
-		t.Errorf("no DELETE is ever sent, got %d: %v", deletes, methods)
-	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, a := range seenAuth {
 		if a != "Bearer sdk-tok" {
 			t.Errorf("a request without the credential: %q", a)
-		}
-	}
-}
-
-// No DELETE is ever sent, on any path: a stateful upstream that would hang it costs nothing.
-func TestNoSessionDeleteAndNoWaitForOne(t *testing.T) {
-	f := newFake(t)
-	f.set(func(c *cfg) { c.tools, c.session, c.hangDelete = rawTools(2), "s-1", true })
-	c := newClient()
-	start := time.Now()
-	if got, err := c.ListTools(context.Background(), target(f)); err != nil || len(got) != 2 {
-		t.Fatalf("ListTools: %v, %d tools", err, len(got))
-	}
-	if _, err := c.CallTool(context.Background(), target(f), "tool_0", nil); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("two successes took %v: the operation waited for something", d)
-	}
-	for _, r := range f.requests() {
-		if r.HTTP == http.MethodDelete {
-			t.Fatalf("a DELETE was sent: %v", f.methods())
-		}
-	}
-	// and not after a failure either
-	f2 := newFake(t)
-	f2.set(func(c *cfg) { c.session, c.failOn, c.failStatus = "s", "tools/call", 500 })
-	_, _ = c.CallTool(context.Background(), target(f2), "t", nil)
-	for _, r := range f2.requests() {
-		if r.HTTP == http.MethodDelete {
-			t.Fatalf("a DELETE was sent after a failure: %v", f2.methods())
 		}
 	}
 }
