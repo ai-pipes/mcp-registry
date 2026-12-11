@@ -22,9 +22,13 @@ type SyncCounts struct {
 // (meta via "scheduler") only when the run failed with a failure text other than the server's
 // last_sync_error (domain.ScheduledFailureIsNew), changed tools, skipped one (over-long or invalid
 // x-mcp-header) or found another protocol version than the stored one.
+//
+// Via names, for a run without Principal, what started it in the catalog sync log record
+// (ViaListChanged for the watcher; empty: nothing); the audit record says "scheduler" anyway.
 type SyncCommand struct {
 	Principal *Principal
 	Slug      string
+	Via       string
 }
 
 // CodeInternal is the code of a synchronisation that failed unexpectedly (see
@@ -202,6 +206,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
 		if len(skipped) > 0 {
 			args = append(args, "skipped", len(skipped))
+		}
+		if cmd.Via != "" {
+			args = append(args, "via", cmd.Via)
 		}
 		deps.Logger.Info("catalog sync", args...)
 	}

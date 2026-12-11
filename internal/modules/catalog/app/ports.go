@@ -132,6 +132,11 @@ type Deps struct {
 	MaxTools int
 	// Logger may be nil.
 	Logger Logger
+
+	// Watch only (design Part H): the upstream change streams (nil: Watch only waits) and the
+	// timer (nil: time.After; a test seam).
+	Watcher kernel.UpstreamWatcher
+	After   func(time.Duration) <-chan time.Time
 }
 
 // ServerView is the admin's view of a server. It holds SecretSet only: never the sealed bytes,
