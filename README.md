@@ -1,5 +1,7 @@
 # mcp-registry
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ai-pipes/mcp-registry/badge)](https://scorecard.dev/viewer/?uri=github.com/ai-pipes/mcp-registry)
+
 A self-hosted MCP gateway: one MCP endpoint for your AI agents (Claude Code and other MCP clients) in front of all the MCP servers your team uses.
 
 ## Quick start
@@ -913,6 +915,15 @@ Not covered: the individual endpoints under `/oauth/` (see above), the rest of `
 ### Image tags
 
 `ghcr.io/ai-pipes/mcp-registry` is published for tagged releases only, and only after the release workflow has tested the image. `2.0.1` is exactly that release; `2.0` and `2` point to the latest release of their line and `latest` to the latest release overall. The workflow sets them from the tag that was pushed last, not from the highest version. 1.x is unsupported, and neither an upgrade from it nor a return to it is supported; `1`, `1.0` and `1.0.1` stay on 1.0.1 and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2.0.1`.
+
+### Supply chain
+
+- The images and the Helm chart are signed with cosign (keyless) by the release workflow of a `v*` tag; each image carries a build provenance and an SPDX SBOM attestation. Check them as shown in [Verifying the image](#verifying-the-image).
+- Every image is scanned with Grype before it is pushed; base images are pinned by digest, GitHub Actions by commit SHA, and downloaded files (ONNX Runtime, the embedding model) by SHA-256.
+- The parsers of untrusted input (the `/mcp` JSON-RPC handler, MCP OAuth's redirect addresses, the licence key) are fuzzed every night.
+- The [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/ai-pipes/mcp-registry) is published weekly.
+- Each release's GitHub page carries its changelog and the verification commands, but no binaries: what is signed is the images and the chart, not files attached to the release.
+- How vulnerabilities are reported and handled: [SECURITY.md](SECURITY.md).
 
 ### Verifying the image
 
