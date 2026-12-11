@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +29,55 @@ const (
 	// FailureTooManyTools means upstream listed more tools than SYNC_MAX_TOOLS allows: nothing is
 	// stored, the tools stay as they were.
 	FailureTooManyTools SyncFailure = "too_many_tools"
+	// FailureUnsupportedProtocol means the upstream speaks no MCP version the gateway knows; its
+	// text names the (filtered) versions the upstream offered (SyncProblem).
+	FailureUnsupportedProtocol SyncFailure = "unsupported_protocol"
 )
+
+// SyncProblem is a failure with what its text needs besides the label: the versions an
+// unsupported upstream offered (kernel.UpstreamError.Versions, already filtered to dates).
+type SyncProblem struct {
+	Failure  SyncFailure
+	Versions []string
+}
+
+// Problem is the problem of a failure that carries nothing else.
+func Problem(f SyncFailure) SyncProblem { return SyncProblem{Failure: f} }
+
+// Text is the text stored in last_sync_error and shown to admins.
+func (p SyncProblem) Text() string {
+	if p.Failure == FailureUnsupportedProtocol {
+		return "the server supports no MCP version the gateway knows (server: " + strings.Join(p.Versions, ", ") + ")"
+	}
+	return SyncFailureText(p.Failure)
+}
+
+// SyncProblemOfUpstream is the problem an upstream error stands for: the unsupported-version
+// failure (Versions set) or the failure of its kind.
+func SyncProblemOfUpstream(ue *kernel.UpstreamError) SyncProblem {
+	if ue.Versions != nil {
+		return SyncProblem{Failure: FailureUnsupportedProtocol, Versions: ue.Versions}
+	}
+	return Problem(SyncFailureOfUpstream(ue.Kind))
+}
+
+// MergeSkipped appends to skipped (the over-long descriptions) the names of the tools upstream
+// listed with an invalid x-mcp-header, in upstream order, each name once.
+func MergeSkipped(skipped []string, dropped []kernel.UpstreamDroppedTool) []string {
+	out := append([]string{}, skipped...)
+	for _, d := range dropped {
+		if !slices.Contains(out, d.Name) {
+			out = append(out, d.Name)
+		}
+	}
+	return out
+}
+
+// ProtocolChanged reports whether the version stored before a synchronisation and the one it
+// found are both known and differ. A first detection (nothing stored) is not a change.
+func ProtocolChanged(stored *string, found string) bool {
+	return stored != nil && *stored != "" && found != "" && *stored != found
+}
 
 // SyncFailureText is the text stored in last_sync_error and shown to admins: no upstream
 // details, no secrets. An unknown failure reads as an internal one.
@@ -62,8 +111,8 @@ func SyncFailureText(f SyncFailure) string {
 // this run (nil after a success or before any attempt). Only such a run is audited, so an upstream
 // that stays down leaves one record, not one per scheduled run; the sync state is recorded every
 // time. An administrator's run is always audited.
-func ScheduledFailureIsNew(previous *string, f SyncFailure) bool {
-	return previous == nil || *previous != SyncFailureText(f)
+func ScheduledFailureIsNew(previous *string, p SyncProblem) bool {
+	return previous == nil || *previous != p.Text()
 }
 
 // SyncFailureOfUpstream maps an upstream error kind to the failure; an unknown kind is a
@@ -175,8 +224,8 @@ func SyncSuccess(startedBy *string, startedAt time.Time, protocol string) SyncRe
 }
 
 // SyncFailureRecord records a failed attempt with the failure's text; it names nobody.
-func SyncFailureRecord(f SyncFailure, startedAt time.Time) SyncRecord {
-	text := SyncFailureText(f)
+func SyncFailureRecord(p SyncProblem, startedAt time.Time) SyncRecord {
+	text := p.Text()
 	return SyncRecord{StartedAt: startedAt, Error: &text}
 }
 

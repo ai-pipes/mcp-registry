@@ -361,7 +361,7 @@ func TestSaveSyncState(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// a later failure and a scheduler success keep the admin
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureNeedsConnection, t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureNeedsConnection), t2), nil))
 	got = load(t, r, "gitea")
 	if got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t2) || got.LastSyncError() == nil ||
 		*got.LastSyncError() != "An administrator needs to connect this server" || *got.SyncUserID() != adminA {
@@ -384,13 +384,13 @@ func TestSaveSyncStateIgnoresAnOlderAttempt(t *testing.T) {
 	create(t, r, newServer(t, "gitea"))
 	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1, ""), nil))
 	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0, ""), nil))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t0), nil))
 	got := load(t, r, "gitea")
 	if !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil || *got.SyncUserID() != adminB {
 		t.Fatalf("%+v", got)
 	}
 	// an equal start is accepted
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t1), nil))
 	if load(t, r, "gitea").LastSyncError() == nil {
 		t.Fatal("an equal start must be written")
 	}
@@ -404,7 +404,7 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started, ""), nil))
 	// the same instant again: with nanoseconds kept in one place and truncated in the other, this
 	// would look older than the stored value
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, started), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), started), nil))
 	got := load(t, r, "gitea")
 	if got.LastSyncError() == nil || !got.LastSyncAt().Equal(started.Truncate(time.Microsecond)) {
 		t.Fatalf("%v %v", got.LastSyncAt(), got.LastSyncError())
@@ -1205,7 +1205,7 @@ func TestSaveSyncStateWritesTheProtocol(t *testing.T) {
 	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
 		t.Fatalf("success writes: %v", p)
 	}
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2), nil))
 	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
 		t.Fatalf("failure keeps: %v", p)
 	}

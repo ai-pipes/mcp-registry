@@ -81,7 +81,7 @@ func TestSyncRecords(t *testing.T) {
 	if got := domain.SyncSuccess(ptr("admin-1"), t0, ""); !reflect.DeepEqual(got, domain.SyncRecord{StartedAt: t0, SyncedBy: ptr("admin-1")}) {
 		t.Fatalf("%+v", got)
 	}
-	got := domain.SyncFailureRecord(domain.FailureNoSecret, t0)
+	got := domain.SyncFailureRecord(domain.Problem(domain.FailureNoSecret), t0)
 	if got.Error == nil || *got.Error != "The server secret is not set" || got.SyncedBy != nil || !got.StartedAt.Equal(t0) {
 		t.Fatalf("%+v", got)
 	}
@@ -216,16 +216,88 @@ func TestScheduledFailureIsAuditedOnlyWhenItsTextIsNew(t *testing.T) {
 		{"an empty stored text", stored(""), domain.FailureTransport, true},
 	}
 	for _, c := range cases {
-		if got := domain.ScheduledFailureIsNew(c.previous, c.failure); got != c.want {
+		if got := domain.ScheduledFailureIsNew(c.previous, domain.Problem(c.failure)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 	// Every failure's text is distinct, so a change of failure is always news.
 	for _, a := range allFailures {
 		for _, b := range allFailures {
-			if got := domain.ScheduledFailureIsNew(text(a), b); got != (a != b) {
+			if got := domain.ScheduledFailureIsNew(text(a), domain.Problem(b)); got != (a != b) {
 				t.Errorf("%s after %s: %v", b, a, got)
 			}
+		}
+	}
+}
+
+func TestUnsupportedProtocolProblemText(t *testing.T) {
+	cases := []struct {
+		versions []string
+		want     string
+	}{
+		{[]string{"2027-01-01", "2028-02-02"}, "the server supports no MCP version the gateway knows (server: 2027-01-01, 2028-02-02)"},
+		{[]string{}, "the server supports no MCP version the gateway knows (server: )"},
+		{nil, "the server supports no MCP version the gateway knows (server: )"},
+	}
+	for _, c := range cases {
+		p := domain.SyncProblem{Failure: domain.FailureUnsupportedProtocol, Versions: c.versions}
+		if got := p.Text(); got != c.want {
+			t.Errorf("%v: %q", c.versions, got)
+		}
+	}
+	if string(domain.FailureUnsupportedProtocol) != "unsupported_protocol" {
+		t.Fatal("the audit label changed")
+	}
+	if got := domain.Problem(domain.FailureTimeout).Text(); got != domain.SyncFailureText(domain.FailureTimeout) {
+		t.Fatalf("%q", got)
+	}
+	rec := domain.SyncFailureRecord(domain.SyncProblem{Failure: domain.FailureUnsupportedProtocol, Versions: []string{"2027-01-01"}}, t0)
+	if rec.Error == nil || *rec.Error != "the server supports no MCP version the gateway knows (server: 2027-01-01)" {
+		t.Fatalf("%v", rec.Error)
+	}
+}
+
+func TestSyncProblemOfUpstream(t *testing.T) {
+	if p := domain.SyncProblemOfUpstream(kernel.UnsupportedProtocolError([]string{"2027-01-01", "x"})); p.Failure != domain.FailureUnsupportedProtocol || !reflect.DeepEqual(p.Versions, []string{"2027-01-01"}) {
+		t.Fatalf("%+v", p)
+	}
+	if p := domain.SyncProblemOfUpstream(kernel.NewUpstreamError(kernel.UpstreamTimeout)); p.Failure != domain.FailureTimeout || p.Versions != nil {
+		t.Fatalf("%+v", p)
+	}
+	// A repeated failure with another version list is news.
+	a, b := domain.SyncProblem{Failure: domain.FailureUnsupportedProtocol, Versions: []string{"2027-01-01"}}, domain.SyncProblem{Failure: domain.FailureUnsupportedProtocol, Versions: []string{"2028-01-01"}}
+	text := a.Text()
+	if domain.ScheduledFailureIsNew(&text, a) || !domain.ScheduledFailureIsNew(&text, b) {
+		t.Fatal("full texts decide")
+	}
+}
+
+func TestMergeSkipped(t *testing.T) {
+	got := domain.MergeSkipped([]string{"long", "a"}, []kernel.UpstreamDroppedTool{{Name: "bad"}, {Name: "a"}, {Name: "bad"}})
+	if !reflect.DeepEqual(got, []string{"long", "a", "bad"}) {
+		t.Fatalf("%v", got)
+	}
+	if got := domain.MergeSkipped([]string{}, nil); got == nil || len(got) != 0 {
+		t.Fatalf("%#v", got)
+	}
+}
+
+func TestProtocolChange(t *testing.T) {
+	s := func(v string) *string { return &v }
+	cases := []struct {
+		old     *string
+		now     string
+		changed bool
+	}{
+		{nil, "2026-07-28", false},
+		{s(""), "2026-07-28", false},
+		{s("2025-11-25"), "", false},
+		{s("2025-11-25"), "2025-11-25", false},
+		{s("2025-11-25"), "2026-07-28", true},
+	}
+	for _, c := range cases {
+		if got := domain.ProtocolChanged(c.old, c.now); got != c.changed {
+			t.Errorf("%v -> %q: %v", c.old, c.now, got)
 		}
 	}
 }

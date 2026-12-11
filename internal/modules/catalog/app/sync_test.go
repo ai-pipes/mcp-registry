@@ -24,6 +24,7 @@ type fakeUpstream struct {
 	mu       sync.Mutex
 	tools    []kernel.UpstreamTool
 	protocol string
+	dropped  []kernel.UpstreamDroppedTool
 	failure  error
 	targets  []kernel.UpstreamTarget
 	parked   chan holdAnswer
@@ -40,9 +41,9 @@ type holdAnswer struct {
 func (u *fakeUpstream) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	tools, err := u.listTools(ctx, t)
 	u.mu.Lock()
-	protocol := u.protocol
+	protocol, dropped := u.protocol, u.dropped
 	u.mu.Unlock()
-	return kernel.UpstreamToolList{Tools: tools, Protocol: protocol}, err
+	return kernel.UpstreamToolList{Tools: tools, Protocol: protocol, Dropped: dropped}, err
 }
 
 func (u *fakeUpstream) listTools(_ context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
@@ -116,12 +117,19 @@ type recordingLogger struct {
 	mu      sync.Mutex
 	records [][]any
 	infos   [][]any
+	warns   [][]any
 }
 
 func (l *recordingLogger) Info(msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.infos = append(l.infos, append([]any{msg}, args...))
+}
+
+func (l *recordingLogger) Warn(msg string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warns = append(l.warns, append([]any{msg}, args...))
 }
 
 func (l *recordingLogger) Error(msg string, args ...any) {

@@ -103,10 +103,12 @@ type People interface {
 }
 
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
-// record per scheduled synchronisation that changed something. Fields carry no secrets and no
+// record per scheduled synchronisation that changed something, one info per protocol change and one
+// warn per tool dropped. Fields carry no secrets and no
 // error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
 	Info(msg string, args ...any)
+	Warn(msg string, args ...any)
 	Error(msg string, args ...any)
 }
 

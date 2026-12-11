@@ -575,7 +575,7 @@ func TestRehydrate(t *testing.T) {
 
 func TestSyncStateSuccessClearsErrorAndRemembersAdmin(t *testing.T) {
 	s := make1(t)
-	s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t0))
+	s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t0))
 	if !s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t1, "")) {
 		t.Fatal("applied")
 	}
@@ -596,7 +596,7 @@ func TestSyncStateScheduledSuccessKeepsAdmin(t *testing.T) {
 func TestSyncStateFailureStoresTextAndKeepsAdmin(t *testing.T) {
 	s := make1(t)
 	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, ""))
-	s.ApplySync(domain.SyncFailureRecord(domain.FailureNeedsConnection, t1))
+	s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureNeedsConnection), t1))
 	if *s.LastSyncError() != "An administrator needs to connect this server" || !s.LastSyncAt().Equal(t1) || *s.SyncUserID() != "admin-1" {
 		t.Fatal("failure")
 	}
@@ -605,13 +605,13 @@ func TestSyncStateFailureStoresTextAndKeepsAdmin(t *testing.T) {
 func TestSyncStateOlderAttemptIgnored(t *testing.T) {
 	s := make1(t)
 	s.ApplySync(domain.SyncSuccess(ptr("admin-2"), t2, ""))
-	if s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t1)) || s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, "")) {
+	if s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t1)) || s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, "")) {
 		t.Fatal("an older attempt must be ignored")
 	}
 	if !s.LastSyncAt().Equal(t2) || s.LastSyncError() != nil || *s.SyncUserID() != "admin-2" {
 		t.Fatal("overwritten")
 	}
-	if !s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t2)) {
+	if !s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2)) {
 		t.Fatal("an equal start is accepted")
 	}
 }
@@ -631,7 +631,7 @@ func TestSyncStateEmitsNoEvents(t *testing.T) {
 	s := make1(t)
 	s.PullEvents()
 	s.ApplySync(domain.SyncSuccess(ptr("a"), t0, ""))
-	s.ApplySync(domain.SyncFailureRecord(domain.FailureTransport, t1))
+	s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTransport), t1))
 	if len(s.PullEvents()) != 0 {
 		t.Fatal("events")
 	}
@@ -758,7 +758,7 @@ func TestApplySyncKeepsTheProtocolOnFailure(t *testing.T) {
 	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" {
 		t.Fatalf("success sets it: %v", p)
 	}
-	s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t2))
+	s.ApplySync(domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2))
 	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" {
 		t.Fatalf("failure keeps it: %v", p)
 	}
