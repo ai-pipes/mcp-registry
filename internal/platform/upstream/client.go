@@ -251,7 +251,8 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, call ker
 // errNotModern is a task request to an upstream whose cached era is the classic one.
 var errNotModern = errors.New("upstream: the tasks extension needs the 2026-07-28 era")
 
-// TaskRequest sends a request of the tasks extension in the modern era only: no probe, no
+// TaskRequest sends a request of the tasks extension in the modern era only, with Mcp-Name set to
+// params.taskId: no probe, no
 // fallback and no re-probe (a task exists only on a modern upstream), on a connection of its own
 // within the target's deadline and byte budget, failures classified as CallTool's.
 func (c *Client) TaskRequest(ctx context.Context, t kernel.UpstreamTarget, method string, params, caps json.RawMessage) (json.RawMessage, error) {
@@ -264,10 +265,19 @@ func (c *Client) TaskRequest(ctx context.Context, t kernel.UpstreamTarget, metho
 	if len(params) == 0 || params[0] != '{' || !json.Valid(params) {
 		return nil, errors.New("upstream: task params are not a JSON object") // the caller's bug, nothing was sent
 	}
+	// The extension's routing header: Mcp-Name carries params.taskId, so that intermediaries can
+	// route the request to the instance holding the task ("Streamable HTTP: Routing Headers").
+	var p struct {
+		TaskID *string `json:"taskId"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.TaskID == nil {
+		return nil, errors.New("upstream: task params have no string taskId") // the caller's bug, nothing was sent
+	}
+	headers := map[string]string{"Mcp-Name": encodeHeaderValue(*p.TaskID)}
 	var result json.RawMessage
 	_, err := c.run(ctx, t, eraModernOnly, false, func(s *session) error {
 		s.capabilities = caps
-		res, err := s.callWith(method, params, nil)
+		res, err := s.callWith(method, params, headers)
 		if err != nil {
 			return err
 		}

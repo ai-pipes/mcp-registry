@@ -26,7 +26,7 @@ func TestTaskRequestCarriesTheCapabilitiesAndParams(t *testing.T) {
 		t.Fatalf("requests %v, want the one tasks/get", m)
 	}
 	req := f.requests()[0]
-	if req.Header.Get("Mcp-Method") != "tasks/get" || req.Header.Get("MCP-Protocol-Version") != "2026-07-28" {
+	if req.Header.Get("Mcp-Method") != "tasks/get" || req.Header.Get("MCP-Protocol-Version") != "2026-07-28" || req.Header.Get("Mcp-Name") != "up-7" {
 		t.Errorf("headers %v", req.Header)
 	}
 	var raw struct {
@@ -42,7 +42,7 @@ func TestTaskRequestCarriesTheCapabilitiesAndParams(t *testing.T) {
 	}
 }
 
-// Only the three task methods are sent, with an object as params; anything else is refused before
+// Only the three task methods are sent, with an object with a string taskId as params; anything else is refused before
 // a request leaves.
 func TestTaskRequestRefusesAnotherMethodOrParams(t *testing.T) {
 	f := newFake(t)
@@ -51,7 +51,7 @@ func TestTaskRequestRefusesAnotherMethodOrParams(t *testing.T) {
 	for _, tc := range []struct {
 		method string
 		params string
-	}{{"tools/call", `{}`}, {"tasks/list", `{}`}, {kernel.TaskMethodGet, `[]`}, {kernel.TaskMethodGet, ``}, {kernel.TaskMethodGet, `{`}} {
+	}{{"tools/call", `{}`}, {"tasks/list", `{}`}, {kernel.TaskMethodGet, `[]`}, {kernel.TaskMethodGet, ``}, {kernel.TaskMethodGet, `{`}, {kernel.TaskMethodGet, `{}`}, {kernel.TaskMethodGet, `{"taskId":7}`}} {
 		if _, err := c.TaskRequest(context.Background(), modernTarget(f), tc.method, json.RawMessage(tc.params), nil); err == nil {
 			t.Errorf("%s %s accepted", tc.method, tc.params)
 		}
