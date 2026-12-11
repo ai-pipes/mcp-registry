@@ -10,9 +10,14 @@
 //
 // The SDK is used below its typed layer. mcp.Client decodes tools/list and tools/call into Go
 // structs that cannot tell an absent annotation from a false one, drop tools it dislikes and fail
-// on content it does not know, and it probes a newer protocol revision before initialize. The
-// package therefore takes the SDK's transport (HTTP, SSE framing, session ids), speaks the three
-// JSON-RPC exchanges it needs over the transport's Connection and reads the results as raw JSON.
+// on content it does not know. The package therefore takes the SDK's transport (HTTP, SSE framing,
+// session ids), speaks the JSON-RPC exchanges it needs over the transport's Connection and reads
+// the results as raw JSON.
+//
+// Two protocol eras are spoken (era.go). An operation of unknown era first probes with a modern
+// server/discover; a modern upstream (2026-07-28) is then spoken to without initialize, session or
+// stream resumption, every request carrying params._meta and the protocol headers; a legacy one
+// gets today's initialize exchange on a fresh connection of the same operation.
 package upstream
 
 import (
@@ -21,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -50,9 +56,12 @@ const (
 	// v1.0.1:apps/server/src/platform/upstream/mcp-upstream-client.ts), unrelated to the gateway's version.
 	clientVersion = "1.0.0"
 
-	// maxRetries bounds how often the SDK resumes an interrupted SSE answer (the TypeScript
-	// client's default).
+	// maxRetries bounds how often the SDK resumes an interrupted SSE answer in the legacy era (the
+	// TypeScript client's default).
 	maxRetries = 2
+	// noRetries is the modern era's: a broken stream is a lost request, never resumed. The SDK
+	// reads a zero MaxRetries as its default of 5, so "none" is a negative value.
+	noRetries = -1
 
 	// maxServerRequests bounds the requests upstream may send us during one operation; each is
 	// answered with one more credentialed POST.
@@ -114,12 +123,19 @@ func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 // has), or 64 pages (transport). A server that did not advertise the tools capability has no
 // tools: nothing is asked. The schemas and annotations are the raw JSON upstream sent
 // (annotations reduced to the keys the TypeScript client keeps).
+//
+// ListTools always probes the era (a sync detects it every time, whatever is stored). In the modern
+// era a tool whose x-mcp-header annotations are invalid is left out of Tools and listed in Dropped,
+// in upstream order.
 func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	var tools []kernel.UpstreamTool
 	var negotiated string
-	err := c.run(ctx, t, func(s *session) error {
-		if pv := s.op.protocol.Load(); pv != nil {
-			negotiated = *pv
+	used, err := c.run(ctx, t, eraUnknown, func(s *session) error {
+		negotiated = modernVersion
+		if !s.modern {
+			if pv := s.op.protocol.Load(); pv != nil {
+				negotiated = *pv
+			}
 		}
 		if !s.toolsCapability {
 			tools = []kernel.UpstreamTool{}
@@ -160,11 +176,32 @@ func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel
 	if err != nil {
 		return kernel.UpstreamToolList{}, err
 	}
-	return kernel.UpstreamToolList{Tools: tools, Protocol: negotiated}, nil
+	list := kernel.UpstreamToolList{Tools: tools, Protocol: negotiated}
+	if used == eraModern {
+		list.Tools, list.Dropped = dropInvalidHeaders(tools)
+	}
+	return list, nil
 }
 
-// CallTool sends tools/call and returns the result object exactly as upstream sent it.
-func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, _, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
+// dropInvalidHeaders splits off the tools whose x-mcp-header annotations break the modern rules.
+func dropInvalidHeaders(tools []kernel.UpstreamTool) ([]kernel.UpstreamTool, []kernel.UpstreamDroppedTool) {
+	kept := make([]kernel.UpstreamTool, 0, len(tools))
+	var dropped []kernel.UpstreamDroppedTool
+	for _, tool := range tools {
+		if _, reason := paramBindings(tool.InputSchema); reason != "" {
+			dropped = append(dropped, kernel.UpstreamDroppedTool{Name: tool.Name, Reason: reason})
+			continue
+		}
+		kept = append(kept, tool)
+	}
+	return kept, dropped
+}
+
+// CallTool sends tools/call and returns the result object exactly as upstream sent it. It speaks
+// the era of the target's stored version, probing first when none is stored; in the modern era the
+// request carries Mcp-Name and an Mcp-Param-* header per x-mcp-header of inputSchema whose
+// argument is present.
+func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
 	args := bytes.TrimSpace(arguments)
 	if len(args) == 0 || string(args) == "null" {
 		args = []byte("{}")
@@ -173,11 +210,17 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name str
 		return nil, errors.New("upstream: arguments are not valid JSON") // the caller's bug, nothing was sent
 	}
 	var result json.RawMessage
-	err := c.run(ctx, t, func(s *session) error {
-		res, err := s.call("tools/call", struct {
+	_, err := c.run(ctx, t, eraOfStored(t.Protocol), func(s *session) error {
+		var headers map[string]string
+		if s.modern {
+			bindings, _ := paramBindings(inputSchema) // an invalid schema binds nothing (the sync dropped its tool)
+			headers = paramHeaders(bindings, args)
+			headers["Mcp-Name"] = encodeHeaderValue(name)
+		}
+		res, err := s.callWith("tools/call", struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
-		}{name, args})
+		}{name, args}, headers)
 		if err != nil {
 			return err
 		}
@@ -193,45 +236,142 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name str
 	return result, nil
 }
 
-// run is one operation: connect, initialize, fn, close, all inside one deadline. It returns the
-// failure classified (see classify).
-func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, fn func(*session) error) error {
+// run is one operation inside one deadline and one byte budget, in the era given (eraUnknown:
+// probe first, see converse). It returns the era it spoke and the failure classified (see
+// classify); an unsupported-version answer is returned as the port's error as it is.
+func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era, fn func(*session) error) (era, error) {
 	if err := parent.Err(); err != nil {
-		return cancelled(err)
+		return start, cancelled(err)
 	}
 	if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return kernel.NewUpstreamError(kernel.UpstreamTransport)
+		return start, kernel.NewUpstreamError(kernel.UpstreamTransport)
 	}
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
 	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
 	client := newHTTPClient(op, c.pool.transport(t.URL))
 
-	transport := &mcp.StreamableClientTransport{
-		Endpoint:             t.URL,
-		HTTPClient:           client,
-		MaxRetries:           maxRetries,
-		DisableStandaloneSSE: true,
-		MaxEventSize:         -1, // the byte budget bounds it
-	}
-	conn, err := transport.Connect(opCtx)
-	if err != nil {
-		return c.classify(parent, err, op)
-	}
-	s := &session{conn: conn, op: op}
-	err = c.handshake(s)
-	if err == nil {
-		err = fn(s)
-	}
-	_ = conn.Close() // the SDK's session-ending DELETE is refused by the transport: nothing is sent
+	used, err := c.converse(op, client, t.URL, start, fn)
 	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
 	// answer) and lose its connection: wait for it first, briefly (drainWait).
 	op.waitBodies()
 	c.endSessionOf(t.URL, op) // in the background: the caller never waits for it
 	if err != nil {
-		return c.classify(parent, err, op)
+		var unsupported *kernel.UpstreamError
+		if errors.As(err, &unsupported) {
+			return used, unsupported
+		}
+		return used, c.classify(parent, err, op)
 	}
-	return nil
+	return used, nil
+}
+
+// converse speaks to the upstream in the era given. eraUnknown probes on a modern connection
+// (detect): a modern verdict goes on over that connection; a legacy one closes it and opens a
+// fresh legacy one in the same operation (deadline, budget, pooled transport and guard), whose
+// initialize goes out as it always did. Connections are closed before it returns (the SDK's
+// session-ending DELETE is refused by the guard; run ends a legacy session afterwards, in the
+// background, endsession.go).
+func (c *Client) converse(op *operation, client *http.Client, endpoint string, start era, fn func(*session) error) (era, error) {
+	if start != eraLegacy {
+		conn, err := connect(op, client, endpoint, noRetries)
+		if err != nil {
+			return start, err
+		}
+		s := &session{conn: conn, op: op, modern: true, toolsCapability: true}
+		used := eraModern
+		if start == eraUnknown {
+			v, err := c.detect(s)
+			if err != nil {
+				_ = conn.Close()
+				return eraUnknown, err
+			}
+			used = v.era
+		}
+		if used == eraModern {
+			err = fn(s)
+			_ = conn.Close()
+			return eraModern, err
+		}
+		_ = conn.Close()
+	}
+	conn, err := connect(op, client, endpoint, maxRetries)
+	if err != nil {
+		return eraLegacy, err
+	}
+	op.protocol.Store(nil) // initialize goes without a version header, as it always did
+	s := &session{conn: conn, op: op}
+	err = c.handshake(s)
+	if err == nil {
+		err = fn(s)
+	}
+	_ = conn.Close()
+	return eraLegacy, err
+}
+
+func connect(op *operation, client *http.Client, endpoint string, retries int) (mcp.Connection, error) {
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             endpoint,
+		HTTPClient:           client,
+		MaxRetries:           retries,
+		DisableStandaloneSSE: true,
+		MaxEventSize:         -1, // the byte budget bounds it
+	}
+	return transport.Connect(op.ctx)
+}
+
+// errProbeFailed is a probe answered with a 5xx: a transport failure, no fallback.
+var errProbeFailed = errors.New("probe failed")
+
+// detect sends the server/discover probe and judges its answer (classifyProbe). A 401, the
+// deadline, the byte limit and a failure that brought no HTTP answer are the operation's failure;
+// a verdict of no known version is kernel.UnsupportedProtocolError. A modern DiscoverResult gives
+// the tools capability (missing or null: no tools); a modern error answer gives none, so tools
+// are asked for.
+func (c *Client) detect(s *session) (probeVerdict, error) {
+	op := s.op
+	op.status.Store(0)
+	res, err := s.call("server/discover", nil)
+	if op.tooLarge.Load() || op.unauthorized.Load() || op.ctx.Err() != nil {
+		if err == nil {
+			err = errProbeFailed
+		}
+		return probeVerdict{}, err
+	}
+	a := probeAnswer{status: int(op.status.Load())}
+	if err == nil {
+		a.result = res
+	} else {
+		var rpc *rpcError
+		var wire *jsonrpc.Error
+		switch {
+		case errors.As(err, &rpc): // a JSON-RPC error answered with a 2xx
+			a.rpcCode, a.rpcData = &rpc.code, rpc.data
+		case errors.As(err, &wire): // a JSON-RPC error body of a non-2xx answer
+			code := int(wire.Code)
+			a.rpcCode, a.rpcData = &code, wire.Data
+		case a.status == 0:
+			return probeVerdict{}, err // no HTTP answer: the network's failure
+		default:
+			a.unparsable = true
+		}
+	}
+	v := classifyProbe(a)
+	switch {
+	case v.unsupported != nil:
+		return v, kernel.UnsupportedProtocolError(v.unsupported)
+	case v.era == eraUnknown:
+		return v, errProbeFailed
+	case v.era == eraModern && a.result != nil:
+		var discovered struct {
+			Capabilities struct {
+				Tools json.RawMessage `json:"tools"`
+			} `json:"capabilities"`
+		}
+		_ = json.Unmarshal(a.result, &discovered) // classifyProbe read it as an object
+		s.toolsCapability = len(discovered.Capabilities.Tools) > 0 && string(discovered.Capabilities.Tools) != "null"
+	}
+	return v, nil
 }
 
 func maps(h kernel.UpstreamHeaders) kernel.UpstreamHeaders {
@@ -273,6 +413,7 @@ func (c *Client) handshake(s *session) error {
 type rpcError struct {
 	code    int
 	message string
+	data    json.RawMessage
 }
 
 func (e *rpcError) Error() string { return "json-rpc error" }
@@ -308,6 +449,7 @@ func (c *Client) classify(parent context.Context, err error, op *operation) erro
 type session struct {
 	conn            mcp.Connection
 	op              *operation
+	modern          bool // 2026-07-28: _meta in params and the protocol headers on every request
 	next            int64
 	toolsCapability bool
 	serverRequests  int
@@ -317,6 +459,12 @@ type session struct {
 // notifications upstream sends meanwhile are not ours to serve: a ping is answered, anything
 // else is "Method not found" (the client declares no capabilities), at most maxServerRequests times.
 func (s *session) call(method string, params any) (json.RawMessage, error) {
+	return s.callWith(method, params, nil)
+}
+
+// callWith is call with the request's own protocol headers (modern era only; MCP-Protocol-Version
+// and Mcp-Method are added to them). In the modern era params, an object, gains _meta.
+func (s *session) callWith(method string, params any, headers map[string]string) (json.RawMessage, error) {
 	s.next++
 	id, err := jsonrpc.MakeID(float64(s.next))
 	if err != nil {
@@ -328,7 +476,16 @@ func (s *session) call(method string, params any) (json.RawMessage, error) {
 			return nil, err
 		}
 	}
-	if err := s.conn.Write(s.op.ctx, &jsonrpc.Request{ID: id, Method: method, Params: raw}); err != nil {
+	ctx := s.op.ctx
+	if s.modern {
+		raw = withMeta(raw)
+		h := map[string]string{"Mcp-Protocol-Version": modernVersion, "Mcp-Method": method}
+		for k, v := range headers {
+			h[k] = v
+		}
+		ctx = context.WithValue(ctx, eraHeadersKey{}, h)
+	}
+	if err := s.conn.Write(ctx, &jsonrpc.Request{ID: id, Method: method, Params: raw}); err != nil {
 		return nil, err
 	}
 	for {
@@ -346,7 +503,7 @@ func (s *session) call(method string, params any) (json.RawMessage, error) {
 				if !errors.As(m.Error, &we) {
 					return nil, errMalformed
 				}
-				return nil, &rpcError{code: int(we.Code), message: we.Message}
+				return nil, &rpcError{code: int(we.Code), message: we.Message, data: we.Data}
 			}
 			if len(m.Result) == 0 {
 				return nil, errMalformed
@@ -370,7 +527,38 @@ func (s *session) reply(req *jsonrpc.Request) {
 		resp = &jsonrpc.Response{ID: req.ID, Error: &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method not found"}}
 	}
 	// Bounded by the operation's context; best effort (the transport turns the answer into a 202).
-	_ = s.conn.Write(context.WithValue(s.op.ctx, replyKey{}, true), resp)
+	ctx := context.WithValue(s.op.ctx, replyKey{}, true)
+	if s.modern {
+		ctx = context.WithValue(ctx, eraHeadersKey{}, map[string]string{"Mcp-Protocol-Version": modernVersion})
+	}
+	_ = s.conn.Write(ctx, resp)
+}
+
+// metaJSON is modernMeta, encoded once.
+var metaJSON = func() json.RawMessage {
+	raw, err := marshal(modernMeta())
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}()
+
+// withMeta adds "_meta" as the last member of a params object (nil: an object of _meta alone).
+// The members before it keep their bytes (the agent's arguments included).
+func withMeta(params json.RawMessage) json.RawMessage {
+	inner := bytes.TrimSpace(params)
+	if len(inner) >= 2 {
+		inner = bytes.TrimSpace(inner[1 : len(inner)-1])
+	}
+	out := make([]byte, 0, len(inner)+len(metaJSON)+12)
+	out = append(out, '{')
+	if len(inner) > 0 {
+		out = append(out, inner...)
+		out = append(out, ',')
+	}
+	out = append(out, `"_meta":`...)
+	out = append(out, metaJSON...)
+	return append(out, '}')
 }
 
 // marshal is json.Marshal without HTML escaping, so a raw value goes out as it came in.

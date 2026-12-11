@@ -3,6 +3,7 @@ package upstream
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -115,5 +116,29 @@ func TestParamHeadersHugeExponentIsCheap(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v", v, got)
 		}
+	}
+}
+
+// A huge exponent is refused before any big number is built: a 64-character literal such as
+// 9e999999 would otherwise cost a ~400 KB integer on every call.
+func TestPrimitiveTextBoundsTheExponent(t *testing.T) {
+	for _, lit := range []string{"9e999999", "1E+401", "1e-401", "-5e999999"} {
+		if s, ok := primitiveText(json.RawMessage(lit)); ok {
+			t.Errorf("%s gave a header %q", lit, s)
+		}
+	}
+	for lit, want := range map[string]string{"1e3": "1000", "12E+2": "1200", "1500e-1": "150", "-2e0": "-2"} {
+		if s, ok := primitiveText(json.RawMessage(lit)); !ok || s != want {
+			t.Errorf("%s = %q %v, want %q", lit, s, ok, want)
+		}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 10 {
+		primitiveText(json.RawMessage("9e999999"))
+	}
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Fatalf("10 huge exponents allocated %d bytes", n)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -228,6 +229,19 @@ func lookup(obj map[string]json.RawMessage, path []string) (json.RawMessage, boo
 	return cur, ok
 }
 
+// maxExponent bounds the exponent of a number literal before it is built: 9e999999 fits in 64
+// characters and would make a ~400 KB integer on every call. No integer above 2^53 is sent anyway.
+const maxExponent = 400
+
+func hugeExponent(raw []byte) bool {
+	i := bytes.IndexAny(raw, "eE")
+	if i < 0 {
+		return false
+	}
+	exp, err := strconv.Atoi(string(raw[i+1:]))
+	return err != nil || exp > maxExponent || exp < -maxExponent
+}
+
 func primitiveText(raw json.RawMessage) (string, bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -249,7 +263,7 @@ func primitiveText(raw json.RawMessage) (string, bool) {
 	case 'n', '{', '[':
 		return "", false
 	}
-	if len(raw) > 64 {
+	if len(raw) > 64 || hugeExponent(raw) {
 		return "", false
 	}
 	r, ok := new(big.Rat).SetString(string(raw))

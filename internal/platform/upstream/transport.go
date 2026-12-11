@@ -28,7 +28,8 @@ type operation struct {
 	bytes        atomic.Int64
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
-	protocol     atomic.Pointer[string]
+	protocol     atomic.Pointer[string] // the legacy era's negotiated version; nil before initialize and in the modern era
+	status       atomic.Int64           // the HTTP status of the operation's last own POST (not of a reply); 0: none
 	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
 	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
 	// function whose type parameter has no methods (archtest SecretsIntoEmptyInterfaces).
@@ -165,6 +166,12 @@ var (
 // replyKey marks the context of a request that answers a request of the server.
 type replyKey struct{}
 
+// eraHeadersKey carries, on the context of a modern request's Write, the protocol headers of that
+// one request (MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-*): a map[string]string. The
+// guard sets them; whatever the SDK set under those names is replaced, so the bytes sent never
+// depend on the SDK's header code.
+type eraHeadersKey struct{}
+
 // guard is the RoundTripper of the operation's http.Client. It is the only place where the
 // target's headers are added, so every request of the session carries them and nothing else of
 // the caller's. It refuses redirects, notes a 401, counts the bytes of every response and stops
@@ -199,6 +206,14 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errNoDelete
 	}
 	r := req.Clone(req.Context())
+	eraHeaders, modern := r.Context().Value(eraHeadersKey{}).(map[string]string)
+	if modern {
+		for k := range r.Header {
+			if k == "Mcp-Method" || k == "Mcp-Name" || strings.HasPrefix(k, "Mcp-Param-") {
+				r.Header.Del(k) // the SDK's: ours follow
+			}
+		}
+	}
 	keys := make([]string, 0, len(op.headers))
 	for k := range op.headers {
 		keys = append(keys, k)
@@ -212,6 +227,11 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if pv := op.protocol.Load(); pv != nil {
 		r.Header.Set("Mcp-Protocol-Version", *pv)
 	}
+	// The modern era's protocol headers win over a target header of the same name (the legacy era
+	// sends the target's as it always did); a target's Mcp-Param-* this request does not set stays.
+	for k, v := range eraHeaders {
+		r.Header.Set(k, v)
+	}
 
 	resp, err := g.inner.RoundTrip(r)
 	if err != nil {
@@ -220,7 +240,9 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == http.StatusUnauthorized {
 		op.unauthorized.Store(true)
 	}
-	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
+	// Only a legacy request's answer opens a session: the modern era has none, so an id on the
+	// probe's answer or on a modern request's is never noted, and a modern operation ends nothing.
+	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" && !modern {
 		op.noteSession(sid)
 	}
 	if r.Context().Value(replyKey{}) != nil {
@@ -234,7 +256,10 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_ = resp.Body.Close()
-		return nil, errRedirect
+		return nil, errRedirect // a transport failure, never a probe answer
+	}
+	if r.Method == http.MethodPost {
+		op.status.Store(int64(resp.StatusCode))
 	}
 	if resp.ContentLength >= 0 && op.bytes.Load()+resp.ContentLength > op.limit {
 		op.tooLarge.Store(true)

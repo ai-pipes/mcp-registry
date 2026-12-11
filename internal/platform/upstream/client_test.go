@@ -115,8 +115,9 @@ func TestListToolsFollowsEveryPage(t *testing.T) {
 	}
 }
 
-// The exact exchange of one successful ListTools and one CallTool: the session is initialised,
-// the notification follows, no standalone GET stream is opened.
+// The exact exchange of one successful ListTools and one CallTool with a legacy upstream: the era
+// probe, then the session is initialised, the notification follows, no standalone GET stream is
+// opened.
 func TestRequestSequence(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools = rawTools(1) })
@@ -124,7 +125,7 @@ func TestRequestSequence(t *testing.T) {
 	if _, err := c.ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"POST initialize", "POST notifications/initialized", "POST tools/list"}
+	want := []string{"POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/list"}
 	if got := f.methods(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("ListTools sent %v, want %v", got, want)
 	}
@@ -132,7 +133,7 @@ func TestRequestSequence(t *testing.T) {
 	if _, err := c.CallTool(context.Background(), target(f2), "tool_0", nil, json.RawMessage(`{"a":"b"}`)); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"POST initialize", "POST notifications/initialized", "POST tools/call"}
+	want = []string{"POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/call"}
 	if got := f2.methods(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("CallTool sent %v, want %v", got, want)
 	}
@@ -144,7 +145,7 @@ func TestHandshakeParameters(t *testing.T) {
 	if _, err := newClient().ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
-	reqs := f.requests()
+	reqs := f.requests()[1:] // after the era probe
 	var init struct {
 		Params struct {
 			ProtocolVersion string          `json:"protocolVersion"`
@@ -440,8 +441,8 @@ func TestConcurrentOperationsKeepTheirOwnCredentials(t *testing.T) {
 		t.Fatalf("saw %d distinct tokens, want 16: %v", len(perToken), perToken)
 	}
 	for tok, n := range perToken {
-		if n != 5 { // initialize, initialized, three pages
-			t.Errorf("%s sent %d requests, want 5", tok, n)
+		if n != 6 { // the era probe, initialize, initialized, three pages
+			t.Errorf("%s sent %d requests, want 6", tok, n)
 		}
 	}
 }

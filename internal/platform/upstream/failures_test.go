@@ -54,8 +54,9 @@ func TestRefusedAtInitializeIsASingleRequest(t *testing.T) {
 		_ = wantKind(t, err, kernel.UpstreamUnauthorized)
 		_ = name
 	}
-	if got := f.methods(); fmt.Sprint(got) != "[POST initialize POST initialize]" {
-		t.Fatalf("requests = %v, want one initialize per operation", got)
+	// the 401 meets the era probe, the first request of each operation
+	if got := f.methods(); fmt.Sprint(got) != "[POST server/discover POST server/discover]" {
+		t.Fatalf("requests = %v, want one probe per operation", got)
 	}
 }
 
@@ -562,10 +563,11 @@ func TestProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 		if got := r.Header.Get("Content-Type"); got != "application/json" {
 			t.Errorf("request %d: Content-Type = %q", i, got)
 		}
-		if got := r.Header.Get("Mcp-Protocol-Version"); got == "1999-01-01" || (i > 0 && got != "2025-11-25") {
+		// request 0 is the era probe, 1 initialize
+		if got := r.Header.Get("Mcp-Protocol-Version"); got == "1999-01-01" || (i > 1 && got != "2025-11-25") {
 			t.Errorf("request %d: Mcp-Protocol-Version = %q", i, got)
 		}
-		if got := r.Header.Get("Mcp-Session-Id"); got == "forged" || (i > 0 && got != "real-session") {
+		if got := r.Header.Get("Mcp-Session-Id"); got == "forged" || (i > 1 && got != "real-session") {
 			t.Errorf("request %d: Mcp-Session-Id = %q", i, got)
 		}
 		if r.Host == "evil.example" {
