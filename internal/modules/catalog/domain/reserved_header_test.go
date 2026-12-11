@@ -127,3 +127,31 @@ func TestReservedProtocolHeaderNames(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedTraceHeaders(t *testing.T) {
+	for _, h := range []string{"traceparent", "Traceparent", "TRACESTATE", "tracestate", "baggage", "Baggage"} {
+		_, err := domain.NewServer(withAuth(sharedMode(h, "{secret}")))
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+		s := make1(t, func(p *domain.NewServerParams) { p.Auth = sharedMode("X-Key", "{secret}") })
+		_, err = s.Update(domain.Changes{Auth: domain.Some(sharedMode(h, "{secret}"))}, t1)
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+	}
+	for _, h := range []string{"Traceparents", "Trace", "Baggages", "X-Traceparent"} {
+		if _, err := domain.NewServer(withAuth(sharedMode(h, "{secret}"))); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+}
+
+func TestReservedTraceHeadersAreKeptOnRehydrate(t *testing.T) {
+	for _, h := range []string{"traceparent", "Tracestate", "baggage"} {
+		st := storedWithHeader(h)
+		if got := domain.HeaderFor(st.Auth(), kernel.NewSecret("k")); got[h].Reveal() != "k" {
+			t.Fatalf("%s: %v", h, got)
+		}
+		// the same name (any case) saves unchanged
+		if _, err := st.Update(domain.Changes{Auth: domain.Some(sharedMode(h, "Bearer {secret}"))}, t1); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+}
