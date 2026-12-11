@@ -203,6 +203,45 @@ func TestTSSDKNotInitializedReprobes(t *testing.T) {
 	}
 }
 
+// A server cached modern that became a Python-SDK legacy server refuses the modern request with 400
+// -32600 ("No valid session ID provided"): a re-probe finds legacy and the call goes through once.
+func TestPythonSDKBadRequestReprobes(t *testing.T) {
+	f := newFake(t)
+	f.set(func(c *cfg) { c.modern = true })
+	c := newClient()
+	if _, err := c.ListTools(context.Background(), target(f)); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func(c *cfg) {
+		c.modern, c.requireSession, c.pyBadRequest, c.session, c.discover = false, true, true, "s1", "rpc-json"
+	})
+	f.reset()
+	if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = deletesOf(t, f, 1)
+	wantSent(t, f, "POST tools/call", "POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/call", "DELETE")
+	if n := f.executed.Load(); n != 1 {
+		t.Fatalf("%d tools/call executed, want 1", n)
+	}
+}
+
+// A modern server that answers a call with 400 -32600 costs one probe, which finds the same era:
+// the first failure is the answer and nothing is re-sent.
+func TestModernBadRequestReprobesOnceAndIsNotResent(t *testing.T) {
+	f := newFake(t)
+	f.set(func(c *cfg) {
+		c.modern, c.failOn, c.failStatus = true, "tools/call", 400
+		c.failBody = `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Invalid Request"}}`
+	})
+	_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+	_ = wantKind(t, err, kernel.UpstreamTransport)
+	wantSent(t, f, "POST tools/call", "POST server/discover")
+	if n := f.executed.Load(); n != 0 {
+		t.Fatalf("%d tools/call executed, want 0", n)
+	}
+}
+
 // A re-probe that finds the era assumed leaves the first failure as the answer: nothing re-sent.
 func TestReprobeToTheSameEraIsNotResent(t *testing.T) {
 	f := newFake(t)
@@ -298,6 +337,10 @@ func TestReprobeTriggers(t *testing.T) {
 		{"modern, 403 -32000", eraModern, 403, body(-32000, ""), sdkRejected, false},
 		{"modern, 200 -32000", eraModern, 200, nil, &rpcError{code: -32000}, false},
 		{"legacy, initialize 400 -32000", eraLegacy, 400, body(-32000, ""), init(sdkRejected), false},
+		{"modern, 400 -32600 python legacy", eraModern, 400, body(-32600, ""), sdkRejected, true},
+		{"modern, 404 -32600", eraModern, 404, body(-32600, ""), sdkRejected, false},
+		{"modern, 200 -32600", eraModern, 200, nil, &rpcError{code: -32600}, false},
+		{"legacy, initialize 400 -32600", eraLegacy, 400, body(-32600, ""), init(sdkRejected), false},
 		{"modern, 200 -32602", eraModern, 200, nil, &rpcError{code: -32602}, false},
 		{"legacy, initialize 400 -32020", eraLegacy, 400, body(-32020, ""), init(sdkRejected), true},
 		{"legacy, initialize 400 -32021", eraLegacy, 400, body(-32021, ""), init(sdkRejected), true},

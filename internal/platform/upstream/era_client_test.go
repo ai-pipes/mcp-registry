@@ -252,7 +252,6 @@ func TestProbeAnswersDecideTheEra(t *testing.T) {
 		{"-32022 at 400 with a null id naming the modern version", 400, `{"jsonrpc":"2.0","error":{"code":-32022,"message":"m","data":{"supported":["2026-07-28"]}},"id":null}`, "2026-07-28"},
 		{"-32601 at 404", 404, rpcErrBody(-32601, `null`), "2025-11-25"},
 		{"session required at 400", 400, rpcErrBody(-32000, `null`), "2025-11-25"},
-		{"429", 429, ``, "2025-11-25"},
 		{"200 unparsable", 200, `not json`, "2025-11-25"},
 	}
 	for _, tc := range cases {
@@ -293,14 +292,22 @@ func TestProbe401IsUnauthorized(t *testing.T) {
 }
 
 func TestProbe5xxAndTimeoutFail(t *testing.T) {
-	for _, status := range []int{500, 503} {
+	for _, status := range []int{429, 500, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.failOn, c.failStatus = "server/discover", status })
-			_, err := newClient().ListTools(context.Background(), target(f))
+			c := newClient()
+			_, err := c.ListTools(context.Background(), target(f))
 			_ = wantKind(t, err, kernel.UpstreamTransport)
 			if got := f.methods(); fmt.Sprint(got) != "[POST server/discover]" {
 				t.Fatalf("sent %v", got)
+			}
+			// nothing cached: a call with no stored version probes again
+			f.reset()
+			_, err = c.CallTool(context.Background(), target(f), "t", nil, nil)
+			_ = wantKind(t, err, kernel.UpstreamTransport)
+			if got := f.methods(); fmt.Sprint(got) != "[POST server/discover]" {
+				t.Fatalf("call sent %v, want only the probe (no cached era)", got)
 			}
 		})
 	}

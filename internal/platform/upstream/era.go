@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"encoding/json"
+	"net/http"
 	"regexp"
 	"slices"
 )
@@ -47,10 +48,10 @@ type probeVerdict struct {
 
 // classifyProbe applies the probe rules: only a discover result, or the modern
 // errors -32020/-32021/-32022, mean modern; every other answer means legacy
-// (-32601 included). A 5xx gives eraUnknown, which the caller treats as a
-// transport failure.
+// (-32601 included). A 5xx or a 429 gives eraUnknown, which the caller treats
+// as a transport failure (no legacy verdict, nothing cached; ruling 3).
 func classifyProbe(a probeAnswer) probeVerdict {
-	if a.status >= 500 {
+	if a.status >= 500 || a.status == http.StatusTooManyRequests {
 		return probeVerdict{era: eraUnknown}
 	}
 	if a.unparsable {

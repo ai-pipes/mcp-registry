@@ -86,6 +86,8 @@ type cfg struct {
 	requireSession bool
 	// with requireSession: the refusal is the TypeScript SDK's JSON body (HTTP 400, -32000) instead
 	tsNotInitialized bool
+	// with requireSession: the refusal is the Python SDK's JSON body (HTTP 400, -32600) instead
+	pyBadRequest bool
 	// SSE only: tools/call answered with one event carrying an id (a notification), then the
 	// connection is cut, so a client that resumes would follow with a GET and Last-Event-ID
 	cutAfterEvent bool
@@ -417,6 +419,11 @@ func (f *fake) refuseLegacyRequest(w http.ResponseWriter, c cfg, r *http.Request
 		if c.tsNotInitialized {
 			f.raw(w, http.StatusBadRequest, "application/json",
 				`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: Server not initialized"},"id":null}`)
+			return true
+		}
+		if c.pyBadRequest {
+			f.raw(w, http.StatusBadRequest, "application/json",
+				`{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Bad Request: No valid session ID provided"}}`)
 			return true
 		}
 		f.raw(w, http.StatusBadRequest, "text/plain; charset=utf-8", "Bad Request: no valid session")

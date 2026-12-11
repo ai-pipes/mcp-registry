@@ -57,7 +57,7 @@ func TestClassifyProbe(t *testing.T) {
 		{"405 empty", probeAnswer{status: 405, unparsable: true}, probeVerdict{era: eraLegacy}},
 		{"400 plain text", probeAnswer{status: 400, unparsable: true}, probeVerdict{era: eraLegacy}},
 		{"400 -32600", probeAnswer{status: 400, rpcCode: intp(-32600)}, probeVerdict{era: eraLegacy}},
-		{"429", probeAnswer{status: 429, unparsable: true}, probeVerdict{era: eraLegacy}},
+		{"429", probeAnswer{status: 429, unparsable: true}, probeVerdict{era: eraUnknown}},
 		{"400 -32022 modern", probeAnswer{status: 400, rpcCode: intp(-32022), rpcData: json.RawMessage(`{"supported":["2026-07-28"]}`)}, probeVerdict{era: eraModern, version: "2026-07-28"}},
 		{"400 -32022 legacy", probeAnswer{status: 400, rpcCode: intp(-32022), rpcData: json.RawMessage(`{"supported":["2025-06-18"]}`)}, probeVerdict{era: eraLegacy}},
 		{"400 -32022 unknown", probeAnswer{status: 400, rpcCode: intp(-32022), rpcData: json.RawMessage(`{"supported":["2027-01-01"]}`)}, probeVerdict{unsupported: []string{"2027-01-01"}}},

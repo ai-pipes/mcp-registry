@@ -292,7 +292,7 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // readsRefusalBody reports whether the guard reads a POST answer's body itself: only a 4xx other
 // than 429. The SDK (v1.9.0, checkResponse) never reads the body of a 5xx or a 429 and fails at
-// once, and neither is a re-probe trigger (the probe judges a 5xx transport and a 429 legacy
+// once, and neither is a re-probe trigger (the probe judges both a transport failure
 // by the status alone), so a stalled or oversized body there stays the fast transport failure
 // it always was; a 1xx or 2xx is the SDK's to read.
 func readsRefusalBody(status int) bool {

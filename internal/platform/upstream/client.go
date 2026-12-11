@@ -362,8 +362,11 @@ func (e *initializeError) Unwrap() error { return e.err }
 // ruling 2026-12-11). Modern: the request got a 4xx other than 401 and 429 whose body is no
 // JSON-RPC error (HTML, text, empty, unparsable), or a -32022 whose data.supported names no known
 // modern version, or HTTP 400 with -32000 (a TypeScript-SDK legacy server's "Server not
-// initialized"; ruling 2). Legacy: initialize got a 400 carrying -32020, -32021 or -32022. Nothing else (a
-// 4xx with another JSON-RPC error, a 429, a 5xx, the deadline, the byte limit, no answer) is.
+// initialized"; ruling 2) or -32600 (a Python-SDK legacy server's refusal of a request without its
+// session or with a version it does not support; ruling 3: a modern server answering -32600 costs
+// one probe that finds the same era, and nothing is re-sent). Legacy: initialize got a 400 carrying
+// -32020, -32021 or -32022. Nothing else (a 4xx with another JSON-RPC error, a 429, a 5xx, the
+// deadline, the byte limit, no answer) is.
 func reprobeTrigger(assumed era, err error, op *operation) bool {
 	if op.tooLarge.Load() || op.unauthorized.Load() || op.ctx.Err() != nil {
 		return false
@@ -373,9 +376,9 @@ func reprobeTrigger(assumed era, err error, op *operation) bool {
 	switch assumed {
 	case eraModern:
 		if isRPC {
-			// -32000 at 400 is the TypeScript SDK's legacy "Server not initialized"
+			// -32000 and -32600 at 400 are the TypeScript and Python SDKs' legacy refusals
 			return (code == -32022 && supportedVerdict(data).era != eraModern) ||
-				(code == -32000 && status == http.StatusBadRequest)
+				((code == -32000 || code == -32600) && status == http.StatusBadRequest)
 		}
 		return status >= 400 && status < 500 && status != http.StatusUnauthorized && status != http.StatusTooManyRequests
 	case eraLegacy:
@@ -411,7 +414,7 @@ func connect(op *operation, client *http.Client, endpoint string, retries int) (
 	return transport.Connect(op.ctx)
 }
 
-// errProbeFailed is a probe answered with a 5xx: a transport failure, no fallback.
+// errProbeFailed is a probe answered with a 5xx or a 429: a transport failure, no fallback.
 var errProbeFailed = errors.New("probe failed")
 
 // detect sends the server/discover probe and judges its answer (classifyProbe). A 401, the

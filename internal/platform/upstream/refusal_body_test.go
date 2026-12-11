@@ -123,8 +123,9 @@ func TestA5xxBodyThatStallsFailsFastAsTransport(t *testing.T) {
 	}
 }
 
-// A 429 answer to the probe means legacy by its status alone: its body (stalled here) is not read.
-func TestA429ProbeFallsBackToLegacyWithoutReadingItsBody(t *testing.T) {
+// A 429 answer to the probe is a transport failure by its status alone, as a 5xx: no fallback, and
+// its body (stalled here) is not read.
+func TestA429ProbeFailsWithoutReadingItsBody(t *testing.T) {
 	s := newRefusalServer(t, func(w http.ResponseWriter, method string, release <-chan struct{}) bool {
 		if method != "server/discover" {
 			return false
@@ -133,17 +134,12 @@ func TestA429ProbeFallsBackToLegacyWithoutReadingItsBody(t *testing.T) {
 		return true
 	})
 	start := time.Now()
-	listed, err := newClient().ListTools(context.Background(), s.target("", mib))
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, err := newClient().ListTools(context.Background(), s.target("", mib))
+	_ = wantKind(t, err, kernel.UpstreamTransport)
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("took %s: the stalled body was waited for", d)
 	}
-	if len(listed.Tools) != 1 || listed.Protocol != "2025-11-25" {
-		t.Fatalf("listed %d tool(s) over %q, want 1 over the legacy 2025-11-25", len(listed.Tools), listed.Protocol)
-	}
-	want := []string{"server/discover", "initialize", "notifications/initialized", "tools/list"}
+	want := []string{"server/discover"}
 	if got := s.sent(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("sent %v, want %v", got, want)
 	}
