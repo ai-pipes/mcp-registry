@@ -274,6 +274,9 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodPost {
 		op.status.Store(int64(resp.StatusCode))
 	}
+	if r.Context().Value(streamKey{}) != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil // an open change stream: read event by event (watch.go), no total budget
+	}
 	if resp.ContentLength >= 0 && op.bytes.Load()+resp.ContentLength > op.limit {
 		op.tooLarge.Store(true)
 		op.cancel()

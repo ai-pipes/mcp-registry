@@ -120,6 +120,29 @@ type UpstreamClient interface {
 	CallTool(ctx context.Context, target UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (UpstreamCallResult, error)
 }
 
+// UpstreamWatcher follows an upstream's tool-list changes (design Part H): one long-lived stream,
+// a subscriptions/listen stream in the 2026-07-28 era, the session's GET event stream before it.
+type UpstreamWatcher interface {
+	// WatchTools blocks while the stream is open and returns when it ends: nil when the upstream
+	// ended it (a graceful closure or the end of the stream), ErrNoUpstreamStream when the
+	// upstream offers none, an *UpstreamError for a failure, or the context's error wrapped.
+	// The setup (a probe, initialize, the stream's first answer) is bounded by target.Timeout and
+	// target.MaxResponseBytes; the open stream by nothing but its events' size.
+	WatchTools(ctx context.Context, target UpstreamTarget, h UpstreamWatchHandlers) error
+}
+
+// UpstreamWatchHandlers are called on WatchTools' reading goroutine and must not block.
+type UpstreamWatchHandlers struct {
+	// Established is called once, when the stream is open (nil: not called).
+	Established func()
+	// Changed is called for each notifications/tools/list_changed.
+	Changed func()
+}
+
+// ErrNoUpstreamStream is the answer of an upstream that offers no change stream (the GET answered 405 or not as an
+// event stream, subscriptions/listen refused or acknowledged without toolsListChanged).
+var ErrNoUpstreamStream = errors.New("upstream offers no change stream")
+
 // UpstreamErrorKind classifies a failure to use an upstream.
 type UpstreamErrorKind string
 
