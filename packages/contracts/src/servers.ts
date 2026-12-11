@@ -99,6 +99,8 @@ export const ServerView = z.object({
   lastSyncAt: z.string().nullable(),
   lastSyncError: z.string().nullable(),
   toolCount: z.number().int(),
+  /** The MCP version the upstream spoke at the last successful sync; absent until known. */
+  protocolVersion: z.string().optional(),
 });
 export type ServerView = z.infer<typeof ServerView>;
 

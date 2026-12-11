@@ -268,6 +268,7 @@ export const strings = {
     syncResult: (added: number, changed: number, removed: number) =>
       `Added ${added}, changed ${changed}, removed ${removed}`,
     syncErrorTitle: 'Last sync error',
+    protocolLabel: 'MCP protocol',
     syncErrorFailed: 'Sync failed',
     enable: 'Enable',
     disable: 'Disable',
