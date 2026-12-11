@@ -65,7 +65,6 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- SECURITY.md states response targets (acknowledgement within 5 working days, assessment within 15, a fix for critical or high issues within 45 days), CVEs through GitHub Security Advisories, the enterprise edition's EU Cyber Resilience Act reporting, and 6 months of 2.x security fixes after 3.0. Every release tag now gets a GitHub Release with its changelog and the commands that verify the images.
 - The admin server page shows the MCP protocol version the upstream spoke at the last successful sync (`ServerView.protocolVersion`, present only once a sync has learned it). Changing a server's upstream URL clears the stored version until the next sync.
 - The Users page shows each person's subject (`sub`, the identifier sign-ins and SCIM match on) under their name.
 - **Migration sets.** Applied migrations are now kept by set: the core's files are `NNNN_name.sql`, another edition's are `<set>_NNNN_name.sql` (lower-case letters, e.g. `ee_0001_platform.sql`). The core skips the recorded migrations of a set it does not ship instead of refusing the database as "migrated by a newer version"; a recorded name that is not in a set the build ships, or that has the shape of no set, is still refused. A database that another edition migrated can only be started by the core from 2.5.0 on (2.4.0 refuses it); going back to 2.4.x after this version has started needs the pre-upgrade dump in any case, since `0020_replicas.sql` is added (see the upgrade notes).
@@ -81,6 +80,10 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - Admin → Audit failed to load a page holding a record made through an MCP client's OAuth sign-in (`via` `oauth`, since 2.4.0); it now shows them as "MCP client (OAuth)", and the enterprise edition's SCIM records (`via` `scim`) as "SCIM".
+
+### Security
+
+- SECURITY.md states response targets (acknowledgement within 5 working days, assessment within 15, a fix for critical or high issues within 45 days), CVEs through GitHub Security Advisories, the enterprise edition's EU Cyber Resilience Act reporting, and 6 months of 2.x security fixes after 3.0. Every release tag now gets a GitHub Release with its changelog and the commands that verify the images.
 
 ## [2.4.0] - 2026-12-05
 

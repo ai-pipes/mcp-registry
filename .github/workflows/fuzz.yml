@@ -14,9 +14,10 @@ on:
 permissions:
   contents: read
 
+# A manual run waits for a running nightly one instead of cancelling it (and its finding).
 concurrency:
   group: fuzz-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   fuzz:
