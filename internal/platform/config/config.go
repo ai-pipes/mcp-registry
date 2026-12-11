@@ -75,6 +75,7 @@ type Config struct {
 	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
 	UpstreamDenyPrivate      bool
+	UpstreamWatch            bool // UPSTREAM_WATCH: on (default) | off; the leader follows tools.listChanged upstreams
 	MCPMaxBodyBytes          int
 	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
 	APITokenMaxDays          int    // the longest (and default) lifetime of a new API token, in days
@@ -139,6 +140,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
 	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
+	cfg.UpstreamWatch = upstreamWatchVar(set, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
 	cfg.APITokenMaxDays = intVar(set, "API_TOKEN_MAX_DAYS", 90, 1, 3650, &c)
@@ -321,6 +323,18 @@ func mcpOAuthCIMDVar(set map[string]string, c *issues) string {
 		return "on"
 	}
 	return v
+}
+
+// upstreamWatchVar: UPSTREAM_WATCH is on (default) or off, exactly (design Part H).
+func upstreamWatchVar(set map[string]string, c *issues) bool {
+	switch v, ok := set["UPSTREAM_WATCH"]; {
+	case !ok || v == "" || v == "on":
+		return true
+	case v == "off":
+		return false
+	}
+	c.add("UPSTREAM_WATCH", "must be on or off")
+	return true
 }
 
 // allowEEDowngradeVar: ALLOW_EE_DOWNGRADE is exactly true or false; empty or not set is false.

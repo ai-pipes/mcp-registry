@@ -806,6 +806,25 @@ func TestMCPOAuthCIMD(t *testing.T) {
 	}
 }
 
+// UPSTREAM_WATCH (design Part H) is exactly on or off; unset or empty is on.
+func TestUpstreamWatch(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || !c.UpstreamWatch {
+		t.Fatalf("default: %v %v", err, c.UpstreamWatch)
+	}
+	for v, want := range map[string]bool{"": true, "on": true, "off": false} {
+		if c, err = config.Load(baseEnv(t).with("UPSTREAM_WATCH", v), noFiles); err != nil || c.UpstreamWatch != want {
+			t.Fatalf("%q: %v %v", v, err, c.UpstreamWatch)
+		}
+	}
+	for _, v := range []string{"On", "OFF", "true", "auto", " on"} {
+		_, err = config.Load(baseEnv(t).with("UPSTREAM_WATCH", v), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "UPSTREAM_WATCH: must be on or off") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
 func TestOIDCSubjectClaim(t *testing.T) {
 	for _, tc := range []struct{ value, want string }{{"", "sub"}, {"  ", "sub"}, {"oid", "oid"}, {" oid ", "oid"}} {
 		e := baseEnv(t)
