@@ -54,7 +54,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- The admin server page shows the MCP protocol version the upstream spoke at the last successful sync (`ServerView.protocolVersion`, present only once a sync has learned it).
+- The admin server page shows the MCP protocol version the upstream spoke at the last successful sync (`ServerView.protocolVersion`, present only once a sync has learned it). Changing a server's upstream URL clears the stored version until the next sync.
 - The Users page shows each person's subject (`sub`, the identifier sign-ins and SCIM match on) under their name.
 - **Migration sets.** Applied migrations are now kept by set: the core's files are `NNNN_name.sql`, another edition's are `<set>_NNNN_name.sql` (lower-case letters, e.g. `ee_0001_platform.sql`). The core skips the recorded migrations of a set it does not ship instead of refusing the database as "migrated by a newer version"; a recorded name that is not in a set the build ships, or that has the shape of no set, is still refused. A database that another edition migrated can only be started by the core from 2.5.0 on (2.4.0 refuses it); going back to 2.4.x after this version has started needs the pre-upgrade dump in any case, since `0020_replicas.sql` is added (see the upgrade notes).
 - Enterprise edition: a licence seat is an enabled person who has signed in at least once (`mcp-registry license`, `GET /api/license`, the `licence seats exceeded` warning). People who never signed in take none; nothing is enforced.

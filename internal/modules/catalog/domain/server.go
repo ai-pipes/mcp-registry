@@ -140,6 +140,9 @@ type Server struct {
 	// repository writes the secret only then: a stale copy must not put back a secret someone
 	// else changed meanwhile (another admin, a key rotation).
 	secretDirty bool
+	// protocolCleared: an edit changed the URL and so cleared the stored protocol version. The
+	// repository writes protocol_version only then, so any other edit keeps what a sync stored.
+	protocolCleared bool
 }
 
 // NewServerParams are the values of a new server. TimeoutMs nil means the default (120 s);
@@ -282,6 +285,10 @@ func (s *Server) SecretGoesTo(url string, auth AuthMode) bool {
 // SecretChanged returns the server's SecretChanged.
 func (s *Server) SecretChanged() bool { return s.secretDirty }
 
+// ProtocolCleared reports whether an edit since the load cleared the stored protocol version (a
+// URL change): the repository writes protocol_version (null) only then.
+func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
+
 // CanBeUsedBy reports whether the actor may use this server (see CanUse).
 func (s *Server) CanBeUsedBy(a Actor) bool { return CanUse(s.s.Access, s.s.Status, a) }
 
@@ -335,6 +342,14 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 	}
 	searchable := v.name != s.s.Name || v.description != s.s.Description || !v.access.Equal(s.s.Access)
 	secretCleared = s.s.SealedSecret.IsSet() && secretDestinationChanged(current, v)
+	if v.url != s.s.URL {
+		// The stored protocol is the old upstream's: clear it, so the next sync records the new
+		// upstream's version as its first (no protocol-change record) and calls probe meanwhile.
+		// Accepted race: a sync that started before this save and writes after it stores the old
+		// upstream's version again; the next sync corrects it (and records it as a change).
+		s.s.ProtocolVersion = nil
+		s.protocolCleared = true
+	}
 	s.s.Name, s.s.Description, s.s.URL, s.s.Auth, s.s.Access = v.name, v.description, v.url, v.auth, v.access
 	s.s.TimeoutMs, s.s.DailyLimit, s.s.UpdatedAt = v.timeoutMs, v.dailyLimit, now
 	if secretCleared {

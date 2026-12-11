@@ -1219,3 +1219,30 @@ func TestSaveSyncStateWritesTheProtocol(t *testing.T) {
 		t.Fatalf("list: %v", p)
 	}
 }
+
+// Save writes the protocol only when the edit cleared it (a URL change); any other edit keeps
+// what a sync stored, also one that committed after the edit's read.
+func TestSaveClearsTheProtocolOnlyWithAURLChange(t *testing.T) {
+	ctx := context.Background()
+	_, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2025-11-25"), nil))
+	s := load(t, r, "gitea")
+	// a sync after the read: another edit must not write the stale value back
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, "2026-07-28"), nil))
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("another edit keeps the stored version: %v", p)
+	}
+	s = load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if p := load(t, r, "gitea").ProtocolVersion(); p != nil {
+		t.Fatalf("a URL change clears it: %v", *p)
+	}
+}

@@ -186,6 +186,11 @@ func (r *pgServers) Save(ctx context.Context, s *domain.Server, eff kernel.Effec
 				return err
 			}
 		}
+		if s.ProtocolCleared() {
+			if _, err := tx.Exec(ctx, `update catalog.servers set protocol_version = null where slug = $1`, s.Slug()); err != nil {
+				return err
+			}
+		}
 		return r.appendEffects(ctx, tx, eff)
 	})
 }

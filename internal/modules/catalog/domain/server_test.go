@@ -778,3 +778,31 @@ func TestApplySyncKeepsTheProtocolOnFailure(t *testing.T) {
 		t.Fatal("copy")
 	}
 }
+
+// The stored protocol belongs to the upstream URL: an edit that changes the URL clears it (the next
+// sync then records the new upstream's version as its first), any other edit keeps it.
+func TestAURLChangeClearsTheProtocol(t *testing.T) {
+	s := make1(t)
+	s.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28"))
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" || s.ProtocolCleared() {
+		t.Fatalf("another edit keeps it: %v, cleared %v", p, s.ProtocolCleared())
+	}
+	if _, err := s.Update(domain.Changes{URL: domain.Some(s.URL())}, t2); err != nil {
+		t.Fatal(err)
+	}
+	if s.ProtocolVersion() == nil || s.ProtocolCleared() {
+		t.Fatal("the same URL keeps it")
+	}
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	if s.ProtocolVersion() != nil || !s.ProtocolCleared() {
+		t.Fatalf("a new URL clears it: %v, cleared %v", s.ProtocolVersion(), s.ProtocolCleared())
+	}
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://bad url")}, t2); err == nil {
+		t.Fatal("bad URL accepted")
+	}
+}
