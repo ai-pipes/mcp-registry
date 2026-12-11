@@ -64,6 +64,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevCLIOwnUsage,
 		Description: "a known command given wrong arguments (exit 2): the reference prints the usage of every command after the error line -> the image under test prints only that command's usage and the line `Run \"mcp-registry help\" to see every command.`; help, --help and -h: the reference refuses them as an unknown command (exit 2; without the configuration exit 1) -> the image under test prints every command's usage on stdout, exit 0, with or without the configuration",
 	},
+	{
+		ID:          DevMCP2026,
+		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602)",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -81,6 +85,9 @@ const (
 	// unknown command or none still prints every command's usage. Exit codes are unchanged. help,
 	// --help and -h print every command's usage on stdout, exit 0, before the configuration.
 	DevCLIOwnUsage Deviation = "cli-own-usage"
+	// DevMCP2026: MCP revision 2026-07-28 and the classic-era fixes (design 2026-12-10, approved by
+	// the owner 2026-12-10; Parts B and G on /mcp, Part A on the upstream client).
+	DevMCP2026 Deviation = "mcp-2026"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
