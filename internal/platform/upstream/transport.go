@@ -18,7 +18,6 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/netguard"
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
 // operation is the state of one upstream operation: its deadline, what the HTTP layer saw and the
@@ -306,21 +305,56 @@ type wireError struct {
 	data json.RawMessage
 }
 
-// wireErrorOf decodes a body as a JSON-RPC error response, as the SDK does (nil: it is none).
+// wireErrorOf reads a body as one JSON-RPC error response (nil: it is none): an object with
+// "jsonrpc": "2.0", no "result" and an "error" object whose "code" is an integer, whatever its
+// "id" (a number, a string, null or absent: a refusal sent before the request was parsed has none,
+// such as the TypeScript SDK's "Server not initialized"). Keys are read by their exact names (the
+// last of a repeated one wins); a key that differs from one of these only in case makes the body
+// none (a case-insensitive decoder would read it as that key). A batch is none. The message is
+// never kept; "data" is kept as its raw bytes.
 func wireErrorOf(body []byte) *wireError {
-	msg, err := jsonrpc.DecodeMessage(body)
-	if err != nil {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil || top == nil {
 		return nil
 	}
-	resp, ok := msg.(*jsonrpc.Response)
-	if !ok || resp.Error == nil {
+	for k := range top {
+		if k != "jsonrpc" && k != "id" && k != "error" && k != "result" &&
+			(strings.EqualFold(k, "jsonrpc") || strings.EqualFold(k, "id") || strings.EqualFold(k, "error") || strings.EqualFold(k, "result")) {
+			return nil
+		}
+	}
+	var version string
+	if json.Unmarshal(top["jsonrpc"], &version) != nil || version != "2.0" {
 		return nil
 	}
-	var we *jsonrpc.Error
-	if !errors.As(resp.Error, &we) {
+	if _, ok := top["result"]; ok {
 		return nil
 	}
-	return &wireError{code: int(we.Code), data: we.Data}
+	if id, ok := top["id"]; ok && !jsonRPCID(id) {
+		return nil
+	}
+	var e map[string]json.RawMessage
+	if json.Unmarshal(top["error"], &e) != nil || e == nil {
+		return nil
+	}
+	var code int64
+	if json.Unmarshal(e["code"], &code) != nil {
+		return nil
+	}
+	return &wireError{code: int(code), data: e["data"]}
+}
+
+// jsonRPCID reports whether a raw id is one JSON-RPC allows: a number, a string or null.
+func jsonRPCID(raw json.RawMessage) bool {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	switch v.(type) {
+	case nil, float64, string:
+		return true
+	}
+	return false
 }
 
 // countingBody counts a response's bytes against the operation's budget and tells the operation

@@ -158,6 +158,18 @@ func TestJSONRPCErrorBodyIsNoReprobeTrigger(t *testing.T) {
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 		wantSent(t, f, "POST tools/call")
 	})
+	// a refusal sent before the request was parsed carries "id": null; it is still a JSON-RPC
+	// error body, so the answer as classified
+	t.Run("400 -32602 with a null id", func(t *testing.T) {
+		f := newFake(t)
+		f.set(func(c *cfg) {
+			c.modern, c.failOn, c.failStatus = true, "tools/call", 400
+			c.failBody = `{"jsonrpc":"2.0","error":{"code":-32602,"message":"bad"},"id":null}`
+		})
+		_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+		_ = wantKind(t, err, kernel.UpstreamTransport)
+		wantSent(t, f, "POST tools/call")
+	})
 	t.Run("429", func(t *testing.T) {
 		f := newFake(t)
 		f.set(func(c *cfg) { c.modern, c.failOn, c.failStatus = true, "tools/call", 429 })
