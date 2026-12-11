@@ -470,6 +470,38 @@ func TestWatcherClosesAStreamWhoseLenderIsNoLongerAnAdmin(t *testing.T) {
 	h.watcher.none(t)
 }
 
+// A failed sync re-judges a personal-auth stream's credential once: still lent, the stream stays;
+// the lender's connection gone, the stream is closed and parked (a sync no longer reopens it).
+func TestWatcherRejudgesTheCredentialAfterAFailedSync(t *testing.T) {
+	h := newWatchHarness(t)
+	h.seed(t, oauthMode(), "alpha", nil)
+	h.servers.setRow("alpha", func(st *domain.ServerState) {
+		st.ToolsListChanged, st.SyncUserID = ptr(true), ptr("admin-1")
+	})
+	h.creds.tokens["admin-1"] = "tok"
+	h.run(t)
+	s := h.watcher.next(t)
+	h.servers.setRow("alpha", func(st *domain.ServerState) {
+		st.LastSyncAt, st.LastSyncError = ptr(t0.Add(time.Hour)), ptr("down")
+	})
+	h.timers.reconcile(t)
+	h.timers.reconcile(t)
+	h.watcher.none(t)
+	if h.watcher.activeCount() != 1 {
+		t.Fatal("a failed sync with the credential still lent closed the stream")
+	}
+	delete(h.creds.tokens, "admin-1")
+	h.timers.reconcile(t) // that failed sync is judged already
+	h.watcher.none(t)
+	h.servers.setRow("alpha", func(st *domain.ServerState) {
+		st.LastSyncAt, st.LastSyncError = ptr(t0.Add(2*time.Hour)), ptr("needs connection")
+	})
+	h.timers.reconcile(t)
+	s.waitClosed(t)
+	eventually(t, "the park", func() bool { return len(h.infos("upstream watch: no stream")) == 1 })
+	h.watcher.none(t)
+}
+
 // An unexpected error reading the credentials backs off like a failed stream.
 func TestWatcherBacksOffWhenTheCredentialCannotBeRead(t *testing.T) {
 	h := newWatchHarness(t)

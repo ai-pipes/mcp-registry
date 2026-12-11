@@ -63,6 +63,7 @@ type watcher struct {
 type listener struct {
 	key    domain.WatchKey
 	synced time.Time // the server's last_sync_at when it started: a parked listener waits for a later one
+	judged time.Time // the failed sync whose credential credentialHolds judged last (reconciling goroutine only)
 	cancel context.CancelFunc
 	done   chan struct{}
 	parked atomic.Bool // refused: no stream until a later sync (or a key change) while the last sync succeeded
@@ -105,7 +106,7 @@ func (w *watcher) reconcile() {
 				if (cur.key == key && cur.synced.Equal(synced)) || s.LastSyncError() != nil {
 					continue
 				}
-			} else if cur.key == key && w.stillLends(s) {
+			} else if cur.key == key && w.stillLends(s) && w.credentialHolds(cur, s, synced) {
 				continue
 			}
 			cur.stop()
@@ -141,6 +142,18 @@ func lastSyncOf(s *domain.Server) time.Time {
 		return *at
 	}
 	return time.Time{}
+}
+
+// credentialHolds re-judges a personal-auth stream's credential once after each failed sync (a
+// needs_connection there may mean the lender disconnected): refused, the stream is reopened, which
+// parks it. A successful sync, or a failed one already judged, keeps the stream as it is.
+func (w *watcher) credentialHolds(l *listener, s *domain.Server, synced time.Time) bool {
+	if s.Auth().CredentialSource() != domain.SourcePersonal || s.LastSyncError() == nil || l.judged.Equal(synced) {
+		return true
+	}
+	l.judged = synced
+	_, failure, err := headersFor(w.ctx, w.deps, s, nil)
+	return failure == "" || err != nil
 }
 
 func (w *watcher) start(s *domain.Server, key domain.WatchKey, synced time.Time) {
