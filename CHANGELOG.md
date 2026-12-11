@@ -44,6 +44,7 @@ All notable changes to this project are documented in this file. The format foll
 - Enterprise edition web UI: admins see the licence state (customer, seats, grace end, or "Core features only") at the bottom of the sidebar. It is built only with `pnpm build:web:ee`; the core web build is unchanged.
 - `mcp-registry help` (also `--help` and `-h`) prints the usage of every command on stdout and exits 0, without the configuration or the database, like `--version`.
 - `/mcp` (2026-07-28 requests): `io.modelcontextprotocol/logLevel` in `_meta` is accepted when it names a log level (`debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`) and ignored, since the gateway sends no log notifications; any other value is refused with HTTP 400 and `-32602` (Invalid params), as the spec asks.
+- `/mcp` answers `subscriptions/listen` (2026-07-28) as the specification asks of a server that offers no change notifications: an event stream with the acknowledgment (an empty filter) and the completion result, then the stream ends; 2.4.0 answered 404 `-32601`. A filter of the wrong shape is refused with `-32602`.
 
 ### Changed
 

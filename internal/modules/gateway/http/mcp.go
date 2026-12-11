@@ -31,7 +31,8 @@ import (
 //     the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers.
 //
 // There is never an Mcp-Session-Id, a GET stream or a DELETE; every answer is application/json
-// (ruling 11), a notification or a posted response is an empty 202.
+// (ruling 11) except the one of subscriptions/listen (listen.go), a notification or a posted
+// response is an empty 202.
 
 const (
 	modernRevision = "2026-07-28"
@@ -321,6 +322,10 @@ func (x *exchange) modern(m message, revision string) {
 		return
 	}
 	if !x.standardHeaders(m, revision) {
+		return
+	}
+	if m.method == "subscriptions/listen" {
+		x.listen(m)
 		return
 	}
 	o := x.modernResult(m)
