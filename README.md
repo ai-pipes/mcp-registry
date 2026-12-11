@@ -753,6 +753,14 @@ docker compose exec -T -e UPSTREAM_KEY app mcp-registry create-server --json /de
 
 The app's filesystem is read-only, so the file arrives on stdin; `-e UPSTREAM_KEY` hands your shell's value of the variable to the command (and only to it).
 
+## MCP protocol versions
+
+The gateway speaks MCP revision `2026-07-28` to upstream servers, and the classic revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` and `2024-10-07` as before; agents may use either era against the gateway's own `/mcp`. Nothing is configured: the gateway asks the upstream with a `server/discover` request at every synchronisation and uses the newest era it answers in (a server that does not know the request is spoken to the classic way). The era found is remembered per upstream URL for calls, and when a call meets a refusal that shows the server changed, the gateway probes again once and carries on in the era it then finds. Gitea, YouTrack, Grafana and Coolify, for example, answer in the new era; Gitea and Grafana keep serving the classic one too.
+
+An admin sees the version in use on the server's page, in the row **MCP protocol**, once a synchronisation has found it. A server that lists no revision the gateway knows fails its synchronisation with `the server supports no MCP version the gateway knows (server: <versions>)` (audit `server.sync` `error: unsupported_protocol`); its tools stay as they were.
+
+In the new era the gateway sets the headers `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` itself, and its values win over an auth header of the same name. A server whose auth header is named `Mcp-Method`, `Mcp-Name` or `Mcp-Param-*` therefore loses that credential header towards a new-era upstream: edit the server and give the header another name (the names are refused for new servers and for edits that change the header). A tool whose schema carries an invalid `x-mcp-header` annotation is left out of the catalog in the new era, and the synchronisation lists it as skipped.
+
 ## Operations
 
 ### CLI

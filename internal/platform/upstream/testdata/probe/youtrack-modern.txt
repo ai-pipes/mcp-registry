@@ -1,0 +1,4 @@
+HTTP/2 200 
+content-type: application/json
+
+{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-06-18"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"YouTrack MCP","version":"2026.2"}}}}
