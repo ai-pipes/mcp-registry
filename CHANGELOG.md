@@ -43,6 +43,7 @@ All notable changes to this project are documented in this file. The format foll
 - The licence key reaches the enterprise image from every install path: `quickstart.compose.yml` passes `LICENSE_KEY` and `LICENSE_KEY_FILE` through, `.env.example` lists them, and the Helm chart has `license.enabled` (default `false`), which mounts the existing Secret's key `license-key` with the other secrets and sets `LICENSE_KEY_FILE`; the chart's values schema refuses `LICENSE_KEY` and `LICENSE_KEY_FILE` in `env`. The core image ignores both variables.
 - Enterprise edition web UI: admins see the licence state (customer, seats, grace end, or "Core features only") at the bottom of the sidebar. It is built only with `pnpm build:web:ee`; the core web build is unchanged.
 - `mcp-registry help` (also `--help` and `-h`) prints the usage of every command on stdout and exits 0, without the configuration or the database, like `--version`.
+- `/mcp` (2026-07-28 requests): `io.modelcontextprotocol/logLevel` in `_meta` is accepted when it names a log level (`debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`) and ignored, since the gateway sends no log notifications; any other value is refused with HTTP 400 and `-32602` (Invalid params), as the spec asks.
 
 ### Changed
 

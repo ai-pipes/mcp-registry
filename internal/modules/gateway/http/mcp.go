@@ -622,8 +622,18 @@ func (h *endpoint) discoverResult() []byte {
 		SupportedVersions []string        `json:"supportedVersions"`
 		Capabilities      json.RawMessage `json:"capabilities"`
 		Instructions      string          `json:"instructions"`
-	}{[]string{modernRevision}, capabilities, Instructions})
+	}{[]string{modernRevision}, h.discoverCapabilities(), Instructions})
 	return b
+}
+
+// discoverCapabilities are the capabilities of server/discover: those of initialize, plus the
+// extensions object when the composition passed a non-empty one.
+func (h *endpoint) discoverCapabilities() json.RawMessage {
+	var ext bytes.Buffer
+	if len(bytes.TrimSpace(h.o.ServerExtensions)) == 0 || json.Compact(&ext, h.o.ServerExtensions) != nil || ext.String() == "{}" {
+		return capabilities
+	}
+	return json.RawMessage(`{"tools":{"listChanged":false},"extensions":` + ext.String() + `}`)
 }
 
 // withModernFields appends resultType (and, for server/discover and tools/list, the cache hints) and the server

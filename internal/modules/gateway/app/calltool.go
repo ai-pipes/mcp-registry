@@ -23,6 +23,10 @@ type CallToolCommand struct {
 	Principal Principal
 	Ref       string
 	Arguments json.RawMessage
+	// ClientCapabilities is the agent's io.modelcontextprotocol/clientCapabilities object of a
+	// 2026-07-28 request, as sent; nil for a classic request. The input relay and the tasks relay
+	// read it (design Parts C and D); nothing else does.
+	ClientCapabilities json.RawMessage
 }
 
 // ended is how a call ended: the outcome the log gets and the answer the agent gets.

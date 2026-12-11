@@ -83,7 +83,8 @@ func (x *exchange) toolsCall(m message) outcome {
 		if len(is) > 0 {
 			return outcome{result: failure(is.text(name))}
 		}
-		run = func() ([]byte, error) { return x.h.callTool(ctx, x.p, ref, arguments) }
+		caps := m.clientCapabilities()
+		run = func() ([]byte, error) { return x.h.callTool(ctx, x.p, ref, arguments, caps) }
 	default:
 		return outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Tool " + name + " not found"}}
 	}
@@ -210,8 +211,8 @@ func (h *endpoint) describeTool(ctx context.Context, p identity.Principal, ref s
 
 // callTool hands the agent's arguments to the gateway as they were sent and its answer back as
 // bytes: a ToolResult never goes through json.Marshal (which would HTML-escape upstream bytes).
-func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments json.RawMessage) ([]byte, error) {
-	res, err := h.d.Gateway.CallTool(ctx, gateway.CallToolCommand{Principal: p, Ref: ref, Arguments: arguments})
+func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments, caps json.RawMessage) ([]byte, error) {
+	res, err := h.d.Gateway.CallTool(ctx, gateway.CallToolCommand{Principal: p, Ref: ref, Arguments: arguments, ClientCapabilities: caps})
 	if err != nil {
 		return nil, err
 	}

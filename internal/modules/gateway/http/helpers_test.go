@@ -282,6 +282,12 @@ func principal(id string, role identity.Role) identity.Principal {
 // puts in front of /mcp. PUBLIC_URL is http://localhost:<port>; allowedHosts is ALLOWED_HOSTS.
 func newEnv(t *testing.T, allowedHosts ...string) *env {
 	t.Helper()
+	return newEnvWith(t, nil, allowedHosts...)
+}
+
+// newEnvWith is newEnv with the handler's options changed by with (nil: unchanged).
+func newEnvWith(t *testing.T, with func(*gwhttp.Options), allowedHosts ...string) *env {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -305,10 +311,14 @@ func newEnv(t *testing.T, allowedHosts ...string) *env {
 		},
 	}
 	logger := slog.New(slog.NewJSONHandler(lockedWriter{e.logMu, e.logs}, nil))
+	opts := gwhttp.Options{PublicURL: e.publicURL + "/", AllowedHosts: allowedHosts, Version: "1.0.1", MaxBodyBytes: testLimit, Logger: logger}
+	if with != nil {
+		with(&opts)
+	}
 	routes, prefixes := gwhttp.RoutesWith(
 		gwhttp.Guards{Session: pp.session(), Admin: admin(), Bearer: pp.bearer(), Principal: principalOf},
 		gwhttp.Deps{Catalog: e.cat, Connections: e.con, Search: e.search, Gateway: e.gw},
-		gwhttp.Options{PublicURL: e.publicURL + "/", AllowedHosts: allowedHosts, Version: "1.0.1", MaxBodyBytes: testLimit, Logger: logger},
+		opts,
 	)
 	router := httpx.NewRouter(routes, prefixes, httpx.NotFound())
 	srv := &http.Server{Handler: httpx.LargeBodyLimit(testLimit)(router), ReadHeaderTimeout: 10 * time.Second}
