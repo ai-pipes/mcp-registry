@@ -22,8 +22,8 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds four deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6 and cli-own-usage. The earlier ones are
+// The registry holds five deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage and mcp-2026. The earlier ones are
 // the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -54,7 +54,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -66,7 +66,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMCP2026,
-		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602)",
+		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602); and the reference speaks only the classic era to upstreams (initialize, so a modern-only upstream fails to sync), shows no protocol version and accepts Mcp-Method, Mcp-Name and Mcp-Param-* as the auth header name -> the image under test detects the era with server/discover and reaches modern upstreams in the 2026-07-28 era (re-probing a cached era that stops working, Mcp-Param-* from x-mcp-header, an input_required result answered with a text), stores and shows the version (ServerView protocolVersion) and refuses those header names",
 	},
 }
 
@@ -75,7 +75,8 @@ const (
 	DevMigrationSets Deviation = "migration-sets"
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
-	// DevMigrations26: this tree adds the migrations 0020_replicas.sql and 0021_directory.sql, which 2.4.0 lacks. The
+	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql and
+	// 0022_server_protocol.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.
@@ -86,7 +87,9 @@ const (
 	// --help and -h print every command's usage on stdout, exit 0, before the configuration.
 	DevCLIOwnUsage Deviation = "cli-own-usage"
 	// DevMCP2026: MCP revision 2026-07-28 and the classic-era fixes (design 2026-12-10, approved by
-	// the owner 2026-12-10; Parts B and G on /mcp, Part A on the upstream client).
+	// the owner 2026-12-10; Parts B and G on /mcp, Part A on the upstream client: the era detected
+	// per upstream, the version stored and shown, the protocol header names reserved for the auth
+	// header).
 	DevMCP2026 Deviation = "mcp-2026"
 )
 

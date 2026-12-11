@@ -25,7 +25,25 @@ type UpstreamOptions struct {
 	Tools         []Tool    // from Tools(...) or FixtureTools("gitea"|"youtrack")
 	RequireHeader [2]string // name and exact value; any request without it gets 401
 	PageSize      int       // tools per tools/list page; 0 = one page
+	Era           Era       // the protocol eras the upstream speaks; zero = EraDual
 }
+
+// Era is the set of MCP protocol eras a fake upstream speaks.
+type Era int
+
+const (
+	// EraDual is the SDK as it is: it answers server/discover (2026-07-28) and a classic initialize.
+	EraDual Era = iota
+	// EraModernOnly refuses a classic initialize with HTTP 400 and the JSON-RPC error -32022
+	// (unsupported protocol version, data.supported ["2026-07-28"]), as a server that implements
+	// only 2026-07-28 does.
+	EraModernOnly
+	// EraLegacyOnly answers server/discover with HTTP 200 and the JSON-RPC error -32601 (method not
+	// found, the shape of a classic server that has no such method) and refuses any other request
+	// that names 2026-07-28 in MCP-Protocol-Version with HTTP 400 and a plain-text body, as a
+	// classic server refuses a protocol version it does not know.
+	EraLegacyOnly
+)
 
 // Request is an HTTP request the upstream received.
 type Request struct {
@@ -59,6 +77,8 @@ type Upstream struct {
 	rejectMsg   string
 	rejecting   bool
 	results     map[string]*mcp.CallToolResult
+	rawResults  map[string]json.RawMessage
+	era         Era
 	calls       []Call
 	requests    []Request
 	listReqs    int
@@ -79,7 +99,7 @@ func StartUpstream(t *testing.T, o UpstreamOptions) *Upstream {
 // compat/e2e): it returns the error instead of failing the test, and registers the stop with
 // cleanup (pass t.Cleanup).
 func StartUpstreamE(cleanup func(func()), o UpstreamOptions) (*Upstream, error) {
-	u := &Upstream{tools: append([]Tool(nil), o.Tools...), pageSize: o.PageSize, require: o.RequireHeader}
+	u := &Upstream{tools: append([]Tool(nil), o.Tools...), pageSize: o.PageSize, require: o.RequireHeader, era: o.Era}
 	u.sdk = mcp.NewStreamableHTTPHandler(u.newServer, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,           // every request sees the current tools
 		DisableLocalhostProtection: true,           // the Host is host.docker.internal
@@ -144,6 +164,25 @@ func (u *Upstream) SetResult(tool string, result *mcp.CallToolResult) {
 	})
 }
 
+// SetRawResult makes tools/call of the named tool answer with raw as the JSON-RPC result, byte for
+// byte (HTTP 200, application/json), whatever the era: a result the SDK cannot build, such as a
+// 2026-07-28 resultType "input_required". A nil raw restores the echo. Reset clears it.
+func (u *Upstream) SetRawResult(tool string, raw json.RawMessage) {
+	u.set(func() {
+		if raw == nil {
+			delete(u.rawResults, tool)
+			return
+		}
+		if u.rawResults == nil {
+			u.rawResults = map[string]json.RawMessage{}
+		}
+		u.rawResults[tool] = append(json.RawMessage(nil), raw...)
+	})
+}
+
+// SetEra changes the eras the upstream speaks from now on. Reset does not touch it.
+func (u *Upstream) SetEra(e Era) { u.set(func() { u.era = e }) }
+
 // Calls returns the tools/call requests received since the start or the last Reset.
 func (u *Upstream) Calls() []Call {
 	u.mu.Lock()
@@ -176,7 +215,7 @@ func (u *Upstream) Reset() {
 	u.set(func() {
 		u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked = 0, "", 0, 0, false
 		u.rejecting, u.rejectCode, u.rejectMsg = false, 0, ""
-		u.results = nil
+		u.results, u.rawResults = nil, nil
 		u.calls, u.requests, u.listReqs = nil, nil, 0
 	})
 }
@@ -216,6 +255,7 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	require, failStatus, redirectTo, delay, size, chunked := u.require, u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked
 	rejecting, rejectCode, rejectMsg := u.rejecting, u.rejectCode, u.rejectMsg
+	era, raw := u.era, u.rawResults[rpc.Params.Name]
 	u.mu.Unlock()
 
 	if require[0] != "" && r.Header.Get(require[0]) != require[1] {
@@ -236,6 +276,17 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", failStatus)
 		return
 	}
+	switch {
+	case era == EraModernOnly && rpc.Method == "initialize":
+		writeError(w, http.StatusBadRequest, rpc.ID, -32022, "Unsupported protocol version", map[string]any{"supported": []string{modernVersion}})
+		return
+	case era == EraLegacyOnly && rpc.Method == "server/discover":
+		writeError(w, http.StatusOK, rpc.ID, -32601, "Method not found", nil)
+		return
+	case era == EraLegacyOnly && r.Header.Get("MCP-Protocol-Version") == modernVersion:
+		http.Error(w, "Bad Request: Unsupported protocol version", http.StatusBadRequest)
+		return
+	}
 	if delay > 0 && (rpc.Method == "tools/list" || rpc.Method == "tools/call") {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -253,6 +304,9 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case size > 0:
 			writeSized(w, rpc.ID, size, chunked)
 			return
+		case raw != nil:
+			writeResult(w, rpc.ID, raw)
+			return
 		}
 	}
 	u.sdk.ServeHTTP(w, r)
@@ -263,17 +317,40 @@ func unauthorized(w http.ResponseWriter) {
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }
 
+// modernVersion is the MCP revision of the modern era.
+const modernVersion = "2026-07-28"
+
 // writeRejection answers a request with HTTP 200 and a JSON-RPC error; the SDK would map a handler
 // error to an HTTP error status instead.
 func writeRejection(w http.ResponseWriter, id json.RawMessage, code int, msg string) {
+	writeError(w, http.StatusOK, id, code, msg, nil)
+}
+
+// writeError answers a request with status and a JSON-RPC error (with data when not nil).
+func writeError(w http.ResponseWriter, status int, id json.RawMessage, code int, msg string, data any) {
+	e := map[string]any{"code": code, "message": msg}
+	if data != nil {
+		e["data"] = data
+	}
+	body, _ := json.Marshal(map[string]any{"error": e})
+	writeEnvelope(w, status, id, body)
+}
+
+// writeResult answers a request with HTTP 200 and raw as the JSON-RPC result.
+func writeResult(w http.ResponseWriter, id json.RawMessage, raw json.RawMessage) {
+	writeEnvelope(w, http.StatusOK, id, fmt.Appendf(nil, `{"result":%s}`, raw))
+}
+
+// writeEnvelope writes {"jsonrpc":"2.0","id":<id>,<the members of member>} as JSON with status.
+func writeEnvelope(w http.ResponseWriter, status int, id json.RawMessage, member []byte) {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
 	}
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": msg}})
-	out := fmt.Appendf(nil, `{"jsonrpc":"2.0","id":%s,%s`, id, body[1:])
+	out := fmt.Appendf(nil, `{"jsonrpc":"2.0","id":%s,%s`, id, member[1:])
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
-	_, _ = w.Write(out)
+	w.WriteHeader(status)
+	_, _ = w.Write(out) //nolint:gosec // G705: a JSON-RPC body sent as application/json by a test fake, never HTML
 }
 
 // writeSized writes a JSON-RPC text result so that the entire body is exactly size bytes. With

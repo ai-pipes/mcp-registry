@@ -81,6 +81,9 @@ type catalogView struct {
 	LastSyncAt    *string        `json:"lastSyncAt"`
 	LastSyncError *string        `json:"lastSyncError"`
 	ToolCount     int            `json:"toolCount"`
+	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent
+	// before one and in the reference (deviation mcp-2026).
+	ProtocolVersion *string `json:"protocolVersion"`
 }
 
 func (v catalogView) syncError() string {
@@ -1654,6 +1657,49 @@ func TestCatalogValidation(t *testing.T) {
 			t.Fatalf("PUT keeping the stored header: %d %.300s", r.Status, r.Body)
 		}
 		if got := catalogGet(t, admin, pslug); got.Auth["header"] != "Accept" {
+			t.Fatalf("after the edit: auth %v", got.Auth)
+		}
+	})
+
+	// The header names of MCP 2026-07-28 (Mcp-Method, Mcp-Name and the prefix Mcp-Param-): the
+	// reference accepts them as the auth header (decided mcp-2026: refused like the other reserved
+	// names, in any case, on create and on a change of the header name; a server stored with one
+	// saves unchanged).
+	t.Run("a protocol header name of MCP 2026-07-28", func(t *testing.T) {
+		names := []string{"Mcp-Method", "mcp-name", "MCP-PARAM-Region"}
+		if !s.Fixed(harness.DevMCP2026) {
+			for _, name := range names {
+				v := catalogRegister(t, admin, fakes.ServerInput(up, harness.Unique("protohdr"), "shared_secret", fakes.WithHeader(name, "{secret}")))
+				if v.Auth["header"] != name {
+					t.Fatalf("reference: created with the header %q, the view says %v", name, v.Auth["header"])
+				}
+			}
+			return
+		}
+		for _, name := range names {
+			cslug := harness.Unique("protohdr")
+			create := admin.Do(t, "POST", "/api/servers", fakes.ServerInput(up, cslug, "shared_secret", fakes.WithHeader(name, "{secret}")))
+			catalogExpectError(t, "POST "+name, create, 422, "invalid_auth|header name "+name+" is reserved")
+			if r := admin.Do(t, "GET", "/api/servers/"+cslug, nil); r.Status != 404 {
+				t.Fatalf("a refused create made the server: %d", r.Status)
+			}
+		}
+		pslug := harness.Unique("protohdr")
+		stored := catalogRegister(t, admin, fakes.ServerInput(up, pslug, "shared_secret"))
+		put := admin.Do(t, "PUT", "/api/servers/"+pslug, catalogPutBody(stored, func(b map[string]any) {
+			b["auth"] = map[string]any{"kind": "shared_secret", "header": "Mcp-Param-Repo", "template": "{secret}"}
+		}))
+		catalogExpectError(t, "PUT Mcp-Param-Repo", put, 422, "invalid_auth|header name Mcp-Param-Repo is reserved")
+		if got := catalogGet(t, admin, pslug); !reflect.DeepEqual(got, stored) {
+			t.Fatalf("a refused update changed the server: %+v vs %+v", got, stored)
+		}
+		// A server stored with such a name saves unchanged.
+		execSQL(t, s, `update catalog.servers set auth = jsonb_set(auth, '{header}', '"Mcp-Method"') where slug = $1`, pslug)
+		current := catalogGet(t, admin, pslug)
+		if r := admin.Do(t, "PUT", "/api/servers/"+pslug, catalogPutBody(current, func(b map[string]any) { b["name"] = "Renamed" })); r.Status != 200 {
+			t.Fatalf("PUT keeping the stored header: %d %.300s", r.Status, r.Body)
+		}
+		if got := catalogGet(t, admin, pslug); got.Auth["header"] != "Mcp-Method" {
 			t.Fatalf("after the edit: auth %v", got.Auth)
 		}
 	})

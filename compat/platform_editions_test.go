@@ -319,7 +319,7 @@ func TestPlatformEditionHandOver(t *testing.T) {
 		s.SwapImage(t, core, coreCLI)
 		unchanged(t, "the core")
 		checkHandOverPeople(t, s, people)
-		checkHandOverServer(t, people, server)
+		checkHandOverServer(t, s, people, server)
 		checkHandOverConnections(t, s, people, conns)
 		if r := identityMCPInitialize(t, s.Anonymous(), people.tokenValue); r.Status != 200 {
 			t.Fatalf("the enterprise image's token on the core: %d %.200s", r.Status, r.Body)
