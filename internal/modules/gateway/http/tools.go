@@ -134,7 +134,8 @@ func (x *exchange) toolsCall(m message) outcome {
 		case errors.Is(err, gateway.ErrInvalidRequestState):
 			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}}
 		case err != nil:
-			x.h.log.Error("mcp tool failed", "tool", name, logging.ErrAttr(err))
+			// Only the tool's name and the error's label: never the arguments or the error's text.
+			x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 			return outcome{result: failure(msgInternal)}
 		}
 		return outcome{result: res, resultType: resultType}
