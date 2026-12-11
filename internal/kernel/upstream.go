@@ -117,7 +117,20 @@ type UpstreamClient interface {
 	ListTools(ctx context.Context, target UpstreamTarget) (UpstreamToolList, error)
 	// CallTool calls one tool (see UpstreamCall) and says which era the operation spoke.
 	CallTool(ctx context.Context, target UpstreamTarget, call UpstreamCall) (UpstreamCallAnswer, error)
+	// TaskRequest sends one request of the tasks extension (tasks/get, tasks/update or
+	// tasks/cancel; any other method is refused before anything is sent) with params (a JSON
+	// object) and the client capabilities given, in the 2026-07-28 era only: an upstream that
+	// does not speak it, or whose cached era is the classic one, is kind transport. The result
+	// object is returned as sent; failures are classified as CallTool's.
+	TaskRequest(ctx context.Context, target UpstreamTarget, method string, params, clientCapabilities json.RawMessage) (json.RawMessage, error)
 }
+
+// The methods of the tasks extension (io.modelcontextprotocol/tasks).
+const (
+	TaskMethodGet    = "tasks/get"
+	TaskMethodUpdate = "tasks/update"
+	TaskMethodCancel = "tasks/cancel"
+)
 
 // UpstreamCall is one tools/call. InputSchema is the tool's stored schema (nil: unknown),
 // Arguments the raw JSON object (nil or empty: none). The other fields are sent in the 2026-07-28

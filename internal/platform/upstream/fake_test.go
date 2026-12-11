@@ -49,6 +49,8 @@ type cfg struct {
 
 	// call result, served as given (nil: an echo of the arguments)
 	callResult json.RawMessage
+	// the result of tasks/get, tasks/update and tasks/cancel, served as given (nil: {"resultType":"complete"})
+	taskResult json.RawMessage
 	// A failure applied to every request whose RPC method is failOn ("*": all).
 	failOn     string
 	failStatus int    // HTTP status; 0: none
@@ -263,6 +265,16 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = json.Unmarshal(in.Params, &p)
 			res = json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":%q}]}`, string(p.Arguments)))
+		}
+		f.answer(r.Context(), w, c, in.Method, in.ID, string(res))
+	case "tasks/get", "tasks/update", "tasks/cancel":
+		if !c.modern && !c.dual {
+			http.Error(w, "unknown method", http.StatusBadRequest)
+			return
+		}
+		res := c.taskResult
+		if res == nil {
+			res = json.RawMessage(`{"resultType":"complete"}`)
 		}
 		f.answer(r.Context(), w, c, in.Method, in.ID, string(res))
 	default:

@@ -248,6 +248,41 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, call ker
 	return answer, nil
 }
 
+// errNotModern is a task request to an upstream whose cached era is the classic one.
+var errNotModern = errors.New("upstream: the tasks extension needs the 2026-07-28 era")
+
+// TaskRequest sends a request of the tasks extension in the modern era only: no probe, no
+// fallback and no re-probe (a task exists only on a modern upstream), on a connection of its own
+// within the target's deadline and byte budget, failures classified as CallTool's.
+func (c *Client) TaskRequest(ctx context.Context, t kernel.UpstreamTarget, method string, params, caps json.RawMessage) (json.RawMessage, error) {
+	switch method {
+	case kernel.TaskMethodGet, kernel.TaskMethodUpdate, kernel.TaskMethodCancel:
+	default:
+		return nil, fmt.Errorf("upstream: %q is not a task method", method) // the caller's bug, nothing was sent
+	}
+	params = bytes.TrimSpace(params)
+	if len(params) == 0 || params[0] != '{' || !json.Valid(params) {
+		return nil, errors.New("upstream: task params are not a JSON object") // the caller's bug, nothing was sent
+	}
+	var result json.RawMessage
+	_, err := c.run(ctx, t, eraModernOnly, false, func(s *session) error {
+		s.capabilities = caps
+		res, err := s.callWith(method, params, nil)
+		if err != nil {
+			return err
+		}
+		if trimmed := bytes.TrimSpace(res); len(trimmed) == 0 || trimmed[0] != '{' {
+			return errMalformed
+		}
+		result = res
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // callParams are the params of tools/call; the last two are a retry's, modern era only.
 type callParams struct {
 	Name           string          `json:"name"`
@@ -279,7 +314,16 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 		}
 	}
 
-	used, err := c.converse(op, client, t.URL, start, entry, fn)
+	var used era
+	var err error
+	if start == eraModernOnly {
+		used, err = eraModern, errNotModern
+		if c.pool.eraOf(entry) != eraLegacy {
+			err = c.speak(op, client, t.URL, eraModern, fn)
+		}
+	} else {
+		used, err = c.converse(op, client, t.URL, start, entry, fn)
+	}
 	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
 	// answer) and lose its connection: wait for it first, briefly (drainWait).
 	op.waitBodies()

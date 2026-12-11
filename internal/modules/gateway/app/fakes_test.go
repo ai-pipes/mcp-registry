@@ -227,9 +227,35 @@ type upstreamCall struct {
 }
 
 type fakeUpstream struct {
-	mu    sync.Mutex
-	steps []upstreamStep
-	calls []upstreamCall
+	mu        sync.Mutex
+	steps     []upstreamStep
+	calls     []upstreamCall
+	taskSteps []upstreamStep // the answers of TaskRequest, in order, the last repeats
+	tasks     []taskRequest
+}
+
+type taskRequest struct {
+	target kernel.UpstreamTarget
+	method string
+	params string
+	caps   string
+}
+
+func (u *fakeUpstream) TaskRequest(ctx context.Context, target kernel.UpstreamTarget, method string, params, caps json.RawMessage) (json.RawMessage, error) {
+	u.mu.Lock()
+	i := len(u.tasks)
+	u.tasks = append(u.tasks, taskRequest{target: target, method: method, params: string(params), caps: string(caps)})
+	step := upstreamStep{result: json.RawMessage(`{"resultType":"complete"}`)}
+	if len(u.taskSteps) > 0 {
+		step = u.taskSteps[min(i, len(u.taskSteps)-1)]
+	}
+	u.mu.Unlock()
+	if step.wait != nil {
+		if err := step.wait(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return step.result, step.err
 }
 
 func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {

@@ -320,6 +320,10 @@ func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.U
 	return kernel.UpstreamCallAnswer{}, errors.New("not used")
 }
 
+func (u *fakeUpstream) TaskRequest(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
+	return nil, errors.New("not used")
+}
+
 // noCredentials never has a personal secret.
 type noCredentials struct{}
 

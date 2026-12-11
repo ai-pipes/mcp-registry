@@ -85,6 +85,10 @@ func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.Upst
 	return kernel.UpstreamCallAnswer{}, nil
 }
 
+func (stubUpstream) TaskRequest(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
+	return nil, nil
+}
+
 type stubSecrets struct{}
 
 func (stubSecrets) Equal(a, b kernel.Secret) bool { return a.Reveal() == b.Reveal() }

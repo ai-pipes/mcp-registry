@@ -25,6 +25,9 @@ const (
 	eraUnknown era = iota
 	eraLegacy
 	eraModern
+	// eraModernOnly is no era an upstream speaks but run's mode of a task request: the modern era
+	// without probe, fallback or re-probe (never cached).
+	eraModernOnly
 )
 
 // probeAnswer is what the client saw of a server/discover probe: the HTTP status,
