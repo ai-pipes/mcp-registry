@@ -100,8 +100,10 @@ func FailureResult(text string) ToolResult {
 // "input_required" (the 2026-07-28 revision's request for user input, which the gateway does not
 // support). Any other value, an absent key or a body that is not an object is not.
 func IsInputRequired(raw []byte) bool {
-	var f struct {
-		ResultType string `json:"resultType"`
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
 	}
-	return json.Unmarshal(raw, &f) == nil && f.ResultType == "input_required"
+	var rt string
+	return json.Unmarshal(fields["resultType"], &rt) == nil && rt == "input_required"
 }

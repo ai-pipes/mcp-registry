@@ -132,6 +132,8 @@ func TestIsInputRequired(t *testing.T) {
 		`{"a":{"resultType":"input_required"}}`: false,
 		`[]`:                                    false,
 		`nope`:                                  false,
+		`{"ResultType":"input_required"}`:       false,
+		`{"resultType":"complete","RESULTTYPE":"input_required"}`: false,
 		`{"resultType":"complete","resultType":"input_required"}`: true,
 	}
 	for raw, want := range cases {
