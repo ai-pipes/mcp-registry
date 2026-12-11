@@ -506,6 +506,9 @@ export const strings = {
       'denied:quota': 'Denied: quota',
       'denied:needs_connection': 'Denied: not connected',
       'denied:expired': 'Denied: connection expired',
+      input_required: 'Waiting for input',
+      task: 'Task started',
+      cancelled: 'Task cancelled',
     } as Record<string, string>,
   },
   audit: {
