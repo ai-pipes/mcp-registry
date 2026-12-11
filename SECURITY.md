@@ -4,11 +4,21 @@
 
 Please report vulnerabilities privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability** (private vulnerability reporting / security advisories). Do not open a public issue for a security problem.
 
-Include what you found, how to reproduce it, the affected version or commit, and the impact you expect. You will get an acknowledgement as soon as a maintainer sees the report; fixes are released as a new version and disclosed in a security advisory once a fix is available.
+Include what you found, how to reproduce it, the affected version or commit, and the impact you expect.
+
+What to expect (targets for a project with one maintainer, not a contractual SLA):
+
+- an acknowledgement within 5 working days;
+- a first assessment (confirmed or not, severity by CVSS) within 15 working days;
+- for a confirmed critical or high severity issue, a fixed release within 45 days of confirmation; lower severities are fixed in a following release.
+
+Fixes are released as a new version and disclosed in a GitHub Security Advisory with a CVE (GitHub assigns it as a CVE Numbering Authority), crediting the reporter if they wish.
+
+**EU Cyber Resilience Act.** For the enterprise edition (`mcp-registry-ee`) the maintainer notifies an actively exploited vulnerability, and a severe incident affecting its security, through ENISA's single reporting platform within the deadlines the Cyber Resilience Act sets, and informs users through the security advisory.
 
 ## Supported versions
 
-Only the latest 2.x release receives security fixes. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
+Only the latest 2.x release receives security fixes; upgrading within 2.x is free and keeps what the README lists under "What stays stable within 2.x". When 3.0 is released, 2.x keeps receiving security fixes for 6 months. The core and the enterprise edition follow the same policy. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
 
 | Version | Supported |
 | ------- | --------- |
@@ -18,7 +28,7 @@ Only the latest 2.x release receives security fixes. The 1.x line ended with 1.0
 
 ## Threat model
 
-mcp-registry is designed for individuals and small teams running it inside a private network, behind a TLS-terminating reverse proxy, with a trusted operator. Within that scope:
+mcp-registry is designed for teams and organisations running it inside a private network, behind a TLS-terminating reverse proxy, with a trusted operator. Within that scope:
 
 - **Stored secrets.** Upstream server secrets (shared keys, OAuth client secrets) and people's OAuth tokens and personal access tokens are encrypted at rest with AES-256-GCM under `SECRETS_KEY`. Anyone who has both the database and the key can read them. Keep the key out of the database backups' storage location and restrict access to the host.
 - **The secrets key is checked at every start.** The server keeps a value sealed with `SECRETS_KEY` in `platform.key_check` and refuses to start (one fatal log record, exit code 1) when neither `SECRETS_KEY` nor `SECRETS_KEY_OLD` opens it. The check proves that the key is the one recorded on the first start with the check, not that it opens the stored secrets; it is an operational guard against a wrong key, not a security boundary: someone with write access to the database can remove the row (and `mcp-registry reset-key-check --yes` does it on purpose). The server never generates or replaces the key itself. For recovery see "Recovering from a key mismatch" in the README. The key can also be given as a file (`SECRETS_KEY_FILE`, and `PGPASSWORD_FILE` for the database password); errors name the variable and the path, never the content.
@@ -34,6 +44,7 @@ mcp-registry is designed for individuals and small teams running it inside a pri
 - **Input requests relayed from upstream tools.** When an upstream tool asks for input (MCP `2026-07-28`), its question (an elicitation message and form, a sampling request, a roots request) is shown to the agent as the upstream wrote it: the gateway checks only that the agent's client declared the capability, not what is asked, so treat what an upstream asks like anything else it returns. The `requestState` the agent carries between rounds is sealed with `SECRETS_KEY` (AES-256-GCM) and bound to the person, the exact token or OAuth chain, the tool and its arguments, for 10 minutes from the first round; the upstream's own `requestState` travels inside it and is never shown to the agent. It is not single-use (the specification does not require it): within those 10 minutes the same holder may retry a round again, and every round is checked for access and counted against the daily limit like a call. The arguments are bound through their RFC 8785 canonical form, so two spellings of one JSON value are the same call; numbers are read as IEEE 754 doubles there, so arguments that differ only past a double's precision (`1` and `1.0000000000000001`, integers beyond 2^53) bind to the same state, which is inherent to the scheme; strings with an escaped lone surrogate or invalid UTF-8 are refused, never folded into U+FFFD.
 - **Tasks of upstream tools.** The `taskId` an agent gets for an upstream's task (MCP `2026-07-28` tasks extension) is the gateway's own, sealed with `SECRETS_KEY` and bound to the person only (not to the token or OAuth chain, so another client of the same person may follow the task), for the upstream's `ttlMs` and at most 7 days; the upstream's own task id is never shown. Every `tasks/get`, `tasks/update` and `tasks/cancel` checks the person's access to the tool again, so revoking access or hiding the tool ends the person's view of the task, but not the task itself on the upstream. A task's status message and result are shown to the agent as the upstream wrote them, like a call's result.
 - **Upstream calls.** Redirects are refused, responses are size-limited, and an OAuth token is never sent to an upstream or token endpoint other than the one it was issued for (a changed server configuration expires the connection).
+- **Supply chain.** See the README, section [Supply chain](README.md#supply-chain).
 
 ### OAuth for MCP clients
 

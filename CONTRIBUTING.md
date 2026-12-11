@@ -153,6 +153,17 @@ Recovery and order:
 - A published version tag is never moved or re-pushed. A fix after publication is a new patch version (for example 2.0.1).
 - Order for a maintainer: merge the release PR; wait for CI on the merge commit on `main` to be green; tag that commit `v<version>` and push the tag; watch the workflow; then verify with an anonymous pull that `<version>`, `<major>.<minor>`, `<major>` and `latest` name one digest and that tags of older majors did not move. Announce only after that: the quick-start URL in the README and the `:<major>` image exist only once the workflow has finished.
 
+### An actively exploited vulnerability (maintainers)
+
+When a vulnerability is known to be exploited in the wild, or an incident affects the security of the enterprise edition, the EU Cyber Resilience Act sets deadlines from the moment a maintainer becomes aware of it:
+
+1. Within 24 hours: an early warning on ENISA's single reporting platform (enterprise edition).
+2. Within 72 hours: the notification with what is known (affected versions, severity, mitigation).
+3. Publish the fixed release and the GitHub Security Advisory, which informs users.
+4. Within 14 days of the fix: the final report on the same platform.
+
+The core alone is not covered as long as it is not sold; follow step 3 for it anyway.
+
 ## Commits
 
 [Conventional Commits](https://www.conventionalcommits.org/), as in the git log:
