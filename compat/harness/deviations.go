@@ -66,7 +66,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMCP2026,
-		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602); and the reference speaks only the classic era to upstreams (initialize, so a modern-only upstream fails to sync), shows no protocol version and accepts Mcp-Method, Mcp-Name and Mcp-Param-* as the auth header name -> the image under test detects the era with server/discover and reaches modern upstreams in the 2026-07-28 era (re-probing a cached era that stops working, Mcp-Param-* from x-mcp-header, an input_required result answered with a text), stores and shows the version (ServerView protocolVersion) and refuses those header names; the reference advertises no client ID metadata documents -> the image under test adds client_id_metadata_document_supported: true to the authorization server metadata and refuses a URL client_id whose document is on a private address without connecting to it",
+		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602); and the reference speaks only the classic era to upstreams (initialize, so a modern-only upstream fails to sync), shows no protocol version and accepts Mcp-Method, Mcp-Name and Mcp-Param-* as the auth header name -> the image under test detects the era with server/discover and reaches modern upstreams in the 2026-07-28 era (re-probing a cached era that stops working, Mcp-Param-* from x-mcp-header, an input_required result answered with a text), stores and shows the version (ServerView protocolVersion) and refuses those header names; and the reference forwards no trace context, logs no trace id and accepts traceparent, tracestate and baggage as the auth header name -> the image under test forwards an agent's traceparent and tracestate (from a 2026-07-28 _meta, else from the headers) to the upstream of the call (headers in both eras, _meta in the modern one; never baggage), names traceId in the access record and refuses those header names; and the reference advertises no client ID metadata documents -> the image under test adds client_id_metadata_document_supported: true to the authorization server metadata and refuses a URL client_id whose document is on a private address without connecting to it",
 	},
 }
 
@@ -89,7 +89,9 @@ const (
 	// DevMCP2026: MCP revision 2026-07-28 and the classic-era fixes (design 2026-12-10, approved by
 	// the owner 2026-12-10; Parts B and G on /mcp, Part A on the upstream client: the era detected
 	// per upstream, the version stored and shown, the protocol header names reserved for the auth
-	// header; Part E, Client ID Metadata Documents for MCP OAuth).
+	// header; Part E, Client ID Metadata Documents for MCP OAuth; Part F, the W3C trace context
+	// forwarded to the upstream of a call, its trace id in the access record and its header names
+	// reserved).
 	DevMCP2026 Deviation = "mcp-2026"
 )
 

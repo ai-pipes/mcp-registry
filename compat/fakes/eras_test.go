@@ -70,7 +70,7 @@ func TestUpstreamModernOnlyRefusesInitialize(t *testing.T) {
 	if status != 200 || rpcAnswer(t, body)["result"] == nil {
 		t.Fatalf("a modern tools/call: %d %.300s", status, body)
 	}
-	if calls := u.Calls(); len(calls) != 1 || calls[0].Tool != "echo" {
+	if calls := u.Calls(); len(calls) != 1 || calls[0].Tool != "echo" || !strings.Contains(string(calls[0].Meta), `"io.modelcontextprotocol/protocolVersion"`) {
 		t.Fatalf("calls: %+v", calls)
 	}
 }

@@ -56,6 +56,7 @@ type Call struct {
 	Tool      string
 	Arguments json.RawMessage // as sent; empty if the call had none
 	Header    http.Header     // the HTTP request headers, including the credential
+	Meta      json.RawMessage // params._meta as sent (a 2026-07-28 request); empty if none
 }
 
 // Upstream is an MCP server on Streamable HTTP (the official Go SDK) wrapped in an http.Handler
@@ -232,6 +233,7 @@ type rpcRequest struct {
 	Params struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+		Meta      json.RawMessage `json:"_meta"`
 	} `json:"params"`
 }
 
@@ -251,7 +253,7 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		u.listReqs++
 	case "tools/call":
-		u.calls = append(u.calls, Call{Tool: rpc.Params.Name, Arguments: rpc.Params.Arguments, Header: r.Header.Clone()})
+		u.calls = append(u.calls, Call{Tool: rpc.Params.Name, Arguments: rpc.Params.Arguments, Header: r.Header.Clone(), Meta: rpc.Params.Meta})
 	}
 	require, failStatus, redirectTo, delay, size, chunked := u.require, u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked
 	rejecting, rejectCode, rejectMsg := u.rejecting, u.rejectCode, u.rejectMsg
