@@ -97,7 +97,16 @@ export function ConsentPage() {
             {t.site}: <SiteLink uri={view.clientUri} />
           </p>
         )}
+        {view.clientHost != null && <p className="text-sm">{t.clientHost(view.clientHost)}</p>}
         <p className="text-sm text-muted-foreground">{t.redirectsTo(view.redirectHost)}</p>
+        {view.clientHost != null && view.loopbackRedirect === true && (
+          <p
+            role="note"
+            className="rounded-md border border-destructive p-2 text-sm text-destructive"
+          >
+            {t.loopbackWarning(view.clientHost)}
+          </p>
+        )}
         <p className="text-sm">{t.scope}</p>
         {me !== null && <p className="text-sm text-muted-foreground">{t.signedInAs(me.name)}</p>}
         {decide.isError && (

@@ -161,6 +161,10 @@ export const strings = {
     consentFallbackTitle: 'Connect a client',
     site: 'Site',
     redirectsTo: (host: string) => `After you decide, you will be sent to ${host}.`,
+    clientHost: (host: string) =>
+      `This client identifies itself as ${host}: it is described by a document on that site.`,
+    loopbackWarning: (host: string) =>
+      `The sign-in returns to an app on your computer, not to ${host}. Allow it only if you started this connection yourself, from an app you trust.`,
     signedInAs: (name: string) => `Signed in as ${name}`,
     scope: 'Use the tools of this gateway on your behalf',
     allow: 'Allow',
@@ -174,7 +178,8 @@ export const strings = {
     errors: {
       invalid_request:
         'The request from the client is malformed. Reconnect it from your MCP client.',
-      invalid_client: 'This client is not registered here. Reconnect it from your MCP client.',
+      invalid_client:
+        'This client is not registered here, or its metadata document could not be used. Reconnect it from your MCP client.',
       invalid_redirect_uri:
         'The client asked to return to an address it did not register. Reconnect it from your MCP client.',
       server_error: 'The gateway could not process the request. Try again in a moment.',
