@@ -200,11 +200,12 @@ func TestLegacyUpstreamsFallBack(t *testing.T) {
 				}
 			}
 
-			// a call of unknown era probes and falls back the same way; a stored legacy one does not probe
+			// a call of unknown era (a client with nothing cached) probes and falls back the same
+			// way; a stored legacy one does not probe
 			f.mu.Lock()
 			f.reqs = nil
 			f.mu.Unlock()
-			if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+			if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if d := deletesOf(t, f, 1); len(d) != 1 {
@@ -217,7 +218,7 @@ func TestLegacyUpstreamsFallBack(t *testing.T) {
 			f.mu.Lock()
 			f.reqs = nil
 			f.mu.Unlock()
-			if _, err := c.CallTool(context.Background(), target(f, func(t *kernel.UpstreamTarget) { t.Protocol = "2025-06-18" }), "t", nil, nil); err != nil {
+			if _, err := newClient().CallTool(context.Background(), target(f, func(t *kernel.UpstreamTarget) { t.Protocol = "2025-06-18" }), "t", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if d := deletesOf(t, f, 1); len(d) != 1 {
@@ -256,7 +257,11 @@ func TestProbeAnswersDecideTheEra(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) {
 				c.tools, c.discoverStatus, c.discoverBody = rawTools(1), tc.status, tc.body
-				c.dual = true // initialize and modern requests both work
+				// a modern verdict meets a server that refuses initialize and every request without
+				// the modern headers, so the list proves they were sent; a legacy one meets a
+				// server whose initialize works
+				c.modern = tc.protocol == "2026-07-28"
+				c.dual = !c.modern
 			})
 			listed, err := newClient().ListTools(context.Background(), target(f))
 			if err != nil {
@@ -472,15 +477,28 @@ func TestModernProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 	}
 }
 
-// A modern stream that breaks is not resumed: no GET is ever sent.
+// A modern SSE answer cut after an event that carries an id is not resumed: no GET (with
+// Last-Event-ID) follows, and the operation is a transport failure. The legacy era, which resumes,
+// is the control: the same cut there is followed by a GET.
 func TestModernStreamIsNotResumed(t *testing.T) {
 	f := newFake(t)
-	f.set(func(c *cfg) { c.modern, c.drop = true, true })
+	f.set(func(c *cfg) { c.modern, c.sse, c.cutAfterEvent = true, true, true })
 	_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
-	for _, r := range f.requests() {
-		if r.HTTP == http.MethodGet {
-			t.Fatalf("a stream was resumed: %v", f.methods())
+	if got := f.methods(); fmt.Sprint(got) != "[POST tools/call]" {
+		t.Fatalf("sent %v, want the call alone (no resumption)", got)
+	}
+
+	legacy := newFake(t)
+	legacy.set(func(c *cfg) { c.sse, c.cutAfterEvent = true, true })
+	_, _ = newClient().CallTool(context.Background(), target(legacy, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "t", nil, nil)
+	resumed := false
+	for _, r := range legacy.requests() {
+		if r.HTTP == http.MethodGet && r.Header.Get("Last-Event-Id") == "ev-1" {
+			resumed = true
 		}
+	}
+	if !resumed {
+		t.Fatalf("control: the legacy era did not resume the cut stream: %v", legacy.methods())
 	}
 }

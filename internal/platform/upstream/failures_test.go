@@ -47,7 +47,7 @@ func TestUnauthorizedAtEveryStep(t *testing.T) {
 	}
 }
 
-func TestRefusedAtInitializeIsASingleRequest(t *testing.T) {
+func TestRefusedAtTheFirstRequestIsASingleRequest(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.failStatus, c.failBody = 401, "nope" })
 	for name, err := range operations(t, f) {

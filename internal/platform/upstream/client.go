@@ -17,7 +17,9 @@
 // Two protocol eras are spoken (era.go). An operation of unknown era first probes with a modern
 // server/discover; a modern upstream (2026-07-28) is then spoken to without initialize, session or
 // stream resumption, every request carrying params._meta and the protocol headers; a legacy one
-// gets today's initialize exchange on a fresh connection of the same operation.
+// gets today's initialize exchange on a fresh connection of the same operation. Each detection's
+// verdict is cached per URL beside the URL's transport; a call follows it (else the stored
+// version) and probes once more when the era assumed stops working (reprobeTrigger).
 package upstream
 
 import (
@@ -124,13 +126,14 @@ func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 // tools: nothing is asked. The schemas and annotations are the raw JSON upstream sent
 // (annotations reduced to the keys the TypeScript client keeps).
 //
-// ListTools always probes the era (a sync detects it every time, whatever is stored). In the modern
+// ListTools always probes the era (a sync detects it every time, whatever is stored or cached) and
+// caches the verdict for the URL. In the modern
 // era a tool whose x-mcp-header annotations are invalid is left out of Tools and listed in Dropped,
 // in upstream order.
 func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	var tools []kernel.UpstreamTool
 	var negotiated string
-	used, err := c.run(ctx, t, eraUnknown, func(s *session) error {
+	used, err := c.run(ctx, t, eraUnknown, false, func(s *session) error {
 		negotiated = modernVersion
 		if !s.modern {
 			if pv := s.op.protocol.Load(); pv != nil {
@@ -198,9 +201,10 @@ func dropInvalidHeaders(tools []kernel.UpstreamTool) ([]kernel.UpstreamTool, []k
 }
 
 // CallTool sends tools/call and returns the result object exactly as upstream sent it. It speaks
-// the era of the target's stored version, probing first when none is stored; in the modern era the
-// request carries Mcp-Name and an Mcp-Param-* header per x-mcp-header of inputSchema whose
-// argument is present.
+// the era cached for the URL (the last detection), else the one of the target's stored version,
+// else it probes first; an assumed era that stops working is re-probed once (see converse). In the
+// modern era the request carries Mcp-Name and an Mcp-Param-* header per x-mcp-header of
+// inputSchema whose argument is present.
 func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
 	args := bytes.TrimSpace(arguments)
 	if len(args) == 0 || string(args) == "null" {
@@ -210,7 +214,7 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name str
 		return nil, errors.New("upstream: arguments are not valid JSON") // the caller's bug, nothing was sent
 	}
 	var result json.RawMessage
-	_, err := c.run(ctx, t, eraOfStored(t.Protocol), func(s *session) error {
+	_, err := c.run(ctx, t, eraOfStored(t.Protocol), true, func(s *session) error {
 		var headers map[string]string
 		if s.modern {
 			bindings, _ := paramBindings(inputSchema) // an invalid schema binds nothing (the sync dropped its tool)
@@ -237,9 +241,10 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name str
 }
 
 // run is one operation inside one deadline and one byte budget, in the era given (eraUnknown:
-// probe first, see converse). It returns the era it spoke and the failure classified (see
-// classify); an unsupported-version answer is returned as the port's error as it is.
-func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era, fn func(*session) error) (era, error) {
+// probe first, see converse). With follow (a call) the era cached for the URL, when there is one,
+// replaces start. It returns the era it spoke and the failure classified (see classify); an
+// unsupported-version answer is returned as the port's error as it is.
+func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era, follow bool, fn func(*session) error) (era, error) {
 	if err := parent.Err(); err != nil {
 		return start, cancelled(err)
 	}
@@ -249,9 +254,15 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
 	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
-	client := newHTTPClient(op, c.pool.transport(t.URL))
+	entry := c.pool.entry(t.URL)
+	client := newHTTPClient(op, entry.tr)
+	if follow {
+		if cached := c.pool.eraOf(entry); cached != eraUnknown {
+			start = cached
+		}
+	}
 
-	used, err := c.converse(op, client, t.URL, start, fn)
+	used, err := c.converse(op, client, t.URL, start, entry, fn)
 	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
 	// answer) and lose its connection: wait for it first, briefly (drainWait).
 	op.waitBodies()
@@ -266,47 +277,124 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 	return used, nil
 }
 
-// converse speaks to the upstream in the era given. eraUnknown probes on a modern connection
-// (detect): a modern verdict goes on over that connection; a legacy one closes it and opens a
-// fresh legacy one in the same operation (deadline, budget, pooled transport and guard), whose
-// initialize goes out as it always did. Connections are closed before it returns (the SDK's
-// session-ending DELETE is refused by the guard; run ends a legacy session afterwards, in the
-// background, endsession.go).
-func (c *Client) converse(op *operation, client *http.Client, endpoint string, start era, fn func(*session) error) (era, error) {
-	if start != eraLegacy {
+// converse speaks to the upstream in the era given. eraUnknown probes first (detectThen). An era
+// assumed (cached or stored) that fails in a way that points at the other era (reprobeTrigger) is
+// probed once: a different verdict goes on in that era, and since every trigger is a refusal
+// before execution, the request is sent again there; the same verdict leaves the first failure as
+// the operation's answer. Every verdict is cached for the URL.
+func (c *Client) converse(op *operation, client *http.Client, endpoint string, start era, entry *pooled, fn func(*session) error) (era, error) {
+	if start == eraUnknown {
+		return c.detectThen(op, client, endpoint, entry, eraUnknown, nil, fn)
+	}
+	err := c.speak(op, client, endpoint, start, fn)
+	if err == nil || !reprobeTrigger(start, err, op) {
+		return start, err
+	}
+	return c.detectThen(op, client, endpoint, entry, start, err, fn)
+}
+
+// detectThen probes on a modern connection (detect) and caches the verdict. A modern verdict goes
+// on over that connection; a legacy one closes it and opens a fresh legacy one in the same
+// operation (deadline, budget, pooled transport and guard), whose initialize goes out as it always
+// did. A verdict equal to assumed (a re-probe that found the era it doubted) returns failure, the
+// first attempt's, without sending anything more. A failed probe is the operation's failure.
+func (c *Client) detectThen(op *operation, client *http.Client, endpoint string, entry *pooled, assumed era, failure error, fn func(*session) error) (era, error) {
+	conn, err := connect(op, client, endpoint, noRetries)
+	if err != nil {
+		return assumed, err
+	}
+	op.protocol.Store(nil)
+	s := &session{conn: conn, op: op, modern: true, toolsCapability: true}
+	v, err := c.detect(s)
+	if err != nil {
+		_ = conn.Close()
+		return assumed, err
+	}
+	c.pool.remember(entry, v.era)
+	switch v.era {
+	case assumed:
+		_ = conn.Close()
+		return assumed, failure
+	case eraModern:
+		err = fn(s)
+		_ = conn.Close()
+		return eraModern, err
+	}
+	_ = conn.Close()
+	return eraLegacy, c.speak(op, client, endpoint, eraLegacy, fn)
+}
+
+// speak runs fn in a known era on a connection of its own: modern without a handshake, legacy
+// after initialize (a failure of initialize itself is an *initializeError). Connections are closed
+// before it returns (the SDK's session-ending DELETE is refused by the guard; run ends a legacy
+// session afterwards, in the background, endsession.go, also one a fallback or re-probe opened).
+func (c *Client) speak(op *operation, client *http.Client, endpoint string, e era, fn func(*session) error) error {
+	op.protocol.Store(nil) // the modern era sends its own; initialize goes without one, as it always did
+	if e == eraModern {
 		conn, err := connect(op, client, endpoint, noRetries)
 		if err != nil {
-			return start, err
+			return err
 		}
-		s := &session{conn: conn, op: op, modern: true, toolsCapability: true}
-		used := eraModern
-		if start == eraUnknown {
-			v, err := c.detect(s)
-			if err != nil {
-				_ = conn.Close()
-				return eraUnknown, err
-			}
-			used = v.era
-		}
-		if used == eraModern {
-			err = fn(s)
-			_ = conn.Close()
-			return eraModern, err
-		}
+		err = fn(&session{conn: conn, op: op, modern: true, toolsCapability: true})
 		_ = conn.Close()
+		return err
 	}
 	conn, err := connect(op, client, endpoint, maxRetries)
 	if err != nil {
-		return eraLegacy, err
+		return err
 	}
-	op.protocol.Store(nil) // initialize goes without a version header, as it always did
 	s := &session{conn: conn, op: op}
 	err = c.handshake(s)
 	if err == nil {
 		err = fn(s)
 	}
 	_ = conn.Close()
-	return eraLegacy, err
+	return err
+}
+
+// initializeError is a legacy initialize refused: the one legacy failure that may re-probe.
+type initializeError struct{ err error }
+
+func (e *initializeError) Error() string { return e.err.Error() }
+func (e *initializeError) Unwrap() error { return e.err }
+
+// reprobeTrigger reports whether a failure of the era assumed points at the other era (coordinator
+// ruling 2026-12-11). Modern: the request got a 4xx other than 401 and 429 whose body is no
+// JSON-RPC error (HTML, text, empty, unparsable), or a -32022 whose data.supported names no known
+// modern version. Legacy: initialize got a 400 carrying -32020, -32021 or -32022. Nothing else (a
+// 4xx with another JSON-RPC error, a 429, a 5xx, the deadline, the byte limit, no answer) is.
+func reprobeTrigger(assumed era, err error, op *operation) bool {
+	if op.tooLarge.Load() || op.unauthorized.Load() || op.ctx.Err() != nil {
+		return false
+	}
+	status := int(op.status.Load())
+	code, data, isRPC := rpcErrorOf(err, op)
+	switch assumed {
+	case eraModern:
+		if isRPC {
+			return code == -32022 && supportedVerdict(data).era != eraModern
+		}
+		return status >= 400 && status < 500 && status != http.StatusUnauthorized && status != http.StatusTooManyRequests
+	case eraLegacy:
+		var ie *initializeError
+		return errors.As(err, &ie) && isRPC && status == http.StatusBadRequest && (code == -32020 || code == -32021 || code == -32022)
+	}
+	return false
+}
+
+// rpcErrorOf reads the JSON-RPC error of a failed request: one answered with a 2xx (*rpcError), or
+// the body of its non-2xx answer as the guard read it (operation.wireErr). The SDK's own error
+// chain is not read for the latter: it carries a *jsonrpc.Error of its own (its "rejected by
+// transport" sentinel) for a body that is no JSON-RPC error at all.
+func rpcErrorOf(err error, op *operation) (int, json.RawMessage, bool) {
+	var rpc *rpcError
+	if errors.As(err, &rpc) {
+		return rpc.code, rpc.data, true
+	}
+	if w := op.wireErr.Load(); w != nil {
+		return w.code, w.data, true
+	}
+	return 0, nil, false
 }
 
 func connect(op *operation, client *http.Client, endpoint string, retries int) (mcp.Connection, error) {
@@ -330,7 +418,6 @@ var errProbeFailed = errors.New("probe failed")
 // are asked for.
 func (c *Client) detect(s *session) (probeVerdict, error) {
 	op := s.op
-	op.status.Store(0)
 	res, err := s.call("server/discover", nil)
 	if op.tooLarge.Load() || op.unauthorized.Load() || op.ctx.Err() != nil {
 		if err == nil {
@@ -341,20 +428,12 @@ func (c *Client) detect(s *session) (probeVerdict, error) {
 	a := probeAnswer{status: int(op.status.Load())}
 	if err == nil {
 		a.result = res
+	} else if code, data, ok := rpcErrorOf(err, op); ok {
+		a.rpcCode, a.rpcData = &code, data
+	} else if a.status == 0 {
+		return probeVerdict{}, err // no HTTP answer: the network's failure
 	} else {
-		var rpc *rpcError
-		var wire *jsonrpc.Error
-		switch {
-		case errors.As(err, &rpc): // a JSON-RPC error answered with a 2xx
-			a.rpcCode, a.rpcData = &rpc.code, rpc.data
-		case errors.As(err, &wire): // a JSON-RPC error body of a non-2xx answer
-			code := int(wire.Code)
-			a.rpcCode, a.rpcData = &code, wire.Data
-		case a.status == 0:
-			return probeVerdict{}, err // no HTTP answer: the network's failure
-		default:
-			a.unparsable = true
-		}
+		a.unparsable = true
 	}
 	v := classifyProbe(a)
 	switch {
@@ -391,7 +470,7 @@ func (c *Client) handshake(s *session) error {
 		"clientInfo":      map[string]string{"name": clientName, "version": clientVersion},
 	})
 	if err != nil {
-		return err
+		return &initializeError{err}
 	}
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
@@ -485,6 +564,8 @@ func (s *session) callWith(method string, params any, headers map[string]string)
 		}
 		ctx = context.WithValue(ctx, eraHeadersKey{}, h)
 	}
+	s.op.status.Store(0) // the status and error body of this request alone
+	s.op.wireErr.Store(nil)
 	if err := s.conn.Write(ctx, &jsonrpc.Request{ID: id, Method: method, Params: raw}); err != nil {
 		return nil, err
 	}

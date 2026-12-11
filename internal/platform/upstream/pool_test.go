@@ -139,8 +139,10 @@ func TestOperationsToOneURLReuseOneConnection(t *testing.T) {
 	if n := tr.opened.Load(); n != 1 {
 		t.Fatalf("%d connections opened for 6 operations, want 1", n)
 	}
-	if n := len(tr.seen()); n != 6*4 { // each operation: the era probe and three requests
-		t.Fatalf("%d requests, want 24", n)
+	// three requests per operation, plus the era probe of the first call (later calls follow the
+	// cached era) and of the sync (which always probes)
+	if n := len(tr.seen()); n != 6*3+2 {
+		t.Fatalf("%d requests, want 20", n)
 	}
 }
 

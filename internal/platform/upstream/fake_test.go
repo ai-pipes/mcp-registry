@@ -30,11 +30,12 @@ type seen struct {
 type fake struct {
 	srv *httptest.Server
 
-	mu      sync.Mutex
-	reqs    []seen
-	cfg     cfg
-	written atomic.Int64  // bytes streamed for hugeBody
-	replies chan struct{} // one signal per JSON-RPC response the client sent
+	mu       sync.Mutex
+	reqs     []seen
+	cfg      cfg
+	written  atomic.Int64  // bytes streamed for hugeBody
+	executed atomic.Int64  // tools/call requests the fake ran (not refused before execution)
+	replies  chan struct{} // one signal per JSON-RPC response the client sent
 }
 
 // cfg is what the fake does; changed through set.
@@ -80,6 +81,12 @@ type cfg struct {
 	discoverBody   string
 	discoverResult string        // the DiscoverResult served by a modern or dual server ("" = default)
 	discoverDelay  time.Duration // before answering server/discover
+	// legacy only: tools/* without the session initialize issued are refused with 400 plain text,
+	// as a stateful legacy server refuses a request that skipped the handshake
+	requireSession bool
+	// SSE only: tools/call answered with one event carrying an id (a notification), then the
+	// connection is cut, so a client that resumes would follow with a GET and Last-Event-ID
+	cutAfterEvent bool
 }
 
 type rpcErr struct {
@@ -215,13 +222,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
-		if f.refuseLegacyRequest(w, c, r, in.ID) {
+		if f.refuseLegacyRequest(w, c, r, in.Method, in.ID) {
 			return
 		}
 		f.hold(r, c.delay)
 		f.answer(r.Context(), w, c, in.Method, in.ID, f.page(c, in.Params))
 	case "tools/call":
-		if f.refuseLegacyRequest(w, c, r, in.ID) {
+		if f.refuseLegacyRequest(w, c, r, in.Method, in.ID) {
 			return
 		}
 		f.hold(r, c.delay)
@@ -233,10 +240,20 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		if c.cutAfterEvent {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "id: ev-1\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"x\"}}\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			panic(http.ErrAbortHandler) // the connection is cut, the chunked body never ends
+		}
 		if c.hugeBody > 0 {
 			f.stream(w, c, in.ID)
 			return
 		}
+		f.executed.Add(1)
 		res := c.callResult
 		if res == nil {
 			var p struct {
@@ -391,10 +408,16 @@ func (f *fake) raw(w http.ResponseWriter, status int, contentType, body string) 
 	_, _ = io.WriteString(w, body)
 }
 
-// refuseLegacyRequest is a modern-only server refusing a request that does not speak 2026-07-28
-// (HeaderMismatch, at 400).
-func (f *fake) refuseLegacyRequest(w http.ResponseWriter, c cfg, r *http.Request, id json.RawMessage) bool {
-	if !c.modern || r.Header.Get("Mcp-Protocol-Version") == "2026-07-28" {
+// refuseLegacyRequest is a modern-only server refusing a request that does not carry the modern
+// headers (HeaderMismatch, at 400), or a strict legacy server refusing one without its session.
+func (f *fake) refuseLegacyRequest(w http.ResponseWriter, c cfg, r *http.Request, method string, id json.RawMessage) bool {
+	if c.requireSession && !c.modern && (c.session == "" || r.Header.Get("Mcp-Session-Id") != c.session) {
+		f.raw(w, http.StatusBadRequest, "text/plain; charset=utf-8", "Bad Request: no valid session")
+		return true
+	}
+	h := r.Header
+	if !c.modern || (h.Get("Mcp-Protocol-Version") == "2026-07-28" && h.Get("Mcp-Method") == method &&
+		(method != "tools/call" || h.Get("Mcp-Name") != "")) {
 		return false
 	}
 	f.raw(w, http.StatusBadRequest, "application/json",

@@ -61,11 +61,7 @@ func classifyProbe(a probeAnswer) probeVerdict {
 		case -32020, -32021:
 			return probeVerdict{era: eraModern, version: modernVersion}
 		case -32022:
-			var d struct {
-				Supported []any `json:"supported"`
-			}
-			_ = json.Unmarshal(a.rpcData, &d) // bad data: no versions, so unsupported
-			return judgeVersions(d.Supported)
+			return supportedVerdict(a.rpcData)
 		}
 		return probeVerdict{era: eraLegacy}
 	}
@@ -78,6 +74,16 @@ func classifyProbe(a probeAnswer) probeVerdict {
 		}
 	}
 	return probeVerdict{era: eraLegacy}
+}
+
+// supportedVerdict judges the data.supported list of a -32022 error (bad data: no versions, so
+// unsupported).
+func supportedVerdict(data json.RawMessage) probeVerdict {
+	var d struct {
+		Supported []any `json:"supported"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return judgeVersions(d.Supported)
 }
 
 // judgeVersions decides over an upstream's version list: a known modern one wins,

@@ -1,9 +1,12 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/netguard"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
 // operation is the state of one upstream operation: its deadline, what the HTTP layer saw and the
@@ -28,8 +32,9 @@ type operation struct {
 	bytes        atomic.Int64
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
-	protocol     atomic.Pointer[string] // the legacy era's negotiated version; nil before initialize and in the modern era
-	status       atomic.Int64           // the HTTP status of the operation's last own POST (not of a reply); 0: none
+	protocol     atomic.Pointer[string]    // the legacy era's negotiated version; nil before initialize and in the modern era
+	status       atomic.Int64              // the HTTP status of the operation's last own POST (not of a reply); 0: none
+	wireErr      atomic.Pointer[wireError] // the JSON-RPC error body of that POST's answer when it was not a 2xx; nil: none
 	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
 	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
 	// function whose type parameter has no methods (archtest SecretsIntoEmptyInterfaces).
@@ -269,7 +274,41 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
+	if r.Method == http.MethodPost && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		// A refusal's body is read here, within the budget, so what it was (a JSON-RPC error or
+		// not) is known from the bytes, not from the SDK's wrapping of it (rpcErrorOf).
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		op.wireErr.Store(wireErrorOf(body))
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	return resp, nil
+}
+
+// wireError is the JSON-RPC error a non-2xx answer's body carried.
+type wireError struct {
+	code int
+	data json.RawMessage
+}
+
+// wireErrorOf decodes a body as a JSON-RPC error response, as the SDK does (nil: it is none).
+func wireErrorOf(body []byte) *wireError {
+	msg, err := jsonrpc.DecodeMessage(body)
+	if err != nil {
+		return nil
+	}
+	resp, ok := msg.(*jsonrpc.Response)
+	if !ok || resp.Error == nil {
+		return nil
+	}
+	var we *jsonrpc.Error
+	if !errors.As(resp.Error, &we) {
+		return nil
+	}
+	return &wireError{code: int(we.Code), data: we.Data}
 }
 
 // countingBody counts a response's bytes against the operation's budget and tells the operation
