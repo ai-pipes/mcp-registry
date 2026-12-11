@@ -133,6 +133,8 @@ func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	var tools []kernel.UpstreamTool
 	var negotiated string
+	// A sync is no agent's request: it forwards no trace context, whatever ctx carries.
+	ctx = kernel.WithTraceContext(ctx, kernel.TraceContext{})
 	used, err := c.run(ctx, t, eraUnknown, false, func(s *session) error {
 		negotiated = modernVersion
 		if !s.modern {
@@ -254,6 +256,7 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
 	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
+	op.trace, _ = kernel.TraceContextOf(parent)
 	entry := c.pool.entry(t.URL)
 	client := newHTTPClient(op, entry.tr)
 	if follow {
@@ -563,7 +566,7 @@ func (s *session) callWith(method string, params any, headers map[string]string)
 	}
 	ctx := s.op.ctx
 	if s.modern {
-		raw = withMeta(raw)
+		raw = withMeta(raw, s.op.trace)
 		h := map[string]string{"Mcp-Protocol-Version": modernVersion, "Mcp-Method": method}
 		for k, v := range headers {
 			h[k] = v
@@ -631,20 +634,39 @@ var metaJSON = func() json.RawMessage {
 }()
 
 // withMeta adds "_meta" as the last member of a params object (nil: an object of _meta alone).
-// The members before it keep their bytes (the agent's arguments included).
-func withMeta(params json.RawMessage) json.RawMessage {
+// The members before it keep their bytes (the agent's arguments included). A call's trace context
+// (design Part F) follows the three protocol keys as "traceparent" and, when kept, "tracestate".
+func withMeta(params json.RawMessage, tc kernel.TraceContext) json.RawMessage {
 	inner := bytes.TrimSpace(params)
 	if len(inner) >= 2 {
 		inner = bytes.TrimSpace(inner[1 : len(inner)-1])
 	}
-	out := make([]byte, 0, len(inner)+len(metaJSON)+12)
+	meta := metaJSON
+	if tc.Parent != "" {
+		meta = withTraceMeta(tc)
+	}
+	out := make([]byte, 0, len(inner)+len(meta)+12)
 	out = append(out, '{')
 	if len(inner) > 0 {
 		out = append(out, inner...)
 		out = append(out, ',')
 	}
 	out = append(out, `"_meta":`...)
-	out = append(out, metaJSON...)
+	out = append(out, meta...)
+	return append(out, '}')
+}
+
+// withTraceMeta is metaJSON with the trace context's keys appended.
+func withTraceMeta(tc kernel.TraceContext) json.RawMessage {
+	out := append([]byte(nil), metaJSON[:len(metaJSON)-1]...)
+	for _, kv := range [][2]string{{"traceparent", tc.Parent}, {"tracestate", tc.State}} {
+		if kv[1] == "" {
+			continue
+		}
+		v, _ := marshal(kv[1]) // a string always encodes
+		out = append(out, `,"`+kv[0]+`":`...)
+		out = append(out, v...)
+	}
 	return append(out, '}')
 }
 

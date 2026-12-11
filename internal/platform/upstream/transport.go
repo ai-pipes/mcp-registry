@@ -27,6 +27,9 @@ type operation struct {
 	cancel  context.CancelFunc
 	headers kernel.UpstreamHeaders
 	limit   int64
+	// trace is the W3C trace context the operation forwards (a call's; zero for a sync): the
+	// traceparent and tracestate headers on every request, after the target's (design Part F).
+	trace kernel.TraceContext
 
 	bytes        atomic.Int64
 	tooLarge     atomic.Bool
@@ -226,6 +229,12 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	for _, k := range keys {
 		if !protocolHeaders[http.CanonicalHeaderKey(k)] {
 			r.Header.Set(k, op.headers[k].Reveal())
+		}
+	}
+	if op.trace.Parent != "" {
+		r.Header.Set("traceparent", op.trace.Parent) // wins over a stored target header of that name
+		if op.trace.State != "" {
+			r.Header.Set("tracestate", op.trace.State)
 		}
 	}
 	if pv := op.protocol.Load(); pv != nil {
