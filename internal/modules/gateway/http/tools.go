@@ -56,6 +56,7 @@ const (
 	msgInvalidRequestState   = "invalid requestState"
 	msgInvalidInputResponses = "invalid inputResponses"
 	resultTypeInputRequired  = "input_required"
+	resultTypeTask           = "task"
 )
 
 // retry is what a call_tool retry carries beside the arguments: params.inputResponses (nil when
@@ -128,17 +129,15 @@ func (x *exchange) toolsCall(m message) outcome {
 		if len(is) > 0 {
 			return outcome{result: failure(is.text(name))}
 		}
-		res, inputRequired, err := x.h.callTool(ctx, x.p, ref, arguments, caps, retry)
+		res, resultType, err := x.h.callTool(ctx, x.p, ref, arguments, caps, retry)
 		switch {
 		case errors.Is(err, gateway.ErrInvalidRequestState):
 			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}}
 		case err != nil:
 			x.h.log.Error("mcp tool failed", "tool", name, logging.ErrAttr(err))
 			return outcome{result: failure(msgInternal)}
-		case inputRequired:
-			return outcome{result: res, resultType: resultTypeInputRequired}
 		}
-		return outcome{result: res}
+		return outcome{result: res, resultType: resultType}
 	default:
 		return outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Tool " + name + " not found"}}
 	}
@@ -265,15 +264,19 @@ func (h *endpoint) describeTool(ctx context.Context, p identity.Principal, ref s
 
 // callTool hands the agent's arguments to the gateway as they were sent and its answer back as
 // bytes: a ToolResult never goes through json.Marshal (which would HTML-escape upstream bytes).
-// inputRequired says the bytes are an InputRequiredResult's fields (the upstream's inputRequests,
-// as sent, and the gateway's requestState); the upstream's own _meta is never relayed.
-func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments, caps json.RawMessage, r retry) ([]byte, bool, error) {
+// resultType input_required says the bytes are an InputRequiredResult's fields (the upstream's
+// inputRequests, as sent, and the gateway's requestState), task a Task under the gateway's taskId;
+// "" a CallToolResult. The upstream's own _meta is never relayed.
+func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments, caps json.RawMessage, r retry) ([]byte, string, error) {
 	res, err := h.d.Gateway.CallTool(ctx, gateway.CallToolCommand{
 		Principal: p, Ref: ref, Arguments: arguments, ClientCapabilities: caps,
 		InputResponses: r.responses, RequestState: r.state,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
+	}
+	if res.Task != nil {
+		return res.Task.JSON, resultTypeTask, nil
 	}
 	if in := res.InputRequired; in != nil {
 		var b bytes.Buffer
@@ -285,12 +288,12 @@ func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref strin
 		}
 		state, err := marshalJS(in.RequestState.Reveal())
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		b.WriteString(`"requestState":`)
 		b.Write(state)
 		b.WriteByte('}')
-		return b.Bytes(), true, nil
+		return b.Bytes(), resultTypeInputRequired, nil
 	}
-	return res.Result.JSON(), false, nil
+	return res.Result.JSON(), "", nil
 }

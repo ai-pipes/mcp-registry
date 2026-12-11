@@ -62,6 +62,9 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	if _, ok := gw.deps.Envelopes.(gwinfra.SealedEnvelopes); !ok {
 		t.Errorf("envelopes %T", gw.deps.Envelopes)
 	}
+	if got := string(gw.httpOptions().ServerExtensions); got != `{"io.modelcontextprotocol/tasks":{}}` {
+		t.Errorf("server/discover advertises %s", got)
+	}
 	if gw.deps.Clock == nil || gw.deps.Secrets == nil || gw.deps.CallLog == nil || gw.deps.Quota == nil || gw.deps.Catalog == nil {
 		t.Errorf("deps: %+v", gw.deps)
 	}

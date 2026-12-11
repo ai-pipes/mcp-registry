@@ -129,6 +129,34 @@ type fakeGateway struct {
 	onCall  func(ctx context.Context, n int)
 	answer  *gateway.CallToolAnswer // when set, the answer of every call
 	started int
+	// task requests: what they got and what they answer
+	tasks     []taskCall
+	taskReply gateway.TaskReply
+	taskErr   error
+}
+
+type taskCall struct {
+	method string
+	c      gateway.TaskCommand
+}
+
+func (f *fakeGateway) task(method string, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tasks = append(f.tasks, taskCall{method, c})
+	return f.taskReply, f.taskErr
+}
+
+func (f *fakeGateway) TaskGet(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/get", c)
+}
+
+func (f *fakeGateway) TaskUpdate(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/update", c)
+}
+
+func (f *fakeGateway) TaskCancel(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/cancel", c)
 }
 
 func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error) {

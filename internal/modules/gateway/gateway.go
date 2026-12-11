@@ -105,6 +105,10 @@ const (
 	PurposeTask  = domain.PurposeTask
 )
 
+// TasksExtension is the identifier of the tasks extension the gateway relays
+// (io.modelcontextprotocol/tasks), which server/discover advertises.
+const TasksExtension = domain.TasksExtension
+
 // ErrInvalidRequestState refuses a retry's requestState (or inputResponses without one).
 var ErrInvalidRequestState = app.ErrInvalidRequestState
 

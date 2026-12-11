@@ -50,6 +50,7 @@ const (
 	codeInvalidParams   = -32602
 	codeServerError     = -32000
 	codeHeaderMismatch  = -32020
+	codeMissingCapab    = -32021
 	codeUnsupportedRevn = -32022
 )
 
@@ -604,6 +605,8 @@ func (x *exchange) modernResult(m message) outcome {
 		o = outcome{result: toolsListResult}
 	case "tools/call":
 		o = x.toolsCall(m)
+	case kernel.TaskMethodGet, kernel.TaskMethodUpdate, kernel.TaskMethodCancel:
+		o = x.taskRequest(m)
 	default:
 		return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
 	}
