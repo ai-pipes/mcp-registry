@@ -331,11 +331,31 @@ func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Log
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	e, handler := buildHandler(t, "http://localhost:"+port, with, wrap, allowedHosts...)
+	e.url, e.port = "http://"+ln.Addr().String(), port
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	e.srv = srv
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return e
+}
+
+// newHandler is the handler newEnv serves, called in process (no listener) with PUBLIC_URL
+// http://localhost.
+func newHandler(tb testing.TB) (*env, http.Handler) {
+	tb.Helper()
+	return buildHandler(tb, "http://localhost", nil, nil)
+}
+
+// buildHandler builds the fakes and the module's routes behind the /mcp body limit, as the
+// composition does; publicURL is PUBLIC_URL without its trailing slash.
+func buildHandler(tb testing.TB, publicURL string, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) (*env, http.Handler) {
+	tb.Helper()
 	e := &env{
-		url: "http://" + ln.Addr().String(), port: port, publicURL: "http://localhost:" + port,
-		cat:    &fakeCatalog{tools: map[string]catalog.ToolView{}, closed: map[string]map[string]bool{}},
-		con:    &fakeConnections{byUser: map[string][]connections.ConnectionSummary{}},
-		search: &fakeSearch{}, gw: &fakeGateway{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{},
+		publicURL: publicURL,
+		cat:       &fakeCatalog{tools: map[string]catalog.ToolView{}, closed: map[string]map[string]bool{}},
+		con:       &fakeConnections{byUser: map[string][]connections.ConnectionSummary{}},
+		search:    &fakeSearch{}, gw: &fakeGateway{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{},
 	}
 	pp := &people{
 		tokens: map[string]identity.Principal{
@@ -363,11 +383,7 @@ func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Log
 	if wrap != nil {
 		handler = wrap(logger, handler)
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-	e.srv = srv
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	return e
+	return e, handler
 }
 
 // ---- raw requests ----
