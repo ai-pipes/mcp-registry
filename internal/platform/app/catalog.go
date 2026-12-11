@@ -65,6 +65,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 	// UPSTREAM_WATCH=on: the same client follows the upstreams' change streams (design Part H).
 	if wt, ok := client.(kernel.UpstreamWatcher); ok && rt.Config.UpstreamWatch {
 		deps.Watcher = wt
+		deps.PanicFrames = logging.PanicFrames
 	}
 	return catalogWiring{
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,

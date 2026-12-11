@@ -46,13 +46,17 @@ func NextWatchFailures(failures int, established bool, lasted time.Duration) int
 // tools.listChanged at the last successful sync that learned its protocol.
 func Watchable(s *Server) bool { return s.Status() == StatusActive && s.ToolsListChanged() }
 
-// WatchKey is what a stream depends on: when it changes (an edit, a status change, a sync, the
-// capability) the stream is reopened with the server's current configuration and credentials.
+// WatchKey is what a stream depends on: the upstream and its auth configuration and secret (an
+// edit moves Version and UpdatedAt), the sync owner whose credential a personal-auth stream sends,
+// the status and the stored capability. When it changes the stream is reopened with the server's
+// current configuration and credentials. A synchronisation that changes none of them (only
+// last_sync_at) keeps the stream: an upstream that announces a change whenever a stream opens
+// would otherwise be synced again and again.
 type WatchKey struct {
 	URL         string
 	Version     int64
 	UpdatedAt   time.Time
-	LastSyncAt  time.Time
+	SyncOwner   string // "" = none
 	Status      ServerStatus
 	ListChanged bool
 }
@@ -60,8 +64,8 @@ type WatchKey struct {
 // WatchKeyOf is the server's WatchKey.
 func WatchKeyOf(s *Server) WatchKey {
 	k := WatchKey{URL: s.URL(), Version: s.Version(), UpdatedAt: s.UpdatedAt(), Status: s.Status(), ListChanged: s.ToolsListChanged()}
-	if last := s.LastSyncAt(); last != nil {
-		k.LastSyncAt = *last
+	if owner := s.SyncUserID(); owner != nil {
+		k.SyncOwner = *owner
 	}
 	return k
 }

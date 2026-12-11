@@ -2,7 +2,11 @@ package app_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,6 +14,12 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
+
+// errPanicNow makes the fake watcher panic, as the SDK might on bytes the upstream controls; the
+// panic value must never reach a record.
+var errPanicNow = errors.New("panic now")
+
+const panicValue = "value-from-the-upstream"
 
 // fakeStream is one WatchTools call the test drives.
 type fakeStream struct {
@@ -54,6 +64,9 @@ func (f *fakeWatcher) WatchTools(ctx context.Context, t kernel.UpstreamTarget, h
 	f.opened <- s
 	select {
 	case err := <-s.end:
+		if errors.Is(err, errPanicNow) {
+			panic("upstream bytes: " + panicValue)
+		}
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
@@ -303,8 +316,9 @@ func TestWatcherSyncsAgainForANotificationDuringASync(t *testing.T) {
 	eventually(t, "the second sync", func() bool { return h.upstream.targetCount() == 2 })
 }
 
-// An edit or a sync reopens the stream with the current configuration; a disable closes it.
-func TestWatcherRestartsOnEditAndSyncAndStopsOnDisable(t *testing.T) {
+// An edit or another sync owner reopens the stream with the current configuration, a sync that
+// changed nothing else keeps it, a disable closes it.
+func TestWatcherRestartsOnEditAndSyncOwnerAndStopsOnDisable(t *testing.T) {
 	h := newWatchHarness(t)
 	secret := "first"
 	h.seed(t, domain.AuthMode{Kind: domain.AuthSharedSecret, Header: "Authorization", Template: "Bearer {secret}"}, "alpha", &secret)
@@ -329,7 +343,17 @@ func TestWatcherRestartsOnEditAndSyncAndStopsOnDisable(t *testing.T) {
 		t.Fatalf("headers after the edit %v", got.Reveal())
 	}
 
+	// a sync that changed only last_sync_at keeps the stream
 	h.servers.setRow("alpha", func(st *domain.ServerState) { st.LastSyncAt = ptr(t0.Add(time.Hour)) })
+	h.timers.reconcile(t)
+	h.watcher.none(t)
+	if h.watcher.activeCount() != 1 {
+		t.Fatal("the stream was closed by a sync")
+	}
+	// another sync owner (whose credential a personal-auth stream sends) reopens it
+	h.servers.setRow("alpha", func(st *domain.ServerState) {
+		st.LastSyncAt, st.SyncUserID = ptr(t0.Add(2*time.Hour)), ptr("admin-2")
+	})
 	h.timers.reconcile(t)
 	s2.waitClosed(t)
 	_ = h.watcher.next(t)
@@ -371,8 +395,8 @@ func TestWatcherBacksOff(t *testing.T) {
 	}
 }
 
-// A refused credential, an upstream 401 and an upstream without a stream park the server until its
-// key changes while its last sync succeeded.
+// A refused credential, an upstream 401 and an upstream without a stream park the server until a
+// later sync (or a key change) while its last sync succeeded.
 func TestWatcherWaitsForTheNextSyncAfterARefusal(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -490,4 +514,107 @@ func TestWatchReturnsWhenCancelled(t *testing.T) {
 	if h.watcher.activeCount() != 0 || h.upstream.targetCount() != 0 {
 		t.Fatal("work after the end")
 	}
+}
+
+func (h *watchHarness) errorRecords(msg string) [][]any {
+	h.logger.mu.Lock()
+	defer h.logger.mu.Unlock()
+	var out [][]any
+	for _, r := range h.logger.records {
+		if r[0] == msg {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// noRecordQuotes fails when any record carries the panic's value.
+func (h *watchHarness) noRecordQuotes(t *testing.T, value string) {
+	t.Helper()
+	h.logger.mu.Lock()
+	defer h.logger.mu.Unlock()
+	for _, set := range [][][]any{h.logger.records, h.logger.warns, h.logger.infos} {
+		for _, r := range set {
+			if s := fmt.Sprint(r...); contains(r, value) || strings.Contains(s, value) {
+				t.Fatalf("a record quotes the panic: %v", r)
+			}
+		}
+	}
+}
+
+// A panic in a listener (the SDK on bytes the upstream controls) is logged with its frames only and
+// counts as a failed stream: back-off, then the stream is opened again. The leader survives it.
+func TestWatcherSurvivesAPanickingListener(t *testing.T) {
+	h := newWatchHarness(t, "alpha")
+	h.deps.PanicFrames = func() []string { return []string{"pkg.f internal/x.go:1"} }
+	h.run(t)
+	h.watcher.next(t).finish(errPanicNow)
+	eventually(t, "the panic record", func() bool { return len(h.errorRecords("upstream watch: listener panicked")) == 1 })
+	rec := h.errorRecords("upstream watch: listener panicked")[0]
+	if len(rec) != 3 || rec[1] != "stack" || fmt.Sprint(rec[2]) != "[pkg.f internal/x.go:1]" {
+		t.Fatalf("record %v", rec)
+	}
+	if n := h.warnings("upstream watch: stream failed"); n != 1 {
+		t.Fatalf("%d stream failed warnings", n)
+	}
+	h.timers.fire(t, domain.WatchBackoff(1), 1)
+	s := h.watcher.next(t)
+	// a second panic in the same streak: logged, not warned again, and the back-off grows
+	s.finish(errPanicNow)
+	eventually(t, "the second record", func() bool { return len(h.errorRecords("upstream watch: listener panicked")) == 2 })
+	h.timers.fire(t, domain.WatchBackoff(2), 1)
+	_ = h.watcher.next(t)
+	h.noRecordQuotes(t, panicValue)
+	if n := h.warnings("upstream watch: stream failed"); n != 1 {
+		t.Fatalf("%d stream failed warnings", n)
+	}
+}
+
+// Without the frames seam the record still goes out, with no frames.
+func TestWatcherLogsAPanicWithoutFrames(t *testing.T) {
+	h := newWatchHarness(t, "alpha")
+	h.run(t)
+	h.watcher.next(t).finish(errPanicNow)
+	eventually(t, "the panic record", func() bool { return len(h.errorRecords("upstream watch: listener panicked")) == 1 })
+	if rec := h.errorRecords("upstream watch: listener panicked")[0]; rec[2] != nil && len(rec[2].([]string)) != 0 {
+		t.Fatalf("record %v", rec)
+	}
+}
+
+// panickingStates panics in SaveSyncState while armed: past the synchronisation's own guard, so the
+// panic reaches the debouncer.
+type panickingStates struct {
+	app.ServerRepository
+	armed atomic.Bool
+}
+
+func (p *panickingStates) SaveSyncState(ctx context.Context, slug string, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
+	if p.armed.Load() {
+		panic("upstream bytes: " + panicValue)
+	}
+	return p.ServerRepository.SaveSyncState(ctx, slug, rec, audit)
+}
+
+// A panic in the debouncer's synchronisation is logged and the debouncer goes on: the next notice
+// syncs again.
+func TestWatcherSurvivesAPanickingSync(t *testing.T) {
+	h := newWatchHarness(t, "alpha")
+	h.deps.PanicFrames = func() []string { return []string{"pkg.f internal/x.go:1"} }
+	states := &panickingStates{ServerRepository: h.deps.Servers}
+	states.armed.Store(true)
+	h.deps.Servers = states
+	h.upstream.duringFn = func() { panic("upstream bytes: " + panicValue) } // caught by the sync's guard
+	h.run(t)
+	s := h.watcher.next(t)
+	s.change()
+	h.timers.fire(t, domain.WatchDebounce, 2)
+	eventually(t, "the panic record", func() bool { return len(h.errorRecords("upstream watch: listener panicked")) == 1 })
+	states.armed.Store(false)
+	h.upstream.mu.Lock()
+	h.upstream.duringFn = nil
+	h.upstream.mu.Unlock()
+	s.change()
+	h.timers.fire(t, domain.WatchDebounce, 2) // the window and the reconciling timer
+	eventually(t, "the next sync", func() bool { return h.upstream.targetCount() == 2 })
+	h.noRecordQuotes(t, panicValue)
 }

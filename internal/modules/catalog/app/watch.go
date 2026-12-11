@@ -21,11 +21,13 @@ const ViaListChanged = "list_changed"
 // synchronisation it started has ended. Without Deps.Watcher it only waits.
 //
 // Every WatchReconcileEvery (and at once) it compares its streams with the stored servers: a new
-// watchable server gets a stream, one whose WatchKey changed (an edit, a status change, any sync,
-// the capability) is reopened with the current configuration and credentials, one no longer
-// watchable is closed. A stream that fails or ends is reopened after domain.WatchBackoff. The
-// credentials are the scheduled sync's: a refused credential, an upstream 401 and an upstream
-// without a stream park the server until its key changes while its last sync succeeded.
+// watchable server gets a stream, one whose WatchKey changed (an edit, a status change, another
+// sync owner, the capability; not a sync that changed only last_sync_at) is reopened with the
+// current configuration and credentials, one no longer watchable is closed. A stream that fails or
+// ends is reopened after domain.WatchBackoff. The credentials are the scheduled sync's: a refused
+// credential, an upstream 401 and an upstream without a stream park the server until a later sync
+// (or a key change) while its last sync succeeded. A panic in the watcher's own goroutines is
+// logged as "upstream watch: listener panicked" (frames only) and counts as a failed stream.
 func Watch(ctx context.Context, deps Deps) error {
 	if deps.Watcher == nil {
 		<-ctx.Done()
@@ -60,9 +62,10 @@ type watcher struct {
 // listener is one server's stream loop under one WatchKey.
 type listener struct {
 	key    domain.WatchKey
+	synced time.Time // the server's last_sync_at when it started: a parked listener waits for a later one
 	cancel context.CancelFunc
 	done   chan struct{}
-	parked atomic.Bool // refused: no stream until the key changes while the last sync succeeded
+	parked atomic.Bool // refused: no stream until a later sync (or a key change) while the last sync succeeded
 }
 
 func (l *listener) stop() {
@@ -95,10 +98,11 @@ func (w *watcher) reconcile() {
 		}
 		slug := s.Slug()
 		watched[slug] = true
-		key := domain.WatchKeyOf(s)
+		key, synced := domain.WatchKeyOf(s), lastSyncOf(s)
 		if cur, ok := w.listeners[slug]; ok {
 			if cur.parked.Load() {
-				if cur.key == key || s.LastSyncError() != nil {
+				// parked until the next successful sync (or a change of the key after one)
+				if (cur.key == key && cur.synced.Equal(synced)) || s.LastSyncError() != nil {
 					continue
 				}
 			} else if cur.key == key && w.stillLends(s) {
@@ -106,7 +110,7 @@ func (w *watcher) reconcile() {
 			}
 			cur.stop()
 		}
-		w.start(s, key)
+		w.start(s, key, synced)
 	}
 	for slug, l := range w.listeners {
 		if !watched[slug] {
@@ -131,14 +135,31 @@ func (w *watcher) stillLends(s *domain.Server) bool {
 	return err != nil || domain.MayLend(owner, active)
 }
 
-func (w *watcher) start(s *domain.Server, key domain.WatchKey) {
+// lastSyncOf is the start of the server's last synchronisation attempt (zero: none).
+func lastSyncOf(s *domain.Server) time.Time {
+	if at := s.LastSyncAt(); at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
+func (w *watcher) start(s *domain.Server, key domain.WatchKey, synced time.Time) {
 	ctx, cancel := context.WithCancel(w.ctx)
-	l := &listener{key: key, cancel: cancel, done: make(chan struct{})}
+	l := &listener{key: key, synced: synced, cancel: cancel, done: make(chan struct{})}
 	w.listeners[s.Slug()] = l
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
 		defer close(l.done)
+		defer func() {
+			if recover() != nil { // a panic outside an attempt: the stream ends, the next pass decides
+				var frames []string
+				if w.deps.PanicFrames != nil {
+					frames = w.deps.PanicFrames()
+				}
+				w.logPanic(frames)
+			}
+		}()
 		w.listen(ctx, l, s)
 	}()
 }
@@ -152,7 +173,8 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 	}
 	failures, logged := 0, false
 	for {
-		headers, failure, err := headersFor(ctx, w.deps, s, nil)
+		var establishedAt atomic.Int64 // unix nanoseconds; 0 = never established
+		failure, err := w.attempt(ctx, s, protocol, &establishedAt)
 		if ctx.Err() != nil {
 			return
 		}
@@ -160,26 +182,13 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			w.park(l, slug, string(failure))
 			return
 		}
-		var establishedAt atomic.Int64 // unix nanoseconds; 0 = never established
-		if err == nil {
-			err = w.deps.Watcher.WatchTools(ctx, kernel.UpstreamTarget{
-				URL: s.URL(), Headers: headers, Timeout: time.Duration(s.TimeoutMs()) * time.Millisecond,
-				MaxResponseBytes: w.deps.MaxResponseBytes, Protocol: protocol,
-			}, kernel.UpstreamWatchHandlers{
-				Established: func() { establishedAt.Store(w.deps.Clock.Now().UnixNano()) },
-				Changed:     func() { w.debouncer(slug).signal() },
-			})
-			if ctx.Err() != nil {
-				return
-			}
-			if errors.Is(err, kernel.ErrNoUpstreamStream) {
-				w.park(l, slug, "no_stream")
-				return
-			}
-			if ue, ok := kernel.AsUpstreamError(err); ok && ue.Kind == kernel.UpstreamUnauthorized {
-				w.park(l, slug, string(ue.Kind))
-				return
-			}
+		if errors.Is(err, kernel.ErrNoUpstreamStream) {
+			w.park(l, slug, "no_stream")
+			return
+		}
+		if ue, ok := kernel.AsUpstreamError(err); ok && ue.Kind == kernel.UpstreamUnauthorized {
+			w.park(l, slug, string(ue.Kind))
+			return
 		}
 		at := establishedAt.Load()
 		var lasted time.Duration
@@ -203,6 +212,43 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 	}
 }
 
+// errListenerPanicked ends an attempt whose credential read or stream panicked (bytes the upstream
+// controls reach the SDK there): it counts as a failed stream and goes into back-off.
+var errListenerPanicked = errors.New("listener panicked")
+
+// attempt reads the credential and follows one stream. A panic in either is logged as
+// "upstream watch: listener panicked" (frames only) and returned as errListenerPanicked.
+func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64) (failure domain.SyncFailure, err error) {
+	defer func() {
+		if recover() != nil {
+			var frames []string
+			if w.deps.PanicFrames != nil {
+				frames = w.deps.PanicFrames()
+			}
+			w.logPanic(frames)
+			failure, err = "", errListenerPanicked
+		}
+	}()
+	headers, failure, err := headersFor(ctx, w.deps, s, nil)
+	if failure != "" || err != nil || ctx.Err() != nil {
+		return failure, err
+	}
+	slug := s.Slug()
+	return "", w.deps.Watcher.WatchTools(ctx, kernel.UpstreamTarget{
+		URL: s.URL(), Headers: headers, Timeout: time.Duration(s.TimeoutMs()) * time.Millisecond,
+		MaxResponseBytes: w.deps.MaxResponseBytes, Protocol: protocol,
+	}, kernel.UpstreamWatchHandlers{
+		Established: func() { establishedAt.Store(w.deps.Clock.Now().UnixNano()) },
+		Changed:     func() { w.debouncer(slug).signal() },
+	})
+}
+
+// logPanic records a recovered panic of the watcher's own goroutines: the call frames only, never
+// the value. Deps.PanicFrames is called by the deferred function itself (it skips its caller's frame).
+func (w *watcher) logPanic(frames []string) {
+	logError(w.deps, "upstream watch: listener panicked", "stack", frames)
+}
+
 func (w *watcher) park(l *listener, slug, reason string) {
 	l.parked.Store(true)
 	if w.deps.Logger != nil {
@@ -214,6 +260,9 @@ func (w *watcher) park(l *listener, slug, reason string) {
 func watchErrLabel(err error) string {
 	if err == nil {
 		return "ended"
+	}
+	if errors.Is(err, errListenerPanicked) {
+		return "panicked"
 	}
 	if ue, ok := kernel.AsUpstreamError(err); ok {
 		return string(ue.Kind)
@@ -265,7 +314,22 @@ func (w *watcher) debounce(slug string, d *debouncer) {
 		case <-d.signals: // joined the window
 		default:
 		}
-		// Recorded as the scheduler's run; refusals (a disabled or removed server) change nothing.
-		_, _ = SyncServerRecordingFailure(w.ctx, w.deps, SyncCommand{Slug: slug, Via: ViaListChanged})
+		w.syncChanged(slug)
 	}
+}
+
+// syncChanged runs the watcher's synchronisation of slug; a panic is logged as the listener's and
+// the debouncer goes on waiting for the next signal.
+func (w *watcher) syncChanged(slug string) {
+	defer func() {
+		if recover() != nil {
+			var frames []string
+			if w.deps.PanicFrames != nil {
+				frames = w.deps.PanicFrames()
+			}
+			w.logPanic(frames)
+		}
+	}()
+	// Recorded as the scheduler's run; refusals (a disabled or removed server) change nothing.
+	_, _ = SyncServerRecordingFailure(w.ctx, w.deps, SyncCommand{Slug: slug, Via: ViaListChanged})
 }

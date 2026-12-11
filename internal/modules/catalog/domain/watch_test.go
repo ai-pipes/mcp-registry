@@ -52,8 +52,8 @@ func TestWatchable(t *testing.T) {
 	}
 }
 
-// The key changes with whatever may change the stream: an edit, a status change, a sync, the
-// capability; nothing else.
+// The key changes with whatever may change the stream: an edit, a status change, another sync
+// owner, the capability; not a sync that changed only last_sync_at.
 func TestWatchKeyOf(t *testing.T) {
 	s := make1(t)
 	s.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true))
@@ -64,8 +64,15 @@ func TestWatchKeyOf(t *testing.T) {
 	synced := make1(t)
 	synced.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true))
 	synced.ApplySync(domain.SyncSuccess(nil, t1.Add(time.Hour), "2026-07-28").WithListChanged(true))
-	if domain.WatchKeyOf(synced) == k {
-		t.Fatal("a later sync changes it")
+	if domain.WatchKeyOf(synced) != k {
+		t.Fatal("a later sync that changed nothing else keeps it")
+	}
+	owned := make1(t)
+	owned.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true))
+	owner := "admin-2"
+	owned.ApplySync(domain.SyncSuccess(&owner, t1.Add(time.Hour), "2026-07-28").WithListChanged(true))
+	if domain.WatchKeyOf(owned) == k || domain.WatchKeyOf(owned).SyncOwner != owner {
+		t.Fatal("another sync owner changes it")
 	}
 	edited := make1(t)
 	edited.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true))

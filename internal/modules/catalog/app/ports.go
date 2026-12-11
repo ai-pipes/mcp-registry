@@ -137,6 +137,9 @@ type Deps struct {
 	// timer (nil: time.After; a test seam).
 	Watcher kernel.UpstreamWatcher
 	After   func(time.Duration) <-chan time.Time
+	// PanicFrames describes a recovered panic's call frames without values
+	// (logging.PanicFrames; called directly in the deferred function). Nil logs no frames.
+	PanicFrames func() []string
 }
 
 // ServerView is the admin's view of a server. It holds SecretSet only: never the sealed bytes,
