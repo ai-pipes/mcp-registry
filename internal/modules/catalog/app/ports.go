@@ -147,7 +147,9 @@ type ServerView struct {
 	Status        domain.ServerStatus
 	LastSyncAt    *time.Time
 	LastSyncError *string
-	ToolCount     int
+	// ProtocolVersion is the MCP version of the upstream, nil until a synchronisation learned it.
+	ProtocolVersion *string
+	ToolCount       int
 }
 
 // MemberServerView is what a member sees of a server they may use: no URL, no auth config, no
@@ -183,6 +185,8 @@ type ServerCallTarget struct {
 	Auth       domain.AuthMode
 	TimeoutMs  int
 	DailyLimit *int
+	// Protocol is the MCP version the upstream spoke at the last synchronisation ("" = unknown).
+	Protocol string
 }
 
 // CatalogTool is a tool as a member sees it when browsing.

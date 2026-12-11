@@ -508,7 +508,7 @@ func TestSecretChanged(t *testing.T) {
 	}
 	_, _ = s.Update(domain.Changes{Name: domain.Some("Other"), Auth: domain.Some(sharedMode("X-Other", "{secret}"))}, t1)
 	s.SetStatus(domain.StatusDisabled, t1)
-	s.ApplySync(domain.SyncSuccess(ptr("a"), t1))
+	s.ApplySync(domain.SyncSuccess(ptr("a"), t1, ""))
 	if s.SecretChanged() {
 		t.Fatal("unrelated edits do not touch the secret")
 	}
@@ -576,7 +576,7 @@ func TestRehydrate(t *testing.T) {
 func TestSyncStateSuccessClearsErrorAndRemembersAdmin(t *testing.T) {
 	s := make1(t)
 	s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t0))
-	if !s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t1)) {
+	if !s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t1, "")) {
 		t.Fatal("applied")
 	}
 	if !s.LastSyncAt().Equal(t1) || s.LastSyncError() != nil || *s.SyncUserID() != "admin-1" {
@@ -586,8 +586,8 @@ func TestSyncStateSuccessClearsErrorAndRemembersAdmin(t *testing.T) {
 
 func TestSyncStateScheduledSuccessKeepsAdmin(t *testing.T) {
 	s := make1(t)
-	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0))
-	s.ApplySync(domain.SyncSuccess(nil, t1))
+	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, ""))
+	s.ApplySync(domain.SyncSuccess(nil, t1, ""))
 	if *s.SyncUserID() != "admin-1" || !s.LastSyncAt().Equal(t1) {
 		t.Fatal("kept")
 	}
@@ -595,7 +595,7 @@ func TestSyncStateScheduledSuccessKeepsAdmin(t *testing.T) {
 
 func TestSyncStateFailureStoresTextAndKeepsAdmin(t *testing.T) {
 	s := make1(t)
-	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0))
+	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, ""))
 	s.ApplySync(domain.SyncFailureRecord(domain.FailureNeedsConnection, t1))
 	if *s.LastSyncError() != "An administrator needs to connect this server" || !s.LastSyncAt().Equal(t1) || *s.SyncUserID() != "admin-1" {
 		t.Fatal("failure")
@@ -604,8 +604,8 @@ func TestSyncStateFailureStoresTextAndKeepsAdmin(t *testing.T) {
 
 func TestSyncStateOlderAttemptIgnored(t *testing.T) {
 	s := make1(t)
-	s.ApplySync(domain.SyncSuccess(ptr("admin-2"), t2))
-	if s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t1)) || s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0)) {
+	s.ApplySync(domain.SyncSuccess(ptr("admin-2"), t2, ""))
+	if s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t1)) || s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, "")) {
 		t.Fatal("an older attempt must be ignored")
 	}
 	if !s.LastSyncAt().Equal(t2) || s.LastSyncError() != nil || *s.SyncUserID() != "admin-2" {
@@ -621,7 +621,7 @@ func TestSyncCredentialsOwner(t *testing.T) {
 	if s.SyncCredentialsOwner(nil) != nil || *s.SyncCredentialsOwner(ptr("admin-2")) != "admin-2" {
 		t.Fatal("no owner yet")
 	}
-	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0))
+	s.ApplySync(domain.SyncSuccess(ptr("admin-1"), t0, ""))
 	if *s.SyncCredentialsOwner(nil) != "admin-1" || *s.SyncCredentialsOwner(ptr("admin-2")) != "admin-2" {
 		t.Fatal("owner")
 	}
@@ -630,7 +630,7 @@ func TestSyncCredentialsOwner(t *testing.T) {
 func TestSyncStateEmitsNoEvents(t *testing.T) {
 	s := make1(t)
 	s.PullEvents()
-	s.ApplySync(domain.SyncSuccess(ptr("a"), t0))
+	s.ApplySync(domain.SyncSuccess(ptr("a"), t0, ""))
 	s.ApplySync(domain.SyncFailureRecord(domain.FailureTransport, t1))
 	if len(s.PullEvents()) != 0 {
 		t.Fatal("events")
@@ -640,7 +640,7 @@ func TestSyncStateEmitsNoEvents(t *testing.T) {
 func TestApplySyncDoesNotAliasRecord(t *testing.T) {
 	s := make1(t)
 	by := "admin-1"
-	rec := domain.SyncSuccess(&by, t0)
+	rec := domain.SyncSuccess(&by, t0, "")
 	s.ApplySync(rec)
 	by = "changed"
 	if *s.SyncUserID() != "admin-1" {
@@ -688,7 +688,7 @@ func TestServerGettersReturnCopies(t *testing.T) {
 		t.Fatal("NewServer or DailyLimit shares the pointer")
 	}
 	by := "admin"
-	n.ApplySync(domain.SyncSuccess(&by, t1))
+	n.ApplySync(domain.SyncSuccess(&by, t1, ""))
 	*n.SyncCredentialsOwner(nil) = "changed"
 	if *n.SyncUserID() != "admin" {
 		t.Fatal("SyncCredentialsOwner shares the pointer")
@@ -746,5 +746,35 @@ func TestSecretGoesTo(t *testing.T) {
 	if o.SecretGoesTo(o.URL(), oauthOf(func(c *domain.OAuthClientConfig) { c.ClientID = "client-2" }, true)) ||
 		o.SecretGoesTo(o.URL(), oauthOf(nil, false)) {
 		t.Fatal("client ID and revoke URL move the client secret")
+	}
+}
+
+func TestApplySyncKeepsTheProtocolOnFailure(t *testing.T) {
+	s := make1(t)
+	if s.ProtocolVersion() != nil {
+		t.Fatal("unknown at first")
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t1, "2026-07-28"))
+	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("success sets it: %v", p)
+	}
+	s.ApplySync(domain.SyncFailureRecord(domain.FailureTimeout, t2))
+	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("failure keeps it: %v", p)
+	}
+	if s.ApplySync(domain.SyncSuccess(nil, t0, "2025-11-25")) {
+		t.Fatal("older attempt applied")
+	}
+	if p := s.ProtocolVersion(); *p != "2026-07-28" {
+		t.Fatalf("older attempt changes nothing: %v", *p)
+	}
+	s.ApplySync(domain.SyncSuccess(nil, t2, ""))
+	if p := s.ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("an empty protocol keeps it: %v", p)
+	}
+	p := s.ProtocolVersion()
+	*p = "x"
+	if *s.ProtocolVersion() != "2026-07-28" {
+		t.Fatal("copy")
 	}
 }

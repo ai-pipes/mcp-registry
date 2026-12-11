@@ -122,8 +122,11 @@ type ServerState struct {
 	// LastSyncError is the text of the last failure; nil after a success.
 	LastSyncError *string
 	SyncUserID    *string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// ProtocolVersion is the MCP version the upstream spoke at the last successful
+	// synchronisation; nil = not known.
+	ProtocolVersion *string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Server is the aggregate: an upstream MCP server in the catalog. It holds the secret only
@@ -194,6 +197,7 @@ func (st ServerState) clone() ServerState {
 	st.LastSyncAt = copyTime(st.LastSyncAt)
 	st.LastSyncError = copyString(st.LastSyncError)
 	st.SyncUserID = copyString(st.SyncUserID)
+	st.ProtocolVersion = copyString(st.ProtocolVersion)
 	return st
 }
 
@@ -249,6 +253,10 @@ func (s *Server) LastSyncAt() *time.Time { return copyTime(s.s.LastSyncAt) }
 
 // LastSyncError returns the server's LastSyncError.
 func (s *Server) LastSyncError() *string { return copyString(s.s.LastSyncError) }
+
+// ProtocolVersion is the MCP version the upstream spoke at the last successful synchronisation
+// (nil = not known).
+func (s *Server) ProtocolVersion() *string { return copyString(s.s.ProtocolVersion) }
 
 // SyncUserID returns the server's SyncUserID.
 func (s *Server) SyncUserID() *string { return copyString(s.s.SyncUserID) }
@@ -391,7 +399,7 @@ func (s *Server) SyncCredentialsOwner(startedBy *string) *string {
 // ApplySync records a synchronisation attempt. LastSyncAt is when the latest attempt started; an
 // attempt that started before it is ignored (false), so a slow old run cannot undo a newer one
 // (an equal start is accepted). A success clears the error; only a run that names SyncedBy
-// changes SyncUserID.
+// changes SyncUserID, and only a success that names a protocol changes ProtocolVersion.
 func (s *Server) ApplySync(r SyncRecord) bool {
 	if last := s.s.LastSyncAt; last != nil && r.StartedAt.Before(*last) {
 		return false
@@ -401,6 +409,9 @@ func (s *Server) ApplySync(r SyncRecord) bool {
 	s.s.LastSyncError = copyString(r.Error)
 	if r.SyncedBy != nil {
 		s.s.SyncUserID = copyString(r.SyncedBy)
+	}
+	if r.Protocol != nil {
+		s.s.ProtocolVersion = copyString(r.Protocol)
 	}
 	return true
 }

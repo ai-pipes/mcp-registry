@@ -35,7 +35,7 @@ func domainErr(code, format string, args ...any) error {
 }
 
 const serverColumns = `slug, name, description, url, auth, secret, version, access, timeout_ms,
-  daily_limit, status, last_sync_at, last_sync_error, sync_user_id::text, created_at, updated_at`
+  daily_limit, status, last_sync_at, last_sync_error, sync_user_id::text, protocol_version, created_at, updated_at`
 
 func scanServer(row pgx.Row, extra ...any) (*domain.Server, error) {
 	var st domain.ServerState
@@ -45,7 +45,7 @@ func scanServer(row pgx.Row, extra ...any) (*domain.Server, error) {
 	var last *time.Time
 	dest := append([]any{
 		&st.Slug, &st.Name, &st.Description, &st.URL, &auth, &sealed, &st.Version, &access, &st.TimeoutMs,
-		&st.DailyLimit, &status, &last, &st.LastSyncError, &st.SyncUserID, &created, &updated,
+		&st.DailyLimit, &status, &last, &st.LastSyncError, &st.SyncUserID, &st.ProtocolVersion, &created, &updated,
 	}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (r *pgServers) FindBySlug(ctx context.Context, slug string) (*domain.Server
 
 func (r *pgServers) List(ctx context.Context) ([]app.ServerListing, error) {
 	rows, err := r.pool.Query(ctx, `select s.slug, s.name, s.description, s.url, s.auth, s.secret, s.version, s.access, s.timeout_ms,
-        s.daily_limit, s.status, s.last_sync_at, s.last_sync_error, s.sync_user_id::text, s.created_at, s.updated_at,
+        s.daily_limit, s.status, s.last_sync_at, s.last_sync_error, s.sync_user_id::text, s.protocol_version, s.created_at, s.updated_at,
         count(t.name)::int as tool_count
       from catalog.servers s
       left join catalog.tools t on t.server = s.slug and not t.hidden and t.removed_at is null
@@ -198,8 +198,9 @@ func (r *pgServers) SaveSyncState(ctx context.Context, slug string, rec domain.S
 	started := us(rec.StartedAt)
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `update catalog.servers set
-          last_sync_at = $2, last_sync_error = $3, sync_user_id = coalesce($4::uuid, sync_user_id)
-        where slug = $1 and (last_sync_at is null or last_sync_at <= $2)`, slug, started, rec.Error, rec.SyncedBy)
+          last_sync_at = $2, last_sync_error = $3, sync_user_id = coalesce($4::uuid, sync_user_id),
+          protocol_version = coalesce($5, protocol_version)
+        where slug = $1 and (last_sync_at is null or last_sync_at <= $2)`, slug, started, rec.Error, rec.SyncedBy, rec.Protocol)
 		if err != nil {
 			return err
 		}

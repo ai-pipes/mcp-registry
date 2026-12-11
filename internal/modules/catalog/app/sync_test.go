@@ -23,6 +23,7 @@ type fakeUpstream struct {
 
 	mu       sync.Mutex
 	tools    []kernel.UpstreamTool
+	protocol string
 	failure  error
 	targets  []kernel.UpstreamTarget
 	parked   chan holdAnswer
@@ -38,7 +39,10 @@ type holdAnswer struct {
 
 func (u *fakeUpstream) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	tools, err := u.listTools(ctx, t)
-	return kernel.UpstreamToolList{Tools: tools}, err
+	u.mu.Lock()
+	protocol := u.protocol
+	u.mu.Unlock()
+	return kernel.UpstreamToolList{Tools: tools, Protocol: protocol}, err
 }
 
 func (u *fakeUpstream) listTools(_ context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
@@ -1064,5 +1068,27 @@ func TestAPanickingSyncIsRecordedAsInternal(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(flat(h.logger.records), " "), "sekret") {
 		t.Fatal("the panic value was logged")
+	}
+}
+
+func TestSyncStoresTheProtocolOfASuccess(t *testing.T) {
+	h := newSyncHarness()
+	h.seed(t, authNone, "gitea", nil)
+	h.upstream.tools = []kernel.UpstreamTool{utool("a")}
+	h.upstream.protocol = "2026-07-28"
+	if _, err := h.sync(&admin, "gitea"); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.server(t, "gitea").ProtocolVersion; p == nil || *p != "2026-07-28" {
+		t.Fatalf("stored %v", p)
+	}
+	got, err := app.GetServerForUpstream(ctx, h.deps, "gitea")
+	if err != nil || got == nil || got.Protocol != "2026-07-28" {
+		t.Fatalf("target %+v, %v", got, err)
+	}
+	h.upstream.failure = kernel.NewUpstreamError(kernel.UpstreamTimeout)
+	_, _ = h.sync(&admin, "gitea")
+	if p := h.server(t, "gitea").ProtocolVersion; p == nil || *p != "2026-07-28" {
+		t.Fatalf("a failure keeps it: %v", p)
 	}
 }

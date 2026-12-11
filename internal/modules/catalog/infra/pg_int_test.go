@@ -354,7 +354,7 @@ func TestSaveSyncState(t *testing.T) {
 	pool, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	clearOutbox(t, pool)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1, ""), nil))
 	got := load(t, r, "gitea")
 	if got.Name() != "Gitea" || got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil ||
 		got.SyncUserID() == nil || *got.SyncUserID() != adminA || !got.UpdatedAt().Equal(t0) || got.Version() != 0 {
@@ -367,7 +367,7 @@ func TestSaveSyncState(t *testing.T) {
 		*got.LastSyncError() != "An administrator needs to connect this server" || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, ""), nil))
 	if got = load(t, r, "gitea"); got.LastSyncError() != nil || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
@@ -382,8 +382,8 @@ func TestSaveSyncStateIgnoresAnOlderAttempt(t *testing.T) {
 	ctx := context.Background()
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1), nil))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1, ""), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0, ""), nil))
 	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0), nil))
 	got := load(t, r, "gitea")
 	if !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil || *got.SyncUserID() != adminB {
@@ -401,7 +401,7 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	started := time.Date(2026, 10, 30, 10, 0, 0, 123456789, time.UTC)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started, ""), nil))
 	// the same instant again: with nanoseconds kept in one place and truncated in the other, this
 	// would look older than the stored value
 	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, started), nil))
@@ -413,7 +413,7 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 
 func TestSaveSyncStateOfAnUnknownServerIsNotFound(t *testing.T) {
 	_, r := setup(t)
-	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0), nil), domain.CodeNotFound, `server "nope" not found`)
+	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0, ""), nil), domain.CodeNotFound, `server "nope" not found`)
 }
 
 func TestReplaceSealedSecretIsCompareAndSetAndQuiet(t *testing.T) {
@@ -1191,5 +1191,31 @@ func TestAnUnlistedEventTypeRollsTheWholeChangeBack(t *testing.T) {
 	}
 	if rows := outboxRows(t, pool); len(rows) != 0 {
 		t.Fatalf("outbox rows after Save: %+v", rows)
+	}
+}
+
+func TestSaveSyncStateWritesTheProtocol(t *testing.T) {
+	ctx := context.Background()
+	_, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	if load(t, r, "gitea").ProtocolVersion() != nil {
+		t.Fatal("unknown at first")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2026-07-28"), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("success writes: %v", p)
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t2), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("failure keeps: %v", p)
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t0, "2025-11-25"), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("an older attempt keeps: %v", p)
+	}
+	listed, err := r.Servers.List(ctx)
+	mustOK(t, err)
+	if p := listed[0].Server.ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("list: %v", p)
 	}
 }

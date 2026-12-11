@@ -78,14 +78,14 @@ func TestSyncFailureOfUpstream(t *testing.T) {
 }
 
 func TestSyncRecords(t *testing.T) {
-	if got := domain.SyncSuccess(ptr("admin-1"), t0); !reflect.DeepEqual(got, domain.SyncRecord{StartedAt: t0, SyncedBy: ptr("admin-1")}) {
+	if got := domain.SyncSuccess(ptr("admin-1"), t0, ""); !reflect.DeepEqual(got, domain.SyncRecord{StartedAt: t0, SyncedBy: ptr("admin-1")}) {
 		t.Fatalf("%+v", got)
 	}
 	got := domain.SyncFailureRecord(domain.FailureNoSecret, t0)
 	if got.Error == nil || *got.Error != "The server secret is not set" || got.SyncedBy != nil || !got.StartedAt.Equal(t0) {
 		t.Fatalf("%+v", got)
 	}
-	if r := domain.SyncSuccess(nil, t0); r.SyncedBy != nil || r.Error != nil {
+	if r := domain.SyncSuccess(nil, t0, ""); r.SyncedBy != nil || r.Error != nil {
 		t.Fatal("scheduled success")
 	}
 }

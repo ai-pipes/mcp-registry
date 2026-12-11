@@ -159,11 +159,19 @@ type SyncRecord struct {
 	StartedAt time.Time
 	Error     *string
 	SyncedBy  *string
+	// Protocol is the MCP version the upstream spoke in a successful attempt; nil in a failure
+	// and when unknown, and then the stored version stays.
+	Protocol *string
 }
 
-// SyncSuccess records a successful attempt; startedBy is nil for the scheduler.
-func SyncSuccess(startedBy *string, startedAt time.Time) SyncRecord {
-	return SyncRecord{StartedAt: startedAt, SyncedBy: copyString(startedBy)}
+// SyncSuccess records a successful attempt; startedBy is nil for the scheduler, protocol is the
+// MCP version the upstream answered with ("" = not known).
+func SyncSuccess(startedBy *string, startedAt time.Time, protocol string) SyncRecord {
+	rec := SyncRecord{StartedAt: startedAt, SyncedBy: copyString(startedBy)}
+	if protocol != "" {
+		rec.Protocol = &protocol
+	}
+	return rec
 }
 
 // SyncFailureRecord records a failed attempt with the failure's text; it names nobody.
