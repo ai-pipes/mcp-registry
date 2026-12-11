@@ -25,6 +25,7 @@ const (
 )
 
 // endSessionOf ends the operation's session, if it got one, in the background; Close waits for it.
+// Once Close has begun nothing is sent (the check and the Add are one step under endingMu).
 func (c *Client) endSessionOf(url string, op *operation) {
 	session, ok := op.sessionID()
 	if !ok {
@@ -34,8 +35,14 @@ func (c *Client) endSessionOf(url string, op *operation) {
 	if pv := op.protocol.Load(); pv != nil {
 		protocol = *pv
 	}
-	rt := c.pool.transport(url)
+	c.endingMu.Lock()
+	if c.closed {
+		c.endingMu.Unlock()
+		return
+	}
 	c.ending.Add(1)
+	c.endingMu.Unlock()
+	rt := c.pool.transport(url)
 	go func() {
 		defer c.ending.Done()
 		endSession(rt, url, op.headers, session, protocol)

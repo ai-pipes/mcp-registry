@@ -80,6 +80,10 @@ type Client struct {
 	denyPrivate bool
 	pool        *pool
 	ending      sync.WaitGroup // the session-ending DELETEs in flight (endsession.go)
+	// endingMu guards closed and every ending.Add, so no Add can meet Close's Wait: once Close
+	// has begun, an operation that ends sends no DELETE.
+	endingMu sync.Mutex
+	closed   bool
 }
 
 var _ kernel.UpstreamClient = (*Client)(nil)
@@ -90,9 +94,13 @@ func New(o Options) *Client {
 }
 
 // Close waits for the session-ending DELETEs in flight (each at most endSessionTimeout), then
-// closes the idle connections of every upstream URL (at shutdown). An operation still running
-// keeps its connection until it ends; a later operation opens new ones.
+// closes the idle connections of every upstream URL (at shutdown). From its start, an operation
+// that ends sends no DELETE. An operation still running keeps its connection until it ends; a
+// later operation opens new ones.
 func (c *Client) Close() {
+	c.endingMu.Lock()
+	c.closed = true
+	c.endingMu.Unlock()
 	c.ending.Wait() // each is bounded at endSessionTimeout
 	c.pool.close()
 }

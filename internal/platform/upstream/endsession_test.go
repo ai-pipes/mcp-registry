@@ -195,3 +195,47 @@ func TestSessionDeleteAfterAFailure(t *testing.T) {
 	}
 	c.Close()
 }
+
+// An operation that ends while Close runs either sends its DELETE before Close's wait (and Close
+// waits for it) or, once Close has begun, sends none and never touches the wait group: the race
+// detector and the WaitGroup's own misuse check see nothing, and nothing is sent after Close.
+func TestAnOperationEndingDuringCloseSendsNothingAfterIt(t *testing.T) {
+	for range 50 {
+		f := newFake(t)
+		c := newClient()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				op := &operation{headers: hdr(map[string]string{"Authorization": "Bearer x"})}
+				op.noteSession("s-close")
+				<-start
+				c.endSessionOf(f.url(), op)
+			}()
+		}
+		closed := make(chan struct{})
+		go func() {
+			<-start
+			c.Close()
+			close(closed)
+		}()
+		close(start)
+		wg.Wait()
+		<-closed
+		before := len(deletesOf(t, f, 0))
+		op := &operation{}
+		op.noteSession("s-late")
+		c.endSessionOf(f.url(), op) // after Close returned: nothing is sent
+		time.Sleep(20 * time.Millisecond)
+		for _, r := range f.requests() {
+			if r.Header.Get("Mcp-Session-Id") == "s-late" {
+				t.Fatal("a DELETE was sent after Close")
+			}
+		}
+		if after := len(deletesOf(t, f, 0)); after != before {
+			t.Fatalf("%d DELETEs after Close returned, %d before", after, before)
+		}
+	}
+}
