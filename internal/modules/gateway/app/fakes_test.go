@@ -221,6 +221,7 @@ type upstreamCall struct {
 	name   string
 	args   string
 	secret string
+	schema string
 }
 
 type fakeUpstream struct {
@@ -233,10 +234,10 @@ func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel
 	return kernel.UpstreamToolList{}, errors.New("not used")
 }
 
-func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, _, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, schema, args json.RawMessage) (kernel.UpstreamCallResult, error) {
 	u.mu.Lock()
 	i := len(u.calls)
-	u.calls = append(u.calls, upstreamCall{target: target, name: name, args: string(args)})
+	u.calls = append(u.calls, upstreamCall{target: target, name: name, args: string(args), schema: string(schema)})
 	var step upstreamStep
 	if len(u.steps) > 0 {
 		step = u.steps[min(i, len(u.steps)-1)]

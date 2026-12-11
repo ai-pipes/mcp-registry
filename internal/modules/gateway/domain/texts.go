@@ -74,6 +74,11 @@ func TextTimeout(name string, timeoutMs int) string {
 	return name + " did not respond in " + round2(float64(timeoutMs)/1000) + " s."
 }
 
+// TextInputRequired covers: the upstream answered with resultType input_required.
+func TextInputRequired(name string) string {
+	return name + " asked for user input, which the gateway does not support yet."
+}
+
 // TextTransport covers: the upstream (or the OAuth provider) cannot be reached; no detail.
 func TextTransport(name string) string { return name + " is unavailable." }
 

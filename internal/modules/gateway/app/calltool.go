@@ -267,6 +267,7 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 		Headers:          catalog.HeaderFor(server.Auth, secret),
 		Timeout:          time.Duration(server.TimeoutMs) * time.Millisecond,
 		MaxResponseBytes: d.MaxResponseBytes,
+		Protocol:         server.Protocol,
 	}
 	raw, err := d.Upstream.CallTool(ctx, target, tool, schema, args)
 	if err != nil {
@@ -286,6 +287,9 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 			return ended{}, true, nil
 		}
 		return upstreamFailure(d, server, ue), false, nil
+	}
+	if domain.IsInputRequired(raw) {
+		return failed(domain.OutcomeUpstreamError, domain.TextInputRequired(server.Name)), false, nil
 	}
 	projected, perr := domain.ProjectUpstreamResult(raw)
 	if perr != nil {

@@ -841,3 +841,45 @@ func TestAPanicInTheCallStillWritesTheRowAndIsAnError(t *testing.T) {
 		})
 	}
 }
+
+func TestCallPassesTheStoredProtocolAndTheToolSchema(t *testing.T) {
+	h := newHarness()
+	h.cat.servers["gitea"].Protocol = "2026-07-28"
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	c := h.up.calls[0]
+	if c.target.Protocol != "2026-07-28" || c.schema != `{"type":"object"}` {
+		t.Fatalf("upstream saw protocol %q, schema %q", c.target.Protocol, c.schema)
+	}
+}
+
+func TestInputRequiredIsAToolError(t *testing.T) {
+	h := newHarness()
+	h.cat.servers["gitea"].DailyLimit = ip(5)
+	h.up.steps = []upstreamStep{okResult(`{"resultType":"input_required","content":[{"type":"text","text":"x"}],"inputRequests":{}}`)}
+	res, err := h.call(context.Background(), "gitea.create_issue", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, res, "Gitea asked for user input, which the gateway does not support yet.")
+	h.wantOneRow(t, domain.OutcomeUpstreamError)
+	if len(h.quota.requests) != 1 || len(h.up.calls) != 1 {
+		t.Fatalf("quota %d, upstream calls %d", len(h.quota.requests), len(h.up.calls))
+	}
+}
+
+func TestACompleteOrUntypedResultKeepsItsProjection(t *testing.T) {
+	for _, rt := range []string{`,"resultType":"complete"`, ``} {
+		h := newHarness()
+		h.up.steps = []upstreamStep{okResult(`{"content":[{"type":"text","text":"hi"}]` + rt + `}`)}
+		res, err := h.call(context.Background(), "gitea.create_issue", `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := string(res.JSON()), `{"content":[{"type":"text","text":"hi"}]}`; got != want {
+			t.Fatalf("answer %s, want %s", got, want)
+		}
+		h.wantOneRow(t, domain.OutcomeOK)
+	}
+}
