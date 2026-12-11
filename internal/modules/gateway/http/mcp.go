@@ -515,6 +515,8 @@ func (x *exchange) batch(raw []byte) {
 type outcome struct {
 	result []byte
 	err    *rpcErr
+	// resultType is a modern result's resultType; "" is complete.
+	resultType string
 }
 
 func (x *exchange) answer(o outcome, id json.RawMessage) {
@@ -606,7 +608,7 @@ func (x *exchange) modernResult(m message) outcome {
 		return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
 	}
 	if o.err == nil {
-		o.result = x.h.withModernFields(o.result, method == "server/discover" || method == "tools/list")
+		o.result = x.h.withModernFields(o.result, o.resultType, method == "server/discover" || method == "tools/list")
 	}
 	return o
 }
@@ -650,14 +652,17 @@ func (h *endpoint) discoverCapabilities() json.RawMessage {
 
 // withModernFields appends resultType (and, for server/discover and tools/list, the cache hints) and the server
 // info to a result object.
-func (h *endpoint) withModernFields(result []byte, discover bool) []byte {
+func (h *endpoint) withModernFields(result []byte, resultType string, discover bool) []byte {
+	if resultType == "" {
+		resultType = "complete"
+	}
 	var b bytes.Buffer
 	body := bytes.TrimSuffix(bytes.TrimSpace(result), []byte("}"))
 	b.Write(body)
 	if !bytes.Equal(bytes.TrimSpace(body), []byte("{")) {
 		b.WriteByte(',')
 	}
-	b.WriteString(`"resultType":"complete",`)
+	b.WriteString(`"resultType":"` + resultType + `",`)
 	if discover {
 		b.WriteString(`"ttlMs":0,"cacheScope":"private",`)
 	}
