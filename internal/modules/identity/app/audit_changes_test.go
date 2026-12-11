@@ -173,18 +173,16 @@ func newLockingLimiter(limit int) *lockingLimiter {
 	return &lockingLimiter{limit: limit, counts: map[string]int{}}
 }
 
-func (l *lockingLimiter) Hit(key string) (bool, int, bool) {
+func (l *lockingLimiter) Hit(_ context.Context, key string) (bool, int, bool, error) {
 	if l.counts[key] > l.limit {
-		return false, 42, false
+		return false, 42, false, nil
 	}
 	l.counts[key]++
 	if l.counts[key] > l.limit {
-		return false, 60, true
+		return false, 60, true, nil
 	}
-	return true, 0, false
+	return true, 0, false, nil
 }
-
-func (l *lockingLimiter) Check(key string) (bool, int) { return l.counts[key] <= l.limit, 0 }
 
 func (l *lockingLimiter) release() { l.counts = map[string]int{} }
 

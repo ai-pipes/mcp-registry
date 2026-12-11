@@ -44,6 +44,8 @@ type authorizationServerMetadata struct {
 	RevocationEndpointAuthMethodsSupported     []string `json:"revocation_endpoint_auth_methods_supported"`
 	ScopesSupported                            []string `json:"scopes_supported"`
 	AuthorizationResponseIssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	// ClientIDMetadataDocumentSupported is true with MCP_OAUTH_CIMD on, absent with it off.
+	ClientIDMetadataDocumentSupported *bool `json:"client_id_metadata_document_supported,omitempty"`
 }
 
 // wellKnownRoutes are the three metadata documents, each with its CORS preflight.
@@ -69,6 +71,10 @@ func (h *handlers) wellKnownRoutes() []httpx.Route {
 		RevocationEndpointAuthMethodsSupported:     []string{"none"},
 		ScopesSupported:                            []string{domain.OAuthScope},
 		AuthorizationResponseIssParameterSupported: true,
+	}
+	if h.d.OAuthCIMD {
+		supported := true
+		as.ClientIDMetadataDocumentSupported = &supported
 	}
 	document := func(v any) http.Handler {
 		return cors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, v) }))

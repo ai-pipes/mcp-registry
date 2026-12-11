@@ -95,6 +95,12 @@ function ExistingServer({ slug }: { slug: string }) {
       {s.lastSyncError && !sync.isError && (
         <ErrorAlert title={t.syncErrorTitle} message={s.lastSyncError} />
       )}
+      {s.protocolVersion !== undefined && (
+        <p className="flex gap-2 text-sm text-muted-foreground">
+          <span>{t.protocolLabel}</span>
+          <span className="font-mono text-foreground">{s.protocolVersion}</span>
+        </p>
+      )}
 
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-medium">{t.toolsTitle}</h2>

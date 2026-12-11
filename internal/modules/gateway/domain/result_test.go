@@ -121,3 +121,24 @@ func TestTheZeroToolResultIsAValidEmptyResult(t *testing.T) {
 		t.Fatalf("zero ToolResult: %s", got)
 	}
 }
+
+func TestIsInputRequired(t *testing.T) {
+	cases := map[string]bool{
+		`{"resultType":"input_required"}`:       true,
+		`{"resultType":"complete"}`:             false,
+		`{"content":[]}`:                        false,
+		`{"resultType":"Input_Required"}`:       false,
+		`{"resultType":1}`:                      false,
+		`{"a":{"resultType":"input_required"}}`: false,
+		`[]`:                                    false,
+		`nope`:                                  false,
+		`{"ResultType":"input_required"}`:       false,
+		`{"resultType":"complete","RESULTTYPE":"input_required"}`: false,
+		`{"resultType":"complete","resultType":"input_required"}`: true,
+	}
+	for raw, want := range cases {
+		if got := domain.IsInputRequired([]byte(raw)); got != want {
+			t.Errorf("%s: got %v want %v", raw, got, want)
+		}
+	}
+}

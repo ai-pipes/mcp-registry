@@ -239,6 +239,10 @@ func (s *Service) SyncAllServers(ctx context.Context) ([]SyncOutcome, error) {
 	return app.SyncAllServers(ctx, s.d)
 }
 
+// Watch follows the upstreams' tool-list changes and syncs a server after its upstream announced
+// one, until ctx ends (the leader's job catalog-watch; design Part H).
+func (s *Service) Watch(ctx context.Context) error { return app.Watch(ctx, s.d) }
+
 // RegisterServer creates a server and synchronises it at once; a failed synchronisation is
 // recorded in the returned view's LastSyncError and is not an error. A context that ends during
 // the first sync returns the created server's view with ErrFirstSyncInterrupted.

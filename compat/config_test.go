@@ -488,7 +488,7 @@ func TestConfigNetworkAndRetention(t *testing.T) {
 			t.Fatalf("%d rows after a restart with the default retention, want 2", n)
 		}
 		s.SwapImage(t, image, "", map[string]string{"CALL_LOG_RETENTION_DAYS": "1"})
-		harness.Eventually(t, "the row older than one day to be pruned at start", func() bool {
+		harness.EventuallyWithin(t, "the row older than one day to be pruned at start", afterRestartLimit, func() bool {
 			return countSQL(t, s, "select count(*) from gateway.calls where server = $1", server) == 1
 		})
 		var tool string

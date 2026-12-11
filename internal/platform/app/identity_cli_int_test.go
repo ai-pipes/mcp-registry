@@ -462,6 +462,62 @@ func TestCLICreateUserOnAnExistingPersonSetsLastLogin(t *testing.T) {
 	}
 }
 
+// create-user on a linked person in the CLI, whose identity runs without the directory mode (the
+// core): the person is the operator's as anyone (a role flag is taken).
+func TestCLICreateUserOfALinkedPersonWithoutTheDirectoryMode(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "linked", "--name", "Directory Name")
+	exec(t, e.url, `update identity.users set directory_managed = true where oidc_sub = 'linked'`)
+	e.ok("create-user", "--sub", "linked", "--name", "Other", "--admin")
+	if got := e.text(`select concat_ws('|', name, role, directory_managed) from identity.users where oidc_sub = 'linked'`); got != "Other|admin|t" {
+		t.Fatalf("row = %s", got)
+	}
+}
+
+// unlink-user <sub>: the mark dropped with user.directory_unlinked {sub, via: cli} and no actor;
+// an unknown sub and an unlinked person are exit 1, a missing sub exit 2. Listed after rekey-user.
+func TestCLIUnlinkUser(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "linked", "--name", "Ann")
+	e.ok("create-user", "--sub", "plain", "--name", "Bob")
+	exec(t, e.url, `update identity.users set directory_managed = true, blocked = true, directory_active = false, disabled = true where oidc_sub = 'linked'`)
+	r := e.run("unlink-user", " linked ")
+	if r.code != 0 || r.stdout != "unlinked linked\n" || r.stderr != "" {
+		t.Fatalf("unlink: %+v", r)
+	}
+	if got := e.text(`select concat_ws('|', directory_managed, blocked, directory_active, disabled) from identity.users where oidc_sub = 'linked'`); got != "f|f|t|t" {
+		t.Fatalf("row = %s", got)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.directory_unlinked' and actor_id is null and via = 'cli' and meta = '{"sub":"linked","via":"cli"}'::jsonb`); n != 1 {
+		t.Fatalf("audit rows %d", n)
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"unlink-user", "linked"}, 1, "error: not_found: user is not linked to the identity provider\n"},
+		{[]string{"unlink-user", "plain"}, 1, "error: not_found: user is not linked to the identity provider\n"},
+		{[]string{"unlink-user", "ghost"}, 1, "error: not_found: user not found\n"},
+		{[]string{"unlink-user"}, 2, "error: expected 1 argument(s), got 0\n"},
+	} {
+		r := e.run(c.args...)
+		if r.code != c.code || r.stdout != "" || !strings.HasPrefix(r.stderr, c.want) {
+			t.Errorf("%v: %+v", c.args, r)
+		}
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.directory_unlinked'`); n != 1 {
+		t.Fatalf("a refusal wrote: %d", n)
+	}
+	usage := e.run("no-such-command").stderr
+	i := strings.Index(usage, "  rekey-user --from <sub> --to <sub>")
+	j := strings.Index(usage, "  unlink-user <sub>")
+	k := strings.Index(usage, "  create-token <sub>")
+	if i < 0 || j < i || k < j {
+		t.Errorf("usage order: %s", usage)
+	}
+}
+
 func TestCLICreateServiceAccount(t *testing.T) {
 	e := newCLIEnv(t)
 	r := e.run("create-service-account", "--name", "CI Bot", "--group", "ops", "--group", "dev", "--group", "ops")
@@ -546,5 +602,52 @@ func TestCLILoginLinkRefusedWhenLinksAreOff(t *testing.T) {
 		if r.code != 1 || r.stdout != "" || r.stderr != "error: login links are disabled (LOGIN_LINKS=off)\n" {
 			t.Errorf("login-link %s: %+v", sub, r)
 		}
+	}
+}
+
+func TestCLIRekeyUser(t *testing.T) {
+	e := newCLIEnv(t)
+	e.ok("create-user", "--sub", "old-sub", "--name", "Ann")
+	e.ok("create-user", "--sub", "other", "--name", "Bob")
+	id := e.text(`select id::text from identity.users where oidc_sub = 'old-sub'`)
+	token := strings.SplitN(e.ok("create-token", "old-sub", "--name", "t").stdout, "\n", 2)[0]
+	e.ok("create-service-account", "--name", "CI Bot")
+
+	r := e.run("rekey-user", "--from", " old-sub ", "--to", " new-sub ")
+	if r.code != 0 || r.stdout != "rekeyed old-sub -> new-sub\n" || r.stderr != "" {
+		t.Fatalf("rekey: %+v", r)
+	}
+	if e.text(`select oidc_sub from identity.users where id = $1`, id) != "new-sub" {
+		t.Fatal("sub not changed")
+	}
+	// The token (a row owned by the unchanged id) is still live for the same person.
+	if n := e.count(`select count(*) from identity.tokens t join identity.users u on u.id = t.user_id where u.oidc_sub = 'new-sub' and t.revoked_at is null`); n != 1 || token == "" {
+		t.Fatalf("token rows %d", n)
+	}
+	if n := e.count(`select count(*) from platform.audit_log where action = 'user.rekey' and target = $1 and meta = '{"from":"old-sub","to":"new-sub","via":"cli"}'::jsonb`, id); n != 1 {
+		t.Fatalf("audit rows %d", n)
+	}
+
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"rekey-user", "--from", "new-sub", "--to", "other"}, 1, "error: conflict: the sub other is already in use\n"},
+		{[]string{"rekey-user", "--from", "ghost", "--to", "x"}, 1, "error: not_found: user not found\n"},
+		{[]string{"rekey-user", "--from", "svc-ci-bot", "--to", "x"}, 1, "error: service_account: "},
+		{[]string{"rekey-user", "--from", "new-sub", "--to", "svc-ci-bot"}, 1, "error: conflict: the sub svc-ci-bot is already in use\n"},
+		{[]string{"rekey-user", "--to", "x"}, 2, "error: --from is required\n"},
+		{[]string{"rekey-user", "--from", "x"}, 2, "error: --to is required\n"},
+		{[]string{"rekey-user", "--from", "x", "--to", "x"}, 2, "error: --from and --to must differ\n"},
+		{[]string{"rekey-user", "--from", " ", "--to", "x"}, 2, "error: --from and --to must not be blank\n"},
+	} {
+		r := e.run(c.args...)
+		if r.code != c.code || r.stdout != "" || !strings.HasPrefix(r.stderr, c.want) {
+			t.Errorf("%v: %+v", c.args, r)
+		}
+	}
+	if e.text(`select oidc_sub from identity.users where id = $1`, id) != "new-sub" || e.count(`select count(*) from platform.audit_log where action = 'user.rekey'`) != 1 {
+		t.Fatal("a refusal wrote")
 	}
 }

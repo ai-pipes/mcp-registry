@@ -1,7 +1,9 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -22,7 +24,10 @@ type Search = app.ToolSearch
 
 // Gateway is the module's own use cases (*gateway.Service).
 type Gateway interface {
-	CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.ToolResult, error)
+	CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error)
+	TaskGet(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error)
+	TaskUpdate(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error)
+	TaskCancel(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error)
 	ListCalls(ctx context.Context, q gateway.ListCallsQuery) ([]gateway.CallRecord, error)
 }
 
@@ -48,6 +53,10 @@ type Options struct {
 	MaxBodyBytes int64
 	// Logger receives the unexpected failures of the meta-tools; nil is slog's default.
 	Logger *slog.Logger
+	// ServerExtensions is the extensions object server/discover advertises in its capabilities
+	// (2026-07-28 ServerCapabilities.extensions); nil or empty: none, the key is left out. It must be
+	// a JSON object. The classic initialize result never carries it.
+	ServerExtensions json.RawMessage
 }
 
 // Guards are what the routes take from the identity module.
@@ -102,6 +111,9 @@ func MCPHandler(g Guards, d Deps, o Options) http.Handler {
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
+	}
+	if ext := bytes.TrimSpace(o.ServerExtensions); len(ext) > 0 && (kindOf(ext) != "object" || !json.Valid(ext)) {
+		panic("gateway http: ServerExtensions is not a JSON object")
 	}
 	h := &endpoint{
 		d: d, o: o, principal: g.Principal, log: o.Logger,

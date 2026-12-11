@@ -23,14 +23,14 @@ var _ app.UserRepository = (*pgUserRepository)(nil)
 
 // userColumns end with the user's local groups (localGroupsOfUser), so every read of a user, and
 // every write that returns the row, carries them in its one statement.
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, ` + localGroupsOfUser
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, directory_groups_set, ` + localGroupsOfUser
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
 	var role, kind string
 	var groups, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &local)
+	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &local)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -51,12 +51,44 @@ func (r *pgUserRepository) FindByID(ctx context.Context, id string) (*domain.Use
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where id = $1`, id)))
 }
 
+// FindByIDs reads the users of ids in one statement; ids that are not UUIDs are never sent.
+func (r *pgUserRepository) FindByIDs(ctx context.Context, ids []string) ([]domain.User, error) {
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if isUUID(id) {
+			valid = append(valid, id)
+		}
+	}
+	out := []domain.User{}
+	if len(valid) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users where id = any($1::uuid[]) order by id`, valid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 func (r *pgUserRepository) FindBySub(ctx context.Context, sub string) (*domain.User, error) {
 	return one(scanUser(r.pool.QueryRow(ctx, `select `+userColumns+` from identity.users where oidc_sub = $1`, sub)))
 }
 
 // UpsertFromLogin inserts or refreshes a person; a conflict on oidc_sub never touches disabled or
-// created_at, and clears access_suspended_at in the same statement. The row of a service account is
+// created_at, and clears access_suspended_at in the same statement. With in.DirectoryMode ($9) a
+// directory-managed person keeps name and email and, once the directory has set their groups
+// (directory_groups_set, domain.DirectoryOwnsGroups), groups and access_suspended_at (the
+// directory's: only it lifts its suspensions); their role is then decided in the statement from the row's groups as stored now (domain.DirectoryRole:
+// AccessFor's exact name match of in.AdminGroup, else member), so a directory change that committed
+// after the caller's read is never overwritten by a role computed from that read. The row of a service account is
 // never updated (the use cases refuse its sub before; a service account created in between is
 // refused here): no row comes back, which is the service_account refusal, and nothing is written.
 // The audit records built from the stored row go in the same transaction. Inserted is (xmax = 0)
@@ -70,12 +102,18 @@ func (r *pgUserRepository) UpsertFromLogin(ctx context.Context, in app.UpsertLog
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at)
       values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (oidc_sub) do update
-        set name = excluded.name, email = excluded.email, groups = excluded.groups,
-            role = excluded.role, last_login_at = excluded.last_login_at,
-            access_suspended_at = null
+        set name = case when $9::boolean and identity.users.directory_managed then identity.users.name else excluded.name end,
+            email = case when $9::boolean and identity.users.directory_managed then identity.users.email else excluded.email end,
+            groups = case when $9::boolean and identity.users.directory_managed and identity.users.directory_groups_set
+                          then identity.users.groups else excluded.groups end,
+            role = case when not ($9::boolean and identity.users.directory_managed and identity.users.directory_groups_set) then excluded.role
+                        when $8 = any(identity.users.groups) then 'admin' else 'member' end,
+            last_login_at = excluded.last_login_at,
+            access_suspended_at = case when $9::boolean and identity.users.directory_managed and identity.users.directory_groups_set
+                                       then identity.users.access_suspended_at else null end
         where identity.users.kind = 'person'
       returning `+userColumns+`, (xmax = 0)`,
-			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at))
+			in.Claims.Sub, in.Claims.Name, in.Claims.Email, domain.CopyGroups(in.Claims.Groups), string(in.Role), at, at, in.AdminGroup, in.DirectoryMode))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 		}
@@ -150,6 +188,19 @@ func (r *pgUserRepository) SetGroups(ctx context.Context, id string, groups []st
 	})
 }
 
+// Rekey sets a person's oidc_sub; the row id, and so everything that points at it, stays. A sub any
+// row holds violates the unique oidc_sub inside the same statement: ErrSubTaken, nothing written.
+func (r *pgUserRepository) Rekey(ctx context.Context, from, to string, audit []kernel.AuditEntry) (bool, error) {
+	found, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+		return tx.Exec(ctx, `update identity.users set oidc_sub = $2 where oidc_sub = $1 and kind = 'person'`, from, to)
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return false, app.ErrSubTaken
+	}
+	return found, err
+}
+
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users order by created_at, name`)
 	if err != nil {
@@ -167,21 +218,30 @@ func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
-// CountEnabledPeople counts the rows domain.TakesASeat counts: enabled people.
+// CountEnabledPeople counts the rows domain.TakesASeat counts: enabled people who signed in.
 func (r *pgUserRepository) CountEnabledPeople(ctx context.Context) (int, error) {
 	var n int
-	err := r.pool.QueryRow(ctx, `select count(*) from identity.users where kind = 'person' and not disabled`).Scan(&n)
+	err := r.pool.QueryRow(ctx, `select count(*) from identity.users where kind = 'person' and not disabled and last_login_at is not null`).Scan(&n)
 	return n, err
 }
 
 // SetDisabled updates the flag and writes the audit records in one transaction; an unknown person
-// writes neither.
-func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
+// writes neither. With directoryMode ($3) a person the directory linked after the caller read them
+// (the use case blocks a person the directory owns through DirectoryRepository.SetBlocked) gets the
+// flag as their block, so the directory never lifts it, with Disabled as
+// domain.EffectiveDisabled. Without it a linked person's flag is the plain one, and the admin's
+// enable also clears the directory's deactivation (directory_active true, blocked false).
+func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
 	}
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		return tx.Exec(ctx, `update identity.users set disabled = $1 where id = $2`, disabled, id)
+		return tx.Exec(ctx, `
+      update identity.users
+      set disabled = case when $3::boolean and directory_managed then $1 or not directory_active else $1 end,
+          blocked = case when directory_managed then $1 else blocked end,
+          directory_active = case when directory_managed and not $3::boolean and not $1 then true else directory_active end
+      where id = $2`, disabled, id, directoryMode)
 	})
 }
 
@@ -192,7 +252,8 @@ func (r *pgUserRepository) SetDisabled(ctx context.Context, id string, disabled 
 // person writes nothing; any failure (a failed audit insert included) rolls all of it back. The
 // event's at is the database's now() of this transaction, the clock connections.created_at is
 // written with, so connections compares the two on one clock (now, the process clock, dates the
-// token revocations as before).
+// token revocations as before). A person the directory linked after the caller read them is
+// blocked too (as SetDisabled), so the directory never lifts it.
 func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
 	if !isUUID(id) {
 		return false, nil
@@ -200,33 +261,14 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 	errNotFound := errors.New("no such person")
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var at time.Time
-		err := tx.QueryRow(ctx, `update identity.users set disabled = true where id = $1 returning now()`, id).Scan(&at)
+		err := tx.QueryRow(ctx, `update identity.users set disabled = true, blocked = blocked or directory_managed where id = $1 returning now()`, id).Scan(&at)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
-			return err
-		}
-		// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
-		// unredeemed codes: the person's row is locked (by the update above) before either, the
-		// order Redeem takes them in too. A Redeem that locked the person first has committed its
-		// chain by now, so this delete sees it.
-		if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
-			return err
-		}
-		if err := outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)}); err != nil {
+		if err := endAccess(ctx, tx, id, by, now, at); err != nil {
 			return err
 		}
 		return auditlog.Append(ctx, tx, audit)
@@ -240,14 +282,47 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 	return true, nil
 }
 
-// TouchLastLogin records a sign-in and lifts a suspension in the same statement, with the audit
-// records in its transaction.
-func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+// endAccess is the rest of disabling the person id, on tx after the update that set the flag
+// (which locked the row): their sessions and login links deleted, their live tokens revoked at now
+// (revoked_at of earlier revocations stays), their OAuth chains and codes deleted, and the event
+// identity.user_disabled (by, at: the database's now() of the transaction; an empty by is left out)
+// appended to the outbox.
+func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time) error {
+	if _, err := tx.Exec(ctx, `delete from identity.sessions where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `delete from identity.login_links where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `update identity.tokens set revoked_at = $1 where user_id = $2 and revoked_at is null`, us(now), id); err != nil {
+		return err
+	}
+	// The person's OAuth chains (each chain's row, then its tokens by cascade), then their
+	// unredeemed codes: the person's row is locked (by the update before) before either, the order
+	// Redeem takes them in too. A Redeem that locked the person first has committed its chain by
+	// now, so this delete sees it.
+	if _, err := tx.Exec(ctx, `delete from identity.oauth_grants where user_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
+		return err
+	}
+	return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
+}
+
+// TouchLastLogin records a sign-in and lifts a suspension in the same statement (not that of a
+// person whose groups the directory set, with directoryMode, $3: only the directory lifts those), with the
+// audit records in its transaction.
+func (r *pgUserRepository) TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	if !isUUID(id) {
 		return nil
 	}
 	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `update identity.users set last_login_at = $1, access_suspended_at = null where id = $2`, us(at), id)
+		_, err := tx.Exec(ctx, `
+      update identity.users
+      set last_login_at = $1,
+          access_suspended_at = case when $3::boolean and directory_managed and directory_groups_set then access_suspended_at else null end
+      where id = $2`, us(at), id, directoryMode)
 		return err
 	})
 }

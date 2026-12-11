@@ -62,6 +62,11 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
 	}
+	// UPSTREAM_WATCH=on: the same client follows the upstreams' change streams (design Part H).
+	if wt, ok := client.(kernel.UpstreamWatcher); ok && rt.Config.UpstreamWatch {
+		deps.Watcher = wt
+		deps.PanicFrames = logging.PanicFrames
+	}
 	return catalogWiring{
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
@@ -85,7 +90,7 @@ func (w catalogWiring) module() Module {
 	m := Module{
 		Routes:   routes,
 		Prefixes: prefixes,
-		Jobs:     []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}},
+		Jobs:     w.jobs(),
 		Emits:    catalog.EventTypes(),
 		Commands: w.commands(),
 	}
@@ -95,6 +100,20 @@ func (w catalogWiring) module() Module {
 		m.Closers = []func(context.Context) error{func(context.Context) error { c.Close(); return nil }}
 	}
 	return m
+}
+
+// watchRestart is the wait before the watch job runs again after it returned while the lead
+// lasted (it returns only when its context ends, so in practice never).
+const watchRestart = time.Minute
+
+// jobs are the synchronisation and, with UPSTREAM_WATCH=on, the watcher: leader-only like every
+// job, so one replica holds the change streams and the end of the lead closes them.
+func (w catalogWiring) jobs() []scheduler.Job {
+	jobs := []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}}
+	if w.rt.Config.UpstreamWatch {
+		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
+	}
+	return jobs
 }
 
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every

@@ -127,10 +127,39 @@ type fakeGateway struct {
 	echoArgs bool
 	// onCall, when set, runs before the n-th call (1-based) is recorded, outside the lock.
 	onCall  func(ctx context.Context, n int)
+	answer  *gateway.CallToolAnswer // when set, the answer of every call
 	started int
+	// task requests: what they got and what they answer
+	tasks     []taskCall
+	taskReply gateway.TaskReply
+	taskErr   error
 }
 
-func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.ToolResult, error) {
+type taskCall struct {
+	method string
+	c      gateway.TaskCommand
+}
+
+func (f *fakeGateway) task(method string, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tasks = append(f.tasks, taskCall{method, c})
+	return f.taskReply, f.taskErr
+}
+
+func (f *fakeGateway) TaskGet(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/get", c)
+}
+
+func (f *fakeGateway) TaskUpdate(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/update", c)
+}
+
+func (f *fakeGateway) TaskCancel(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task("tasks/cancel", c)
+}
+
+func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error) {
 	f.mu.Lock()
 	f.started++
 	n, hook := f.started, f.onCall
@@ -142,16 +171,19 @@ func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, c)
 	if f.err != nil {
-		return gateway.ToolResult{}, f.err
+		return gateway.CallToolAnswer{}, f.err
+	}
+	if f.answer != nil {
+		return *f.answer, nil
 	}
 	if f.echoArgs {
 		var text bytes.Buffer
 		enc := json.NewEncoder(&text)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(string(c.Arguments))
-		return gateway.ToolResult{Content: json.RawMessage(`[{"type":"text","text":` + strings.TrimSpace(text.String()) + `}]`)}, nil
+		return gateway.CallToolAnswer{Result: gateway.ToolResult{Content: json.RawMessage(`[{"type":"text","text":` + strings.TrimSpace(text.String()) + `}]`)}}, nil
 	}
-	return f.result, nil
+	return gateway.CallToolAnswer{Result: f.result}, nil
 }
 
 func (f *fakeGateway) ListCalls(_ context.Context, q gateway.ListCallsQuery) ([]gateway.CallRecord, error) {
@@ -282,16 +314,49 @@ func principal(id string, role identity.Role) identity.Principal {
 // puts in front of /mcp. PUBLIC_URL is http://localhost:<port>; allowedHosts is ALLOWED_HOSTS.
 func newEnv(t *testing.T, allowedHosts ...string) *env {
 	t.Helper()
+	return newEnvWith(t, nil, allowedHosts...)
+}
+
+// newEnvWith is newEnv with the handler's options changed by with (nil: unchanged).
+func newEnvWith(t *testing.T, with func(*gwhttp.Options), allowedHosts ...string) *env {
+	t.Helper()
+	return newEnvWrapped(t, with, nil, allowedHosts...)
+}
+
+// newEnvWrapped is newEnvWith whose handler is wrapped (nil: not), e.g. in httpx.RequestID.
+func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) *env {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	e, handler := buildHandler(t, "http://localhost:"+port, with, wrap, allowedHosts...)
+	e.url, e.port = "http://"+ln.Addr().String(), port
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	e.srv = srv
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return e
+}
+
+// newHandler is the handler newEnv serves, called in process (no listener) with PUBLIC_URL
+// http://localhost.
+func newHandler(tb testing.TB) http.Handler {
+	tb.Helper()
+	_, handler := buildHandler(tb, "http://localhost", nil, nil)
+	return handler
+}
+
+// buildHandler builds the fakes and the module's routes behind the /mcp body limit, as the
+// composition does; publicURL is PUBLIC_URL without its trailing slash.
+func buildHandler(tb testing.TB, publicURL string, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) (*env, http.Handler) {
+	tb.Helper()
 	e := &env{
-		url: "http://" + ln.Addr().String(), port: port, publicURL: "http://localhost:" + port,
-		cat:    &fakeCatalog{tools: map[string]catalog.ToolView{}, closed: map[string]map[string]bool{}},
-		con:    &fakeConnections{byUser: map[string][]connections.ConnectionSummary{}},
-		search: &fakeSearch{}, gw: &fakeGateway{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{},
+		publicURL: publicURL,
+		cat:       &fakeCatalog{tools: map[string]catalog.ToolView{}, closed: map[string]map[string]bool{}},
+		con:       &fakeConnections{byUser: map[string][]connections.ConnectionSummary{}},
+		search:    &fakeSearch{}, gw: &fakeGateway{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{},
 	}
 	pp := &people{
 		tokens: map[string]identity.Principal{
@@ -305,17 +370,21 @@ func newEnv(t *testing.T, allowedHosts ...string) *env {
 		},
 	}
 	logger := slog.New(slog.NewJSONHandler(lockedWriter{e.logMu, e.logs}, nil))
+	opts := gwhttp.Options{PublicURL: e.publicURL + "/", AllowedHosts: allowedHosts, Version: "1.0.1", MaxBodyBytes: testLimit, Logger: logger}
+	if with != nil {
+		with(&opts)
+	}
 	routes, prefixes := gwhttp.RoutesWith(
 		gwhttp.Guards{Session: pp.session(), Admin: admin(), Bearer: pp.bearer(), Principal: principalOf},
 		gwhttp.Deps{Catalog: e.cat, Connections: e.con, Search: e.search, Gateway: e.gw},
-		gwhttp.Options{PublicURL: e.publicURL + "/", AllowedHosts: allowedHosts, Version: "1.0.1", MaxBodyBytes: testLimit, Logger: logger},
+		opts,
 	)
 	router := httpx.NewRouter(routes, prefixes, httpx.NotFound())
-	srv := &http.Server{Handler: httpx.LargeBodyLimit(testLimit)(router), ReadHeaderTimeout: 10 * time.Second}
-	e.srv = srv
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	return e
+	handler := httpx.LargeBodyLimit(testLimit)(router)
+	if wrap != nil {
+		handler = wrap(logger, handler)
+	}
+	return e, handler
 }
 
 // ---- raw requests ----

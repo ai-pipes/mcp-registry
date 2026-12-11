@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -72,6 +73,10 @@ type CLICommand struct {
 type Module struct {
 	Routes   []httpx.Route
 	Prefixes []httpx.Prefix
+	// Reserved are path prefixes that are never the web UI (the shell answers none of them): an
+	// extension that registers routes under one lists it here, like /oauth with MCP_OAUTH. A path
+	// listed by two modules is a start-up error.
+	Reserved []string
 	Jobs     []scheduler.Job
 	// Handlers maps an outbox event type to its subscriber. Two modules registering one type is a
 	// start-up error; the worker starts only when the merged table is not empty.
@@ -109,6 +114,13 @@ type Module struct {
 	// They must be safe to call on something that never loaded.
 	Closers  []func(ctx context.Context) error
 	Commands []CLICommand
+	// AuditRetention is an extension's per-action-prefix retention of the audit log (at most one
+	// across all modules: a second is the start-up error `audit retention policy is registered
+	// twice`). The platform's audit-retention job is built after the merge, so it sees it.
+	AuditRetention *AuditRetentionPolicy
+
+	// auditJobs, set by the platform module, builds the audit-retention job from the merged policy.
+	auditJobs func(policy *AuditRetentionPolicy) []scheduler.Job
 }
 
 // Runtime is what the per-module wiring inside internal/platform/app reads plain values from
@@ -250,7 +262,8 @@ func platformModule(rt Runtime, id identityWiring) Module {
 			{Path: "/api/version", Middleware: []httpx.Middleware{session}},
 			{Path: "/api/audit", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		},
-		Jobs: platformJobs(rt),
+		Jobs:      platformJobs(rt),
+		auditJobs: func(p *AuditRetentionPolicy) []scheduler.Job { return auditRetentionJobs(rt, p) },
 	}
 }
 
@@ -260,8 +273,9 @@ const (
 	retentionEvery  = 24 * time.Hour
 )
 
-// platformJobs are the daily prunings of the platform's own tables: delivered outbox events
-// always, the audit log only when AUDIT_RETENTION_DAYS is set (otherwise it is kept for good).
+// platformJobs are the daily prunings of the platform's own tables: delivered outbox events. The
+// audit log's job (AUDIT_RETENTION_DAYS or an extension's policy; otherwise it is kept for good)
+// is built by auditRetentionJobs once the modules are merged.
 func platformJobs(rt Runtime) []scheduler.Job {
 	jobs := []scheduler.Job{{
 		Name: "outbox-retention", Every: retentionEvery,
@@ -269,14 +283,6 @@ func platformJobs(rt Runtime) []scheduler.Job {
 			return outbox.Prune(ctx, rt.Pool, now.Add(-outboxRetention))
 		}),
 	}}
-	if days := rt.Config.AuditRetentionDays; days > 0 {
-		jobs = append(jobs, scheduler.Job{
-			Name: "audit-retention", Every: retentionEvery,
-			Run: pruneJob(rt, "audit retention", func(ctx context.Context, now time.Time) (int64, error) {
-				return audit.Prune(ctx, rt.Pool, now.AddDate(0, 0, -days))
-			}),
-		})
-	}
 	return jobs
 }
 
@@ -314,6 +320,7 @@ func modulesOf(seam func(Runtime) []Module, rt Runtime, ext []Extension) []Modul
 type assembled struct {
 	routes     []httpx.Route
 	prefixes   []httpx.Prefix
+	reserved   []string
 	jobs       []scheduler.Job
 	handlers   map[string]outbox.Handler
 	sweep      *outbox.Sweep
@@ -331,7 +338,9 @@ func assemble(mods []Module) (assembled, error) {
 	a := assembled{handlers: map[string]outbox.Handler{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
-	seenRoutes, seenPrefixes := map[string]bool{}, map[string]bool{}
+	var policy *AuditRetentionPolicy
+	var auditJobs func(*AuditRetentionPolicy) []scheduler.Job
+	seenRoutes, seenPrefixes, seenReserved := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, m := range mods {
 		for _, r := range m.Routes {
 			key := r.Method + " " + r.Path
@@ -345,6 +354,22 @@ func assemble(mods []Module) (assembled, error) {
 				return assembled{}, fmt.Errorf("prefix %s is registered twice", p.Path)
 			}
 			seenPrefixes[p.Path] = true
+		}
+		for _, p := range m.Reserved {
+			if seenReserved[p] {
+				return assembled{}, fmt.Errorf("reserved path %s is registered twice", p)
+			}
+			seenReserved[p] = true
+			a.reserved = append(a.reserved, p)
+		}
+		if m.AuditRetention != nil {
+			if policy != nil {
+				return assembled{}, errors.New("audit retention policy is registered twice")
+			}
+			policy = m.AuditRetention
+		}
+		if m.auditJobs != nil {
+			auditJobs = m.auditJobs
 		}
 		emitted = append(emitted, m.Emits...)
 		sweeps = append(sweeps, m.Sweeps...)
@@ -374,6 +399,9 @@ func assemble(mods []Module) (assembled, error) {
 	}
 	if err := checkHandlerTable(a.handlers, emitted); err != nil {
 		return assembled{}, err
+	}
+	if auditJobs != nil {
+		a.jobs = append(a.jobs, auditJobs(policy)...)
 	}
 	a.sweep = outbox.ComposeSweeps(sweeps...)
 	return a, nil

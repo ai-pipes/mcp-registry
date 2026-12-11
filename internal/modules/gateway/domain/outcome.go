@@ -16,11 +16,19 @@ const (
 	OutcomeDeniedQuota           CallOutcome = "denied:quota"
 	OutcomeDeniedNeedsConnection CallOutcome = "denied:needs_connection"
 	OutcomeDeniedExpired         CallOutcome = "denied:expired"
+	// OutcomeInputRequired is a round of call_tool the upstream answered by asking for input that
+	// the agent's client provides on a retry (MCP 2026-07-28 multi round-trip requests).
+	OutcomeInputRequired CallOutcome = "input_required"
+	// OutcomeTask is a call the upstream answered with a task (the tasks extension).
+	OutcomeTask CallOutcome = "task"
+	// OutcomeCancelled is a task the agent fetched in the cancelled state.
+	OutcomeCancelled CallOutcome = "cancelled"
 )
 
 var outcomes = []CallOutcome{
 	OutcomeOK, OutcomeUpstreamError, OutcomeTimeout, OutcomeTransportError, OutcomeDeniedNotFound,
 	OutcomeDeniedInvalidArgs, OutcomeDeniedQuota, OutcomeDeniedNeedsConnection, OutcomeDeniedExpired,
+	OutcomeInputRequired, OutcomeTask, OutcomeCancelled,
 }
 
 // AllOutcomes lists the outcomes in the order of the call log's check constraint (a copy).

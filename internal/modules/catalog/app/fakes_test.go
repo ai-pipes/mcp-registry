@@ -88,8 +88,8 @@ func state(s *domain.Server, version int64) domain.ServerState {
 	return domain.ServerState{
 		Slug: s.Slug(), Version: version, Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
 		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(),
-		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(),
-		CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
+		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(), ProtocolVersion: s.ProtocolVersion(),
+		ToolsListChanged: boolPtr(s.ToolsListChanged()), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
 	}
 }
 
@@ -191,7 +191,8 @@ func (r *fakeServers) SaveSyncState(ctx context.Context, slug string, rec domain
 	r.j.add("servers.syncstate:" + slug)
 	s := domain.RehydrateServer(st)
 	s.ApplySync(rec)
-	st.LastSyncAt, st.LastSyncError, st.SyncUserID = s.LastSyncAt(), s.LastSyncError(), s.SyncUserID()
+	st.LastSyncAt, st.LastSyncError, st.SyncUserID, st.ProtocolVersion = s.LastSyncAt(), s.LastSyncError(), s.SyncUserID(), s.ProtocolVersion()
+	st.ToolsListChanged = boolPtr(s.ToolsListChanged())
 	r.rows[slug] = st
 	r.syncWrites = append(r.syncWrites, syncStateWrite{Slug: slug, Record: rec, Audit: audit})
 	r.audit.add(audit)
@@ -616,3 +617,5 @@ func secretFromPtr(p *string) kernel.Secret {
 	}
 	return kernel.NewSecret(*p)
 }
+
+func boolPtr(b bool) *bool { return &b }

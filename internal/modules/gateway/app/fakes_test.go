@@ -214,6 +214,7 @@ type upstreamStep struct {
 	result json.RawMessage
 	err    error
 	wait   func(ctx context.Context) error // runs first; its error is the answer
+	modern bool                            // the answer's era
 }
 
 type upstreamCall struct {
@@ -221,22 +222,50 @@ type upstreamCall struct {
 	name   string
 	args   string
 	secret string
+	schema string
+	call   kernel.UpstreamCall
 }
 
 type fakeUpstream struct {
-	mu    sync.Mutex
-	steps []upstreamStep
-	calls []upstreamCall
+	mu        sync.Mutex
+	steps     []upstreamStep
+	calls     []upstreamCall
+	taskSteps []upstreamStep // the answers of TaskRequest, in order, the last repeats
+	tasks     []taskRequest
 }
 
-func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
-	return nil, errors.New("not used")
+type taskRequest struct {
+	target kernel.UpstreamTarget
+	method string
+	params string
+	caps   string
 }
 
-func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (u *fakeUpstream) TaskRequest(ctx context.Context, target kernel.UpstreamTarget, method string, params, caps json.RawMessage) (json.RawMessage, error) {
+	u.mu.Lock()
+	i := len(u.tasks)
+	u.tasks = append(u.tasks, taskRequest{target: target, method: method, params: string(params), caps: string(caps)})
+	step := upstreamStep{result: json.RawMessage(`{"resultType":"complete"}`)}
+	if len(u.taskSteps) > 0 {
+		step = u.taskSteps[min(i, len(u.taskSteps)-1)]
+	}
+	u.mu.Unlock()
+	if step.wait != nil {
+		if err := step.wait(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return step.result, step.err
+}
+
+func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
+	return kernel.UpstreamToolList{}, errors.New("not used")
+}
+
+func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, c kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
 	u.mu.Lock()
 	i := len(u.calls)
-	u.calls = append(u.calls, upstreamCall{target: target, name: name, args: string(args)})
+	u.calls = append(u.calls, upstreamCall{target: target, name: c.Name, args: string(c.Arguments), schema: string(c.InputSchema), call: c})
 	var step upstreamStep
 	if len(u.steps) > 0 {
 		step = u.steps[min(i, len(u.steps)-1)]
@@ -246,10 +275,10 @@ func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarge
 	u.mu.Unlock()
 	if step.wait != nil {
 		if err := step.wait(ctx); err != nil {
-			return nil, err
+			return kernel.UpstreamCallAnswer{}, err
 		}
 	}
-	return step.result, step.err
+	return kernel.UpstreamCallAnswer{Result: step.result, Modern: step.modern}, step.err
 }
 
 // equalSecrets compares plainly and counts its calls.
@@ -373,7 +402,8 @@ func (h *harness) call(ctx context.Context, ref, args string) (domain.ToolResult
 	if args != "" {
 		raw = json.RawMessage(args)
 	}
-	return app.CallTool(ctx, h.d, app.CallToolCommand{Principal: h.alice, Ref: ref, Arguments: raw})
+	a, err := app.CallTool(ctx, h.d, app.CallToolCommand{Principal: h.alice, Ref: ref, Arguments: raw})
+	return a.Result, err
 }
 
 func okResult(body string) upstreamStep { return upstreamStep{result: json.RawMessage(body)} }

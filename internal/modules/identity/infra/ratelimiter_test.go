@@ -34,7 +34,7 @@ func (c *stepClock) add(ms int64) {
 
 func expectHit(t *testing.T, l *Limiter, key string, allowed bool, retry int) {
 	t.Helper()
-	a, r, _ := l.Hit(key)
+	a, r, _ := l.hit(key)
 	if a != allowed || r != retry {
 		t.Fatalf("Hit(%q) = (%v, %d), want (%v, %d)", key, a, r, allowed, retry)
 	}
@@ -58,7 +58,7 @@ func TestLimiterAllowsLimitHitsThenLocks(t *testing.T) {
 	c.set(60_000) // window passed but still locked
 	expectHit(t, l, "k", false, 60)
 	c.set(120_001)
-	a, _, _ := l.Hit("k")
+	a, _, _ := l.hit("k")
 	if !a {
 		t.Fatal("lock should have ended")
 	}
@@ -72,7 +72,7 @@ func TestLimiterReportsTheHitThatLocks(t *testing.T) {
 	var locked []int
 	hit := func(n int) {
 		for i := 0; i < n; i++ {
-			if _, _, now := l.Hit("k"); now {
+			if _, _, now := l.hit("k"); now {
 				locked = append(locked, i)
 			}
 		}
@@ -92,7 +92,7 @@ func TestLimiterReportsTheHitThatLocks(t *testing.T) {
 func TestLimiterRemainingSecondsRoundUp(t *testing.T) {
 	c := newStepClock()
 	l := NewLimiter(0, 60, 10, c)
-	l.Hit("k")
+	l.hit("k")
 	c.set(9_001)
 	expectCheck(t, l, "k", false, 1)
 	c.set(10_000)
@@ -103,7 +103,7 @@ func TestLimiterKeysAreIndependentAndResetClears(t *testing.T) {
 	l := NewLimiter(1, 60, 60, newStepClock())
 	expectHit(t, l, "a", true, 0)
 	expectHit(t, l, "b", true, 0)
-	if a, _, _ := l.Hit("a"); a {
+	if a, _, _ := l.hit("a"); a {
 		t.Fatal("a should be locked")
 	}
 	l.Reset("a")
@@ -113,8 +113,8 @@ func TestLimiterKeysAreIndependentAndResetClears(t *testing.T) {
 func TestLimiterWindowSlidesForwardWhenIdle(t *testing.T) {
 	c := newStepClock()
 	l := NewLimiter(2, 10, 10, c)
-	l.Hit("k")
-	l.Hit("k")
+	l.hit("k")
+	l.hit("k")
 	c.set(10_000)
 	expectHit(t, l, "k", true, 0)
 }
@@ -124,24 +124,24 @@ func TestLimiterCheckDoesNotCountAndReportsLock(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		expectCheck(t, l, "k", true, 0)
 	}
-	l.Hit("k")
-	l.Hit("k")
+	l.hit("k")
+	l.hit("k")
 	expectCheck(t, l, "k", false, 60)
 }
 
 func TestLimiterIsBoundedAndEvictsOldest(t *testing.T) {
 	l := newLimiter(1, 60, 60, newStepClock(), 100, 50000)
 	for i := 0; i < 110; i++ {
-		l.Hit(fmt.Sprintf("k%d", i))
+		l.hit(fmt.Sprintf("k%d", i))
 	}
 	if l.Size() != 100 {
 		t.Fatalf("size = %d, want 100", l.Size())
 	}
-	l.Hit("k109")
-	if a, _, _ := l.Hit("k109"); a {
+	l.hit("k109")
+	if a, _, _ := l.hit("k109"); a {
 		t.Fatal("k109 should be at its limit")
 	}
-	if a, _, _ := l.Hit("k0"); !a {
+	if a, _, _ := l.hit("k0"); !a {
 		t.Fatal("k0 was evicted and must start fresh")
 	}
 }
@@ -150,14 +150,14 @@ func TestLimiterSweepsAtMostOncePerWindow(t *testing.T) {
 	c := newStepClock()
 	l := newLimiter(1, 10, 1, c, 1000, 1000)
 	for i := 0; i < 500; i++ {
-		l.Hit(fmt.Sprintf("k%d", i))
+		l.hit(fmt.Sprintf("k%d", i))
 	}
 	if l.Sweeps() != 0 {
 		t.Fatalf("sweeps = %d, want 0", l.Sweeps())
 	}
 	c.set(10_000)
 	for i := 0; i < 500; i++ {
-		l.Hit(fmt.Sprintf("n%d", i))
+		l.hit(fmt.Sprintf("n%d", i))
 	}
 	if l.Sweeps() != 1 {
 		t.Fatalf("sweeps = %d, want 1", l.Sweeps())
@@ -169,11 +169,11 @@ func TestLimiterSweepsAtMostOncePerWindow(t *testing.T) {
 
 func TestLimiterLocksSurviveAFloodOfNonLockingKeys(t *testing.T) {
 	l := newLimiter(1, 60, 600, newStepClock(), 100, 50000)
-	l.Hit("victim")
-	l.Hit("victim")
+	l.hit("victim")
+	l.hit("victim")
 	expectCheck(t, l, "victim", false, 600)
 	for i := 0; i < 1000; i++ {
-		l.Hit(fmt.Sprintf("flood%d", i))
+		l.hit(fmt.Sprintf("flood%d", i))
 	}
 	if l.Size() != 100 {
 		t.Fatalf("size = %d, want 100", l.Size())
@@ -187,7 +187,7 @@ func TestLimiterFullLockMapEvictsEarliestLock(t *testing.T) {
 	c := newStepClock()
 	l := newLimiter(0, 60, 600, c, 100, 3)
 	for _, k := range []string{"a", "b", "c", "d"} {
-		l.Hit(k)
+		l.hit(k)
 		c.add(1000)
 	}
 	if l.LockedSize() != 3 {
@@ -204,13 +204,13 @@ func TestLimiterFullLockMapEvictsEarliestLock(t *testing.T) {
 func TestLimiterExpiredLocksAreSweptAndRelockWorks(t *testing.T) {
 	c := newStepClock()
 	l := newLimiter(0, 10, 10, c, 100, 3)
-	l.Hit("a")
+	l.hit("a")
 	c.set(11_000)
-	l.Hit("b")
+	l.hit("b")
 	if l.LockedSize() != 1 {
 		t.Fatalf("locked = %d, want 1", l.LockedSize())
 	}
-	l.Hit("a")
+	l.hit("a")
 	if a, _ := l.Check("a"); a {
 		t.Fatal("a should be locked again")
 	}
@@ -218,7 +218,7 @@ func TestLimiterExpiredLocksAreSweptAndRelockWorks(t *testing.T) {
 
 func TestLimiterResetClearsCountersAndLocks(t *testing.T) {
 	l := NewLimiter(0, 60, 60, newStepClock())
-	l.Hit("k")
+	l.hit("k")
 	if a, _ := l.Check("k"); a {
 		t.Fatal("locked expected")
 	}
@@ -236,7 +236,7 @@ func TestLimiterIsSafeForConcurrentUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 10; i++ {
-				if a, _, _ := l.Hit("shared"); a {
+				if a, _, _ := l.hit("shared"); a {
 					mu.Lock()
 					allowed++
 					mu.Unlock()

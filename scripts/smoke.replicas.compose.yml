@@ -1,0 +1,22 @@
+# Smoke test only: with SMOKE_REPLICAS=2, scripts/smoke.sh adds this file, a second app replica on
+# the same database as `app`. It copies `app` (image build, environment, secrets, hardening, the
+# image's HEALTHCHECK) and publishes only 127.0.0.1:38079, so the script can reach both replicas
+# from the host. With SMOKE_IMAGE the script adds scripts/smoke.replicas.prebuilt.compose.yml too.
+services:
+  app2:
+    build: .
+    init: true
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    env_file: ${ENV_FILE:?set by scripts/smoke.sh}
+    environment:
+      PORT: '3000'
+      DATABASE_URL: ${DATABASE_URL:-postgres://mcp@db:5432/mcp}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - '127.0.0.1:38079:3000'
+    depends_on:
+      db:
+        condition: service_healthy

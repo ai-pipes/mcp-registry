@@ -77,11 +77,15 @@ func (q *stubQuota) DeleteDaysBefore(_ context.Context, day string) (int64, erro
 
 type stubUpstream struct{}
 
-func (stubUpstream) ListTools(context.Context, kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
-	return nil, nil
+func (stubUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
+	return kernel.UpstreamToolList{}, nil
 }
 
-func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
+	return kernel.UpstreamCallAnswer{}, nil
+}
+
+func (stubUpstream) TaskRequest(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
 	return nil, nil
 }
 
@@ -145,8 +149,8 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	}
 	member := gateway.Principal{UserID: "u1", Role: identity.RoleMember, Via: identity.ViaToken, TokenID: "t1"}
 	res, err := svc.CallTool(t.Context(), gateway.CallToolCommand{Principal: member, Ref: "gitea.nope"})
-	if err != nil || !strings.Contains(string(res.JSON()), `is not available`) {
-		t.Fatalf("CallTool: %s %v", res.JSON(), err)
+	if err != nil || !strings.Contains(string(res.Result.JSON()), `is not available`) {
+		t.Fatalf("CallTool: %s %v", res.Result.JSON(), err)
 	}
 	if len(log.rows) != 1 || log.rows[0].Outcome != gateway.OutcomeDeniedNotFound || log.rows[0].TokenID != "t1" {
 		t.Fatalf("call log: %+v", log.rows)
@@ -159,7 +163,7 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	if rows, err := svc.ListCalls(t.Context(), gateway.ListCallsQuery{Principal: admin}); err != nil || len(rows) != 1 {
 		t.Fatalf("ListCalls: %v %v", rows, err)
 	}
-	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 9 {
+	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 12 {
 		t.Fatalf("outcomes: %v %v %v", got, ok, gateway.AllOutcomes())
 	}
 }

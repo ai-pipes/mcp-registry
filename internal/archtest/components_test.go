@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// TestEveryComponentMatchesADirectory: with allow.ignoreNotFoundComponents on (for the enterprise
-// module template), a component whose path matches nothing would be skipped silently; this keeps
-// every other component honest.
+// TestEveryComponentMatchesADirectory: a component whose path matches nothing would be skipped
+// silently were allow.ignoreNotFoundComponents on; this keeps every component honest either way.
 func TestEveryComponentMatchesADirectory(t *testing.T) {
 	v, err := UnmatchedComponents(repoRoot)
 	if err != nil {

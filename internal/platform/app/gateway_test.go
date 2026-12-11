@@ -7,7 +7,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
+	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	gwinfra "github.com/ai-pipes/mcp-registry/internal/modules/gateway/infra"
+	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 )
 
 type ctxKey struct{}
@@ -57,6 +59,12 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	if gw.deps.Concurrency != nil {
 		t.Errorf("MCP_MAX_CONCURRENT_PER_USER is 0 (bare runtime), yet the gateway has a limiter %T", gw.deps.Concurrency)
 	}
+	if _, ok := gw.deps.Envelopes.(gwinfra.SealedEnvelopes); !ok {
+		t.Errorf("envelopes %T", gw.deps.Envelopes)
+	}
+	if got := string(gw.httpOptions().ServerExtensions); got != `{"io.modelcontextprotocol/tasks":{}}` {
+		t.Errorf("server/discover advertises %s", got)
+	}
 	if gw.deps.Clock == nil || gw.deps.Secrets == nil || gw.deps.CallLog == nil || gw.deps.Quota == nil || gw.deps.Catalog == nil {
 		t.Errorf("deps: %+v", gw.deps)
 	}
@@ -97,5 +105,27 @@ func TestTheModulesCountIntoTheRuntimesMetrics(t *testing.T) {
 	}
 	if id.deps.Metrics != kernel.Metrics(m) {
 		t.Errorf("identity's metrics are %T, not Runtime.Metrics", id.deps.Metrics)
+	}
+}
+
+// An envelope sealed under the previous key opens while SECRETS_KEY_OLD is set (a rotation does
+// not cut an input exchange or a task short), and not with an unrelated key.
+func TestEnvelopeOpensWithTheOldKey(t *testing.T) {
+	oldKey, newKey := []byte("0123456789abcdef0123456789abcdef"), []byte("fedcba9876543210fedcba9876543210")
+	oldBox, err := crypto.NewAESGCMBox(oldKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := gwinfra.NewEnvelopes(oldBox).Seal(gateway.PurposeInput, []byte(`{"v":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, _ := crypto.NewAESGCMBox(newKey, oldKey)
+	if got, ok := gwinfra.NewEnvelopes(rotated).Open(gateway.PurposeInput, env); !ok || string(got) != `{"v":1}` {
+		t.Fatalf("the rotated box does not open it: %s %v", got, ok)
+	}
+	other, _ := crypto.NewAESGCMBox(newKey, nil)
+	if _, ok := gwinfra.NewEnvelopes(other).Open(gateway.PurposeInput, env); ok {
+		t.Fatal("another key opened it")
 	}
 }

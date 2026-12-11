@@ -92,8 +92,9 @@ func TestTheCoreTakesOverAnEEDatabase(t *testing.T) {
 }
 
 // `license` is the enterprise binary's command (exit 0 whatever the status) and an unknown command
-// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE is a configuration
-// error of the enterprise binary.
+// of the core's (exit 2): review point 5 of 2.5.0. A refused LICENSE_KEY_FILE, SCIM,
+// SCIM_GROUP_NAME, AUDIT_CHAIN_KEY or AUDIT_RETENTION is a configuration error of the enterprise
+// binary.
 func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	env := map[string]string{
 		"DATABASE_URL": pgtest.StartURL(t),
@@ -123,5 +124,50 @@ func TestTheLicenseCommandIsTheEnterpriseEditions(t *testing.T) {
 	if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 1 ||
 		errOut.String() != "Invalid configuration:\n  LICENSE_KEY_FILE: cannot read the file /nonexistent/licence\n" {
 		t.Fatalf("a missing key file: exit %d, stderr %q", code, errOut.String())
+	}
+	delete(env, "LICENSE_KEY_FILE")
+
+	// SCIM, SCIM_GROUP_NAME, AUDIT_CHAIN_KEY and AUDIT_RETENTION are the edition's settings: a bad
+	// value is a configuration error naming the variable (never the key).
+	for name, want := range map[string]string{
+		"SCIM":            "SCIM: must be on or off",
+		"SCIM_GROUP_NAME": "SCIM_GROUP_NAME: must be displayName or externalId",
+		"AUDIT_CHAIN_KEY": "AUDIT_CHAIN_KEY: must be base64 of at least 32 bytes (openssl rand -base64 32)",
+		"AUDIT_RETENTION": "AUDIT_RETENTION: yes: want <action prefix>=<days>",
+	} {
+		out.Reset()
+		errOut.Reset()
+		env[name] = "yes"
+		if code := entry.Run(ctx, ed, []string{"license"}, env, strings.NewReader(""), &out, &errOut); code != 1 ||
+			errOut.String() != "Invalid configuration:\n  "+want+"\n" {
+			t.Fatalf("%s=yes: exit %d, stderr %q", name, code, errOut.String())
+		}
+		delete(env, name)
+	}
+}
+
+// A known command of the edition given wrong arguments prints only its own usage and the hint
+// line (decided cli-own-usage), like a core command.
+func TestAnEnterpriseCommandsBadArgumentsPrintItsOwnUsage(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL": pgtest.StartURL(t),
+		"PUBLIC_URL":   "http://localhost:3000",
+		"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+	}
+	ed := eeapp.Edition()
+	ed.Version = "9.9.9-test"
+	for _, args := range [][]string{{"create-scim-token", "--foo"}, {"list-scim-tokens", "x"}, {"revoke-scim-token"}, {"verify-audit", "--foo"}, {"audit-export-status", "x"}} {
+		var out, errOut bytes.Buffer
+		code := entry.Run(context.Background(), ed, args, env, strings.NewReader(""), &out, &errOut)
+		got := errOut.String()
+		if code != 2 || out.Len() != 0 || !strings.HasPrefix(got, "error: ") || !strings.Contains(got, "\nUsage: mcp-registry\n  "+args[0]) ||
+			!strings.HasSuffix(got, "Run \"mcp-registry help\" to see every command.\n") {
+			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out.String(), got)
+		}
+		for _, other := range []string{"create-user", "license", "create-scim-token", "list-scim-tokens", "revoke-scim-token", "verify-audit", "audit-export-status"} {
+			if other != args[0] && strings.Contains(got, other) {
+				t.Errorf("%v: the usage names %s: %q", args, other, got)
+			}
+		}
 	}
 }

@@ -48,6 +48,18 @@ describe('ServerPage', () => {
     expect(alert.textContent).toContain('OAuth provider unavailable');
   });
 
+  it('shows the upstream MCP protocol version when it is known', async () => {
+    mount(serverView({ protocolVersion: '2026-07-28' }));
+    expect(await screen.findByText('MCP protocol')).toBeTruthy();
+    expect(screen.getByText('2026-07-28')).toBeTruthy();
+  });
+
+  it('shows no MCP protocol line when the version is unknown', async () => {
+    mount(serverView());
+    await screen.findByRole('button', { name: 'Sync now' });
+    expect(screen.queryByText('MCP protocol')).toBeNull();
+  });
+
   it('a sync failure from REST goes to an ErrorAlert with its Russian text', async () => {
     server.use(
       http.post('/api/servers/gitea/sync', () =>

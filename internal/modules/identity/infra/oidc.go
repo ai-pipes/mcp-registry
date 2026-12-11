@@ -49,7 +49,9 @@ type OIDCConfig struct {
 	Scopes string
 	// GroupsClaim is the claim holding the groups; empty means DefaultGroupsClaim.
 	GroupsClaim string
-	Logger      *slog.Logger
+	// SubjectClaim is the ID token claim stored as the person's subject; empty means "sub".
+	SubjectClaim string
+	Logger       *slog.Logger
 	// HTTPClient is optional (tests); its Transport and Jar are used (never its redirect policy), and a
 	// request timeout of requestTimeout is applied when it has none.
 	HTTPClient *http.Client
@@ -301,6 +303,15 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 		}
 	}
 
+	subject := idt.Subject
+	if c := p.cfg.SubjectClaim; c != "" && c != "sub" {
+		var s string
+		if err := json.Unmarshal(id[c], &s); err != nil || s == "" {
+			return domain.OIDCClaims{}, errors.New("oidc: the ID token has no usable subject claim")
+		}
+		subject = s
+	}
+
 	claim := p.cfg.GroupsClaim
 	profile := id
 	groups, ok := groupsOf(id[claim])
@@ -336,7 +347,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	case email != nil:
 		name = *email
 	}
-	return domain.OIDCClaims{Sub: idt.Subject, Name: name, Email: email, Groups: groups}, nil
+	return domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups}, nil
 }
 
 // userInfo reads the UserInfo claims; the answer must be about the same person.

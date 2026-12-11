@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -41,6 +42,9 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 		Clock:       rt.Clock,
 		Logger:      rt.Logger,
 		Secrets:     gwinfra.ConstantTimeSecrets{},
+		// The process's SecretBox: an envelope sealed before a SECRETS_KEY rotation still opens
+		// while SECRETS_KEY_OLD is set.
+		Envelopes: gwinfra.NewEnvelopes(rt.Box),
 		// The links in the agent's texts: `PUBLIC_URL` without trailing slashes (a path is kept).
 		PublicURL:        strings.TrimRight(rt.Config.PublicURL, "/"),
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
@@ -58,6 +62,19 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 	return gatewayWiring{rt: rt, id: id, cat: cat, con: con, srch: srch, service: svc, deps: deps}
 }
 
+// httpOptions configure `/mcp`: server/discover advertises the tasks extension (design Part D),
+// whose requests the gateway relays to the upstream that created the task.
+func (w gatewayWiring) httpOptions() gwhttp.Options {
+	return gwhttp.Options{
+		PublicURL:        w.rt.Config.PublicURL,
+		AllowedHosts:     w.rt.Config.AllowedHosts,
+		Version:          w.rt.Version,
+		MaxBodyBytes:     int64(w.rt.Config.MCPMaxBodyBytes),
+		Logger:           w.rt.Logger,
+		ServerExtensions: json.RawMessage(`{"` + gateway.TasksExtension + `":{}}`),
+	}
+}
+
 // module is what the gateway adds to the server: `/mcp` and `GET /api/calls` with identity's
 // guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
 // counters older than yesterday, at start and then every day). It emits no events and has no
@@ -65,13 +82,7 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 func (w gatewayWiring) module() Module {
 	routes, prefixes := gwhttp.Routes(w.id.service, gwhttp.Deps{
 		Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.service,
-	}, gwhttp.Options{
-		PublicURL:    w.rt.Config.PublicURL,
-		AllowedHosts: w.rt.Config.AllowedHosts,
-		Version:      w.rt.Version,
-		MaxBodyBytes: int64(w.rt.Config.MCPMaxBodyBytes),
-		Logger:       w.rt.Logger,
-	})
+	}, w.httpOptions())
 	return Module{
 		Routes:   routes,
 		Prefixes: prefixes,

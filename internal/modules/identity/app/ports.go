@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
@@ -38,14 +39,13 @@ type OIDCProvider interface {
 	Exchange(ctx context.Context, in OIDCExchangeInput) (domain.OIDCClaims, error)
 }
 
-// RateLimiter counts failures per key (a client IP).
+// RateLimiter counts failures per key (a client IP) by domain.LimiterRule.
 type RateLimiter interface {
 	// Hit counts one failure and says whether the key is still allowed; retryAfterSec is the
 	// remaining lock in seconds when it is not. lockedNow is true only for the hit that locked the
-	// key (not for the hits refused while it stays locked).
-	Hit(key string) (allowed bool, retryAfterSec int, lockedNow bool)
-	// Check does not count: is the key currently locked out?
-	Check(key string) (allowed bool, retryAfterSec int)
+	// key (not for the hits refused while it stays locked). An error means nothing was counted (a
+	// shared limiter's store failed): the use case returns it.
+	Hit(ctx context.Context, key string) (allowed bool, retryAfterSec int, lockedNow bool, err error)
 }
 
 // Hasher is SHA-256 behind a port (crypto lives in infrastructure).
@@ -135,8 +135,16 @@ type LoginLinkRecord struct {
 // UpsertLogin is the input of UserRepository.UpsertFromLogin.
 type UpsertLogin struct {
 	Claims domain.OIDCClaims
-	Role   domain.Role
-	At     time.Time
+	// Role is written for a person the provider's claim decides. The role of a person whose groups
+	// the directory owns (domain.DirectoryOwnsGroups, with DirectoryMode) is decided by the store from their groups
+	// as stored at the write (admin when AdminGroup is among them, else member:
+	// domain.DirectoryRole), never from a read the caller made earlier.
+	Role       domain.Role
+	AdminGroup string
+	At         time.Time
+	// DirectoryMode is the directory mode (domain.IDPOwns): off, a directory-managed person is
+	// upserted as anyone else.
+	DirectoryMode bool
 }
 
 // UpsertedUser is what UserRepository.UpsertFromLogin stored: the row, and whether the upsert
@@ -169,11 +177,18 @@ type AuditFor[T any] = kernel.AuditFor[T]
 // UserRepository stores people and service accounts.
 type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
+	// FindByIDs reads the users of ids in one read, in no particular order; unknown ids (and ids
+	// that are not UUIDs) are left out, a repeated id is read once.
+	FindByIDs(ctx context.Context, ids []string) ([]domain.User, error)
 	FindBySub(ctx context.Context, sub string) (*domain.User, error)
-	// UpsertFromLogin creates the person or refreshes name, email, groups and role; it never
-	// touches Disabled, and it never changes a service account: that sub is a
-	// domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on update LastLoginAt does.
-	// It clears AccessSuspendedAt in the same statement, so a sign-in lifts a suspension with no window.
+	// UpsertFromLogin creates the person or refreshes name, email, groups and role (with
+	// in.DirectoryMode a directory-managed person keeps name and email, and once the directory has
+	// set their groups (domain.DirectoryOwnsGroups) also groups and AccessSuspendedAt: the
+	// directory's; their role is then domain.DirectoryRole of the stored groups under in.AdminGroup,
+	// decided in the write); it never touches Disabled, and it never changes a service account: that
+	// sub is a domain.CodeServiceAccount refusal. On insert CreatedAt and LastLoginAt both get At; on
+	// update LastLoginAt does. It clears AccessSuspendedAt (not that of a person the directory owns
+	// under in.DirectoryMode) in the same statement, so a sign-in lifts a suspension with no window.
 	// audit is called with the stored row and whether it was inserted (not for the
 	// service_account refusal).
 	UpsertFromLogin(ctx context.Context, in UpsertLogin, audit AuditFor[UpsertedUser]) (UpsertedUser, error)
@@ -185,14 +200,22 @@ type UserRepository interface {
 	// when id is not a service account (a person's groups come from the identity provider), the
 	// audit records included.
 	SetGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (found bool, err error)
+	// Rekey changes the sub of the person (kind person) whose sub is from to to, and writes the
+	// audit records, in one transaction; the row id stays, so sessions, tokens and memberships
+	// follow. found is false, and nothing is written, when no person holds from; a to that any row
+	// holds (the unique oidc_sub) is ErrSubTaken, decided by the write itself.
+	Rekey(ctx context.Context, from, to string, audit []kernel.AuditEntry) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
-	// CountEnabledPeople counts the users domain.TakesASeat counts: enabled people, service
-	// accounts left out.
+	// CountEnabledPeople counts the users domain.TakesASeat counts: enabled people who
+	// signed in at least once, service accounts left out.
 	CountEnabledPeople(ctx context.Context) (int, error)
 	// SetDisabled reports whether the person exists; the audit records are written only when they
-	// do. Only enabling uses it; disabling is DisableTx.
-	SetDisabled(ctx context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error)
+	// do. Only enabling uses it; disabling is DisableTx. A directory-managed person gets the flag as
+	// their block with directoryMode (Disabled as domain.EffectiveDisabled); without it the flag is
+	// the plain one, and enabling also clears the directory's deactivation (DirectoryActive true,
+	// Blocked false).
+	SetDisabled(ctx context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error)
 	// DisableTx disables the person in ONE transaction: the flag, every session and pending login
 	// link deleted, every live token revoked at now (earlier revocations keep their time), and the
 	// event domain.UserDisabledEvent(id, by, at) appended to the outbox, at being the store's own
@@ -200,13 +223,82 @@ type UserRepository interface {
 	// and the audit records written. found is false, and nothing is written, when the person does
 	// not exist; an error (a failed audit insert included) rolls everything back.
 	DisableTx(ctx context.Context, id string, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
-	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt in the same statement, with
-	// the audit records in its transaction; everything else stays as it is.
-	TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error
+	// TouchLastLogin records a sign-in time and clears AccessSuspendedAt (not a directory-managed
+	// person's with directoryMode: the directory lifts those) in the same statement, with the audit
+	// records in its transaction; everything else stays as it is.
+	TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error
 	// SuspendAccess sets AccessSuspendedAt to at unless it is already set; changed is false, and
 	// the audit records are not written, when the person is unknown or already suspended (the
 	// earlier time is kept).
 	SuspendAccess(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) (changed bool, err error)
+}
+
+// ErrSubTaken is what UserRepository.Rekey answers when the new sub belongs to another row.
+var ErrSubTaken = errors.New("sub taken")
+
+// NewDirectoryPerson is a person the directory provisions (DirectoryRepository.Provision).
+type NewDirectoryPerson struct {
+	Sub    string
+	Name   string
+	Email  *string
+	Active bool
+	At     time.Time
+}
+
+// ProvisionedPerson is what DirectoryRepository.Provision stored: the row, and whether it created
+// the person (Created) or took over an existing one not linked yet (Linked; Disabled when the
+// directory's inactive flag disabled them in that write); neither when the person was linked
+// already (nothing written).
+type ProvisionedPerson struct {
+	User     domain.User
+	Created  bool
+	Linked   bool
+	Disabled bool
+}
+
+// DirectoryWrite is one person as a directory change leaves them: the store writes the
+// directory-owned fields of After (name, email, groups, role, access_suspended_at,
+// directory_active, disabled, directory_groups_set) and, when Change is domain.ActiveDisables, the rest of a disable.
+type DirectoryWrite struct {
+	After  domain.User
+	Change domain.ActiveChange
+}
+
+// DirectoryPlan decides a directory change on the rows DirectoryRepository.Change locked: the
+// writes and their audit records. An error writes nothing and is Change's error.
+type DirectoryPlan func(locked []domain.User) ([]DirectoryWrite, []kernel.AuditEntry, error)
+
+// DirectoryRepository stores the changes an identity provider makes through SCIM. Each method is
+// one transaction with its audit records.
+type DirectoryRepository interface {
+	// Provision creates the person with in.Sub (kind person, role member, groups {}, last login
+	// null, directory-managed, directory_active and disabled from in.Active, groups marked as the
+	// directory's: DirectoryGroupsSet) or links the existing
+	// person with that exact sub by domain.PlanDirectoryLink (directory-managed; a disabled person
+	// becomes blocked, so the directory never lifts what an admin did; in.Active applied, and a link
+	// that disables runs the whole disable, as Change does, under the last-admin guard: the person
+	// and every active admin locked in id order, domain.CodeLastAdmin when it would leave none); a
+	// person linked already is returned as stored. A service account's sub is a
+	// domain.CodeServiceAccount refusal. audit is called with what was stored when it created or linked.
+	Provision(ctx context.Context, in NewDirectoryPerson, audit AuditFor[ProvisionedPerson]) (ProvisionedPerson, error)
+	// Change locks, in id order and for no key update, the people of ids (persons only; unknown ids and
+	// service accounts are not among them) and, with guard, every active admin (enabled, unblocked,
+	// not suspended), so two concurrent changes judge the last-admin guard one after the other;
+	// then it calls plan with the locked rows and writes what plan returns, with its audit
+	// records. A disable's tokens are revoked at now; its identity.user_disabled event has no by.
+	Change(ctx context.Context, ids []string, guard bool, now time.Time, plan DirectoryPlan) error
+	// SetBlocked sets or lifts an admin's block on the directory-managed person id by
+	// domain.PlanBlock, with the person's row locked: a block that disables runs the whole disable
+	// (sessions, links, tokens revoked at now, OAuth grants, the identity.user_disabled event with
+	// by), lifting it leaves a person the directory deactivated disabled. The audit records are
+	// written in the same transaction. found is false, and nothing is written, when id is not a
+	// directory-managed person.
+	SetBlocked(ctx context.Context, id string, blocked bool, by string, now time.Time, audit []kernel.AuditEntry) (found bool, err error)
+	// Unlink drops the directory's mark of the person id in one statement: not directory-managed,
+	// not blocked, directory_active true, DirectoryGroupsSet false, Disabled as it is (the state folds into the ordinary
+	// flag), with the audit records in its transaction. found is false, and nothing is written, when
+	// id is not a directory-managed person.
+	Unlink(ctx context.Context, id string, audit []kernel.AuditEntry) (found bool, err error)
 }
 
 // TokenRepository stores API tokens.
@@ -340,6 +432,46 @@ type OAuthClient struct {
 	// LastGrantedAt is the last time a person allowed it; nil: never (Prune removes it after
 	// domain.UnusedClientTTL).
 	LastGrantedAt *time.Time
+	// MetadataURL is set for a client known by its client ID metadata document: its client_id is
+	// that URL, never ID. "" for a dynamically registered client.
+	MetadataURL string
+	// MetadataFetchedAt and MetadataMaxAge are when the document was last fetched and how long it
+	// stays fresh (domain.MetadataMaxAge); zero for a registered client.
+	MetadataFetchedAt time.Time
+	MetadataMaxAge    time.Duration
+}
+
+// ExternalID is the client_id the client presents: its metadata URL, else its id.
+func (c OAuthClient) ExternalID() string {
+	if c.MetadataURL != "" {
+		return c.MetadataURL
+	}
+	return c.ID
+}
+
+// FetchedMetadata is a client ID metadata document as fetched: its body and Cache-Control header.
+type FetchedMetadata struct {
+	Body         []byte
+	CacheControl string
+}
+
+// Logger is where the module writes the operator-facing records it does not return (an unusable
+// client metadata document). *slog.Logger satisfies it.
+type Logger interface {
+	Warn(msg string, args ...any)
+}
+
+// FetchError is a failed fetch of a metadata document; Reason is a label (denied_address, timeout,
+// status, content_type, too_large, transport), never the URL, an address or the body.
+type FetchError struct{ Reason string }
+
+func (e FetchError) Error() string { return "client metadata fetch failed: " + e.Reason }
+
+// ClientMetadataFetcher fetches a client ID metadata document (identity's only outbound call to an
+// address an anonymous caller names): never to a private address, no proxy, no redirects, bounded
+// in time and size. Any failure is an error.
+type ClientMetadataFetcher interface {
+	Fetch(ctx context.Context, url string) (FetchedMetadata, error)
 }
 
 // OAuthRequest is a started authorization (/oauth/authorize) waiting for the person's decision,
@@ -438,8 +570,14 @@ type GrantSummary struct {
 type OAuthStore interface {
 	// RegisterClient stores a registered client and returns its id.
 	RegisterClient(ctx context.Context, c domain.ClientRegistration) (clientID string, err error)
-	// FindClient returns nil for an unknown (or malformed) id.
+	// FindClient returns nil for an unknown (or malformed) id. It finds a metadata-document client
+	// by its id too: callers that read a client_id from outside refuse one (registeredClient).
 	FindClient(ctx context.Context, id string) (*OAuthClient, error)
+	// FindClientByMetadataURL returns the client of a metadata document URL; nil when none.
+	FindClientByMetadataURL(ctx context.Context, url string) (*OAuthClient, error)
+	// UpsertMetadataClient stores a fetched document's client under its URL: a new row, or the
+	// row of that URL with its name, client URI, redirect URIs and fetch time replaced (its id kept).
+	UpsertMetadataClient(ctx context.Context, url string, reg domain.ClientRegistration, fetchedAt time.Time, maxAge time.Duration) (*OAuthClient, error)
 	// SaveRequest stores a started authorization under the SHA-256 of its id and, in the same
 	// statement, deletes the requests expired at now (never an unexpired one), so anonymous starts
 	// leave at most the starts of one AuthRequestTTL behind.
@@ -490,7 +628,12 @@ type OAuthStore interface {
 type Deps struct {
 	Users UserRepository
 	// Groups stores the local groups.
-	Groups        GroupRepository
+	Groups GroupRepository
+	// Directory stores what an identity provider changes through SCIM.
+	Directory DirectoryRepository
+	// DirectoryMode is whether the identity provider owns the people it linked (domain.IDPOwns);
+	// shared by every copy of Deps, so switching it on reaches them all. Nil: off.
+	DirectoryMode *DirectoryMode
 	Tokens        TokenRepository
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
@@ -509,8 +652,18 @@ type Deps struct {
 	// OAuthIssuer is the authorization server's issuer, <PUBLIC_URL>: the iss of every
 	// authorization response (RFC 9207).
 	OAuthIssuer string
-	// RegisterLimiter counts client registrations per client IP (every one, not only failures).
+	// RegisterLimiter counts client registrations per client IP (every one, not only failures), and
+	// every fetch of a client ID metadata document.
 	RegisterLimiter RateLimiter
+	// OAuthCIMD is MCP_OAUTH_CIMD=on with OAuth on: a client_id may be the URL of a client ID
+	// metadata document. Off, such a client_id is unknown everywhere.
+	OAuthCIMD bool
+	// ClientMetadata fetches client ID metadata documents; nil: none is fetched.
+	ClientMetadata ClientMetadataFetcher
+	// CIMDURLLimiter allows one fetch per document URL per minute (in memory, per process).
+	CIMDURLLimiter RateLimiter
+	// Logger receives the one warn record of an unusable client metadata document; may be nil.
+	Logger Logger
 	// TokenEndpointLimiter counts failed token requests per client IP.
 	TokenEndpointLimiter RateLimiter
 	OIDC                 OIDCProvider

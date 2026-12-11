@@ -76,7 +76,7 @@ func TestClassicInitializeNegotiatesTheRevision(t *testing.T) {
 	}
 	// No params at all: the latest classic revision.
 	// Without params it is no initialization request: the in-band error is the zod issues.
-	if r := e.post(t, aliceToken, rpcBody(1, "initialize", nil)); r.status != 200 || r.msg.Error == nil || r.msg.Error.Code != -32603 ||
+	if r := e.post(t, aliceToken, rpcBody(1, "initialize", nil)); r.status != 200 || r.msg.Error == nil || r.msg.Error.Code != -32602 ||
 		r.msg.Error.Message != "[\n  {\n    \"expected\": \"object\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\"\n    ],\n    \"message\": \"Invalid input: expected object, received undefined\"\n  }\n]" {
 		t.Errorf("initialize without params: %.300s", r.body)
 	}

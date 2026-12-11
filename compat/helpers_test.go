@@ -401,6 +401,52 @@ func recordsFrom(recs []map[string]any, level string) []map[string]any {
 	})
 }
 
+// afterRestartLimit bounds a wait for what a restarted app does at start once it may: its first-start
+// records and its jobs' at-start runs. A restart in the harness kills the old container, so an image
+// whose replicas share a leader lease starts them only once the dead holder's lease has lapsed (up
+// to 15 s), then runs them; the reference does them at once. A bound, not an expectation.
+const afterRestartLimit = 45 * time.Second
+
+// awaitLogRecords polls the app log until match holds for at least one record (afterRestartLimit at
+// most) and returns the records then: the records a restarted app writes once it leads.
+func awaitLogRecords(t *testing.T, s *harness.Stack, what string, match func(map[string]any) bool) []map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	harness.EventuallyWithin(t, what, afterRestartLimit, func() bool {
+		recs, _ = logRecords(t, s.Logs(t))
+		for _, r := range recs {
+			if match(r) {
+				return true
+			}
+		}
+		return false
+	})
+	return recs
+}
+
+// plantAtStartMarker plants, before a restart, a delivered outbox row older than the outbox
+// retention (7 days; columns of 0001_platform.sql, so every image takes it) and returns a wait for
+// its deletion. The deletion is the at-start run of the outbox-retention job, which both the
+// reference and this tree start only after FirstStart: once the wait returns, FirstStart's records
+// are in the log, so an absence check that follows checks something. The wait is bounded by
+// afterRestartLimit and logs how long after the restarted app answered the row went.
+func plantAtStartMarker(t *testing.T, s *harness.Stack) (awaitAtStartJobsRan func()) {
+	t.Helper()
+	var id int64
+	if err := s.DB.QueryRow(t.Context(), `insert into platform.outbox (type, payload, processed_at)
+		values ('compat.at_start_marker', '{}', now() - interval '8 days') returning id`).Scan(&id); err != nil {
+		t.Fatalf("planting the at-start marker: %v", err)
+	}
+	return func() {
+		t.Helper()
+		healthyAt := time.Now()
+		harness.EventuallyWithin(t, "the at-start jobs after the restart (the planted outbox row pruned)", afterRestartLimit, func() bool {
+			return countSQL(t, s, "select count(*) from platform.outbox where id = $1", id) == 0
+		})
+		t.Logf("at-start jobs ran %s after the restarted app answered", time.Since(healthyAt).Round(100*time.Millisecond))
+	}
+}
+
 // logCountFrom counts the records of the whole app log at level or higher.
 func logCountFrom(t *testing.T, s *harness.Stack, level string) int {
 	t.Helper()

@@ -57,14 +57,18 @@ type fakeLimiter struct {
 	RetryAfter int
 	// LockNow makes every hit report that it locked the key.
 	LockNow bool
-	Hits    []string
+	// Err makes every hit fail (a shared limiter's store is down); nothing is counted.
+	Err  error
+	Hits []string
 }
 
-func (l *fakeLimiter) Hit(key string) (bool, int, bool) {
+func (l *fakeLimiter) Hit(_ context.Context, key string) (bool, int, bool, error) {
+	if l.Err != nil {
+		return false, 0, false, l.Err
+	}
 	l.Hits = append(l.Hits, key)
-	return !l.Deny, l.RetryAfter, l.LockNow
+	return !l.Deny, l.RetryAfter, l.LockNow, nil
 }
-func (l *fakeLimiter) Check(string) (bool, int) { return !l.Deny, l.RetryAfter }
 
 type fakeHasher struct{}
 
@@ -228,6 +232,16 @@ func (r fakeUsers) FindByID(_ context.Context, id string) (*domain.User, error) 
 	return nil, nil
 }
 
+func (r fakeUsers) FindByIDs(_ context.Context, ids []string) ([]domain.User, error) {
+	out := []domain.User{}
+	for _, u := range r.s.users {
+		if slices.Contains(ids, u.ID) {
+			out = append(out, *u)
+		}
+	}
+	return out, nil
+}
+
 func (r fakeUsers) FindBySub(_ context.Context, sub string) (*domain.User, error) {
 	for _, u := range r.s.users {
 		if u.OIDCSub == sub {
@@ -247,10 +261,20 @@ func (r fakeUsers) UpsertFromLogin(_ context.Context, in app.UpsertLogin, audit 
 				return app.UpsertedUser{}, domain.Err(domain.CodeServiceAccount, `"`+in.Claims.Sub+`" is a service account, not a person`)
 			}
 			next := *u
-			next.Name, next.Email, next.Role = in.Claims.Name, in.Claims.Email, in.Role
-			next.Groups = slices.Clone(in.Claims.Groups)
+			// As the store's upsert: what the directory owns of a person it owns (the mode on) stays.
+			// The name and email are the provider's from the link on; the groups, the role and the
+			// suspension only once the directory has set the groups (DirectoryGroupsSet).
+			next.Role = in.Role
+			if !in.DirectoryMode || !u.DirectoryManaged {
+				next.Name, next.Email = in.Claims.Name, in.Claims.Email
+			}
+			if in.DirectoryMode && u.DirectoryManaged && u.DirectoryGroupsSet {
+				next.Role = domain.DirectoryRole(u.Groups, domain.GroupPolicy{AdminGroup: in.AdminGroup})
+			} else {
+				next.Groups = slices.Clone(in.Claims.Groups)
+				next.AccessSuspendedAt = nil
+			}
 			next.LastLoginAt = &at
-			next.AccessSuspendedAt = nil
 			if err := r.s.commit("users.upsertFromLogin", auditOf(audit, app.UpsertedUser{User: next})); err != nil {
 				return app.UpsertedUser{}, err
 			}
@@ -289,7 +313,7 @@ func (r fakeUsers) CountEnabledPeople(context.Context) (int, error) {
 	return n, nil
 }
 
-func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audit []kernel.AuditEntry) (bool, error) {
+func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled, directoryMode bool, audit []kernel.AuditEntry) (bool, error) {
 	u := r.s.userByID(id)
 	if u == nil {
 		return false, nil
@@ -297,7 +321,20 @@ func (r fakeUsers) SetDisabled(_ context.Context, id string, disabled bool, audi
 	if err := r.s.commit("users.setDisabled", audit); err != nil {
 		return false, err
 	}
-	u.Disabled = disabled
+	// As the store's statement: a linked person's flag is their block with the mode on; with it off
+	// enabling also clears the directory's deactivation.
+	switch {
+	case u.DirectoryManaged && directoryMode:
+		u.Blocked = disabled
+		u.Disabled = domain.EffectiveDisabled(disabled, u.DirectoryActive)
+	case u.DirectoryManaged:
+		u.Blocked, u.Disabled = disabled, disabled
+		if !disabled {
+			u.DirectoryActive = true
+		}
+	default:
+		u.Disabled = disabled
+	}
 	r.s.calls = append(r.s.calls, "users.setDisabled")
 	return true, nil
 }
@@ -316,6 +353,27 @@ func (r fakeUsers) SetGroups(_ context.Context, id string, groups []string, audi
 	return true, nil
 }
 
+// Rekey changes a person's sub as the store's update does: a sub any row holds is ErrSubTaken.
+func (r fakeUsers) Rekey(_ context.Context, from, to string, audit []kernel.AuditEntry) (bool, error) {
+	var target *domain.User
+	for _, u := range r.s.users {
+		if u.OIDCSub == to {
+			return false, app.ErrSubTaken
+		}
+		if u.OIDCSub == from && u.Kind != domain.KindService {
+			target = u
+		}
+	}
+	if target == nil {
+		return false, nil
+	}
+	if err := r.s.commit("users.rekey", audit); err != nil {
+		return false, err
+	}
+	target.OIDCSub = to
+	return true, nil
+}
+
 // DisableTx is the one transaction of disabling: the flag, sessions, links, live tokens, the event
 // and the audit records.
 func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, audit []kernel.AuditEntry) (bool, error) {
@@ -331,7 +389,8 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, au
 	}
 	r.s.calls = append(r.s.calls, "users.disableTx")
 	r.s.disables = append(r.s.disables, disableCall{userID: id, by: by, at: now})
-	u.Disabled = true
+	// As the store's statement: a linked person is blocked too, so the directory never lifts it.
+	u.Disabled, u.Blocked = true, u.Blocked || u.DirectoryManaged
 	for k, sess := range r.s.sessions {
 		if sess.UserID == id {
 			delete(r.s.sessions, k)
@@ -351,13 +410,15 @@ func (r fakeUsers) DisableTx(_ context.Context, id, by string, now time.Time, au
 	return true, nil
 }
 
-func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+func (r fakeUsers) TouchLastLogin(_ context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	if err := r.s.commit("users.touchLastLogin", audit); err != nil {
 		return err
 	}
 	if u := r.s.userByID(id); u != nil {
 		u.LastLoginAt = &at
-		u.AccessSuspendedAt = nil
+		if !directoryMode || !u.DirectoryManaged || !u.DirectoryGroupsSet {
+			u.AccessSuspendedAt = nil
+		}
 	}
 	return nil
 }
@@ -669,10 +730,11 @@ func newFixture() *fixture {
 		Random:        &fakeRandom{},
 	}
 	f.Deps = app.Deps{ //nolint:gosec // G101: TokensURL is a page address of a fake, not a credential
-		Users: fakeUsers{st}, Groups: fakeGroups{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
+		Users: fakeUsers{st}, Groups: fakeGroups{st}, Directory: fakeDirectory{st}, Tokens: fakeTokens{st}, Sessions: fakeSessions{st},
 		PendingLogins: fakePending{st}, LoginLinks: fakeLinks{st}, OIDC: f.OIDC,
-		Policy: domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
-		Hasher: fakeHasher{}, Random: f.Random,
+		DirectoryMode: &app.DirectoryMode{},
+		Policy:        domain.GroupPolicy{LoginGroup: "mcp-users", AdminGroup: "mcp-admins"},
+		Hasher:        fakeHasher{}, Random: f.Random,
 		TokenLimiter: f.TokenLimiter, LinkLimiter: f.LinkLimiter, CallbackLimiter: f.CallbackLimit,
 		Audit: f.Audit, Clock: f.Clock,
 		TokenMaxDays: domain.DefaultTokenMaxDays, TokensURL: "https://mcp.example/tokens",
@@ -680,3 +742,6 @@ func newFixture() *fixture {
 	st.audit = f.Audit
 	return f
 }
+
+// directoryModeOn switches the fixture's directory mode on, as the scim extension does.
+func (f *fixture) directoryModeOn() *fixture { f.Deps.DirectoryMode.Enable(); return f }

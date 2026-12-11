@@ -79,12 +79,34 @@ func cliGolden(t *testing.T, s *harness.Stack, name string, r harness.CLIResult,
 	harness.Golden(t, "cli/"+name+".txt", cliRender(s, r, subs...))
 }
 
-// cliExpectUsage checks that a bad invocation printed the usage after its error line, and nothing
-// on stdout.
-func cliExpectUsage(t *testing.T, what string, r harness.CLIResult) {
+// cliEveryCommandHint is the line that ends one command's usage under cli-own-usage.
+const cliEveryCommandHint = `Run "mcp-registry help" to see every command.`
+
+// cliExpectUsage checks that a bad invocation of the known command cmd printed the usage after its
+// error line, and nothing on stdout. The reference prints the usage of every command; under
+// cli-own-usage only cmd's own usage and the hint line follow.
+func cliExpectUsage(t *testing.T, s *harness.Stack, cmd, what string, r harness.CLIResult) {
 	t.Helper()
 	if r.Code != 2 || r.Stdout != "" || !strings.HasPrefix(r.Stderr, "error: ") || !strings.Contains(r.Stderr, "\nUsage: ") {
 		t.Fatalf("%s: want exit 2, an error line and the usage: %v", what, r)
+	}
+	if s.Fixed(harness.DevCLIOwnUsage) {
+		if !strings.Contains(r.Stderr, "\n  "+cmd+"\n") && !strings.Contains(r.Stderr, "\n  "+cmd+" ") {
+			t.Errorf("%s: the usage does not name %s: %v", what, cmd, r)
+		}
+		if !strings.HasSuffix(r.Stderr, "\n"+cliEveryCommandHint+"\n") {
+			t.Errorf("%s: the usage does not end with the hint line: %v", what, r)
+		}
+		absent := 0
+		for _, c := range cliCommands {
+			if c != cmd && !strings.Contains(r.Stderr, c) {
+				absent++
+			}
+		}
+		if absent == 0 {
+			t.Errorf("%s: the usage names every command, want only %s: %v", what, cmd, r)
+		}
+		return
 	}
 	for _, c := range cliCommands {
 		if !strings.Contains(r.Stderr, c) {

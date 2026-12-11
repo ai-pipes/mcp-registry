@@ -33,8 +33,9 @@ package compat_test
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
-//     which is pinned); schema_migrations and the key check are unchanged: this tree has no
-//     migration the last release lacks, so none is applied and the old image's tokens keep working
+//     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-6: the
+//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql and 0025_upstream_list_changed.sql, are added, nothing else),
+//     and the old image's tokens keep working
 //     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
 //     nothing else);
 //   - the other direction: a person, a token and a server created by the new image work;
@@ -128,7 +129,7 @@ func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 }
 
 // upgradeExpectSame compares what must not change with what the old image left.
-func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
+func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot, migrations []string) {
 	t.Helper()
 	if len(before.docs) == 0 {
 		t.Fatal("no documents were indexed before the swap: the comparison proves nothing")
@@ -157,12 +158,11 @@ func upgradeExpectSame(t *testing.T, before, after upgradeSnapshot) {
 	if after.quota != before.quota {
 		t.Errorf("gateway.quota changed:\nbefore\n%s\nafter\n%s", before.quota, after.quota)
 	}
-	// The enterprise image applies the first migration of its own set to a core database (and
-	// nothing to its own, the restart test): the journal gains exactly that name.
-	want := before.migrations
-	if harness.EE() && !slices.Contains(want, editionRow) {
-		want = append(slices.Clone(want), editionRow)
-		slices.Sort(want)
+	// The enterprise image applies its own set (every file of the tree's ee/migrations) to a core
+	// database (and nothing to its own, the restart test): the journal gains exactly those names.
+	want := migrations
+	if harness.EE() {
+		want = withEEMigrations(t, want)
 	}
 	if !slices.Equal(after.migrations, want) {
 		t.Errorf("schema_migrations: %v after, %v before, want %v", after.migrations, before.migrations, want)
@@ -275,10 +275,18 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaBefore := gwQuotaCount(t, s, member.id, shared.slug)
+	// Decided migrations-2-6: the new image applies the migrations of this tree the old database
+	// lacks (none on a restart).
+	wantMigrations := before.migrations
+	if s.Fixed(harness.DevMigrations26) {
+		wantMigrations = withTreeMigrations(t, before.migrations)
+	}
 
 	// ---- the swap ----
 	kept.keep(t, s)
+	atStartJobsRan := plantAtStartMarker(t, s) // on the source's database, before the swap
 	s.SwapImage(t, platformImage(), newCLI)
+	atStartJobsRan()
 
 	if n := logCountFrom(t, s, "error"); n != 0 {
 		t.Fatalf("%d error-level or fatal records in the log after the swap", n)
@@ -289,7 +297,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	// The app synchronises every server at start; wait for that and for the outbox before the
 	// index is compared.
-	harness.Eventually(t, "every server to be synchronised after the swap", func() bool {
+	harness.EventuallyWithin(t, "every server to be synchronised after the swap", afterRestartLimit, func() bool {
 		var n int
 		err := s.DB.QueryRow(t.Context(), `select count(*) from catalog.servers where last_sync_at is null or last_sync_at < $1::timestamptz`, swapAt).Scan(&n)
 		return err == nil && n == 0
@@ -301,7 +309,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 	}
 
 	after := upgradeTake(t, s, member.token)
-	upgradeExpectSame(t, before, after)
+	upgradeExpectSame(t, before, after, wantMigrations)
 	if n := countSQL(t, s, `select count(*) from search.documents where embedding is null`); n != 0 {
 		t.Errorf("%d documents without an embedding after the swap", n)
 	}

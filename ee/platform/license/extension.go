@@ -60,16 +60,24 @@ type licence struct {
 
 // parsed reads the configured key against keys; the clock and the seat count are the caller's.
 func parsed(cfg Config, keys map[string]ed25519.PublicKey) *licence {
-	c, err := Parse(cfg.Key, keys)
-	return &licence{claims: c, err: err, set: cfg.Key.IsSet()}
+	return fromLicense(Load(cfg, keys))
+}
+
+func fromLicense(v *License) *licence {
+	return &licence{claims: v.claims, err: v.err, set: v.set}
 }
 
 // Extension is the enterprise edition's licence module: `GET /api/license` (admins), the command
 // `license` and one start-up record. A missing or refused key never stops the server: it runs as
 // the core edition (in 2.5.0 the edition has no paid feature to switch off). Seats are enabled
-// people (identity's CountEnabledPeople); more than the licence grants only warns.
+// people who signed in (identity's CountEnabledPeople); more than the licence grants only warns.
 func Extension(cfg Config, keys map[string]ed25519.PublicKey) app.Extension {
-	l := parsed(cfg, keys)
+	return Load(cfg, keys).Extension()
+}
+
+// Extension is the licence module over this value (see the package-level Extension).
+func (v *License) Extension() app.Extension {
+	l := fromLicense(v)
 	return func(rt app.Runtime, core app.Core) app.Module {
 		bound := *l
 		bound.clock = rt.Clock
@@ -161,7 +169,7 @@ func (l *licence) command(ctx context.Context, cio app.CLIIO, args []string) err
 // logStart writes the start-up record: info `licence valid` with the customer and expiry; warn in
 // the grace (the licence still counts) with the end of the grace; otherwise warn
 // `licence <status>: running as the core edition` with the reason. While the licence counts, more
-// enabled people than seats is one more warn; a failed count is an error record without its text.
+// enabled people who signed in than seats is one more warn; a failed count is an error record without its text.
 func (l *licence) logStart(ctx context.Context, logger *slog.Logger) {
 	s := l.status()
 	exp := l.claims.ExpiresAt.Format(time.RFC3339)

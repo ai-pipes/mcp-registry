@@ -72,7 +72,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		k.Commands[0].Name != "rotate-secrets-key" || k.Commands[1].Name != "reset-key-check" {
 		t.Errorf("key module: %+v", k)
 	}
-	if len(got[0].Jobs) != 1 || got[0].Jobs[0].Every != 24*time.Hour || got[0].FirstStart == nil {
+	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
 	}
 }
@@ -388,5 +388,39 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 	// the closers: the catalog's upstream client, then the search module's embedder
 	if len(a.beforeServing) != 1 || len(a.closers) != 2 {
 		t.Errorf("beforeServing %d, closers %d", len(a.beforeServing), len(a.closers))
+	}
+}
+
+func TestAModulesReservedPathIsNeverTheShell(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<shell>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nav := func(path string) *http.Request {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept", "text/html")
+		return r
+	}
+	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	if w := do(plain, nav("/scim/v2/x")); w.Body.String() != "<shell>" {
+		t.Fatalf("unreserved /scim/v2/x: %d %q", w.Code, w.Body)
+	}
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, "/scim")
+	if w := do(h, nav("/scim/v2/x")); w.Code != 404 || strings.Contains(w.Body.String(), "<shell>") {
+		t.Errorf("reserved /scim/v2/x: %d %q", w.Code, w.Body)
+	}
+	if w := do(h, nav("/other")); w.Body.String() != "<shell>" {
+		t.Errorf("/other: %d %q", w.Code, w.Body)
+	}
+}
+
+func TestTwoModulesCannotReserveOnePath(t *testing.T) {
+	_, err := assemble([]Module{{Reserved: []string{"/scim"}}, {Reserved: []string{"/scim"}}})
+	if err == nil || err.Error() != "reserved path /scim is registered twice" {
+		t.Fatalf("err = %v", err)
+	}
+	a, err := assemble([]Module{{Reserved: []string{"/scim"}}, {Reserved: []string{"/other"}}})
+	if err != nil || len(a.reserved) != 2 {
+		t.Fatalf("%v %v", a.reserved, err)
 	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -25,14 +26,23 @@ type UserSummary struct {
 	Kind domain.Kind
 	// Sub is the OIDC subject of a person, the derived svc-... name of a service account.
 	Sub string
+	// DirectoryManaged is whether the identity provider owns the person now (domain.IDPOwns:
+	// linked through SCIM and the directory mode on).
+	DirectoryManaged bool
+	// Linked is whether the person carries the directory's mark, whatever the mode (an admin may
+	// unlink them).
+	Linked bool
+	// Blocked is whether an admin blocked a directory-managed person (the directory cannot lift it).
+	Blocked bool
 }
 
-// summaryOf is the admin's view of u.
-func summaryOf(u domain.User) UserSummary {
+// summaryOf is the admin's view of u under the directory mode of deps.
+func summaryOf(deps Deps, u domain.User) UserSummary {
 	return UserSummary{
 		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
 		Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
+		DirectoryManaged: deps.idpOwns(&u), Linked: u.DirectoryManaged, Blocked: u.Blocked,
 	}
 }
 
@@ -58,7 +68,7 @@ func ListUsers(ctx context.Context, deps Deps, principal domain.Principal) ([]Us
 	}
 	out := make([]UserSummary, 0, len(rows))
 	for _, u := range rows {
-		out = append(out, summaryOf(u))
+		out = append(out, summaryOf(deps, u))
 	}
 	return out, nil
 }
@@ -75,10 +85,22 @@ type SetDisabledInput struct {
 // identity.user_disabled written to the outbox, on which connections deletes the person's
 // connections. Enabling restores nothing. The record user.disable is written in the transaction
 // of the change, even when nothing changed (disabling a disabled person writes the event again;
-// its handler is idempotent); an unknown person writes neither.
+// its handler is idempotent); an unknown person writes neither. For a person the identity
+// provider owns (domain.IDPOwns) it is the admin's block instead (setBlocked): being enabled is the
+// directory's, the block is the admin's own lock on top of it. With the directory mode off a linked
+// person is enabled and disabled as anyone, and enabling also clears the directory's deactivation.
+// Disabling a linked person in either mode keeps them blocked once the mode is on again
+// (DisableTx), so the directory does not lift what the admin did.
 func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 	if denied := domain.DisableDenial(in.Principal, in.UserID, in.Disabled); denied != nil {
 		return denied
+	}
+	target, err := deps.Users.FindByID(ctx, in.UserID)
+	if err != nil {
+		return err
+	}
+	if deps.idpOwns(target) {
+		return setBlocked(ctx, deps, in)
 	}
 	audit := []kernel.AuditEntry{{
 		ActorID: ptr(in.Principal.UserID),
@@ -87,17 +109,36 @@ func SetDisabled(ctx context.Context, deps Deps, in SetDisabledInput) error {
 		Meta:    map[string]any{"disabled": in.Disabled},
 	}}
 	var found bool
-	var err error
 	if in.Disabled {
 		found, err = deps.Users.DisableTx(ctx, in.UserID, in.Principal.UserID, deps.Clock.Now(), audit)
 	} else {
-		found, err = deps.Users.SetDisabled(ctx, in.UserID, false, audit)
+		found, err = deps.Users.SetDisabled(ctx, in.UserID, false, deps.DirectoryMode.On(), audit)
 	}
 	if err != nil {
 		return err
 	}
 	if !found {
 		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	return nil
+}
+
+// setBlocked blocks (in.Disabled) or unblocks a directory-managed person: user.block or
+// user.unblock by the admin, in the transaction of the change. A block of a person the directory
+// already deactivated ends nothing more; an unblock leaves them disabled until the directory
+// activates them.
+func setBlocked(ctx context.Context, deps Deps, in SetDisabledInput) error {
+	action := "user.unblock"
+	if in.Disabled {
+		action = "user.block"
+	}
+	audit := []kernel.AuditEntry{{ActorID: ptr(in.Principal.UserID), Action: action, Target: ptr(in.UserID)}}
+	found, err := deps.Directory.SetBlocked(ctx, in.UserID, in.Disabled, in.Principal.UserID, deps.Clock.Now(), audit)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errUserNotFound()
 	}
 	return nil
 }
@@ -112,8 +153,8 @@ func IsUserEnabled(ctx context.Context, deps Deps, userID string) (bool, error) 
 	return u != nil && !u.Disabled, nil
 }
 
-// CountEnabledPeople is the number of seats in use for the enterprise licence: enabled people,
-// service accounts left out (domain.TakesASeat).
+// CountEnabledPeople is the number of seats in use for the enterprise licence: enabled people who
+// signed in at least once, service accounts left out (domain.TakesASeat).
 func CountEnabledPeople(ctx context.Context, deps Deps) (int, error) {
 	return deps.Users.CountEnabledPeople(ctx)
 }
@@ -177,7 +218,10 @@ type ProvisionResult struct {
 // ProvisionUser is operator provisioning (CLI): it creates the person as their first OIDC login
 // would, with the login group or, with RoleAdmin, the admin group. It is idempotent by sub: an
 // existing person keeps their id, email and other groups, and a disabled person stays disabled. The
-// sub of a service account is refused (service_account).
+// sub of a service account is refused (service_account). For a person the identity provider owns
+// (domain.IDPOwns) a role flag is refused (directory_managed) and nothing the provider owns is
+// changed (the upsert keeps name, email, groups and the suspension; the role is the one the current
+// policy gives the stored groups).
 // Like the first login it stamps last_login_at with now, for an existing person too. Then the
 // person joins in.LocalGroups (joinLocalGroups); a bad group name is refused before anything is
 // written.
@@ -198,26 +242,38 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 	if domain.IsServiceAccount(existing) {
 		return ProvisionResult{}, domain.Err(domain.CodeServiceAccount, `"`+sub+`" is a service account, not a person`)
 	}
+	// The role of a directory-managed person follows the provider's groups: a role flag is refused,
+	// without one the person is stamped as signed in and joins the local groups (the admin's).
+	owned := deps.idpOwns(existing)
+	if owned && in.Role != RoleKeep {
+		return ProvisionResult{}, domain.ErrDirectoryManaged()
+	}
 	if existing != nil && existing.Disabled {
 		return ProvisionResult{}, domain.Err(domain.CodeDisabled, "account is disabled")
 	}
 	groups, role := domain.PlanProvision(existing, in.Role, deps.Policy)
+	if owned {
+		// The role follows the directory's groups under the current policy, as at a sign-in.
+		role = domain.DirectoryRole(existing.Groups, deps.Policy)
+	}
 	var email *string
 	if existing != nil {
 		email = existing.Email
 	}
 	created := existing == nil
 	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{
-		Claims: domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
-		Role:   role,
-		At:     deps.Clock.Now(),
+		Claims:        domain.OIDCClaims{Sub: sub, Name: name, Email: email, Groups: groups},
+		Role:          role,
+		AdminGroup:    deps.Policy.AdminGroup,
+		At:            deps.Clock.Now(),
+		DirectoryMode: deps.DirectoryMode.On(),
 	}, func(stored UpsertedUser) []kernel.AuditEntry {
 		// The upsert cleared a suspension a refused sign-in set: recorded as a sign-in's lift is.
 		return withRestored([]kernel.AuditEntry{{
 			Action: "user.provision",
 			Target: ptr(stored.User.ID),
-			Meta:   map[string]any{"via": viaCLI, "role": string(role), "created": created},
-		}}, existing, viaCLI)
+			Meta:   map[string]any{"via": viaCLI, "role": string(stored.User.Role), "created": created},
+		}}, liftable(deps, existing), viaCLI)
 	})
 	if err != nil {
 		return ProvisionResult{}, err
@@ -226,6 +282,48 @@ func ProvisionUser(ctx context.Context, deps Deps, in ProvisionInput) (Provision
 		return ProvisionResult{}, err
 	}
 	return ProvisionResult{ID: stored.User.ID, Role: stored.User.Role, Created: created}, nil
+}
+
+// RekeyUser changes the sub of an existing person from from to to (the operator's `rekey-user`,
+// for a person created under one subject whose provider now sends another, such as Entra's oid
+// instead of sub). Both are trimmed and must differ and be non-blank (invalid_input); the row id
+// stays, so sessions, tokens, connections and memberships follow. An unknown from is not_found, a
+// service account service_account, a to any row holds conflict (the write itself decides, so two
+// concurrent rekeys cannot both win). A directory-managed person may be rekeyed: the admin's.
+// Audit user.rekey {from, to, via: cli} goes with the write.
+func RekeyUser(ctx context.Context, deps Deps, from, to string) error {
+	from, to = kernel.JSTrim(from), kernel.JSTrim(to)
+	if from == "" || to == "" {
+		return domain.Err(domain.CodeInvalidInput, "from and to must not be blank")
+	}
+	if from == to {
+		return domain.Err(domain.CodeInvalidInput, "from and to must differ")
+	}
+	user, err := deps.Users.FindBySub(ctx, from)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	if domain.IsServiceAccount(user) {
+		return domain.Err(domain.CodeServiceAccount, `"`+from+`" is a service account, not a person`)
+	}
+	found, err := deps.Users.Rekey(ctx, from, to, []kernel.AuditEntry{{
+		Action: "user.rekey",
+		Target: ptr(user.ID),
+		Meta:   map[string]any{"from": from, "to": to, "via": viaCLI},
+	}})
+	if errors.Is(err, ErrSubTaken) {
+		return domain.Err(domain.CodeSubTaken, "the sub "+to+" is already in use")
+	}
+	if err != nil {
+		return err
+	}
+	if !found {
+		return domain.Err(domain.CodeNotFound, "user not found")
+	}
+	return nil
 }
 
 // ActAs is the principal of an enabled person, for operator commands (CLI) run on their behalf.

@@ -58,6 +58,7 @@ export const strings = {
       // The sub of the name is taken: by a service account, or by a person.
       service_account_exists: 'This name is already in use. Choose another.',
       group_exists: 'A group with this name already exists.',
+      directory_managed: 'Managed by the identity provider: change it there.',
     } as Record<string, string>,
   },
   login: {
@@ -85,6 +86,9 @@ export const strings = {
       invalid_state: 'The sign-in attempt expired or was interrupted. Try signing in again.',
       not_allowed: 'Your account is not in a group that is allowed to sign in.',
       disabled: 'Your account has been disabled by an administrator.',
+      // POST /api/auth/link answers forbidden when the identity provider (SCIM) suspended the person.
+      forbidden:
+        'Your access is suspended by your identity provider. Ask your administrator to restore your groups there.',
       idp_unavailable: 'The sign-in provider is unavailable. Try again later.',
       invalid_link: 'This sign-in link is invalid, expired or already used. Create a new one.',
       rate_limited: 'Too many failed sign-in attempts. Wait a minute and try again.',
@@ -157,6 +161,10 @@ export const strings = {
     consentFallbackTitle: 'Connect a client',
     site: 'Site',
     redirectsTo: (host: string) => `After you decide, you will be sent to ${host}.`,
+    clientHost: (host: string) =>
+      `This client identifies itself as ${host}: it is described by a document on that site.`,
+    loopbackWarning: (host: string) =>
+      `The sign-in returns to an app on your computer, not to ${host}. Allow it only if you started this connection yourself, from an app you trust.`,
     signedInAs: (name: string) => `Signed in as ${name}`,
     scope: 'Use the tools of this gateway on your behalf',
     allow: 'Allow',
@@ -170,7 +178,8 @@ export const strings = {
     errors: {
       invalid_request:
         'The request from the client is malformed. Reconnect it from your MCP client.',
-      invalid_client: 'This client is not registered here. Reconnect it from your MCP client.',
+      invalid_client:
+        'This client is not registered here, or its metadata document could not be used. Reconnect it from your MCP client.',
       invalid_redirect_uri:
         'The client asked to return to an address it did not register. Reconnect it from your MCP client.',
       server_error: 'The gateway could not process the request. Try again in a moment.',
@@ -264,6 +273,7 @@ export const strings = {
     syncResult: (added: number, changed: number, removed: number) =>
       `Added ${added}, changed ${changed}, removed ${removed}`,
     syncErrorTitle: 'Last sync error',
+    protocolLabel: 'MCP protocol',
     syncErrorFailed: 'Sync failed',
     enable: 'Enable',
     disable: 'Disable',
@@ -367,6 +377,24 @@ export const strings = {
       'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
     disabledToast: 'User disabled',
     enabledToast: 'User enabled',
+    subTitle: 'Subject (sub)',
+    managedByIdp: 'Managed by IdP',
+    managedByIdpHint:
+      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there.',
+    blocked: 'Blocked',
+    block: 'Block',
+    unblock: 'Unblock',
+    blockTitle: (name: string) => `Block user "${name}"?`,
+    blockDescription:
+      'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
+    blockedToast: 'User blocked',
+    unblockedToast: 'User unblocked',
+    unlink: 'Unlink from identity provider',
+    unlinkConfirm: 'Unlink',
+    unlinkTitle: (name: string) => `Unlink ${name} from the identity provider?`,
+    unlinkDescription:
+      'The gateway will manage this person from now on; if the identity provider provisions them again they are linked again.',
+    unlinkedToast: 'Unlinked',
   },
   people: {
     placeholder: 'Search by name',
@@ -478,6 +506,9 @@ export const strings = {
       'denied:quota': 'Denied: quota',
       'denied:needs_connection': 'Denied: not connected',
       'denied:expired': 'Denied: connection expired',
+      input_required: 'Waiting for input',
+      task: 'Task started',
+      cancelled: 'Task cancelled',
     } as Record<string, string>,
   },
   audit: {
@@ -498,6 +529,8 @@ export const strings = {
     via: {
       session: 'Web session',
       token: 'API token',
+      oauth: 'MCP client (OAuth)',
+      scim: 'SCIM',
       cli: 'CLI',
       scheduler: 'Scheduler',
       system: 'System',

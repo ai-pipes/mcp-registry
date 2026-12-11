@@ -11,6 +11,7 @@ import (
 type Adapters struct {
 	Users           app.UserRepository
 	Groups          app.GroupRepository
+	Directory       app.DirectoryRepository
 	Tokens          app.TokenRepository
 	Sessions        app.SessionRepository
 	PendingLogins   app.PendingLoginRepository
@@ -25,11 +26,15 @@ type Adapters struct {
 	TokenLockAuditLimiter app.RateLimiter
 	// OAuthRegisterLimiter counts OAuth client registrations per client address (every one).
 	OAuthRegisterLimiter app.RateLimiter
+	// CIMDURLLimiter allows one fetch of a client ID metadata document per URL and minute.
+	CIMDURLLimiter app.RateLimiter
 	// OAuthTokenLimiter counts failed requests to the OAuth token endpoint per client address.
 	OAuthTokenLimiter app.RateLimiter
 }
 
-// NewPg builds the adapters on one pool, with the limiters set up as v1.0.1:apps/server/src/modules/identity/infrastructure/compose.ts does: token checks
+// NewPg builds the adapters on one pool. The limiters of token checks, link attempts and failed OAuth
+// token requests count in identity.rate_limits (shared by every replica); the others stay in memory.
+// Their numbers are those of v1.0.1:apps/server/src/modules/identity/infrastructure/compose.ts does: token checks
 // 30 per 60 s (lock 60 s), link attempts 10 per 60 s (lock 60 s), failed callbacks 20 per 60 s (lock 60 s);
 // recorded token lockouts 60 per 60 s over all addresses (domain.TokenLockAuditLimit); OAuth client
 // registrations 20 per 60 s and failed OAuth token requests 30 per 60 s per address (lock 60 s).
@@ -39,6 +44,7 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 	return Adapters{
 		Users:           &pgUserRepository{pool},
 		Groups:          &pgGroupRepository{pool},
+		Directory:       &pgDirectoryRepository{pool},
 		Tokens:          &pgTokenRepository{pool},
 		Sessions:        &pgSessionRepository{pool: pool, batch: kernel.RetentionBatch},
 		PendingLogins:   &pgPendingLoginRepository{pool},
@@ -46,12 +52,13 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 		OAuth:           &pgOAuthStore{pool: pool, batch: kernel.RetentionBatch},
 		Hasher:          NewSHA256Hasher(),
 		Random:          NewCryptoRandom(),
-		TokenLimiter:    NewLimiter(30, 60, 60, clock),
-		LinkLimiter:     NewLimiter(10, 60, 60, clock),
+		TokenLimiter:    NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, clock),
+		LinkLimiter:     NewPgLimiter(pool, kernel.LimiterLinkLogin, linkLoginRule, clock),
 		CallbackLimiter: NewLimiter(domain.FailedCallbackAuditLimit, domain.FailedCallbackWindowSec, domain.FailedCallbackWindowSec, clock),
 		TokenLockAuditLimiter: NewLimiter(domain.TokenLockAuditLimit, domain.TokenLockAuditWindowSec,
 			domain.TokenLockAuditWindowSec, clock),
 		OAuthRegisterLimiter: NewLimiter(20, 60, 60, clock),
-		OAuthTokenLimiter:    NewLimiter(30, 60, 60, clock),
+		CIMDURLLimiter:       NewLimiter(1, 60, 60, clock),
+		OAuthTokenLimiter:    NewPgLimiter(pool, kernel.LimiterOAuthToken, oauthTokenRule, clock),
 	}
 }

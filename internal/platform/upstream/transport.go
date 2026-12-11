@@ -1,9 +1,12 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -24,11 +27,22 @@ type operation struct {
 	cancel  context.CancelFunc
 	headers kernel.UpstreamHeaders
 	limit   int64
+	// trace is the W3C trace context the operation forwards (a call's; zero for a sync): the
+	// traceparent and tracestate headers on every request, after the target's (design Part F).
+	trace kernel.TraceContext
 
 	bytes        atomic.Int64
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
-	protocol     atomic.Pointer[string]
+	protocol     atomic.Pointer[string]    // the legacy era's negotiated version; nil before initialize and in the modern era
+	status       atomic.Int64              // the HTTP status of the operation's last own POST (not of a reply); 0: none
+	wireErr      atomic.Pointer[wireError] // the JSON-RPC error body of that POST's answer when it was a 4xx other than 429 (readsRefusalBody); nil: none
+	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
+	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
+	// function whose type parameter has no methods (archtest SecretsIntoEmptyInterfaces).
+	sessionMu sync.Mutex
+	session   kernel.Secret
+	hasSess   bool
 
 	// The response bodies handed out and not yet read to the end or closed (see waitBodies).
 	mu      sync.Mutex
@@ -159,6 +173,12 @@ var (
 // replyKey marks the context of a request that answers a request of the server.
 type replyKey struct{}
 
+// eraHeadersKey carries, on the context of a modern request's Write, the protocol headers of that
+// one request (MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-*): a map[string]string. The
+// guard sets them; whatever the SDK set under those names is replaced, so the bytes sent never
+// depend on the SDK's header code.
+type eraHeadersKey struct{}
+
 // guard is the RoundTripper of the operation's http.Client. It is the only place where the
 // target's headers are added, so every request of the session carries them and nothing else of
 // the caller's. It refuses redirects, notes a 401, counts the bytes of every response and stops
@@ -184,14 +204,23 @@ var protocolHeaders = map[string]bool{
 func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	op := g.op
 	if req.Method == http.MethodDelete {
-		// The TypeScript client never ends a session, and an upstream that does not answer would
-		// hold every operation: nothing is sent.
+		// The SDK ends the session before the operation returns, and an upstream that does not
+		// answer would hold every operation: nothing is sent here. endSessionOf sends its own
+		// DELETE in the background once the operation has ended (endsession.go).
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
 		return nil, errNoDelete
 	}
 	r := req.Clone(req.Context())
+	eraHeaders, modern := r.Context().Value(eraHeadersKey{}).(map[string]string)
+	if modern {
+		for k := range r.Header {
+			if k == "Mcp-Method" || k == "Mcp-Name" || strings.HasPrefix(k, "Mcp-Param-") {
+				r.Header.Del(k) // the SDK's: ours follow
+			}
+		}
+	}
 	keys := make([]string, 0, len(op.headers))
 	for k := range op.headers {
 		keys = append(keys, k)
@@ -202,8 +231,19 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 			r.Header.Set(k, op.headers[k].Reveal())
 		}
 	}
+	if op.trace.Traceparent != "" {
+		r.Header.Set("traceparent", op.trace.Traceparent) // wins over a stored target header of that name
+		if op.trace.Tracestate != "" {
+			r.Header.Set("tracestate", op.trace.Tracestate)
+		}
+	}
 	if pv := op.protocol.Load(); pv != nil {
 		r.Header.Set("Mcp-Protocol-Version", *pv)
+	}
+	// The modern era's protocol headers win over a target header of the same name (the legacy era
+	// sends the target's as it always did); a target's Mcp-Param-* this request does not set stays.
+	for k, v := range eraHeaders {
+		r.Header.Set(k, v)
 	}
 
 	resp, err := g.inner.RoundTrip(r)
@@ -212,6 +252,11 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		op.unauthorized.Store(true)
+	}
+	// Only a legacy request's answer opens a session: the modern era has none, so an id on the
+	// probe's answer or on a modern request's is never noted, and a modern operation ends nothing.
+	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" && !modern {
+		op.noteSession(sid)
 	}
 	if r.Context().Value(replyKey{}) != nil {
 		// An answer to a request of the server is best effort: whatever comes back is read by
@@ -224,7 +269,13 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_ = resp.Body.Close()
-		return nil, errRedirect
+		return nil, errRedirect // a transport failure, never a probe answer
+	}
+	if r.Method == http.MethodPost {
+		op.status.Store(int64(resp.StatusCode))
+	}
+	if r.Context().Value(streamKey{}) != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil // an open change stream: read event by event (watch.go), no total budget
 	}
 	if resp.ContentLength >= 0 && op.bytes.Load()+resp.ContentLength > op.limit {
 		op.tooLarge.Store(true)
@@ -234,7 +285,88 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
+	if r.Method == http.MethodPost && readsRefusalBody(resp.StatusCode) {
+		// A refusal's body is read here, within the budget, so what it was (a JSON-RPC error or
+		// not) is known from the bytes, not from the SDK's wrapping of it (rpcErrorOf). A read
+		// that fails midway (a cut connection) is the request's failure and leaves wireErr nil:
+		// the answer then counts as a body without a JSON-RPC error, which may cost one
+		// re-probe (reprobeTrigger).
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		op.wireErr.Store(wireErrorOf(body))
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	return resp, nil
+}
+
+// readsRefusalBody reports whether the guard reads a POST answer's body itself: only a 4xx other
+// than 429. The SDK (v1.9.0, checkResponse) never reads the body of a 5xx or a 429 and fails at
+// once, and neither is a re-probe trigger (the probe judges both a transport failure
+// by the status alone), so a stalled or oversized body there stays the fast transport failure
+// it always was; a 1xx or 2xx is the SDK's to read.
+func readsRefusalBody(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusTooManyRequests
+}
+
+// wireError is the JSON-RPC error a 4xx answer's body carried (readsRefusalBody).
+type wireError struct {
+	code int
+	data json.RawMessage
+}
+
+// wireErrorOf reads a body as one JSON-RPC error response (nil: it is none): an object with
+// "jsonrpc": "2.0", no "result" and an "error" object whose "code" is an integer, whatever its
+// "id" (a number, a string, null or absent: a refusal sent before the request was parsed has none,
+// such as the TypeScript SDK's "Server not initialized"). Keys are read by their exact names (the
+// last of a repeated one wins); a key that differs from one of these only in case makes the body
+// none (a case-insensitive decoder would read it as that key). A batch is none. The message is
+// never kept; "data" is kept as its raw bytes.
+func wireErrorOf(body []byte) *wireError {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil || top == nil {
+		return nil
+	}
+	for k := range top {
+		if k != "jsonrpc" && k != "id" && k != "error" && k != "result" &&
+			(strings.EqualFold(k, "jsonrpc") || strings.EqualFold(k, "id") || strings.EqualFold(k, "error") || strings.EqualFold(k, "result")) {
+			return nil
+		}
+	}
+	var version string
+	if json.Unmarshal(top["jsonrpc"], &version) != nil || version != "2.0" {
+		return nil
+	}
+	if _, ok := top["result"]; ok {
+		return nil
+	}
+	if id, ok := top["id"]; ok && !jsonRPCID(id) {
+		return nil
+	}
+	var e map[string]json.RawMessage
+	if json.Unmarshal(top["error"], &e) != nil || e == nil {
+		return nil
+	}
+	var code int64
+	if json.Unmarshal(e["code"], &code) != nil {
+		return nil
+	}
+	return &wireError{code: int(code), data: e["data"]}
+}
+
+// jsonRPCID reports whether a raw id is one JSON-RPC allows: a number, a string or null.
+func jsonRPCID(raw json.RawMessage) bool {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	switch v.(type) {
+	case nil, float64, string:
+		return true
+	}
+	return false
 }
 
 // countingBody counts a response's bytes against the operation's budget and tells the operation
@@ -299,8 +431,8 @@ func newTransport(denyPrivate bool) *http.Transport {
 }
 
 // newHTTPClient builds the operation's own client over the shared transport of its URL: its own
-// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, no
-// session-ending DELETE). A connection goes back to the transport only after its response was
+// guard (the target's headers on every request, the byte budget, the 401 note, no redirects, not
+// the SDK's session-ending DELETE: endsession.go sends that one). A connection goes back to the transport only after its response was
 // read to the end; one whose response was abandoned (the byte limit, the deadline, a cancellation,
 // a read error) is closed by the HTTP layer, so nothing of one operation's exchange is left on a
 // connection the next one takes.
@@ -311,4 +443,20 @@ func newHTTPClient(op *operation, inner http.RoundTripper) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// noteSession keeps the first session id the operation was given.
+func (op *operation) noteSession(id string) {
+	op.sessionMu.Lock()
+	defer op.sessionMu.Unlock()
+	if !op.hasSess {
+		op.session, op.hasSess = kernel.NewSecret(id), true
+	}
+}
+
+// sessionID is the session id the operation was given, ok false when none.
+func (op *operation) sessionID() (kernel.Secret, bool) {
+	op.sessionMu.Lock()
+	defer op.sessionMu.Unlock()
+	return op.session, op.hasSess
 }

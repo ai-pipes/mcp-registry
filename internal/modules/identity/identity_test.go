@@ -36,6 +36,16 @@ func (u users) FindByID(_ context.Context, id string) (*domain.User, error) {
 	}
 	return nil, nil
 }
+
+func (u users) FindByIDs(_ context.Context, ids []string) ([]domain.User, error) {
+	out := []domain.User{}
+	for _, id := range ids {
+		if x := u[id]; x != nil {
+			out = append(out, *x)
+		}
+	}
+	return out, nil
+}
 func (u users) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
 func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	return app.UpsertedUser{}, nil
@@ -51,7 +61,7 @@ func (u users) CountEnabledPeople(context.Context) (int, error) {
 	return n, nil
 }
 
-func (u users) SetDisabled(context.Context, string, bool, []kernel.AuditEntry) (bool, error) {
+func (u users) SetDisabled(context.Context, string, bool, bool, []kernel.AuditEntry) (bool, error) {
 	return false, nil
 }
 
@@ -59,7 +69,11 @@ func (u users) SetGroups(context.Context, string, []string, []kernel.AuditEntry)
 	return false, nil
 }
 
-func (u users) TouchLastLogin(context.Context, string, time.Time, []kernel.AuditEntry) error {
+func (u users) Rekey(context.Context, string, string, []kernel.AuditEntry) (bool, error) {
+	return false, nil
+}
+
+func (u users) TouchLastLogin(context.Context, string, time.Time, bool, []kernel.AuditEntry) error {
 	return nil
 }
 
@@ -131,11 +145,10 @@ type limiter struct {
 	after int
 }
 
-func (l *limiter) Hit(k string) (bool, int, bool) {
+func (l *limiter) Hit(_ context.Context, k string) (bool, int, bool, error) {
 	l.hits = append(l.hits, k)
-	return l.allow, l.after, false
+	return l.allow, l.after, false, nil
 }
-func (l *limiter) Check(string) (bool, int) { return l.allow, l.after }
 
 type clock struct{}
 
@@ -368,6 +381,29 @@ func TestRequireBearerToken(t *testing.T) {
 	ok("Bearer sk_good")
 }
 
+// A SCIM token (the enterprise edition's scim_ bearer for /scim/v2) never opens /mcp or /api: the
+// bearer guard refuses it and counts it like any unknown token, and the session guard ignores a
+// bearer altogether.
+func TestASCIMTokenOpensNeitherMCPNorTheAPI(t *testing.T) {
+	s := newSetup()
+	svc := identity.New(s.deps, identity.Options{})
+	reached := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+	scim := auth("Bearer scim_" + strings.Repeat("a", 43))
+
+	r := serve(httpx.Chain(next, httpx.RequestID(quiet), httpx.ClientIP(false, 1), svc.RequireBearerToken()), request(scim))
+	if r.StatusCode != 401 || body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` || reached {
+		t.Errorf("/mcp: %d, reached %v", r.StatusCode, reached)
+	}
+	if len(s.limiter.hits) != 1 {
+		t.Errorf("token_auth hits = %v, want the one refusal", s.limiter.hits)
+	}
+	r = serve(httpx.Chain(next, httpx.RequestID(quiet), httpx.ClientIP(false, 1), svc.RequireSession()), request(scim))
+	if r.StatusCode != 401 || reached {
+		t.Errorf("/api: %d, reached %v", r.StatusCode, reached)
+	}
+}
+
 func TestBearerGuardDescribesTheRefusal(t *testing.T) {
 	s := newSetup()
 	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
@@ -407,6 +443,11 @@ func TestIsUserEnabled(t *testing.T) {
 
 func TestCountEnabledPeople(t *testing.T) {
 	s := newSetup()
+	signedIn := time.Unix(100, 0)
+	for _, id := range []string{"u1", "u2"} {
+		s.deps.Users.(users)[id].LastLoginAt = &signedIn
+	}
+	s.deps.Users.(users)["u5"] = &domain.User{ID: "u5", Name: "Di", Role: domain.RoleMember} // never signed in
 	s.deps.Users.(users)["u3"] = &domain.User{ID: "u3", Name: "Cy", Role: domain.RoleMember, Disabled: true}
 	s.deps.Users.(users)["u4"] = &domain.User{ID: "u4", Name: "Bot", Role: domain.RoleMember, Kind: domain.KindService}
 	if n, err := identity.New(s.deps, identity.Options{}).CountEnabledPeople(context.Background()); err != nil || n != 2 {
@@ -459,6 +500,18 @@ func TestServiceAccountPrincipal(t *testing.T) {
 		if de, ok := kernel.AsDomainError(err); !ok || de.Code != "not_found" || err.Error() != "service account not found" {
 			t.Errorf("%s: %v", id, err)
 		}
+	}
+}
+
+func TestDirectoryPeopleOf(t *testing.T) {
+	s := newSetup()
+	s.deps.Users = users{
+		"svc": {ID: "svc", Name: "CI", Kind: domain.KindService},
+		"u1":  {ID: "u1", OIDCSub: "oid-1", Name: "Ann", DirectoryManaged: true},
+	}
+	got, err := identity.New(s.deps, identity.Options{}).DirectoryPeopleOf(context.Background(), []string{"u1", "svc", "gone"})
+	if err != nil || len(got) != 1 || got["u1"].Sub != "oid-1" || !got["u1"].DirectoryManaged {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 
@@ -738,5 +791,23 @@ func TestChallengeUnchangedWhenOAuthOff(t *testing.T) {
 		if r.StatusCode != 401 || r.Header.Values("WWW-Authenticate")[0] != c.want || len(r.Header.Values("WWW-Authenticate")) != 1 {
 			t.Errorf("%q: %d %v", c.header, r.StatusCode, r.Header.Values("WWW-Authenticate"))
 		}
+	}
+}
+
+// The directory mode is off until the composition switches it on, and the switch reaches every
+// copy of the dependencies that shares the mode (the routes are built from the same Deps).
+func TestEnableDirectoryMode(t *testing.T) {
+	if s := identity.New(app.Deps{}, identity.Options{}); s.DirectoryModeOn() {
+		t.Fatal("on without a mode")
+	}
+	d := app.Deps{DirectoryMode: &app.DirectoryMode{}}
+	routes := d
+	s := identity.New(d, identity.Options{})
+	if s.DirectoryModeOn() || routes.DirectoryMode.On() {
+		t.Fatal("on by default")
+	}
+	s.EnableDirectoryMode()
+	if !s.DirectoryModeOn() || !routes.DirectoryMode.On() {
+		t.Fatal("the switch did not reach the shared mode")
 	}
 }

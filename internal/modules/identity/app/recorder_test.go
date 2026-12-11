@@ -107,9 +107,9 @@ func (r recUsers) CreateServiceAccount(ctx context.Context, in app.NewServiceAcc
 	return r.UserRepository.CreateServiceAccount(ctx, in, txFor(r.s, audit))
 }
 
-func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
+func (r recUsers) TouchLastLogin(ctx context.Context, id string, at time.Time, directoryMode bool, audit []kernel.AuditEntry) error {
 	r.s.add("users.touchLastLogin")
-	return r.UserRepository.TouchLastLogin(ctx, id, at, r.s.tx(audit))
+	return r.UserRepository.TouchLastLogin(ctx, id, at, directoryMode, r.s.tx(audit))
 }
 
 type recSessions struct {
@@ -173,9 +173,9 @@ type recLimiter struct {
 	s    *sequence
 }
 
-func (r recLimiter) Hit(key string) (bool, int, bool) {
+func (r recLimiter) Hit(ctx context.Context, key string) (bool, int, bool, error) {
 	r.s.add(r.name)
-	return r.RateLimiter.Hit(key)
+	return r.RateLimiter.Hit(ctx, key)
 }
 
 // sizedRandom records the byte counts the use case asked the random source for.

@@ -1,0 +1,57 @@
+# Fuzzes the parsers of untrusted input with Go's native fuzzing, three minutes each: the /mcp
+# JSON-RPC handler, the OAuth redirect URI and client registration rules, and the enterprise
+# edition's licence key. Their seed inputs run in every `go test` (so in make go-verify); this
+# workflow searches for new failing inputs. A failure uploads the input (testdata/fuzz/<Name>/):
+# commit it with the fix, and it runs in every `go test` from then on. Daily and on demand, not a
+# required check.
+name: fuzz
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A manual run waits for a running nightly one instead of cancelling it (and its finding).
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: FuzzMCPPost
+            pkg: ./internal/modules/gateway/http
+          - target: FuzzRedirectURI
+            pkg: ./internal/modules/identity/domain
+          - target: FuzzClientRegistration
+            pkg: ./internal/modules/identity/domain
+          - target: FuzzParse
+            pkg: ./ee/platform/license
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          PKG: ${{ matrix.pkg }}
+        run: go test -run '^$' -fuzz "^${TARGET}\$" -fuzztime 3m "$PKG"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.pkg }}/testdata/fuzz
+          if-no-files-found: ignore
+          retention-days: 14

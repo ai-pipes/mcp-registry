@@ -10,15 +10,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TemplateComponents are the components of .go-arch-lint.yml that may match no directory: the
-// template of an enterprise module, kept while ee/modules holds none. go-arch-lint runs with
-// allow.ignoreNotFoundComponents for their sake, so every other component is checked here.
-var TemplateComponents = []string{"ee-module-root", "ee-module-domain", "ee-module-app", "ee-module-infra", "ee-module-http"}
-
-// UnmatchedComponents reads root/.go-arch-lint.yml and returns, sorted, every component outside
-// TemplateComponents one of whose `in` globs matches no directory below root (relative to its
-// workdir): a misspelt or stale path that go-arch-lint, with ignoreNotFoundComponents on, would
-// skip silently.
+// UnmatchedComponents reads root/.go-arch-lint.yml and returns, sorted, every component one of
+// whose `in` globs matches no directory below root (relative to its workdir): a misspelt or stale
+// path. go-arch-lint reports it too (allow.ignoreNotFoundComponents is off); this check keeps it so
+// should the setting come back on.
 func UnmatchedComponents(root string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(root, ".go-arch-lint.yml"))
 	if err != nil {
@@ -33,15 +28,8 @@ func UnmatchedComponents(root string) ([]string, error) {
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("parse .go-arch-lint.yml: %w", err)
 	}
-	template := map[string]bool{}
-	for _, c := range TemplateComponents {
-		template[c] = true
-	}
 	var out []string
 	for name, c := range cfg.Components {
-		if template[name] {
-			continue
-		}
 		var globs []string
 		if c.In.Kind == yaml.SequenceNode {
 			if err := c.In.Decode(&globs); err != nil {

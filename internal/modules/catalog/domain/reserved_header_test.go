@@ -107,3 +107,51 @@ func withAuth(auth domain.AuthMode) domain.NewServerParams {
 	p.Auth = auth
 	return p
 }
+
+func TestReservedProtocolHeaderNames(t *testing.T) {
+	for _, h := range []string{"Mcp-Method", "MCP-NAME", "mcp-method", "Mcp-Param-Region", "MCP-PARAM-x", "Mcp-Param-"} {
+		_, err := domain.NewServer(withAuth(sharedMode(h, "{secret}")))
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+		s := make1(t, func(p *domain.NewServerParams) { p.Auth = sharedMode("X-Key", "{secret}") })
+		_, err = s.Update(domain.Changes{Auth: domain.Some(sharedMode(h, "{secret}"))}, t1)
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+		// a server stored with it keeps loading and building its header
+		st := storedWithHeader(h)
+		if got := domain.HeaderFor(st.Auth(), kernel.NewSecret("k")); got[h].Reveal() != "k" {
+			t.Fatalf("%s: %v", h, got)
+		}
+	}
+	for _, h := range []string{"Mcp-Methods", "Mcp-Names", "Mcp-Para", "Mcp-Parameter"} {
+		if _, err := domain.NewServer(withAuth(sharedMode(h, "{secret}"))); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+}
+
+func TestReservedTraceHeaders(t *testing.T) {
+	for _, h := range []string{"traceparent", "Traceparent", "TRACESTATE", "tracestate", "baggage", "Baggage"} {
+		_, err := domain.NewServer(withAuth(sharedMode(h, "{secret}")))
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+		s := make1(t, func(p *domain.NewServerParams) { p.Auth = sharedMode("X-Key", "{secret}") })
+		_, err = s.Update(domain.Changes{Auth: domain.Some(sharedMode(h, "{secret}"))}, t1)
+		wantMsg(t, err, "invalid_auth", "header name "+h+" is reserved")
+	}
+	for _, h := range []string{"Traceparents", "Trace", "Baggages", "X-Traceparent"} {
+		if _, err := domain.NewServer(withAuth(sharedMode(h, "{secret}"))); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+}
+
+func TestReservedTraceHeadersAreKeptOnRehydrate(t *testing.T) {
+	for _, h := range []string{"traceparent", "Tracestate", "baggage"} {
+		st := storedWithHeader(h)
+		if got := domain.HeaderFor(st.Auth(), kernel.NewSecret("k")); got[h].Reveal() != "k" {
+			t.Fatalf("%s: %v", h, got)
+		}
+		// the same name (any case) saves unchanged
+		if _, err := st.Update(domain.Changes{Auth: domain.Some(sharedMode(h, "Bearer {secret}"))}, t1); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+}

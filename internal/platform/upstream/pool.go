@@ -52,9 +52,13 @@ type pool struct {
 	swept time.Time
 }
 
+// pooled is one URL's entry: its transport and the era the last detection found there (the era
+// cache: same key, dropped with the transport, cleared by close). Its fields are read and written
+// under pool.mu.
 type pooled struct {
 	tr   *http.Transport
 	used time.Time
+	era  era // eraUnknown: no detection yet
 }
 
 func newPool(denyPrivate bool, now func() time.Time) *pool {
@@ -62,7 +66,25 @@ func newPool(denyPrivate bool, now func() time.Time) *pool {
 }
 
 // transport returns the shared transport of rawURL, creating it on first use.
-func (p *pool) transport(rawURL string) *http.Transport {
+func (p *pool) transport(rawURL string) *http.Transport { return p.entry(rawURL).tr }
+
+// eraOf is the era cached in e.
+func (p *pool) eraOf(e *pooled) era {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return e.era
+}
+
+// remember caches a detection's verdict in e. An entry dropped meanwhile (the sweep, close) takes
+// it with it: the next operation starts from the stored version again.
+func (p *pool) remember(e *pooled, v era) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e.era = v
+}
+
+// entry returns rawURL's entry, creating it on first use.
+func (p *pool) entry(rawURL string) *pooled {
 	now := p.now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -86,10 +108,10 @@ func (p *pool) transport(rawURL string) *http.Transport {
 		p.byURL[rawURL] = e
 	}
 	e.used = now
-	return e.tr
+	return e
 }
 
-// close closes every idle connection and forgets the transports.
+// close closes every idle connection and forgets the transports and the cached eras.
 func (p *pool) close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

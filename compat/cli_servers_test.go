@@ -88,7 +88,7 @@ func TestCLIServers(t *testing.T) {
 		// Control: the variable must exist; without it nothing is created.
 		before := cliServerCount(t, s)
 		missing := s.CLIWithEnv(t, nil, "", "create-server", "--json", file, "--as", ownerSub, "--secret-env", "CLI_SECRET_UNSET")
-		cliExpectUsage(t, "an unset --secret-env", missing)
+		cliExpectUsage(t, s, "create-server", "an unset --secret-env", missing)
 		cliGolden(t, s, "create-server-secret-env-unset", missing, 2)
 		if n := cliServerCount(t, s); n != before {
 			t.Fatalf("an unset --secret-env created a server: %d -> %d", before, n)
@@ -189,10 +189,10 @@ func TestCLIServers(t *testing.T) {
 		cliGolden(t, s, "create-server-invalid-slug", badSlug, 1)
 
 		noJSON := s.CLI(t, "", "create-server", "--as", ownerSub)
-		cliExpectUsage(t, "create-server without --json", noJSON)
+		cliExpectUsage(t, s, "create-server", "create-server without --json", noJSON)
 		cliGolden(t, s, "create-server-missing-json", noJSON, 2)
 		noAs := s.CLI(t, "", "create-server", "--json", file)
-		cliExpectUsage(t, "create-server without --as", noAs)
+		cliExpectUsage(t, s, "create-server", "create-server without --as", noAs)
 		cliGolden(t, s, "create-server-missing-as", noAs, 2)
 
 		if n := cliServerCount(t, s); n != before {
@@ -369,7 +369,7 @@ func TestCLIServers(t *testing.T) {
 		asMember := s.CLI(t, "", "sync", slug, "--as", memberSub)
 		cliGolden(t, s, "sync-as-member", asMember, 1)
 		missing := s.CLI(t, "", "sync")
-		cliExpectUsage(t, "sync without a slug", missing)
+		cliExpectUsage(t, s, "sync", "sync without a slug", missing)
 		cliGolden(t, s, "sync-missing-slug", missing, 2)
 
 		if r := owner.Do(t, "POST", "/api/servers/"+slug+"/status", map[string]string{"status": "disabled"}); r.Status != 204 {
@@ -458,7 +458,7 @@ func TestCLIServers(t *testing.T) {
 		})
 
 		extra := s.CLI(t, "", "reindex", "extra")
-		cliExpectUsage(t, "reindex with an argument", extra)
+		cliExpectUsage(t, s, "reindex", "reindex with an argument", extra)
 		cliGolden(t, s, "reindex-extra-argument", extra, 2)
 	})
 }

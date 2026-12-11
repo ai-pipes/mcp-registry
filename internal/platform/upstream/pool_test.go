@@ -117,7 +117,7 @@ func (tr *tracked) waitClosed(t *testing.T, id int64) {
 
 func call(t *testing.T, c *Client, tg kernel.UpstreamTarget) {
 	t.Helper()
-	if _, err := c.CallTool(context.Background(), tg, "echo", json.RawMessage(`{"a":1}`)); err != nil {
+	if _, err := callTool(context.Background(), c, tg, "echo", nil, json.RawMessage(`{"a":1}`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -139,8 +139,10 @@ func TestOperationsToOneURLReuseOneConnection(t *testing.T) {
 	if n := tr.opened.Load(); n != 1 {
 		t.Fatalf("%d connections opened for 6 operations, want 1", n)
 	}
-	if n := len(tr.seen()); n != 6*3 {
-		t.Fatalf("%d requests, want 18", n)
+	// three requests per operation, plus the era probe of the first call (later calls follow the
+	// cached era) and of the sync (which always probes)
+	if n := len(tr.seen()); n != 6*3+2 {
+		t.Fatalf("%d requests, want 20", n)
 	}
 }
 
@@ -221,7 +223,7 @@ func TestHeadersNeverCrossOperationsOnAReusedConnection(t *testing.T) {
 				if (i+j)%2 == 1 {
 					tg, who = b, "B"
 				}
-				res, err := c.CallTool(context.Background(), tg, "echo", json.RawMessage(fmt.Sprintf(`{"who":%q}`, who)))
+				res, err := callTool(context.Background(), c, tg, "echo", nil, json.RawMessage(fmt.Sprintf(`{"who":%q}`, who)))
 				if err != nil {
 					errs <- err
 					return
@@ -311,7 +313,7 @@ func TestDenyPrivateRefusesEveryOperationOfASharedTransport(t *testing.T) {
 	c := New(Options{DenyPrivate: true})
 	defer c.Close()
 	for range 3 {
-		_, err := c.CallTool(context.Background(), target(f), "echo", json.RawMessage(`{}`))
+		_, err := callTool(context.Background(), c, target(f), "echo", nil, json.RawMessage(`{}`))
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 	}
 	if n := len(f.requests()); n != 0 {
@@ -345,7 +347,7 @@ func TestAnAbortedOperationLeavesNoConnectionBehind(t *testing.T) {
 			if tc.tg != nil {
 				tc.tg(&aborted)
 			}
-			_, err := c.CallTool(context.Background(), aborted, "echo", nil)
+			_, err := callTool(context.Background(), c, aborted, "echo", nil, nil)
 			_ = wantKind(t, err, tc.kind)
 			hits := tr.seen()
 			last := hits[len(hits)-1]

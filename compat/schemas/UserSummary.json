@@ -8,8 +8,14 @@
         "null"
       ]
     },
+    "blocked": {
+      "type": "boolean"
+    },
     "createdAt": {
       "type": "string"
+    },
+    "directoryManaged": {
+      "type": "boolean"
     },
     "disabled": {
       "type": "boolean"
@@ -41,6 +47,9 @@
         "string",
         "null"
       ]
+    },
+    "linked": {
+      "type": "boolean"
     },
     "name": {
       "type": "string"

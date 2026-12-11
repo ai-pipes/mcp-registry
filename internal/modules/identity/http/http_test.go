@@ -857,6 +857,9 @@ func TestUsers(t *testing.T) {
 	if rows[0]["kind"] != "person" || rows[1]["kind"] != "person" {
 		t.Errorf("kind of people = %s", b)
 	}
+	if rows[0]["directoryManaged"] != false || rows[0]["blocked"] != false {
+		t.Errorf("directory flags of an unlinked person = %s", b)
+	}
 	if _, err := app.CreateServiceAccount(context.Background(), e.f.Deps, app.CreateServiceAccountInput{Name: "CI Bot"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,4 +1046,54 @@ func TestLinksOff(t *testing.T) {
 	if b := bodyOf(t, r); r.StatusCode != 404 || !strings.Contains(b, `"code":"not_found"`) || len(r.Header.Values("Set-Cookie")) != 0 {
 		t.Fatalf("link: %d %q", r.StatusCode, b)
 	}
+}
+
+// POST /api/users/:id/unlink: admins only (the prefix guard), 204 with user.directory_unlinked by
+// the admin; an unknown or unlinked person is 404; the list says linked, and directoryManaged only
+// with the directory mode on.
+func TestUnlinkUser(t *testing.T) {
+	e := newEnv(t, false, true)
+	member, memberUser := e.signIn("mia", false)
+	admin, adminUser := e.signIn("root", true)
+	e.f.Store.userByID(memberUser.ID).DirectoryManaged = true
+
+	wantError(t, e.do("POST", "/api/users/"+memberUser.ID+"/unlink", "", withCookie(member)), 403, "forbidden", "admin only")
+	rows := listUsers(t, e, admin)
+	if rows[0]["linked"] != true || rows[0]["directoryManaged"] != false || rows[1]["linked"] != false {
+		t.Fatalf("mode off list %v", rows)
+	}
+	e.f.Deps.DirectoryMode = &app.DirectoryMode{}
+	e.f.Deps.DirectoryMode.Enable()
+	e.rebuild(false, true)
+	if rows := listUsers(t, e, admin); rows[0]["directoryManaged"] != true {
+		t.Fatalf("mode on list %v", rows)
+	}
+
+	wantError(t, e.do("POST", "/api/users/not-a-uuid/unlink", "", withCookie(admin)), 404, "not_found", "user not found")
+	wantError(t, e.do("POST", "/api/users/00000000-0000-4000-8000-000000000000/unlink", "", withCookie(admin)), 404, "not_found", "user not found")
+	wantError(t, e.do("POST", "/api/users/"+adminUser.ID+"/unlink", "", withCookie(admin)), 404, "not_found", "user is not linked to the identity provider")
+	if r := e.do("POST", "/api/users/"+memberUser.ID+"/unlink", "", withCookie(admin)); r.StatusCode != 204 || bodyOf(t, r) != "" {
+		t.Fatalf("unlink %d", r.StatusCode)
+	}
+	if u := e.f.Store.userByID(memberUser.ID); u.DirectoryManaged {
+		t.Fatalf("still linked %+v", u)
+	}
+	recs := e.f.Audit.Actions("user.directory_unlinked")
+	if len(recs) != 1 || *recs[0].ActorID != adminUser.ID || *recs[0].Target != memberUser.ID {
+		t.Fatalf("records %+v", recs)
+	}
+	if rows := listUsers(t, e, admin); rows[0]["linked"] != false || rows[0]["directoryManaged"] != false {
+		t.Fatalf("after %v", rows)
+	}
+}
+
+func listUsers(t *testing.T, e *env, admin *http.Cookie) []map[string]any {
+	t.Helper()
+	b := bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
+	validList(t, "UserSummary", b)
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(b), &rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }

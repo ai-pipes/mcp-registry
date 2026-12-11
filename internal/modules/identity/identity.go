@@ -92,8 +92,25 @@ type Options struct {
 	CookieSecure bool
 }
 
-// New builds the service over the module's dependencies.
-func New(d app.Deps, o Options) *Service { return &Service{d: d, o: o} }
+// New builds the service over the module's dependencies. Without a DirectoryMode in d the service
+// gets its own, off.
+func New(d app.Deps, o Options) *Service {
+	if d.DirectoryMode == nil {
+		d.DirectoryMode = &app.DirectoryMode{}
+	}
+	return &Service{d: d, o: o}
+}
+
+// EnableDirectoryMode makes the identity provider the owner of the people it linked through SCIM
+// (domain.IDPOwns): their name, email and being enabled follow the directory, their groups and role
+// too once the directory has set them (domain.DirectoryOwnsGroups), and the admin's disable becomes
+// a block. Off until called; the scim extension calls it while the
+// composition builds the modules, before anything serves (the mode is an atomic flag every copy of
+// the dependencies shares, so the routes built earlier see it too). It cannot be switched off.
+func (s *Service) EnableDirectoryMode() { s.d.DirectoryMode.Enable() }
+
+// DirectoryModeOn is whether EnableDirectoryMode was called.
+func (s *Service) DirectoryModeOn() bool { return s.d.DirectoryMode.On() }
 
 // CookieSecure is the COOKIE_SECURE the service was built with; identity/http sets its cookies by
 // it, so the setting has one source.
@@ -306,8 +323,8 @@ func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error
 	return app.IsUserEnabled(ctx, s.d, userID)
 }
 
-// CountEnabledPeople is the number of enabled people (service accounts left out): the seats the
-// enterprise edition's licence counts.
+// CountEnabledPeople is the number of enabled people who signed in at least once (service accounts
+// left out): the seats the enterprise edition's licence counts.
 func (s *Service) CountEnabledPeople(ctx context.Context) (int, error) {
 	return app.CountEnabledPeople(ctx, s.d)
 }
@@ -337,4 +354,61 @@ func (s *Service) ServiceAccountPrincipal(ctx context.Context, id string) (Princ
 // otherwise).
 func (s *Service) KnownGroups(ctx context.Context, p Principal) ([]string, error) {
 	return app.KnownGroups(ctx, s.d, p)
+}
+
+// DirectoryPerson is a person as an identity provider provisions them through SCIM.
+type DirectoryPerson = app.DirectoryPerson
+
+// DirectoryResult is the person ProvisionDirectoryPerson stored and whether it created them.
+type DirectoryResult = app.DirectoryResult
+
+// DirectoryGroups is a person's whole set of directory groups.
+type DirectoryGroups = app.DirectoryGroups
+
+// DirectoryView is a person as the directory reads them back.
+type DirectoryView = app.DirectoryView
+
+// CodeLastAdmin is the code of the refusal of a directory change that would leave no active admin.
+const CodeLastAdmin = domain.CodeLastAdmin
+
+// ProvisionDirectoryPerson creates the person with that exact subject, or links the existing one
+// (never by email); a service account's subject is refused (service_account).
+func (s *Service) ProvisionDirectoryPerson(ctx context.Context, in DirectoryPerson) (DirectoryResult, error) {
+	return app.ProvisionDirectoryPerson(ctx, s.d, in)
+}
+
+// UpdateDirectoryProfile sets a linked person's name and email (not_found for anyone else).
+func (s *Service) UpdateDirectoryProfile(ctx context.Context, userID, name string, email *string) error {
+	return app.UpdateDirectoryProfile(ctx, s.d, userID, name, email)
+}
+
+// ApplyDirectoryGroups replaces the groups of linked people in one transaction, the role and
+// access following the group policy; the whole batch is refused (CodeLastAdmin) when it would leave
+// no active admin.
+func (s *Service) ApplyDirectoryGroups(ctx context.Context, batch []DirectoryGroups) error {
+	return app.ApplyDirectoryGroups(ctx, s.d, batch)
+}
+
+// SetDirectoryActive sets a linked person's directory flag: deactivating disables them (the whole
+// disable), activating enables them unless an admin blocked them; refused (CodeLastAdmin) when it
+// would leave no active admin.
+func (s *Service) SetDirectoryActive(ctx context.Context, userID string, active bool) error {
+	return app.SetDirectoryActive(ctx, s.d, userID, active)
+}
+
+// DirectoryPersonOf reads a person for the directory (not_found for a service account or an
+// unknown id).
+func (s *Service) DirectoryPersonOf(ctx context.Context, userID string) (DirectoryView, error) {
+	return app.DirectoryPersonOf(ctx, s.d, userID)
+}
+
+// DirectoryPeopleOf reads several people for the directory in one read, by user id: service
+// accounts and unknown ids are left out.
+func (s *Service) DirectoryPeopleOf(ctx context.Context, ids []string) (map[string]DirectoryView, error) {
+	return app.DirectoryPeopleOf(ctx, s.d, ids)
+}
+
+// DirectoryPersonBySub reads the person with that exact subject; nil when there is none.
+func (s *Service) DirectoryPersonBySub(ctx context.Context, sub string) (*DirectoryView, error) {
+	return app.DirectoryPersonBySub(ctx, s.d, sub)
 }

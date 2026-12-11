@@ -75,6 +75,23 @@ type UpstreamTarget struct {
 	Headers          UpstreamHeaders
 	Timeout          time.Duration // one deadline for the whole operation
 	MaxResponseBytes int64         // all responses of the operation together
+	Protocol         string        // the stored protocol version of the server; "" = unknown
+}
+
+// UpstreamDroppedTool is a listed tool the client refused to hand on, with a short reason label.
+type UpstreamDroppedTool struct {
+	Name, Reason string
+}
+
+// UpstreamToolList is the answer of ListTools: the tools, the protocol version the operation
+// ended up speaking, and the tools dropped as invalid.
+type UpstreamToolList struct {
+	Tools    []UpstreamTool
+	Protocol string
+	Dropped  []UpstreamDroppedTool
+	// ToolsListChanged: the upstream announced capabilities.tools.listChanged true (in initialize,
+	// or in server/discover in the 2026-07-28 era), so it may send notifications/tools/list_changed.
+	ToolsListChanged bool
 }
 
 // UpstreamTool is a tool as upstream tools/list describes it. The schemas and annotations are
@@ -97,10 +114,68 @@ type UpstreamCallResult = json.RawMessage
 // included, is shared between operations.
 type UpstreamClient interface {
 	// ListTools returns every page of tools/list.
-	ListTools(ctx context.Context, target UpstreamTarget) ([]UpstreamTool, error)
-	// CallTool calls one tool; arguments is the raw JSON object (nil or empty: none).
-	CallTool(ctx context.Context, target UpstreamTarget, name string, arguments json.RawMessage) (UpstreamCallResult, error)
+	ListTools(ctx context.Context, target UpstreamTarget) (UpstreamToolList, error)
+	// CallTool calls one tool (see UpstreamCall) and says which era the operation spoke.
+	CallTool(ctx context.Context, target UpstreamTarget, call UpstreamCall) (UpstreamCallAnswer, error)
+	// TaskRequest sends one request of the tasks extension (tasks/get, tasks/update or
+	// tasks/cancel; any other method is refused before anything is sent) with params (a JSON
+	// object) and the client capabilities given, in the 2026-07-28 era only: an upstream that
+	// does not speak it, or whose cached era is the classic one, is kind transport. The result
+	// object is returned as sent; failures are classified as CallTool's.
+	TaskRequest(ctx context.Context, target UpstreamTarget, method string, params, clientCapabilities json.RawMessage) (json.RawMessage, error)
 }
+
+// The methods of the tasks extension (io.modelcontextprotocol/tasks).
+const (
+	TaskMethodGet    = "tasks/get"
+	TaskMethodUpdate = "tasks/update"
+	TaskMethodCancel = "tasks/cancel"
+)
+
+// UpstreamCall is one tools/call. InputSchema is the tool's stored schema (nil: unknown),
+// Arguments the raw JSON object (nil or empty: none). The other fields are sent in the 2026-07-28
+// era only, a classic operation sends none of them: ClientCapabilities is the object declared as
+// io.modelcontextprotocol/clientCapabilities (nil: {}), InputResponses the params.inputResponses
+// sent verbatim (nil: absent) and RequestState the params.requestState (unset: absent) of a
+// retry after an input_required result.
+type UpstreamCall struct {
+	Name               string
+	InputSchema        json.RawMessage
+	Arguments          json.RawMessage
+	ClientCapabilities json.RawMessage
+	InputResponses     json.RawMessage
+	RequestState       Secret
+}
+
+// UpstreamCallAnswer is the tools/call result exactly as upstream sent it and whether the
+// operation spoke the 2026-07-28 revision.
+type UpstreamCallAnswer struct {
+	Result UpstreamCallResult
+	Modern bool
+}
+
+// UpstreamWatcher follows an upstream's tool-list changes (design Part H): one long-lived stream,
+// a subscriptions/listen stream in the 2026-07-28 era, the session's GET event stream before it.
+type UpstreamWatcher interface {
+	// WatchTools blocks while the stream is open and returns when it ends: nil when the upstream
+	// ended it (a graceful closure or the end of the stream), ErrNoUpstreamStream when the
+	// upstream offers none, an *UpstreamError for a failure, or the context's error wrapped.
+	// The setup (a probe, initialize, the stream's first answer) is bounded by target.Timeout and
+	// target.MaxResponseBytes; the open stream by nothing but its events' size.
+	WatchTools(ctx context.Context, target UpstreamTarget, h UpstreamWatchHandlers) error
+}
+
+// UpstreamWatchHandlers are called on WatchTools' reading goroutine and must not block.
+type UpstreamWatchHandlers struct {
+	// Established is called once, when the stream is open (nil: not called).
+	Established func()
+	// Changed is called for each notifications/tools/list_changed.
+	Changed func()
+}
+
+// ErrNoUpstreamStream is the answer of an upstream that offers no change stream (the GET answered 405 or not as an
+// event stream, subscriptions/listen refused or acknowledged without toolsListChanged).
+var ErrNoUpstreamStream = errors.New("upstream offers no change stream")
 
 // UpstreamErrorKind classifies a failure to use an upstream.
 type UpstreamErrorKind string
@@ -131,6 +206,41 @@ type UpstreamRejection struct {
 type UpstreamError struct {
 	Kind      UpstreamErrorKind
 	Rejection *UpstreamRejection
+	Versions  []string // the unsupported-version failure only: what the upstream offered
+}
+
+const maxOfferedVersions = 5
+
+// UnsupportedProtocolError is the transport failure of an upstream that speaks no MCP version the
+// gateway knows. Versions keeps the offered strings shaped like a date, at most five, in order.
+func UnsupportedProtocolError(offered []string) *UpstreamError {
+	kept := []string{}
+	for _, v := range offered {
+		if len(kept) == maxOfferedVersions {
+			break
+		}
+		if isVersionShaped(v) {
+			kept = append(kept, v)
+		}
+	}
+	return &UpstreamError{Kind: UpstreamTransport, Versions: kept}
+}
+
+func isVersionShaped(v string) bool {
+	if len(v) != 10 {
+		return false
+	}
+	for i := 0; i < 10; i++ {
+		c := v[i]
+		if i == 4 || i == 7 {
+			if c != '-' {
+				return false
+			}
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // NewUpstreamError builds an error of a kind other than UpstreamRejected (see

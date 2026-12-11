@@ -141,6 +141,9 @@ func TestUsageNamesEveryCommandOfTheReference(t *testing.T) {
 		// Registered since 2.2.
 		"create-service-account": {Name: "create-service-account", Usage: "  create-service-account --x\n"},
 		"rotate-token":           {Name: "rotate-token", Usage: "  rotate-token --x\n"},
+		// Registered since 2.6.
+		"rekey-user":  {Name: "rekey-user", Usage: "  rekey-user --x\n"},
+		"unlink-user": {Name: "unlink-user", Usage: "  unlink-user <sub>\n"},
 		// Registered since milestone 3: their pending entries are gone.
 		"create-server": {Name: "create-server", Usage: "  create-server --x\n"},
 		"sync":          {Name: "sync", Usage: "  sync --x\n"},

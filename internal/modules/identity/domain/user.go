@@ -66,6 +66,18 @@ type User struct {
 	// OwnerID is the admin who created a service account in the web UI; nil for a person, for one
 	// created by the CLI, and once that admin is gone.
 	OwnerID *string
+	// DirectoryManaged is true for a person an identity provider keeps through SCIM; the
+	// directory's rules apply only to them.
+	DirectoryManaged bool
+	// Blocked is true while the gateway holds a directory-managed person blocked (the provider
+	// deactivated them).
+	Blocked bool
+	// DirectoryActive is the provider's own active flag for a directory-managed person.
+	DirectoryActive bool
+	// DirectoryGroupsSet is true once the directory has set a directory-managed person's groups
+	// (a group push, also an empty set; a person the directory created starts so). Before that an
+	// adopted person's groups and role still follow the sign-in claim (DirectoryOwnsGroups).
+	DirectoryGroupsSet bool
 	// LocalGroups are the names of the local groups the person is a member of, sorted; read with
 	// the row (identity.local_group_members), never stored through Groups.
 	LocalGroups []string

@@ -853,3 +853,48 @@ func TestTheConfiguredSpellingIsNotTheDiscoveredIssuer(t *testing.T) {
 		wantRejected(t, err)
 	})
 }
+
+func TestSubjectClaimIsConfigurable(t *testing.T) {
+	r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+	r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: map[string]any{"oid": "object-1"}})
+	if c := r.login(t); c.Sub != "object-1" || !equal(c.Groups, strs("staff")) {
+		t.Fatalf("sub %q groups %v", c.Sub, c.Groups)
+	}
+}
+
+func TestSubjectClaimSubIsTheDefault(t *testing.T) {
+	for _, claim := range []string{"", "sub"} {
+		r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = claim })
+		r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: map[string]any{"oid": "object-1"}})
+		if c := r.login(t); c.Sub != "u1" {
+			t.Fatalf("%q: sub %q", claim, c.Sub)
+		}
+	}
+}
+
+func TestSubjectClaimMissingEmptyOrNotAStringIsRefused(t *testing.T) {
+	cases := map[string]map[string]any{
+		"absent":     {},
+		"empty":      {"oid": ""},
+		"a number":   {"oid": 7},
+		"an array":   {"oid": []any{"a"}},
+		"null value": {"oid": nil},
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+			r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: extra})
+			iss := r.idp.Issuer
+			_, err := r.exchange(r.code(), &iss)
+			wantRejected(t, err)
+		})
+	}
+}
+
+func TestUserInfoStillMatchesTheStandardSubWithASubjectClaim(t *testing.T) {
+	r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+	r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), Where: oidctest.InUserInfo, IDTokenExtra: map[string]any{"oid": "object-1"}})
+	if c := r.login(t); c.Sub != "object-1" || !equal(c.Groups, strs("staff")) {
+		t.Fatalf("sub %q groups %v", c.Sub, c.Groups)
+	}
+}

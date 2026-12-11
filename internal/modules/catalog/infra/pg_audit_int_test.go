@@ -93,7 +93,7 @@ func TestServerSaveWritesAuditInTheSameTransaction(t *testing.T) {
 	mustOK(t, r.Servers.Save(ctx, l, kernel.Effects{Events: l.PullEvents(), Audit: []kernel.AuditEntry{
 		entry("server.status", "gitea", map[string]any{"status": "disabled"}),
 	}}))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1), []kernel.AuditEntry{
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t1), []kernel.AuditEntry{
 		entry("server.sync", "gitea", map[string]any{"error": "timeout"}),
 	}))
 	_, err := r.Tools.ApplySnapshot(ctx, "gitea", []domain.ToolSnapshot{snap("a")}, t1)
@@ -160,7 +160,7 @@ func TestAFailedAuditInsertRollsTheSaveBack(t *testing.T) {
 		}
 	})
 	t.Run("SaveSyncState", func(t *testing.T) {
-		if err := r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1), []kernel.AuditEntry{entry("server.sync", "gitea", nil)}); err == nil {
+		if err := r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t1), []kernel.AuditEntry{entry("server.sync", "gitea", nil)}); err == nil {
 			t.Fatal("sync state saved without its audit record")
 		}
 		if got := load(t, r, "gitea"); got.LastSyncAt() != nil || got.LastSyncError() != nil {
@@ -179,7 +179,7 @@ func TestAFailedAuditInsertRollsTheSaveBack(t *testing.T) {
 		}
 	})
 	t.Run("a write without records does not touch the audit log", func(t *testing.T) {
-		mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2), nil))
+		mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, ""), nil))
 	})
 }
 
@@ -195,7 +195,7 @@ func TestServerConflictWritesNoAudit(t *testing.T) {
 	wantCode(t, err, domain.CodeServerConflict, `server "gitea" was changed meanwhile; reload it and try again`)
 	ghost := newServer(t, "ghost")
 	wantCode(t, r.Servers.Save(ctx, ghost, kernel.Effects{Audit: []kernel.AuditEntry{entry("server.update", "ghost", nil)}}), domain.CodeNotFound, `server "ghost" not found`)
-	wantCode(t, r.Servers.SaveSyncState(ctx, "ghost", domain.SyncSuccess(nil, t0), []kernel.AuditEntry{entry("server.sync", "ghost", nil)}), domain.CodeNotFound, `server "ghost" not found`)
+	wantCode(t, r.Servers.SaveSyncState(ctx, "ghost", domain.SyncSuccess(nil, t0, ""), []kernel.AuditEntry{entry("server.sync", "ghost", nil)}), domain.CodeNotFound, `server "ghost" not found`)
 	gone := domain.RehydrateTool(domain.ToolState{ToolSnapshot: snap("ghost"), Server: "gitea"})
 	wantCode(t, r.Tools.Save(ctx, gone, kernel.Effects{Audit: []kernel.AuditEntry{entry("tool.hide", "gitea.ghost", nil)}}), domain.CodeNotFound, `tool "gitea.ghost" not found`)
 	if rows := auditRows(t, pool); len(rows) != 0 {
@@ -209,8 +209,8 @@ func TestAnOlderSyncAttemptStillWritesItsRecord(t *testing.T) {
 	ctx := context.Background()
 	pool, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1), nil))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0), []kernel.AuditEntry{entry("server.sync", "gitea", nil)}))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, ""), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t0), []kernel.AuditEntry{entry("server.sync", "gitea", nil)}))
 	if got := load(t, r, "gitea"); got.LastSyncError() != nil || !got.LastSyncAt().Equal(t1) {
 		t.Fatalf("the older attempt changed the state: %v %v", got.LastSyncAt(), got.LastSyncError())
 	}

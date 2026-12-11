@@ -74,7 +74,11 @@ func RegisterClient(ctx context.Context, deps Deps, ip string, in RegisterClient
 		return RegisteredClient{}, errOAuthOff()
 	}
 	if deps.RegisterLimiter != nil {
-		if allowed, retryAfter, _ := deps.RegisterLimiter.Hit(ip); !allowed {
+		allowed, retryAfter, _, err := deps.RegisterLimiter.Hit(ctx, ip)
+		if err != nil {
+			return RegisteredClient{}, err
+		}
+		if !allowed {
 			return RegisteredClient{}, limited(deps, kernel.LimiterOAuthRegister, retryAfter)
 		}
 	}
@@ -113,6 +117,8 @@ type AuthorizeInput struct {
 	CodeChallengeMethod string
 	Scope               string
 	Resource            string
+	// IP is the caller's address: a metadata document's fetch counts against it.
+	IP string
 }
 
 // AuthorizeError is a refused authorization request. RedirectSafe is false while the client or
@@ -137,7 +143,7 @@ func StartAuthorization(ctx context.Context, deps Deps, in AuthorizeInput) (kern
 	}
 	var client *OAuthClient
 	if in.ClientID != "" {
-		c, err := deps.OAuth.FindClient(ctx, in.ClientID)
+		c, err := authorizeClient(ctx, deps, in.IP, in.ClientID)
 		if err != nil {
 			return kernel.Secret{}, err
 		}
@@ -202,6 +208,11 @@ type AuthorizationView struct {
 	ClientURI    string
 	RedirectHost string
 	Scope        string
+	// ClientHost is the host (and port) of a metadata-document client's URL; "" for a registered one.
+	ClientHost string
+	// LoopbackRedirect: a metadata-document client whose sign-in returns to a loopback address, so
+	// the code goes to an app on the person's computer, not to ClientHost.
+	LoopbackRedirect bool
 }
 
 // pendingRequest is a live request with its client, for a person signed in to the web UI.
@@ -245,7 +256,12 @@ func ReadAuthorization(ctx context.Context, deps Deps, p domain.Principal, reque
 	if u, perr := url.Parse(req.RedirectURI); perr == nil {
 		host = u.Host
 	}
-	return AuthorizationView{ClientName: client.Name, ClientURI: client.ClientURI, RedirectHost: host, Scope: req.Scope}, nil
+	v := AuthorizationView{ClientName: client.Name, ClientURI: client.ClientURI, RedirectHost: host, Scope: req.Scope}
+	if client.MetadataURL != "" {
+		v.ClientHost = domain.MetadataClientHost(client.MetadataURL)
+		v.LoopbackRedirect = domain.IsLoopbackRedirect(req.RedirectURI)
+	}
+	return v, nil
 }
 
 // DecideAuthorization records the signed-in person's decision on a pending request and returns
@@ -276,7 +292,7 @@ func DecideAuthorization(ctx context.Context, deps Deps, p domain.Principal, req
 	}
 	entry := kernel.AuditEntry{
 		ActorID: ptr(p.UserID), Action: actionOAuthDeny, Target: ptr(client.ID),
-		Meta: map[string]any{"clientId": client.ID, "clientName": client.Name},
+		Meta: map[string]any{"clientId": client.ExternalID(), "clientName": client.Name},
 	}
 	params := url.Values{}
 	var code *OAuthCode
@@ -337,14 +353,18 @@ type RefreshInput struct {
 
 // tokenFailure counts a refused token request against ip with TokenEndpointLimiter; past the
 // budget the refusal becomes rate_limited with the delay. A failure of the store is not counted.
-func tokenFailure(deps Deps, ip string, err error) error {
+func tokenFailure(ctx context.Context, deps Deps, ip string, err error) error {
 	if err == nil || deps.TokenEndpointLimiter == nil {
 		return err
 	}
 	if _, ok := domain.AsError(err); !ok {
 		return err
 	}
-	if allowed, retryAfter, _ := deps.TokenEndpointLimiter.Hit(ip); !allowed {
+	allowed, retryAfter, _, lerr := deps.TokenEndpointLimiter.Hit(ctx, ip)
+	if lerr != nil {
+		return lerr
+	}
+	if !allowed {
 		return limited(deps, kernel.LimiterOAuthToken, retryAfter)
 	}
 	return err
@@ -356,7 +376,7 @@ func tokenClient(ctx context.Context, deps Deps, clientID string) (*OAuthClient,
 	if clientID == "" {
 		return nil, domain.Err(domain.CodeInvalidRequest, "client_id is required")
 	}
-	c, err := deps.OAuth.FindClient(ctx, clientID)
+	c, err := storedClient(ctx, deps, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +425,7 @@ func ExchangeCode(ctx context.Context, deps Deps, ip string, in CodeExchangeInpu
 		return TokenResponse{}, errOAuthOff()
 	}
 	out, err := exchangeCode(ctx, deps, in)
-	return out, tokenFailure(deps, ip, err)
+	return out, tokenFailure(ctx, deps, ip, err)
 }
 
 func exchangeCode(ctx context.Context, deps Deps, in CodeExchangeInput) (TokenResponse, error) {
@@ -464,7 +484,7 @@ func RefreshTokens(ctx context.Context, deps Deps, ip string, in RefreshInput) (
 		return TokenResponse{}, errOAuthOff()
 	}
 	out, err := refreshTokens(ctx, deps, in)
-	return out, tokenFailure(deps, ip, err)
+	return out, tokenFailure(ctx, deps, ip, err)
 }
 
 func refreshTokens(ctx context.Context, deps Deps, in RefreshInput) (TokenResponse, error) {
@@ -512,7 +532,7 @@ func refreshTokens(ctx context.Context, deps Deps, in RefreshInput) (TokenRespon
 	}
 	if reason := domain.OAuthHolderRefusal(user, now, deps.MaxLoginAge); reason != "" {
 		if _, err := deps.OAuth.RevokeGrant(ctx, row.UserID, row.GrantID, []kernel.AuditEntry{
-			chainAudit(actionOAuthRevoke, row.GrantID, client.ID, row.UserID, reason),
+			chainAudit(actionOAuthRevoke, row.GrantID, client.ExternalID(), row.UserID, reason),
 		}); err != nil {
 			return TokenResponse{}, err
 		}
@@ -530,10 +550,11 @@ func refreshTokens(ctx context.Context, deps Deps, in RefreshInput) (TokenRespon
 		return newPair(deps, now)
 	}, func(o RefreshOutcome) []kernel.AuditEntry {
 		switch o.Verdict {
+		// The judge refuses another client's token, so the chain is the client's: name it as it named itself.
 		case domain.RefreshReused:
-			return []kernel.AuditEntry{chainAudit(actionOAuthRefreshReuse, o.Grant.ID, o.Grant.ClientID, o.Grant.UserID, "")}
+			return []kernel.AuditEntry{chainAudit(actionOAuthRefreshReuse, o.Grant.ID, client.ExternalID(), o.Grant.UserID, "")}
 		case domain.RefreshChainTooOld:
-			return []kernel.AuditEntry{chainAudit(actionOAuthRevoke, o.Grant.ID, o.Grant.ClientID, o.Grant.UserID, revokeReasonMaxSession)}
+			return []kernel.AuditEntry{chainAudit(actionOAuthRevoke, o.Grant.ID, client.ExternalID(), o.Grant.UserID, revokeReasonMaxSession)}
 		}
 		return nil
 	})
@@ -620,8 +641,13 @@ func RevokeOAuthToken(ctx context.Context, deps Deps, token, clientID string) er
 	if !domain.LooksLikeOAuthValue(token, domain.AccessTokenPrefix) && !domain.LooksLikeOAuthValue(token, domain.RefreshTokenPrefix) {
 		return nil
 	}
-	return deps.OAuth.RevokeByToken(ctx, deps.Hasher.Hex(token), clientID, func(g OAuthGrant) []kernel.AuditEntry {
-		return []kernel.AuditEntry{chainAudit(actionOAuthRevoke, g.ID, g.ClientID, g.UserID, revokeReasonClient)}
+	// The chain is matched by the stored client's id; an unknown client_id revokes nothing.
+	client, err := storedClient(ctx, deps, clientID)
+	if err != nil || client == nil {
+		return err
+	}
+	return deps.OAuth.RevokeByToken(ctx, deps.Hasher.Hex(token), client.ID, func(g OAuthGrant) []kernel.AuditEntry {
+		return []kernel.AuditEntry{chainAudit(actionOAuthRevoke, g.ID, client.ExternalID(), g.UserID, revokeReasonClient)}
 	})
 }
 

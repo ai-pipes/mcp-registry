@@ -95,3 +95,15 @@ func FailureResult(text string) ToolResult {
 	t := true
 	return ToolResult{Content: append(append([]byte("["), block...), ']'), IsError: &t}
 }
+
+// IsInputRequired covers: a successful tools/call result whose top-level resultType is exactly
+// "input_required" (the 2026-07-28 revision's request for user input, which the gateway does not
+// support). Any other value, an absent key or a body that is not an object is not.
+func IsInputRequired(raw []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	var rt string
+	return json.Unmarshal(fields["resultType"], &rt) == nil && rt == "input_required"
+}

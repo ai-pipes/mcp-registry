@@ -13,6 +13,7 @@ func (m *countingMetrics) CallFinished(string, string, time.Duration) { m.calls+
 func (m *countingMetrics) UpstreamError(string, string)               { m.calls++ }
 func (m *countingMetrics) LimiterHit(string)                          { m.calls++ }
 func (m *countingMetrics) CallLogWriteFailed()                        { m.calls++ }
+func (m *countingMetrics) LeaseHeld(string, bool)                     { m.calls++ }
 
 func TestNoMetricsCountsNothingAndNeverPanics(_ *testing.T) {
 	m := kernel.NoMetrics
@@ -20,6 +21,7 @@ func TestNoMetricsCountsNothingAndNeverPanics(_ *testing.T) {
 	m.UpstreamError("s", "timeout")
 	m.LimiterHit(kernel.LimiterQuota)
 	m.CallLogWriteFailed()
+	m.LeaseHeld("leader", true)
 }
 
 func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {
@@ -37,9 +39,9 @@ func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {
 func TestLimiterLabelsAreStable(t *testing.T) {
 	got := []string{
 		kernel.LimiterTokenAuth, kernel.LimiterLinkLogin, kernel.LimiterCallbackAudit, kernel.LimiterConcurrency, kernel.LimiterQuota,
-		kernel.LimiterOAuthRegister, kernel.LimiterOAuthToken,
+		kernel.LimiterOAuthRegister, kernel.LimiterOAuthToken, kernel.LimiterSCIMAuth,
 	}
-	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota", "oauth_register", "oauth_token"}
+	want := []string{"token_auth", "link_login", "callback_audit", "concurrency", "quota", "oauth_register", "oauth_token", "scim_auth"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("limiter %d = %q, want %q", i, got[i], want[i])

@@ -215,7 +215,10 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 // the TokenLimiter; challenge is the description the refusal carries ("" for the generic invalid
 // token). Past the address's budget the answer is rate_limited with the delay.
 func rejectBearer(ctx context.Context, deps Deps, ip, challenge string) error {
-	allowed, retryAfter, lockedNow := deps.TokenLimiter.Hit(ip)
+	allowed, retryAfter, lockedNow, err := deps.TokenLimiter.Hit(ctx, ip)
+	if err != nil {
+		return err
+	}
 	if lockedNow {
 		if err := recordTokenIPLock(ctx, deps, ip, retryAfter); err != nil {
 			return err
@@ -237,7 +240,11 @@ func rejectBearer(ctx context.Context, deps Deps, ip, challenge string) error {
 // (TokenLockAuditLimiter, one key); past that the lock applies unrecorded.
 func recordTokenIPLock(ctx context.Context, deps Deps, ip string, retryAfterSec int) error {
 	if deps.TokenLockAuditLimiter != nil {
-		if allowed, _, _ := deps.TokenLockAuditLimiter.Hit(lockAuditKey); !allowed {
+		allowed, _, _, err := deps.TokenLockAuditLimiter.Hit(ctx, lockAuditKey)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return nil
 		}
 	}

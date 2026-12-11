@@ -17,6 +17,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
+	"github.com/ai-pipes/mcp-registry/internal/platform/leader"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
@@ -61,7 +62,9 @@ func Run(ctx context.Context, o Options) int {
 	cfg := o.Config
 
 	// First record of every start: a failed start shows which version failed.
-	logger.Info("starting", "version", o.Version, "edition", editionOf(o))
+	// instance is this process's holder of the leader lease.
+	holder := leader.NewHolder()
+	logger.Info("starting", "version", o.Version, "edition", editionOf(o), "instance", holder)
 	if cfg.SecretsKeyOld.IsSet() {
 		logger.Warn(msgKeyOldSet)
 	}
@@ -74,7 +77,7 @@ func Run(ctx context.Context, o Options) int {
 	cancelOpen()
 	if err != nil {
 		if ctx.Err() != nil {
-			return stopBeforeServing(ctx, logger, nil, nil)
+			return stopBeforeServing(ctx, logger, nil, nil, nil)
 		}
 		// db.Open's text is fixed and never quotes the address or a password.
 		logging.Fatal(logger, err.Error())
@@ -85,12 +88,12 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	case startCancelled:
-		return stopBeforeServing(ctx, logger, pool, nil)
+		return stopBeforeServing(ctx, logger, pool, nil, nil)
 	}
 
 	if ctx.Err() != nil {
 		// A signal arrived during the start: do not open the port, stop at once.
-		return stopBeforeServing(ctx, logger, pool, nil)
+		return stopBeforeServing(ctx, logger, pool, nil, nil)
 	}
 
 	rt, err := newRuntime(cfg, logger, pool, o.Version)
@@ -117,8 +120,26 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	}
-	// After the key check, before the first request: a module's one-time provisioning.
-	runFirstStart(ctx, logger, asm.firstStart)
+	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, on this process's
+	// first lead, FirstStart. Every replica serves, delivers the outbox and prepares.
+	elector := newElector(o, logger, pool, holder, rt.Metrics)
+	firstStart := onceFirstStart(logger, asm.firstStart)
+	release := elector.Release
+	if o.keepLease {
+		release = func(context.Context) {}
+	}
+	leading := elector.TryFirst(ctx)
+	// The election renews from here on, also while FirstStart and BeforeServing run (the model may
+	// take minutes to load, longer than the lease's TTL); its jobs (and a later first lead's
+	// FirstStart) wait for serving, which is closed once the port is open.
+	serving := make(chan struct{})
+	stopElection := startElection(elector, logger, firstStart, asm.jobs, serving)
+	if leading {
+		// After the key check, before the first request: a module's one-time provisioning. A
+		// process that does not lead yet (another replica leads, or a holder that died has not
+		// let its lease lapse) runs it at the start of its first lead instead.
+		firstStart(ctx)
+	}
 	if ctx.Err() == nil {
 		// Slow preparation (the embedding model) is finished before the first request, so the
 		// first search equals the settled one and /healthz never waits for it.
@@ -127,10 +148,11 @@ func Run(ctx context.Context, o Options) int {
 	if ctx.Err() != nil {
 		// A signal arrived while FirstStart or a BeforeServing hook ran: do not start the worker
 		// or open the port.
-		return stopBeforeServing(ctx, logger, pool, asm.closers)
+		// The election stops and the lease is given up as in a shutdown.
+		return stopBeforeServing(ctx, logger, pool, []func(context.Context) error{releasingAfter(release, stopElection)}, asm.closers)
 	}
-	stopWorker := startOutbox(logger, pool, asm.handlers, asm.sweep)
-	stopScheduler := scheduler.Start(logger, asm.jobs)
+	stopWorker := startOutbox(logger, pool, asm.handlers, asm.sweep, elector.IsLeader)
+	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 
 	ln := o.listener
 	if ln == nil {
@@ -140,12 +162,11 @@ func Run(ctx context.Context, o Options) int {
 		logging.Fatal(logger, "cannot listen on port "+strconv.Itoa(cfg.Port), logging.ErrAttr(err))
 		limit, cancel := context.WithTimeout(context.Background(), shutdownLimitOf(o))
 		defer cancel()
-		_ = stopAllThenClose(limit, []func(context.Context) error{stopWorker, stopScheduler}, asm.closers)
+		_ = stopAllThenClose(limit, stops, asm.closers)
 		pool.Close()
 		return 1
 	}
 
-	stops := []func(context.Context) error{stopWorker, stopScheduler}
 	var metricsServed chan error
 	if reg != nil {
 		mln, err := metricsListenerOf(o, cfg.MetricsPort)
@@ -168,10 +189,12 @@ func Run(ctx context.Context, o Options) int {
 
 	// draining turns /readyz to 503 as the first step of the shutdown.
 	var draining atomic.Bool
-	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load), logger)
+	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load, asm.reserved...), logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
+	// The jobs start once the port is open.
+	close(serving)
 
 	exit := 0
 	select {
@@ -234,7 +257,7 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 // before the handlers exist, or it would consume the pending catalog events for good. The merged
 // sweep (nil when no module has one) runs from the worker's loop, so without handlers it does not
 // run either. assemble has already checked that the table covers every emitted event type.
-func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, handlers map[string]outbox.Handler, sweep *outbox.Sweep) func(context.Context) error {
+func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, handlers map[string]outbox.Handler, sweep *outbox.Sweep, leading func() bool) func(context.Context) error {
 	if len(handlers) == 0 {
 		logger.Info(msgNoOutboxWorker)
 		return func(context.Context) error { return nil }
@@ -245,6 +268,7 @@ func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, handlers map[string]ou
 		Interval: outboxInterval,
 		Logger:   logger,
 		Sweep:    sweep,
+		Leading:  leading,
 	})
 }
 
@@ -262,13 +286,14 @@ func shutdownLimitOf(o Options) time.Duration {
 	return shutdownLimit
 }
 
-// stopBeforeServing ends a start that was cancelled before the port was opened.
-func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, closers []func(context.Context) error) int {
+// stopBeforeServing ends a start that was cancelled before the port was opened: the stops (the
+// election, when it runs) at once, then, when they all returned, the closers.
+func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, stops, closers []func(context.Context) error) int {
 	logger.Info("shutting down", "signal", signalName(ctx))
-	if len(closers) > 0 {
+	if len(stops) > 0 || len(closers) > 0 {
 		// Nothing else was started; release what the modules built (the embedder may be loading).
 		limit, cancel := context.WithTimeout(context.Background(), shutdownLimit)
-		if err := stopAllThenClose(limit, nil, closers); err != nil {
+		if err := stopAllThenClose(limit, stops, closers); err != nil {
 			logger.Error("shutdown failed", logging.ErrAttr(err))
 		}
 		cancel()
@@ -444,4 +469,87 @@ func shutdown(o Options, logger *slog.Logger, srv *http.Server, pool *pgxpool.Po
 	pool.Close()
 	logger.Info("stopped")
 	return exit
+}
+
+// leaderLease is the name of the one lease in platform.leases: its holder runs the scheduled jobs,
+// the outbox sweeps and FirstStart.
+const leaderLease = "leader"
+
+// newElector is the process's elector of the leader lease over pool; the timings are the test
+// seams of Options, zero meaning the leader package's.
+func newElector(o Options, logger *slog.Logger, pool *pgxpool.Pool, holder string, m kernel.Metrics) *leader.Elector {
+	return leader.New(leader.NewPgStore(pool), holder, leader.Options{
+		Name: leaderLease, TTL: o.leaseTTL, Renew: o.leaseRenew, Trust: o.leaseTrust,
+		Logger: logger, Metrics: m,
+	})
+}
+
+// onceFirstStart returns the modules' FirstStart hooks as one function that runs them on its
+// first call only (a panic logged as msgFirstStartPanicked): once per process, at its first lead.
+func onceFirstStart(logger *slog.Logger, funcs []func(context.Context)) func(context.Context) {
+	var once sync.Once
+	return func(ctx context.Context) {
+		once.Do(func() { runFirstStart(ctx, logger, funcs) })
+	}
+}
+
+// runJobsWhileLeading is the elector's onLead: it waits for serving (closed once the port is
+// open), then runs firstStart (nil: none; it runs its hooks once per process, so only the first
+// lead runs them, before that lead's jobs), then the scheduler runs the jobs (their at-start runs
+// first, at every lead) until ctx ends with the lead, then stops them. The elector waits for it
+// to return before it renews again, so it returns as soon as the running jobs have honoured their
+// cancelled context, without waiting for a next period.
+func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) func(ctx context.Context) {
+	return func(ctx context.Context) {
+		select {
+		case <-serving:
+		case <-ctx.Done():
+			return
+		}
+		if firstStart != nil {
+			firstStart(ctx)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		stop := scheduler.Start(logger, jobs)
+		<-ctx.Done()
+		_ = stop(context.Background())
+	}
+}
+
+// startElection runs the elector until stop is called: the jobs (after firstStart, on the first
+// lead) run while this process leads, once serving is closed. stop ends the run (cancelling the
+// jobs) and waits for it within its context; Release is the caller's, after the worker has
+// stopped too.
+func startElection(e *leader.Elector, logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) (stop func(context.Context) error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.Run(ctx, runJobsWhileLeading(logger, firstStart, jobs, serving))
+	}()
+	return func(stopCtx context.Context) error {
+		cancel()
+		select {
+		case <-done:
+			return nil
+		case <-stopCtx.Done():
+			return stopCtx.Err()
+		}
+	}
+}
+
+// releasingAfter stops the election and the worker at once and, once both have returned, gives
+// the lease up (release: the elector's Release) so another replica can take it at once. When a
+// stop fails (a job or a delivery is still running) the lease is kept: it lapses by itself after
+// its TTL.
+func releasingAfter(release func(context.Context), stops ...func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := stopAll(ctx, stops...); err != nil {
+			return err
+		}
+		release(ctx)
+		return nil
+	}
 }

@@ -27,7 +27,10 @@
         "denied:invalid_arguments",
         "denied:quota",
         "denied:needs_connection",
-        "denied:expired"
+        "denied:expired",
+        "input_required",
+        "task",
+        "cancelled"
       ],
       "type": "string"
     },

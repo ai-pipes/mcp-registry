@@ -32,7 +32,11 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 	"modules/catalog/domain.AuthorizeParam.Key":             "the NAME of an extra authorize query parameter, not a key",
 	"modules/gateway/http.envelopeIssue.Key":                "the NAME of a JSON key of a request envelope, in an error answer",
 	"modules/identity/infra.entry.key":                      "a rate limiter's key: the client address it counts",
-	"archtest.FieldViolation.Key":                           "this check's own allowlist key (a field path)",
+	"modules/gateway/domain.inputPayload.UpstreamState": "the payload DTO of a requestState envelope, filled by Reveal and sealed " +
+		"with the SecretBox before it leaves the process, never printed",
+	"platform/upstream.callParams.RequestState": "the wire DTO of a tools/call retry's params, filled by an explicit Reveal " +
+		"and marshalled into the request at once, never kept or printed",
+	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
 }
 
 func TestPlainSecretFieldIsReported(t *testing.T) {

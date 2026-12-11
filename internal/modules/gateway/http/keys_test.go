@@ -102,7 +102,7 @@ func TestInitializeReadsTheExactKey(t *testing.T) {
 	}
 	// Only the case variant: protocolVersion is missing, so this is no initialization request.
 	r = e.post(t, aliceToken, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"ProtocolVersion":"2025-06-18",`+rest+`}}`)
-	if r.msg.Error == nil || r.msg.Error.Code != -32603 || !strings.Contains(r.msg.Error.Message, `"protocolVersion"`) {
+	if r.msg.Error == nil || r.msg.Error.Code != -32602 || !strings.Contains(r.msg.Error.Message, `"protocolVersion"`) {
 		t.Fatalf("ProtocolVersion only: %.300s", r.body)
 	}
 }

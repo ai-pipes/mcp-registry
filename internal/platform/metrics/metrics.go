@@ -31,6 +31,7 @@ const (
 	NameOutboxOldestPending  = "mcp_registry_outbox_oldest_pending_seconds"
 	NameDBPoolConns          = "mcp_registry_db_pool_conns"
 	NameBuildInfo            = "mcp_registry_build_info"
+	NameLeaseHeld            = "mcp_registry_lease_held"
 )
 
 // callDurationBuckets are the buckets of mcp_registry_call_duration_seconds, in seconds: an
@@ -45,6 +46,7 @@ type Registry struct {
 	upstreamErrors *prometheus.CounterVec
 	limiterHits    *prometheus.CounterVec
 	callLogFailed  prometheus.Counter
+	leaseHeld      *prometheus.GaugeVec
 }
 
 var _ kernel.Metrics = (*Registry)(nil)
@@ -71,12 +73,15 @@ func New(version string, pool *pgxpool.Pool) (*Registry, kernel.Metrics) {
 		callLogFailed: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: NameCallLogWriteFailures, Help: "Call-log rows that could not be written.",
 		}),
+		leaseHeld: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: NameLeaseHeld, Help: "1 while this replica holds the named lease (leader: it runs the scheduled jobs), else 0.",
+		}, []string{"name"}),
 	}
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: NameBuildInfo, Help: "The gateway's version; always 1.", ConstLabels: prometheus.Labels{"version": version},
 	})
 	buildInfo.Set(1)
-	r.reg.MustRegister(r.calls, r.callDuration, r.upstreamErrors, r.limiterHits, r.callLogFailed, buildInfo,
+	r.reg.MustRegister(r.calls, r.callDuration, r.upstreamErrors, r.limiterHits, r.callLogFailed, r.leaseHeld, buildInfo,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		r.reg.MustRegister(newOutboxCollector(pool), newPoolCollector(pool))
@@ -106,3 +111,12 @@ func (r *Registry) LimiterHit(limiter string) { r.limiterHits.WithLabelValues(li
 
 // CallLogWriteFailed implements kernel.Metrics.
 func (r *Registry) CallLogWriteFailed() { r.callLogFailed.Inc() }
+
+// LeaseHeld implements kernel.Metrics.
+func (r *Registry) LeaseHeld(name string, held bool) {
+	v := 0.0
+	if held {
+		v = 1
+	}
+	r.leaseHeld.WithLabelValues(name).Set(v)
+}

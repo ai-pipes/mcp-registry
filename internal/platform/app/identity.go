@@ -27,10 +27,16 @@ const (
 	msgLocalAdminCheckFailed = "first start: could not check whether local-admin is enabled"
 	msgSessionRetentionDone  = "session retention: done"
 	msgSessionRetentionFail  = "session retention: run failed"
+	msgRateLimitDone         = "rate limit retention: done"
+	msgRateLimitFail         = "rate limit retention: run failed"
 )
 
 // sessionRetentionEvery is the period of the pruning job (DAY_MS in v1.0.1:apps/server/src/platform/scheduler.ts).
 const sessionRetentionEvery = 24 * time.Hour
+
+// rateLimitRetentionEvery is the period of the job that drops finished identity.rate_limits rows:
+// short, so many source addresses cannot grow the table for a day.
+const rateLimitRetentionEvery = time.Minute
 
 // identityWiring is the identity module built from the runtime. Building it makes no request.
 type identityWiring struct {
@@ -63,6 +69,7 @@ func oidcConfigFor(cfg config.Config, logger *slog.Logger) idinfra.OIDCConfig {
 		RedirectURI:  resolveURL(cfg.PublicURL, "/api/auth/callback"),
 		Scopes:       cfg.OIDCScopes,
 		GroupsClaim:  cfg.OIDCGroupsClaim,
+		SubjectClaim: cfg.OIDCSubjectClaim,
 		Logger:       logger,
 	}
 }
@@ -84,7 +91,7 @@ func newIdentityWiring(rt Runtime) identityWiring {
 func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProvider) identityWiring {
 	cfg := rt.Config
 	deps := idapp.Deps{
-		Users: pg.Users, Groups: pg.Groups, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
+		Users: pg.Users, Groups: pg.Groups, Directory: pg.Directory, DirectoryMode: &idapp.DirectoryMode{}, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
 		LoginLinks: pg.LoginLinks, OAuth: pg.OAuth, OIDC: provider,
 		Policy:       domain.GroupPolicy{LoginGroup: cfg.OIDCLoginGroup, AdminGroup: cfg.OIDCAdminGroup},
 		Hasher:       pg.Hasher,
@@ -104,6 +111,14 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		OAuthMaxSession:      time.Duration(cfg.OAuthMaxSessionDays) * 24 * time.Hour,
 		RegisterLimiter:      pg.OAuthRegisterLimiter,
 		TokenEndpointLimiter: pg.OAuthTokenLimiter,
+		// MCP_OAUTH_CIMD: a client_id may be the URL of a client ID metadata document, fetched
+		// through netguard only (whatever UPSTREAM_DENY_PRIVATE says).
+		OAuthCIMD:      oauthEnabled(cfg) && cfg.MCPOAuthCIMD == "on",
+		ClientMetadata: idinfra.NewClientMetadataFetcher(),
+		CIMDURLLimiter: pg.CIMDURLLimiter,
+	}
+	if rt.Logger != nil {
+		deps.Logger = rt.Logger
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }
@@ -144,6 +159,8 @@ func (w identityWiring) module() Module {
 		Prefixes: prefixes,
 		Jobs: []scheduler.Job{{
 			Name: "session-retention", Every: sessionRetentionEvery, Run: w.pruneSessions,
+		}, {
+			Name: "rate-limit-retention", Every: rateLimitRetentionEvery, Run: w.pruneRateLimits,
 		}},
 		FirstStart: w.firstStart,
 		Commands:   w.commands(),
@@ -195,6 +212,24 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 		return nil
 	}
 	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
+	return nil
+}
+
+// pruneRateLimits deletes the finished rows of identity.rate_limits. Like the other retention
+// jobs it logs a failure (without its text) and lets the schedule continue. It runs every minute,
+// so a run that deleted nothing logs nothing.
+func (w identityWiring) pruneRateLimits(ctx context.Context) error {
+	n, err := idinfra.PruneRateLimits(ctx, w.rt.Pool, w.rt.Clock.Now())
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		w.rt.Logger.Error(msgRateLimitFail, logging.ErrAttr(err))
+		return nil
+	}
+	if n > 0 {
+		w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
+	}
 	return nil
 }
 
