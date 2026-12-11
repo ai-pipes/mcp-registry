@@ -114,9 +114,13 @@ func (c *Client) DeniesPrivate() bool { return c.denyPrivate }
 // has), or 64 pages (transport). A server that did not advertise the tools capability has no
 // tools: nothing is asked. The schemas and annotations are the raw JSON upstream sent
 // (annotations reduced to the keys the TypeScript client keeps).
-func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
+func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
 	var tools []kernel.UpstreamTool
+	var negotiated string
 	err := c.run(ctx, t, func(s *session) error {
+		if pv := s.op.protocol.Load(); pv != nil {
+			negotiated = *pv
+		}
 		if !s.toolsCapability {
 			tools = []kernel.UpstreamTool{}
 			return nil
@@ -154,13 +158,13 @@ func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) ([]kern
 		}
 	})
 	if err != nil {
-		return nil, err
+		return kernel.UpstreamToolList{}, err
 	}
-	return tools, nil
+	return kernel.UpstreamToolList{Tools: tools, Protocol: negotiated}, nil
 }
 
 // CallTool sends tools/call and returns the result object exactly as upstream sent it.
-func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, _, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
 	args := bytes.TrimSpace(arguments)
 	if len(args) == 0 || string(args) == "null" {
 		args = []byte("{}")

@@ -229,11 +229,11 @@ type fakeUpstream struct {
 	calls []upstreamCall
 }
 
-func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
-	return nil, errors.New("not used")
+func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
+	return kernel.UpstreamToolList{}, errors.New("not used")
 }
 
-func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, _, args json.RawMessage) (kernel.UpstreamCallResult, error) {
 	u.mu.Lock()
 	i := len(u.calls)
 	u.calls = append(u.calls, upstreamCall{target: target, name: name, args: string(args)})

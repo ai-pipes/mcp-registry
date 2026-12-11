@@ -143,8 +143,8 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	// tools/list has answered: what follows is written whole, so tools are never updated while the
 	// sync state and the audit record are lost to a cancelled caller.
 	ctx = context.WithoutCancel(ctx)
-	snapshots := make([]domain.ToolSnapshot, len(listed))
-	for i, u := range listed {
+	snapshots := make([]domain.ToolSnapshot, len(listed.Tools))
+	for i, u := range listed.Tools {
 		snapshots[i] = domain.SnapshotFromUpstream(u)
 	}
 	kept, skipped, failure := domain.LimitSnapshots(snapshots, deps.MaxTools)

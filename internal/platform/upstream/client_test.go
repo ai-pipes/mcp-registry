@@ -72,9 +72,13 @@ func wantKind(t *testing.T, err error, kind kernel.UpstreamErrorKind) *kernel.Up
 func TestListToolsOnePage(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools = rawTools(3) })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
+	}
+	if listed.Protocol == "" || listed.Dropped != nil {
+		t.Fatalf("protocol = %q, dropped = %v", listed.Protocol, listed.Dropped)
 	}
 	if len(got) != 3 || got[0].Name != "tool_0" || got[2].Name != "tool_2" {
 		t.Fatalf("tools = %+v", got)
@@ -93,7 +97,8 @@ func TestListToolsOnePage(t *testing.T) {
 func TestListToolsFollowsEveryPage(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools, c.pageSize = rawTools(7), 3 })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +129,7 @@ func TestRequestSequence(t *testing.T) {
 		t.Fatalf("ListTools sent %v, want %v", got, want)
 	}
 	f2 := newFake(t)
-	if _, err := c.CallTool(context.Background(), target(f2), "tool_0", json.RawMessage(`{"a":"b"}`)); err != nil {
+	if _, err := c.CallTool(context.Background(), target(f2), "tool_0", nil, json.RawMessage(`{"a":"b"}`)); err != nil {
 		t.Fatal(err)
 	}
 	want = []string{"POST initialize", "POST notifications/initialized", "POST tools/call"}
@@ -191,7 +196,8 @@ func TestToolFieldsAreKeptAsSent(t *testing.T) {
 			json.RawMessage(`{"name":"c","title":"","description":"","inputSchema":{"type":"object"},"outputSchema":{},"annotations":{}}`),
 		}
 	})
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +231,8 @@ func TestAnnotationsKeepOnlyTheKnownKeys(t *testing.T) {
 	f.set(func(c *cfg) {
 		c.tools = []json.RawMessage{json.RawMessage(`{"name":"a","inputSchema":{"type":"object"},"annotations":{"openWorldHint":false,"vendorHint":"x","title":"T","destructiveHint":true}}`)}
 	})
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,11 +268,12 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.tools, c.pageSize, c.sse = rawTools(4), 2, sse })
-			got, err := newClient().ListTools(context.Background(), target(f))
+			listed, err := newClient().ListTools(context.Background(), target(f))
+			got := listed.Tools
 			if err != nil || len(got) != 4 {
 				t.Fatalf("ListTools: %v, %d tools", err, len(got))
 			}
-			res, err := newClient().CallTool(context.Background(), target(f), "tool_0", json.RawMessage(`{"a":1}`))
+			res, err := newClient().CallTool(context.Background(), target(f), "tool_0", nil, json.RawMessage(`{"a":1}`))
 			if err != nil || !strings.Contains(string(res), `"content"`) {
 				t.Fatalf("CallTool: %v %s", err, res)
 			}
@@ -276,7 +284,7 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 func TestServerToClientRequestIsAnsweredNotFound(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.sse, c.serverReqs = true, 1 })
-	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil); err != nil {
+	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var answered bool
@@ -299,7 +307,7 @@ func TestCallToolReturnsTheResultUnchanged(t *testing.T) {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.callResult, c.sse = json.RawMessage(result), sse })
-			got, err := newClient().CallTool(context.Background(), target(f), "tool_1", json.RawMessage(`{"a":"b"}`))
+			got, err := newClient().CallTool(context.Background(), target(f), "tool_1", nil, json.RawMessage(`{"a":"b"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +331,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 			if tc.args != "" {
 				args = json.RawMessage(tc.args)
 			}
-			if _, err := newClient().CallTool(context.Background(), target(f), "a.b.c", args); err != nil {
+			if _, err := newClient().CallTool(context.Background(), target(f), "a.b.c", nil, args); err != nil {
 				t.Fatal(err)
 			}
 			var p struct {
@@ -345,7 +353,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 
 func TestInvalidArgumentsJSONIsNotSentAndNotAnUpstreamError(t *testing.T) {
 	f := newFake(t)
-	_, err := newClient().CallTool(context.Background(), target(f), "t", json.RawMessage(`{"a":`))
+	_, err := newClient().CallTool(context.Background(), target(f), "t", nil, json.RawMessage(`{"a":`))
 	if err == nil {
 		t.Fatal("want an error")
 	}

@@ -36,7 +36,12 @@ type holdAnswer struct {
 	err   error
 }
 
-func (u *fakeUpstream) ListTools(_ context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
+func (u *fakeUpstream) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
+	tools, err := u.listTools(ctx, t)
+	return kernel.UpstreamToolList{Tools: tools}, err
+}
+
+func (u *fakeUpstream) listTools(_ context.Context, t kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
 	u.mu.Lock()
 	u.j.add("upstream.list")
 	u.targets = append(u.targets, t)
@@ -58,7 +63,7 @@ func (u *fakeUpstream) ListTools(_ context.Context, t kernel.UpstreamTarget) ([]
 	return tools, failure
 }
 
-func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (kernel.UpstreamCallResult, error) {
 	return nil, errors.New("not used by sync")
 }
 

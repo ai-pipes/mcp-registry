@@ -144,10 +144,10 @@ func TestSessionDeleteNeverHoldsTheOperation(t *testing.T) {
 	f.set(func(c *cfg) { c.tools, c.session, c.hangDelete = rawTools(2), "s-1", true })
 	c := newClient()
 	start := time.Now()
-	if got, err := c.ListTools(context.Background(), target(f)); err != nil || len(got) != 2 {
-		t.Fatalf("ListTools: %v, %d tools", err, len(got))
+	if got, err := c.ListTools(context.Background(), target(f)); err != nil || len(got.Tools) != 2 {
+		t.Fatalf("ListTools: %v, %d tools", err, len(got.Tools))
 	}
-	if _, err := c.CallTool(context.Background(), target(f), "tool_0", nil); err != nil {
+	if _, err := c.CallTool(context.Background(), target(f), "tool_0", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(start); d > time.Second {
@@ -169,7 +169,7 @@ func TestSessionDeleteAfterAFailure(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.session, c.failOn, c.failStatus = "s-9", "tools/call", 500 })
 	c := newClient()
-	if _, err := c.CallTool(context.Background(), target(f), "t", nil); err == nil {
+	if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err == nil {
 		t.Fatal("no failure")
 	}
 	if d := deletesOf(t, f, 1); len(d) != 1 || d[0].Header.Get("Mcp-Session-Id") != "s-9" {
@@ -177,7 +177,7 @@ func TestSessionDeleteAfterAFailure(t *testing.T) {
 	}
 	f401 := newFake(t)
 	f401.set(func(c *cfg) { c.session, c.failOn, c.failStatus = "s-401", "tools/call", http.StatusUnauthorized })
-	_, err := c.CallTool(context.Background(), target(f401), "t", nil)
+	_, err := c.CallTool(context.Background(), target(f401), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamUnauthorized)
 	if d := deletesOf(t, f401, 1); len(d) != 1 {
 		t.Fatalf("DELETEs after a 401: %v", f401.methods())

@@ -77,11 +77,11 @@ func (q *stubQuota) DeleteDaysBefore(_ context.Context, day string) (int64, erro
 
 type stubUpstream struct{}
 
-func (stubUpstream) ListTools(context.Context, kernel.UpstreamTarget) ([]kernel.UpstreamTool, error) {
-	return nil, nil
+func (stubUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.UpstreamToolList, error) {
+	return kernel.UpstreamToolList{}, nil
 }
 
-func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (kernel.UpstreamCallResult, error) {
 	return nil, nil
 }
 

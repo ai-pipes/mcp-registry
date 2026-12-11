@@ -75,6 +75,20 @@ type UpstreamTarget struct {
 	Headers          UpstreamHeaders
 	Timeout          time.Duration // one deadline for the whole operation
 	MaxResponseBytes int64         // all responses of the operation together
+	Protocol         string        // the stored protocol version of the server; "" = unknown
+}
+
+// UpstreamDroppedTool is a listed tool the client refused to hand on, with a short reason label.
+type UpstreamDroppedTool struct {
+	Name, Reason string
+}
+
+// UpstreamToolList is the answer of ListTools: the tools, the protocol version the operation
+// ended up speaking, and the tools dropped as invalid.
+type UpstreamToolList struct {
+	Tools    []UpstreamTool
+	Protocol string
+	Dropped  []UpstreamDroppedTool
 }
 
 // UpstreamTool is a tool as upstream tools/list describes it. The schemas and annotations are
@@ -97,9 +111,10 @@ type UpstreamCallResult = json.RawMessage
 // included, is shared between operations.
 type UpstreamClient interface {
 	// ListTools returns every page of tools/list.
-	ListTools(ctx context.Context, target UpstreamTarget) ([]UpstreamTool, error)
-	// CallTool calls one tool; arguments is the raw JSON object (nil or empty: none).
-	CallTool(ctx context.Context, target UpstreamTarget, name string, arguments json.RawMessage) (UpstreamCallResult, error)
+	ListTools(ctx context.Context, target UpstreamTarget) (UpstreamToolList, error)
+	// CallTool calls one tool; inputSchema is the tool's stored schema (nil: unknown), arguments
+	// the raw JSON object (nil or empty: none).
+	CallTool(ctx context.Context, target UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (UpstreamCallResult, error)
 }
 
 // UpstreamErrorKind classifies a failure to use an upstream.
@@ -131,6 +146,41 @@ type UpstreamRejection struct {
 type UpstreamError struct {
 	Kind      UpstreamErrorKind
 	Rejection *UpstreamRejection
+	Versions  []string // the unsupported-version failure only: what the upstream offered
+}
+
+const maxOfferedVersions = 5
+
+// UnsupportedProtocolError is the transport failure of an upstream that speaks no MCP version the
+// gateway knows. Versions keeps the offered strings shaped like a date, at most five, in order.
+func UnsupportedProtocolError(offered []string) *UpstreamError {
+	kept := []string{}
+	for _, v := range offered {
+		if len(kept) == maxOfferedVersions {
+			break
+		}
+		if isVersionShaped(v) {
+			kept = append(kept, v)
+		}
+	}
+	return &UpstreamError{Kind: UpstreamTransport, Versions: kept}
+}
+
+func isVersionShaped(v string) bool {
+	if len(v) != 10 {
+		return false
+	}
+	for i := 0; i < 10; i++ {
+		c := v[i]
+		if i == 4 || i == 7 {
+			if c != '-' {
+				return false
+			}
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // NewUpstreamError builds an error of a kind other than UpstreamRejected (see

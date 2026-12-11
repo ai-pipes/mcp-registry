@@ -190,7 +190,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand, reached *string) (ended
 			return failed(domain.OutcomeDeniedQuota, domain.TextQuota(server.Name, resetAt)), nil
 		}
 	}
-	return send(ctx, d, server, c.Principal.UserID, tool.Name, args, secret)
+	return send(ctx, d, server, c.Principal.UserID, tool.Name, tool.InputSchema, args, secret)
 }
 
 func deniedOr(e *ended) ended {
@@ -261,14 +261,14 @@ func publicURL(d Deps) string { return strings.TrimRight(d.PublicURL, "/") }
 // attempt is one upstream call. unauthorized is true when upstream answered 401; any other
 // upstream failure is an answer, and so is a call cut by the shutdown; any other error that is not
 // an upstream failure is unexpected.
-func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool string, args json.RawMessage, secret kernel.Secret) (res ended, unauthorized bool, err error) {
+func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool string, schema, args json.RawMessage, secret kernel.Secret) (res ended, unauthorized bool, err error) {
 	target := kernel.UpstreamTarget{
 		URL:              server.URL,
 		Headers:          catalog.HeaderFor(server.Auth, secret),
 		Timeout:          time.Duration(server.TimeoutMs) * time.Millisecond,
 		MaxResponseBytes: d.MaxResponseBytes,
 	}
-	raw, err := d.Upstream.CallTool(ctx, target, tool, args)
+	raw, err := d.Upstream.CallTool(ctx, target, tool, schema, args)
 	if err != nil {
 		ue, isUpstream := kernel.AsUpstreamError(err)
 		if isUpstream {
@@ -317,8 +317,8 @@ func upstreamFailure(d Deps, server *catalog.ServerCallTarget, ue *kernel.Upstre
 
 // send is the upstream call and what follows a 401. The server is the target read before the
 // call: the retry uses it too, never a fresh read.
-func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, args json.RawMessage, secret kernel.Secret) (ended, error) {
-	first, unauthorized, err := attempt(ctx, d, server, tool, args, secret)
+func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, schema, args json.RawMessage, secret kernel.Secret) (ended, error) {
+	first, unauthorized, err := attempt(ctx, d, server, tool, schema, args, secret)
 	if err != nil || !unauthorized {
 		return first, err
 	}
@@ -326,7 +326,7 @@ func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID,
 	case domain.Reject:
 		return failed(domain.OutcomeTransportError, domain.TextRejected(server.Name)), nil
 	case domain.RefreshAndRetry:
-		return refreshAndRetry(ctx, d, server, userID, tool, args, secret)
+		return refreshAndRetry(ctx, d, server, userID, tool, schema, args, secret)
 	default:
 		return expire(ctx, d, server, userID)
 	}
@@ -343,7 +343,7 @@ func expire(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userI
 // rejected (see domain.RefreshedSecretSame) is answered as unavailable: nothing is expired and
 // upstream is not asked again. A different secret is tried once; a second 401 expires the
 // connection.
-func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, args json.RawMessage, rejected kernel.Secret) (ended, error) {
+func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, schema, args json.RawMessage, rejected kernel.Secret) (ended, error) {
 	fresh, denied, err := secretFor(ctx, d, server, userID, true)
 	if err != nil {
 		return ended{}, err
@@ -361,7 +361,7 @@ func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarg
 	case domain.ReportUnavailable:
 		return failed(domain.OutcomeTransportError, domain.TextTransport(server.Name)), nil
 	}
-	second, unauthorized, err := attempt(ctx, d, server, tool, args, fresh)
+	second, unauthorized, err := attempt(ctx, d, server, tool, schema, args, fresh)
 	if err != nil || !unauthorized {
 		return second, err
 	}
