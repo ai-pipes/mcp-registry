@@ -86,6 +86,7 @@ type Upstream struct {
 	results     map[string]*mcp.CallToolResult
 	rawResults  map[string]json.RawMessage
 	scripts     map[string][]json.RawMessage // per tool, answered in order, the last repeats
+	methods     map[string]json.RawMessage   // per JSON-RPC method (tasks/*), the result served as given
 	scriptN     map[string]int
 	era         Era
 	listChanged bool
@@ -311,12 +312,28 @@ func (u *Upstream) ScriptResults(tool string, raws ...json.RawMessage) {
 	})
 }
 
+// SetMethodResult makes every request of the JSON-RPC method (the tasks extension's tasks/get,
+// tasks/update, tasks/cancel) answer with raw as its result, byte for byte; nil clears it. The
+// requests are recorded with their params (Requests).
+func (u *Upstream) SetMethodResult(method string, raw json.RawMessage) {
+	u.set(func() {
+		if u.methods == nil {
+			u.methods = map[string]json.RawMessage{}
+		}
+		if raw == nil {
+			delete(u.methods, method)
+			return
+		}
+		u.methods[method] = raw
+	})
+}
+
 // Reset clears every failure mode and the recorded requests; the tools stay.
 func (u *Upstream) Reset() {
 	u.set(func() {
 		u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked = 0, "", 0, 0, false
 		u.rejecting, u.rejectCode, u.rejectMsg = false, 0, ""
-		u.results, u.rawResults, u.scripts, u.scriptN = nil, nil, nil, nil
+		u.results, u.rawResults, u.scripts, u.scriptN, u.methods = nil, nil, nil, nil, nil
 		u.calls, u.requests, u.listReqs = nil, nil, 0
 	})
 }
@@ -362,6 +379,7 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	require, failStatus, redirectTo, delay, size, chunked := u.require, u.failStatus, u.redirectTo, u.delay, u.respondSize, u.chunked
 	rejecting, rejectCode, rejectMsg := u.rejecting, u.rejectCode, u.rejectMsg
 	era, raw := u.era, u.rawResults[rpc.Params.Name]
+	methodResult := u.methods[rpc.Method]
 	if script := u.scripts[rpc.Params.Name]; rpc.Method == "tools/call" && len(script) > 0 {
 		n := u.scriptN[rpc.Params.Name]
 		raw = script[min(n, len(script)-1)]
@@ -410,6 +428,10 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if methodResult != nil {
+		writeResult(w, rpc.ID, methodResult)
+		return
 	}
 	if rpc.Method == "tools/call" {
 		switch {

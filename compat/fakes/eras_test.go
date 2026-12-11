@@ -142,6 +142,30 @@ func TestUpstreamScriptResultsAnswersInOrderAndRecordsParams(t *testing.T) {
 	}
 }
 
+func TestUpstreamSetMethodResultAnswersTaskRequests(t *testing.T) {
+	u := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})
+	result := `{"taskId":"up-7","status":"working","createdAt":"c","lastUpdatedAt":"l","ttlMs":null,"resultType":"complete"}`
+	u.SetMethodResult("tasks/get", json.RawMessage(result))
+	get := `{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"taskId":"up-7"}}`
+	status, _, body := send(t, "POST", u.URL, get, modern("tasks/get")...)
+	if w := `{"jsonrpc":"2.0","id":3,"result":` + result + `}`; status != 200 || body != w {
+		t.Fatalf("%d %s, want %s", status, body, w)
+	}
+	if reqs := u.Requests(); len(reqs) != 1 || reqs[0].Method != "tasks/get" || string(reqs[0].Params) != `{"taskId":"up-7"}` {
+		t.Fatalf("recorded %+v", reqs)
+	}
+	u.SetMethodResult("tasks/get", nil)
+	if _, _, body := send(t, "POST", u.URL, get, modern("tasks/get")...); strings.Contains(body, "up-7") {
+		t.Fatalf("after clearing: %s", body)
+	}
+	u.SetMethodResult("tasks/cancel", json.RawMessage(`{"resultType":"complete"}`))
+	u.Reset()
+	cancel := `{"jsonrpc":"2.0","id":4,"method":"tasks/cancel","params":{"taskId":"up-7"}}`
+	if _, _, body := send(t, "POST", u.URL, cancel, modern("tasks/cancel")...); strings.Contains(body, `"result":{"resultType"`) {
+		t.Fatalf("after Reset: %s", body)
+	}
+}
+
 func containsAny(list []any, want string) bool {
 	for _, v := range list {
 		if v == want {
