@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -69,8 +68,8 @@ func (u *fakeUpstream) listTools(_ context.Context, t kernel.UpstreamTarget) ([]
 	return tools, failure
 }
 
-func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (kernel.UpstreamCallResult, error) {
-	return nil, errors.New("not used by sync")
+func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
+	return kernel.UpstreamCallAnswer{}, errors.New("not used by sync")
 }
 
 // hold makes the next ListTools park; started fires once it did, release answers it.

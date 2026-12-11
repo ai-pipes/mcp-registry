@@ -273,7 +273,8 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 		MaxResponseBytes: d.MaxResponseBytes,
 		Protocol:         server.Protocol,
 	}
-	raw, err := d.Upstream.CallTool(ctx, target, tool, schema, args)
+	answer, err := d.Upstream.CallTool(ctx, target, kernel.UpstreamCall{Name: tool, InputSchema: schema, Arguments: args})
+	raw := answer.Result
 	if err != nil {
 		ue, isUpstream := kernel.AsUpstreamError(err)
 		if isUpstream {

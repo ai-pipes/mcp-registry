@@ -24,7 +24,7 @@ func traced(state string) context.Context {
 func TestCallForwardsTraceContextModern(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern = true })
-	if _, err := newClient().CallTool(traced("a=1,b=2"), target(f), "t", nil, json.RawMessage(`{"x":1}`)); err != nil {
+	if _, err := newClient().CallTool(traced("a=1,b=2"), target(f), kernel.UpstreamCall{Name: "t", Arguments: json.RawMessage(`{"x":1}`)}); err != nil {
 		t.Fatal(err)
 	}
 	reqs := f.requests()
@@ -55,7 +55,7 @@ func TestCallForwardsTraceContextModern(t *testing.T) {
 func TestCallForwardsTraceparentAlone(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern = true })
-	if _, err := newClient().CallTool(traced(""), modernTarget(f), "t", nil, nil); err != nil {
+	if _, err := newClient().CallTool(traced(""), modernTarget(f), kernel.UpstreamCall{Name: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	r := f.requests()[0]
@@ -71,7 +71,7 @@ func TestCallForwardsTraceparentAlone(t *testing.T) {
 // A legacy call carries the headers on every request (initialize included) and no _meta.
 func TestCallForwardsTraceContextLegacy(t *testing.T) {
 	f := newFake(t)
-	if _, err := newClient().CallTool(traced("a=1"), target(f, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "tool_0", nil, nil); err != nil {
+	if _, err := newClient().CallTool(traced("a=1"), target(f, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), kernel.UpstreamCall{Name: "tool_0"}); err != nil {
 		t.Fatal(err)
 	}
 	reqs := f.requests()
@@ -119,7 +119,7 @@ func TestTraceHeadersWinOverAStoredTargetHeader(t *testing.T) {
 	}{{context.Background(), "stored"}, {traced(""), tracedParent}} {
 		f := newFake(t)
 		f.set(func(cf *cfg) { cf.modern = true })
-		if _, err := newClient().CallTool(c.ctx, modernTarget(f, headers), "t", nil, nil); err != nil {
+		if _, err := newClient().CallTool(c.ctx, modernTarget(f, headers), kernel.UpstreamCall{Name: "t"}); err != nil {
 			t.Fatal(err)
 		}
 		r := f.requests()[0]

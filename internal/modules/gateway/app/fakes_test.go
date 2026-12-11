@@ -214,6 +214,7 @@ type upstreamStep struct {
 	result json.RawMessage
 	err    error
 	wait   func(ctx context.Context) error // runs first; its error is the answer
+	modern bool                            // the answer's era
 }
 
 type upstreamCall struct {
@@ -222,6 +223,7 @@ type upstreamCall struct {
 	args   string
 	secret string
 	schema string
+	call   kernel.UpstreamCall
 }
 
 type fakeUpstream struct {
@@ -234,10 +236,10 @@ func (u *fakeUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel
 	return kernel.UpstreamToolList{}, errors.New("not used")
 }
 
-func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, name string, schema, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarget, c kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
 	u.mu.Lock()
 	i := len(u.calls)
-	u.calls = append(u.calls, upstreamCall{target: target, name: name, args: string(args), schema: string(schema)})
+	u.calls = append(u.calls, upstreamCall{target: target, name: c.Name, args: string(c.Arguments), schema: string(c.InputSchema), call: c})
 	var step upstreamStep
 	if len(u.steps) > 0 {
 		step = u.steps[min(i, len(u.steps)-1)]
@@ -247,10 +249,10 @@ func (u *fakeUpstream) CallTool(ctx context.Context, target kernel.UpstreamTarge
 	u.mu.Unlock()
 	if step.wait != nil {
 		if err := step.wait(ctx); err != nil {
-			return nil, err
+			return kernel.UpstreamCallAnswer{}, err
 		}
 	}
-	return step.result, step.err
+	return kernel.UpstreamCallAnswer{Result: step.result, Modern: step.modern}, step.err
 }
 
 // equalSecrets compares plainly and counts its calls.

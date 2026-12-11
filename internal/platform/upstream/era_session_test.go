@@ -85,7 +85,7 @@ func TestALegacySessionOpenedByAFallbackIsEndedWithADelete(t *testing.T) {
 	t.Run("a call's fallback", func(t *testing.T) {
 		f := newFake(t)
 		f.set(func(c *cfg) { c.session = "call-1" })
-		if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		exactlyOneDelete(t, f, "call-1")
@@ -100,7 +100,7 @@ func TestALegacySessionOpenedByAFallbackIsEndedWithADelete(t *testing.T) {
 		noDeletes(t, f) // the modern sync ended nothing
 		f.set(func(c *cfg) { c.modern, c.requireSession, c.session = false, true, "re-1" })
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		exactlyOneDelete(t, f, "re-1")
@@ -119,7 +119,7 @@ func TestAModernOperationSendsNoDelete(t *testing.T) {
 		if err != nil || listed.Protocol != "2026-07-28" {
 			t.Fatalf("ListTools: %v, protocol %q", err, listed.Protocol)
 		}
-		if _, err := c.CallTool(context.Background(), at, "tool_0", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, at, "tool_0", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		noDeletes(t, f)
@@ -129,7 +129,7 @@ func TestAModernOperationSendsNoDelete(t *testing.T) {
 		f := newFake(t)
 		f.set(func(c *cfg) { c.modern, c.failOn, c.failStatus = true, "tools/call", 500 })
 		url := strayed(t, f)
-		_, err := newClient().CallTool(context.Background(), modernTarget(f, func(t *kernel.UpstreamTarget) { t.URL = url }), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), modernTarget(f, func(t *kernel.UpstreamTarget) { t.URL = url }), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 		noDeletes(t, f)
 	})
@@ -141,7 +141,7 @@ func TestAModernOperationSendsNoDelete(t *testing.T) {
 		}
 		f.set(func(c *cfg) { c.modern = true })
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		wantSent(t, f, "POST initialize", "POST server/discover", "POST tools/call")

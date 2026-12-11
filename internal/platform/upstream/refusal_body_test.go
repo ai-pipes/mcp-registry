@@ -113,7 +113,7 @@ func TestA5xxBodyThatStallsFailsFastAsTransport(t *testing.T) {
 		return true
 	})
 	start := time.Now()
-	_, err := newClient().CallTool(context.Background(), s.target("2026-07-28", mib), "t", nil, nil)
+	_, err := callTool(context.Background(), newClient(), s.target("2026-07-28", mib), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("took %s: the stalled body was waited for", d)
@@ -156,7 +156,7 @@ func TestTheGuardsRefusalReadKeepsTheBudgetAndThe401(t *testing.T) {
 			chunked(w, http.StatusBadRequest, 64*1024)
 			return true
 		})
-		_, err := newClient().CallTool(context.Background(), s.target("2026-07-28", 8*1024), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), s.target("2026-07-28", 8*1024), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamTooLarge)
 	})
 	t.Run("401 with a long body", func(t *testing.T) {
@@ -167,7 +167,7 @@ func TestTheGuardsRefusalReadKeepsTheBudgetAndThe401(t *testing.T) {
 			chunked(w, http.StatusUnauthorized, 256*1024)
 			return true
 		})
-		_, err := newClient().CallTool(context.Background(), s.target("2026-07-28", mib), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), s.target("2026-07-28", mib), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamUnauthorized)
 		if got := s.sent(); len(got) != 1 {
 			t.Fatalf("sent %v, want one tools/call (a 401 is no re-probe trigger)", got)

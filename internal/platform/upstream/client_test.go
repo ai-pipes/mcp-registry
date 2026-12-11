@@ -130,7 +130,7 @@ func TestRequestSequence(t *testing.T) {
 		t.Fatalf("ListTools sent %v, want %v", got, want)
 	}
 	f2 := newFake(t)
-	if _, err := c.CallTool(context.Background(), target(f2), "tool_0", nil, json.RawMessage(`{"a":"b"}`)); err != nil {
+	if _, err := callTool(context.Background(), c, target(f2), "tool_0", nil, json.RawMessage(`{"a":"b"}`)); err != nil {
 		t.Fatal(err)
 	}
 	want = []string{"POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/call"}
@@ -274,7 +274,7 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 			if err != nil || len(got) != 4 {
 				t.Fatalf("ListTools: %v, %d tools", err, len(got))
 			}
-			res, err := newClient().CallTool(context.Background(), target(f), "tool_0", nil, json.RawMessage(`{"a":1}`))
+			res, err := callTool(context.Background(), newClient(), target(f), "tool_0", nil, json.RawMessage(`{"a":1}`))
 			if err != nil || !strings.Contains(string(res), `"content"`) {
 				t.Fatalf("CallTool: %v %s", err, res)
 			}
@@ -285,7 +285,7 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 func TestServerToClientRequestIsAnsweredNotFound(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.sse, c.serverReqs = true, 1 })
-	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var answered bool
@@ -308,7 +308,7 @@ func TestCallToolReturnsTheResultUnchanged(t *testing.T) {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.callResult, c.sse = json.RawMessage(result), sse })
-			got, err := newClient().CallTool(context.Background(), target(f), "tool_1", nil, json.RawMessage(`{"a":"b"}`))
+			got, err := callTool(context.Background(), newClient(), target(f), "tool_1", nil, json.RawMessage(`{"a":"b"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,7 +332,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 			if tc.args != "" {
 				args = json.RawMessage(tc.args)
 			}
-			if _, err := newClient().CallTool(context.Background(), target(f), "a.b.c", nil, args); err != nil {
+			if _, err := callTool(context.Background(), newClient(), target(f), "a.b.c", nil, args); err != nil {
 				t.Fatal(err)
 			}
 			var p struct {
@@ -354,7 +354,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 
 func TestInvalidArgumentsJSONIsNotSentAndNotAnUpstreamError(t *testing.T) {
 	f := newFake(t)
-	_, err := newClient().CallTool(context.Background(), target(f), "t", nil, json.RawMessage(`{"a":`))
+	_, err := callTool(context.Background(), newClient(), target(f), "t", nil, json.RawMessage(`{"a":`))
 	if err == nil {
 		t.Fatal("want an error")
 	}
@@ -445,4 +445,10 @@ func TestConcurrentOperationsKeepTheirOwnCredentials(t *testing.T) {
 			t.Errorf("%s sent %d requests, want 6", tok, n)
 		}
 	}
+}
+
+// callTool is a classic tools/call through c (no capabilities, no retry fields): the result only.
+func callTool(ctx context.Context, c *Client, t kernel.UpstreamTarget, name string, schema, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+	a, err := c.CallTool(ctx, t, kernel.UpstreamCall{Name: name, InputSchema: schema, Arguments: args})
+	return a.Result, err
 }

@@ -207,40 +207,53 @@ func dropInvalidHeaders(tools []kernel.UpstreamTool) ([]kernel.UpstreamTool, []k
 // the era cached for the URL (the last detection), else the one of the target's stored version,
 // else it probes first; an assumed era that stops working is re-probed once (see converse). In the
 // modern era the request carries Mcp-Name and an Mcp-Param-* header per x-mcp-header of
-// inputSchema whose argument is present.
-func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (kernel.UpstreamCallResult, error) {
-	args := bytes.TrimSpace(arguments)
+// inputSchema whose argument is present, the call's client capabilities in _meta and, on a retry,
+// its inputResponses and requestState; the classic era sends none of these.
+func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, call kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
+	args := bytes.TrimSpace(call.Arguments)
 	if len(args) == 0 || string(args) == "null" {
 		args = []byte("{}")
 	}
 	if !json.Valid(args) {
-		return nil, errors.New("upstream: arguments are not valid JSON") // the caller's bug, nothing was sent
+		return kernel.UpstreamCallAnswer{}, errors.New("upstream: arguments are not valid JSON") // the caller's bug, nothing was sent
 	}
-	var result json.RawMessage
+	var answer kernel.UpstreamCallAnswer
 	_, err := c.run(ctx, t, eraOfStored(t.Protocol), true, func(s *session) error {
+		params := callParams{Name: call.Name, Arguments: args}
 		var headers map[string]string
 		if s.modern {
-			bindings, _ := paramBindings(inputSchema) // an invalid schema binds nothing (the sync dropped its tool)
+			bindings, _ := paramBindings(call.InputSchema) // an invalid schema binds nothing (the sync dropped its tool)
 			headers = paramHeaders(bindings, args)
-			headers["Mcp-Name"] = encodeHeaderValue(name)
+			headers["Mcp-Name"] = encodeHeaderValue(call.Name)
+			s.capabilities = call.ClientCapabilities
+			params.InputResponses = bytes.TrimSpace(call.InputResponses)
+			if call.RequestState.IsSet() {
+				state := call.RequestState.Reveal()
+				params.RequestState = &state
+			}
 		}
-		res, err := s.callWith("tools/call", struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}{name, args}, headers)
+		res, err := s.callWith("tools/call", params, headers)
 		if err != nil {
 			return err
 		}
 		if trimmed := bytes.TrimSpace(res); len(trimmed) == 0 || trimmed[0] != '{' {
 			return errMalformed
 		}
-		result = res
+		answer = kernel.UpstreamCallAnswer{Result: res, Modern: s.modern}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return kernel.UpstreamCallAnswer{}, err
 	}
-	return result, nil
+	return answer, nil
+}
+
+// callParams are the params of tools/call; the last two are a retry's, modern era only.
+type callParams struct {
+	Name           string          `json:"name"`
+	Arguments      json.RawMessage `json:"arguments"`
+	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
+	RequestState   *string         `json:"requestState,omitempty"`
 }
 
 // run is one operation inside one deadline and one byte budget, in the era given (eraUnknown:
@@ -544,6 +557,9 @@ type session struct {
 	// verdict from an error code, which read no capabilities
 	toolsListChanged bool
 	serverRequests   int
+	// capabilities is the clientCapabilities object the modern requests of the operation declare
+	// from now on (nil: {}).
+	capabilities json.RawMessage
 }
 
 // toolsCapsOf reads capabilities.tools: present as the TypeScript client judges it (a missing or
@@ -582,7 +598,7 @@ func (s *session) callWith(method string, params any, headers map[string]string)
 	}
 	ctx := s.op.ctx
 	if s.modern {
-		raw = withMeta(raw, s.op.trace)
+		raw = withMetaCaps(raw, s.op.trace, s.capabilities)
 		h := map[string]string{"Mcp-Protocol-Version": modernVersion, "Mcp-Method": method}
 		for k, v := range headers {
 			h[k] = v
@@ -683,6 +699,40 @@ func withTraceMeta(tc kernel.TraceContext) json.RawMessage {
 		out = append(out, `,"`+kv[0]+`":`...)
 		out = append(out, v...)
 	}
+	return append(out, '}')
+}
+
+// withMetaCaps is withMeta declaring caps as the client's capabilities (nil: withMeta as is), with
+// the trace context's keys as withMeta writes them.
+func withMetaCaps(params json.RawMessage, tc kernel.TraceContext, caps json.RawMessage) json.RawMessage {
+	caps = bytes.TrimSpace(caps)
+	if len(caps) == 0 {
+		return withMeta(params, tc)
+	}
+	m := modernMeta()
+	m["io.modelcontextprotocol/clientCapabilities"] = json.RawMessage(caps)
+	if tc.Traceparent != "" {
+		m["traceparent"] = tc.Traceparent
+		if tc.Tracestate != "" {
+			m["tracestate"] = tc.Tracestate
+		}
+	}
+	meta, err := marshal(m)
+	if err != nil {
+		return withMeta(params, tc) // caps is not JSON: the caller's bug; declare nothing
+	}
+	inner := bytes.TrimSpace(params)
+	if len(inner) >= 2 {
+		inner = bytes.TrimSpace(inner[1 : len(inner)-1])
+	}
+	out := make([]byte, 0, len(inner)+len(meta)+12)
+	out = append(out, '{')
+	if len(inner) > 0 {
+		out = append(out, inner...)
+		out = append(out, ',')
+	}
+	out = append(out, `"_meta":`...)
+	out = append(out, meta...)
 	return append(out, '}')
 }
 

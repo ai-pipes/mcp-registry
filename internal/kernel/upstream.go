@@ -115,9 +115,30 @@ type UpstreamCallResult = json.RawMessage
 type UpstreamClient interface {
 	// ListTools returns every page of tools/list.
 	ListTools(ctx context.Context, target UpstreamTarget) (UpstreamToolList, error)
-	// CallTool calls one tool; inputSchema is the tool's stored schema (nil: unknown), arguments
-	// the raw JSON object (nil or empty: none).
-	CallTool(ctx context.Context, target UpstreamTarget, name string, inputSchema, arguments json.RawMessage) (UpstreamCallResult, error)
+	// CallTool calls one tool (see UpstreamCall) and says which era the operation spoke.
+	CallTool(ctx context.Context, target UpstreamTarget, call UpstreamCall) (UpstreamCallAnswer, error)
+}
+
+// UpstreamCall is one tools/call. InputSchema is the tool's stored schema (nil: unknown),
+// Arguments the raw JSON object (nil or empty: none). The other fields are sent in the 2026-07-28
+// era only, a classic operation sends none of them: ClientCapabilities is the object declared as
+// io.modelcontextprotocol/clientCapabilities (nil: {}), InputResponses the params.inputResponses
+// sent verbatim (nil: absent) and RequestState the params.requestState (unset: absent) of a
+// retry after an input_required result.
+type UpstreamCall struct {
+	Name               string
+	InputSchema        json.RawMessage
+	Arguments          json.RawMessage
+	ClientCapabilities json.RawMessage
+	InputResponses     json.RawMessage
+	RequestState       Secret
+}
+
+// UpstreamCallAnswer is the tools/call result exactly as upstream sent it and whether the
+// operation spoke the 2026-07-28 revision.
+type UpstreamCallAnswer struct {
+	Result UpstreamCallResult
+	Modern bool
 }
 
 // UpstreamWatcher follows an upstream's tool-list changes (design Part H): one long-lived stream,

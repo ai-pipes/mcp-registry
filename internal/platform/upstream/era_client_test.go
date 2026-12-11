@@ -109,7 +109,7 @@ func TestModernListAndCall(t *testing.T) {
 			f.mu.Lock()
 			f.reqs = nil
 			f.mu.Unlock()
-			got, err := c.CallTool(context.Background(), modernTarget(f), "tool_1", nil, json.RawMessage(`{"big": 12345678901234567890, "f": 1.0}`))
+			got, err := callTool(context.Background(), c, modernTarget(f), "tool_1", nil, json.RawMessage(`{"big": 12345678901234567890, "f": 1.0}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ func TestModernListAndCall(t *testing.T) {
 func TestCallWithoutAStoredVersionProbes(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern = true })
-	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.methods(); fmt.Sprint(got) != "[POST server/discover POST tools/call]" {
@@ -205,7 +205,7 @@ func TestLegacyUpstreamsFallBack(t *testing.T) {
 			f.mu.Lock()
 			f.reqs = nil
 			f.mu.Unlock()
-			if _, err := newClient().CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+			if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if d := deletesOf(t, f, 1); len(d) != 1 {
@@ -218,7 +218,7 @@ func TestLegacyUpstreamsFallBack(t *testing.T) {
 			f.mu.Lock()
 			f.reqs = nil
 			f.mu.Unlock()
-			if _, err := newClient().CallTool(context.Background(), target(f, func(t *kernel.UpstreamTarget) { t.Protocol = "2025-06-18" }), "t", nil, nil); err != nil {
+			if _, err := callTool(context.Background(), newClient(), target(f, func(t *kernel.UpstreamTarget) { t.Protocol = "2025-06-18" }), "t", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if d := deletesOf(t, f, 1); len(d) != 1 {
@@ -304,7 +304,7 @@ func TestProbe5xxAndTimeoutFail(t *testing.T) {
 			}
 			// nothing cached: a call with no stored version probes again
 			f.reset()
-			_, err = c.CallTool(context.Background(), target(f), "t", nil, nil)
+			_, err = callTool(context.Background(), c, target(f), "t", nil, nil)
 			_ = wantKind(t, err, kernel.UpstreamTransport)
 			if got := f.methods(); fmt.Sprint(got) != "[POST server/discover]" {
 				t.Fatalf("call sent %v, want only the probe (no cached era)", got)
@@ -415,7 +415,7 @@ func TestModernCallSendsParamHeaders(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern = true })
 	args := `{"region":"eu-west","count":1e3,"flag":false,"note":"héllo","gone":null,"nested":{"id":"x y"}}`
-	if _, err := newClient().CallTool(context.Background(), modernTarget(f), "naïve tool", json.RawMessage(paramSchema), json.RawMessage(args)); err != nil {
+	if _, err := callTool(context.Background(), newClient(), modernTarget(f), "naïve tool", json.RawMessage(paramSchema), json.RawMessage(args)); err != nil {
 		t.Fatal(err)
 	}
 	r := f.requests()[0]
@@ -438,7 +438,7 @@ func TestModernCallSendsParamHeaders(t *testing.T) {
 	}
 	// a legacy call sends none of them
 	f2 := newFake(t)
-	if _, err := newClient().CallTool(context.Background(), target(f2), "t", json.RawMessage(paramSchema), json.RawMessage(args)); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(f2), "t", json.RawMessage(paramSchema), json.RawMessage(args)); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range f2.requests() {
@@ -464,7 +464,7 @@ func TestModernProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 
 	// legacy: the target's headers go as today
 	legacy := newFake(t)
-	if _, err := newClient().CallTool(context.Background(), target(legacy, headers, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "tool_0", json.RawMessage(paramSchema), args); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(legacy, headers, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "tool_0", json.RawMessage(paramSchema), args); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range legacy.requests() {
@@ -476,7 +476,7 @@ func TestModernProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 	// modern: the protocol's values win, a target header the call does not set stays
 	modern := newFake(t)
 	modern.set(func(c *cfg) { c.modern = true })
-	if _, err := newClient().CallTool(context.Background(), modernTarget(modern, headers), "tool_0", json.RawMessage(paramSchema), args); err != nil {
+	if _, err := callTool(context.Background(), newClient(), modernTarget(modern, headers), "tool_0", json.RawMessage(paramSchema), args); err != nil {
 		t.Fatal(err)
 	}
 	r := modern.requests()[0]
@@ -493,7 +493,7 @@ func TestModernProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 func TestModernStreamIsNotResumed(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern, c.sse, c.cutAfterEvent = true, true, true })
-	_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+	_, err := callTool(context.Background(), newClient(), modernTarget(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	if got := f.methods(); fmt.Sprint(got) != "[POST tools/call]" {
 		t.Fatalf("sent %v, want the call alone (no resumption)", got)
@@ -501,7 +501,7 @@ func TestModernStreamIsNotResumed(t *testing.T) {
 
 	legacy := newFake(t)
 	legacy.set(func(c *cfg) { c.sse, c.cutAfterEvent = true, true })
-	_, _ = newClient().CallTool(context.Background(), target(legacy, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "t", nil, nil)
+	_, _ = callTool(context.Background(), newClient(), target(legacy, func(tg *kernel.UpstreamTarget) { tg.Protocol = "2025-11-25" }), "t", nil, nil)
 	resumed := false
 	for _, r := range legacy.requests() {
 		if r.HTTP == http.MethodGet && r.Header.Get("Last-Event-Id") == "ev-1" {

@@ -316,8 +316,8 @@ func (u *fakeUpstream) listTools(ctx context.Context, _ kernel.UpstreamTarget) (
 	return u.Tools, u.Err
 }
 
-func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (kernel.UpstreamCallResult, error) {
-	return nil, errors.New("not used")
+func (u *fakeUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
+	return kernel.UpstreamCallAnswer{}, errors.New("not used")
 }
 
 // noCredentials never has a personal secret.

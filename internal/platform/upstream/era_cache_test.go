@@ -34,14 +34,14 @@ func wantSent(t *testing.T, f *fake, want ...string) {
 func TestCallUsesTheStoredEraWithoutAProbe(t *testing.T) {
 	modern := newFake(t)
 	modern.set(func(c *cfg) { c.modern = true })
-	if _, err := newClient().CallTool(context.Background(), target(modern, stored("2026-07-28")), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(modern, stored("2026-07-28")), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, modern, "POST tools/call")
 
 	legacy := newFake(t)
 	legacy.set(func(c *cfg) { c.dual = true })
-	if _, err := newClient().CallTool(context.Background(), target(legacy, stored("2025-06-18")), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(legacy, stored("2025-06-18")), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, legacy, "POST initialize", "POST notifications/initialized", "POST tools/call")
@@ -57,7 +57,7 @@ func TestCallUsesTheCacheBeforeTheStoredVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		wantSent(t, f, "POST tools/call")
@@ -72,7 +72,7 @@ func TestCallUsesTheCacheBeforeTheStoredVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f, stored("2026-07-28")), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f, stored("2026-07-28")), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		wantSent(t, f, "POST initialize", "POST notifications/initialized", "POST tools/call")
@@ -104,7 +104,7 @@ func TestCallReprobesOnceAfterAnEraChange(t *testing.T) {
 		}
 		f.set(func(c *cfg) { c.modern, c.requireSession, c.session = false, true, "s1" })
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		// the legacy session the re-probe opened is ended with one DELETE once the call is done
@@ -116,7 +116,7 @@ func TestCallReprobesOnceAfterAnEraChange(t *testing.T) {
 			t.Fatalf("%d tools/call executed, want 1", n)
 		}
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if d := deletesOf(t, f, 1); len(d) != 1 {
@@ -132,7 +132,7 @@ func TestCallReprobesOnceAfterAnEraChange(t *testing.T) {
 		}
 		f.set(func(c *cfg) { c.modern = true })
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		wantSent(t, f, "POST initialize", "POST server/discover", "POST tools/call")
@@ -140,7 +140,7 @@ func TestCallReprobesOnceAfterAnEraChange(t *testing.T) {
 			t.Fatalf("%d tools/call executed, want 1", n)
 		}
 		f.reset()
-		if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+		if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		wantSent(t, f, "POST tools/call")
@@ -154,7 +154,7 @@ func TestJSONRPCErrorBodyIsNoReprobeTrigger(t *testing.T) {
 		f.set(func(c *cfg) {
 			c.modern, c.rpcErr, c.rpcErrOn, c.rpcErrHTTP = true, &rpcErr{Code: -32602, Message: "bad"}, "tools/call", 400
 		})
-		_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), modernTarget(f), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 		wantSent(t, f, "POST tools/call")
 	})
@@ -166,14 +166,14 @@ func TestJSONRPCErrorBodyIsNoReprobeTrigger(t *testing.T) {
 			c.modern, c.failOn, c.failStatus = true, "tools/call", 400
 			c.failBody = `{"jsonrpc":"2.0","error":{"code":-32602,"message":"bad"},"id":null}`
 		})
-		_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), modernTarget(f), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 		wantSent(t, f, "POST tools/call")
 	})
 	t.Run("429", func(t *testing.T) {
 		f := newFake(t)
 		f.set(func(c *cfg) { c.modern, c.failOn, c.failStatus = true, "tools/call", 429 })
-		_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+		_, err := callTool(context.Background(), newClient(), modernTarget(f), "t", nil, nil)
 		_ = wantKind(t, err, kernel.UpstreamTransport)
 		wantSent(t, f, "POST tools/call")
 	})
@@ -193,7 +193,7 @@ func TestTSSDKNotInitializedReprobes(t *testing.T) {
 		c.modern, c.requireSession, c.tsNotInitialized, c.session, c.discover = false, true, true, "s1", "rpc-json"
 	})
 	f.reset()
-	if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = deletesOf(t, f, 1)
@@ -216,7 +216,7 @@ func TestPythonSDKBadRequestReprobes(t *testing.T) {
 		c.modern, c.requireSession, c.pyBadRequest, c.session, c.discover = false, true, true, "s1", "rpc-json"
 	})
 	f.reset()
-	if _, err := c.CallTool(context.Background(), target(f), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), c, target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = deletesOf(t, f, 1)
@@ -234,7 +234,7 @@ func TestModernBadRequestReprobesOnceAndIsNotResent(t *testing.T) {
 		c.modern, c.failOn, c.failStatus = true, "tools/call", 400
 		c.failBody = `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Invalid Request"}}`
 	})
-	_, err := newClient().CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+	_, err := callTool(context.Background(), newClient(), modernTarget(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	wantSent(t, f, "POST tools/call", "POST server/discover")
 	if n := f.executed.Load(); n != 0 {
@@ -247,7 +247,7 @@ func TestReprobeToTheSameEraIsNotResent(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.modern, c.failOn, c.failStatus, c.failBody = true, "tools/call", 400, "plain refusal" })
 	c := newClient()
-	_, err := c.CallTool(context.Background(), modernTarget(f), "t", nil, nil)
+	_, err := callTool(context.Background(), c, modernTarget(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	wantSent(t, f, "POST tools/call", "POST server/discover")
 
@@ -257,7 +257,7 @@ func TestReprobeToTheSameEraIsNotResent(t *testing.T) {
 	g.set(func(c *cfg) {
 		c.rpcErr, c.rpcErrOn, c.rpcErrHTTP = &rpcErr{Code: -32022, Message: "v"}, "initialize", 400
 	})
-	_, err = newClient().CallTool(context.Background(), target(g, stored("2025-11-25")), "t", nil, nil)
+	_, err = callTool(context.Background(), newClient(), target(g, stored("2025-11-25")), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	wantSent(t, g, "POST initialize", "POST server/discover")
 }
@@ -273,14 +273,14 @@ func TestCacheEntryExpiresWithItsTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reset()
-	if _, err := c.CallTool(context.Background(), target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), c, target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, f, "POST tools/call") // the cached modern era
 
 	now = now.Add(transportTTL + time.Second)
 	f.reset()
-	if _, err := c.CallTool(context.Background(), target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), c, target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, f, "POST initialize", "POST notifications/initialized", "POST tools/call") // the stored one
@@ -290,7 +290,7 @@ func TestCacheEntryExpiresWithItsTransport(t *testing.T) {
 	}
 	c.Close()
 	f.reset()
-	if _, err := c.CallTool(context.Background(), target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
+	if _, err := callTool(context.Background(), c, target(f, stored("2025-06-18")), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, f, "POST initialize", "POST notifications/initialized", "POST tools/call")

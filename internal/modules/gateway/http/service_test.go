@@ -81,8 +81,8 @@ func (stubUpstream) ListTools(context.Context, kernel.UpstreamTarget) (kernel.Up
 	return kernel.UpstreamToolList{}, nil
 }
 
-func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, string, json.RawMessage, json.RawMessage) (kernel.UpstreamCallResult, error) {
-	return nil, nil
+func (stubUpstream) CallTool(context.Context, kernel.UpstreamTarget, kernel.UpstreamCall) (kernel.UpstreamCallAnswer, error) {
+	return kernel.UpstreamCallAnswer{}, nil
 }
 
 type stubSecrets struct{}
