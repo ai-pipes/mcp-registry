@@ -383,7 +383,7 @@ func reprobeTrigger(assumed era, err error, op *operation) bool {
 }
 
 // rpcErrorOf reads the JSON-RPC error of a failed request: one answered with a 2xx (*rpcError), or
-// the body of its non-2xx answer as the guard read it (operation.wireErr). The SDK's own error
+// the body of its 4xx answer (not a 429) as the guard read it (operation.wireErr). The SDK's own error
 // chain is not read for the latter: it carries a *jsonrpc.Error of its own (its "rejected by
 // transport" sentinel) for a body that is no JSON-RPC error at all.
 func rpcErrorOf(err error, op *operation) (int, json.RawMessage, bool) {

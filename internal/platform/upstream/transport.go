@@ -34,7 +34,7 @@ type operation struct {
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]    // the legacy era's negotiated version; nil before initialize and in the modern era
 	status       atomic.Int64              // the HTTP status of the operation's last own POST (not of a reply); 0: none
-	wireErr      atomic.Pointer[wireError] // the JSON-RPC error body of that POST's answer when it was not a 2xx; nil: none
+	wireErr      atomic.Pointer[wireError] // the JSON-RPC error body of that POST's answer when it was a 4xx other than 429 (readsRefusalBody); nil: none
 	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
 	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
 	// function whose type parameter has no methods (archtest SecretsIntoEmptyInterfaces).
@@ -274,9 +274,12 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	op.bodyOpened()
 	resp.Body = &countingBody{op: op, rc: resp.Body}
-	if r.Method == http.MethodPost && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+	if r.Method == http.MethodPost && readsRefusalBody(resp.StatusCode) {
 		// A refusal's body is read here, within the budget, so what it was (a JSON-RPC error or
-		// not) is known from the bytes, not from the SDK's wrapping of it (rpcErrorOf).
+		// not) is known from the bytes, not from the SDK's wrapping of it (rpcErrorOf). A read
+		// that fails midway (a cut connection) is the request's failure and leaves wireErr nil:
+		// the answer then counts as a body without a JSON-RPC error, which may cost one
+		// re-probe (reprobeTrigger).
 		body, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if err != nil {
@@ -288,7 +291,16 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// wireError is the JSON-RPC error a non-2xx answer's body carried.
+// readsRefusalBody reports whether the guard reads a POST answer's body itself: only a 4xx other
+// than 429. The SDK (v1.9.0, checkResponse) never reads the body of a 5xx or a 429 and fails at
+// once, and neither is a re-probe trigger (the probe judges a 5xx transport and a 429 legacy
+// by the status alone), so a stalled or oversized body there stays the fast transport failure
+// it always was; a 1xx or 2xx is the SDK's to read.
+func readsRefusalBody(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusTooManyRequests
+}
+
+// wireError is the JSON-RPC error a 4xx answer's body carried (readsRefusalBody).
 type wireError struct {
 	code int
 	data json.RawMessage
