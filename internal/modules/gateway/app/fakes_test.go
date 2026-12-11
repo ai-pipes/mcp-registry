@@ -376,7 +376,8 @@ func (h *harness) call(ctx context.Context, ref, args string) (domain.ToolResult
 	if args != "" {
 		raw = json.RawMessage(args)
 	}
-	return app.CallTool(ctx, h.d, app.CallToolCommand{Principal: h.alice, Ref: ref, Arguments: raw})
+	a, err := app.CallTool(ctx, h.d, app.CallToolCommand{Principal: h.alice, Ref: ref, Arguments: raw})
+	return a.Result, err
 }
 
 func okResult(body string) upstreamStep { return upstreamStep{result: json.RawMessage(body)} }

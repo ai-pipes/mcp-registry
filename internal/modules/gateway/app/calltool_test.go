@@ -752,7 +752,7 @@ func TestShutdownCancelsACallInFlightAndStillWritesTheRow(t *testing.T) {
 	done := make(chan answer, 1)
 	go func() {
 		res, err := app.CallTool(context.Background(), h.d, app.CallToolCommand{Principal: h.alice, Ref: "gitea.create_issue", Arguments: []byte(`{}`)})
-		done <- answer{res, err}
+		done <- answer{res.Result, err}
 	}()
 	<-started
 	shutdown()
@@ -867,7 +867,7 @@ func TestCallPassesTheStoredProtocolAndTheToolSchema(t *testing.T) {
 	}
 }
 
-func TestInputRequiredIsAToolError(t *testing.T) {
+func TestClassicAgentGetsTheLegacyText(t *testing.T) {
 	h := newHarness()
 	h.cat.servers["gitea"].DailyLimit = ip(5)
 	h.up.steps = []upstreamStep{okResult(`{"resultType":"input_required","content":[{"type":"text","text":"x"}],"inputRequests":{}}`)}
@@ -875,7 +875,7 @@ func TestInputRequiredIsAToolError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, res, "Gitea asked for user input, which the gateway does not support yet.")
+	wantText(t, res, "Gitea asked for user input, which your client's protocol version does not support.")
 	h.wantOneRow(t, domain.OutcomeUpstreamError)
 	if len(h.quota.requests) != 1 || len(h.up.calls) != 1 {
 		t.Fatalf("quota %d, upstream calls %d", len(h.quota.requests), len(h.up.calls))

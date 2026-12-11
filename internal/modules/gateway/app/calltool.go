@@ -27,12 +27,18 @@ type CallToolCommand struct {
 	// 2026-07-28 request, as sent; nil for a classic request. The input relay and the tasks relay
 	// read it (design Parts C and D); nothing else does.
 	ClientCapabilities json.RawMessage
+	// InputResponses and RequestState are a 2026-07-28 retry's answers to the input requests of
+	// the previous round and the requestState that round was answered with (both empty on a first
+	// round; nil and unset for a classic request).
+	InputResponses json.RawMessage
+	RequestState   kernel.Secret
 }
 
 // ended is how a call ended: the outcome the log gets and the answer the agent gets.
 type ended struct {
 	outcome domain.CallOutcome
 	result  domain.ToolResult
+	input   *InputAnswer // the upstream asked for input (outcome input_required)
 }
 
 func failed(outcome domain.CallOutcome, text string) ended {
@@ -52,8 +58,17 @@ func failed(outcome domain.CallOutcome, text string) ended {
 //
 // The call and its log row do not depend on the client leaving: both run on a context detached
 // from ctx (ended only by Deps.BaseContext). The log write never changes the answer.
-func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult, error) {
-	startedAt := d.Clock.Now().Truncate(time.Millisecond)
+//
+// A retry (RequestState set) is judged first: a refused one is ErrInvalidRequestState, with no
+// row, no quota and no upstream call. Every round is otherwise a call of its own (one row, one
+// unit of quota); a round the upstream answers by asking for input is an InputRequired answer.
+func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, error) {
+	now := d.Clock.Now()
+	x, err := openExchange(d, c, argsOrEmpty(c.Arguments), now)
+	if err != nil {
+		return CallToolAnswer{}, err
+	}
+	startedAt := now.Truncate(time.Millisecond)
 	call, cancel := detach(ctx, d.BaseContext)
 	defer cancel()
 
@@ -65,7 +80,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 	// reached is the slug of the catalog server the call got to: the metrics' server label is never
 	// a name the agent typed (an unknown server would add a series per name).
 	var reached string
-	res, err := guarded(call, d, c, &reached)
+	res, err := guarded(call, d, c, x, &reached)
 	if err == nil {
 		outcome = res.outcome
 	}
@@ -83,9 +98,17 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (domain.ToolResult
 	kernel.MetricsOr(d.Metrics).CallFinished(reached, string(outcome), elapsed)
 	record(call, d, entry)
 	if err != nil {
-		return domain.ToolResult{}, err
+		return CallToolAnswer{}, err
 	}
-	return res.result, nil
+	return CallToolAnswer{Result: res.result, InputRequired: res.input}, nil
+}
+
+// argsOrEmpty is the arguments as sent, {} when none.
+func argsOrEmpty(args json.RawMessage) json.RawMessage {
+	if len(args) == 0 {
+		return json.RawMessage("{}")
+	}
+	return args
 }
 
 // loggedTokenID is the call log's token_id: the sk_ token's id, empty (NULL) for a session and for
@@ -134,17 +157,17 @@ func (errCallPanicked) Error() string { return "gateway: call_tool panicked" }
 
 // guarded is run with a panic turned into errCallPanicked, so that the row is written as the
 // reference's finally writes it (transport_error) and the caller answers Internal error.
-func guarded(ctx context.Context, d Deps, c CallToolCommand, reached *string) (res ended, err error) {
+func guarded(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (res ended, err error) {
 	defer func() {
 		if recover() != nil {
 			res, err = ended{}, errCallPanicked{}
 		}
 	}()
-	return run(ctx, d, c, reached)
+	return run(ctx, d, c, x, reached)
 }
 
 // run sets *reached to the slug of the catalog server once the tool and its server are found.
-func run(ctx context.Context, d Deps, c CallToolCommand, reached *string) (ended, error) {
+func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (ended, error) {
 	tool, ok, err := d.Catalog.ToolFor(ctx, c.Principal, c.Ref)
 	if err != nil {
 		return ended{}, err
@@ -161,10 +184,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand, reached *string) (ended
 		return failed(domain.OutcomeDeniedNotFound, domain.TextNotFound(c.Ref)), nil
 	}
 	*reached = server.Slug
-	args := c.Arguments
-	if len(args) == 0 {
-		args = json.RawMessage("{}")
-	}
+	args := argsOrEmpty(c.Arguments)
 	if check := d.Validator.Validate(c.Ref, tool.InputSchema, args); !check.OK {
 		return failed(domain.OutcomeDeniedInvalidArgs, domain.TextInvalidArguments(c.Ref, check.Path, check.Message)), nil
 	}
@@ -194,8 +214,17 @@ func run(ctx context.Context, d Deps, c CallToolCommand, reached *string) (ended
 			return failed(domain.OutcomeDeniedQuota, domain.TextQuota(server.Name, resetAt)), nil
 		}
 	}
-	return send(ctx, d, server, c.Principal.UserID, tool.Name, tool.InputSchema, args, secret)
+	up := upstreamOptions(c, x)
+	up.Name, up.InputSchema, up.Arguments = tool.Name, tool.InputSchema, args
+	onInput := func(raw json.RawMessage, modern bool) (ended, error) {
+		return onInputRequired(d, c, x, server.Name, raw, modern)
+	}
+	return send(ctx, d, server, c.Principal.UserID, up, onInput, secret)
 }
+
+// inputHandler answers an upstream's input_required result (raw, and whether the operation spoke
+// the modern era).
+type inputHandler func(raw json.RawMessage, modern bool) (ended, error)
 
 func deniedOr(e *ended) ended {
 	if e == nil {
@@ -265,7 +294,7 @@ func publicURL(d Deps) string { return strings.TrimRight(d.PublicURL, "/") }
 // attempt is one upstream call. unauthorized is true when upstream answered 401; any other
 // upstream failure is an answer, and so is a call cut by the shutdown; any other error that is not
 // an upstream failure is unexpected.
-func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool string, schema, args json.RawMessage, secret kernel.Secret) (res ended, unauthorized bool, err error) {
+func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, up kernel.UpstreamCall, onInput inputHandler, secret kernel.Secret) (res ended, unauthorized bool, err error) {
 	target := kernel.UpstreamTarget{
 		URL:              server.URL,
 		Headers:          catalog.HeaderFor(server.Auth, secret),
@@ -273,7 +302,7 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 		MaxResponseBytes: d.MaxResponseBytes,
 		Protocol:         server.Protocol,
 	}
-	answer, err := d.Upstream.CallTool(ctx, target, kernel.UpstreamCall{Name: tool, InputSchema: schema, Arguments: args})
+	answer, err := d.Upstream.CallTool(ctx, target, up)
 	raw := answer.Result
 	if err != nil {
 		ue, isUpstream := kernel.AsUpstreamError(err)
@@ -294,7 +323,8 @@ func attempt(ctx context.Context, d Deps, server *catalog.ServerCallTarget, tool
 		return upstreamFailure(d, server, ue), false, nil
 	}
 	if domain.IsInputRequired(raw) {
-		return failed(domain.OutcomeUpstreamError, domain.TextInputRequired(server.Name)), false, nil
+		res, err := onInput(raw, answer.Modern)
+		return res, false, err
 	}
 	projected, perr := domain.ProjectUpstreamResult(raw)
 	if perr != nil {
@@ -326,8 +356,8 @@ func upstreamFailure(d Deps, server *catalog.ServerCallTarget, ue *kernel.Upstre
 
 // send is the upstream call and what follows a 401. The server is the target read before the
 // call: the retry uses it too, never a fresh read.
-func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, schema, args json.RawMessage, secret kernel.Secret) (ended, error) {
-	first, unauthorized, err := attempt(ctx, d, server, tool, schema, args, secret)
+func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, up kernel.UpstreamCall, onInput inputHandler, secret kernel.Secret) (ended, error) {
+	first, unauthorized, err := attempt(ctx, d, server, up, onInput, secret)
 	if err != nil || !unauthorized {
 		return first, err
 	}
@@ -335,7 +365,7 @@ func send(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID,
 	case domain.Reject:
 		return failed(domain.OutcomeTransportError, domain.TextRejected(server.Name)), nil
 	case domain.RefreshAndRetry:
-		return refreshAndRetry(ctx, d, server, userID, tool, schema, args, secret)
+		return refreshAndRetry(ctx, d, server, userID, up, onInput, secret)
 	default:
 		return expire(ctx, d, server, userID)
 	}
@@ -352,7 +382,7 @@ func expire(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userI
 // rejected (see domain.RefreshedSecretSame) is answered as unavailable: nothing is expired and
 // upstream is not asked again. A different secret is tried once; a second 401 expires the
 // connection.
-func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID, tool string, schema, args json.RawMessage, rejected kernel.Secret) (ended, error) {
+func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, up kernel.UpstreamCall, onInput inputHandler, rejected kernel.Secret) (ended, error) {
 	fresh, denied, err := secretFor(ctx, d, server, userID, true)
 	if err != nil {
 		return ended{}, err
@@ -370,7 +400,7 @@ func refreshAndRetry(ctx context.Context, d Deps, server *catalog.ServerCallTarg
 	case domain.ReportUnavailable:
 		return failed(domain.OutcomeTransportError, domain.TextTransport(server.Name)), nil
 	}
-	second, unauthorized, err := attempt(ctx, d, server, tool, schema, args, fresh)
+	second, unauthorized, err := attempt(ctx, d, server, up, onInput, fresh)
 	if err != nil || !unauthorized {
 		return second, err
 	}

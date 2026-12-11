@@ -218,5 +218,5 @@ func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref strin
 	if err != nil {
 		return nil, err
 	}
-	return res.JSON(), nil
+	return res.Result.JSON(), nil
 }

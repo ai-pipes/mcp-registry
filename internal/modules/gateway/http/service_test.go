@@ -145,8 +145,8 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	}
 	member := gateway.Principal{UserID: "u1", Role: identity.RoleMember, Via: identity.ViaToken, TokenID: "t1"}
 	res, err := svc.CallTool(t.Context(), gateway.CallToolCommand{Principal: member, Ref: "gitea.nope"})
-	if err != nil || !strings.Contains(string(res.JSON()), `is not available`) {
-		t.Fatalf("CallTool: %s %v", res.JSON(), err)
+	if err != nil || !strings.Contains(string(res.Result.JSON()), `is not available`) {
+		t.Fatalf("CallTool: %s %v", res.Result.JSON(), err)
 	}
 	if len(log.rows) != 1 || log.rows[0].Outcome != gateway.OutcomeDeniedNotFound || log.rows[0].TokenID != "t1" {
 		t.Fatalf("call log: %+v", log.rows)

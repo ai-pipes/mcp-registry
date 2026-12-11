@@ -24,7 +24,7 @@ type Search = app.ToolSearch
 
 // Gateway is the module's own use cases (*gateway.Service).
 type Gateway interface {
-	CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.ToolResult, error)
+	CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error)
 	ListCalls(ctx context.Context, q gateway.ListCallsQuery) ([]gateway.CallRecord, error)
 }
 

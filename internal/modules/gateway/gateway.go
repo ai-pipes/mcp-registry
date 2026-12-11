@@ -57,6 +57,10 @@ type (
 	Logger = app.Logger
 	// CallToolCommand is one call_tool: who, which tool, the agent's raw arguments.
 	CallToolCommand = app.CallToolCommand
+	// CallToolAnswer is call_tool's answer: a result, or the upstream's request for input.
+	CallToolAnswer = app.CallToolAnswer
+	// InputAnswer is an upstream's request for input with the gateway's requestState.
+	InputAnswer = app.InputAnswer
 	// ListCallsQuery is a page of the call log; nil filters are not applied.
 	ListCallsQuery = app.ListCallsQuery
 	// PruneResult is what a retention run deleted.
@@ -92,6 +96,9 @@ const (
 	PurposeInput = domain.PurposeInput
 	PurposeTask  = domain.PurposeTask
 )
+
+// ErrInvalidRequestState refuses a retry's requestState (or inputResponses without one).
+var ErrInvalidRequestState = app.ErrInvalidRequestState
 
 // DefaultCallsLimit is the page size of the call log when the caller names none.
 const DefaultCallsLimit = app.DefaultCallsLimit
@@ -137,7 +144,7 @@ func New(d Deps) (*Service, error) {
 // every answer the agent should see, refusals included; an error is an unexpected failure, already
 // in the call log as transport_error, which the transport answers with "Internal error.". The call
 // and its log row survive the request's context (they end with Deps.BaseContext).
-func (s *Service) CallTool(ctx context.Context, c CallToolCommand) (ToolResult, error) {
+func (s *Service) CallTool(ctx context.Context, c CallToolCommand) (CallToolAnswer, error) {
 	return app.CallTool(ctx, s.d, c)
 }
 

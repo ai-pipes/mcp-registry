@@ -127,10 +127,11 @@ type fakeGateway struct {
 	echoArgs bool
 	// onCall, when set, runs before the n-th call (1-based) is recorded, outside the lock.
 	onCall  func(ctx context.Context, n int)
+	answer  *gateway.CallToolAnswer // when set, the answer of every call
 	started int
 }
 
-func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.ToolResult, error) {
+func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error) {
 	f.mu.Lock()
 	f.started++
 	n, hook := f.started, f.onCall
@@ -142,16 +143,19 @@ func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, c)
 	if f.err != nil {
-		return gateway.ToolResult{}, f.err
+		return gateway.CallToolAnswer{}, f.err
+	}
+	if f.answer != nil {
+		return *f.answer, nil
 	}
 	if f.echoArgs {
 		var text bytes.Buffer
 		enc := json.NewEncoder(&text)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(string(c.Arguments))
-		return gateway.ToolResult{Content: json.RawMessage(`[{"type":"text","text":` + strings.TrimSpace(text.String()) + `}]`)}, nil
+		return gateway.CallToolAnswer{Result: gateway.ToolResult{Content: json.RawMessage(`[{"type":"text","text":` + strings.TrimSpace(text.String()) + `}]`)}}, nil
 	}
-	return f.result, nil
+	return gateway.CallToolAnswer{Result: f.result}, nil
 }
 
 func (f *fakeGateway) ListCalls(_ context.Context, q gateway.ListCallsQuery) ([]gateway.CallRecord, error) {

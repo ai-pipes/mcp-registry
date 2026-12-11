@@ -142,9 +142,3 @@ func TestIsInputRequired(t *testing.T) {
 		}
 	}
 }
-
-func TestTextInputRequired(t *testing.T) {
-	if got := domain.TextInputRequired("Gitea"); got != "Gitea asked for user input, which the gateway does not support yet." {
-		t.Fatal(got)
-	}
-}
