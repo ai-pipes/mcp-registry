@@ -84,6 +84,19 @@ func TestProtocolChangeIsAuditedAndLogged(t *testing.T) {
 			t.Fatalf("info = %v", h.logger.infos)
 		}
 	})
+	t.Run("a failed state write logs no change", func(t *testing.T) {
+		h := newSyncHarness()
+		h.seed(t, authNone, "gitea", nil)
+		h.seedProtocol(t, "gitea", "2025-11-25", utool("a"))
+		h.upstream.protocol = "2026-07-28"
+		h.servers.failSyncState = errBoom{}
+		if _, err := h.sync(&admin, "gitea"); err == nil {
+			t.Fatal("want the write error")
+		}
+		if len(h.logger.infos) != 0 {
+			t.Fatalf("info = %v", h.logger.infos)
+		}
+	})
 	t.Run("a scheduled run with no other change still writes its record", func(t *testing.T) {
 		h := newSyncHarness()
 		h.seed(t, authNone, "gitea", nil)

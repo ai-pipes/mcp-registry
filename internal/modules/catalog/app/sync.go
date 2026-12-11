@@ -160,9 +160,6 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		logWarn(deps, "upstream tool dropped: invalid x-mcp-header", "server", server.Slug(), "tool", d.Name, "reason", d.Reason)
 	}
 	protocolChanged := domain.ProtocolChanged(storedProtocol, listed.Protocol)
-	if protocolChanged && deps.Logger != nil {
-		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
-	}
 	if len(skipped) > 0 {
 		if kept, err = keepStoredVersions(ctx, deps, server.Slug(), kept, skipped); err != nil {
 			return SyncCounts{}, nil, err
@@ -197,6 +194,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	}
 	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol), syncAudit(meta)); err != nil {
 		return SyncCounts{}, nil, err
+	}
+	if protocolChanged && deps.Logger != nil {
+		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
 	}
 	if scheduler && deps.Logger != nil {
 		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
