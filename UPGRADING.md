@@ -1,0 +1,129 @@
+# Versioning and upgrades
+
+Releases follow [semantic versioning](https://semver.org); changes are listed in [CHANGELOG.md](./CHANGELOG.md). The version is shown by `mcp-registry --version`, under your name in the web UI sidebar, in the `serverInfo` that `/mcp` reports to MCP clients, and in the `version` field of the `starting` and `listening` log records.
+
+## What stays stable within 2.x
+
+- **Environment variables:** names and meaning. New ones may be added. The defaults of tuning values (`SEARCH_MIN_SIMILARITY`, `SYNC_INTERVAL_HOURS`, `CALL_LOG_RETENTION_DAYS`, `UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_MAX_BODY_BYTES`) may change in a minor release, with a changelog entry. Embeddings stay 384-dimensional for all of 2.x.
+- **CLI:** command names, arguments and exit codes (0 success, 1 operation failed, 2 bad invocation). Output text is for people and may change, except that `create-token` prints the token on the first line of stdout (the second line is the `claude mcp add` command, the reminder goes to stderr) and `login-link` prints the link as the only line on stdout.
+- **`/mcp`:** Streamable HTTP at `/mcp` with `Authorization: Bearer sk_...`; the four tools `list_servers`, `search_tools`, `describe_tool`, `call_tool`; their input and output fields are not removed or changed in meaning (new optional fields may appear); the `<server>.<tool>` ref format.
+- **OAuth for MCP clients (from 2.4.0):** the metadata paths `/.well-known/oauth-protected-resource` (with `/mcp`, and with the path of `PUBLIC_URL` inserted) and `/.well-known/oauth-authorization-server`, which RFC 9728 and RFC 8414 fix; the `resource_metadata` and `scope="mcp"` parameters of the 401 challenge from `/mcp`; the variables `MCP_OAUTH` and `OAUTH_MAX_SESSION_DAYS` (and from 2.6.0 `MCP_OAUTH_CIMD` and the metadata's `client_id_metadata_document_supported`). The endpoints under `/oauth/` (`register`, `authorize`, `token`, `revoke`) are not a promise: clients read them from the metadata, so they may move within that prefix. Route the whole `/oauth/` prefix to the gateway, not the four paths one by one.
+- **URLs registered outside the gateway:** `<PUBLIC_URL>/api/auth/callback` and `<PUBLIC_URL>/api/connections/callback`; `/healthz` answers 200 with the body `ok`.
+- **Probes (from 2.3.0):** `GET /readyz` and `GET /livez` on the main port, with the meaning described under [Probes](OPERATIONS.md#probes).
+- **Audit export (enterprise edition, from 2.6.0):** the `AUDIT_*` variables, the export record (`"v":1` and its keys), the webhook's headers and signature, the syslog message layout and framing, and the commands `verify-audit` and `audit-export-status` with their exit codes.
+- **Metrics (from 2.3.0):** the `METRICS_PORT` variable and the names and labels of the `mcp_registry_*` metrics listed under [Metrics](OPERATIONS.md#metrics). New metrics and label values may be added; none is renamed or removed within 2.x.
+- **Data:** a database from an earlier 2.x is upgraded automatically at startup; existing `sk_` tokens, sessions and connections keep working across upgrades. The tables themselves are internal: do not read or write them.
+- **Deployment names that the documented commands rely on:** in `quickstart.compose.yml` the project name `mcp-registry`, the services `app`, `db`, `init` and the volumes `secrets` and `pgdata`; in the image, port 3000 and the `mcp-registry` command.
+
+Not covered: the individual endpoints under `/oauth/` (see above), the rest of `/api/**` (the web client's internal interface), and the shape and text of log records. Agents use `/mcp`, scripts use the CLI; for automation use `login-link`, not log parsing (the `grep "one-time link"` above is a convenience for a person).
+
+## Image tags
+
+`ghcr.io/ai-pipes/mcp-registry` is published for tagged releases only, and only after the release workflow has tested the image. `2.0.1` is exactly that release; `2.0` and `2` point to the latest release of their line and `latest` to the latest release overall. The workflow sets them from the tag that was pushed last, not from the highest version. 1.x is unsupported, and neither an upgrade from it nor a return to it is supported; `1`, `1.0` and `1.0.1` stay on 1.0.1 and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2.0.1`.
+
+## Supply chain
+
+- The images and the Helm chart are signed with cosign (keyless) by the release workflow of a `v*` tag; each image carries a build provenance and an SPDX SBOM attestation. Check them as shown in [Verifying the image](#verifying-the-image).
+- Every image is scanned with Grype before it is pushed; base images are pinned by digest, GitHub Actions by commit SHA, and downloaded files (ONNX Runtime, the embedding model) by SHA-256.
+- The parsers of untrusted input (the `/mcp` JSON-RPC handler, MCP OAuth's redirect addresses, the licence key) are fuzzed every night.
+- The [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/ai-pipes/mcp-registry) is published weekly.
+- Each release's GitHub page carries its changelog and the verification commands, but no binaries: what is signed is the images and the chart, not files attached to the release.
+- How vulnerabilities are reported and handled: [SECURITY.md](SECURITY.md).
+
+## Verifying the image
+
+From 2.3.0 on, the release workflow signs every published image and attaches two attestations to it, all for the digest of the multi-architecture manifest list that the tags point to:
+
+- a **cosign signature**, keyless: [Sigstore](https://www.sigstore.dev) certifies the GitHub Actions identity of the release workflow run for the tag, and the signature is recorded in the public transparency log. No signing key exists that could leak. Policy controllers (Kyverno, the Sigstore policy-controller) can require it.
+- **build provenance** (SLSA, from `actions/attest-build-provenance`): which workflow, commit and run built the image.
+- an **SBOM** in SPDX (generated by Syft from the published image, the linux/amd64 platform; the arm64 image is built from the same inputs).
+
+Before the image is pushed, both architectures are scanned with [Grype](https://github.com/anchore/grype): a critical vulnerability with a fix available stops the release. Releases up to 2.2.1 carry neither the signature nor the attestations.
+
+Check a tag (or a digest) with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.x and the [GitHub CLI](https://cli.github.com). The release workflow signs with cosign 3, which stores the signature as a Sigstore bundle attached to the image (an OCI referrer), not under the `sha256-<digest>.sig` tag older versions look for: cosign 2.x answers `no signatures found` unless it is given `--new-bundle-format` (checked with 2.6). The same holds for the chart's signature.
+
+```bash
+cosign verify ghcr.io/ai-pipes/mcp-registry:2.3.0 \
+  --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:2.3.0 -R ai-pipes/mcp-registry
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:2.3.0 -R ai-pipes/mcp-registry \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+The first command proves the image was signed by this repository's release workflow for a `v*` tag; the second checks the build provenance, the third the SBOM attestation (`--format json` prints the SBOM itself). The release workflow runs the same checks on the image it has just published.
+
+The enterprise image (from 2.6.0) is signed and attested by the same workflow run, so it is checked with the same identity and repository; only the image name differs:
+
+```bash
+cosign verify ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 \
+  --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+## Upgrading
+
+There are no down migrations, so a backup is the way back. In the commands below, `docker compose` is the one you already use for the stack (the quick start needs `-p mcp-registry`, plus the same `--env-file` or environment as before).
+
+1. **Back up the database and the key.** Source layout (`docker-compose.yml` + `.env`):
+
+   ```sh
+   docker compose exec -T db pg_dump -Fc -U mcp -d mcp > mcp-$(date +%F).dump
+   cp .env .env.backup                       # holds SECRETS_KEY
+   ```
+
+   Quick start (the key is the `secrets_key` file in the `secrets` volume):
+
+   ```sh
+   docker compose -p mcp-registry exec -T db pg_dump -Fc -U mcp -d mcp > mcp-$(date +%F).dump
+   (umask 077; docker compose -p mcp-registry exec -T app cat /secrets/secrets_key > secrets_key.backup)
+   ```
+
+   Keep the dump and the key together: a database restored without its key has no usable secrets.
+
+2. **Upgrade.** Source layout: check out the release tag and rebuild.
+
+   ```sh
+   git fetch --tags && git checkout v<version>
+   docker compose up -d --build
+   ```
+
+   Quick start: replace your saved `quickstart.compose.yml` with the one from the release tag, then pull and start with the same `--env-file` or environment as before. The `--env-file my.env` flag in the commands below is needed only if you started the stack with a settings file; without one, run the same commands without it. `up -d` alone does not pull a tag that is already cached; `pull` fetches the new image and `up -d` then recreates the app.
+
+   ```sh
+   docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml pull
+   docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d
+   ```
+
+**Upgrading to 2.2.0 revokes every API token.** Its migration `0011_token_expiry.sql` revokes every `sk_` token that still worked (tokens now expire, see `API_TOKEN_MAX_DAYS`). After the upgrade an agent's token is refused with `error_description="token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens"`: create a new token on the Tokens page or with `create-token` and give it to the agent. 2.2.0 is also the first 2.x release with a migration, so going back to 2.1.x means restoring the dump of step 1 (see "Going back").
+
+3. **Start with the key you have been using.** The first start with a version that has the key check records it; a different key later stops the server (see "Recovering from a key mismatch"). Migrations run at startup under a lock; check `docker compose logs app` for the `starting` record with the new version and for `listening`.
+
+## Going back
+
+**From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.
+
+**From 2.6.0.** 2.6.0 adds the migrations `0020_replicas.sql` to `0025_upstream_list_changed.sql` (the leader lease and the shared failure limits of several replicas, the directory columns, the upstream's protocol version, the new call outcomes, client metadata documents, tool-list change notifications): once it has started on a database, 2.4.0 refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
+
+**From 2.4.0.** 2.4.0 adds the migration `0019_oauth.sql` (OAuth for MCP clients): once it has started on a database, 2.3.0 refuses it. Going back to 2.3.0 means restoring the dump taken before the upgrade, as below.
+
+**From 2.3.0.** 2.3.0 adds the migrations `0016_audit_context.sql` (the request context of audit records), `0017_call_request_id.sql` (the request id of call log rows) and `0018_local_groups.sql` (local groups): once it has started on a database, 2.2.x refuses it. Going back to 2.2.x means restoring the dump taken before the upgrade, as below.
+
+**Within 2.0.x and 2.1.x.** No 2.0.x or 2.1.x release adds a migration, so an earlier one starts on a database a later one has used, with the same key, and keeps its people, tokens, sessions, connections and catalog. It holds as long as no release with a migration has run on the database; take the backup anyway. Start the older image as in "Upgrading", step 2, with its tag.
+
+**From 2.2.0.** 2.2.0 adds the first migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse it. There is no rollback to 2.1.x without the dump taken before the upgrade: going back means restoring it, as below.
+
+**After a migration.** A database that a newer version has migrated is refused by an older one: the server logs `the database was migrated by a newer version of mcp-registry (unknown migration: ...)` and exits with code 1 (Compose keeps restarting it; the CLI fails the same way). Going back means restoring the dump taken before the upgrade, which discards everything written since. Stop the app, recreate the database, restore, start the old version (use the `docker compose` of your layout as above):
+
+```sh
+docker compose stop app
+docker compose exec -T db psql -U mcp -d postgres -c 'drop database mcp with (force)' -c 'create database mcp owner mcp'
+docker compose exec -T db pg_restore -U mcp -d mcp --exit-on-error < mcp-2026-11-17.dump
+```
+
+Then start the old version: source layout, check out the old tag and `docker compose up -d --build`; quick start, `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:<old version> docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d` with the old release's compose file (drop `--env-file my.env` if you do not use a settings file). Put the key from the backup back if you rotated it after the dump was taken.
