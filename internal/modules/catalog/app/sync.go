@@ -20,10 +20,15 @@ type SyncCounts struct {
 // SyncCommand synchronises one server. Principal is the admin who pressed the button; nil is the
 // scheduler (or a CLI run without --as): no admin check, and an audit record without an actor
 // (meta via "scheduler") only when the run failed with a failure text other than the server's
-// last_sync_error (domain.ScheduledFailureIsNew), changed tools or skipped one.
+// last_sync_error (domain.ScheduledFailureIsNew), changed tools, skipped one (over-long or invalid
+// x-mcp-header) or found another protocol version than the stored one.
+//
+// Via names, for a run without Principal, what started it in the catalog sync log record
+// (ViaListChanged for the watcher; empty: nothing); the audit record says "scheduler" anyway.
 type SyncCommand struct {
 	Principal *Principal
 	Slug      string
+	Via       string
 }
 
 // CodeInternal is the code of a synchronisation that failed unexpectedly (see
@@ -105,20 +110,21 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return deps.Servers.SaveSyncState(ctx, server.Slug(), rec, nil)
 	}
 	previousError := server.LastSyncError()
-	fail := func(ctx context.Context, failure domain.SyncFailure) (SyncCounts, *kernel.DomainError, error) {
+	storedProtocol := server.ProtocolVersion()
+	fail := func(ctx context.Context, problem domain.SyncProblem) (SyncCounts, *kernel.DomainError, error) {
 		var audit []kernel.AuditEntry
 		// A scheduled run repeating the failure already on record tells nobody anything new.
-		if !scheduler || domain.ScheduledFailureIsNew(previousError, failure) {
-			audit = syncAudit(map[string]any{"error": string(failure)})
+		if !scheduler || domain.ScheduledFailureIsNew(previousError, problem) {
+			audit = syncAudit(map[string]any{"error": string(problem.Failure)})
 		}
-		if err := saveState(ctx, domain.SyncFailureRecord(failure, startedAt), audit); err != nil {
+		if err := saveState(ctx, domain.SyncFailureRecord(problem, startedAt), audit); err != nil {
 			return SyncCounts{}, nil, err
 		}
 		code := domain.CodeSyncFailed
-		if failure == domain.FailureNeedsConnection {
+		if problem.Failure == domain.FailureNeedsConnection {
 			code = domain.CodeNeedsConnection
 		}
-		return SyncCounts{}, kernel.NewDomainError(code, domain.SyncFailureText(failure)), nil
+		return SyncCounts{}, kernel.NewDomainError(code, problem.Text()), nil
 	}
 
 	headers, failure, err := headersFor(ctx, deps, server, startedBy)
@@ -126,7 +132,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return SyncCounts{}, nil, err
 	}
 	if failure != "" {
-		return fail(ctx, failure)
+		return fail(ctx, domain.Problem(failure))
 	}
 	listed, err := deps.Upstream.ListTools(ctx, kernel.UpstreamTarget{
 		URL: server.URL(), Headers: headers, Timeout: time.Duration(server.TimeoutMs()) * time.Millisecond,
@@ -136,21 +142,28 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		// A cancellation before or during tools/list comes back as a non-upstream error (the client
 		// never turns the caller's cancellation into an upstream failure) and records nothing.
 		if ue, ok := kernel.AsUpstreamError(err); ok {
-			return fail(context.WithoutCancel(ctx), domain.SyncFailureOfUpstream(ue.Kind))
+			return fail(context.WithoutCancel(ctx), domain.SyncProblemOfUpstream(ue))
 		}
 		return SyncCounts{}, nil, err
 	}
 	// tools/list has answered: what follows is written whole, so tools are never updated while the
 	// sync state and the audit record are lost to a cancelled caller.
 	ctx = context.WithoutCancel(ctx)
-	snapshots := make([]domain.ToolSnapshot, len(listed))
-	for i, u := range listed {
+	snapshots := make([]domain.ToolSnapshot, len(listed.Tools))
+	for i, u := range listed.Tools {
 		snapshots[i] = domain.SnapshotFromUpstream(u)
 	}
 	kept, skipped, failure := domain.LimitSnapshots(snapshots, deps.MaxTools)
 	if failure != "" {
-		return fail(ctx, failure)
+		return fail(ctx, domain.Problem(failure))
 	}
+	// A tool the client dropped for an invalid x-mcp-header is skipped like an over-long one:
+	// a stored live version stays, a new one is not added.
+	skipped = domain.MergeSkipped(skipped, listed.Dropped)
+	for _, d := range listed.Dropped {
+		logWarn(deps, "upstream tool dropped: invalid x-mcp-header", "server", server.Slug(), "tool", d.Name, "reason", d.Reason)
+	}
+	protocolChanged := domain.ProtocolChanged(storedProtocol, listed.Protocol)
 	if len(skipped) > 0 {
 		if kept, err = keepStoredVersions(ctx, deps, server.Slug(), kept, skipped); err != nil {
 			return SyncCounts{}, nil, err
@@ -162,9 +175,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	}
 	changedOnly := withoutRefs(applied.ChangedRefs, applied.AddedRefs)
 	counts := SyncCounts{Added: len(applied.AddedRefs), Changed: len(changedOnly), Removed: len(applied.RemovedRefs)}
-	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 {
+	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 && !protocolChanged {
 		// Nothing to tell: a scheduled run that changed nothing leaves no trace beyond its state.
-		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt), nil); err != nil {
+		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), nil); err != nil {
 			return SyncCounts{}, nil, err
 		}
 		return counts, nil, nil
@@ -180,13 +193,22 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	if len(skipped) > 0 {
 		meta["skipped"] = skipped[:min(len(skipped), domain.SyncAuditNameLimit)]
 	}
-	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt), syncAudit(meta)); err != nil {
+	if protocolChanged {
+		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": listed.Protocol}
+	}
+	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), syncAudit(meta)); err != nil {
 		return SyncCounts{}, nil, err
+	}
+	if protocolChanged && deps.Logger != nil {
+		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
 	}
 	if scheduler && deps.Logger != nil {
 		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
 		if len(skipped) > 0 {
 			args = append(args, "skipped", len(skipped))
+		}
+		if cmd.Via != "" {
+			args = append(args, "via", cmd.Via)
 		}
 		deps.Logger.Info("catalog sync", args...)
 	}
@@ -298,7 +320,7 @@ func SyncServerRecordingFailure(ctx context.Context, deps Deps, cmd SyncCommand)
 		return SyncCounts{}, err
 	}
 	logError(deps, "catalog sync failed", "server", cmd.Slug, "err", kernel.ErrorLabel(err))
-	if stateErr := deps.Servers.SaveSyncState(ctx, cmd.Slug, domain.SyncFailureRecord(domain.FailureInternal, startedAt), nil); stateErr != nil {
+	if stateErr := deps.Servers.SaveSyncState(ctx, cmd.Slug, domain.SyncFailureRecord(domain.Problem(domain.FailureInternal), startedAt), nil); stateErr != nil {
 		logError(deps, "sync state not saved", "server", cmd.Slug, "err", kernel.ErrorLabel(stateErr))
 	}
 	return SyncCounts{}, kernel.NewDomainError(CodeInternal, domain.SyncFailureText(domain.FailureInternal))
@@ -320,6 +342,12 @@ func guardedSync(ctx context.Context, deps Deps, cmd SyncCommand) (counts SyncCo
 		}
 	}()
 	return syncServer(ctx, deps, cmd)
+}
+
+func logWarn(deps Deps, msg string, args ...any) {
+	if deps.Logger != nil {
+		deps.Logger.Warn(msg, args...)
+	}
 }
 
 func logError(deps Deps, msg string, args ...any) {

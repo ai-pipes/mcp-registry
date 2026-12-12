@@ -101,8 +101,9 @@ func ServiceGroups(in []string) ([]string, *Error) {
 func Exempt(u User) bool { return u.Kind == KindService }
 
 // TakesASeat reports whether u counts against the seats of the enterprise licence: an enabled
-// person. Service accounts and disabled people take none (the repository counts by the same rule).
-func TakesASeat(u User) bool { return u.Kind != KindService && !u.Disabled }
+// person who has signed in at least once. Service accounts, disabled people and people a directory
+// created who never signed in take none (the repository counts by the same rule).
+func TakesASeat(u User) bool { return u.Kind != KindService && !u.Disabled && u.LastLoginAt != nil }
 
 // IsServiceAccount reports whether u is a stored service account (nil: nobody).
 func IsServiceAccount(u *User) bool { return u != nil && u.Kind == KindService }

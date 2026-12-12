@@ -60,6 +60,9 @@ func assertNoKeyMaterial(t *testing.T, logs string, keys ...[]byte) {
 	}
 }
 
+// msgLeaseAcquired is the elector's record of a lead taken (internal/platform/leader).
+const msgLeaseAcquired = "leader: lease acquired"
+
 func newKey(t *testing.T) []byte {
 	t.Helper()
 	k := make([]byte, 32)
@@ -282,7 +285,7 @@ func TestCleanStartAndStop(t *testing.T) {
 	url := pgtest.StartURL(t)
 	in := startInstance(t, baseConfig(url, newKey(t)), nil)
 
-	want := []string{"starting", "migrations applied", msgKeyCreated, msgNoOutboxWorker, "listening"}
+	want := []string{"starting", "migrations applied", msgKeyCreated, msgLeaseAcquired, msgNoOutboxWorker, "listening"}
 	if got := in.logs.messages(t); !slices.Equal(got, want) {
 		t.Fatalf("records: %q, want %q", got, want)
 	}
@@ -294,8 +297,8 @@ func TestCleanStartAndStop(t *testing.T) {
 		t.Errorf("applied on an empty database: %v", recs[1]["applied"])
 	}
 	port := in.base[strings.LastIndex(in.base, ":")+1:]
-	if recs[4]["version"] != "9.9.9-test" || fmt.Sprint(recs[4]["port"]) != port {
-		t.Errorf("listening: %v (port %s)", recs[4], port)
+	if recs[5]["version"] != "9.9.9-test" || fmt.Sprint(recs[5]["port"]) != port {
+		t.Errorf("listening: %v (port %s)", recs[5], port)
 	}
 
 	for _, probe := range []string{"/healthz", "/readyz", "/livez"} {
@@ -308,8 +311,12 @@ func TestCleanStartAndStop(t *testing.T) {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
 	}
 	tail := in.logs.messages(t)
-	if !slices.Equal(tail[len(tail)-2:], []string{"shutting down", "stopped"}) {
+	// The lead is given up after the jobs and the worker stopped, before the pool closes.
+	if !slices.Equal(tail[len(tail)-3:], []string{"shutting down", "leader: lease released", "stopped"}) {
 		t.Fatalf("tail: %q", tail)
+	}
+	if lost := in.logs.find(t, "leader: lease lost"); len(lost) != 0 {
+		t.Errorf("a voluntary release logged as a lost lead: %v", lost)
 	}
 	if sd := in.logs.find(t, "shutting down")[0]; sd["signal"] != "SIGINT" {
 		t.Errorf("shutting down: %v", sd)
@@ -329,7 +336,7 @@ func TestRestartAppliesNothingAndSaysNothingAboutTheKey(t *testing.T) {
 	if raw := second.logs.String(); !strings.Contains(raw, `"applied":[]`) {
 		t.Fatalf("applied must be an empty array, log:\n%s", raw)
 	}
-	if got := second.logs.messages(t); !slices.Equal(got, []string{"starting", "migrations applied", msgNoOutboxWorker, "listening"}) {
+	if got := second.logs.messages(t); !slices.Equal(got, []string{"starting", "migrations applied", msgLeaseAcquired, msgNoOutboxWorker, "listening"}) {
 		t.Fatalf("records: %q", got)
 	}
 	if code := second.stop("SIGTERM"); code != 0 {
@@ -633,8 +640,10 @@ func TestSignalDuringFirstStartStopsBeforeListening(t *testing.T) {
 	if code := await(t, done, "Run"); code != 0 {
 		t.Fatalf("exit %d; log:\n%s", code, logs.String())
 	}
+	// The election, which runs from the first attempt on, stops and gives the lease up as in a
+	// shutdown.
 	msgs := logs.messages(t)
-	if len(msgs) < 3 || msgs[len(msgs)-2] != "shutting down" || msgs[len(msgs)-1] != "stopped" {
+	if len(msgs) < 4 || !slices.Equal(msgs[len(msgs)-3:], []string{"shutting down", "leader: lease released", "stopped"}) {
 		t.Fatalf("records: %q", msgs)
 	}
 	if sd := logs.find(t, "shutting down")[0]; sd["signal"] != "SIGTERM" {

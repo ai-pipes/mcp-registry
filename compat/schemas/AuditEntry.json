@@ -48,6 +48,8 @@
           "enum": [
             "session",
             "token",
+            "oauth",
+            "scim",
             "cli",
             "scheduler",
             "system"

@@ -52,7 +52,7 @@ func ImpureDomainImports(modulesDir string) ([]Violation, error) {
 
 // EEImpureDomainImports is ImpureDomainImports for the enterprise edition's modules under
 // modulesDir (ee/modules): the standard-library half of domain-is-pure, which go-arch-lint (the
-// ee-module-domain component) cannot see. A directory that does not exist has no modules.
+// ee-<m>-domain components) cannot see. A directory that does not exist has no modules.
 func EEImpureDomainImports(modulesDir string) ([]Violation, error) {
 	if _, err := os.Stat(modulesDir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

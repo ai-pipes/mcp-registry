@@ -25,6 +25,11 @@
 # and reaches the app as http://app:3000 (ALLOWED_HOSTS=app). Needs docker, curl and openssl. OIDC
 # is a placeholder: discovery is lazy. The smoke exercises the CLI and the /mcp path only; it never
 # signs in to the UI.
+# SMOKE_REPLICAS=2 adds a second replica `app2` on the same database (published on
+# 127.0.0.1:38079, scripts/smoke.replicas.compose.yml) and the checks at the end: a token made in
+# `app` works through `app2`, failed-token attempts are counted across both replicas (31 -> 429),
+# one leader lease, one run of each at-start job, and the lease passes to the other replica when
+# the leader stops. Without it nothing changes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -78,6 +83,21 @@ if [ -n "${SMOKE_IMAGE:-}" ]; then
   BUILD_FLAG=
 fi
 
+REPLICAS="${SMOKE_REPLICAS:-1}"
+case "$REPLICAS" in
+  1) ;;
+  2)
+    PORT2=38079
+    # The host reaches the two published ports from different source addresses on some Docker
+    # setups (Docker Desktop), so both replicas trust one X-Forwarded-For hop and the script names
+    # the client itself.
+    echo "TRUST_PROXY=true" >>"$ENV_FILE"
+    FILES+=(-f scripts/smoke.replicas.compose.yml)
+    [ -z "${SMOKE_IMAGE:-}" ] || FILES+=(-f scripts/smoke.replicas.prebuilt.compose.yml)
+    ;;
+  *) echo "SMOKE_REPLICAS must be 1 or 2, got '${REPLICAS}'" >&2; exit 2 ;;
+esac
+
 compose() {
   docker compose -p "$PROJECT" --env-file "$ENV_FILE" "${FILES[@]}" "$@"
 }
@@ -87,6 +107,7 @@ cleanup() {
   if [ "$code" -ne 0 ]; then
     echo "--- app logs (last 80 lines) ---"
     compose logs --no-color --tail 80 app || true
+    [ "$REPLICAS" = 2 ] && { echo "--- app2 logs (last 80 lines) ---"; compose logs --no-color --tail 80 app2 || true; }
     echo "--- upstream logs (last 40 lines) ---"
     compose logs --no-color --tail 40 upstream || true
   fi
@@ -107,16 +128,16 @@ fail() {
 # and the last health log entries are printed (the probe, `mcp-registry healthcheck`, prints one
 # short line and never a secret).
 wait_container_healthy() {
-  local id status deadline=$((SECONDS + CONTAINER_HEALTH_TIMEOUT))
-  id="$(compose ps -q app)"
-  [ -n "$id" ] || fail "no app container"
+  local svc="${1:-app}" id status deadline=$((SECONDS + CONTAINER_HEALTH_TIMEOUT))
+  id="$(compose ps -q "$svc")"
+  [ -n "$id" ] || fail "no ${svc} container"
   while :; do
     status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no healthcheck{{end}}' "$id" 2>/dev/null || echo unknown)"
     [ "$status" = "healthy" ] && break
     if [ "$SECONDS" -ge "$deadline" ] || [ "$status" = "no healthcheck" ]; then
       echo "container health: ${status}; last checks (exit code, output):" >&2
       docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}{{.ExitCode}} {{printf "%q" .Output}}{{println}}{{end}}{{end}}' "$id" 2>/dev/null | tail -n 5 >&2 || true
-      fail "the app container did not report healthy in ${CONTAINER_HEALTH_TIMEOUT}s (HEALTHCHECK of the image)"
+      fail "the ${svc} container did not report healthy in ${CONTAINER_HEALTH_TIMEOUT}s (HEALTHCHECK of the image)"
     fi
     sleep 2
   done
@@ -263,3 +284,90 @@ app_log="$(compose logs --no-color app)"
 grep -q 'local embedder unavailable' <<<"$app_log" && fail "the local embedder did not load on the read-only filesystem"
 grep -qiE 'read-only file system|EROFS' <<<"$app_log" && fail "the app log reports a write to its read-only filesystem"
 echo "embedder: loaded; no write refused in the app log"
+
+[ "$REPLICAS" = 2 ] || exit 0
+
+# ---- two replicas on one database -------------------------------------------------------------
+BASE2="http://localhost:${PORT2}"
+psql_leases() { compose exec -T db psql -U mcp -d mcp -At -c "$1" | tr -d '\r'; }
+# The HTTP status (and, for 429, whether Retry-After is there) of one /mcp request with a bearer
+# token read from the environment of this shell (curl reads the header from stdin: not an argument).
+mcp_status() { # base token [dump-headers-file]
+  printf 'header = "Authorization: Bearer %s"\n' "$2" |
+    curl -sS -o /dev/null -w '%{http_code}' -K - -D "${3:-/dev/null}" -X POST \
+      -H 'X-Forwarded-For: 203.0.113.9' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$1/mcp"
+}
+
+step "replicas: app2 answers /healthz and its HEALTHCHECK reports healthy (up to ${HEALTH_TIMEOUT}s)"
+deadline=$((SECONDS + HEALTH_TIMEOUT))
+until [ "$(curl -fsS "${BASE2}/healthz" 2>/dev/null || true)" = "ok" ]; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "app2: /healthz did not return ok in ${HEALTH_TIMEOUT}s"
+  sleep 2
+done
+wait_container_healthy app2
+app2_id="$(compose ps -q app2)"
+[ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$app2_id")" = "true" ] || fail "app2's root filesystem is writable"
+[ "$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$app2_id")" = '["ALL"]' ] || fail "app2 keeps Linux capabilities"
+
+step "replicas: the token made through app lists tools through app2"
+status="$(mcp_status "$BASE2" "$SMOKE_TOKEN")"
+[ "$status" = "200" ] || fail "tools/list with the token through app2 answered ${status}, want 200"
+echo "app2: tools/list with app's token: 200"
+
+step "replicas: 31 failed tokens, 15 on app and 15 on app2, the 31st on app2 is 429 with Retry-After"
+# A well-formed token nobody holds. Every request names the same client (X-Forwarded-For), so the
+# shared limiter counts them as one; the budget is 30 failures.
+bad="sk_$(openssl rand -hex 24)"
+for i in $(seq 1 15); do
+  status="$(mcp_status "$BASE_URL" "$bad")"
+  [ "$status" = "401" ] || fail "failure ${i} on app answered ${status}, want 401"
+  status="$(mcp_status "$BASE2" "$bad")"
+  [ "$status" = "401" ] || fail "failure ${i} on app2 answered ${status}, want 401"
+done
+hdrs="$(mktemp "${TMPDIR:-/tmp}/mcp-smoke-hdr.XXXXXX")"
+status="$(mcp_status "$BASE2" "$bad" "$hdrs")"
+retry_after="$(grep -i '^retry-after:' "$hdrs" | tr -d '\r' || true)"
+rm -f "$hdrs"
+[ "$status" = "429" ] || { psql_leases "select name, key, count from identity.rate_limits" >&2 || true; false; } ||
+  fail "the 31st failure on app2 answered ${status}, want 429 (the limiter is not shared across the replicas)"
+[ -n "$retry_after" ] || fail "the 429 carries no Retry-After"
+echo "app2: 429 (${retry_after})"
+
+step "replicas: exactly one leader lease"
+[ "$(psql_leases "select count(*) from platform.leases where name = 'leader'")" = "1" ] ||
+  fail "platform.leases does not hold exactly one row named leader"
+holder="$(psql_leases "select holder from platform.leases where name = 'leader' and expires_at > now()")"
+[ -n "$holder" ] || fail "the leader lease is not held"
+
+step "replicas: one 'outbox retention: done' for the start across both logs (up to 30s for the at-start jobs)"
+count_retention() {
+  { compose logs --no-color app; compose logs --no-color app2; } | grep -c 'outbox retention: done' || true
+}
+deadline=$((SECONDS + 30))
+until [ "$(count_retention)" -ge 1 ]; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "no replica ran the at-start 'outbox retention' job in 30s"
+  sleep 1
+done
+sleep 3 # a second run (a bug) would show by now
+[ "$(count_retention)" = "1" ] || fail "'outbox retention: done' was logged $(count_retention) times for one start, want 1"
+echo "outbox retention: done once"
+
+step "replicas: stopping the leader hands the lease to the other replica (within 10s)"
+instance_of() { # service -> the `instance` of its `starting` record
+  compose logs --no-color "$1" | grep '"msg":"starting"' | head -n 1 | grep -o '"instance":"[^"]*"' | cut -d'"' -f4
+}
+inst1="$(instance_of app)"
+inst2="$(instance_of app2)"
+[ -n "$inst1" ] && [ -n "$inst2" ] && [ "$inst1" != "$inst2" ] || fail "the replicas' instances are not two distinct values"
+if [ "$holder" = "$inst1" ]; then leader_svc=app; other=$inst2
+elif [ "$holder" = "$inst2" ]; then leader_svc=app2; other=$inst1
+else fail "the lease holder is neither replica's instance"; fi
+echo "leader: ${leader_svc}"
+compose stop "$leader_svc" >/dev/null
+deadline=$((SECONDS + 10))
+until [ "$(psql_leases "select holder from platform.leases where name = 'leader' and expires_at > now()")" = "$other" ]; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "the other replica did not take the lease within 10s of the leader's stop"
+  sleep 0.5
+done
+echo "leader: the other replica holds the lease"

@@ -31,7 +31,7 @@ func TestCLIKeys(t *testing.T) {
 	t.Run("reset-key-check needs --yes; with it the check goes, and the next start records the key again", func(t *testing.T) {
 		before := keyCheckBytes(t, s)
 		no := s.CLI(t, "", "reset-key-check")
-		cliExpectUsage(t, "reset-key-check without --yes", no)
+		cliExpectUsage(t, s, "reset-key-check", "reset-key-check without --yes", no)
 		cliGolden(t, s, "reset-key-check-no-yes", no, 2)
 		if !bytes.Equal(before, keyCheckBytes(t, s)) {
 			t.Fatal("a refused reset-key-check changed the check")

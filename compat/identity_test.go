@@ -1873,7 +1873,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 				values ($1, $2::uuid, now() + $3::interval, now() + $4::interval, now() + $5::interval)`, sha256hex(name), id, c[0], c[1], c[2])
 		}
 		s.SwapImage(t, platformImage(), "")
-		harness.Eventually(t, "expired links and dead sessions are removed at start", func() bool {
+		harness.EventuallyWithin(t, "expired links and dead sessions are removed at start", afterRestartLimit, func() bool {
 			return countSQL(t, s, `select count(*) from identity.login_links where user_id = $1::uuid and code_hash = $2`, id, sha256hex("dead-link")) == 0 &&
 				countSQL(t, s, `select count(*) from identity.sessions where id_hash in ($1, $2)`, sha256hex("idle-session"), sha256hex("aged-session")) == 0
 		})

@@ -63,8 +63,10 @@ type Config struct {
 	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes               string
 	OIDCGroupsClaim          string
+	OIDCSubjectClaim         string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
 	LoginLinks               string // "auto" | "off"
 	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD             string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
 	AllowEEDowngrade         bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
 	OAuthMaxSessionDays      int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours        int
@@ -73,6 +75,7 @@ type Config struct {
 	AuditRetentionDays       int // 0: the audit log is kept for good
 	UpstreamMaxResponseBytes int
 	UpstreamDenyPrivate      bool
+	UpstreamWatch            bool // UPSTREAM_WATCH: on (default) | off; the leader follows tools.listChanged upstreams
 	MCPMaxBodyBytes          int
 	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
 	APITokenMaxDays          int    // the longest (and default) lifetime of a new API token, in days
@@ -127,6 +130,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadOIDC(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
+	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
 	cfg.AllowEEDowngrade = allowEEDowngradeVar(set, &c)
 	cfg.OAuthMaxSessionDays = intVar(set, "OAUTH_MAX_SESSION_DAYS", 30, 1, 365, &c)
 
@@ -136,6 +140,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
 	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
+	cfg.UpstreamWatch = upstreamWatchVar(set, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
 	cfg.APITokenMaxDays = intVar(set, "API_TOKEN_MAX_DAYS", 90, 1, 3650, &c)
@@ -272,6 +277,10 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 	cfg.OIDCScopes = strings.Join(scopes, " ")
 	cfg.OIDCGroupsClaim = stringVar(set, "OIDC_GROUPS_CLAIM", "groups")
+	cfg.OIDCSubjectClaim = strings.TrimSpace(stringVar(set, "OIDC_SUBJECT_CLAIM", "sub"))
+	if cfg.OIDCSubjectClaim == "" {
+		cfg.OIDCSubjectClaim = "sub"
+	}
 }
 
 // loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.
@@ -301,6 +310,31 @@ func mcpOAuthVar(set map[string]string, c *issues) string {
 		return "auto"
 	}
 	return v
+}
+
+// mcpOAuthCIMDVar: MCP_OAUTH_CIMD is on (default) or off, exactly; it means nothing with MCP_OAUTH=off.
+func mcpOAuthCIMDVar(set map[string]string, c *issues) string {
+	v, ok := set["MCP_OAUTH_CIMD"]
+	if !ok || v == "on" {
+		return "on"
+	}
+	if v != "off" {
+		c.add("MCP_OAUTH_CIMD", "must be on or off")
+		return "on"
+	}
+	return v
+}
+
+// upstreamWatchVar: UPSTREAM_WATCH is on (default) or off, exactly (design Part H).
+func upstreamWatchVar(set map[string]string, c *issues) bool {
+	switch v, ok := set["UPSTREAM_WATCH"]; {
+	case !ok || v == "" || v == "on":
+		return true
+	case v == "off":
+		return false
+	}
+	c.add("UPSTREAM_WATCH", "must be on or off")
+	return true
 }
 
 // allowEEDowngradeVar: ALLOW_EE_DOWNGRADE is exactly true or false; empty or not set is false.

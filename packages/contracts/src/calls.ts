@@ -10,6 +10,9 @@ export const CallOutcome = z.enum([
   'denied:quota',
   'denied:needs_connection',
   'denied:expired',
+  'input_required',
+  'task',
+  'cancelled',
 ]);
 export type CallOutcome = z.infer<typeof CallOutcome>;
 

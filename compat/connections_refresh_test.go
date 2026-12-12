@@ -474,7 +474,7 @@ func TestConnectionsUpstreamRejectsTheToken(t *testing.T) {
 		requests := len(env.provider.Requests())
 
 		connExpectOK(t, "call", p.call(t, env))
-		connExpectRefusedThenRefreshed(t, env.up, "Authorization", "Bearer "+issued.AccessToken, "Bearer acc-fresh-1")
+		connExpectRefusedThenRefreshed(t, s, env.up, "Authorization", "Bearer "+issued.AccessToken, "Bearer acc-fresh-1")
 		reqs := env.provider.Requests()[requests:]
 		if len(reqs) != 1 || reqs[0].GrantType != "refresh_token" || reqs[0].Form.Get("refresh_token") != issued.RefreshToken {
 			t.Fatalf("token requests: %+v, want one refresh with the issued refresh token", reqs)

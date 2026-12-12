@@ -135,7 +135,7 @@ func TestIdentityWritesAuditInTheSameTransaction(t *testing.T) {
 	if changed := must(a.Users.SuspendAccess(ctx, u.ID, t0, records(auditEntry(nil, "auth.access_suspended", u.ID)))); !changed {
 		t.Fatal("suspend")
 	}
-	if err := a.Users.TouchLastLogin(ctx, u.ID, t0, records(auditEntry(&u.ID, "auth.access_restored", ""))); err != nil {
+	if err := a.Users.TouchLastLogin(ctx, u.ID, t0, false, records(auditEntry(&u.ID, "auth.access_restored", ""))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Sessions.Insert(ctx, app.SessionRecord{IDHash: h("s"), UserID: u.ID, CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(time.Hour)},
@@ -161,7 +161,7 @@ func TestIdentityWritesAuditInTheSameTransaction(t *testing.T) {
 	if err := a.Tokens.Revoke(ctx, rot.Record.ID, t0.Add(2*time.Hour), records(auditEntry(&u.ID, "token.revoke", rot.Record.ID))); err != nil {
 		t.Fatal(err)
 	}
-	if found := must(a.Users.SetDisabled(ctx, u.ID, false, records(auditEntry(&admin.ID, "user.disable", u.ID)))); !found {
+	if found := must(a.Users.SetDisabled(ctx, u.ID, false, false, records(auditEntry(&admin.ID, "user.disable", u.ID)))); !found {
 		t.Fatal("enable")
 	}
 	if found := must(a.Users.DisableTx(ctx, u.ID, admin.ID, t0.Add(3*time.Hour), records(auditEntry(&admin.ID, "user.disable", u.ID)))); !found {
@@ -316,7 +316,7 @@ func TestIdentityWritesWithoutAChangeOrWithAFailedAuditStoreNothing(t *testing.T
 	if found := must(a.Users.SetGroups(ctx, u.ID, []string{"x"}, rec)); found {
 		t.Fatal("a person's groups were set")
 	}
-	if found := must(a.Users.SetDisabled(ctx, noSuchID, true, rec)); found {
+	if found := must(a.Users.SetDisabled(ctx, noSuchID, true, false, rec)); found {
 		t.Fatal("found")
 	}
 	if changed := must(a.Users.SuspendAccess(ctx, u.ID, t0.Add(time.Hour), rec)); changed {
@@ -347,8 +347,8 @@ func TestIdentityWritesWithoutAChangeOrWithAFailedAuditStoreNothing(t *testing.T
 			return err
 		},
 		"SetGroups":      func() error { _, err := a.Users.SetGroups(ctx, svc.ID, []string{"changed"}, rec); return err },
-		"SetDisabled":    func() error { _, err := a.Users.SetDisabled(ctx, u.ID, true, rec); return err },
-		"TouchLastLogin": func() error { return a.Users.TouchLastLogin(ctx, u.ID, t0.Add(day), rec) },
+		"SetDisabled":    func() error { _, err := a.Users.SetDisabled(ctx, u.ID, true, false, rec); return err },
+		"TouchLastLogin": func() error { return a.Users.TouchLastLogin(ctx, u.ID, t0.Add(day), false, rec) },
 		"Insert": func() error {
 			_, err := a.Tokens.Insert(ctx, app.NewToken{UserID: u.ID, Name: "new", Prefix: "p", Hash: h("n"), CreatedAt: t0, ExpiresAt: t0.Add(day)},
 				func(app.TokenRecord) []kernel.AuditEntry { return rec })

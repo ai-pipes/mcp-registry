@@ -11,6 +11,7 @@ func TestOutcomesListedInOrder(t *testing.T) {
 	want := []string{
 		"ok", "upstream_error", "timeout", "transport_error", "denied:not_found",
 		"denied:invalid_arguments", "denied:quota", "denied:needs_connection", "denied:expired",
+		"input_required", "task", "cancelled",
 	}
 	got := domain.AllOutcomes()
 	if len(got) != len(want) {

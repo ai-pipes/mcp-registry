@@ -113,15 +113,22 @@ func checkHeader(header, template string) error {
 // the upstream or the upstream's own request tracing decide them, and a value of the gateway's
 // there could smuggle a request or pass for something a proxy vouched for. The MCP transport's
 // own headers (Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID) are
-// the upstream client's: a second value would break or hijack the session. Compared without case;
-// reservedHeaderPrefixes cover whole families (Proxy-Authorization, X-Forwarded-For...).
+// the upstream client's: a second value would break or hijack the session. So are the headers
+// the 2026-07-28 transport adds to every request (Mcp-Method, Mcp-Name and the Mcp-Param-*
+// family): towards a modern upstream the protocol's value wins over a same-named auth header. The
+// W3C trace context headers (traceparent, tracestate, baggage) are the gateway's too: it forwards
+// an agent's trace context to the upstream of a call, and baggage never.
+// Compared without case; reservedHeaderPrefixes cover whole families (Proxy-Authorization,
+// X-Forwarded-For...).
 var (
 	reservedHeaders = []string{
 		"host", "cookie", "content-length", "transfer-encoding", "connection", "upgrade", "te",
 		"trailer", "keep-alive", "x-request-id",
 		"content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id",
+		"mcp-method", "mcp-name",
+		"traceparent", "tracestate", "baggage",
 	}
-	reservedHeaderPrefixes = []string{"proxy-", "x-forwarded-"}
+	reservedHeaderPrefixes = []string{"proxy-", "x-forwarded-", "mcp-param-"}
 )
 
 // checkHeaderNotReserved refuses a reserved header name. It is applied only to a header name an

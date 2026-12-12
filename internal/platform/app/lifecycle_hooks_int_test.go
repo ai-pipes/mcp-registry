@@ -99,6 +99,54 @@ func TestAStartStoppedBeforeServingRunsTheClosers(t *testing.T) {
 	}
 }
 
+// A start stopped while BeforeServing runs stops the election, which renews from the first
+// attempt on: the lease is given up (kept under keepLease, as a killed process keeps it), and
+// nothing renews it after Run returned.
+func TestAStartStoppedBeforeServingStopsTheElection(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "released", true: "kept"}[keep], func(t *testing.T) {
+			url := pgtest.StartURL(t)
+			pool := poolOf(t, url)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			logs := &logBuf{}
+			o := Options{
+				Config: baseConfig(url, newKey(t)), Version: "9.9.9-test", WebRoot: t.TempDir(), Logger: logging.New("info", logs),
+				keepLease: keep,
+				modules: func(Runtime) []Module {
+					return []Module{{BeforeServing: func(context.Context) {
+						// Past a few renewals, then the signal.
+						time.Sleep(3 * replicaRenew) //nolint:forbidigo // the election renews meanwhile
+						cancel(Signal("SIGTERM"))
+					}}}
+				},
+			}
+			shortLease(&o)
+			if code := Run(ctx, o); code != 0 {
+				t.Fatalf("exit %d\n%s", code, logs.String())
+			}
+			var standing bool
+			var expires time.Time
+			if err := pool.QueryRow(context.Background(), `select expires_at > now(), expires_at from platform.leases where name = 'leader'`).Scan(&standing, &expires); err != nil {
+				t.Fatal(err)
+			}
+			if standing != keep {
+				t.Fatalf("lease standing %v after the stop, want %v\n%s", standing, keep, logs.String())
+			}
+			n := len(logs.messages(t))
+			time.Sleep(2 * replicaRenew) //nolint:forbidigo // nothing may renew after Run returned
+			msgs := logs.messages(t)
+			if len(msgs) != n || msgs[n-1] != "stopped" {
+				t.Fatalf("records after Run returned: %q", msgs)
+			}
+			var after time.Time
+			if err := pool.QueryRow(context.Background(), `select expires_at from platform.leases where name = 'leader'`).Scan(&after); err != nil || !after.Equal(expires) {
+				t.Fatalf("the lease was renewed after Run returned: %v -> %v (err %v)", expires, after, err)
+			}
+		})
+	}
+}
+
 // The CLI releases what the modules hold when the command is done, however it ended.
 func TestTheCLIRunsTheClosersAfterTheCommand(t *testing.T) {
 	e := newCLIEnv(t)

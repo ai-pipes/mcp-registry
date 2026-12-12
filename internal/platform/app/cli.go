@@ -22,7 +22,7 @@ import (
 // v1.0.1:apps/server/src/platform/cli-commands.ts, with rotate-token of 2.2 after create-token and
 // create-service-account of 2.2 after login-link); registered commands not listed follow by name.
 var usageOrder = []string{
-	"create-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex",
+	"create-user", "rekey-user", "unlink-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex",
 	"rotate-secrets-key", "reset-key-check",
 }
 
@@ -39,7 +39,7 @@ func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 			"  Without a command the server starts. Operator commands arrive in a later release.\n"
 	}
 	var b strings.Builder
-	b.WriteString("Usage: mcp-registry <command>\n       mcp-registry --version\n       mcp-registry (the server starts)\n" +
+	b.WriteString("Usage: mcp-registry <command>\n       mcp-registry --version\n       mcp-registry help (this text; also --help, -h)\n       mcp-registry (the server starts)\n" +
 		"       mcp-registry healthcheck (no configuration needed: exit 0 when GET /healthz on 127.0.0.1:$PORT answers 200)\n\n")
 	for _, n := range usageOrder {
 		if c, ok := cmds[n]; ok {
@@ -67,7 +67,51 @@ func usageOrdered(cmds map[string]CLICommand, registered []string) string {
 	return b.String()
 }
 
-// UsageErr is a bad invocation: `error: <msg>`, the usage text, exit 2.
+// msgEveryCommandHint ends the usage of one command: how to see the usage of every command (an
+// unknown command prints it).
+const msgEveryCommandHint = `Run "mcp-registry help" to see every command.`
+
+// invocationUsage is the usage printed after a bad invocation of the command name: a known
+// command's own usage and msgEveryCommandHint (decided cli-own-usage); for an unknown command or
+// none, the usage of every command. The one place that chooses which usage a refusal prints.
+func invocationUsage(cmds map[string]CLICommand, registered []string, name string) string {
+	c, ok := cmds[name]
+	if !ok {
+		return usageOrdered(cmds, registered)
+	}
+	return "Usage: mcp-registry\n" + c.Usage + msgEveryCommandHint + "\n"
+}
+
+// helpEnv is the placeholder configuration HelpUsage builds the modules with: the three required
+// variables, no real database, address or key (the key is 32 zero bytes, never used).
+var helpEnv = map[string]string{
+	"DATABASE_URL": "postgres://help/help",
+	"PUBLIC_URL":   "http://localhost:3000",
+	"SECRETS_KEY":  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+}
+
+// HelpUsage is the usage of every command of a binary (the core's and its extensions'), for `help`,
+// `--help` and `-h` (decided cli-own-usage). It needs neither the configuration nor the database:
+// the commands are registered by module constructors, which do no I/O, so they are built here from
+// the Runtime of placeholder settings (helpEnv, every other setting at its default) and no pool, only
+// to read their names and usage texts; none of them runs, nothing is sealed or connected.
+func HelpUsage(ext []Extension) (string, error) {
+	cfg, err := config.Load(helpEnv, func(string) (string, error) { return "", errors.New("no file") })
+	if err != nil {
+		return "", err
+	}
+	rt, err := newRuntime(cfg, slog.New(slog.DiscardHandler), nil, "")
+	if err != nil {
+		return "", err
+	}
+	asm, err := assemble(modules(rt, ext...))
+	if err != nil {
+		return "", err
+	}
+	return usageOrdered(asm.commands, asm.commandOrder), nil
+}
+
+// UsageErr is a bad invocation: `error: <msg>`, the command's usage, exit 2.
 type UsageErr struct{ Msg string }
 
 func (e *UsageErr) Error() string { return e.Msg }
@@ -85,7 +129,8 @@ func (e *CommandErr) Error() string { return e.Msg }
 func CommandError(msg string) error { return &CommandErr{Msg: msg} }
 
 // exitFor maps what a command returned to what the operator sees and the exit code, mirroring
-// runCli in v1.0.1:apps/server/src/platform/cli-commands.ts: a usage error is exit 2 with the usage, a command error and a domain
+// runCli in v1.0.1:apps/server/src/platform/cli-commands.ts: a usage error is exit 2 with the usage (the command's own,
+// invocationUsage), a command error and a domain
 // error are exit 1. Any other error is `error: unexpected failure` and exit 1: the TypeScript CLI
 // lets it escape as a stack trace, this one never prints the text of an unexpected error (it may
 // quote values).
@@ -157,7 +202,7 @@ type CLIOptions struct {
 // (database, migrations, the command), 2 bad invocation. The order is that of v1.0.1:apps/server/src/platform/cli.ts, with
 // the enterprise guard added: the configuration (already loaded by the caller), the pool, the
 // enterprise downgrade guard (core only; before any migration), the migrations, then the command is
-// looked up (an unknown one is exit 2 with the usage), the key guard (read-only; a mismatch is one
+// looked up (an unknown one is exit 2 with the usage of every command), the key guard (read-only; a mismatch is one
 // `warning:` line on stderr and the command still runs), and the command. The CLI never starts the
 // HTTP server, the outbox worker, the scheduler or FirstStart, and closes the pool before it
 // returns. Logs go to stderr at warn and above, command output to stdout.
@@ -222,7 +267,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 			// The name is printed raw between double quotes, as the TypeScript template string does.
 			reason = `unknown command "` + name + `"`
 		}
-		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+usageOrdered(asm.commands, asm.commandOrder))
+		_, _ = io.WriteString(o.Stderr, "error: "+reason+"\n"+invocationUsage(asm.commands, asm.commandOrder, name))
 		return 2
 	}
 
@@ -244,7 +289,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		stdin = strings.NewReader("")
 	}
 	cio := CLIIO{Stdin: stdin, Stdout: o.Stdout, Stderr: o.Stderr, Env: o.Env, Terminal: terminalOf(stdin)}
-	return runCommand(ctx, command, cio, args, logger, usageOrdered(asm.commands, asm.commandOrder))
+	return runCommand(ctx, command, cio, args, logger, invocationUsage(asm.commands, asm.commandOrder, name))
 }
 
 // closeModules runs the modules' closers after a command; a failure is logged and does not change

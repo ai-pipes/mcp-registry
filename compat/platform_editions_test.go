@@ -3,6 +3,8 @@
 package compat_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,60 @@ import (
 
 // editionRow is a migration of a second edition (the `ee` set), which this image does not ship.
 const editionRow = "ee_0001_platform.sql"
+
+// eeTreeMigrations is every file of the `ee` set this tree ships (ee/migrations/ee_*.sql), in
+// name order: what the enterprise image applies, so a new file of the set needs no edit here.
+func eeTreeMigrations(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "ee", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "ee_") && strings.HasSuffix(e.Name(), ".sql") {
+			out = append(out, e.Name())
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("ee/migrations holds no file of the ee set")
+	}
+	slices.Sort(out)
+	return out
+}
+
+// withEEMigrations is names plus every file of the tree's `ee` set that names lacks, in name order.
+func withEEMigrations(t *testing.T, names []string) []string {
+	t.Helper()
+	out := slices.Clone(names)
+	for _, name := range eeTreeMigrations(t) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// eeMigrationsOf is the names of the `ee` set among names, in their order.
+func eeMigrationsOf(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if strings.HasPrefix(name, "ee_") {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// requireTheEESet fails unless names holds the core's first migration and exactly the tree's `ee`
+// set.
+func requireTheEESet(t *testing.T, names []string) {
+	t.Helper()
+	if want := eeTreeMigrations(t); !slices.Contains(names, "0001_platform.sql") || !slices.Equal(eeMigrationsOf(names), want) {
+		t.Fatalf("the enterprise image recorded the migrations %v, want the core's and exactly %v", names, want)
+	}
+}
 
 // TestPlatformIgnoresAnotherEditionsMigrations judges a database that another edition migrated:
 // the core skips the rows of a set it does not ship (decided migration-sets), where the reference
@@ -134,16 +190,14 @@ const eeNewerRow = "ee_9999_compat_newer.sql"
 const licenceNoneMsg = "licence none: running as the core edition"
 
 // eeOwnSetRecordedAndANewerOneRefused is the enterprise branch of
-// TestPlatformIgnoresAnotherEditionsMigrations: the image recorded its own set's first migration
-// once at its first start (before holds the names it recorded); a restart applies nothing; a
+// TestPlatformIgnoresAnotherEditionsMigrations: the image recorded its own set (every file of the
+// tree's ee/migrations) once at its first start (before holds the names it recorded); a restart applies nothing; a
 // database that holds a row of the `ee` set this build does not ship is refused with exit 1, one
 // fatal record naming it and nothing applied; without that row it starts again.
 func eeOwnSetRecordedAndANewerOneRefused(t *testing.T, s *harness.Stack, before []string) {
 	t.Helper()
 	image, cli := platformImage(), harness.DefaultCLI()
-	if !slices.Contains(before, editionRow) || !slices.Contains(before, "0001_platform.sql") {
-		t.Fatalf("the enterprise image recorded the migrations %v, want the core's and %s", before, editionRow)
-	}
+	requireTheEESet(t, before)
 	s.SwapImage(t, image, cli)
 	if got := migrationNames(t, s); !slices.Equal(got, before) {
 		t.Fatalf("migrations %v after a restart, want %v", got, before)
@@ -208,7 +262,7 @@ func eeStartsOnActiveRestrictions(t *testing.T, s *harness.Stack, image, cli str
 // TestPlatformEditionHandOver hands one database between the two images of this tree: the
 // enterprise image (harness.EEImage, make compat-image-ee) creates it with people, a token, a
 // shared_secret server and connections; the core under test takes it over (it starts, applies
-// nothing, keeps the row ee_0001_platform.sql, accepts the sessions, the token, the server's sealed
+// nothing, keeps the rows of the ee set, accepts the sessions, the token, the server's sealed
 // secret and the connections); the enterprise image takes it back (it starts and applies nothing);
 // then, with the restrictions mark active, the core refuses to start (the guard's one fatal record)
 // and the enterprise image still starts.
@@ -231,9 +285,7 @@ func TestPlatformEditionHandOver(t *testing.T) {
 	core, coreCLI := platformImage(), harness.DefaultCLI()
 
 	migrations := migrationNames(t, s)
-	if !slices.Contains(migrations, editionRow) || !slices.Contains(migrations, "0001_platform.sql") {
-		t.Fatalf("the enterprise image recorded the migrations %v, want the core's and %s", migrations, editionRow)
-	}
+	requireTheEESet(t, migrations)
 	eeRestrictionsInactive(t, s)
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
@@ -267,7 +319,7 @@ func TestPlatformEditionHandOver(t *testing.T) {
 		s.SwapImage(t, core, coreCLI)
 		unchanged(t, "the core")
 		checkHandOverPeople(t, s, people)
-		checkHandOverServer(t, people, server)
+		checkHandOverServer(t, s, people, server)
 		checkHandOverConnections(t, s, people, conns)
 		if r := identityMCPInitialize(t, s.Anonymous(), people.tokenValue); r.Status != 200 {
 			t.Fatalf("the enterprise image's token on the core: %d %.200s", r.Status, r.Body)

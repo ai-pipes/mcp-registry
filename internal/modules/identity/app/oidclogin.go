@@ -75,7 +75,15 @@ type OIDCLoginResult struct {
 // suspended. The sub is looked up before the group policy: a policy refusal of a known person
 // suspends their access (suspendAccess) before the refusal is audited,
 // and a successful sign-in lifts it in the upsert itself; auth.access_restored is written only
-// when the person read before the upsert was suspended. The upsert's transaction also records what
+// when the person read before the upsert was suspended. A person the identity provider owns
+// (domain.IDPOwns: linked through SCIM, the directory mode on) keeps their stored name and email;
+// once the directory has set their groups (domain.DirectoryOwnsGroups) they are judged on the
+// stored groups under the current policy, which gives the role the sign-in writes, and keep their
+// groups and suspension whatever the claim says (domain.SignInAccess; the upsert keeps them); a
+// suspended one is refused, and their refusal suspends nothing (the directory suspends and restores
+// them). Before that first group push an adopted person's groups, role and suspension follow the
+// claim as anyone's.
+// The upsert's transaction also records what
 // the sign-in changed: user.create for a new person, user.role_changed and user.groups_changed for
 // a known one (loginChanges), before auth.access_restored; auth.login follows with the session.
 func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput) (OIDCLoginResult, error) {
@@ -99,7 +107,11 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		// Anyone can start a login and send a bad code: past the limit per IP the refusal is not
 		// recorded (it is still a refusal, and a valid code is never held back by the count).
-		if allowed, _, _ := deps.CallbackLimiter.Hit(in.IP); allowed {
+		allowed, _, _, lerr := deps.CallbackLimiter.Hit(ctx, in.IP)
+		if lerr != nil {
+			return OIDCLoginResult{}, lerr
+		}
+		if allowed {
 			if err := deps.Audit.Record(ctx, kernel.AuditEntry{
 				Action: "auth.login_failed",
 				Meta:   map[string]any{"reason": "exchange_failed"},
@@ -131,9 +143,11 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 		}
 		return OIDCLoginResult{}, domain.Err(domain.CodeNotAllowed, errServiceSignIn)
 	}
-	role, ok := domain.AccessFor(claims.Groups, deps.Policy)
+	role, ok := domain.SignInAccess(existing, claims.Groups, deps.Policy, deps.DirectoryMode.On())
 	if !ok {
-		if existing != nil {
+		// The access of a person whose groups the directory owns follows the directory, which
+		// suspends and restores it itself: their refused sign-in writes nothing about them.
+		if existing != nil && !deps.ownsGroups(existing) {
 			if err := suspendAccess(ctx, deps, existing.ID); err != nil {
 				return OIDCLoginResult{}, err
 			}
@@ -158,9 +172,9 @@ func CompleteOIDCLogin(ctx context.Context, deps Deps, in CompleteOIDCLoginInput
 	}
 
 	now := deps.Clock.Now()
-	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, At: now},
+	stored, err := deps.Users.UpsertFromLogin(ctx, UpsertLogin{Claims: claims, Role: role, AdminGroup: deps.Policy.AdminGroup, At: now, DirectoryMode: deps.DirectoryMode.On()},
 		func(stored UpsertedUser) []kernel.AuditEntry {
-			return withRestored(loginChanges(existing, stored), existing, "oidc")
+			return withRestored(loginChanges(existing, stored), liftable(deps, existing), "oidc")
 		})
 	if refusal, ok := domain.AsError(err); ok && refusal.Code == domain.CodeServiceAccount {
 		// A service account of this sub was created after FindBySub: refused as above, without
@@ -242,6 +256,16 @@ func withRestored(entries []kernel.AuditEntry, before *domain.User, via string) 
 		entry.ActorID, entry.Target = nil, ptr(before.ID)
 	}
 	return append(entries, entry)
+}
+
+// liftable is before as far as a sign-in or create-user may lift its suspension: nil for a person
+// whose groups the directory owns (domain.DirectoryOwnsGroups), whose suspension only the directory
+// lifts (the upsert keeps it).
+func liftable(deps Deps, before *domain.User) *domain.User {
+	if deps.ownsGroups(before) {
+		return nil
+	}
+	return before
 }
 
 // viaCLI is the via of what an operator's command did (create-user).

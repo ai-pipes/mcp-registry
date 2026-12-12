@@ -30,7 +30,7 @@ export const AuditQuery = z
 export type AuditQuery = z.infer<typeof AuditQuery>;
 
 /** How the request that wrote an audit record came in. */
-const AuditVia = z.enum(['session', 'token', 'cli', 'scheduler', 'system']);
+const AuditVia = z.enum(['session', 'token', 'oauth', 'scim', 'cli', 'scheduler', 'system']);
 
 /**
  * An admin action. `meta` never carries secret values. `ip`, `requestId` and `via` are the request

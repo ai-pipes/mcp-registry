@@ -74,6 +74,23 @@ func TextTimeout(name string, timeoutMs int) string {
 	return name + " did not respond in " + round2(float64(timeoutMs)/1000) + " s."
 }
 
+// TextInputUnsupported covers: the upstream asked for input the agent's client did not declare
+// (or sent a malformed request for input, or did so in the classic era).
+func TextInputUnsupported(name string) string {
+	return name + " asked for input your client cannot provide."
+}
+
+// TextInputLegacyAgent covers: the upstream asked for input while the agent speaks a classic
+// protocol revision, which cannot carry the request.
+func TextInputLegacyAgent(name string) string {
+	return name + " asked for user input, which your client's protocol version does not support."
+}
+
+// TextInputKeptAsking covers: the upstream still asked for input after MaxInputRounds rounds.
+func TextInputKeptAsking(name string) string {
+	return name + " kept asking for input; the call was stopped."
+}
+
 // TextTransport covers: the upstream (or the OAuth provider) cannot be reached; no detail.
 func TextTransport(name string) string { return name + " is unavailable." }
 

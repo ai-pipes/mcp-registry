@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
@@ -49,6 +51,45 @@ var toolsListResult = func() []byte {
 
 const msgInternal = "Internal error."
 
+// The refusals of a call_tool retry's params (MCP 2026-07-28 "Multi Round-Trip Requests").
+const (
+	msgInvalidRequestState   = "invalid requestState"
+	msgInvalidInputResponses = "invalid inputResponses"
+	resultTypeInputRequired  = "input_required"
+	resultTypeTask           = "task"
+)
+
+// retry is what a call_tool retry carries beside the arguments: params.inputResponses (nil when
+// absent) and params.requestState (unset when absent).
+type retry struct {
+	responses json.RawMessage
+	state     kernel.Secret
+}
+
+// retryOf reads a modern tools/call's retry params; a classic request's are ignored, as 2.4.0
+// ignored them. inputResponses must be an object of at most domain.MaxInputResponses bytes as
+// sent, requestState a string.
+func retryOf(m message, modern bool) (retry, *rpcErr) {
+	var r retry
+	if !modern {
+		return r, nil
+	}
+	if raw, present := m.params["inputResponses"]; present {
+		if kindOf(raw) != "object" || len(raw) > domain.MaxInputResponses {
+			return retry{}, &rpcErr{Code: codeInvalidParams, Message: msgInvalidInputResponses}
+		}
+		r.responses = raw
+	}
+	if raw, present := m.params["requestState"]; present {
+		var s string
+		if kindOf(raw) != "string" || json.Unmarshal(raw, &s) != nil {
+			return retry{}, &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}
+		}
+		r.state = kernel.NewSecret(s)
+	}
+	return r, nil
+}
+
 // toolsCall serves tools/call: an unknown tool name is a JSON-RPC error, everything else a result.
 func (x *exchange) toolsCall(m message) outcome {
 	// The name and the arguments are read from the one parsed message (exact keys, the last
@@ -61,7 +102,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	if raw, present := m.params["arguments"]; present {
 		_ = json.Unmarshal(raw, &args) // an object (checked above)
 	}
-	ctx := x.r.Context()
+	ctx := kernel.WithTraceContext(x.r.Context(), x.trace)
 	var run func() ([]byte, error)
 	switch name {
 	case "list_servers":
@@ -79,18 +120,32 @@ func (x *exchange) toolsCall(m message) outcome {
 		}
 		run = func() ([]byte, error) { return x.h.describeTool(ctx, x.p, ref) }
 	case "call_tool":
+		caps := m.clientCapabilities()
+		retry, bad := retryOf(m, caps != nil)
+		if bad != nil {
+			return outcome{err: bad}
+		}
 		ref, arguments, is := parseCall(args)
 		if len(is) > 0 {
 			return outcome{result: failure(is.text(name))}
 		}
-		run = func() ([]byte, error) { return x.h.callTool(ctx, x.p, ref, arguments) }
+		res, resultType, err := x.h.callTool(ctx, x.p, ref, arguments, caps, retry)
+		switch {
+		case errors.Is(err, gateway.ErrInvalidRequestState):
+			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}}
+		case err != nil:
+			// Only the tool's name and the error's label: never the arguments or the error's text.
+			x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+			return outcome{result: failure(msgInternal)}
+		}
+		return outcome{result: res, resultType: resultType}
 	default:
 		return outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Tool " + name + " not found"}}
 	}
 	res, err := run()
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
-		x.h.log.Error("mcp tool failed", "tool", name, logging.ErrAttr(err))
+		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 		return outcome{result: failure(msgInternal)}
 	}
 	return outcome{result: res}
@@ -210,10 +265,36 @@ func (h *endpoint) describeTool(ctx context.Context, p identity.Principal, ref s
 
 // callTool hands the agent's arguments to the gateway as they were sent and its answer back as
 // bytes: a ToolResult never goes through json.Marshal (which would HTML-escape upstream bytes).
-func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments json.RawMessage) ([]byte, error) {
-	res, err := h.d.Gateway.CallTool(ctx, gateway.CallToolCommand{Principal: p, Ref: ref, Arguments: arguments})
+// resultType input_required says the bytes are an InputRequiredResult's fields (the upstream's
+// inputRequests, as sent, and the gateway's requestState), task a Task under the gateway's taskId;
+// "" a CallToolResult. The upstream's own _meta is never relayed.
+func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref string, arguments, caps json.RawMessage, r retry) ([]byte, string, error) {
+	res, err := h.d.Gateway.CallTool(ctx, gateway.CallToolCommand{
+		Principal: p, Ref: ref, Arguments: arguments, ClientCapabilities: caps,
+		InputResponses: r.responses, RequestState: r.state,
+	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return res.JSON(), nil
+	if res.Task != nil {
+		return res.Task.JSON, resultTypeTask, nil
+	}
+	if in := res.InputRequired; in != nil {
+		var b bytes.Buffer
+		b.WriteByte('{')
+		if in.InputRequests != nil {
+			b.WriteString(`"inputRequests":`)
+			b.Write(in.InputRequests)
+			b.WriteByte(',')
+		}
+		state, err := marshalJS(in.RequestState.Reveal())
+		if err != nil {
+			return nil, "", err
+		}
+		b.WriteString(`"requestState":`)
+		b.Write(state)
+		b.WriteByte('}')
+		return b.Bytes(), resultTypeInputRequired, nil
+	}
+	return res.Result.JSON(), "", nil
 }

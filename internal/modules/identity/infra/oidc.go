@@ -49,7 +49,9 @@ type OIDCConfig struct {
 	Scopes string
 	// GroupsClaim is the claim holding the groups; empty means DefaultGroupsClaim.
 	GroupsClaim string
-	Logger      *slog.Logger
+	// SubjectClaim is the ID token claim stored as the person's subject; empty means "sub".
+	SubjectClaim string
+	Logger       *slog.Logger
 	// HTTPClient is optional (tests); its Transport and Jar are used (never its redirect policy), and a
 	// request timeout of requestTimeout is applied when it has none.
 	HTTPClient *http.Client
@@ -229,14 +231,24 @@ func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*discovered, error) 
 	}, nil
 }
 
-// AuthorizationURL implements app.OIDCProvider.
+// errNoLoginState refuses an authorization request without its state or nonce: the login's
+// binding (CSRF) and replay protection would be gone. StartOIDCLogin always draws both at random;
+// this keeps a later caller from forgetting them.
+var errNoLoginState = errors.New("oidc: an authorization request needs a state and a nonce")
+
+// AuthorizationURL implements app.OIDCProvider. An unset or empty state or nonce is refused
+// before anything is sent (errNoLoginState).
 func (p *OIDCProvider) AuthorizationURL(ctx context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {
+	state, nonce := in.State.Reveal(), in.Nonce.Reveal()
+	if state == "" || nonce == "" {
+		return nil, errNoLoginState
+	}
 	d, err := p.discovery(ctx)
 	if err != nil {
 		return nil, err
 	}
-	raw := d.oauth.AuthCodeURL(in.State.Reveal(),
-		oidc.Nonce(in.Nonce.Reveal()),
+	raw := d.oauth.AuthCodeURL(state,
+		oidc.Nonce(nonce),
 		oauth2.SetAuthURLParam("code_challenge", in.CodeChallenge),
 		oauth2.SetAuthURLParam("code_challenge_method", "S256"))
 	return url.Parse(raw)
@@ -301,6 +313,15 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 		}
 	}
 
+	subject := idt.Subject
+	if c := p.cfg.SubjectClaim; c != "" && c != "sub" {
+		var s string
+		if err := json.Unmarshal(id[c], &s); err != nil || s == "" {
+			return domain.OIDCClaims{}, errors.New("oidc: the ID token has no usable subject claim")
+		}
+		subject = s
+	}
+
 	claim := p.cfg.GroupsClaim
 	profile := id
 	groups, ok := groupsOf(id[claim])
@@ -336,7 +357,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	case email != nil:
 		name = *email
 	}
-	return domain.OIDCClaims{Sub: idt.Subject, Name: name, Email: email, Groups: groups}, nil
+	return domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups}, nil
 }
 
 // userInfo reads the UserInfo claims; the answer must be about the same person.

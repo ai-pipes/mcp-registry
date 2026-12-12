@@ -795,13 +795,13 @@ func TestGatewayFaults(t *testing.T) {
 			execSQL(t, s, `insert into gateway.quota (user_id, server, day, count) values ($1::uuid, $2, (now() at time zone 'utc')::date - $3::int, 1)`, p.id, server, d)
 		}
 		s.SwapImage(t, platformImage(), "")
-		harness.Eventually(t, "the history older than the retention to be pruned at start", func() bool {
+		harness.EventuallyWithin(t, "the history older than the retention to be pruned at start", afterRestartLimit, func() bool {
 			return countSQL(t, s, "select count(*) from gateway.calls where server = $1", server) == 1
 		})
 		if got := gwRows(t, s, server); len(got) != 1 || got[0].Tool != "age-89" {
 			t.Fatalf("the call log rows left: %+v, want only the one of 89 days ago", got)
 		}
-		harness.Eventually(t, "the quota counters before yesterday to be pruned", func() bool {
+		harness.EventuallyWithin(t, "the quota counters before yesterday to be pruned", afterRestartLimit, func() bool {
 			return countSQL(t, s, "select count(*) from gateway.quota where server = $1", server) == 2
 		})
 		if n := countSQL(t, s, "select count(*) from gateway.quota where server = $1 and day >= (now() at time zone 'utc')::date - 1", server); n != 2 {

@@ -59,6 +59,50 @@ describe('consent page', () => {
     expect(bodies).toEqual([{ request: 'r1' }]);
   });
 
+  it('names the host of a client known by its metadata document', async () => {
+    serve(() =>
+      HttpResponse.json({
+        ...view,
+        clientUri: null,
+        redirectHost: 'app.example.com',
+        clientHost: 'app.example.com',
+        loopbackRedirect: false,
+      }),
+    );
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    expect(await screen.findByText(strings.oauth.clientHost('app.example.com'))).toBeTruthy();
+    expect(screen.queryByText(strings.oauth.loopbackWarning('app.example.com'))).toBeNull();
+  });
+
+  it('warns when such a client returns to an app on this computer', async () => {
+    serve(() =>
+      HttpResponse.json({
+        ...view,
+        redirectHost: 'localhost:7000',
+        clientHost: 'app.example.com',
+        loopbackRedirect: true,
+      }),
+    );
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    const warning = await screen.findByText(strings.oauth.loopbackWarning('app.example.com'));
+    expect(warning.closest('[role="note"]')).toBeTruthy();
+  });
+
+  it('says nothing of a host for a registered client (null or, from 2.4.0, absent)', async () => {
+    serve(() => HttpResponse.json({ ...view, clientHost: null, loopbackRedirect: false }));
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    await screen.findByRole('heading', { name: 'Claude wants to connect' });
+    expect(screen.queryByText(/identifies itself as/)).toBeNull();
+  });
+
+  it('says nothing of a host when the view has no such keys, as 2.4.0 sends it', async () => {
+    serve();
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    await screen.findByRole('heading', { name: 'Claude wants to connect' });
+    expect(screen.queryByText(/identifies itself as/)).toBeNull();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
   it('does not make a link of a site that is not https', async () => {
     serve(() => HttpResponse.json({ ...view, clientUri: 'http://evil.example' }));
     renderWithApp(routes, { route: '/consent?request=r1' });
@@ -234,7 +278,10 @@ describe('consent page', () => {
 
 describe('consent error page', () => {
   it.each([
-    ['invalid_client', 'This client is not registered here. Reconnect it from your MCP client.'],
+    [
+      'invalid_client',
+      'This client is not registered here, or its metadata document could not be used. Reconnect it from your MCP client.',
+    ],
     ['nonsense', 'The connection could not be completed. Reconnect it from your MCP client.'],
   ])('shows the text of %s', async (code, text) => {
     server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));

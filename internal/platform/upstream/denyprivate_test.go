@@ -21,7 +21,7 @@ func TestDenyPrivateRefusesAPrivateUpstream(t *testing.T) {
 	if ue := wantKind(t, err, kernel.UpstreamTransport); strings.Contains(ue.Error(), "127.0.0.1") {
 		t.Fatalf("the error names the address: %v", ue)
 	}
-	_, err = deny.CallTool(context.Background(), target(f), "echo", json.RawMessage(`{}`))
+	_, err = callTool(context.Background(), deny, target(f), "echo", nil, json.RawMessage(`{}`))
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 	if got := f.requests(); len(got) != 0 {
 		t.Fatalf("the upstream received %d requests: %v", len(got), f.methods())

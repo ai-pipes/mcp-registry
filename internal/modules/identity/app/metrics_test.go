@@ -17,6 +17,7 @@ func (m *limiterMetrics) CallFinished(string, string, time.Duration) {}
 func (m *limiterMetrics) UpstreamError(string, string)               {}
 func (m *limiterMetrics) LimiterHit(l string)                        { m.hits = append(m.hits, l) }
 func (m *limiterMetrics) CallLogWriteFailed()                        {}
+func (m *limiterMetrics) LeaseHeld(string, bool)                     {}
 
 func withLimiterMetrics(f *fixture) *limiterMetrics {
 	m := &limiterMetrics{}

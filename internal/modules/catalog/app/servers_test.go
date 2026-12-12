@@ -489,6 +489,9 @@ func TestUpstreamQueries(t *testing.T) {
 		if !reflect.DeepEqual(*got, want) {
 			t.Fatalf("got %+v, want %+v", *got, want)
 		}
+		if got.Protocol != "" {
+			t.Fatalf("unknown protocol is empty, got %q", got.Protocol)
+		}
 		if g, _ := app.GetServerForUpstream(ctx, h.deps, "zz"); g != nil {
 			t.Fatal("unknown server has a target")
 		}

@@ -35,15 +35,19 @@ package compat_test
 //     finished (and one whose window ran out), a token without a refresh token on a server that had
 //     no revoke URL at issue time, tokens without an expiry.
 // When the image under test IS the reference image (the default) this is a restart test.
+// Decided (both branches asserted): migrations-2-6, the image under test applies the migrations of
+// this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql) and nothing else.
 //
 // TestPlatformReverseHandOver is the other direction: the database is created by the image under
 // test, then the app container is swapped for the REFERENCE image with the same key. What the new
 // image wrote (the migrations, the sealed key check) must be accepted by the reference as it is: healthy,
 // nothing applied, the key check untouched, the web shell served, and the people, sessions and
 // token that the image under test created are accepted the same way as in the forward direction.
-// This is the rollback an operator makes after trying the new image (possible while this tree adds
-// no migration the reference lacks; one that did would need a deviation: the reference refuses a
-// newer database with exit 1 and one fatal record). The catalog server created
+// This is the rollback an operator makes after trying the new image. Decided (migrations-2-6): the
+// image under test applies 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql and 0025_upstream_list_changed.sql, which the reference does not know, so the reference
+// refuses the database with exit 1 and one fatal record (nothing applied, the key check untouched)
+// and the image under test takes it back for the rest of the scenario; going back to the reference
+// means restoring the dump taken before the upgrade. The catalog server created
 // by the image under test (its sealed secret, its tools) is read and synchronised by the reference
 // the same way, and so are the unusual connection rows (among them the NULL expires_at of a token
 // whose expires_in lies beyond 100 years). Last, the reference image's CLI rotates the
@@ -54,6 +58,8 @@ package compat_test
 // token row only (id, prefix, not revoked).
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -82,6 +88,25 @@ func migrationNames(t *testing.T, s *harness.Stack) []string {
 		t.Fatal(err)
 	}
 	return names
+}
+
+// withTreeMigrations is names plus every migrations/*.sql file of this tree that names lacks, in
+// name order: what the image built from this tree applies to a database an older release left
+// (decided migrations-2-6). It reads the directory, so a later migration needs no edit here.
+func withTreeMigrations(t *testing.T, names []string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := slices.Clone(names)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".sql") && !slices.Contains(out, e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // handOverPeople is what one image leaves behind for the next: two signed-in people and a token.
@@ -212,15 +237,32 @@ func createHandOverServer(t *testing.T, p *handOverPeople) *handOverServer {
 // image created is read as it was (view, tools with their hidden flag, the catalog a member sees)
 // and that it can be synchronised: the upstream accepts only the stored secret, so a sync that
 // succeeds proves this image opens the secret the other one sealed. The hidden flag survives it.
-func checkHandOverServer(t *testing.T, p *handOverPeople, h *handOverServer) {
+// Every caller checks with the image under test running (or the tree's other edition).
+func checkHandOverServer(t *testing.T, s *harness.Stack, p *handOverPeople, h *handOverServer) {
 	t.Helper()
 	got := catalogGet(t, p.admin, h.slug)
+	if s.Fixed(harness.DevMCP2026) {
+		// The version is written by the at-start catalog sync, which the scheduler runs after the
+		// listener opens: wait for it (the reference branch below is unchanged).
+		harness.EventuallyWithin(t, "the at-start sync stores the protocol version", afterRestartLimit, func() bool {
+			got = catalogGet(t, p.admin, h.slug)
+			return got.ProtocolVersion != nil
+		})
+	}
 	// The image that starts synchronises every server at once (the scheduler), so the time moves
 	// forward; the rest of the view is what the other image left.
 	if got.LastSyncAt == nil || got.syncedAt(t).Before(h.view.syncedAt(t)) {
 		t.Fatalf("lastSyncAt: before %v, now %v", h.view.LastSyncAt, got.LastSyncAt)
 	}
 	got.LastSyncAt, h.view.LastSyncAt = nil, nil
+	// Decided mcp-2026: that sync stores the version the fake spoke (2026-07-28), also on a server
+	// the reference left without one; the reference shows none.
+	if s.Fixed(harness.DevMCP2026) {
+		if got.ProtocolVersion == nil || *got.ProtocolVersion != "2026-07-28" {
+			t.Fatalf("protocolVersion after the start's sync: %v, want 2026-07-28", erasDeref(got.ProtocolVersion))
+		}
+		got.ProtocolVersion, h.view.ProtocolVersion = nil, nil
+	}
 	if !reflect.DeepEqual(got, h.view) {
 		t.Fatalf("the server as the other image left it: %+v, now %+v", h.view, got)
 	}
@@ -403,12 +445,15 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		t.Fatalf("the reference image recorded the migrations %v", migrations)
 	}
 	// What the image under test leaves in the journal: the reference's names, plus, for the
-	// enterprise image, the first migration of its own set (it applies its set on a core database;
-	// the core applies nothing).
+	// enterprise image, every migration of its own set (it applies its set on a core database; the
+	// core applies nothing).
 	want := migrations
+	if s.Fixed(harness.DevMigrations26) {
+		// Decided migrations-2-6: the migrations of this tree the reference lacks are applied.
+		want = withTreeMigrations(t, want)
+	}
 	if harness.EE() {
-		want = append(slices.Clone(migrations), editionRow)
-		slices.Sort(want)
+		want = withEEMigrations(t, want)
 	}
 	check := keyCheckBytes(t, s)
 	people := createHandOverPeople(t, s)
@@ -454,7 +499,7 @@ func TestPlatformStartsOnReferenceDatabase(t *testing.T) {
 		// reference wrote. (The check lives in this subtest so that it cannot run against the
 		// reference image by a reordering or a -run filter.)
 		checkHandOverPeople(t, s, people)
-		checkHandOverServer(t, people, server)
+		checkHandOverServer(t, s, people, server)
 		checkHandOverConnections(t, s, people, conns)
 	})
 
@@ -544,25 +589,33 @@ func TestPlatformReverseHandOver(t *testing.T) {
 	connLeakCheck(t, s, people.admin)
 	kept.scanAtEnd(t, connNoted)
 
-	// The image that takes the database over: the reference. A database the enterprise image
-	// migrated holds ee_0001_platform.sql, a name the reference 2.4.0 does not know: it refuses to
-	// start on it (the enterprise edition goes back only to a core of 2.5.0 or later, which
-	// TestPlatformEditionHandOver judges), applies nothing and changes nothing; the enterprise image
-	// then takes its database back and everything below is judged on it instead.
+	// The image that takes the database over: the reference. A database the image under test
+	// migrated holds names the reference 2.4.0 does not know: 0020_replicas.sql first, then 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql and 0025_upstream_list_changed.sql (decided
+	// migrations-2-6), and for the enterprise image also the files of its ee set (it goes back only to a
+	// core of 2.5.0 or later, which TestPlatformEditionHandOver judges). The reference refuses to
+	// start on it, applies nothing and changes nothing (going back means restoring the dump taken
+	// before the upgrade); the image under test then takes its database back and everything below is
+	// judged on it instead.
 	next, nextCLI := harness.ReferenceImage(), harness.ReferenceCLI()
 	kept.keep(t, s)
-	if harness.EE() {
+	if harness.EE() || s.Fixed(harness.DevMigrations26) {
+		// The first name the reference does not know, in name order: this tree's core migration,
+		// else (the enterprise image with the deviation not selected) the first file of its ee set.
+		unknown := "0020_replicas.sql"
+		if !s.Fixed(harness.DevMigrations26) {
+			unknown = eeTreeMigrations(t)[0]
+		}
 		code, logs := s.SwapImageExpectingExit(t, next, nextCLI, nil)
 		kept.add(logs)
 		if code != 1 {
-			t.Fatalf("the reference on the enterprise database: exit code %d, logs: %s", code, logs)
+			t.Fatalf("the reference on the database of the image under test: exit code %d, logs: %s", code, logs)
 		}
 		recs, _ := logRecords(t, logs)
 		fatal := recordsAt(recs, "fatal")
 		if len(fatal) != 1 {
 			t.Fatalf("fatal records of the reference: %v", fatal)
 		}
-		if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "migrated by a newer version of mcp-registry (unknown migration: "+editionRow+")") {
+		if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "migrated by a newer version of mcp-registry (unknown migration: "+unknown+")") {
 			t.Fatalf("the reference's fatal message: %q", msg)
 		}
 		assertNoKey(t, logs, key)
@@ -598,7 +651,7 @@ func TestPlatformReverseHandOver(t *testing.T) {
 		t.Fatalf("GET /: %d %.200s", r.Status, r.Body)
 	}
 	checkHandOverPeople(t, s, people)
-	checkHandOverServer(t, people, server)
+	checkHandOverServer(t, s, people, server)
 	checkHandOverConnections(t, s, people, conns)
 	t.Run("the unusual rows the image under test left", func(t *testing.T) { checkHandOverEdges(t, s, edges) })
 	// Last: the stack's own key stays the old one, so nothing may swap images after this subtest.

@@ -5,5 +5,3 @@ components:
     in: present/**
   missing:
     in: missing/**
-  ee-module-domain:
-    in: ee/modules/*/domain/**

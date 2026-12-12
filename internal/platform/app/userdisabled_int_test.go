@@ -130,3 +130,45 @@ func TestDisablingAPersonDeletesTheirConnections(t *testing.T) {
 		t.Fatalf("processed identity.user_disabled events: %d", n)
 	}
 }
+
+// The directory deactivating a linked person (SCIM) is the same disable with nobody of the gateway
+// as its actor: identity.user_disabled carries no by, connections accepts it, deletes the person's
+// connection and audits its removal without an actor.
+func TestDirectoryDeactivationDeletesTheirConnections(t *testing.T) {
+	ctx := context.Background()
+	url := pgtest.StartURL(t)
+	rs := startReal(t, url, newKey(t), catalogConfig)
+	e := &conEnv{t: t, rs: rs, url: url}
+	root := e.admin("root")
+	patAuth := map[string]any{"kind": "pat_user", "header": "Authorization", "template": "Token {secret}"}
+	if status, _, raw := root.do("POST", "/api/servers", serverBody("dirpat", newMCPFake(t, "alpha").url(), patAuth)); status != 201 {
+		t.Fatalf("create the PAT server: %d %s", status, raw)
+	}
+	bob := e.member("bob")
+	const pat = "PAT-MARKER-DIR"
+	if status, _, raw := bob.do("PUT", "/api/connections/dirpat/pat", map[string]any{"token": pat}); status != 204 {
+		t.Fatalf("save PAT: %d %s", status, raw)
+	}
+	bobID := queryText(t, url, `select id::text from identity.users where oidc_sub = 'bob'`)
+	if _, err := idapp.ProvisionDirectoryPerson(ctx, rs.deps, idapp.DirectoryPerson{Sub: "bob", Name: "Bob", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := idapp.SetDirectoryActive(ctx, rs.deps, bobID, false); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for queryInt(t, url, `select count(*)::int from connections.connections where user_id = $1`, bobID) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("after 30 s bob still has connections")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := queryInt(t, url, `select count(*)::int from platform.outbox where type = 'identity.user_disabled' and processed_at is not null
+	    and not payload ? 'by' and payload->>'userId' = $1`, bobID); n != 1 {
+		t.Fatalf("processed events without by: %d", n)
+	}
+	if n := queryInt(t, url, `select count(*)::int from platform.audit_log where action = 'connection.disconnect'
+	    and actor_id is null and meta->>'via' = 'user_disabled' and meta->>'userId' = $1 and target = 'dirpat'`, bobID); n != 1 {
+		t.Fatalf("connection.disconnect records: %d", n)
+	}
+}

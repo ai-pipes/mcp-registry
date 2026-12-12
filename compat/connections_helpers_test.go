@@ -585,8 +585,12 @@ func connExpectOneCallWith(t *testing.T, what string, up *fakes.Upstream, header
 // connExpectRefusedThenRefreshed asserts a refusal followed by one retry: the first request is the
 // refused attempt and carries the old credential (a 401 ends any client's exchange, so a refused
 // attempt is exactly one request); every later request carries the refreshed one (none the old
-// one, none without a credential); exactly one tools/call was made, with the refreshed credential.
-func connExpectRefusedThenRefreshed(t *testing.T, up *fakes.Upstream, header, old, fresh string) {
+// one, none without a credential); exactly one tools/call was made with the refreshed credential.
+// The reference reaches the fake in the classic era, where the refused attempt is the initialize:
+// that tools/call is the only one. Decided mcp-2026: the image under test reaches it in the
+// 2026-07-28 era (no initialize, the era cached by the sync), where the refused attempt is the
+// tools/call itself: the upstream sees it with the old credential, then the retry.
+func connExpectRefusedThenRefreshed(t *testing.T, s *harness.Stack, up *fakes.Upstream, header, old, fresh string) {
 	t.Helper()
 	got := connRequestHeaders(up, header)
 	if len(got) < 2 || got[0] != old {
@@ -597,7 +601,14 @@ func connExpectRefusedThenRefreshed(t *testing.T, up *fakes.Upstream, header, ol
 			t.Fatalf("request %d after the refusal carried %q, want the refreshed credential %q", i+1, harness.Redact(v), harness.Redact(fresh))
 		}
 	}
-	if calls := connAuths(up, header); len(calls) != 1 || calls[0] != fresh {
+	calls := connAuths(up, header)
+	if s.Fixed(harness.DevMCP2026) {
+		if len(calls) != 2 || calls[0] != old || calls[1] != fresh || up.Requests()[0].Method != "tools/call" {
+			t.Fatalf("tools/call credentials %v, want the refused tools/call with the old credential first, then exactly one with the refreshed credential", redactAll(calls))
+		}
+		return
+	}
+	if len(calls) != 1 || calls[0] != fresh {
 		t.Fatalf("tools/call credentials %v, want exactly one, with the refreshed credential", redactAll(calls))
 	}
 }

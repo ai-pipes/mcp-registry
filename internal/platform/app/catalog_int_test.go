@@ -45,6 +45,11 @@ type mcpFake struct {
 	call        func(c upstreamCall) callAnswer
 	calls       []upstreamCall // every tools/call that arrived, in order
 	callArrived chan struct{}  // one signal per tools/call request
+
+	// listChanged: initialize announces tools.listChanged and a GET opens an event stream that
+	// notify writes notifications/tools/list_changed on (the watcher's tests); otherwise GET is 405.
+	listChanged bool
+	streams     map[chan struct{}]bool
 }
 
 // upstreamCall is one tools/call as the fake saw it: the Authorization header, the tool name and
@@ -102,6 +107,10 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if r.Method == http.MethodGet && f.announces() {
+		f.stream(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "no stream", http.StatusMethodNotAllowed)
 		return
@@ -144,7 +153,11 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Method {
 	case "initialize":
-		reply(fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}`, in.Params.ProtocolVersion))
+		tools := `{}`
+		if f.announces() {
+			tools = `{"listChanged":true}`
+		}
+		reply(fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":%s},"serverInfo":{"name":"fake","version":"1"}}`, in.Params.ProtocolVersion, tools))
 	case "tools/list":
 		f.listed.Add(1)
 		select {
@@ -191,6 +204,60 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+func (f *mcpFake) setListChanged(v bool) { f.mu.Lock(); f.listChanged = v; f.mu.Unlock() }
+
+func (f *mcpFake) announces() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listChanged
+}
+
+// openStreams is the number of GET event streams open now.
+func (f *mcpFake) openStreams() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.streams)
+}
+
+// notify writes notifications/tools/list_changed on every open stream.
+func (f *mcpFake) notify() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for c := range f.streams {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (f *mcpFake) stream(w http.ResponseWriter, r *http.Request) {
+	c := make(chan struct{}, 8)
+	f.mu.Lock()
+	if f.streams == nil {
+		f.streams = map[chan struct{}]bool{}
+	}
+	f.streams[c] = true
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.streams, c)
+		f.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	w.(http.Flusher).Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-c:
+			_, _ = io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+			w.(http.Flusher).Flush()
+		}
 	}
 }
 

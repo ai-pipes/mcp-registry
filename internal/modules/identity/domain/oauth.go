@@ -102,12 +102,9 @@ type ClientRegistration struct {
 // NewClientRegistration validates what a client sent to the registration endpoint. An empty
 // application type is native; an empty name becomes "MCP client".
 func NewClientRegistration(name string, redirects []string, clientURI, applicationType string) (ClientRegistration, error) {
-	name = kernel.JSTrim(name)
-	if name == "" {
-		name = defaultClientName
-	}
-	if utf8.RuneCountInString(name) > maxClientNameLen {
-		return ClientRegistration{}, Err(CodeInvalidClientMetadata, "client_name must be at most 100 characters")
+	name, err := clientName(name, defaultClientName)
+	if err != nil {
+		return ClientRegistration{}, err
 	}
 	switch applicationType {
 	case "":
@@ -124,12 +121,9 @@ func NewClientRegistration(name string, redirects []string, clientURI, applicati
 			return ClientRegistration{}, err
 		}
 	}
-	clientURI = kernel.JSTrim(clientURI)
-	if clientURI != "" {
-		// It is rendered as a link on the consent page: only an https URL may be stored.
-		if u, _, ok := parseRedirect(clientURI); !ok || u.Scheme != "https" || len(clientURI) > maxClientURILen {
-			return ClientRegistration{}, Err(CodeInvalidClientMetadata, "client_uri must be an https URL without credentials or a fragment")
-		}
+	clientURI, err = validClientURI(clientURI)
+	if err != nil {
+		return ClientRegistration{}, err
 	}
 	return ClientRegistration{
 		Name:            name,
@@ -137,6 +131,31 @@ func NewClientRegistration(name string, redirects []string, clientURI, applicati
 		ClientURI:       clientURI,
 		ApplicationType: applicationType,
 	}, nil
+}
+
+// clientName is a client's name JS-trimmed, fallback when blank ("" refuses a blank one), at most
+// 100 characters.
+func clientName(name, fallback string) (string, error) {
+	name = kernel.JSTrim(name)
+	if name == "" {
+		name = fallback
+	}
+	if name == "" || utf8.RuneCountInString(name) > maxClientNameLen {
+		return "", Err(CodeInvalidClientMetadata, "client_name must be at most 100 characters")
+	}
+	return name, nil
+}
+
+// validClientURI is a client's home page JS-trimmed ("" when none): it is rendered as a link on the
+// consent page, so only an https URL without credentials or a fragment, at most 2000 bytes.
+func validClientURI(clientURI string) (string, error) {
+	clientURI = kernel.JSTrim(clientURI)
+	if clientURI != "" {
+		if u, _, ok := parseRedirect(clientURI); !ok || u.Scheme != "https" || len(clientURI) > maxClientURILen {
+			return "", Err(CodeInvalidClientMetadata, "client_uri must be an https URL without credentials or a fragment")
+		}
+	}
+	return clientURI, nil
 }
 
 // ValidateRegistrationMethods refuses the registration metadata the gateway does not support: grant

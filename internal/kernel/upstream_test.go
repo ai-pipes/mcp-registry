@@ -148,3 +148,17 @@ func TestUpstreamTargetInJSONAndSlogRedactsHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsupportedProtocolErrorFilters(t *testing.T) {
+	e := kernel.UnsupportedProtocolError([]string{"2027-01-01", "x<script>", "2026-13-99", "a", "b", "2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01"})
+	if e.Kind != kernel.UpstreamTransport {
+		t.Fatalf("kind = %q", e.Kind)
+	}
+	want := []string{"2027-01-01", "2026-13-99", "2025-01-01", "2025-02-01", "2025-03-01"}
+	if fmt.Sprint(e.Versions) != fmt.Sprint(want) {
+		t.Fatalf("versions = %v, want %v", e.Versions, want)
+	}
+	if e.Error() != "upstream transport error" {
+		t.Fatalf("Error() = %q", e.Error())
+	}
+}

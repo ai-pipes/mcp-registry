@@ -80,7 +80,7 @@ func CreateServiceAccountAsAdmin(ctx context.Context, deps Deps, p domain.Princi
 	if err != nil {
 		return UserSummary{}, err
 	}
-	return summaryOf(u), nil
+	return summaryOf(deps, u), nil
 }
 
 // serviceAccountFor checks that p is an admin and id a service account: forbidden for a member,

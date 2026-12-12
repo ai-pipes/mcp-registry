@@ -102,7 +102,7 @@ func TestFirstStartRunsAfterTheKeyCheckAndBeforeListening(t *testing.T) {
 		}
 	})
 	got := in.logs.messages(t)
-	want := []string{"starting", "migrations applied", msgKeyCreated, "stub first start", msgNoOutboxWorker, "listening"}
+	want := []string{"starting", "migrations applied", msgKeyCreated, msgLeaseAcquired, "stub first start", msgNoOutboxWorker, "listening"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("records %q, want %q", got, want)
 	}

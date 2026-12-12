@@ -16,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
@@ -170,6 +171,9 @@ func TestCatalogWiringFacts(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour {
 		t.Errorf("jobs = %+v", jobs)
 	}
+	if d.Watcher != nil {
+		t.Error("a watcher with UPSTREAM_WATCH off")
+	}
 	// The production composition: the system clock and the real client.
 	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}
 	w := newCatalogWiring(rt, e.w)
@@ -278,4 +282,31 @@ func sortedCopy(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)
 	return out
+}
+
+// UPSTREAM_WATCH=on adds the leader's job catalog-watch over the process's one upstream client.
+func TestTheWatchJobFollowsTheSetting(t *testing.T) {
+	e := newWiringEnvWith(t, func(c *config.Config) { c.UpstreamWatch = true }, "")
+	jobs := e.c.module().Jobs
+	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}
+	w := newCatalogWiring(rt, e.w)
+	if w.deps.Watcher == nil || w.deps.Watcher != w.deps.Upstream.(kernel.UpstreamWatcher) {
+		t.Fatalf("watcher %T, upstream %T", w.deps.Watcher, w.deps.Upstream)
+	}
+	// the job blocks while its context lives and returns nil at its end
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- jobs[1].Run(ctx) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch job did not return")
+	}
 }

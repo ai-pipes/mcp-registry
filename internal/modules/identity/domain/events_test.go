@@ -21,3 +21,14 @@ func TestUserDisabledEventCarriesThePersonTheAdminAndTheTimeInUTC(t *testing.T) 
 		t.Fatalf("EventTypes %v", domain.EventTypes())
 	}
 }
+
+// Nobody of the gateway disabled the person (the directory did): the payload has no by at all.
+func TestUserDisabledEventWithoutAnAdminLeavesByOut(t *testing.T) {
+	e := domain.UserDisabledEvent("u-1", "", time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+	if _, present := e.Payload["by"]; present {
+		t.Fatalf("payload %v", e.Payload)
+	}
+	if e.Payload["userId"] != "u-1" || e.Payload["at"] != "2026-12-04T10:00:00Z" {
+		t.Fatalf("payload %v", e.Payload)
+	}
+}

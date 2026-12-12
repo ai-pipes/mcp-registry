@@ -30,11 +30,12 @@ type seen struct {
 type fake struct {
 	srv *httptest.Server
 
-	mu      sync.Mutex
-	reqs    []seen
-	cfg     cfg
-	written atomic.Int64  // bytes streamed for hugeBody
-	replies chan struct{} // one signal per JSON-RPC response the client sent
+	mu       sync.Mutex
+	reqs     []seen
+	cfg      cfg
+	written  atomic.Int64  // bytes streamed for hugeBody
+	executed atomic.Int64  // tools/call requests the fake ran (not refused before execution)
+	replies  chan struct{} // one signal per JSON-RPC response the client sent
 }
 
 // cfg is what the fake does; changed through set.
@@ -48,6 +49,8 @@ type cfg struct {
 
 	// call result, served as given (nil: an echo of the arguments)
 	callResult json.RawMessage
+	// the result of tasks/get, tasks/update and tasks/cancel, served as given (nil: {"resultType":"complete"})
+	taskResult json.RawMessage
 	// A failure applied to every request whose RPC method is failOn ("*": all).
 	failOn     string
 	failStatus int    // HTTP status; 0: none
@@ -64,11 +67,33 @@ type cfg struct {
 	repeat     bool          // every page: the first tools and nextCursor "X"
 	emptyCur   bool          // every page carries "nextCursor": ""
 	noTools    bool          // initialize without capabilities.tools
+	caps       string        // the capabilities object of initialize and server/discover ("" = {"tools":{}})
 	hugeBody   int64         // stream this many bytes as the answer to tools/call
 	declared   int64         // Content-Length announced for hugeBody (0: chunked)
 	// SSE only: after the event that answers tools/call, flush and wait this long before the
 	// chunked body ends, as a server whose last chunk goes out in a later packet
 	tail time.Duration
+
+	// The protocol era. Default: a legacy server whose server/discover falls through to the
+	// "unknown method" 400 of every unknown method.
+	modern   bool   // modern only: initialize refused with 400 -32022, requests need 2026-07-28
+	dual     bool   // server/discover lists both eras, initialize works too
+	discover string // legacy only, how server/discover is refused: 404html, 405, rpc-json, rpc-sse
+	// server/discover answered with this whole body (JSON) and status instead (0: not set)
+	discoverStatus int
+	discoverBody   string
+	discoverResult string        // the DiscoverResult served by a modern or dual server ("" = default)
+	discoverDelay  time.Duration // before answering server/discover
+	// legacy only: tools/* without the session initialize issued are refused with 400 plain text,
+	// as a stateful legacy server refuses a request that skipped the handshake
+	requireSession bool
+	// with requireSession: the refusal is the TypeScript SDK's JSON body (HTTP 400, -32000) instead
+	tsNotInitialized bool
+	// with requireSession: the refusal is the Python SDK's JSON body (HTTP 400, -32600) instead
+	pyBadRequest bool
+	// SSE only: tools/call answered with one event carrying an id (a notification), then the
+	// connection is cut, so a client that resumes would follow with a GET and Last-Event-ID
+	cutAfterEvent bool
 }
 
 type rpcErr struct {
@@ -176,7 +201,15 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted) // a JSON-RPC response from the client
+	case "server/discover":
+		f.hold(r, c.discoverDelay)
+		f.discover(r.Context(), w, c, in.ID)
 	case "initialize":
+		if c.modern {
+			f.raw(w, http.StatusBadRequest, "application/json",
+				fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2025-11-25"}}}`, in.ID))
+			return
+		}
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -188,17 +221,20 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.session != "" {
 			w.Header().Set("Mcp-Session-Id", c.session)
 		}
-		caps := `{"tools":{}}`
-		if c.noTools {
-			caps = `{}`
-		}
+		caps := capsOf(c)
 		f.answer(r.Context(), w, c, in.Method, in.ID, fmt.Sprintf(`{"protocolVersion":%q,"capabilities":%s,"serverInfo":{"name":"fake","version":"1"}}`, pv, caps))
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
+		if f.refuseLegacyRequest(w, c, r, in.Method, in.ID) {
+			return
+		}
 		f.hold(r, c.delay)
 		f.answer(r.Context(), w, c, in.Method, in.ID, f.page(c, in.Params))
 	case "tools/call":
+		if f.refuseLegacyRequest(w, c, r, in.Method, in.ID) {
+			return
+		}
 		f.hold(r, c.delay)
 		if c.drop {
 			hj, _ := w.(http.Hijacker)
@@ -208,10 +244,20 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		if c.cutAfterEvent {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "id: ev-1\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"x\"}}\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			panic(http.ErrAbortHandler) // the connection is cut, the chunked body never ends
+		}
 		if c.hugeBody > 0 {
 			f.stream(w, c, in.ID)
 			return
 		}
+		f.executed.Add(1)
 		res := c.callResult
 		if res == nil {
 			var p struct {
@@ -219,6 +265,16 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = json.Unmarshal(in.Params, &p)
 			res = json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":%q}]}`, string(p.Arguments)))
+		}
+		f.answer(r.Context(), w, c, in.Method, in.ID, string(res))
+	case "tasks/get", "tasks/update", "tasks/cancel":
+		if !c.modern && !c.dual {
+			http.Error(w, "unknown method", http.StatusBadRequest)
+			return
+		}
+		res := c.taskResult
+		if res == nil {
+			res = json.RawMessage(`{"resultType":"complete"}`)
 		}
 		f.answer(r.Context(), w, c, in.Method, in.ID, string(res))
 	default:
@@ -273,6 +329,10 @@ func (f *fake) page(c cfg, params json.RawMessage) string {
 		out += fmt.Sprintf(`,"nextCursor":"%d"`, end)
 	case end < len(c.tools):
 		out += fmt.Sprintf(`,"nextCursor":"%d"`, end)
+	}
+	if c.modern || c.dual {
+		// what a 2026-07-28 result carries beside the page; the client ignores it
+		out += `,"resultType":"complete","ttlMs":60000,"_meta":{"io.example/x":1}`
 	}
 	return out + `}`
 }
@@ -351,4 +411,84 @@ func (f *fake) stream(w http.ResponseWriter, c cfg, id json.RawMessage) {
 			fl.Flush()
 		}
 	}
+}
+
+// raw sends a whole body with a status and content type.
+func (f *fake) raw(w http.ResponseWriter, status int, contentType, body string) {
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, body)
+}
+
+// refuseLegacyRequest is a modern-only server refusing a request that does not carry the modern
+// headers (HeaderMismatch, at 400), or a strict legacy server refusing one without its session.
+func (f *fake) refuseLegacyRequest(w http.ResponseWriter, c cfg, r *http.Request, method string, id json.RawMessage) bool {
+	if c.requireSession && !c.modern && (c.session == "" || r.Header.Get("Mcp-Session-Id") != c.session) {
+		if c.tsNotInitialized {
+			f.raw(w, http.StatusBadRequest, "application/json",
+				`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: Server not initialized"},"id":null}`)
+			return true
+		}
+		if c.pyBadRequest {
+			f.raw(w, http.StatusBadRequest, "application/json",
+				`{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Bad Request: No valid session ID provided"}}`)
+			return true
+		}
+		f.raw(w, http.StatusBadRequest, "text/plain; charset=utf-8", "Bad Request: no valid session")
+		return true
+	}
+	h := r.Header
+	if !c.modern || (h.Get("Mcp-Protocol-Version") == "2026-07-28" && h.Get("Mcp-Method") == method &&
+		(method != "tools/call" || h.Get("Mcp-Name") != "")) {
+		return false
+	}
+	f.raw(w, http.StatusBadRequest, "application/json",
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32020,"message":"Header mismatch"}}`, id))
+	return true
+}
+
+// discover answers server/discover as the configured era does.
+func (f *fake) discover(ctx context.Context, w http.ResponseWriter, c cfg, id json.RawMessage) {
+	if c.discoverStatus != 0 {
+		f.raw(w, c.discoverStatus, "application/json", c.discoverBody)
+		return
+	}
+	if c.modern || c.dual {
+		res := c.discoverResult
+		if res == "" {
+			versions := `["2026-07-28"]`
+			if c.dual {
+				versions = `["2026-07-28","2025-11-25","2025-06-18"]`
+			}
+			caps := capsOf(c)
+			res = fmt.Sprintf(`{"supportedVersions":%s,"capabilities":%s,"serverInfo":{"name":"fake","version":"1"},"resultType":"complete"}`, versions, caps)
+		}
+		f.answer(ctx, w, c, "server/discover", id, res)
+		return
+	}
+	notFound := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}`, id)
+	switch c.discover {
+	case "404html":
+		f.raw(w, http.StatusNotFound, "text/html; charset=utf-8", "<html><body><h1>404 Not Found</h1></body></html>")
+	case "405":
+		f.raw(w, http.StatusMethodNotAllowed, "", "")
+	case "rpc-json":
+		f.raw(w, http.StatusOK, "application/json", notFound)
+	case "rpc-sse":
+		f.raw(w, http.StatusOK, "text/event-stream", "event: message\ndata: "+notFound+"\n\n")
+	default:
+		http.Error(w, "unknown method", http.StatusBadRequest)
+	}
+}
+
+func capsOf(c cfg) string {
+	switch {
+	case c.caps != "":
+		return c.caps
+	case c.noTools:
+		return `{}`
+	}
+	return `{"tools":{}}`
 }

@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -30,7 +33,8 @@ import (
 //     the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers.
 //
 // There is never an Mcp-Session-Id, a GET stream or a DELETE; every answer is application/json
-// (ruling 11), a notification or a posted response is an empty 202.
+// (ruling 11) except the one of subscriptions/listen (listen.go), a notification or a posted
+// response is an empty 202.
 
 const (
 	modernRevision = "2026-07-28"
@@ -46,6 +50,7 @@ const (
 	codeInvalidParams   = -32602
 	codeServerError     = -32000
 	codeHeaderMismatch  = -32020
+	codeMissingCapab    = -32021
 	codeUnsupportedRevn = -32022
 )
 
@@ -65,9 +70,23 @@ const (
 	msgEmptyBatch       = "Bad Request: empty JSON-RPC batch"
 	msgInvalidInBatch   = "Bad Request: JSON-RPC batch contains an invalid message"
 	msgModernInBatch    = "Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later"
+	msgBatchRevision    = "Bad Request: JSON-RPC batches are not supported in protocol revision "
 	msgOneInitialize    = "Invalid Request: Only one initialization request is allowed"
 	msgMethodNotFound   = "Method not found"
 )
+
+// firstRevisionWithoutBatches is the revision that removed JSON-RPC batches (2025-06-18 changelog,
+// item 1).
+const firstRevisionWithoutBatches = "2025-06-18"
+
+var revisionDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+// batchesRemoved reports a MCP-Protocol-Version header that names a revision without batches: a
+// date from 2025-06-18 on, a later unknown one included (design Part G1). No header, an earlier
+// revision or a value that is no date is not (the last meets the unsupported-version refusal).
+func batchesRemoved(version string) bool {
+	return revisionDate.MatchString(version) && version >= firstRevisionWithoutBatches
+}
 
 // maxBatch is the reference's MAX_BATCH_SIZE: a JSON-RPC array of more messages is refused.
 const maxBatch = 100
@@ -123,6 +142,7 @@ func (h *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		raw = nil // an unreadable body is answered like an invalid one
 	}
 	x := &exchange{h: h, w: w, r: r, p: p, headerVersion: strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))}
+	x.useTrace(nil) // the headers' trace context; a 2026-07-28 message's _meta may replace it
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || !json.Valid(raw) {
 		// No JSON body: the legacy transport answers, Accept first.
@@ -145,6 +165,8 @@ type exchange struct {
 	r             *http.Request
 	p             identity.Principal
 	headerVersion string
+	// trace is the W3C trace context of the message being served (useTrace); zero: none.
+	trace kernel.TraceContext
 }
 
 // reject answers with the status and a JSON-RPC error carrying id ("null" when nil).
@@ -308,6 +330,11 @@ func (x *exchange) modern(m message, revision string) {
 	if !x.standardHeaders(m, revision) {
 		return
 	}
+	x.useTrace(m.meta)
+	if m.method == "subscriptions/listen" {
+		x.listen(m)
+		return
+	}
 	o := x.modernResult(m)
 	status := http.StatusOK
 	if o.err != nil && o.err.Code == codeMethodNotFound {
@@ -383,8 +410,9 @@ func (x *exchange) classicHeaderOK() bool {
 // batch serves a JSON-RPC array. classifyBatch judges the elements in order (a modern claim, then
 // the shape); the cap of maxBatch messages is counted while the elements are read, so a larger
 // array is refused after reading at most maxBatch+1 of them, never decoded whole. Then the legacy
-// transport: Accept, the cap, one initialize alone, the header (unless it is initialize), and the
-// requests answered in order (nothing for notifications and responses).
+// transport: Accept, a header naming a revision without batches (design Part G1), the cap, one
+// initialize alone, the header (unless it is initialize), and the requests answered in order
+// (nothing for notifications and responses).
 func (x *exchange) batch(raw []byte) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	_, _ = dec.Token() // the '[' of valid JSON
@@ -416,6 +444,10 @@ func (x *exchange) batch(raw []byte) {
 		return
 	}
 	if !x.acceptable() {
+		return
+	}
+	if batchesRemoved(x.headerVersion) {
+		writeTransportError(x.w, http.StatusBadRequest, codeInvalidRequest, msgBatchRevision+x.headerVersion)
 		return
 	}
 	if overCap {
@@ -484,6 +516,8 @@ func (x *exchange) batch(raw []byte) {
 type outcome struct {
 	result []byte
 	err    *rpcErr
+	// resultType is a modern result's resultType; "" is complete.
+	resultType string
 }
 
 func (x *exchange) answer(o outcome, id json.RawMessage) {
@@ -541,7 +575,7 @@ func (x *exchange) classic(m message) outcome {
 	switch m.method {
 	case "initialize":
 		if issues := initializeIssues(m.params, m.params != nil); len(issues) > 0 {
-			return outcome{err: &rpcErr{Code: codeInternalError, Message: issues.text()}}
+			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: issues.text()}}
 		}
 		version := latestClassic
 		var asked string
@@ -571,11 +605,13 @@ func (x *exchange) modernResult(m message) outcome {
 		o = outcome{result: toolsListResult}
 	case "tools/call":
 		o = x.toolsCall(m)
+	case kernel.TaskMethodGet, kernel.TaskMethodUpdate, kernel.TaskMethodCancel:
+		o = x.taskRequest(m)
 	default:
 		return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
 	}
 	if o.err == nil {
-		o.result = x.h.withModernFields(o.result, method == "server/discover" || method == "tools/list")
+		o.result = x.h.withModernFields(o.result, o.resultType, method == "server/discover" || method == "tools/list")
 	}
 	return o
 }
@@ -603,20 +639,33 @@ func (h *endpoint) discoverResult() []byte {
 		SupportedVersions []string        `json:"supportedVersions"`
 		Capabilities      json.RawMessage `json:"capabilities"`
 		Instructions      string          `json:"instructions"`
-	}{[]string{modernRevision}, capabilities, Instructions})
+	}{[]string{modernRevision}, h.discoverCapabilities(), Instructions})
 	return b
+}
+
+// discoverCapabilities are the capabilities of server/discover: those of initialize, plus the
+// extensions object when the composition passed a non-empty one.
+func (h *endpoint) discoverCapabilities() json.RawMessage {
+	var ext bytes.Buffer
+	if len(bytes.TrimSpace(h.o.ServerExtensions)) == 0 || json.Compact(&ext, h.o.ServerExtensions) != nil || ext.String() == "{}" {
+		return capabilities
+	}
+	return json.RawMessage(`{"tools":{"listChanged":false},"extensions":` + ext.String() + `}`)
 }
 
 // withModernFields appends resultType (and, for server/discover and tools/list, the cache hints) and the server
 // info to a result object.
-func (h *endpoint) withModernFields(result []byte, discover bool) []byte {
+func (h *endpoint) withModernFields(result []byte, resultType string, discover bool) []byte {
+	if resultType == "" {
+		resultType = "complete"
+	}
 	var b bytes.Buffer
 	body := bytes.TrimSuffix(bytes.TrimSpace(result), []byte("}"))
 	b.Write(body)
 	if !bytes.Equal(bytes.TrimSpace(body), []byte("{")) {
 		b.WriteByte(',')
 	}
-	b.WriteString(`"resultType":"complete",`)
+	b.WriteString(`"resultType":"` + resultType + `",`)
 	if discover {
 		b.WriteString(`"ttlMs":0,"cacheScope":"private",`)
 	}

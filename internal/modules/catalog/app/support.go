@@ -13,13 +13,19 @@ import (
 // limits the web form also enforces); the message is "<dotted.path>: <reason>".
 const CodeInvalidRequest = "invalid_request"
 
-// actorOf maps the identity principal onto the person the catalog rules know.
+// actorOf maps the identity principal onto the person the catalog rules know. A person the
+// identity provider owns (Principal.ProviderOwned) is matched by groups only: a server's grant by
+// name (Access.Users) does not apply to them (owner decision of 2026-12-12).
 func actorOf(p Principal) domain.Actor {
 	role := domain.RoleMember
 	if p.Role == identity.RoleAdmin {
 		role = domain.RoleAdmin
 	}
-	return domain.Actor{Role: role, Groups: p.Groups, UserID: p.UserID}
+	userID := p.UserID
+	if p.ProviderOwned {
+		userID = ""
+	}
+	return domain.Actor{Role: role, Groups: p.Groups, UserID: userID}
 }
 
 // checkPeople refuses an access that names a person who does not exist: invalid_access

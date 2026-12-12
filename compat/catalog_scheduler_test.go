@@ -43,7 +43,7 @@ func TestCatalogSchedulerSync(t *testing.T) {
 	lastAudit := countSQL(t, s, `select coalesce(max(id), 0) from platform.audit_log`)
 
 	s.SwapImage(t, harness.DefaultImage(), "") // a restart: the scheduler syncs every active server
-	harness.Eventually(t, "the scheduler to have synchronised the three servers", func() bool {
+	harness.EventuallyWithin(t, "the scheduler to have synchronised the three servers", afterRestartLimit, func() bool {
 		for slug, v := range registered {
 			now := catalogGet(t, admin, slug)
 			if now.LastSyncAt == nil || v.LastSyncAt == nil || *now.LastSyncAt == *v.LastSyncAt {
@@ -65,7 +65,7 @@ func TestCatalogSchedulerSync(t *testing.T) {
 	}
 
 	byTarget := map[string]auditEntry{}
-	harness.Eventually(t, "a server.sync audit record for each of the three servers", func() bool {
+	harness.EventuallyWithin(t, "a server.sync audit record for each of the three servers", afterRestartLimit, func() bool {
 		byTarget = map[string]auditEntry{}
 		for _, e := range newSyncs() {
 			if e.Target != nil {

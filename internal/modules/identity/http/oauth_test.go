@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -28,22 +29,15 @@ type countingLimiter struct {
 	hits  map[string]int
 }
 
-func (l *countingLimiter) Hit(key string) (bool, int, bool) {
+func (l *countingLimiter) Hit(_ context.Context, key string) (bool, int, bool, error) {
 	if l.hits == nil {
 		l.hits = map[string]int{}
 	}
 	l.hits[key]++
 	if l.hits[key] > l.limit {
-		return false, 60, l.hits[key] == l.limit+1
+		return false, 60, l.hits[key] == l.limit+1, nil
 	}
-	return true, 0, false
-}
-
-func (l *countingLimiter) Check(key string) (bool, int) {
-	if l.hits[key] > l.limit {
-		return false, 60
-	}
-	return true, 0
+	return true, 0, false, nil
 }
 
 const verifier = "verifier-0123456789-0123456789-0123456789-abcdef"
@@ -301,7 +295,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 
 	r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`, withCookie(ann))
 	b := bodyOf(t, r)
-	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp"}` {
+	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp","clientHost":null,"loopbackRedirect":false}` {
 		t.Fatalf("view: %d %s", r.StatusCode, b)
 	}
 	valid(t, "AuthorizationView", b)

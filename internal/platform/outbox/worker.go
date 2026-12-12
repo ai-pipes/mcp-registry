@@ -44,6 +44,9 @@ type WorkerOptions struct {
 	Interval time.Duration
 	Logger   *slog.Logger
 	Sweep    *Sweep
+	// Leading reports whether this replica leads (internal/platform/leader): the Sweep runs only
+	// while it does, deliveries always. Nil means always leading.
+	Leading func() bool
 }
 
 // clock holds the time seams of the worker; tests replace them. A zero outcomeTimeout means
@@ -232,6 +235,11 @@ func (w *worker) call(ctx context.Context, h Handler, r row) (err error) {
 func (w *worker) maybeSweep(ctx context.Context) {
 	s := w.o.Sweep
 	if s == nil || s.Run == nil || ctx.Err() != nil {
+		return
+	}
+	if w.o.Leading != nil && !w.o.Leading() {
+		// Only the leader sweeps. Nothing is recorded, so a replica that comes to lead sweeps on
+		// its next pass.
 		return
 	}
 	now := w.clk.now()

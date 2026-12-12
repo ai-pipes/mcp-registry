@@ -45,17 +45,55 @@ func (r *pgOAuthStore) RegisterClient(ctx context.Context, c domain.ClientRegist
 	return id, err
 }
 
+// clientColumns are read by every client lookup, in scanClient's order.
+const clientColumns = `id::text, name, coalesce(client_uri, ''), redirect_uris, application_type, created_at, last_granted_at,
+       coalesce(metadata_url, ''), metadata_fetched_at, coalesce(metadata_max_age_seconds, 0)`
+
+func scanClient(row pgx.Row) (*app.OAuthClient, error) {
+	var c app.OAuthClient
+	var created time.Time
+	var fetched *time.Time
+	var maxAge int64
+	err := row.Scan(&c.ID, &c.Name, &c.ClientURI, &c.RedirectURIs, &c.ApplicationType, &created, &c.LastGrantedAt,
+		&c.MetadataURL, &fetched, &maxAge)
+	c.CreatedAt, c.LastGrantedAt = created.UTC(), utcPtr(c.LastGrantedAt)
+	if fetched != nil {
+		c.MetadataFetchedAt = fetched.UTC()
+	}
+	c.MetadataMaxAge = time.Duration(maxAge) * time.Second
+	return one(c, err)
+}
+
 func (r *pgOAuthStore) FindClient(ctx context.Context, id string) (*app.OAuthClient, error) {
 	if !isUUID(id) {
 		return nil, nil
 	}
-	var c app.OAuthClient
-	var created time.Time
-	err := r.pool.QueryRow(ctx, `select id::text, name, coalesce(client_uri, ''), redirect_uris, application_type, created_at, last_granted_at
-      from identity.oauth_clients where id = $1`, id).
-		Scan(&c.ID, &c.Name, &c.ClientURI, &c.RedirectURIs, &c.ApplicationType, &created, &c.LastGrantedAt)
-	c.CreatedAt, c.LastGrantedAt = created.UTC(), utcPtr(c.LastGrantedAt)
-	return one(c, err)
+	return scanClient(r.pool.QueryRow(ctx, `select `+clientColumns+` from identity.oauth_clients where id = $1`, id))
+}
+
+func (r *pgOAuthStore) FindClientByMetadataURL(ctx context.Context, url string) (*app.OAuthClient, error) {
+	return scanClient(r.pool.QueryRow(ctx, `select `+clientColumns+` from identity.oauth_clients where metadata_url = $1`, url))
+}
+
+// UpsertMetadataClient inserts the client of url or, in the same statement, replaces what the
+// document says on the row of that URL (the unique metadata_url decides; its id stays, so its
+// codes and chains stay its own). An older fetch never replaces a newer one (two replicas fetching at
+// once: the row is locked by the conflict, so the where clause judges the latest write); a write
+// that is held back returns the stored row instead. An equal fetch time writes.
+func (r *pgOAuthStore) UpsertMetadataClient(ctx context.Context, url string, reg domain.ClientRegistration, fetchedAt time.Time, maxAge time.Duration) (*app.OAuthClient, error) {
+	c, err := scanClient(r.pool.QueryRow(ctx, `insert into identity.oauth_clients
+        (name, client_uri, redirect_uris, application_type, metadata_url, metadata_fetched_at, metadata_max_age_seconds)
+      values ($1, nullif($2, ''), $3, coalesce(nullif($4, ''), 'native'), $5, $6, $7)
+      on conflict (metadata_url) do update set name = excluded.name, client_uri = excluded.client_uri,
+        redirect_uris = excluded.redirect_uris, metadata_fetched_at = excluded.metadata_fetched_at,
+        metadata_max_age_seconds = excluded.metadata_max_age_seconds
+        where excluded.metadata_fetched_at >= identity.oauth_clients.metadata_fetched_at
+      returning `+clientColumns,
+		reg.Name, reg.ClientURI, reg.RedirectURIs, reg.ApplicationType, url, us(fetchedAt), int64(maxAge/time.Second)))
+	if err != nil || c != nil {
+		return c, err
+	}
+	return r.FindClientByMetadataURL(ctx, url)
 }
 
 // SaveRequest deletes the requests expired at now (oauth_requests_expires_idx; never an unexpired

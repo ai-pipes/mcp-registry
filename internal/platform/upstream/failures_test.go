@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func operations(t *testing.T, f *fake, over ...func(*kernel.UpstreamTarget)) map
 	t.Helper()
 	c := newClient()
 	_, listErr := c.ListTools(context.Background(), target(f, over...))
-	_, callErr := c.CallTool(context.Background(), target(f, over...), "tool_0", json.RawMessage(`{}`))
+	_, callErr := callTool(context.Background(), c, target(f, over...), "tool_0", nil, json.RawMessage(`{}`))
 	return map[string]error{"ListTools": listErr, "CallTool": callErr}
 }
 
@@ -32,7 +33,7 @@ func TestUnauthorizedAtEveryStep(t *testing.T) {
 			f.set(func(c *cfg) { c.tools, c.failOn, c.failStatus, c.session = rawTools(1), step, 401, "s" })
 			var err error
 			if step == "tools/call" {
-				_, err = newClient().CallTool(context.Background(), target(f), "tool_0", nil)
+				_, err = callTool(context.Background(), newClient(), target(f), "tool_0", nil, nil)
 			} else {
 				_, err = newClient().ListTools(context.Background(), target(f))
 			}
@@ -46,15 +47,16 @@ func TestUnauthorizedAtEveryStep(t *testing.T) {
 	}
 }
 
-func TestRefusedAtInitializeIsASingleRequest(t *testing.T) {
+func TestRefusedAtTheFirstRequestIsASingleRequest(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.failStatus, c.failBody = 401, "nope" })
 	for name, err := range operations(t, f) {
 		_ = wantKind(t, err, kernel.UpstreamUnauthorized)
 		_ = name
 	}
-	if got := f.methods(); fmt.Sprint(got) != "[POST initialize POST initialize]" {
-		t.Fatalf("requests = %v, want one initialize per operation", got)
+	// the 401 meets the era probe, the first request of each operation
+	if got := f.methods(); fmt.Sprint(got) != "[POST server/discover POST server/discover]" {
+		t.Fatalf("requests = %v, want one probe per operation", got)
 	}
 }
 
@@ -102,7 +104,7 @@ func TestNon2xxWithAJSONRPCBodyIsTransportNotRejected(t *testing.T) {
 	// The same through the real answer path: a JSON-RPC error sent with HTTP 500 to tools/call.
 	f := newFake(t)
 	f.set(func(c *cfg) { c.rpcErr, c.rpcErrHTTP = &rpcErr{-32603, "boom"}, 500 })
-	_, err := newClient().CallTool(context.Background(), target(f), "t", nil)
+	_, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 }
 
@@ -114,7 +116,7 @@ func TestJSONRPCErrorWith200IsRejected(t *testing.T) {
 				c.tools, c.sse, c.rpcErrOn = rawTools(1), sse, "tools/call"
 				c.rpcErr = &rpcErr{-32602, "Invalid params: owner is required"}
 			})
-			_, err := newClient().CallTool(context.Background(), target(f), "tool_0", nil)
+			_, err := callTool(context.Background(), newClient(), target(f), "tool_0", nil, nil)
 			ue := wantKind(t, err, kernel.UpstreamRejected)
 			if ue.Rejection == nil || ue.Rejection.Code != -32602 || ue.Rejection.Message != "Invalid params: owner is required" {
 				t.Fatalf("rejection = %+v", ue.Rejection)
@@ -164,7 +166,7 @@ func TestCallerCancellationIsNotAnUpstreamTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := newClient().CallTool(ctx, target(f), "t", nil)
+	_, err := callTool(ctx, newClient(), target(f), "t", nil, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want one that is context.Canceled", err)
 	}
@@ -178,7 +180,7 @@ func TestCallerCancellationIsNotAnUpstreamTimeout(t *testing.T) {
 	// A deadline of the caller's own context is the caller's too.
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel2()
-	_, err = newClient().CallTool(ctx2, target(f), "t", nil)
+	_, err = callTool(ctx2, newClient(), target(f), "t", nil, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
@@ -204,9 +206,9 @@ func TestResponseAboveTheLimitIsRefusedWithoutReadingItAll(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.hugeBody, c.declared = 512*mib, declared })
 			start := time.Now()
-			_, err := newClient().CallTool(context.Background(), target(f, func(tg *kernel.UpstreamTarget) {
+			_, err := callTool(context.Background(), newClient(), target(f, func(tg *kernel.UpstreamTarget) {
 				tg.MaxResponseBytes, tg.Timeout = 64<<10, 30*time.Second
-			}), "t", nil)
+			}), "t", nil, nil)
 			_ = wantKind(t, err, kernel.UpstreamTooLarge)
 			if d := time.Since(start); d > 5*time.Second {
 				t.Fatalf("took %v: the limit was not enforced as the bytes arrived", d)
@@ -225,7 +227,7 @@ func TestResponseWithinTheLimitPasses(t *testing.T) {
 	f.set(func(c *cfg) {
 		c.callResult = json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":%q}]}`, text))
 	})
-	got, err := newClient().CallTool(context.Background(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 65536 }), "t", nil)
+	got, err := callTool(context.Background(), newClient(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 65536 }), "t", nil, nil)
 	if err != nil || len(got) < 40_000 {
 		t.Fatalf("err = %v, %d bytes", err, len(got))
 	}
@@ -238,7 +240,7 @@ func TestOversizedAnswerInSSEFramingIsTooLarge(t *testing.T) {
 		c.sse = true
 		c.callResult = json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":%q}]}`, text))
 	})
-	_, err := newClient().CallTool(context.Background(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 65536 }), "t", nil)
+	_, err := callTool(context.Background(), newClient(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 65536 }), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTooLarge)
 }
 
@@ -255,8 +257,8 @@ func TestLimitCountsAllResponsesOfTheOperation(t *testing.T) {
 	_ = wantKind(t, err, kernel.UpstreamTooLarge)
 
 	// and the same pages fit when the limit allows the total
-	if got, err := newClient().ListTools(context.Background(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 4 * mib })); err != nil || len(got) != 5 {
-		t.Fatalf("err = %v, %d tools", err, len(got))
+	if got, err := newClient().ListTools(context.Background(), target(f, func(tg *kernel.UpstreamTarget) { tg.MaxResponseBytes = 4 * mib })); err != nil || len(got.Tools) != 5 {
+		t.Fatalf("err = %v, %d tools", err, len(got.Tools))
 	}
 }
 
@@ -298,7 +300,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 func TestDroppedConnectionIsTransport(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.drop = true })
-	_, err := newClient().CallTool(context.Background(), target(f), "t", nil)
+	_, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil)
 	_ = wantKind(t, err, kernel.UpstreamTransport)
 }
 
@@ -370,7 +372,8 @@ func TestPaginationEndsOnNullCursor(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	got, err := newClient().ListTools(context.Background(), kernel.UpstreamTarget{URL: srv.URL, Timeout: 5 * time.Second, MaxResponseBytes: mib})
+	listed, err := newClient().ListTools(context.Background(), kernel.UpstreamTarget{URL: srv.URL, Timeout: 5 * time.Second, MaxResponseBytes: mib})
+	got := listed.Tools
 	if err != nil || len(got) != 1 {
 		t.Fatalf("err = %v, %d tools", err, len(got))
 	}
@@ -398,7 +401,7 @@ func TestErrorTextsCarryNothingOfTheExchange(t *testing.T) {
 	// a JSON-RPC rejection: the text is reachable only through Rejection
 	f2 := newFake(t)
 	f2.set(func(c *cfg) { c.rpcErr = &rpcErr{-32603, "upstream-text-789"} })
-	_, err := newClient().CallTool(context.Background(), target(f2), "t", nil)
+	_, err := callTool(context.Background(), newClient(), target(f2), "t", nil, nil)
 	ue := wantKind(t, err, kernel.UpstreamRejected)
 	if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), "upstream-text-789") && ue.Rejection == nil {
 		t.Fatal("unreachable")
@@ -420,7 +423,7 @@ func TestCertificatesAreVerified(t *testing.T) {
 }
 
 // A stateful server of the official SDK (session ids, DELETE) talks to the client: ListTools and
-// CallTool work and the session is ended once.
+// CallTool work and each operation's session is ended with one DELETE carrying the credential.
 func TestInteroperatesWithTheSDKServer(t *testing.T) {
 	newServer := func(*http.Request) *mcp.Server {
 		s := mcp.NewServer(&mcp.Implementation{Name: "sdk", Version: "1"}, nil)
@@ -433,74 +436,58 @@ func TestInteroperatesWithTheSDKServer(t *testing.T) {
 			})
 		return s
 	}
+	var mu sync.Mutex
 	var seenAuth []string
 	var methods []string
 	h := mcp.NewStreamableHTTPHandler(newServer, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		methods = append(methods, r.Method)
 		seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
 	tg := kernel.UpstreamTarget{URL: srv.URL, Headers: hdr(map[string]string{"Authorization": "Bearer sdk-tok"}), Timeout: 10 * time.Second, MaxResponseBytes: mib}
 
-	tools, err := newClient().ListTools(context.Background(), tg)
+	listed, err := newClient().ListTools(context.Background(), tg)
+	tools := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tools) != 1 || tools[0].Name != "greet.v1" || string(tools[0].Annotations) == "" {
 		t.Fatalf("tools = %+v", tools)
 	}
-	res, err := newClient().CallTool(context.Background(), tg, "greet.v1", json.RawMessage(`{"who":"you"}`))
+	res, err := callTool(context.Background(), newClient(), tg, "greet.v1", nil, json.RawMessage(`{"who":"you"}`))
 	if err != nil || !strings.Contains(string(res), "hi you") {
 		t.Fatalf("CallTool: %v %s", err, res)
 	}
-	deletes := 0
-	for _, m := range methods {
-		if m == http.MethodDelete {
-			deletes++
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		deletes := 0
+		for _, m := range methods {
+			if m == http.MethodDelete {
+				deletes++
+			}
+			if m == http.MethodGet {
+				t.Errorf("a GET was sent: %v", methods)
+			}
 		}
-		if m == http.MethodGet {
-			t.Errorf("a GET was sent: %v", methods)
+		mu.Unlock()
+		if deletes == 2 {
+			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d DELETEs, want one per operation: %v", deletes, methods)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if deletes != 0 {
-		t.Errorf("no DELETE is ever sent, got %d: %v", deletes, methods)
-	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, a := range seenAuth {
 		if a != "Bearer sdk-tok" {
 			t.Errorf("a request without the credential: %q", a)
-		}
-	}
-}
-
-// No DELETE is ever sent, on any path: a stateful upstream that would hang it costs nothing.
-func TestNoSessionDeleteAndNoWaitForOne(t *testing.T) {
-	f := newFake(t)
-	f.set(func(c *cfg) { c.tools, c.session, c.hangDelete = rawTools(2), "s-1", true })
-	c := newClient()
-	start := time.Now()
-	if got, err := c.ListTools(context.Background(), target(f)); err != nil || len(got) != 2 {
-		t.Fatalf("ListTools: %v, %d tools", err, len(got))
-	}
-	if _, err := c.CallTool(context.Background(), target(f), "tool_0", nil); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("two successes took %v: the operation waited for something", d)
-	}
-	for _, r := range f.requests() {
-		if r.HTTP == http.MethodDelete {
-			t.Fatalf("a DELETE was sent: %v", f.methods())
-		}
-	}
-	// and not after a failure either
-	f2 := newFake(t)
-	f2.set(func(c *cfg) { c.session, c.failOn, c.failStatus = "s", "tools/call", 500 })
-	_, _ = c.CallTool(context.Background(), target(f2), "t", nil)
-	for _, r := range f2.requests() {
-		if r.HTTP == http.MethodDelete {
-			t.Fatalf("a DELETE was sent after a failure: %v", f2.methods())
 		}
 	}
 }
@@ -509,7 +496,7 @@ func serverRequests(t *testing.T, n int, hang bool) (*fake, error) {
 	t.Helper()
 	f := newFake(t)
 	f.set(func(c *cfg) { c.sse, c.serverReqs, c.hangReply = true, n, hang })
-	_, err := newClient().CallTool(context.Background(), target(f, func(tg *kernel.UpstreamTarget) { tg.Timeout = 3 * time.Second }), "t", nil)
+	_, err := callTool(context.Background(), newClient(), target(f, func(tg *kernel.UpstreamTarget) { tg.Timeout = 3 * time.Second }), "t", nil, nil)
 	return f, err
 }
 
@@ -549,7 +536,7 @@ func TestHungReplyDoesNotDelayOrFailTheOperation(t *testing.T) {
 func TestFailingReplyDoesNotFailTheOperation(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.sse, c.serverReqs, c.failOn, c.failStatus = true, 2, "(response)", 400 })
-	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 		t.Fatalf("a refused reply failed the operation: %v", err)
 	}
 }
@@ -576,10 +563,11 @@ func TestProtocolHeadersWinOverTargetHeaders(t *testing.T) {
 		if got := r.Header.Get("Content-Type"); got != "application/json" {
 			t.Errorf("request %d: Content-Type = %q", i, got)
 		}
-		if got := r.Header.Get("Mcp-Protocol-Version"); got == "1999-01-01" || (i > 0 && got != "2025-11-25") {
+		// request 0 is the era probe, 1 initialize
+		if got := r.Header.Get("Mcp-Protocol-Version"); got == "1999-01-01" || (i > 1 && got != "2025-11-25") {
 			t.Errorf("request %d: Mcp-Protocol-Version = %q", i, got)
 		}
-		if got := r.Header.Get("Mcp-Session-Id"); got == "forged" || (i > 0 && got != "real-session") {
+		if got := r.Header.Get("Mcp-Session-Id"); got == "forged" || (i > 1 && got != "real-session") {
 			t.Errorf("request %d: Mcp-Session-Id = %q", i, got)
 		}
 		if r.Host == "evil.example" {
@@ -596,7 +584,8 @@ func TestListToolsAsksNothingWhenTheServerHasNoToolsCapability(t *testing.T) {
 	f.set(func(c *cfg) {
 		c.tools, c.noTools, c.rpcErr, c.rpcErrOn = rawTools(2), true, &rpcErr{-32601, "Method not found"}, "tools/list"
 	})
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil || len(got) != 0 {
 		t.Fatalf("err = %v, %d tools, want none and no error", err, len(got))
 	}
@@ -608,7 +597,8 @@ func TestListToolsAsksNothingWhenTheServerHasNoToolsCapability(t *testing.T) {
 func TestPageWalkStopsOnARepeatedPage(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools, c.pageSize, c.repeat = rawTools(3), 2, true })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,7 +613,8 @@ func TestPageWalkStopsOnARepeatedPage(t *testing.T) {
 func TestEmptyNextCursorIsFollowedLikeTheTypeScriptWalk(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools, c.emptyCur = rawTools(2), true })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil || len(got) != 2 {
 		t.Fatalf("err = %v, %d tools", err, len(got))
 	}
@@ -694,7 +685,7 @@ func TestNoMarkerReachesAnErrorText(t *testing.T) {
 			if sc.over != nil {
 				sc.over(&tg)
 			}
-			_, err := newClient().CallTool(context.Background(), tg, "tool_0", nil)
+			_, err := callTool(context.Background(), newClient(), tg, "tool_0", nil, nil)
 			ue := wantKind(t, err, sc.kind)
 			for _, shown := range []string{ue.Error(), err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%v", err)} {
 				for _, m := range marks {

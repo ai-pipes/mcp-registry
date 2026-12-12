@@ -26,7 +26,9 @@ import (
 //     filesystem, no privilege escalation and every capability dropped;
 //   - the secrets key, the database password, the OIDC client secret and the enterprise licence key
 //     reach the app only as files of the mounted existingSecret (SECRETS_KEY_FILE, PGPASSWORD_FILE,
-//     OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE): no
+//     OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE), and so do the audit export's chain keys, webhook
+//     secrets and syslog CA (AUDIT_CHAIN_KEY_FILE, AUDIT_CHAIN_KEY_PREVIOUS_FILE,
+//     AUDIT_WEBHOOK_SECRET_FILE, AUDIT_WEBHOOK_AUTHORIZATION_FILE, AUDIT_SYSLOG_CA_FILE): no
 //     template takes a value from a Secret into the environment, and the values schema refuses those
 //     variables in `env`;
 //   - one replica, rolled out one at a time without taking the old pod away first (maxSurge 1,
@@ -205,7 +207,7 @@ func securityProblems(src string) []string {
 		add("terminationGracePeriodSeconds is %d, want at least the preStop pause (%d s) + 15 (the server stops within 10 s)", grace, pauseSeconds)
 	}
 	if got, _ := asInt(yamlAt(doc, "spec", "replicas")); got != 1 {
-		add("the Deployment runs %v replicas, want exactly 1 (2.x runs one process)", yamlAt(doc, "spec", "replicas"))
+		add("the Deployment runs %v replicas, want exactly 1 (the chart runs one replica; several replicas: README; the chart for several replicas is planned for the enterprise edition)", yamlAt(doc, "spec", "replicas"))
 	}
 	if got := yamlAt(doc, "spec", "template", "spec", "automountServiceAccountToken"); got != false {
 		add("the pod mounts its service account token (automountServiceAccountToken: %v): the gateway never talks to the Kubernetes API", got)
@@ -219,10 +221,19 @@ var fileVariables = map[string]string{ //nolint:gosec // G101: variable names an
 	"PGPASSWORD_FILE":         "pg-password",
 	"OIDC_CLIENT_SECRET_FILE": "oidc-client-secret",
 	"LICENSE_KEY_FILE":        "license-key",
+	// The enterprise image's audit export (auditExport.*).
+	"AUDIT_CHAIN_KEY_FILE":             "audit-chain-key",
+	"AUDIT_CHAIN_KEY_PREVIOUS_FILE":    "audit-chain-key-previous",
+	"AUDIT_WEBHOOK_SECRET_FILE":        "audit-webhook-secret",
+	"AUDIT_WEBHOOK_AUTHORIZATION_FILE": "audit-webhook-authorization",
+	"AUDIT_SYSLOG_CA_FILE":             "audit-syslog-ca",
 }
 
 // secretVariables never appear in the environment the chart builds, nor in the values' `env`.
-var secretVariables = []string{"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "LICENSE_KEY"}
+var secretVariables = []string{
+	"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "LICENSE_KEY",
+	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_PREVIOUS", "AUDIT_WEBHOOK_SECRET", "AUDIT_WEBHOOK_AUTHORIZATION",
+}
 
 // secretFileProblems: the secrets reach the app only as files of the mounted existingSecret.
 func secretFileProblems(deployment string, others map[string]string) []string {
@@ -360,7 +371,7 @@ func TestTheChartPassesSecretsOnlyAsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused, _ := yamlAt(schema, "properties", "env", "propertyNames", "not", "enum").([]any)
-	for _, name := range append(slices.Clone(secretVariables), "SECRETS_KEY_FILE", "PGPASSWORD_FILE", "OIDC_CLIENT_SECRET_FILE", "LICENSE_KEY_FILE", "PUBLIC_URL", "DATABASE_URL", "PORT", "METRICS_PORT") {
+	for _, name := range append(append(slices.Clone(secretVariables), sortedKeys(fileVariables)...), "PUBLIC_URL", "DATABASE_URL", "PORT", "METRICS_PORT") {
 		if !slices.Contains(refused, any(name)) {
 			t.Errorf("values.schema.json does not refuse %s in env (properties.env.propertyNames.not.enum is %v)", name, refused)
 		}
@@ -384,7 +395,7 @@ func TestTheChartRequiresPublicURLAndExistingSecret(t *testing.T) {
 		}
 	}
 	if _, ok := yamlAt(schema, "properties", "replicaCount").(map[string]any); ok {
-		t.Error("values.schema.json offers replicaCount: 2.x runs one replica")
+		t.Error("values.schema.json offers replicaCount: the chart runs one replica")
 	}
 }
 
@@ -394,7 +405,7 @@ func TestTheChartRollsOutWithoutDowntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := values["replicaCount"]; ok {
-		t.Error("values.yaml offers replicaCount: 2.x runs one replica")
+		t.Error("values.yaml offers replicaCount: the chart runs one replica")
 	}
 	strategy := values["strategy"]
 	if yamlAt(strategy, "type") != "RollingUpdate" || yamlAt(strategy, "rollingUpdate", "maxSurge") != 1 || yamlAt(strategy, "rollingUpdate", "maxUnavailable") != 0 {
@@ -467,6 +478,8 @@ func TestHelmChartGuardRefusesBrokenCopies(t *testing.T) {
 		{"the key from the environment", "            - name: SECRETS_KEY_FILE\n              value: /run/secrets/mcp-registry/secrets-key\n", "            - name: SECRETS_KEY\n              valueFrom:\n                secretKeyRef:\n                  name: x\n                  key: secrets-key\n", "uses secretKeyRef"},
 		{"the password file elsewhere", "value: /run/secrets/mcp-registry/pg-password", "value: /tmp/pg-password", "PGPASSWORD_FILE to /tmp/pg-password"},
 		{"the licence key from the environment", "            - name: LICENSE_KEY_FILE\n              value: /run/secrets/mcp-registry/license-key\n", "            - name: LICENSE_KEY\n              value: TEMPLATED\n", "the environment sets LICENSE_KEY"},
+		{"the chain key from the environment", "            - name: AUDIT_CHAIN_KEY_FILE\n              value: /run/secrets/mcp-registry/audit-chain-key\n", "            - name: AUDIT_CHAIN_KEY\n              value: TEMPLATED\n", "the environment sets AUDIT_CHAIN_KEY"},
+		{"the webhook secret file elsewhere", "value: /run/secrets/mcp-registry/audit-webhook-secret", "value: /tmp/audit-webhook-secret", "AUDIT_WEBHOOK_SECRET_FILE to /tmp/audit-webhook-secret"},
 		{"the secret mounted writable", "              readOnly: true\n", "              readOnly: false\n", "not mounted read-only"},
 	}
 	for _, c := range cases {

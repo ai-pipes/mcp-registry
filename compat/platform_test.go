@@ -618,7 +618,11 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 			}
 			got = append(got, n)
 		}
-		if strings.Join(got, ",") != "audit_log,key_check,outbox,schema_migrations" {
+		want := "audit_log,key_check,outbox,schema_migrations"
+		if s.Fixed(harness.DevMigrations26) {
+			want = "audit_log,key_check,leases,outbox,schema_migrations" // 0020_replicas.sql adds the leases (0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql and 0025_upstream_list_changed.sql add no platform table)
+		}
+		if strings.Join(got, ",") != want {
 			t.Fatalf("platform tables: %v", got)
 		}
 		if countSQL(t, s, "select count(*) from platform.schema_migrations where name = '0001_platform.sql'") != 1 {
@@ -646,7 +650,9 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 
 	t.Run("a restart with the same key applies nothing and keeps the check", func(t *testing.T) {
 		before := keyCheckBytes(t, s)
+		atStartJobsRan := plantAtStartMarker(t, s)
 		s.SwapImage(t, image, "")
+		atStartJobsRan() // FirstStart's records (the link, the licence record) are written by then
 		if n := countSQL(t, s, "select count(*) from platform.schema_migrations"); n != migrations {
 			t.Fatalf("migrations %d -> %d after a restart", migrations, n)
 		}
@@ -665,7 +671,7 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 		}
 		// local-admin has not signed in on this stack, so the first-start link is the only warning;
 		// the enterprise image without a licence key also says once that it runs as the core.
-		licence := 0
+		licence, links := 0, 0
 		for _, r := range recordsAt(recs, "warn") {
 			if harness.EE() && r["msg"] == licenceNoneMsg && r["reason"] == "not_set" {
 				licence++
@@ -674,6 +680,10 @@ func TestPlatformMigrationsAndKeyCheck(t *testing.T) {
 			if r["msg"] != firstStartMsg {
 				t.Fatalf("unexpected warning after a restart with the same key: %v", r)
 			}
+			links++
+		}
+		if links != 1 {
+			t.Fatalf("%d first-start link records after a restart before local-admin signed in, want 1", links)
 		}
 		if want := map[bool]int{false: 0, true: 1}[harness.EE()]; licence != want {
 			t.Fatalf("%d licence warnings after a restart of the %s edition, want %d", licence, harness.Edition(), want)
@@ -851,6 +861,7 @@ func TestFirstStartAnnouncement(t *testing.T) {
 
 	t.Run("a restart before the admin signed in prints a new link and kills the old one", func(t *testing.T) {
 		s.SwapImage(t, image, "")
+		awaitLogRecords(t, s, "the first-start link after the restart", func(r map[string]any) bool { return r["msg"] == firstStartMsg })
 		second := linkRecords(t, s.Logs(t))
 		if len(second) != 1 || logLevel(second[0]) != "warn" || second[0]["msg"] != firstStartMsg {
 			t.Fatalf("link records after the restart: %v", second)
@@ -892,7 +903,9 @@ func TestFirstStartAnnouncement(t *testing.T) {
 	})
 
 	t.Run("after local-admin signed in a restart prints no link", func(t *testing.T) {
+		atStartJobsRan := plantAtStartMarker(t, s)
 		s.SwapImage(t, image, "")
+		atStartJobsRan()
 		recs, _ := logRecords(t, s.Logs(t))
 		if n := len(linkRecords(t, s.Logs(t))); n != 0 {
 			t.Fatalf("%d link records after the admin signed in", n)
@@ -922,7 +935,9 @@ func TestFirstStartAnnouncementNeedsAnEmptyDatabaseAndNoOIDC(t *testing.T) {
 		if r := s.CLI(t, "", "create-user", "--sub", harness.Unique("bob"), "--name", "Bob"); r.Code != 0 {
 			t.Fatalf("create-user: %+v", r)
 		}
+		atStartJobsRan := plantAtStartMarker(t, s)
 		s.SwapImage(t, platformImage(), "")
+		atStartJobsRan()
 		if n := len(linkRecords(t, s.Logs(t))); n != 0 {
 			t.Fatalf("%d link records although another person exists", n)
 		}

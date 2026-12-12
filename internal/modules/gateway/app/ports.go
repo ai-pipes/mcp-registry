@@ -150,6 +150,9 @@ type Deps struct {
 	Secrets     SecretComparer
 	// Concurrency caps a person's calls in flight (MCP_MAX_CONCURRENT_PER_USER). Nil means no cap.
 	Concurrency ConcurrencyLimiter
+	// Envelopes seals the state the agent carries between requests (input exchanges, tasks). Nil
+	// means none can be issued: an upstream's input request or task is answered as unsupported.
+	Envelopes Envelopes
 	// Metrics counts the calls, upstream errors, limiter refusals and failed call-log writes. Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
@@ -162,6 +165,16 @@ type Deps struct {
 	// a transport_error row). A call is detached from its request's context, not from this one.
 	// Nil means never.
 	BaseContext context.Context
+}
+
+// Envelopes seals and opens the gateway's envelopes (domain.EnvelopePurpose) and digests what an
+// envelope binds. Open reports false for anything this process did not seal for that purpose with
+// a key it holds; the reason is never told apart.
+type Envelopes interface {
+	Seal(p domain.EnvelopePurpose, payload []byte) (kernel.Secret, error)
+	Open(p domain.EnvelopePurpose, envelope kernel.Secret) (payload []byte, ok bool)
+	// Digest is the SHA-256 of b in lower-case hex.
+	Digest(b []byte) string
 }
 
 // PersonCatalog is what the meta-tools read of the catalog for a person: the servers the person may

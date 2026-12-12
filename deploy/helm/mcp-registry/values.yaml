@@ -1,6 +1,6 @@
 # Values of the mcp-registry chart. Required: publicUrl, database.url, existingSecret (README.md).
-# The chart runs exactly one replica (2.x runs one process: its limiters and token renewals are
-# per process), so there is no replicaCount.
+# The chart runs one replica, so there is no replicaCount. Several replicas: see the project README
+# ("Running several replicas"); the chart for them is planned for the enterprise edition.
 
 image:
   repository: ghcr.io/ai-pipes/mcp-registry
@@ -26,8 +26,12 @@ database:
 #   pg-password         the database password
 #   oidc-client-secret  only with oidc.enabled
 #   license-key         only with license.enabled
+#   audit-chain-key, audit-chain-key-previous, audit-webhook-secret,
+#   audit-webhook-authorization, audit-syslog-ca
+#                       only with the matching auditExport.* switch
 # It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
-# SECRETS_KEY_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE and LICENSE_KEY_FILE. Required.
+# SECRETS_KEY_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE and the AUDIT_*_FILE
+# variables. Required.
 existingSecret: ''
 
 # Sign-in through an OIDC provider (OIDC_ISSUER, OIDC_CLIENT_ID; the client secret is the
@@ -41,6 +45,22 @@ oidc:
 # the existingSecret's key license-key, read through LICENSE_KEY_FILE. The core image ignores it.
 license:
   enabled: false
+
+# The enterprise image's audit export (README, "Audit export"; needs the licence feature
+# audit_export). Each switch mounts one key of the existingSecret and sets its variable:
+#   chainKey              audit-chain-key              AUDIT_CHAIN_KEY_FILE
+#   chainKeyPrevious      audit-chain-key-previous     AUDIT_CHAIN_KEY_PREVIOUS_FILE (a key rotation)
+#   webhookSecret         audit-webhook-secret         AUDIT_WEBHOOK_SECRET_FILE
+#   webhookAuthorization  audit-webhook-authorization  AUDIT_WEBHOOK_AUTHORIZATION_FILE
+#   syslogCA              audit-syslog-ca              AUDIT_SYSLOG_CA_FILE (a PEM bundle)
+# The other settings go in env: AUDIT_WEBHOOK_URL, AUDIT_SYSLOG_URL, AUDIT_STDOUT,
+# AUDIT_RETENTION, AUDIT_EXPORT_FROM. The core image ignores all of them.
+auditExport:
+  chainKey: false
+  chainKeyPrevious: false
+  webhookSecret: false
+  webhookAuthorization: false
+  syslogCA: false
 
 # Other settings of the gateway, by their environment variable names (README, "Configuration"),
 # e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart

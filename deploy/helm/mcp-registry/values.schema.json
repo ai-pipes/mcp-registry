@@ -9,6 +9,7 @@
     "existingSecret",
     "oidc",
     "license",
+    "auditExport",
     "env",
     "service",
     "metrics",
@@ -50,7 +51,7 @@
       "additionalProperties": false
     },
     "existingSecret": {
-      "description": "A Secret with the keys secrets-key, pg-password, (with oidc.enabled) oidc-client-secret and (with license.enabled) license-key.",
+      "description": "A Secret with the keys secrets-key, pg-password, (with oidc.enabled) oidc-client-secret, (with license.enabled) license-key and (with the auditExport switches) audit-chain-key, audit-chain-key-previous, audit-webhook-secret, audit-webhook-authorization, audit-syslog-ca.",
       "type": "string",
       "minLength": 1
     },
@@ -76,6 +77,18 @@
       "properties": { "enabled": { "type": "boolean" } },
       "additionalProperties": false
     },
+    "auditExport": {
+      "description": "The enterprise image's audit export secrets, each a key of the existingSecret mounted and read through its _FILE variable.",
+      "type": "object",
+      "properties": {
+        "chainKey": { "type": "boolean" },
+        "chainKeyPrevious": { "type": "boolean" },
+        "webhookSecret": { "type": "boolean" },
+        "webhookAuthorization": { "type": "boolean" },
+        "syslogCA": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "env": {
       "description": "Other settings by their environment variable names; the ones the chart sets and the secrets are refused.",
       "type": "object",
@@ -94,6 +107,15 @@
             "OIDC_CLIENT_ID",
             "LICENSE_KEY",
             "LICENSE_KEY_FILE",
+            "AUDIT_CHAIN_KEY",
+            "AUDIT_CHAIN_KEY_FILE",
+            "AUDIT_CHAIN_KEY_PREVIOUS",
+            "AUDIT_CHAIN_KEY_PREVIOUS_FILE",
+            "AUDIT_WEBHOOK_SECRET",
+            "AUDIT_WEBHOOK_SECRET_FILE",
+            "AUDIT_WEBHOOK_AUTHORIZATION",
+            "AUDIT_WEBHOOK_AUTHORIZATION_FILE",
+            "AUDIT_SYSLOG_CA_FILE",
             "PUBLIC_URL",
             "DATABASE_URL",
             "PORT",

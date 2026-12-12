@@ -665,3 +665,74 @@ func TestRunStillRefusesANewerCoreMigration(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// 0020 adds the tables the replicas share: the leader lease and the rate limiter counters.
+func TestReplicasMigrationAddsTheSharedTables(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := run(ctx, pool, upTo(t, "0020_replicas.sql")); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0020_replicas.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder, holder_started_at, expires_at) values ('leader', 'a', now(), now() + interval '15 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder, holder_started_at, expires_at) values ('leader', 'b', now(), now())`); err == nil {
+		t.Fatal("a second lease of the same name was accepted")
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.leases (name, holder_started_at, expires_at) values ('other', now(), now())`); err == nil {
+		t.Fatal("a lease without a holder was accepted")
+	}
+	for _, table := range []string{"platform.job_runs", "platform.instances"} {
+		if n := count(t, pool, `select count(*) from (select to_regclass('`+table+`') as r) x where r is not null`); n != 0 {
+			t.Fatalf("%s exists", table)
+		}
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '203.0.113.7', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into identity.rate_limits (name, key, window_start) values ('token_auth', '203.0.113.7', now())`); err == nil {
+		t.Fatal("a second counter for the same limiter and key was accepted")
+	}
+}
+
+// 0021 adds the directory columns of identity.users and lets an audit record say it came through
+// the SCIM interface.
+func TestMigration0021AddsDirectoryColumns(t *testing.T) {
+	pool := pgtest.StartMigrated(t)
+	ctx := context.Background()
+	type col struct{ typ, nullable, def string }
+	want := map[string]col{
+		"directory_managed": {"boolean", "NO", "false"},
+		"blocked":           {"boolean", "NO", "false"},
+		"directory_active":  {"boolean", "NO", "true"},
+	}
+	rows, err := pool.Query(ctx, `select column_name, data_type, is_nullable, coalesce(column_default, '') from information_schema.columns where table_schema = 'identity' and table_name = 'users' and column_name = any($1)`, []string{"directory_managed", "blocked", "directory_active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var name string
+		var c col
+		if err := rows.Scan(&name, &c.typ, &c.nullable, &c.def); err != nil {
+			t.Fatal(err)
+		}
+		if want[name] != c {
+			t.Errorf("column %s: got %+v, want %+v", name, c, want[name])
+		}
+		seen++
+	}
+	if seen != len(want) {
+		t.Fatalf("found %d of %d directory columns", seen, len(want))
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('scim.test', 'scim')`); err != nil {
+		t.Errorf("via scim refused: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, via) values ('other.test', 'other')`); err == nil {
+		t.Error("via other accepted")
+	}
+}

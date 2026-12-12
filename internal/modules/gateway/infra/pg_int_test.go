@@ -413,3 +413,10 @@ func TestStoresTouchOnlyTheGatewaySchema(t *testing.T) {
 		t.Fatalf("columns %d err %v", tables, err)
 	}
 }
+
+func TestCallLogAcceptsEveryOutcome(t *testing.T) {
+	_, s := setup(t)
+	for i, o := range domain.AllOutcomes() {
+		record(t, s, entry(userA, "gitea", t0.Add(time.Duration(i)*time.Second), o))
+	}
+}

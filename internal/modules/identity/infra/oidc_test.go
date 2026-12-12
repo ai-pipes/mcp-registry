@@ -115,6 +115,22 @@ func wantRejected(t *testing.T, err error) {
 	}
 }
 
+// An authorization request without a state or a nonce is refused before discovery or anything
+// else is sent.
+func TestAuthorizationURLNeedsAStateAndANonce(t *testing.T) {
+	r := newRig(t, nil)
+	for name, in := range map[string]app.OIDCAuthorizationInput{
+		"unset state": {Nonce: kernel.NewSecret("n"), CodeChallenge: "c"},
+		"empty state": {State: kernel.NewSecret(""), Nonce: kernel.NewSecret("n"), CodeChallenge: "c"},
+		"unset nonce": {State: kernel.NewSecret("s"), CodeChallenge: "c"},
+		"empty nonce": {State: kernel.NewSecret("s"), Nonce: kernel.NewSecret(""), CodeChallenge: "c"},
+	} {
+		if u, err := r.prov.AuthorizationURL(context.Background(), in); err == nil || u != nil {
+			t.Errorf("%s: %v %v, want a refusal", name, u, err)
+		}
+	}
+}
+
 func TestAuthorizationURL(t *testing.T) {
 	r := newRig(t, nil)
 	u, err := r.prov.AuthorizationURL(context.Background(), app.OIDCAuthorizationInput{State: kernel.NewSecret("st"), CodeChallenge: "chal", Nonce: kernel.NewSecret("nn")})
@@ -852,4 +868,49 @@ func TestTheConfiguredSpellingIsNotTheDiscoveredIssuer(t *testing.T) {
 		_, err := prov.Exchange(context.Background(), app.OIDCExchangeInput{Code: kernel.NewSecret(grant(idp)), CodeVerifier: kernel.NewSecret(verifier), Nonce: kernel.NewSecret(nonce), Iss: &configured})
 		wantRejected(t, err)
 	})
+}
+
+func TestSubjectClaimIsConfigurable(t *testing.T) {
+	r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+	r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: map[string]any{"oid": "object-1"}})
+	if c := r.login(t); c.Sub != "object-1" || !equal(c.Groups, strs("staff")) {
+		t.Fatalf("sub %q groups %v", c.Sub, c.Groups)
+	}
+}
+
+func TestSubjectClaimSubIsTheDefault(t *testing.T) {
+	for _, claim := range []string{"", "sub"} {
+		r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = claim })
+		r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: map[string]any{"oid": "object-1"}})
+		if c := r.login(t); c.Sub != "u1" {
+			t.Fatalf("%q: sub %q", claim, c.Sub)
+		}
+	}
+}
+
+func TestSubjectClaimMissingEmptyOrNotAStringIsRefused(t *testing.T) {
+	cases := map[string]map[string]any{
+		"absent":     {},
+		"empty":      {"oid": ""},
+		"a number":   {"oid": 7},
+		"an array":   {"oid": []any{"a"}},
+		"null value": {"oid": nil},
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+			r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), IDTokenExtra: extra})
+			iss := r.idp.Issuer
+			_, err := r.exchange(r.code(), &iss)
+			wantRejected(t, err)
+		})
+	}
+}
+
+func TestUserInfoStillMatchesTheStandardSubWithASubjectClaim(t *testing.T) {
+	r := newRig(t, func(c *infra.OIDCConfig) { c.SubjectClaim = "oid" })
+	r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("staff"), Where: oidctest.InUserInfo, IDTokenExtra: map[string]any{"oid": "object-1"}})
+	if c := r.login(t); c.Sub != "object-1" || !equal(c.Groups, strs("staff")) {
+		t.Fatalf("sub %q groups %v", c.Sub, c.Groups)
+	}
 }

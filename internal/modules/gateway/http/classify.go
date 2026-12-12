@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -34,7 +35,12 @@ const (
 const (
 	clientCapabilitiesKey = "io.modelcontextprotocol/clientCapabilities"
 	clientInfoKey         = "io.modelcontextprotocol/clientInfo"
+	logLevelKey           = "io.modelcontextprotocol/logLevel"
 )
+
+// logLevels are the values of LoggingLevel (RFC 5424's severities), the only ones
+// io.modelcontextprotocol/logLevel may name.
+var logLevels = []string{"debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"}
 
 // message is one JSON-RPC message of a POST.
 type message struct {
@@ -222,7 +228,28 @@ func envelopeIssues(meta map[string]json.RawMessage) []envelopeIssue {
 		}
 	}
 	expect(clientCapabilitiesKey, "object")
+	// The log level is accepted and ignored (the gateway sends no notifications/message), but a
+	// value that is no level is refused (spec "Server > Utilities > Logging", Error Handling: SHOULD
+	// be Invalid params; coordinator's reading of the design, 2026-12-11).
+	if raw, ok := meta[logLevelKey]; ok {
+		var level string
+		switch {
+		case kindOf(raw) != "string" || json.Unmarshal(raw, &level) != nil:
+			out = append(out, envelopeIssue{logLevelKey, "Invalid input: expected string, received " + kindOf(raw)})
+		case !slices.Contains(logLevels, level):
+			out = append(out, envelopeIssue{logLevelKey, `Invalid option: expected one of "` + strings.Join(logLevels, `"|"`) + `"`})
+		}
+	}
 	return out
+}
+
+// clientCapabilities is the raw io.modelcontextprotocol/clientCapabilities of a message carrying the
+// 2026-07-28 claim (an object: the envelope check refused anything else); nil for a classic one.
+func (m message) clientCapabilities() json.RawMessage {
+	if !m.hasClaim() {
+		return nil
+	}
+	return m.meta[clientCapabilitiesKey]
 }
 
 // validModernClaim is carriesValidModernEnvelopeClaim: a claim naming a modern revision in a valid

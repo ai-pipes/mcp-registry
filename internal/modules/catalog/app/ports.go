@@ -103,10 +103,12 @@ type People interface {
 }
 
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
-// record per scheduled synchronisation that changed something. Fields carry no secrets and no
+// record per scheduled synchronisation that changed something, one info per protocol change and one
+// warn per tool dropped. Fields carry no secrets and no
 // error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
 	Info(msg string, args ...any)
+	Warn(msg string, args ...any)
 	Error(msg string, args ...any)
 }
 
@@ -130,6 +132,14 @@ type Deps struct {
 	MaxTools int
 	// Logger may be nil.
 	Logger Logger
+
+	// Watch only (design Part H): the upstream change streams (nil: Watch only waits) and the
+	// timer (nil: time.After; a test seam).
+	Watcher kernel.UpstreamWatcher
+	After   func(time.Duration) <-chan time.Time
+	// PanicFrames describes a recovered panic's call frames without values
+	// (logging.PanicFrames; called directly in the deferred function). Nil logs no frames.
+	PanicFrames func() []string
 }
 
 // ServerView is the admin's view of a server. It holds SecretSet only: never the sealed bytes,
@@ -147,7 +157,9 @@ type ServerView struct {
 	Status        domain.ServerStatus
 	LastSyncAt    *time.Time
 	LastSyncError *string
-	ToolCount     int
+	// ProtocolVersion is the MCP version of the upstream, nil until a synchronisation learned it.
+	ProtocolVersion *string
+	ToolCount       int
 }
 
 // MemberServerView is what a member sees of a server they may use: no URL, no auth config, no
@@ -183,6 +195,8 @@ type ServerCallTarget struct {
 	Auth       domain.AuthMode
 	TimeoutMs  int
 	DailyLimit *int
+	// Protocol is the MCP version the upstream spoke at the last synchronisation ("" = unknown).
+	Protocol string
 }
 
 // CatalogTool is a tool as a member sees it when browsing.

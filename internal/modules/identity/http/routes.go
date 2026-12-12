@@ -67,6 +67,7 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "POST", Path: "/api/users/{id}/tokens", Handler: fn(h.createServiceAccountToken)},
 		{Method: "PUT", Path: "/api/users/{id}/groups", Handler: fn(h.setServiceAccountGroups)},
 		{Method: "POST", Path: "/api/users/{id}/disabled", Handler: fn(h.setDisabled)},
+		{Method: "POST", Path: "/api/users/{id}/unlink", Handler: fn(h.unlinkUser)},
 		{Method: "GET", Path: "/api/groups", Handler: fn(h.listGroups)},
 		{Method: "POST", Path: "/api/groups", Handler: fn(h.createGroup)},
 		{Method: "GET", Path: "/api/groups/known", Handler: fn(h.knownGroups)},

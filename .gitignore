@@ -3,6 +3,7 @@ dist/
 dist-ee/
 .env
 .superpowers/
+docs/superpowers/
 coverage/
 /bin/
 /.cache/

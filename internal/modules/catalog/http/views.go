@@ -29,6 +29,8 @@ type serverDTO struct {
 	LastSyncAt    *string   `json:"lastSyncAt"`
 	LastSyncError *string   `json:"lastSyncError"`
 	ToolCount     int       `json:"toolCount"`
+	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent until known.
+	ProtocolVersion *string `json:"protocolVersion,omitempty"`
 }
 
 type authDTO struct {
@@ -104,6 +106,10 @@ func toServerDTO(v app.ServerView) serverDTO {
 		if len(v.Access.Users) > 0 {
 			d.Access.Users = append([]string{}, v.Access.Users...)
 		}
+	}
+	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {
+		p := *v.ProtocolVersion
+		d.ProtocolVersion = &p
 	}
 	if v.LastSyncAt != nil {
 		s := iso(*v.LastSyncAt)

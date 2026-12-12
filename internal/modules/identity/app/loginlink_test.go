@@ -708,3 +708,73 @@ func TestBootstrapIssuesNothingWhenLinksAreOff(t *testing.T) {
 		t.Fatalf("%q %v %v", code, issued, err)
 	}
 }
+
+// A person the directory suspended is refused before any write: the link is spent, the suspension
+// stays, nothing is recorded as restored.
+func TestCompleteLinkLoginRefusesADirectorySuspendedPerson(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	user := person(t, f, "alice", false)
+	link := issue(t, f, "alice")
+	at := f.Clock.Now().Add(-time.Hour)
+	u := f.Store.userByID(user.ID)
+	u.DirectoryManaged, u.DirectoryActive, u.DirectoryGroupsSet, u.AccessSuspendedAt = true, true, true, &at
+	writes := len(f.Store.writes)
+	_, err := redeem(f, link.Code.Reveal(), "203.0.113.7")
+	e := wantCode(t, err, domain.CodeForbidden)
+	if e.Message != "access is suspended by the identity provider" {
+		t.Fatalf("message = %q", e.Message)
+	}
+	if len(f.Store.sessions) != 0 || len(f.Store.links) != 0 || len(f.Store.writes) != writes {
+		t.Fatalf("sessions %d, links %d, writes %+v", len(f.Store.sessions), len(f.Store.links), f.Store.writes[writes:])
+	}
+	if got := f.Store.userByID(user.ID); got.AccessSuspendedAt == nil || !got.AccessSuspendedAt.Equal(at) {
+		t.Fatalf("suspension lifted: %+v", got)
+	}
+	entries := f.Audit.Actions("auth.login_failed")
+	if len(entries) != 1 || entries[0].Meta["reason"] != "suspended" || entries[0].ActorID == nil || *entries[0].ActorID != user.ID {
+		t.Fatalf("audit = %+v", entries)
+	}
+	if n := len(f.Audit.Actions("auth.access_restored")); n != 0 {
+		t.Fatalf("access_restored %d", n)
+	}
+}
+
+// An unlinked suspended person's link still lifts the suspension, as before.
+func TestCompleteLinkLoginStillLiftsAnUnlinkedSuspension(t *testing.T) {
+	f := newFixture()
+	user := person(t, f, "bob", false)
+	link := issue(t, f, "bob")
+	at := f.Clock.Now().Add(-time.Hour)
+	f.Store.userByID(user.ID).AccessSuspendedAt = &at
+	if _, err := redeem(f, link.Code.Reveal(), "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {
+		t.Fatal("still suspended")
+	}
+	restored := f.lastWrite(t).Audit
+	if len(restored) != 1 || restored[0].Action != "auth.access_restored" || restored[0].Meta["via"] != "link" {
+		t.Fatalf("records %+v", restored)
+	}
+}
+
+// Mode on, an adopted person whose groups the directory has not set yet: the suspension a refused
+// sign-in set is the sign-in's, so a link lifts it as anyone's.
+func TestCompleteLinkLoginLiftsAnAdoptedPersonsSuspensionBeforeTheFirstGroupPush(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	user := person(t, f, "carol", false)
+	link := issue(t, f, "carol")
+	at := f.Clock.Now().Add(-time.Hour)
+	u := f.Store.userByID(user.ID)
+	u.DirectoryManaged, u.DirectoryActive, u.AccessSuspendedAt = true, true, &at
+	if _, err := redeem(f, link.Code.Reveal(), "192.0.2.10"); err != nil {
+		t.Fatal(err)
+	}
+	if f.Store.userByID(user.ID).AccessSuspendedAt != nil {
+		t.Fatal("still suspended")
+	}
+	restored := f.lastWrite(t).Audit
+	if len(restored) != 1 || restored[0].Action != "auth.access_restored" || restored[0].Meta["via"] != "link" {
+		t.Fatalf("records %+v", restored)
+	}
+}

@@ -226,6 +226,9 @@
     "name": {
       "type": "string"
     },
+    "protocolVersion": {
+      "type": "string"
+    },
     "secretSet": {
       "type": "boolean"
     },

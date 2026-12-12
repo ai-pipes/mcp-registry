@@ -36,6 +36,10 @@ type Principal struct {
 	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id) or ViaOAuth (the id of
 	// the OAuth chain, the grant).
 	TokenID string
+	// ProviderOwned is IDPOwns of the person when the principal was made: their access comes from
+	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
+	// grant by name (Access.Users) applies to them (owner decision of 2026-12-12).
+	ProviderOwned bool
 }
 
 // OIDCClaims is what the identity provider tells us about a person.
@@ -66,6 +70,18 @@ type User struct {
 	// OwnerID is the admin who created a service account in the web UI; nil for a person, for one
 	// created by the CLI, and once that admin is gone.
 	OwnerID *string
+	// DirectoryManaged is true for a person an identity provider keeps through SCIM; the
+	// directory's rules apply only to them.
+	DirectoryManaged bool
+	// Blocked is true while the gateway holds a directory-managed person blocked (the provider
+	// deactivated them).
+	Blocked bool
+	// DirectoryActive is the provider's own active flag for a directory-managed person.
+	DirectoryActive bool
+	// DirectoryGroupsSet is true once the directory has set a directory-managed person's groups
+	// (a group push, also an empty set; a person the directory created starts so). Before that an
+	// adopted person's groups and role still follow the sign-in claim (DirectoryOwnsGroups).
+	DirectoryGroupsSet bool
 	// LocalGroups are the names of the local groups the person is a member of, sorted; read with
 	// the row (identity.local_group_members), never stored through Groups.
 	LocalGroups []string
@@ -178,16 +194,31 @@ func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	return nil
 }
 
-// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken or ViaOAuth. Its
-// groups are EffectiveGroups: a reserved local: name stored among the provider's groups (a row
-// written before the rule) never counts, only a membership does.
+// PrincipalOf is PrincipalUnder with the directory mode off (the CLI, the core edition, a service
+// account, which the provider never owns).
 func PrincipalOf(u User, via Via, tokenID string) Principal {
+	return PrincipalUnder(u, false, via, tokenID)
+}
+
+// PrincipalUnder is the principal of a stored person under the directory mode; tokenID is empty
+// unless via is ViaToken or ViaOAuth. Its groups are EffectiveGroups: a reserved local: name stored
+// among the provider's groups (a row written before the rule) never counts, only a membership does.
+// A person the provider owns (IDPOwns) gets the provider's groups alone and ProviderOwned (owner
+// decision of 2026-12-12): their local memberships are kept but grant nothing while the provider
+// owns them, nor does a server's grant by name, so the provider is the one source of their access.
+func PrincipalUnder(u User, directoryMode bool, via Via, tokenID string) Principal {
+	owned := IDPOwns(&u, directoryMode)
+	local := u.LocalGroups
+	if owned {
+		local = nil
+	}
 	return Principal{
-		UserID:  u.ID,
-		Name:    u.Name,
-		Role:    u.Role,
-		Groups:  EffectiveGroups(u.Groups, u.LocalGroups),
-		Via:     via,
-		TokenID: tokenID,
+		UserID:        u.ID,
+		Name:          u.Name,
+		Role:          u.Role,
+		Groups:        EffectiveGroups(u.Groups, local),
+		Via:           via,
+		TokenID:       tokenID,
+		ProviderOwned: owned,
 	}
 }

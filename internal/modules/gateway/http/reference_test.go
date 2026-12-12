@@ -46,6 +46,22 @@ var acceptedDifferences = map[string]string{
 	"batch 101, invalid 101st": "the cap is answered before the 101st element is judged",
 	"batch 102, invalid 102nd": "the cap is answered before the 102nd element is judged",
 	"batch 102, claim 102nd":   "the cap is answered before the 102nd element is judged",
+	// Design Part G2 (deviation mcp-2026): an initialize with invalid params is Invalid params, as the
+	// spec's JSON-RPC codes say; the reference's SDK answers -32603. The message is the same.
+	"init bare":                  "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init params {}":             "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init only protocolVersion":  "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init no clientInfo":         "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init clientInfo no version": "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init capabilities array":    "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"init protocolVersion 5":     "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"batch [bare init]":          "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	"batch [bare init, ping]":    "mcp-2026 G2: -32602 instead of -32603 for invalid initialize params",
+	// Design Part G1 (deviation mcp-2026): batches were removed in 2025-06-18, so a batch sent with a
+	// MCP-Protocol-Version of that revision or a later one is refused before any element runs.
+	"batch [list] modern":      "mcp-2026 G1: batches refused under 2026-07-28",
+	"batch [init] modern":      "mcp-2026 G1: batches refused under 2026-07-28",
+	"batch [bare init] modern": "mcp-2026 G1: batches refused under 2026-07-28",
 }
 
 func readJSONFile(t *testing.T, name string, v any) {

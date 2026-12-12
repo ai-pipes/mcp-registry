@@ -1,0 +1,6 @@
+# Smoke test only: SMOKE_REPLICAS=2 together with SMOKE_IMAGE runs the second replica from the same
+# prebuilt image as `app` (see scripts/smoke.prebuilt.compose.yml).
+services:
+  app2:
+    image: ${SMOKE_IMAGE:?set by scripts/smoke.sh}
+    build: !reset null

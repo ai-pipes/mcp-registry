@@ -21,6 +21,7 @@ func TestMetricNamesAreStable(t *testing.T) {
 	m.UpstreamError("gitea", "timeout")
 	m.LimiterHit(kernel.LimiterQuota)
 	m.CallLogWriteFailed()
+	m.LeaseHeld("leader", true)
 
 	families, err := r.reg.Gather()
 	if err != nil {
@@ -50,6 +51,7 @@ func TestMetricNamesAreStable(t *testing.T) {
 		"mcp_registry_limiter_hits_total":            {"limiter"},
 		"mcp_registry_call_log_write_failures_total": nil,
 		"mcp_registry_build_info":                    {"version"},
+		"mcp_registry_lease_held":                    {"name"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("metrics = %v, want %v", got, want)
@@ -102,6 +104,18 @@ func TestCallsAreCountedWithTheirServerAndOutcome(t *testing.T) {
 		if !strings.Contains(body, line+"\n") {
 			t.Fatalf("missing %q in:\n%s", line, body)
 		}
+	}
+}
+
+func TestLeaseHeldIsOneWhileHeldAndZeroOnceLost(t *testing.T) {
+	r, m := New("v", nil)
+	m.LeaseHeld("leader", true)
+	if body := scrape(t, r); !strings.Contains(body, NameLeaseHeld+`{name="leader"} 1`+"\n") {
+		t.Fatalf("no held lease in:\n%s", body)
+	}
+	m.LeaseHeld("leader", false)
+	if body := scrape(t, r); !strings.Contains(body, NameLeaseHeld+`{name="leader"} 0`+"\n") {
+		t.Fatalf("the lost lease still shows in:\n%s", body)
 	}
 }
 

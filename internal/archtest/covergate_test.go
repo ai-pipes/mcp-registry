@@ -3,6 +3,7 @@ package archtest
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -94,8 +95,16 @@ func TestExpectedPackagesExistInTheRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != len(GatedModules)*len(GatedLayers) {
+	if len(got) != (len(GatedModules)+len(GatedEEModules))*len(GatedLayers)-len(GateExemptions) {
 		t.Fatalf("got %v", got)
+	}
+	for _, p := range got {
+		if _, exempt := GateExemptions[p]; exempt {
+			t.Fatalf("the exempted package %s is expected", p)
+		}
+	}
+	if !slices.Contains(got, "ee/scim/domain") {
+		t.Fatalf("the enterprise module's domain is not expected: %v", got)
 	}
 }
 

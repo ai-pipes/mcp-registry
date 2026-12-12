@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -83,10 +84,10 @@ func TestUsers(t *testing.T) {
 	if v, err := closed.Users.FindByID(ctx, "not-a-uuid"); v != nil || err != nil {
 		t.Fatalf("FindByID(bad) = %v, %v", v, err)
 	}
-	if ok, err := closed.Users.SetDisabled(ctx, "not-a-uuid", true, nil); ok || err != nil {
+	if ok, err := closed.Users.SetDisabled(ctx, "not-a-uuid", true, false, nil); ok || err != nil {
 		t.Fatalf("SetDisabled(bad) = %v, %v", ok, err)
 	}
-	if err := closed.Users.TouchLastLogin(ctx, "../x", t0, nil); err != nil {
+	if err := closed.Users.TouchLastLogin(ctx, "../x", t0, false, nil); err != nil {
 		t.Fatalf("TouchLastLogin(bad) = %v", err)
 	}
 	if v, err := closed.Tokens.FindByID(ctx, "zzz"); v != nil || err != nil {
@@ -98,7 +99,7 @@ func TestUsers(t *testing.T) {
 	}
 
 	// upsert refreshes everything but disabled; created_at stays
-	if ok := must(a.Users.SetDisabled(ctx, u.ID, true, nil)); !ok {
+	if ok := must(a.Users.SetDisabled(ctx, u.ID, true, false, nil)); !ok {
 		t.Fatal("SetDisabled existing = false")
 	}
 	later := t0.Add(time.Hour)
@@ -117,14 +118,14 @@ func TestUsers(t *testing.T) {
 		u2.Role != domain.RoleAdmin || !u2.Disabled || !u2.CreatedAt.Equal(t0) || !u2.LastLoginAt.Equal(later) {
 		t.Fatalf("after upsert = %+v", u2)
 	}
-	if ok := must(a.Users.SetDisabled(ctx, u.ID, false, nil)); !ok {
+	if ok := must(a.Users.SetDisabled(ctx, u.ID, false, false, nil)); !ok {
 		t.Fatal("re-enable")
 	}
-	if ok := must(a.Users.SetDisabled(ctx, noSuchID, true, nil)); ok {
+	if ok := must(a.Users.SetDisabled(ctx, noSuchID, true, false, nil)); ok {
 		t.Fatal("SetDisabled unknown = true")
 	}
 
-	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(time.Minute), nil); err != nil {
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(time.Minute), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := must(a.Users.FindByID(ctx, u.ID))
@@ -161,7 +162,7 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("UpsertFromLogin kept the suspension: %v", got.AccessSuspendedAt)
 	}
 	_ = must(a.Users.SuspendAccess(ctx, u.ID, later, nil))
-	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute), nil); err != nil {
+	if err := a.Users.TouchLastLogin(ctx, u.ID, later.Add(2*time.Minute), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := must(a.Users.FindByID(ctx, u.ID)); got.AccessSuspendedAt != nil || !got.LastLoginAt.Equal(later.Add(2*time.Minute)) {
@@ -682,7 +683,7 @@ func TestInsertRefusesADisabledOwner(t *testing.T) {
 	ctx := context.Background()
 	pool, a := setup(t)
 	u := newUser(t, a, "disabled-owner")
-	if !must(a.Users.SetDisabled(ctx, u.ID, true, nil)) {
+	if !must(a.Users.SetDisabled(ctx, u.ID, true, false, nil)) {
 		t.Fatal("SetDisabled = false")
 	}
 	in := app.NewToken{UserID: u.ID, Name: "late", Prefix: "sk_late", Hash: strings.Repeat("d", 64), CreatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}
@@ -701,7 +702,7 @@ func TestInsertRefusesADisabledOwner(t *testing.T) {
 		t.Fatalf("rows = %d, want 0", n)
 	}
 	// Enabled again: the same insert writes the row.
-	must(a.Users.SetDisabled(ctx, u.ID, false, nil))
+	must(a.Users.SetDisabled(ctx, u.ID, false, false, nil))
 	in.UserID, in.Hash = u.ID, strings.Repeat("d", 64)
 	if got := must(a.Tokens.Insert(ctx, in, nil)); got == nil || got.UserID != u.ID || got.Name != "late" {
 		t.Fatalf("Insert for an enabled owner = %+v", got)
@@ -842,5 +843,40 @@ func TestDisableWaitsForAnInsertThatLockedTheOwner(t *testing.T) {
 	}
 	if all, live := countTokens(t, pool, u.ID, false), countTokens(t, pool, u.ID, true); all != 1 || live != 0 {
 		t.Fatalf("tokens = %d, live = %d; want 1 revoked", all, live)
+	}
+}
+
+// Rekey changes a person's sub in place (same id); a sub any row holds is ErrSubTaken from the
+// write itself, a service account's row is never rekeyed, and an unknown sub is not found.
+func TestRekey(t *testing.T) {
+	ctx := context.Background()
+	_, a := setup(t)
+	p := newUser(t, a, "old")
+	other := newUser(t, a, "other")
+	svc, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "Bot", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := []kernel.AuditEntry{{Action: "user.rekey", Target: &p.ID}}
+	if found, err := a.Users.Rekey(ctx, "old", "other", rec); !errors.Is(err, app.ErrSubTaken) || found {
+		t.Fatalf("taken: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "old", "svc-bot", rec); !errors.Is(err, app.ErrSubTaken) || found {
+		t.Fatalf("taken by a service account: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "svc-bot", "x", rec); err != nil || found {
+		t.Fatalf("service account: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "ghost", "x", rec); err != nil || found {
+		t.Fatalf("unknown: %v %v", found, err)
+	}
+	if found, err := a.Users.Rekey(ctx, "old", "new", rec); err != nil || !found {
+		t.Fatalf("rekey: %v %v", found, err)
+	}
+	if got := must(a.Users.FindBySub(ctx, "new")); got == nil || got.ID != p.ID {
+		t.Fatalf("after: %+v", got)
+	}
+	if must(a.Users.FindBySub(ctx, "old")) != nil || must(a.Users.FindBySub(ctx, "other")).ID != other.ID || must(a.Users.FindBySub(ctx, "svc-bot")).ID != svc.ID {
+		t.Fatal("another row changed")
 	}
 }

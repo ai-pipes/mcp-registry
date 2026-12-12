@@ -80,6 +80,31 @@ describe('AuditPage', () => {
     expect(cells[1]?.[via]).toBe('—');
   });
 
+  it("reads records made through an MCP client's OAuth sign-in and through SCIM", async () => {
+    serve(() =>
+      HttpResponse.json([
+        entry('2', { action: 'user.create', via: 'scim' }),
+        entry('1', { action: 'oauth.grant', via: 'oauth' }),
+      ]),
+    );
+    renderWithApp(<AuditPage />, { route: '/admin/audit' });
+    const table = within(await screen.findByRole('table'));
+    const via = table
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent)
+      .indexOf('Via');
+    const cells = table
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((c) => c.textContent),
+      );
+    expect(cells[0]?.[via]).toBe('SCIM');
+    expect(cells[1]?.[via]).toBe('MCP client (OAuth)');
+  });
+
   it('shows the request id of a row in its tooltip', async () => {
     serve(() => HttpResponse.json([entry('2', { requestId: 'req-7f3a' })]));
     const { user } = renderWithApp(<AuditPage />, { route: '/admin/audit' });

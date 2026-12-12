@@ -72,9 +72,13 @@ func wantKind(t *testing.T, err error, kind kernel.UpstreamErrorKind) *kernel.Up
 func TestListToolsOnePage(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools = rawTools(3) })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
+	}
+	if listed.Protocol == "" || listed.Dropped != nil {
+		t.Fatalf("protocol = %q, dropped = %v", listed.Protocol, listed.Dropped)
 	}
 	if len(got) != 3 || got[0].Name != "tool_0" || got[2].Name != "tool_2" {
 		t.Fatalf("tools = %+v", got)
@@ -93,7 +97,8 @@ func TestListToolsOnePage(t *testing.T) {
 func TestListToolsFollowsEveryPage(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools, c.pageSize = rawTools(7), 3 })
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +115,9 @@ func TestListToolsFollowsEveryPage(t *testing.T) {
 	}
 }
 
-// The exact exchange of one successful ListTools and one CallTool: the session is initialised,
-// the notification follows, no standalone GET stream is opened.
+// The exact exchange of one successful ListTools and one CallTool with a legacy upstream: the era
+// probe, then the session is initialised, the notification follows, no standalone GET stream is
+// opened.
 func TestRequestSequence(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.tools = rawTools(1) })
@@ -119,15 +125,15 @@ func TestRequestSequence(t *testing.T) {
 	if _, err := c.ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"POST initialize", "POST notifications/initialized", "POST tools/list"}
+	want := []string{"POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/list"}
 	if got := f.methods(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("ListTools sent %v, want %v", got, want)
 	}
 	f2 := newFake(t)
-	if _, err := c.CallTool(context.Background(), target(f2), "tool_0", json.RawMessage(`{"a":"b"}`)); err != nil {
+	if _, err := callTool(context.Background(), c, target(f2), "tool_0", nil, json.RawMessage(`{"a":"b"}`)); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"POST initialize", "POST notifications/initialized", "POST tools/call"}
+	want = []string{"POST server/discover", "POST initialize", "POST notifications/initialized", "POST tools/call"}
 	if got := f2.methods(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("CallTool sent %v, want %v", got, want)
 	}
@@ -139,7 +145,7 @@ func TestHandshakeParameters(t *testing.T) {
 	if _, err := newClient().ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
-	reqs := f.requests()
+	reqs := f.requests()[1:] // after the era probe
 	var init struct {
 		Params struct {
 			ProtocolVersion string          `json:"protocolVersion"`
@@ -191,7 +197,8 @@ func TestToolFieldsAreKeptAsSent(t *testing.T) {
 			json.RawMessage(`{"name":"c","title":"","description":"","inputSchema":{"type":"object"},"outputSchema":{},"annotations":{}}`),
 		}
 	})
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +232,8 @@ func TestAnnotationsKeepOnlyTheKnownKeys(t *testing.T) {
 	f.set(func(c *cfg) {
 		c.tools = []json.RawMessage{json.RawMessage(`{"name":"a","inputSchema":{"type":"object"},"annotations":{"openWorldHint":false,"vendorHint":"x","title":"T","destructiveHint":true}}`)}
 	})
-	got, err := newClient().ListTools(context.Background(), target(f))
+	listed, err := newClient().ListTools(context.Background(), target(f))
+	got := listed.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,11 +269,12 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.tools, c.pageSize, c.sse = rawTools(4), 2, sse })
-			got, err := newClient().ListTools(context.Background(), target(f))
+			listed, err := newClient().ListTools(context.Background(), target(f))
+			got := listed.Tools
 			if err != nil || len(got) != 4 {
 				t.Fatalf("ListTools: %v, %d tools", err, len(got))
 			}
-			res, err := newClient().CallTool(context.Background(), target(f), "tool_0", json.RawMessage(`{"a":1}`))
+			res, err := callTool(context.Background(), newClient(), target(f), "tool_0", nil, json.RawMessage(`{"a":1}`))
 			if err != nil || !strings.Contains(string(res), `"content"`) {
 				t.Fatalf("CallTool: %v %s", err, res)
 			}
@@ -276,7 +285,7 @@ func TestSSEAndPlainJSONAreBothUnderstood(t *testing.T) {
 func TestServerToClientRequestIsAnsweredNotFound(t *testing.T) {
 	f := newFake(t)
 	f.set(func(c *cfg) { c.sse, c.serverReqs = true, 1 })
-	if _, err := newClient().CallTool(context.Background(), target(f), "t", nil); err != nil {
+	if _, err := callTool(context.Background(), newClient(), target(f), "t", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var answered bool
@@ -299,7 +308,7 @@ func TestCallToolReturnsTheResultUnchanged(t *testing.T) {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			f := newFake(t)
 			f.set(func(c *cfg) { c.callResult, c.sse = json.RawMessage(result), sse })
-			got, err := newClient().CallTool(context.Background(), target(f), "tool_1", json.RawMessage(`{"a":"b"}`))
+			got, err := callTool(context.Background(), newClient(), target(f), "tool_1", nil, json.RawMessage(`{"a":"b"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +332,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 			if tc.args != "" {
 				args = json.RawMessage(tc.args)
 			}
-			if _, err := newClient().CallTool(context.Background(), target(f), "a.b.c", args); err != nil {
+			if _, err := callTool(context.Background(), newClient(), target(f), "a.b.c", nil, args); err != nil {
 				t.Fatal(err)
 			}
 			var p struct {
@@ -345,7 +354,7 @@ func TestCallToolSendsTheArgumentsRaw(t *testing.T) {
 
 func TestInvalidArgumentsJSONIsNotSentAndNotAnUpstreamError(t *testing.T) {
 	f := newFake(t)
-	_, err := newClient().CallTool(context.Background(), target(f), "t", json.RawMessage(`{"a":`))
+	_, err := callTool(context.Background(), newClient(), target(f), "t", nil, json.RawMessage(`{"a":`))
 	if err == nil {
 		t.Fatal("want an error")
 	}
@@ -363,11 +372,13 @@ func TestTargetHeadersAreOnEveryRequest(t *testing.T) {
 	if _, err := newClient().ListTools(context.Background(), target(f)); err != nil {
 		t.Fatal(err)
 	}
+	if d := deletesOf(t, f, 1); len(d) != 1 || d[0].Header.Get("Mcp-Session-Id") != "sess-1" {
+		t.Fatalf("the session is ended with one DELETE: %v", f.methods())
+	}
 	reqs := f.requests()
 	if len(reqs) < 5 {
 		t.Fatalf("too few requests to be a test: %v", f.methods())
 	}
-	var deletes int
 	for _, r := range reqs {
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-1" {
 			t.Errorf("%s %s: Authorization = %q", r.HTTP, r.RPC, got)
@@ -375,12 +386,6 @@ func TestTargetHeadersAreOnEveryRequest(t *testing.T) {
 		if got := r.Header.Get("X-Extra"); got != "yes" {
 			t.Errorf("%s %s: X-Extra = %q", r.HTTP, r.RPC, got)
 		}
-		if r.HTTP == http.MethodDelete {
-			deletes++
-		}
-	}
-	if deletes != 0 {
-		t.Errorf("no DELETE is ever sent, got %d: %v", deletes, f.methods())
 	}
 }
 
@@ -436,8 +441,14 @@ func TestConcurrentOperationsKeepTheirOwnCredentials(t *testing.T) {
 		t.Fatalf("saw %d distinct tokens, want 16: %v", len(perToken), perToken)
 	}
 	for tok, n := range perToken {
-		if n != 5 { // initialize, initialized, three pages
-			t.Errorf("%s sent %d requests, want 5", tok, n)
+		if n != 6 { // the era probe, initialize, initialized, three pages
+			t.Errorf("%s sent %d requests, want 6", tok, n)
 		}
 	}
+}
+
+// callTool is a classic tools/call through c (no capabilities, no retry fields): the result only.
+func callTool(ctx context.Context, c *Client, t kernel.UpstreamTarget, name string, schema, args json.RawMessage) (kernel.UpstreamCallResult, error) {
+	a, err := c.CallTool(ctx, t, kernel.UpstreamCall{Name: name, InputSchema: schema, Arguments: args})
+	return a.Result, err
 }

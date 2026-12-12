@@ -16,11 +16,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/compat/harness"
@@ -55,6 +58,10 @@ func TestMCPOAuth(t *testing.T) {
 			"scopes_supported":                               []any{"mcp"},
 			"authorization_response_iss_parameter_supported": true,
 		}
+		if s.Fixed(harness.DevMCP2026) {
+			// Client ID Metadata Documents (MCP 2026-07-28), MCP_OAUTH_CIMD=on by default.
+			as["client_id_metadata_document_supported"] = true
+		}
 		for _, c := range []struct {
 			path string
 			want map[string]any
@@ -75,6 +82,50 @@ func TestMCPOAuth(t *testing.T) {
 		// The challenge of /mcp points at the first document.
 		if r := oauthToolsList(t, s, ""); r.Status != 401 || r.Header.Get("Www-Authenticate") != mcpChallenge(s, "", "") {
 			t.Errorf("/mcp without a token: %d %q", r.Status, r.Header.Get("Www-Authenticate"))
+		}
+	})
+
+	// A client_id that is the URL of a metadata document on an address of the gateway's own network
+	// (host.docker.internal, a private address): the reference knows no such client, the image under
+	// test refuses to fetch it (netguard, whatever UPSTREAM_DENY_PRIVATE says). Both answer the error
+	// page, neither connects to the address, neither stores a client.
+	t.Run("a metadata-document client on a private address", func(t *testing.T) {
+		// Every interface, as the fakes listen on Linux: the container reaches the test process
+		// through host.docker.internal.
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var accepted atomic.Int32
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				accepted.Add(1)
+				_ = c.Close()
+			}
+		}()
+		t.Cleanup(func() { _ = ln.Close() })
+		port := ln.Addr().(*net.TCPAddr).Port
+		docURL := "https://host.docker.internal:" + strconv.Itoa(port) + "/oauth/client.json"
+		q := url.Values{
+			"response_type": {"code"}, "client_id": {docURL}, "redirect_uri": {oauthRedirectPort}, "state": {"st-cimd"},
+			"code_challenge": {oauthChallenge(oauthVerifier)}, "code_challenge_method": {"S256"}, "scope": {"mcp"},
+		}
+		r := s.Anonymous().Do(t, "GET", "/oauth/authorize?"+q.Encode(), nil, "Accept: text/html")
+		if r.Status != 302 || r.Header.Get("Location") != "/consent/error?code=invalid_client" {
+			t.Errorf("GET /oauth/authorize: %d %q", r.Status, r.Header.Get("Location"))
+		}
+		if n := accepted.Load(); n != 0 {
+			t.Errorf("the gateway connected to the private address %d time(s)", n)
+		}
+		if s.Fixed(harness.DevMCP2026) { // 2.4.0 has no metadata_url column (0024)
+			var stored int
+			if err := s.DB.QueryRow(t.Context(), `select count(*) from identity.oauth_clients where metadata_url = $1`, docURL).Scan(&stored); err != nil || stored != 0 {
+				t.Errorf("stored clients of the document: %d %v", stored, err)
+			}
 		}
 	})
 

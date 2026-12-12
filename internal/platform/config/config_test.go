@@ -784,6 +784,64 @@ func TestMCPOAuthSetting(t *testing.T) {
 	}
 }
 
+func TestMCPOAuthCIMD(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.MCPOAuthCIMD != "on" {
+		t.Fatalf("default: %v %q", err, c.MCPOAuthCIMD)
+	}
+	for _, v := range []string{"on", "off"} {
+		if c, err = config.Load(baseEnv(t).with("MCP_OAUTH_CIMD", v), noFiles); err != nil || c.MCPOAuthCIMD != v {
+			t.Fatalf("%s: %v %q", v, err, c.MCPOAuthCIMD)
+		}
+	}
+	// It means nothing while MCP_OAUTH is off, and is no error then.
+	if _, err = config.Load(baseEnv(t).with("MCP_OAUTH", "off").with("MCP_OAUTH_CIMD", "on"), noFiles); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"On", "auto", "true", " on"} {
+		_, err = config.Load(baseEnv(t).with("MCP_OAUTH_CIMD", v), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "MCP_OAUTH_CIMD: must be on or off") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+// UPSTREAM_WATCH (design Part H) is exactly on or off; unset or empty is on.
+func TestUpstreamWatch(t *testing.T) {
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || !c.UpstreamWatch {
+		t.Fatalf("default: %v %v", err, c.UpstreamWatch)
+	}
+	for v, want := range map[string]bool{"": true, "on": true, "off": false} {
+		if c, err = config.Load(baseEnv(t).with("UPSTREAM_WATCH", v), noFiles); err != nil || c.UpstreamWatch != want {
+			t.Fatalf("%q: %v %v", v, err, c.UpstreamWatch)
+		}
+	}
+	for _, v := range []string{"On", "OFF", "true", "auto", " on"} {
+		_, err = config.Load(baseEnv(t).with("UPSTREAM_WATCH", v), noFiles)
+		if err == nil || !strings.Contains(err.Error(), "UPSTREAM_WATCH: must be on or off") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+func TestOIDCSubjectClaim(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{{"", "sub"}, {"  ", "sub"}, {"oid", "oid"}, {" oid ", "oid"}} {
+		e := baseEnv(t)
+		if tc.value != "" {
+			e = e.with("OIDC_SUBJECT_CLAIM", tc.value)
+		}
+		c, err := config.Load(e, noFiles)
+		if err != nil || c.OIDCSubjectClaim != tc.want {
+			t.Errorf("%q: %v %q", tc.value, err, c.OIDCSubjectClaim)
+		}
+	}
+	c, err := config.Load(baseEnv(t).with("OIDC_SUBJECT_CLAIM", ""), noFiles)
+	if err != nil || c.OIDCSubjectClaim != "sub" {
+		t.Errorf("set empty: %v %q", err, c.OIDCSubjectClaim)
+	}
+}
+
 func TestOAuthMaxSessionDays(t *testing.T) {
 	for _, tc := range []struct {
 		value string

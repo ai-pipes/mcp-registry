@@ -20,10 +20,12 @@ import (
 //   - the workflow grants contents: read and nothing else; its triggers are exactly push (only
 //     tags: ['v*']), workflow_dispatch and pull_request (no pull_request_target, workflow_call,
 //     workflow_run, schedule or anything else that could run it with other privileges or inputs);
-//   - only the publishing jobs (push-digest, publish) have a write permission: packages: write for
-//     both, and id-token: write and attestations: write (the OIDC token Sigstore certifies, the
-//     attestations GitHub stores) for publish alone; each of them runs only if the event is a push
-//     of a tag and needs the test job; every other job has no permissions key or contents: read
+//   - only the publishing jobs (push-digest, publish, github-release) have a write permission:
+//     packages: write for push-digest and publish, id-token: write and attestations: write (the
+//     OIDC token Sigstore certifies, the attestations GitHub stores) for publish alone, and
+//     contents: write (the GitHub Release) for github-release alone, which needs publish and builds,
+//     pushes and signs nothing; each of them runs only if the event is a push of a tag and needs
+//     the test job; every other job has no permissions key or contents: read
 //     (scopes set to none allowed);
 //   - publish signs (cosign, keyless), attests the build provenance and attests an SPDX SBOM of the
 //     one list digest its tag check recorded, after that check, and verifies them; nothing outside
@@ -53,14 +55,16 @@ import (
 
 const releaseWorkflowPath = "../.github/workflows/release.yml"
 
-// publishingJobs are the only jobs that may hold packages: write.
-var publishingJobs = []string{"push-digest", "publish"}
+// publishingJobs are the only jobs that may hold a write permission or read the workflow token.
+var publishingJobs = []string{"push-digest", "publish", "github-release"}
 
 // writeScopes are the write permissions each publishing job may hold: both push, only publish signs
 // and attests (id-token mints the OIDC token Sigstore certifies, attestations stores them at GitHub).
 var writeScopes = map[string][]string{
 	"push-digest": {"packages"},
 	"publish":     {"attestations", "id-token", "packages"},
+	// github-release writes the tag's GitHub Release, and nothing else.
+	"github-release": {"contents"},
 }
 
 // nativeRunners pairs each platform with the GitHub-hosted runner of that architecture.
@@ -738,6 +742,55 @@ func TestOnlyPublishPushesTheChart(t *testing.T) {
 	}
 }
 
+// releaseJob is the one job that writes the GitHub Release.
+const releaseJob = "github-release"
+
+// githubReleaseProblems: github-release runs after publish (both images out), holds contents: write
+// and nothing else, writes the notes with scripts/release-notes.mjs, creates the release or edits
+// the one a previous run of the tag created, and builds, pushes, signs and attests nothing.
+func githubReleaseProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	job, ok := jobs[releaseJob].(map[string]any)
+	if !ok {
+		return []string{"release.yml has no " + releaseJob + " job"}
+	}
+	if needs := stringList(job["needs"]); !slices.Contains(needs, "test") || !slices.Contains(needs, "publish") {
+		add("job %s needs %v, want test and publish (the release follows both published images)", releaseJob, needs)
+	}
+	if perms, _ := job["permissions"].(map[string]any); len(perms) != 1 || perms["contents"] != "write" {
+		add("job %s has permissions %v, want exactly contents: write", releaseJob, job["permissions"])
+	}
+	var runs strings.Builder
+	for _, step := range stepsOf(job) {
+		uses, _ := step["uses"].(string)
+		for _, banned := range []string{"docker/", "sigstore/", "azure/setup-helm", "actions/attest", "anchore/"} {
+			if strings.HasPrefix(uses, banned) {
+				add("job %s uses %s: it builds, pushes, signs and attests nothing", releaseJob, uses)
+			}
+		}
+		run, _ := step["run"].(string)
+		for _, banned := range []string{"docker ", "cosign", "helm "} {
+			if strings.Contains(run, banned) {
+				add("job %s runs %q: it builds, pushes, signs and attests nothing", releaseJob, strings.TrimSpace(banned))
+			}
+		}
+		runs.WriteString(run)
+	}
+	for _, want := range []string{"scripts/release-notes.mjs", "gh release create", "gh release edit"} {
+		if !strings.Contains(runs.String(), want) {
+			add("job %s never runs %q (notes from the changelog; create the release, or edit it when a re-run finds it)", releaseJob, want)
+		}
+	}
+	return problems
+}
+
+func TestGitHubReleaseOnlyWritesContents(t *testing.T) {
+	if problems := githubReleaseProblems(releaseJobs(t)); len(problems) > 0 {
+		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
+	}
+}
+
 func TestEveryLegScansTheImage(t *testing.T) {
 	if problems := scanProblems(releaseJobs(t)); len(problems) > 0 {
 		t.Errorf("%s:\n  %s", releaseWorkflowPath, strings.Join(problems, "\n  "))
@@ -808,6 +861,24 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 			old:    "  assemble:\n    needs: test\n",
 			new:    "  assemble:\n    needs: test\n    permissions:\n      id-token: write\n",
 			reason: "job assemble has permission id-token: write",
+		},
+		{
+			name:   "github-release gets packages: write",
+			old:    "    permissions:\n      contents: write\n",
+			new:    "    permissions:\n      contents: write\n      packages: write\n",
+			reason: "job github-release has permission packages: write; its write permissions are at most [contents]",
+		},
+		{
+			name:   "github-release runs on every event",
+			old:    "  github-release:\n    needs: [test, publish]\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n",
+			new:    "  github-release:\n    needs: [test, publish]\n",
+			reason: "job github-release runs if",
+		},
+		{
+			name:   "the test job gets contents: write",
+			old:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n",
+			new:    "  test:\n    name: test (${{ matrix.image }}, ${{ matrix.arch }})\n    permissions:\n      contents: write\n",
+			reason: "job test has permission contents: write",
 		},
 		{
 			name:   "publish gets contents: write",

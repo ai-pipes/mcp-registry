@@ -22,6 +22,13 @@ type userSummary struct {
 	Kind string `json:"kind"`
 	// Sub is the OIDC subject of a person, the svc-... name of a service account.
 	Sub string `json:"sub"`
+	// DirectoryManaged is whether the identity provider owns the person now (linked through SCIM,
+	// the directory mode on).
+	DirectoryManaged bool `json:"directoryManaged"`
+	// Linked is whether the person carries the directory's mark, whatever the mode.
+	Linked bool `json:"linked"`
+	// Blocked is whether an admin blocked a directory-managed person.
+	Blocked bool `json:"blocked"`
 }
 
 func userSummaryOf(u app.UserSummary) userSummary {
@@ -33,6 +40,7 @@ func userSummaryOf(u app.UserSummary) userSummary {
 		ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
 		Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
 		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
+		DirectoryManaged: u.DirectoryManaged, Linked: u.Linked, Blocked: u.Blocked,
 	}
 }
 
@@ -97,6 +105,24 @@ func (h *handlers) setDisabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := app.SetDisabled(r.Context(), h.d, app.SetDisabledInput{Principal: p, UserID: id, Disabled: disabled}); err != nil {
+		httpx.WriteDomainError(w, r, err)
+		return
+	}
+	noContent(w)
+}
+
+// unlinkUser takes a person back from the identity provider: the id (404), then the use case
+// (404 for an unknown or unlinked person).
+func (h *handlers) unlinkUser(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseID(w, r, "user")
+	if !ok {
+		return
+	}
+	if err := app.UnlinkDirectoryPerson(r.Context(), h.d, &p, id); err != nil {
 		httpx.WriteDomainError(w, r, err)
 		return
 	}

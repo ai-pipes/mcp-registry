@@ -39,6 +39,12 @@ func Run(ctx context.Context, ed Edition, args []string, env map[string]string, 
 	if len(args) > 0 && args[0] == "healthcheck" {
 		return healthcheck(ctx, args[1:], env, stderr)
 	}
+	// help, --help and -h: the usage of every command, before the configuration like --version
+	// (decided cli-own-usage). The edition's commands are listed too; its extensions are built from an
+	// empty environment, so a licence variable cannot refuse the help.
+	if len(args) > 0 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+		return help(ed, stdout, stderr)
+	}
 	// Like the TypeScript CLI, the configuration is read before the command is looked at.
 	cfg, err := config.Load(env, readTextFile)
 	if err != nil {
@@ -76,6 +82,26 @@ func Run(ctx context.Context, ed Edition, args []string, env map[string]string, 
 		Extensions:    extensions,
 		MigrationSets: ed.MigrationSets,
 	})
+}
+
+// help prints the usage of every command on stdout, exit 0; a failure to assemble it (a bug) is
+// exit 1 with its text, which names commands, never values.
+func help(ed Edition, stdout, stderr io.Writer) int {
+	var extensions []app.Extension
+	if ed.Extensions != nil {
+		var err error
+		if extensions, err = ed.Extensions(map[string]string{}); err != nil {
+			_, _ = fmt.Fprintln(stderr, "error: "+err.Error())
+			return 1
+		}
+	}
+	usage, err := app.HelpUsage(extensions)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "error: "+err.Error())
+		return 1
+	}
+	_, _ = io.WriteString(stdout, usage)
+	return 0
 }
 
 // Main runs the program for the process: the environment, the standard streams, the signals and

@@ -354,20 +354,20 @@ func TestSaveSyncState(t *testing.T) {
 	pool, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	clearOutbox(t, pool)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t1, ""), nil))
 	got := load(t, r, "gitea")
 	if got.Name() != "Gitea" || got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil ||
 		got.SyncUserID() == nil || *got.SyncUserID() != adminA || !got.UpdatedAt().Equal(t0) || got.Version() != 0 {
 		t.Fatalf("%+v", got)
 	}
 	// a later failure and a scheduler success keep the admin
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureNeedsConnection, t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureNeedsConnection), t2), nil))
 	got = load(t, r, "gitea")
 	if got.LastSyncAt() == nil || !got.LastSyncAt().Equal(t2) || got.LastSyncError() == nil ||
 		*got.LastSyncError() != "An administrator needs to connect this server" || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, ""), nil))
 	if got = load(t, r, "gitea"); got.LastSyncError() != nil || *got.SyncUserID() != adminA {
 		t.Fatalf("%+v", got)
 	}
@@ -382,15 +382,15 @@ func TestSaveSyncStateIgnoresAnOlderAttempt(t *testing.T) {
 	ctx := context.Background()
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1), nil))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0), nil))
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t0), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminB), t1, ""), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(strPtr(adminA), t0, ""), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t0), nil))
 	got := load(t, r, "gitea")
 	if !got.LastSyncAt().Equal(t1) || got.LastSyncError() != nil || *got.SyncUserID() != adminB {
 		t.Fatalf("%+v", got)
 	}
 	// an equal start is accepted
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, t1), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t1), nil))
 	if load(t, r, "gitea").LastSyncError() == nil {
 		t.Fatal("an equal start must be written")
 	}
@@ -401,10 +401,10 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 	_, r := setup(t)
 	create(t, r, newServer(t, "gitea"))
 	started := time.Date(2026, 10, 30, 10, 0, 0, 123456789, time.UTC)
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, started, ""), nil))
 	// the same instant again: with nanoseconds kept in one place and truncated in the other, this
 	// would look older than the stored value
-	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.FailureTimeout, started), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), started), nil))
 	got := load(t, r, "gitea")
 	if got.LastSyncError() == nil || !got.LastSyncAt().Equal(started.Truncate(time.Microsecond)) {
 		t.Fatalf("%v %v", got.LastSyncAt(), got.LastSyncError())
@@ -413,7 +413,7 @@ func TestSaveSyncStateStoresMicrosecondsSoTheGuardAgrees(t *testing.T) {
 
 func TestSaveSyncStateOfAnUnknownServerIsNotFound(t *testing.T) {
 	_, r := setup(t)
-	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0), nil), domain.CodeNotFound, `server "nope" not found`)
+	wantCode(t, r.Servers.SaveSyncState(context.Background(), "nope", domain.SyncSuccess(nil, t0, ""), nil), domain.CodeNotFound, `server "nope" not found`)
 }
 
 func TestReplaceSealedSecretIsCompareAndSetAndQuiet(t *testing.T) {
@@ -1191,5 +1191,105 @@ func TestAnUnlistedEventTypeRollsTheWholeChangeBack(t *testing.T) {
 	}
 	if rows := outboxRows(t, pool); len(rows) != 0 {
 		t.Fatalf("outbox rows after Save: %+v", rows)
+	}
+}
+
+func TestSaveSyncStateWritesTheProtocol(t *testing.T) {
+	ctx := context.Background()
+	_, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	if load(t, r, "gitea").ProtocolVersion() != nil {
+		t.Fatal("unknown at first")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2026-07-28"), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("success writes: %v", p)
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("failure keeps: %v", p)
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t0, "2025-11-25"), nil))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("an older attempt keeps: %v", p)
+	}
+	listed, err := r.Servers.List(ctx)
+	mustOK(t, err)
+	if p := listed[0].Server.ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("list: %v", p)
+	}
+}
+
+// Save writes the protocol only when the edit cleared it (a URL change); any other edit keeps
+// what a sync stored, also one that committed after the edit's read.
+func TestSaveClearsTheProtocolOnlyWithAURLChange(t *testing.T) {
+	ctx := context.Background()
+	_, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2025-11-25"), nil))
+	s := load(t, r, "gitea")
+	// a sync after the read: another edit must not write the stale value back
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, "2026-07-28"), nil))
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if p := load(t, r, "gitea").ProtocolVersion(); p == nil || *p != "2026-07-28" {
+		t.Fatalf("another edit keeps the stored version: %v", p)
+	}
+	s = load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if p := load(t, r, "gitea").ProtocolVersion(); p != nil {
+		t.Fatalf("a URL change clears it: %v", *p)
+	}
+}
+
+// tools_list_changed is written with the protocol by a success, kept by a failure and an older
+// attempt, read by FindBySlug and List, and cleared with the protocol by a URL change.
+func TestSaveSyncStateWritesListChanged(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	if load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("unknown at first")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t1, "2026-07-28").WithListChanged(true), nil))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a success writes it")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncFailureRecord(domain.Problem(domain.FailureTimeout), t2), nil))
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t0, "2025-11-25").WithListChanged(false), nil))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a failure and an older attempt keep it")
+	}
+	listed, err := r.Servers.List(ctx)
+	mustOK(t, err)
+	if !listed[0].Server.ToolsListChanged() {
+		t.Fatal("List reads it")
+	}
+	s := load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Gitea 2")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if !load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("another edit keeps it")
+	}
+	s = load(t, r, "gitea")
+	if _, err := s.Update(domain.Changes{URL: domain.Some("https://other.example.com/mcp")}, t2); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, save(t, r, s))
+	if load(t, r, "gitea").ToolsListChanged() {
+		t.Fatal("a URL change clears it")
+	}
+	mustOK(t, r.Servers.SaveSyncState(ctx, "gitea", domain.SyncSuccess(nil, t2, "2025-11-25").WithListChanged(false), nil))
+	var stored *bool
+	mustOK(t, pool.QueryRow(ctx, `select tools_list_changed from catalog.servers where slug = 'gitea'`).Scan(&stored))
+	if stored == nil || *stored {
+		t.Fatalf("false stored as false: %v", stored)
 	}
 }

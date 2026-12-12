@@ -16,6 +16,16 @@ export const AuthorizationView = z.object({
   /** Host (and port) of the address the browser returns to. */
   redirectHost: z.string(),
   scope: z.string(),
+  /**
+   * Host (and port) of the client's metadata document URL when its client_id is that URL (Client
+   * ID Metadata Documents); null for a registered client. Optional: 2.4.0 does not send it.
+   */
+  clientHost: z.string().nullable().optional(),
+  /**
+   * True when such a client's browser returns to a loopback address: the code goes to an app on
+   * the person's computer, which `clientHost` does not vouch for. Optional: 2.4.0 does not send it.
+   */
+  loopbackRedirect: z.boolean().optional(),
 });
 export type AuthorizationView = z.infer<typeof AuthorizationView>;
 

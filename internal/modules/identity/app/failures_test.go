@@ -35,6 +35,13 @@ func (r faultyUsers) FindByID(c context.Context, id string) (*domain.User, error
 	return r.UserRepository.FindByID(c, id)
 }
 
+func (r faultyUsers) FindByIDs(c context.Context, ids []string) ([]domain.User, error) {
+	if err := r.f.at("users.FindByIDs"); err != nil {
+		return nil, err
+	}
+	return r.UserRepository.FindByIDs(c, ids)
+}
+
 func (r faultyUsers) FindBySub(c context.Context, s string) (*domain.User, error) {
 	if err := r.f.at("users.FindBySub"); err != nil {
 		return nil, err
@@ -70,11 +77,11 @@ func (r faultyUsers) List(c context.Context) ([]domain.User, error) {
 	return r.UserRepository.List(c)
 }
 
-func (r faultyUsers) SetDisabled(c context.Context, id string, d bool, a []kernel.AuditEntry) (bool, error) {
+func (r faultyUsers) SetDisabled(c context.Context, id string, d, mode bool, a []kernel.AuditEntry) (bool, error) {
 	if err := r.f.at("users.SetDisabled"); err != nil {
 		return false, err
 	}
-	return r.UserRepository.SetDisabled(c, id, d, a)
+	return r.UserRepository.SetDisabled(c, id, d, mode, a)
 }
 
 func (r faultyUsers) SetGroups(c context.Context, id string, groups []string, a []kernel.AuditEntry) (bool, error) {
