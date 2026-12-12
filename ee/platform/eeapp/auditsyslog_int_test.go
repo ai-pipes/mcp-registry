@@ -81,8 +81,9 @@ func (r *tcpSyslog) state() (seqs []int64, conns int) {
 
 // A syslog receiver that is down fails the batch (transport, the position stays, one warn); once
 // it listens the batch is delivered after the back-off. A receiver that closes the kept connection
-// between batches costs nothing: the next batch goes on a new connection. Every record arrives
-// once, in chain order.
+// between batches loses nothing: the next batch goes on a new connection after the records not yet
+// confirmed (written less than SyslogConfirmAfter before), which arrive twice, with one warn. Every
+// record arrives, in chain order on each connection.
 func TestASyslogReceiverDownOrReconnectingLosesNothing(t *testing.T) {
 	pool := eeDatabase(t)
 	probe, err := net.Listen("tcp", "localhost:0")
@@ -131,11 +132,15 @@ func TestASyslogReceiverDownOrReconnectingLosesNothing(t *testing.T) {
 	runJob(t, m, jobAuditSeal)
 	runJob(t, m, "audit-export-syslog")
 	all := chainSeqs(t, pool, 0)
-	waitFor(t, 5*time.Second, func() bool { got, _ := recv.state(); return len(got) == len(all) }, logs.String)
-	if got, conns := recv.state(); !slices.Equal(got, all) || conns != 2 {
-		t.Fatalf("received %v over %d connections, chain %v", got, conns, all)
+	want := append(slices.Clone(sealed), all...) // the unconfirmed first batch again, then the rest
+	waitFor(t, 5*time.Second, func() bool { got, _ := recv.state(); return len(got) == len(want) }, logs.String)
+	if got, conns := recv.state(); !slices.Equal(got, want) || conns != 2 {
+		t.Fatalf("received %v over %d connections, want %v", got, conns, want)
 	}
 	log := logs.String()
+	if !strings.Contains(log, `unconfirmed records sent again","records":3`) {
+		t.Fatalf("%s", log)
+	}
 	if strings.Count(log, "audit export: syslog failing") != 1 || !strings.Contains(log, `"reason":"transport"`) ||
 		strings.Count(log, "audit export: syslog recovered") != 1 {
 		t.Fatalf("%s", log)

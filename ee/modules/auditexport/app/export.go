@@ -12,10 +12,15 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
-// ExportBatch is the most records one send carries; ExportPassesPerRun bounds one job run.
+// ExportBatch is the most records one send carries. One job run sends batch after batch while the
+// sink is behind, for at most ExportRunBudget (the job runs every 2 s), and ExportPassesPerRun
+// bounds it besides (a clock that does not move: the tests'). A fixed 20 passes per run capped a
+// sink at 1000 records a second (load test of 2026-12-12: a backlog of 60 000 records at 2000 a
+// second, a million records took 17 minutes).
 const (
 	ExportBatch        = 100
-	ExportPassesPerRun = 20
+	ExportRunBudget    = 1500 * time.Millisecond
+	ExportPassesPerRun = 1000
 )
 
 // Audit actions of the sinks (no data write goes with them: Audit.Record).
@@ -77,13 +82,15 @@ func (s *SinkStreaks) reset(name string) {
 	delete(s.m, name)
 }
 
-// Deliver is one job run of a sink: passes until one sends less than a batch (or the bound).
+// Deliver is one job run of a sink: passes until one sends less than a batch, ExportRunBudget has
+// passed on d.Clock, or ExportPassesPerRun passes were made.
 func Deliver(ctx context.Context, d Deps, s Sender) (int, error) {
 	total := 0
+	end := d.Clock.Now().Add(ExportRunBudget)
 	for range ExportPassesPerRun {
 		n, err := DeliverPass(ctx, d, s)
 		total += n
-		if err != nil || n < ExportBatch {
+		if err != nil || n < ExportBatch || !d.Clock.Now().Before(end) {
 			return total, err
 		}
 	}

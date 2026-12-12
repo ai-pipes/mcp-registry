@@ -390,7 +390,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		var closers []func(context.Context) error
 		if s.syslogAddress != "" {
-			snd, closer := syslogSender(s, hostname())
+			snd, closer := syslogSender(s, hostname(), logger)
 			senders, closers = append(senders, snd), append(closers, closer)
 		}
 		if s.stdout {
@@ -483,9 +483,10 @@ func webhookSender(s auditSettings, clock kernel.Clock) auditapp.Sender {
 	})
 }
 
-// syslogSender is the syslog sink of s, whose messages name host, and the closer of its connection.
-func syslogSender(s auditSettings, host string) (auditapp.Sender, func(context.Context) error) {
-	cfg := auditinfra.SyslogConfig{Address: s.syslogAddress, Hostname: host}
+// syslogSender is the syslog sink of s, whose messages name host, and the closer of its connection;
+// logger takes its resend warnings.
+func syslogSender(s auditSettings, host string, logger *slog.Logger) (auditapp.Sender, func(context.Context) error) {
+	cfg := auditinfra.SyslogConfig{Address: s.syslogAddress, Hostname: host, Logger: logger}
 	if s.syslogTLS {
 		cfg.TLS = s.syslogClient
 	}

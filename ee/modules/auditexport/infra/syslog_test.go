@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"strconv"
@@ -235,7 +236,8 @@ func TestSyslogResendsABatchAfterTheReceiverDropsIt(t *testing.T) {
 }
 
 // A receiver that closed the kept connection between batches is noticed before writing: the next
-// batch goes on a new connection, nothing is lost.
+// batch goes on a new connection after the unconfirmed one, which comes twice; nothing is lost, and
+// one warn names the records written again.
 func TestSyslogReconnectsWhenTheReceiverClosedBetweenBatches(t *testing.T) {
 	rcv := newSyslogReceiver(t, func(conn int) int {
 		if conn == 0 {
@@ -243,7 +245,8 @@ func TestSyslogReconnectsWhenTheReceiverClosedBetweenBatches(t *testing.T) {
 		}
 		return -1
 	})
-	s := syslogSink(rcv.addr())
+	var logs bytes.Buffer
+	s := NewSyslogSink(SyslogConfig{Address: rcv.addr(), Hostname: "gw-1", Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	defer func() { _ = s.Close(context.Background()) }()
 	if err := s.Send(context.Background(), [][]byte{[]byte(recA)}); err != nil {
 		t.Fatal(err)
@@ -253,9 +256,90 @@ func TestSyslogReconnectsWhenTheReceiverClosedBetweenBatches(t *testing.T) {
 	if err := s.Send(context.Background(), [][]byte{[]byte(recB)}); err != nil {
 		t.Fatal(err)
 	}
-	frames := rcv.waitFrames(t, 2)
-	if len(frames) != 2 || !strings.HasSuffix(frames[1], recB) {
+	frames := rcv.waitFrames(t, 3)
+	if len(frames) != 3 || !strings.HasSuffix(frames[0], recA) || !strings.HasSuffix(frames[1], recA) || !strings.HasSuffix(frames[2], recB) {
 		t.Fatalf("%q", frames)
+	}
+	if !strings.Contains(logs.String(), "syslog receiver closed the connection; unconfirmed records sent again") ||
+		!strings.Contains(logs.String(), "records=1") {
+		t.Fatalf("%s", logs.String())
+	}
+}
+
+// The load test's loss: the receiver reads part of a batch and drops the connection; the write had
+// already succeeded. The next batch writes the whole earlier one again first: every seq arrives.
+func TestSyslogAReceiverThatDropsMidBatchLosesNothing(t *testing.T) {
+	rcv := newSyslogReceiver(t, func(conn int) int {
+		if conn == 0 {
+			return 2
+		}
+		return -1
+	})
+	s := syslogSink(rcv.addr())
+	defer func() { _ = s.Close(context.Background()) }()
+	rec := func(seq int) []byte {
+		return []byte(`{"v":1,"seq":` + strconv.Itoa(seq) + `,"id":1,"at":"2026-12-08T01:02:03.000000Z","action":"a"}`)
+	}
+	if err := s.Send(context.Background(), [][]byte{rec(1), rec(2), rec(3)}); err != nil {
+		t.Fatal(err)
+	}
+	rcv.waitFrames(t, 2)
+	time.Sleep(50 * time.Millisecond)
+	if err := s.Send(context.Background(), [][]byte{rec(4), rec(5)}); err != nil {
+		t.Fatal(err)
+	}
+	frames := rcv.waitFrames(t, 7)
+	var seqs []string
+	for _, f := range frames {
+		i := strings.Index(f, `"seq":`)
+		seqs = append(seqs, f[i+6:i+7])
+	}
+	if strings.Join(seqs, "") != "1212345" {
+		t.Fatalf("%v", seqs)
+	}
+}
+
+// Frames the connection outlived by confirmAfter are confirmed: a later drop sends again only what
+// came after them.
+func TestSyslogConfirmedFramesAreNotSentAgain(t *testing.T) {
+	rcv := newSyslogReceiver(t, func(conn int) int {
+		if conn == 0 {
+			return 2
+		}
+		return -1
+	})
+	s := newSyslogSink(SyslogConfig{Address: rcv.addr()}, syslogSeams{confirmAfter: 20 * time.Millisecond})
+	defer func() { _ = s.Close(context.Background()) }()
+	for _, r := range []string{recA, recB} {
+		if err := s.Send(context.Background(), [][]byte{[]byte(r)}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	recC := strings.Replace(recB, `"seq":2`, `"seq":3`, 1)
+	if err := s.Send(context.Background(), [][]byte{[]byte(recC)}); err != nil {
+		t.Fatal(err)
+	}
+	frames := rcv.waitFrames(t, 4)
+	if len(frames) != 4 || !strings.HasSuffix(frames[0], recA) || !strings.HasSuffix(frames[1], recB) ||
+		!strings.HasSuffix(frames[2], recB) || !strings.HasSuffix(frames[3], recC) {
+		t.Fatalf("%q", frames)
+	}
+}
+
+// What is kept is bounded: past SyslogUnconfirmedMax the oldest frames go (the newest batch stays).
+func TestSyslogUnconfirmedIsBounded(t *testing.T) {
+	s := newSyslogSink(SyslogConfig{Address: "localhost:1"}, syslogSeams{})
+	big := make([]byte, SyslogUnconfirmedMax/2+1)
+	for range 3 {
+		s.keep(written{at: time.Now(), frames: big, records: 1}, false)
+	}
+	if len(s.unconfirmed) != 1 || s.pending != len(big) || s.unconfirmedRecords() != 1 {
+		t.Fatalf("%d %d", len(s.unconfirmed), s.pending)
+	}
+	s.confirm(time.Now().Add(SyslogConfirmAfter))
+	if len(s.unconfirmed) != 0 || s.pending != 0 {
+		t.Fatalf("%d %d", len(s.unconfirmed), s.pending)
 	}
 }
 

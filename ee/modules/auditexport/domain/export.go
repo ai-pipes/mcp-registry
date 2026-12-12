@@ -60,9 +60,11 @@ func appendString(b []byte, s *string) []byte {
 }
 
 // Back-off of a failing sink: BackoffBase after the first failure, doubling, at most BackoffMax.
+// The cap bounds how long a sink stays quiet after its receiver is back: with 5 minutes a webhook
+// down for 10 minutes delivered again only 218 s after it came back (load test of 2026-12-12).
 const (
 	BackoffBase = 2 * time.Second
-	BackoffMax  = 5 * time.Minute
+	BackoffMax  = time.Minute
 )
 
 // Backoff is how long a sink waits after its failures-th failure in a row (0 for none).

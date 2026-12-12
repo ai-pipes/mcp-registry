@@ -197,7 +197,7 @@ func TestSyslogOverTLSWithTheCAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender, closer := syslogSender(s, "gw-1")
+	sender, closer := syslogSender(s, "gw-1", nil)
 	defer func() { _ = closer(context.Background()) }()
 	at := time.Date(2026, 12, 8, 1, 2, 3, 456789000, time.UTC)
 	batch := [][]byte{
@@ -229,7 +229,7 @@ func TestSyslogOverTLSWithTheCAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	system, closeSystem := syslogSender(s, "gw-1")
+	system, closeSystem := syslogSender(s, "gw-1", nil)
 	defer func() { _ = closeSystem(context.Background()) }()
 	var se auditapp.SendError
 	if err := system.Send(context.Background(), batch); !errors.As(err, &se) || se.Reason != "tls" {

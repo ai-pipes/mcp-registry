@@ -137,6 +137,54 @@ func TestDeliverFromStartSendsFromTheAnchor(t *testing.T) {
 	}
 }
 
+// steppingClock moves by step on every reading.
+type steppingClock struct {
+	t    time.Time
+	step time.Duration
+}
+
+func (c *steppingClock) Now() time.Time {
+	c.t = c.t.Add(c.step)
+	return c.t
+}
+
+func TestDeliverRunsUntilLevelWithinItsBudget(t *testing.T) {
+	ctx := context.Background()
+	ids := make([]int64, 0, 3000)
+	for i := int64(1); i <= 3000; i++ {
+		ids = append(ids, i)
+	}
+	sealAll := func(d Deps, f *fakeLog, ids []int64) { // a pass seals at most SealBatch
+		for i := 0; i < len(ids); i += SealBatch {
+			sealed(t, d, f, ids[i:i+SealBatch]...)
+		}
+	}
+	// A clock that does not move: past the 20 passes of earlier releases, until level.
+	f := &fakeLog{}
+	d, _ := exportDeps(f, &movingClock{t: time.Now()}, &bytes.Buffer{})
+	d.ExportFromStart = true
+	sealAll(d, f, ids)
+	if n, err := Deliver(ctx, d, &fakeSender{name: "stdout"}); err != nil || n != 3000 {
+		t.Fatalf("%d %v", n, err)
+	}
+	// A clock that moves 200 ms a reading: the run ends once ExportRunBudget has passed.
+	f2 := &fakeLog{}
+	d2, _ := exportDeps(f2, &movingClock{t: time.Now()}, &bytes.Buffer{})
+	d2.ExportFromStart = true
+	sealAll(d2, f2, ids[:SealBatch])
+	d2.Clock = &steppingClock{t: time.Now(), step: 200 * time.Millisecond}
+	s := &fakeSender{name: "stdout"}
+	n, err := Deliver(ctx, d2, s)
+	if err != nil || n == 0 || n >= SealBatch || n%ExportBatch != 0 {
+		t.Fatalf("%d %v", n, err)
+	}
+	// One pass reads the clock twice (DeliverPass, then Deliver): 200 ms x 2 per pass, so the
+	// 1.5 s budget allows 4 passes.
+	if len(s.batches) != 4 {
+		t.Fatalf("%d batches", len(s.batches))
+	}
+}
+
 func TestDeliverNeverPassesTheHead(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeLog{}

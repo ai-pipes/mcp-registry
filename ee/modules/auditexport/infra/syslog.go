@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -25,6 +26,15 @@ const (
 	SyslogTimeout     = 10 * time.Second
 	SyslogUserTimeout = 30 * time.Second
 	syslogKeepAlive   = 30 * time.Second
+)
+
+// SyslogConfirmAfter is how long written frames stay unconfirmed: until a later batch finds the
+// connection still open at least this long after they were written, they are kept and written
+// again first on the next connection the sink opens. SyslogUnconfirmedMax bounds what is kept
+// (the oldest go first past it).
+const (
+	SyslogConfirmAfter   = 5 * time.Second
+	SyslogUnconfirmedMax = 8 << 20
 )
 
 // Syslog failure labels (stored and logged as the reason).
@@ -52,42 +62,60 @@ type SyslogTLS interface {
 }
 
 // SyslogConfig is the syslog sink's configuration: the receiver's host:port (AUDIT_SYSLOG_URL,
-// checked by the composition), the TLS client for tls:// (nil = plain tcp://) and the HOSTNAME of
-// the messages ("" = NILVALUE).
+// checked by the composition), the TLS client for tls:// (nil = plain tcp://), the HOSTNAME of
+// the messages ("" = NILVALUE) and the logger of a resend (nil = none).
 type SyslogConfig struct {
 	Address  string
 	TLS      SyslogTLS
 	Hostname string
+	Logger   *slog.Logger
 }
 
 // SyslogSink sends each record as one RFC 5424 message, RFC 6587 octet counting ("<len> <msg>"),
 // over one connection it keeps: TCP, or TLS (RFC 5425). The MSG is the export record byte for
 // byte (a receiver can recompute its hash), TIMESTAMP the record's at, MSGID its action (cut to
-// 32 printable ASCII characters). A batch counts as delivered once written without error: TCP
-// gives no application acknowledgement, so records written up to about SyslogUserTimeout (30 s)
-// before a silent network failure, or just before the receiver drops the connection, may be lost
-// (a connection the receiver closed is noticed before the next batch); the webhook, delivered on
-// the receiver's answer, has no such window. Any failure closes the connection and the next send
-// opens a new one. Labels: timeout (connect, handshake or the batch's write past SyslogTimeout),
+// 32 printable ASCII characters). A batch counts as delivered once written without error, but TCP
+// gives no application acknowledgement, so the sink keeps what it wrote as unconfirmed until a
+// later batch finds the connection still open SyslogConfirmAfter (5 s) after it, and writes the
+// unconfirmed frames again first on every new connection: a receiver that drops the connection
+// mid-batch (a restart, a crash) gets the rest again instead of losing it (load test of
+// 2026-12-12: up to 99 records lost per drop, no error anywhere), so records may come twice and the
+// receiver deduplicates by seq, as after any failure. A drop the sink notices before a batch logs
+// one warn naming the records written again. Still lost can be: records a receiver had not read
+// SyslogConfirmAfter after they were written when it drops the connection, the unconfirmed ones
+// when the process ends, and what a silent network failure takes before SyslogUserTimeout (30 s);
+// the webhook, delivered on the receiver's answer, has no such window. Any failure closes the
+// connection and the next send opens a new one. Labels: timeout (connect, handshake or the batch's write past SyslogTimeout),
 // tls (the TLS handshake failed, e.g. the certificate refused), tcp_public_address
 // (tcp:// to an address PlainTextAllowed rejects, as dialled after resolution), transport.
 type SyslogSink struct {
-	cfg     SyslogConfig
-	timeout time.Duration
-	dialer  *net.Dialer
+	cfg          SyslogConfig
+	timeout      time.Duration
+	confirmAfter time.Duration
+	dialer       *net.Dialer
 
-	mu   sync.Mutex
-	conn net.Conn
+	mu          sync.Mutex
+	conn        net.Conn
+	unconfirmed []written
+	pending     int // bytes in unconfirmed
+}
+
+// written is frames written on the kept connection at at, records of them, not yet confirmed.
+type written struct {
+	at      time.Time
+	frames  []byte
+	records int
 }
 
 // NewSyslogSink is the syslog sink of cfg.
 func NewSyslogSink(cfg SyslogConfig) *SyslogSink { return newSyslogSink(cfg, syslogSeams{}) }
 
-// syslogSeams are the tests' seams: a resolver (nil = the system's) and the timeout
-// (0 = SyslogTimeout).
+// syslogSeams are the tests' seams: a resolver (nil = the system's), the timeout
+// (0 = SyslogTimeout) and the confirmation delay (0 = SyslogConfirmAfter).
 type syslogSeams struct {
-	resolver *net.Resolver
-	timeout  time.Duration
+	resolver     *net.Resolver
+	timeout      time.Duration
+	confirmAfter time.Duration
 }
 
 // errSyslogPublic refuses a dial of a tcp:// syslog to a public address.
@@ -105,7 +133,11 @@ func newSyslogSink(cfg SyslogConfig, seams syslogSeams) *SyslogSink {
 		check = plainTextControl(errSyslogPublic)
 	}
 	dialer.Control = withUserTimeout(check)
-	return &SyslogSink{cfg: cfg, timeout: timeout, dialer: dialer}
+	confirmAfter := seams.confirmAfter
+	if confirmAfter == 0 {
+		confirmAfter = SyslogConfirmAfter
+	}
+	return &SyslogSink{cfg: cfg, timeout: timeout, confirmAfter: confirmAfter, dialer: dialer}
 }
 
 // withUserTimeout runs check (nil: none), then sets the socket's TCP_USER_TIMEOUT to
@@ -128,8 +160,9 @@ func withUserTimeout(check func(string, string, syscall.RawConn) error) func(str
 // Name is the sink's name.
 func (*SyslogSink) Name() string { return "syslog" }
 
-// Send writes the batch's frames on the kept connection (opened first when there is none); a
-// failure is an app.SendError with its label, or the caller's own cancellation.
+// Send writes the batch's frames on the kept connection (opened first when there is none, the
+// unconfirmed frames written first on it); a failure is an app.SendError with its label, or the
+// caller's own cancellation.
 func (s *SyslogSink) Send(ctx context.Context, batch [][]byte) error {
 	if len(batch) == 0 {
 		return nil
@@ -143,22 +176,38 @@ func (s *SyslogSink) Send(ctx context.Context, batch [][]byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn != nil && !connAlive(s.conn) {
-		s.drop()
+	if s.conn != nil {
+		if connAlive(s.conn) {
+			s.confirm(time.Now())
+		} else {
+			s.drop()
+			if n := s.unconfirmedRecords(); n > 0 && s.cfg.Logger != nil {
+				s.cfg.Logger.Warn("audit export: syslog receiver closed the connection; unconfirmed records sent again", "records", n)
+			}
+		}
 	}
-	if s.conn == nil {
+	payload := frames
+	fresh := s.conn == nil
+	if fresh {
 		c, err := s.open(ctx)
 		if err != nil {
 			return err
 		}
 		s.conn = c
+		payload = append(s.unconfirmedFrames(), frames...)
 	}
 	conn := s.conn
 	_ = conn.SetWriteDeadline(time.Now().Add(s.timeout))
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetWriteDeadline(time.Unix(1, 0)) })
-	_, err := conn.Write(frames)
+	_, err := conn.Write(payload)
 	stop()
 	if err == nil {
+		now := time.Now()
+		if fresh { // everything on this connection was written now
+			s.keep(written{at: now, frames: payload, records: s.unconfirmedRecords() + len(batch)}, true)
+		} else {
+			s.keep(written{at: now, frames: frames, records: len(batch)}, false)
+		}
 		return nil
 	}
 	s.drop()
@@ -198,6 +247,47 @@ func (s *SyslogSink) open(ctx context.Context) (net.Conn, error) {
 		return nil, app.SendError{Reason: failureLabel(err, syslogTLSFailed)}
 	}
 	return tc, nil
+}
+
+// confirm forgets the frames written at least confirmAfter before now: the connection was found
+// open after that.
+func (s *SyslogSink) confirm(now time.Time) {
+	i := 0
+	for i < len(s.unconfirmed) && now.Sub(s.unconfirmed[i].at) >= s.confirmAfter {
+		s.pending -= len(s.unconfirmed[i].frames)
+		i++
+	}
+	s.unconfirmed = s.unconfirmed[i:]
+}
+
+// keep records w as unconfirmed (replacing everything when all was written again), dropping the
+// oldest past SyslogUnconfirmedMax.
+func (s *SyslogSink) keep(w written, replace bool) {
+	if replace {
+		s.unconfirmed, s.pending = nil, 0
+	}
+	s.unconfirmed = append(s.unconfirmed, w)
+	s.pending += len(w.frames)
+	for len(s.unconfirmed) > 1 && s.pending > SyslogUnconfirmedMax {
+		s.pending -= len(s.unconfirmed[0].frames)
+		s.unconfirmed = s.unconfirmed[1:]
+	}
+}
+
+func (s *SyslogSink) unconfirmedFrames() []byte {
+	b := make([]byte, 0, s.pending)
+	for _, w := range s.unconfirmed {
+		b = append(b, w.frames...)
+	}
+	return b
+}
+
+func (s *SyslogSink) unconfirmedRecords() int {
+	n := 0
+	for _, w := range s.unconfirmed {
+		n += w.records
+	}
+	return n
 }
 
 // drop closes the kept connection; the next send opens a new one.

@@ -50,8 +50,8 @@ func TestExportRecordShape(t *testing.T) {
 
 func TestBackoff(t *testing.T) {
 	for n, want := range map[int]time.Duration{
-		-1: 0, 0: 0, 1: 2 * time.Second, 2: 4 * time.Second, 3: 8 * time.Second, 8: 256 * time.Second,
-		9: 5 * time.Minute, 10: 5 * time.Minute, 100: 5 * time.Minute, 1 << 30: 5 * time.Minute,
+		-1: 0, 0: 0, 1: 2 * time.Second, 2: 4 * time.Second, 3: 8 * time.Second, 5: 32 * time.Second,
+		6: time.Minute, 7: time.Minute, 100: time.Minute, 1 << 30: time.Minute,
 	} {
 		if got := Backoff(n); got != want {
 			t.Errorf("Backoff(%d) = %s, want %s", n, got, want)
