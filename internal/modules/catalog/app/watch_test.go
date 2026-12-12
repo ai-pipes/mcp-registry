@@ -650,3 +650,38 @@ func TestWatcherSurvivesAPanickingSync(t *testing.T) {
 	eventually(t, "the next sync", func() bool { return h.upstream.targetCount() == 2 })
 	h.noRecordQuotes(t, panicValue)
 }
+
+// A stream reopened after one that had been established syncs the server once (through the
+// debouncer): an upstream redeployed with other tools announces nothing about the change it made
+// while no stream was open. The first stream, and a reopen after streams that never came up, do not.
+func TestWatcherSyncsAfterAReopenedStreamComesBack(t *testing.T) {
+	h := newWatchHarness(t, "alpha")
+	h.upstream.tools = []kernel.UpstreamTool{utool("added")} // the redeployed upstream's new tool
+	h.run(t)
+	s := h.watcher.next(t)
+	s.establish() // the first stream: no sync
+	h.timers.reconcile(t)
+	if n := h.timers.count(domain.WatchDebounce); n != 1 { // the reconciling timer alone
+		t.Fatalf("%d timers of the window's length after the first stream", n)
+	}
+	s.finish(kernel.NewUpstreamError(kernel.UpstreamTransport)) // the upstream goes away
+	h.timers.fire(t, 5*time.Second, 1)
+	s = h.watcher.next(t)
+	s.finish(kernel.NewUpstreamError(kernel.UpstreamTransport)) // still down: never established
+	h.timers.fire(t, 10*time.Second, 2)                         // the back-off and the reconciling timer
+	s = h.watcher.next(t)
+	if h.upstream.targetCount() != 0 {
+		t.Fatalf("%d syncs before the stream came back", h.upstream.targetCount())
+	}
+	s.establish() // back
+	h.timers.fire(t, domain.WatchDebounce, 2)
+	eventually(t, "the sync after the reopen", func() bool { return h.upstream.targetCount() == 1 })
+	rec := h.infos("catalog sync")[0]
+	if !contains(rec, app.ViaListChanged) {
+		t.Fatalf("record %v", rec)
+	}
+	h.timers.reconcile(t)
+	if h.upstream.targetCount() != 1 {
+		t.Fatalf("%d syncs for one reopen", h.upstream.targetCount())
+	}
+}

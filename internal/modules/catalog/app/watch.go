@@ -24,9 +24,12 @@ const ViaListChanged = "list_changed"
 // watchable server gets a stream, one whose WatchKey changed (an edit, a status change, another
 // sync owner, the capability; not a sync that changed only last_sync_at) is reopened with the
 // current configuration and credentials, one no longer watchable is closed. A stream that fails or
-// ends is reopened after domain.WatchBackoff. The credentials are the scheduled sync's: a refused
-// credential, an upstream 401 and an upstream without a stream park the server until a later sync
-// (or a key change) while its last sync succeeded. A panic in the watcher's own goroutines is
+// ends is reopened after domain.WatchBackoff; once a reopened stream is established again, the
+// server is synced (through its debouncer) if an earlier stream of the same listener had been
+// established, since the upstream announces nothing it changed while no stream was open (a
+// redeploy). The credentials are the scheduled sync's: a refused credential, an upstream 401 and
+// an upstream without a stream park the server until a later sync (or a key change) while its
+// last sync succeeded. A panic in the watcher's own goroutines is
 // logged as "upstream watch: listener panicked" (frames only) and counts as a failed stream.
 func Watch(ctx context.Context, deps Deps) error {
 	if deps.Watcher == nil {
@@ -184,10 +187,10 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 	if p := s.ProtocolVersion(); p != nil {
 		protocol = *p
 	}
-	failures, logged := 0, false
+	failures, logged, wasUp := 0, false, false
 	for {
 		var establishedAt atomic.Int64 // unix nanoseconds; 0 = never established
-		failure, err := w.attempt(ctx, s, protocol, &establishedAt)
+		failure, err := w.attempt(ctx, s, protocol, &establishedAt, wasUp)
 		if ctx.Err() != nil {
 			return
 		}
@@ -204,6 +207,7 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			return
 		}
 		at := establishedAt.Load()
+		wasUp = wasUp || at != 0
 		var lasted time.Duration
 		if at != 0 {
 			lasted = w.deps.Clock.Now().Sub(time.Unix(0, at))
@@ -229,9 +233,10 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 // controls reach the SDK there): it counts as a failed stream and goes into back-off.
 var errListenerPanicked = errors.New("listener panicked")
 
-// attempt reads the credential and follows one stream. A panic in either is logged as
-// "upstream watch: listener panicked" (frames only) and returned as errListenerPanicked.
-func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64) (failure domain.SyncFailure, err error) {
+// attempt reads the credential and follows one stream; resync signals the server's debouncer once
+// the stream is established (a stream of this listener had been up before). A panic in either is
+// logged as "upstream watch: listener panicked" (frames only) and returned as errListenerPanicked.
+func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64, resync bool) (failure domain.SyncFailure, err error) {
 	defer func() {
 		if recover() != nil {
 			var frames []string
@@ -251,8 +256,13 @@ func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string
 		URL: s.URL(), Headers: headers, Timeout: time.Duration(s.TimeoutMs()) * time.Millisecond,
 		MaxResponseBytes: w.deps.MaxResponseBytes, Protocol: protocol,
 	}, kernel.UpstreamWatchHandlers{
-		Established: func() { establishedAt.Store(w.deps.Clock.Now().UnixNano()) },
-		Changed:     func() { w.debouncer(slug).signal() },
+		Established: func() {
+			establishedAt.Store(w.deps.Clock.Now().UnixNano())
+			if resync {
+				w.debouncer(slug).signal() // changes made while no stream was open were never announced
+			}
+		},
+		Changed: func() { w.debouncer(slug).signal() },
 	})
 }
 
