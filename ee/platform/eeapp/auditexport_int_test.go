@@ -200,6 +200,45 @@ func TestTwoSealersNeverForkTheChain(t *testing.T) {
 	}
 }
 
+// The hold reads the chain head in one snapshot: a sealer committing between its reads of the
+// state and of the last chain row never makes the head look untrusted (a hold of 1, a retention
+// run that deletes nothing; seen as a flaky TestRetentionOnTheRunningServer).
+func TestTheHoldSeesAConsistentHeadWhileSealing(t *testing.T) {
+	pool := eeDatabase(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := auditDeps(t, pool)
+	insertAudit(t, pool, "test.first")
+	sealAll(t, d)
+	done := make(chan error, 1)
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := pool.Exec(ctx, `insert into platform.audit_log (action) select 'test.more' from generate_series(1, 5)`); err != nil {
+				done <- nil
+				return
+			}
+			if _, err := auditapp.SealPass(ctx, d); err != nil && ctx.Err() == nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for i := range 2000 {
+		bound, err := auditapp.HoldBound(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bound == 1 {
+			t.Fatalf("read %d: the hold judged the head untrusted while a sealer ran", i)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // scanCounts are the sequential and index scans Postgres counted on platform.audit_log.
 func scanCounts(t *testing.T, pool *pgxpool.Pool) (seq, idx int64) {
 	t.Helper()

@@ -131,14 +131,16 @@ func (c *PgChain) RecordPruned(ctx context.Context, rows []domain.PruningRecord,
 }
 
 // HeadView reads the head as Append does, without the lock.
+// Its reads share one repeatable-read snapshot: under read committed a sealer committing between
+// the read of the state and that of the last chain row made a consistent head look untrusted (the
+// hold then held everything back for a whole retention period).
 func (c *PgChain) HeadView(ctx context.Context) (app.Head, error) {
-	var h app.Head
-	err := db.InTx(ctx, c.pool, func(tx pgx.Tx) error {
-		var err error
-		h, err = readHead(ctx, tx, false)
-		return err
-	})
-	return h, err
+	tx, err := c.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return app.Head{}, fmt.Errorf("audit export: chain head snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	return readHead(ctx, tx, false)
 }
 
 // readHead reads the state row (locked for the append when lock), its segment, the last chain row,
