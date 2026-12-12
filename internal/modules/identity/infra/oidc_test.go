@@ -115,6 +115,22 @@ func wantRejected(t *testing.T, err error) {
 	}
 }
 
+// An authorization request without a state or a nonce is refused before discovery or anything
+// else is sent.
+func TestAuthorizationURLNeedsAStateAndANonce(t *testing.T) {
+	r := newRig(t, nil)
+	for name, in := range map[string]app.OIDCAuthorizationInput{
+		"unset state": {Nonce: kernel.NewSecret("n"), CodeChallenge: "c"},
+		"empty state": {State: kernel.NewSecret(""), Nonce: kernel.NewSecret("n"), CodeChallenge: "c"},
+		"unset nonce": {State: kernel.NewSecret("s"), CodeChallenge: "c"},
+		"empty nonce": {State: kernel.NewSecret("s"), Nonce: kernel.NewSecret(""), CodeChallenge: "c"},
+	} {
+		if u, err := r.prov.AuthorizationURL(context.Background(), in); err == nil || u != nil {
+			t.Errorf("%s: %v %v, want a refusal", name, u, err)
+		}
+	}
+}
+
 func TestAuthorizationURL(t *testing.T) {
 	r := newRig(t, nil)
 	u, err := r.prov.AuthorizationURL(context.Background(), app.OIDCAuthorizationInput{State: kernel.NewSecret("st"), CodeChallenge: "chal", Nonce: kernel.NewSecret("nn")})

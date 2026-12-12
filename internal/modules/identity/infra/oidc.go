@@ -231,14 +231,24 @@ func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*discovered, error) 
 	}, nil
 }
 
-// AuthorizationURL implements app.OIDCProvider.
+// errNoLoginState refuses an authorization request without its state or nonce: the login's
+// binding (CSRF) and replay protection would be gone. StartOIDCLogin always draws both at random;
+// this keeps a later caller from forgetting them.
+var errNoLoginState = errors.New("oidc: an authorization request needs a state and a nonce")
+
+// AuthorizationURL implements app.OIDCProvider. An unset or empty state or nonce is refused
+// before anything is sent (errNoLoginState).
 func (p *OIDCProvider) AuthorizationURL(ctx context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {
+	state, nonce := in.State.Reveal(), in.Nonce.Reveal()
+	if state == "" || nonce == "" {
+		return nil, errNoLoginState
+	}
 	d, err := p.discovery(ctx)
 	if err != nil {
 		return nil, err
 	}
-	raw := d.oauth.AuthCodeURL(in.State.Reveal(),
-		oidc.Nonce(in.Nonce.Reveal()),
+	raw := d.oauth.AuthCodeURL(state,
+		oidc.Nonce(nonce),
 		oauth2.SetAuthURLParam("code_challenge", in.CodeChallenge),
 		oauth2.SetAuthURLParam("code_challenge_method", "S256"))
 	return url.Parse(raw)
