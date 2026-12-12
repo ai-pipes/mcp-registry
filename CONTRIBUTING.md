@@ -31,7 +31,7 @@ bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the bui
 - **UI** uses shadcn/ui on Base UI (no Radix); all strings live in `apps/web/src/strings.ts`; the CSP forbids inline scripts and `<style>` elements.
 - **Never log secrets, tokens, or call arguments and results.** Hold a secret in `kernel.Secret`/`kernel.SecretBytes` (CLAUDE.md, "Secret-carrying types").
 - **Changelog.** A change an operator can see (a setting, a CLI command, an upgrade step, a changed default, a fix they would notice) adds a line to `CHANGELOG.md` in the same pull request.
-- Keep docs in step: a new module, term, command or environment variable updates `CLAUDE.md`, `README.md` and `.env.example` in the same PR.
+- Keep docs in step: a new module, term, command or environment variable updates `CLAUDE.md`, the user documentation (`README.md`, `CONFIGURATION.md`, `OPERATIONS.md`, `MCP.md`, `UPGRADING.md`, `ee/README.md`, the chart's README) and `.env.example` in the same PR.
 
 ## Fuzzing
 
@@ -151,7 +151,7 @@ When a new or updated dependency fails:
 
 1. Rehearse: `gh workflow run release --ref <branch>` (once the workflow file with the `workflow_dispatch` trigger is on `main`) and wait for a green result. A pull request that touches the release path (workflow, Dockerfile, compose files, the Helm chart, smoke and release scripts, lockfiles, the Go sources and `go.mod`, the notices, the `VERSION` file, `CHANGELOG.md`) rehearses automatically. A rehearsal builds and tests everything on both architectures, each on its own native runner (`--version`, both smoke tests), and assembles a manifest list with `--dry-run`, but never publishes and needs no secrets.
 2. Date the changelog entry (`## [<version>] - YYYY-MM-DD`; `Unreleased` blocks the release) and add the compare link at the bottom.
-3. Make sure the `VERSION` file has the version, and `deploy/helm/mcp-registry/Chart.yaml` the same as `version` and `appVersion` (the release check and `make go-verify` refuse a mismatch), and update the two places that pin the release tag: the quick-start command in `README.md` and the usage line in the header of `quickstart.compose.yml`.
+3. Make sure the `VERSION` file has the version, and `deploy/helm/mcp-registry/Chart.yaml` the same as `version` and `appVersion` (the release check and `make go-verify` refuse a mismatch), and update every place that pins the release tag: the quick-start and installer commands in `README.md` and `AGENTS.md`, the usage line in the header of `quickstart.compose.yml`, and the header and `RELEASE=` of `scripts/install.sh` (`TestTheInstallCommandsPinTheRelease` in `make go-verify` refuses a stale one).
 4. Before tagging, confirm the rehearsal on the release-prep pull request is green and shows no warning from the strict check ("a tag ... pushed now would be refused").
 5. Merge to `main`.
 6. Tag `v<version>` on `main` and push the tag. The release workflow checks the tag, the changelog entry and that the commit is on `main`, builds the image natively on an amd64 and an arm64 runner and tests each (version printed by the image, quick-start smoke, compose smoke), and only then pushes each architecture by digest (refused unless its layers and its configuration, such as user, command, environment and healthcheck, are the tested ones) and merges the two into one manifest list under the tags (`<major>.<minor>.<patch>`, `<major>.<minor>`, `<major>`, `latest`), checked to hold exactly those two images; it signs and attests that list, then packages the Helm chart at `VERSION`, pushes it to `oci://ghcr.io/ai-pipes/charts/mcp-registry` and signs it. If the push step reports that the pushed image is not the tested one (the build cache was evicted), re-run all jobs, not only the failed ones.
@@ -193,8 +193,8 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `build`, `perf`
 - [ ] New behaviour is covered by tests written first; bug fixes include a regression test.
 - [ ] No architecture, lint or coverage rule was weakened.
 - [ ] No secrets, tokens or call payloads are logged or returned to clients.
-- [ ] `CLAUDE.md`, `README.md` and `.env.example` are updated if behaviour, configuration or vocabulary changed.
-- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema. A new migration ends the cheap way back within 2.0.x (README, "Going back"): say so in the changelog.
+- [ ] `CLAUDE.md`, the user documentation (README and the files it lists under "Documentation") and `.env.example` are updated if behaviour, configuration or vocabulary changed.
+- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema. A new migration ends the cheap way back within 2.0.x (UPGRADING.md, "Going back"): say so in the changelog.
 - [ ] The [Contributor License Agreement](./CLA.md) is signed (CLA Assistant asks on your first pull request).
 
 ## Contributor License Agreement

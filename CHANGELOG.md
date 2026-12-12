@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [2.6.2] - 2026-12-13
+
+### Added
+
+- **One-command installer**, `scripts/install.sh`: `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/scripts/install.sh | sh` starts the quick start of the same release, waits until the gateway answers, creates an API token for `local-admin`, registers the gateway in Claude Code when `claude` is installed (user scope) and prints a one-time sign-in link. Options `--port`, `--token-name`, `--example deepwiki` (adds the public DeepWiki server), `--no-claude`. The README's new section "Install with an AI agent" gives the same command as a prompt for a coding agent.
+
+### Changed
+
+- The web UI has an icon (`favicon.svg`), the project's new logo.
+- The documentation is split: `README.md` is the front page (what the gateway is for, the quick start, the installer, the first server and agent, production setup, troubleshooting), and the reference moved, unchanged, to `CONFIGURATION.md` (environment variables, OIDC, upstream servers), `OPERATIONS.md` (people and access, replicas, probes, metrics, the CLI, keys, the audit log), `MCP.md` (OAuth sign-in from MCP clients, protocol versions), `UPGRADING.md` (what stays stable within 2.x, verifying the image, upgrading and going back), `ee/README.md` (the enterprise edition) and the Helm chart's README (Kubernetes installation). The section "Recovering from a key mismatch", which the server's messages name, stays in the README. `AGENTS.md` now tells an agent how to install and use the gateway as well as where the development rules are. The README also gains a short demo of an agent using the four tools, a screenshot of the call log and a comparison with other MCP gateways.
+
 ## [2.6.1] - 2026-12-12
 
 ### Fixed
@@ -356,7 +367,8 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...HEAD
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.2...HEAD
+[2.6.2]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.4.0...v2.6.0
 [2.4.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.3.0...v2.4.0

@@ -1,6 +1,6 @@
 # MCP gateway quick start: works with no settings at all (no OIDC, no files to prepare).
 #
-#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.1/quickstart.compose.yml | docker compose -f - up -d
+#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | docker compose -f - up -d
 #
 # Run it from an empty directory: Compose also reads a `.env` file in the directory you run it
 # from, so settings such as PORT from an unrelated project would apply.
@@ -24,7 +24,7 @@
 # the same `--env-file` (or environment) on every `docker compose` command:
 #   docker compose --env-file my.env -f quickstart.compose.yml up -d
 # Settings: MCP_REGISTRY_IMAGE, PORT, BIND_ADDRESS, PUBLIC_URL, SECRETS_KEY_OLD (key rotation, see
-# the README) and the variables listed under the app's `environment:` (OIDC login, proxy, cookie,
+# OPERATIONS.md) and the variables listed under the app's `environment:` (OIDC login, proxy, cookie,
 # limits, search, logging; see .env.example). An empty value counts as unset. SECRETS_KEY,
 # DATABASE_URL and PGPASSWORD are owned by this file.
 name: mcp-registry
@@ -117,10 +117,10 @@ services:
       # the core image never reads them. LICENSE_KEY_FILE names a file inside the container.
       LICENSE_KEY: ${LICENSE_KEY:-}
       LICENSE_KEY_FILE: ${LICENSE_KEY_FILE:-}
-      # Enterprise image only: SCIM provisioning (README, "SCIM provisioning").
+      # Enterprise image only: SCIM provisioning (ee/README.md, "SCIM provisioning").
       SCIM: ${SCIM:-}
       SCIM_GROUP_NAME: ${SCIM_GROUP_NAME:-}
-      # Enterprise image only: audit export (README, "Audit export"). The _FILE forms and
+      # Enterprise image only: audit export (ee/README.md, "Audit export"). The _FILE forms and
       # AUDIT_SYSLOG_CA_FILE name files inside the container.
       AUDIT_CHAIN_KEY: ${AUDIT_CHAIN_KEY:-}
       AUDIT_CHAIN_KEY_FILE: ${AUDIT_CHAIN_KEY_FILE:-}
@@ -160,7 +160,7 @@ services:
       EMBEDDER_MODEL: ${EMBEDDER_MODEL:-}
       SEARCH_MIN_SIMILARITY: ${SEARCH_MIN_SIMILARITY:-}
       LOG_LEVEL: ${LOG_LEVEL:-}
-      # Not published by this file: Prometheus scrapes it inside a network of its own (README, "Metrics").
+      # Not published by this file: Prometheus scrapes it inside a network of its own (OPERATIONS.md, "Metrics").
       METRICS_PORT: ${METRICS_PORT:-}
     volumes:
       - secrets:/secrets:ro

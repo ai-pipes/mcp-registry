@@ -1,5 +1,5 @@
 # Values of the mcp-registry chart. Required: publicUrl, database.url, existingSecret (README.md).
-# The chart runs one replica, so there is no replicaCount. Several replicas: see the project README
+# The chart runs one replica, so there is no replicaCount. Several replicas: see the project's OPERATIONS.md
 # ("Running several replicas"); the chart for them is planned for the enterprise edition.
 
 image:
@@ -35,7 +35,7 @@ database:
 existingSecret: ''
 
 # Sign-in through an OIDC provider (OIDC_ISSUER, OIDC_CLIENT_ID; the client secret is the
-# existingSecret's key oidc-client-secret). Off: sign-in links only (README, "First admin").
+# existingSecret's key oidc-client-secret). Off: sign-in links only (OPERATIONS.md, "First admin").
 oidc:
   enabled: false
   issuer: ''
@@ -46,7 +46,7 @@ oidc:
 license:
   enabled: false
 
-# The enterprise image's audit export (README, "Audit export"; needs the licence feature
+# The enterprise image's audit export (ee/README.md, "Audit export"; needs the licence feature
 # audit_export). Each switch mounts one key of the existingSecret and sets its variable:
 #   chainKey              audit-chain-key              AUDIT_CHAIN_KEY_FILE
 #   chainKeyPrevious      audit-chain-key-previous     AUDIT_CHAIN_KEY_PREVIOUS_FILE (a key rotation)
@@ -62,7 +62,7 @@ auditExport:
   webhookAuthorization: false
   syslogCA: false
 
-# Other settings of the gateway, by their environment variable names (README, "Configuration"),
+# Other settings of the gateway, by their environment variable names (CONFIGURATION.md),
 # e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart
 # sets itself and the secrets are refused here (values.schema.json).
 env: {}

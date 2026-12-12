@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="mcp-registry">
+  <title>mcp-registry</title>
+  <g fill="none" stroke-linecap="round" stroke-width="5">
+    <path d="M5 32 H22" stroke="#4F46E5"/>
+    <path d="M22 32 C36 32 38 10 58 10" stroke="#6366F1"/>
+    <path d="M22 32 C36 32 38 21 58 21" stroke="#6366F1" stroke-opacity=".8"/>
+    <path d="M22 32 H58" stroke="#6366F1" stroke-opacity=".6"/>
+    <path d="M22 32 C36 32 38 43 58 43" stroke="#6366F1" stroke-opacity=".8"/>
+    <path d="M22 32 C36 32 38 54 58 54" stroke="#6366F1"/>
+  </g>
+  <circle cx="22" cy="32" r="8" fill="#4F46E5"/>
+  <circle cx="22" cy="32" r="3.2" fill="#FFFFFF"/>
+</svg>
