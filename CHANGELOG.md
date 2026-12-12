@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [2.6.1] - 2026-12-12
+
+### Fixed
+
+- **Upstreams behind some HTTPS front ends could not be reached (regression in 2.6.0).** The upstream client's pooled connections offered the wrong ALPN protocols over TLS: a front end that chose HTTP/2 (such as Coolify's proxy) answered in a protocol the client did not speak, and one that expected an ALPN offer (such as `tailscale serve`) closed the connection. Every synchronisation and call to such a server failed with "Could not reach the upstream" / "<Server> is unavailable.". The client now offers exactly `http/1.1`. Plain `http` upstreams and most HTTPS servers were not affected.
+
 ## [2.6.0] - 2026-12-12
 
 ### Upgrade notes
@@ -350,7 +356,8 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...HEAD
+[2.6.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.4.0...v2.6.0
 [2.4.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.2.1...v2.3.0
