@@ -1,7 +1,7 @@
 // Release notes: `node scripts/release-notes.mjs <version> <owner/repo>` prints the GitHub Release
 // text of a version: its dated section of CHANGELOG.md (`## [<version>] - YYYY-MM-DD`, up to the
 // next `## [` heading, sub-headings included), then the commands that verify its images (the core,
-// and from 2.5.0 the enterprise image). The images are named in lower case, as the registry
+// and from 2.6.0 the enterprise image). The images are named in lower case, as the registry
 // requires; `-R` keeps the repository as given.
 // `--rehearsal <owner/repo>` (every non-tag workflow run) takes the version from the VERSION file
 // and its dated section, or while it is not dated yet its staged `## [<version>] - Unreleased`

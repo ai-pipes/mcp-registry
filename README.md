@@ -9,7 +9,7 @@ A self-hosted MCP gateway: one MCP endpoint for your AI agents (Claude Code and 
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.4.0/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.0/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -27,7 +27,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.4.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -479,9 +479,9 @@ All settings are environment variables (see `.env.example`). An empty value (`KE
 
 mcp-registry has the core edition (everything outside `ee/`, MIT) and an enterprise edition, `mcp-registry-ee`, which runs on the same database and adds its own migrations (files `ee_NNNN_*.sql`, recorded in the same table). Moving between them:
 
-- **Images:** from 2.5.0 on, every release publishes `ghcr.io/ai-pipes/mcp-registry-ee` next to `ghcr.io/ai-pipes/mcp-registry`, with the same tags, architectures, signature and attestations (see [Verifying the image](#verifying-the-image)). The enterprise image takes the same configuration, plus `LICENSE_KEY` or `LICENSE_KEY_FILE` (see below), and its CLI is the same command, `mcp-registry <command>` (`docker compose exec app mcp-registry ...`): to switch an install, change the image name (`MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:2` for the quick start, `image.repository` for the chart) and supply the key (see [Licence key](#licence-key-enterprise-edition)). Without a licence key it behaves as the core, apart from its own migrations, one `warn` record at start (`licence none: running as the core edition`) and the licence status it reports: the `license` command, `GET /api/license` and the licence badge in the admins' sidebar. Its `ee/` code is under the enterprise licence, shipped in the image as `/usr/share/licenses/mcp-registry/ee-LICENSE`.
+- **Images:** from 2.6.0 on, every release publishes `ghcr.io/ai-pipes/mcp-registry-ee` next to `ghcr.io/ai-pipes/mcp-registry`, with the same tags, architectures, signature and attestations (see [Verifying the image](#verifying-the-image)). The enterprise image takes the same configuration, plus `LICENSE_KEY` or `LICENSE_KEY_FILE` (see below), and its CLI is the same command, `mcp-registry <command>` (`docker compose exec app mcp-registry ...`): to switch an install, change the image name (`MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:2` for the quick start, `image.repository` for the chart) and supply the key (see [Licence key](#licence-key-enterprise-edition)). Without a licence key it behaves as the core, apart from its own migrations, one `warn` record at start (`licence none: running as the core edition`) and the licence status it reports: the `license` command, `GET /api/license` and the licence badge in the admins' sidebar. Its `ee/` code is under the enterprise licence, shipped in the image as `/usr/share/licenses/mcp-registry/ee-LICENSE`.
 - **Core to enterprise:** start `mcp-registry-ee` on the core's database; it applies its own migrations on top.
-- **Enterprise to core:** needs core **2.5.0 or later**. The core skips the recorded migrations of a set it does not ship, so it starts on a database the enterprise edition migrated; 2.4.0 and earlier refuse such a database ("migrated by a newer version"). The tables of the enterprise edition stay in the database, unused.
+- **Enterprise to core:** needs core **2.6.0 or later**. The core skips the recorded migrations of a set it does not ship, so it starts on a database the enterprise edition migrated; 2.4.0 and earlier refuse such a database ("migrated by a newer version"; 2.5.0 was never published). The tables of the enterprise edition stay in the database, unused.
 - **Restrictions:** an enterprise feature may restrict what the data allows. While such restrictions are active, the core refuses to start, before it applies any migration (one `fatal` record, exit code 1; the CLI prints the same text and exits 1): `this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them`. Set `ALLOW_EE_DOWNGRADE=true` to start anyway; the restrictions are then not enforced, and each start logs one `warn` record. In 2.5.0 no restrictions exist yet, so this never triggers.
 
 #### Licence key (enterprise edition)
@@ -949,15 +949,15 @@ gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:2.3.0 -R ai-pipes/mcp-
 
 The first command proves the image was signed by this repository's release workflow for a `v*` tag; the second checks the build provenance, the third the SBOM attestation (`--format json` prints the SBOM itself). The release workflow runs the same checks on the image it has just published.
 
-The enterprise image (from 2.5.0) is signed and attested by the same workflow run, so it is checked with the same identity and repository; only the image name differs:
+The enterprise image (from 2.6.0) is signed and attested by the same workflow run, so it is checked with the same identity and repository; only the image name differs:
 
 ```bash
-cosign verify ghcr.io/ai-pipes/mcp-registry-ee:2.5.0 \
+cosign verify ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 \
   --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.5.0 -R ai-pipes/mcp-registry
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.5.0 -R ai-pipes/mcp-registry \
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
@@ -1001,9 +1001,9 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 ### Going back
 
-**From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.5.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.5.0 or later, or restore a dump taken before the edition was started.
+**From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.
 
-**From 2.5.x.** The release after 2.5.0 adds the migration `0020_replicas.sql` (the leader lease and the shared failure limits of several replicas): once it has started on a database, 2.5.x and earlier refuse it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
+**From 2.6.0.** 2.6.0 adds the migrations `0020_replicas.sql` to `0025_upstream_list_changed.sql` (the leader lease and the shared failure limits of several replicas, the directory columns, the upstream's protocol version, the new call outcomes, client metadata documents, tool-list change notifications): once it has started on a database, 2.4.0 refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
 
 **From 2.4.0.** 2.4.0 adds the migration `0019_oauth.sql` (OAuth for MCP clients): once it has started on a database, 2.3.0 refuses it. Going back to 2.3.0 means restoring the dump taken before the upgrade, as below.
 
