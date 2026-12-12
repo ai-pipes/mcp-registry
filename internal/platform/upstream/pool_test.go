@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -474,9 +475,11 @@ func TestTheSweepRotatesTheIdleConnectionsOfAURLInUse(t *testing.T) {
 	}
 }
 
-// Upstream connections are HTTP/1.1 even with a TLS server that offers HTTP/2 (ALPN h2), and they
-// are still reused. The client takes no custom root, so the transport is tested directly with the
-// test server's certificate; a default transport with the same roots does negotiate HTTP/2 there.
+// Upstream connections are HTTP/1.1 even with a TLS server that offers HTTP/2 (ALPN h2), they offer
+// ALPN http/1.1 (the server refuses a ClientHello without ALPN, as tailscale serve closes such a
+// connection and Coolify's proxy answers it in HTTP/2), and they are still reused. The client takes
+// no custom root, so the transport is tested directly with the test server's certificate added to
+// its own TLS configuration; a default transport with the same roots does negotiate HTTP/2 there.
 func TestUpstreamConnectionsAreHTTP1EvenWhenTheServerOffersHTTP2(t *testing.T) {
 	var opened atomic.Int64
 	var mu sync.Mutex
@@ -488,6 +491,12 @@ func TestUpstreamConnectionsAreHTTP1EvenWhenTheServerOffersHTTP2(t *testing.T) {
 		_, _ = io.WriteString(w, "ok")
 	}))
 	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if len(hello.SupportedProtos) == 0 {
+			return nil, errors.New("no ALPN offered")
+		}
+		return nil, nil
+	}}
 	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
 		if s == http.StateNew {
 			opened.Add(1)
@@ -510,7 +519,7 @@ func TestUpstreamConnectionsAreHTTP1EvenWhenTheServerOffersHTTP2(t *testing.T) {
 	}
 
 	tr := newTransport(false)
-	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	tr.TLSClientConfig.RootCAs = roots
 	defer tr.CloseIdleConnections()
 	for range 3 {
 		get(tr)
@@ -519,7 +528,7 @@ func TestUpstreamConnectionsAreHTTP1EvenWhenTheServerOffersHTTP2(t *testing.T) {
 	got := append([]string(nil), protos...)
 	mu.Unlock()
 	for _, p := range got {
-		if p != "HTTP/1.1 http/1.1" && p != "HTTP/1.1 " {
+		if p != "HTTP/1.1 http/1.1" {
 			t.Fatalf("a request arrived as %q", p)
 		}
 	}

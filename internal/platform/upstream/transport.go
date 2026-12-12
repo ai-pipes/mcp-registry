@@ -422,10 +422,15 @@ func newTransport(denyPrivate bool) *http.Transport {
 	tr.IdleConnTimeout = idleConnTimeout
 	tr.MaxIdleConnsPerHost = maxIdleConnsPerURL
 	tr.MaxIdleConns = maxIdleConnsPerURL // one host per transport
-	// HTTP/1.1 only: no HTTP/2 attempt, and a non-nil empty TLSNextProto, so no ALPN is offered
-	// and the server answers in HTTP/1.1 (an upstream that speaks only HTTP/2 over TLS is refused)
+	// HTTP/1.1 only: no HTTP/2 attempt, a non-nil empty TLSNextProto, and a TLS configuration of
+	// its own whose ALPN offers exactly http/1.1 (an upstream that speaks only HTTP/2 over TLS is
+	// refused). The clone may carry the default transport's TLS configuration, which offers h2 once
+	// that transport has been used: an upstream that picked h2 then answered in HTTP/2 (Coolify's
+	// proxy), and one given no ALPN at all may close the connection (tailscale serve); 2.6.0 met
+	// both as a transport failure.
 	tr.ForceAttemptHTTP2 = false
 	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
 	tr.DialContext = newDialer(denyPrivate).DialContext
 	return tr
 }
