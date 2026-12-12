@@ -190,15 +190,28 @@ func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	return nil
 }
 
-// PrincipalOf is the principal of a stored person; tokenID is empty unless via is ViaToken or ViaOAuth. Its
-// groups are EffectiveGroups: a reserved local: name stored among the provider's groups (a row
-// written before the rule) never counts, only a membership does.
+// PrincipalOf is PrincipalUnder with the directory mode off (the CLI, the core edition, a service
+// account, which the provider never owns).
 func PrincipalOf(u User, via Via, tokenID string) Principal {
+	return PrincipalUnder(u, false, via, tokenID)
+}
+
+// PrincipalUnder is the principal of a stored person under the directory mode; tokenID is empty
+// unless via is ViaToken or ViaOAuth. Its groups are EffectiveGroups: a reserved local: name stored
+// among the provider's groups (a row written before the rule) never counts, only a membership does.
+// A person the provider owns (IDPOwns) gets the provider's groups alone (owner decision of
+// 2026-12-12): their local memberships are kept but grant nothing while the provider owns them, so
+// the provider is the one source of their access.
+func PrincipalUnder(u User, directoryMode bool, via Via, tokenID string) Principal {
+	local := u.LocalGroups
+	if IDPOwns(&u, directoryMode) {
+		local = nil
+	}
 	return Principal{
 		UserID:  u.ID,
 		Name:    u.Name,
 		Role:    u.Role,
-		Groups:  EffectiveGroups(u.Groups, u.LocalGroups),
+		Groups:  EffectiveGroups(u.Groups, local),
 		Via:     via,
 		TokenID: tokenID,
 	}

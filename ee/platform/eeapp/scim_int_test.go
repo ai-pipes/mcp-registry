@@ -687,3 +687,47 @@ func TestSCIMProfileUpdates(t *testing.T) {
 		t.Fatalf("after the path-less replace: %+v", p)
 	}
 }
+
+// Owner decision of 2026-12-12: while SCIM serves, a person the directory linked gets server access
+// only from the provider's groups. Their local membership stays, grants nothing (the principal
+// /api/auth/me shows has no local: name), and counts again once the person is unlinked.
+func TestSCIMLinkedPersonIgnoresLocalGroups(t *testing.T) {
+	s, token := licensedStack(t, nil)
+	const sub = "b3f1c2d4-0000-4000-8000-00000000loc1"
+	created := s.mustSCIM(201, token, "POST", "/scim/v2/Users", userJSON("lena", sub, true))
+	uid, _ := created["id"].(string)
+	group := s.mustSCIM(201, token, "POST", "/scim/v2/Groups",
+		`{"displayName":"mcp-users","schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"]}`)
+	if code, m := s.scim(token, "PATCH", "/scim/v2/Groups/"+group["id"].(string),
+		`{`+patchOp+`,"Operations":[{"op":"Add","path":"members","value":[{"value":"`+uid+`"}]}]}`); code != 200 && code != 204 {
+		t.Fatalf("add member: %d %v", code, m)
+	}
+	s.mustCLI("create-user", "--sub", sub, "--name", "lena", "--group", "local:ops")
+	var members int
+	if err := s.db.QueryRow(context.Background(), `select count(*) from identity.local_group_members m
+		join identity.local_groups g on g.id = m.group_id where g.name = 'local:ops' and m.user_id = $1`, uid).Scan(&members); err != nil || members != 1 {
+		t.Fatalf("membership: %d %v", members, err)
+	}
+	cookie := s.signIn(sub)
+	me := func() []string {
+		t.Helper()
+		code, body, _ := s.request(http.MethodGet, "/api/auth/me", "", "Cookie", cookie.Name+"="+cookie.Value)
+		if code != 200 {
+			t.Fatalf("/api/auth/me: %d %s", code, body)
+		}
+		var v struct {
+			Groups []string `json:"groups"`
+		}
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Groups
+	}
+	if got := me(); len(got) != 1 || got[0] != "mcp-users" {
+		t.Fatalf("linked: groups = %v, want [mcp-users]", got)
+	}
+	s.mustCLI("unlink-user", sub)
+	if got := me(); len(got) != 2 || got[1] != "local:ops" {
+		t.Fatalf("unlinked: groups = %v, want [mcp-users local:ops]", got)
+	}
+}

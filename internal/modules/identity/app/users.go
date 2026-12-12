@@ -338,5 +338,5 @@ func ActAs(ctx context.Context, deps Deps, sub string) (domain.Principal, error)
 	if user.Disabled {
 		return domain.Principal{}, domain.Err(domain.CodeDisabled, "account is disabled")
 	}
-	return domain.PrincipalOf(*user, domain.ViaSession, ""), nil
+	return deps.principalOf(*user, domain.ViaSession, ""), nil
 }

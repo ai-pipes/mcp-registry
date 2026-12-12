@@ -26,3 +26,9 @@ func (d Deps) idpOwns(u *domain.User) bool { return domain.IDPOwns(u, d.Director
 func (d Deps) ownsGroups(u *domain.User) bool {
 	return domain.DirectoryOwnsGroups(u, d.DirectoryMode.On())
 }
+
+// principalOf is domain.PrincipalUnder under the mode of deps: a person the provider owns gets no
+// access from local groups.
+func (d Deps) principalOf(u domain.User, via domain.Via, tokenID string) domain.Principal {
+	return domain.PrincipalUnder(u, d.DirectoryMode.On(), via, tokenID)
+}

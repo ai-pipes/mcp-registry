@@ -44,7 +44,7 @@ func AuthenticateSession(ctx context.Context, deps Deps, sessionID string) (*dom
 	if err := deps.Sessions.Touch(ctx, idHash, now); err != nil {
 		return nil, err
 	}
-	p := domain.PrincipalOf(*user, domain.ViaSession, "")
+	p := deps.principalOf(*user, domain.ViaSession, "")
 	return &p, nil
 }
 

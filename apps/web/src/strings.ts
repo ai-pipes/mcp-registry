@@ -380,7 +380,7 @@ export const strings = {
     subTitle: 'Subject (sub)',
     managedByIdp: 'Managed by IdP',
     managedByIdpHint:
-      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there.',
+      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there. Local groups give them no access while they are managed.',
     blocked: 'Blocked',
     block: 'Block',
     unblock: 'Unblock',
@@ -405,7 +405,7 @@ export const strings = {
   },
   groups: {
     title: 'Groups',
-    hint: 'Local groups are kept by the gateway, not by your identity provider. Their members get the group among their groups, so a server open to local:<name> is open to them.',
+    hint: 'Local groups are kept by the gateway, not by your identity provider. Their members get the group among their groups, so a server open to local:<name> is open to them. People managed by the identity provider through SCIM get no access from local groups.',
     empty: 'No local groups yet',
     create: 'New group',
     createTitle: 'New group',

@@ -96,6 +96,32 @@ func TestLocalPrefixFromTheIdPIsDropped(t *testing.T) {
 	}
 }
 
+// TestLocalGroupsDoNotApplyToAPersonTheProviderOwns: owner decision of 2026-12-12. While the
+// directory mode is on, a person the provider owns (linked through SCIM) gets server access only
+// from the provider's groups; a local membership is kept but counts for nothing until the person is
+// unlinked or the mode is off. An unlinked person and a service account keep their local groups.
+func TestLocalGroupsDoNotApplyToAPersonTheProviderOwns(t *testing.T) {
+	linked := domain.User{ID: "u", Groups: []string{"eng"}, LocalGroups: []string{"local:ops"}, DirectoryManaged: true}
+	if p := domain.PrincipalUnder(linked, true, domain.ViaToken, "t"); !slices.Equal(p.Groups, []string{"eng"}) {
+		t.Fatalf("linked under the mode = %v, want [eng]", p.Groups)
+	}
+	if p := domain.PrincipalUnder(linked, false, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) {
+		t.Fatalf("linked without the mode = %v", p.Groups)
+	}
+	if p := domain.PrincipalOf(linked, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) {
+		t.Fatalf("PrincipalOf is the mode off = %v", p.Groups)
+	}
+	local := linked
+	local.DirectoryManaged = false
+	if p := domain.PrincipalUnder(local, true, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) {
+		t.Fatalf("unlinked under the mode = %v", p.Groups)
+	}
+	svc := domain.User{ID: "s", Kind: domain.KindService, LocalGroups: []string{"local:ops"}}
+	if p := domain.PrincipalUnder(svc, true, domain.ViaToken, "t"); !slices.Equal(p.Groups, []string{"local:ops"}) {
+		t.Fatalf("service account under the mode = %v", p.Groups)
+	}
+}
+
 func TestServiceGroupsDropLocalNames(t *testing.T) {
 	got, err := domain.ServiceGroups([]string{"ops", "local:ops", " LOCAL:x ", "dev"})
 	if err != nil || !slices.Equal(got, []string{"ops", "dev"}) {

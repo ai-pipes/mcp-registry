@@ -208,7 +208,7 @@ func AuthenticateToken(ctx context.Context, deps Deps, token, ip string) (domain
 			return domain.Principal{}, err
 		}
 	}
-	return domain.PrincipalOf(*user, domain.ViaToken, record.ID), nil
+	return deps.principalOf(*user, domain.ViaToken, record.ID), nil
 }
 
 // rejectBearer refuses a bearer token (sk_ or oat_) presented by ip and counts the failure with

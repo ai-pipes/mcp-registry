@@ -259,4 +259,36 @@ func TestPrincipalsCarryLocalGroups(t *testing.T) {
 	}
 }
 
+// Owner decision of 2026-12-12: under the directory mode a linked person's session gets only the
+// provider's groups; unlinked (or with the mode off) the same membership counts again.
+func TestALinkedPersonsSessionIgnoresLocalGroups(t *testing.T) {
+	f := newFixture()
+	_, res, err := oidcLogin(t, f, claims("mcp-users"), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := onlyUser(t, f)
+	u.LocalGroups = []string{"local:ops"}
+	u.DirectoryManaged = true
+	session := func() []string {
+		t.Helper()
+		p, err := app.AuthenticateSession(ctx, f.Deps, res.SessionID.Reveal())
+		if err != nil || p == nil {
+			t.Fatalf("principal = %+v, %v", p, err)
+		}
+		return p.Groups
+	}
+	if got := session(); !slices.Equal(got, []string{"mcp-users", "local:ops"}) {
+		t.Fatalf("mode off: groups = %v", got)
+	}
+	f.directoryModeOn()
+	if got := session(); !slices.Equal(got, []string{"mcp-users"}) {
+		t.Fatalf("mode on, linked: groups = %v", got)
+	}
+	u.DirectoryManaged = false
+	if got := session(); !slices.Equal(got, []string{"mcp-users", "local:ops"}) {
+		t.Fatalf("mode on, unlinked: groups = %v", got)
+	}
+}
+
 func ptrIs(p *string, want string) bool { return p != nil && *p == want }

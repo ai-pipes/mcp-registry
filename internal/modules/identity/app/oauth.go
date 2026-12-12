@@ -612,7 +612,7 @@ func AuthenticateOAuthAccess(ctx context.Context, deps Deps, token, ip string) (
 	}
 	switch domain.OAuthHolderRefusal(user, now, deps.MaxLoginAge) {
 	case "":
-		return domain.PrincipalOf(*user, domain.ViaOAuth, row.GrantID), nil
+		return deps.principalOf(*user, domain.ViaOAuth, row.GrantID), nil
 	case domain.HolderSuspended:
 		return reject(domain.RejectText(domain.RejectSuspended, deps.TokensURL))
 	case domain.HolderLoginTooOld:
