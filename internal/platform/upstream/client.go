@@ -731,8 +731,13 @@ func withMeta(params json.RawMessage, tc kernel.TraceContext) json.RawMessage {
 	if tc.Traceparent != "" {
 		meta = withTraceMeta(tc)
 	}
-	out := make([]byte, 0, len(inner)+len(meta)+12)
-	out = append(out, '{')
+	return objectWithMeta(inner, meta)
+}
+
+// objectWithMeta is the JSON object of inner's members (the bytes between a params object's braces,
+// possibly empty) followed by "_meta": meta. It grows by append, with no size computed up front.
+func objectWithMeta(inner, meta []byte) json.RawMessage {
+	out := []byte{'{'}
 	if len(inner) > 0 {
 		out = append(out, inner...)
 		out = append(out, ',')
@@ -779,15 +784,7 @@ func withMetaCaps(params json.RawMessage, tc kernel.TraceContext, caps json.RawM
 	if len(inner) >= 2 {
 		inner = bytes.TrimSpace(inner[1 : len(inner)-1])
 	}
-	out := make([]byte, 0, len(inner)+len(meta)+12)
-	out = append(out, '{')
-	if len(inner) > 0 {
-		out = append(out, inner...)
-		out = append(out, ',')
-	}
-	out = append(out, `"_meta":`...)
-	out = append(out, meta...)
-	return append(out, '}')
+	return objectWithMeta(inner, meta)
 }
 
 // marshal is json.Marshal without HTML escaping, so a raw value goes out as it came in.
