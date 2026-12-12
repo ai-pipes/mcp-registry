@@ -299,6 +299,25 @@ func TestSyslogAReceiverThatDropsMidBatchLosesNothing(t *testing.T) {
 	}
 }
 
+// A receiver that drops every connection after one frame: each reconnect writes the kept frames
+// again, and what is kept never passes SyslogUnconfirmedMax plus a batch.
+func TestSyslogReconnectsKeepTheBound(t *testing.T) {
+	rcv := newSyslogReceiver(t, func(int) int { return 1 })
+	s := syslogSink(rcv.addr())
+	defer func() { _ = s.Close(context.Background()) }()
+	rec := []byte(`{"v":1,"seq":1,"id":1,"at":"2026-12-08T01:02:03.000000Z","action":"a","p":"` + strings.Repeat("y", 1<<20) + `"}`)
+	for range 20 {
+		_ = s.Send(context.Background(), [][]byte{rec})
+		time.Sleep(20 * time.Millisecond)
+		s.mu.Lock()
+		over := s.pending > SyslogUnconfirmedMax+len(rec)+64
+		s.mu.Unlock()
+		if over {
+			t.Fatalf("kept %d bytes", s.pending)
+		}
+	}
+}
+
 // Frames the connection outlived by confirmAfter are confirmed: a later drop sends again only what
 // came after them.
 func TestSyslogConfirmedFramesAreNotSentAgain(t *testing.T) {
@@ -327,12 +346,13 @@ func TestSyslogConfirmedFramesAreNotSentAgain(t *testing.T) {
 	}
 }
 
-// What is kept is bounded: past SyslogUnconfirmedMax the oldest frames go (the newest batch stays).
+// What is kept is bounded: past SyslogUnconfirmedMax the oldest frames go (the newest batch stays),
+// also across reconnects, which write the kept frames again as they are.
 func TestSyslogUnconfirmedIsBounded(t *testing.T) {
 	s := newSyslogSink(SyslogConfig{Address: "localhost:1"}, syslogSeams{})
 	big := make([]byte, SyslogUnconfirmedMax/2+1)
 	for range 3 {
-		s.keep(written{at: time.Now(), frames: big, records: 1}, false)
+		s.keep(written{at: time.Now(), frames: big, records: 1})
 	}
 	if len(s.unconfirmed) != 1 || s.pending != len(big) || s.unconfirmedRecords() != 1 {
 		t.Fatalf("%d %d", len(s.unconfirmed), s.pending)

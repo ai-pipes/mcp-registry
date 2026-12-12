@@ -203,11 +203,12 @@ func (s *SyslogSink) Send(ctx context.Context, batch [][]byte) error {
 	stop()
 	if err == nil {
 		now := time.Now()
-		if fresh { // everything on this connection was written now
-			s.keep(written{at: now, frames: payload, records: s.unconfirmedRecords() + len(batch)}, true)
-		} else {
-			s.keep(written{at: now, frames: frames, records: len(batch)}, false)
+		if fresh { // the unconfirmed frames were written again now, on this connection
+			for i := range s.unconfirmed {
+				s.unconfirmed[i].at = now
+			}
 		}
+		s.keep(written{at: now, frames: frames, records: len(batch)})
 		return nil
 	}
 	s.drop()
@@ -260,12 +261,9 @@ func (s *SyslogSink) confirm(now time.Time) {
 	s.unconfirmed = s.unconfirmed[i:]
 }
 
-// keep records w as unconfirmed (replacing everything when all was written again), dropping the
-// oldest past SyslogUnconfirmedMax.
-func (s *SyslogSink) keep(w written, replace bool) {
-	if replace {
-		s.unconfirmed, s.pending = nil, 0
-	}
+// keep records w as unconfirmed, dropping the oldest past SyslogUnconfirmedMax (so what a new
+// connection writes again stays within it plus one batch).
+func (s *SyslogSink) keep(w written) {
 	s.unconfirmed = append(s.unconfirmed, w)
 	s.pending += len(w.frames)
 	for len(s.unconfirmed) > 1 && s.pending > SyslogUnconfirmedMax {
