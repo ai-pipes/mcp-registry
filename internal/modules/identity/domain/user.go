@@ -36,6 +36,10 @@ type Principal struct {
 	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id) or ViaOAuth (the id of
 	// the OAuth chain, the grant).
 	TokenID string
+	// ProviderOwned is IDPOwns of the person when the principal was made: their access comes from
+	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
+	// grant by name (Access.Users) applies to them (owner decision of 2026-12-12).
+	ProviderOwned bool
 }
 
 // OIDCClaims is what the identity provider tells us about a person.
@@ -199,20 +203,22 @@ func PrincipalOf(u User, via Via, tokenID string) Principal {
 // PrincipalUnder is the principal of a stored person under the directory mode; tokenID is empty
 // unless via is ViaToken or ViaOAuth. Its groups are EffectiveGroups: a reserved local: name stored
 // among the provider's groups (a row written before the rule) never counts, only a membership does.
-// A person the provider owns (IDPOwns) gets the provider's groups alone (owner decision of
-// 2026-12-12): their local memberships are kept but grant nothing while the provider owns them, so
-// the provider is the one source of their access.
+// A person the provider owns (IDPOwns) gets the provider's groups alone and ProviderOwned (owner
+// decision of 2026-12-12): their local memberships are kept but grant nothing while the provider
+// owns them, nor does a server's grant by name, so the provider is the one source of their access.
 func PrincipalUnder(u User, directoryMode bool, via Via, tokenID string) Principal {
+	owned := IDPOwns(&u, directoryMode)
 	local := u.LocalGroups
-	if IDPOwns(&u, directoryMode) {
+	if owned {
 		local = nil
 	}
 	return Principal{
-		UserID:  u.ID,
-		Name:    u.Name,
-		Role:    u.Role,
-		Groups:  EffectiveGroups(u.Groups, local),
-		Via:     via,
-		TokenID: tokenID,
+		UserID:        u.ID,
+		Name:          u.Name,
+		Role:          u.Role,
+		Groups:        EffectiveGroups(u.Groups, local),
+		Via:           via,
+		TokenID:       tokenID,
+		ProviderOwned: owned,
 	}
 }

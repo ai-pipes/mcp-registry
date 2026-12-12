@@ -335,7 +335,8 @@ export const strings = {
     useGroup: (name: string) => `Add "${name}"`,
     removeGroup: (name: string) => `Remove group ${name}`,
     people: 'People',
-    peopleHint: 'People and service accounts granted by name, whatever their groups.',
+    peopleHint:
+      'People and service accounts granted by name, whatever their groups. People managed by the identity provider through SCIM get access only from its groups.',
     accessEmpty: 'List at least one group or person',
     timeoutMs: 'Call timeout, ms',
     dailyLimit: 'Daily call limit per person',
@@ -380,7 +381,7 @@ export const strings = {
     subTitle: 'Subject (sub)',
     managedByIdp: 'Managed by IdP',
     managedByIdpHint:
-      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there. Local groups give them no access while they are managed.',
+      'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there. Local groups and grants by name give them no access while they are managed.',
     blocked: 'Blocked',
     block: 'Block',
     unblock: 'Unblock',

@@ -68,6 +68,35 @@ func TestAServerGrantedToAPersonIsTheirs(t *testing.T) {
 	}
 }
 
+// Owner decision of 2026-12-12: a person the identity provider owns is matched by groups only, so a
+// grant by name does not open a server to them; their groups still do.
+func TestAGrantByNameDoesNotApplyToAPersonTheProviderOwns(t *testing.T) {
+	h := newHarness()
+	h.people.known[alice] = true
+	if _, err := app.CreateServer(ctx, h.deps, createCmd("gitea", nil, func(f *app.ServerFields) { f.Access = people([]string{"eng"}, alice) })); err != nil {
+		t.Fatal(err)
+	}
+	see := func(p identity.Principal) bool {
+		list, err := app.ListServersFor(ctx, h.deps, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list) == 1
+	}
+	owned := person(alice)
+	owned.ProviderOwned = true
+	if see(owned) {
+		t.Error("a provider-owned person sees a server granted to them by name")
+	}
+	if !see(person(alice)) {
+		t.Error("the same person, not provider-owned, does not see it")
+	}
+	owned.Groups = []string{"eng"}
+	if !see(owned) {
+		t.Error("a provider-owned person does not see a server open to their group")
+	}
+}
+
 func TestUpdateServerRefusesAnUnknownPerson(t *testing.T) {
 	h := newHarness()
 	h.people.known[alice] = true

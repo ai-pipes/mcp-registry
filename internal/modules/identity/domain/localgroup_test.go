@@ -102,10 +102,10 @@ func TestLocalPrefixFromTheIdPIsDropped(t *testing.T) {
 // unlinked or the mode is off. An unlinked person and a service account keep their local groups.
 func TestLocalGroupsDoNotApplyToAPersonTheProviderOwns(t *testing.T) {
 	linked := domain.User{ID: "u", Groups: []string{"eng"}, LocalGroups: []string{"local:ops"}, DirectoryManaged: true}
-	if p := domain.PrincipalUnder(linked, true, domain.ViaToken, "t"); !slices.Equal(p.Groups, []string{"eng"}) {
-		t.Fatalf("linked under the mode = %v, want [eng]", p.Groups)
+	if p := domain.PrincipalUnder(linked, true, domain.ViaToken, "t"); !slices.Equal(p.Groups, []string{"eng"}) || !p.ProviderOwned {
+		t.Fatalf("linked under the mode = %+v, want [eng], provider-owned", p)
 	}
-	if p := domain.PrincipalUnder(linked, false, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) {
+	if p := domain.PrincipalUnder(linked, false, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) || p.ProviderOwned {
 		t.Fatalf("linked without the mode = %v", p.Groups)
 	}
 	if p := domain.PrincipalOf(linked, domain.ViaSession, ""); !slices.Equal(p.Groups, []string{"eng", "local:ops"}) {
