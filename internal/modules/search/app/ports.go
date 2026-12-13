@@ -47,6 +47,21 @@ type Document struct {
 	Embedding []float32
 }
 
+// ArtifactDocument is one artifact row of search.documents as the use cases write it: a skill or
+// subagent of a folder, keyed by the artifact id (a UUID).
+type ArtifactDocument struct {
+	ID string
+	// Kind is "skill" or "subagent".
+	Kind     string
+	FolderID string
+	Name     string
+	// Description and Body are full text; Body is already cut to domain.MaxArtifactBodyChars.
+	Description string
+	Body        string
+	// Embedding is nil for a document stored without a vector (SQL NULL), else Dimensions long.
+	Embedding []float32
+}
+
 // SearchIndex is the store of documents (schema search.*).
 type SearchIndex interface {
 	// Upsert writes the document by ref: the stored row takes every column from doc ("set this
@@ -68,7 +83,7 @@ type SearchIndex interface {
 	// Servers is the servers that have at least one document, ordered by server (that order
 	// decides which error ReindexAll reports first).
 	Servers(ctx context.Context) ([]string, error)
-	// Count is the number of rows of the whole table.
+	// Count is the number of tool documents (artifact documents are not counted).
 	Count(ctx context.Context) (int, error)
 	// WithoutEmbedding is up to limit documents that need a vector, in the sweep's order (never
 	// attempted first, then the oldest mark, then by ref), skipping those marked failed within the

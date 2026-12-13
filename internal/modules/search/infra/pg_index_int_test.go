@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -11,11 +12,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -86,7 +89,7 @@ func TestTestDatabaseHasPgvectorAndTheSearchSchema(t *testing.T) {
 	mustOK(t, pool.QueryRow(t.Context(), `select extversion from pg_extension where extname = 'vector'`).Scan(&ext))
 	var cols int
 	mustOK(t, pool.QueryRow(t.Context(), `select count(*) from information_schema.columns where table_schema = 'search' and table_name = 'documents'`).Scan(&cols))
-	if cols != 9 {
+	if cols != 12 {
 		t.Fatalf("search.documents has %d columns (pgvector %s)", cols, ext)
 	}
 }
@@ -234,7 +237,7 @@ func TestTheSweepOffersMarkedRowsThatKeptAVectorAfterTheBackoffAndASuccessfulUps
 	_, err := pool.Exec(t.Context(), `update search.documents set embed_failed_at = now() - interval '2 hours' where ref = 's.keep'`)
 	mustOK(t, err)
 	got := must(idx.WithoutEmbedding(t.Context(), 10))
-	if !reflect.DeepEqual(refsOf(got), []string{"s.keep"}) || got[0].Server != "s" {
+	if !reflect.DeepEqual(got, []domain.Candidate{{Ref: "s.keep", Server: "s", Source: domain.SourceCatalog, Kind: domain.KindTool}}) {
 		t.Fatalf("got %v; want only the marked row, not the plain vector row", got)
 	}
 	// Order: never attempted (NULL vector) first, then the marked one.
@@ -304,7 +307,7 @@ func TestRowsWrittenByHandAsTypeScriptWritesThemAreRead(t *testing.T) {
 		t.Fatalf("refs %v", got)
 	}
 	// The ghost has no vector: a sweep candidate; the JS row has one: a vector candidate.
-	if got := must(idx.WithoutEmbedding(t.Context(), 10)); !reflect.DeepEqual(refsOf(got), []string{"ghost.x"}) {
+	if got := must(idx.WithoutEmbedding(t.Context(), 10)); !reflect.DeepEqual(got, []domain.Candidate{{Ref: "ghost.x", Server: "ghost", Source: domain.SourceCatalog, Kind: domain.KindTool}}) {
 		t.Fatalf("without embedding %v", got)
 	}
 	got := must(idx.VectorCandidates(t.Context(), unit(7), 5, 0.5, []string{"ghost", "js"}))
@@ -385,8 +388,8 @@ func TestWithoutEmbeddingOrderAndHourlyBackoff(t *testing.T) {
 	if want := []string{"s.d", "s.a", "s.b"}; !reflect.DeepEqual(refsOf(got), want) {
 		t.Fatalf("got %v, want %v", refsOf(got), want)
 	}
-	if got[0].Server != "s" {
-		t.Fatalf("server %q", got[0].Server)
+	if want := (domain.Candidate{Ref: "s.d", Server: "s", Source: domain.SourceCatalog, Kind: domain.KindTool}); got[0] != want {
+		t.Fatalf("candidate %+v, want %+v", got[0], want)
 	}
 	if got := must(idx.WithoutEmbedding(t.Context(), 2)); !reflect.DeepEqual(refsOf(got), []string{"s.d", "s.a"}) {
 		t.Fatalf("limit 2: %v", refsOf(got))
@@ -945,5 +948,295 @@ func TestTsvEqualsTheTypeScriptUpsertsForEveryKindOfText(t *testing.T) {
 	}
 	if len(ours) != len(docs) || len(ref) != len(docs) {
 		t.Fatalf("%d / %d rows", len(ours), len(ref))
+	}
+}
+
+// Artifact documents: the folder and artifact ids are UUIDs; A's ids sort before B's.
+const (
+	folderA      = "aaaaaaaa-0000-4000-8000-000000000000"
+	folderB      = "bbbbbbbb-0000-4000-8000-000000000000"
+	kindSkill    = "skill"
+	kindSubagent = "subagent"
+)
+
+func artifactID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+func putArtifact(t *testing.T, idx *PgIndex, doc app.ArtifactDocument) {
+	t.Helper()
+	mustOK(t, idx.UpsertArtifact(t.Context(), doc))
+}
+
+func artifactHit(id, kind, folder string) domain.Candidate {
+	return domain.Candidate{Ref: id, Source: domain.SourceArtifacts, Kind: kind, FolderID: folder}
+}
+
+// TestArtifactFiltersApplyBeforeTheLimit: the five documents of folder A rank higher (the term is
+// in their name, weight A, and their vectors are nearer); the kind and folder filters are in the
+// WHERE, so limit 1 still finds B's skill.
+func TestArtifactFiltersApplyBeforeTheLimit(t *testing.T) {
+	_, idx := setupIndex(t)
+	n := 0
+	for _, kind := range []string{kindSkill, kindSkill, kindSkill, kindSubagent, kindSubagent} {
+		n++
+		putArtifact(t, idx, app.ArtifactDocument{
+			ID: artifactID(n), Kind: kind, FolderID: folderA,
+			Name: fmt.Sprintf("deploy-deploy-%d", n), Description: "deploy deploy", Embedding: atCosine(0.99),
+		})
+	}
+	putArtifact(t, idx, app.ArtifactDocument{
+		ID: artifactID(9), Kind: kindSkill, FolderID: folderB,
+		Name: "release", Description: "how to deploy", Embedding: atCosine(0.5),
+	})
+	onlyB := domain.ArtifactFilter{Kinds: []string{kindSkill}, FolderIDs: []string{folderB}}
+	want := []domain.Candidate{artifactHit(artifactID(9), kindSkill, folderB)}
+	if got := must(idx.ArtifactFTSCandidates(t.Context(), "deploy", 1, onlyB)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("full text: %v", got)
+	}
+	if got := must(idx.ArtifactVectorCandidates(t.Context(), unit(0), 1, 0, onlyB)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("vector: %v", got)
+	}
+	subagents := domain.ArtifactFilter{Kinds: []string{kindSubagent}, FolderIDs: []string{folderA, folderB}}
+	wantSub := []domain.Candidate{artifactHit(artifactID(4), kindSubagent, folderA), artifactHit(artifactID(5), kindSubagent, folderA)}
+	if got := must(idx.ArtifactFTSCandidates(t.Context(), "deploy", 50, subagents)); !reflect.DeepEqual(got, wantSub) {
+		t.Fatalf("subagents by text: %v", got)
+	}
+	if got := must(idx.ArtifactVectorCandidates(t.Context(), unit(0), 50, 0, subagents)); !reflect.DeepEqual(got, wantSub) {
+		t.Fatalf("subagents by vector: %v", got)
+	}
+	both := domain.ArtifactFilter{Kinds: []string{kindSkill, kindSubagent}, FolderIDs: []string{folderA, folderB}}
+	if got := must(idx.ArtifactFTSCandidates(t.Context(), "deploy", 50, both)); len(got) != 6 {
+		t.Fatalf("every kind and folder: %v", got)
+	}
+	// The similarity floor applies to the vector half.
+	if got := must(idx.ArtifactVectorCandidates(t.Context(), unit(0), 50, 0.9, both)); len(got) != 5 {
+		t.Fatalf("floor 0.9: %v", got)
+	}
+	// An empty kind or folder list: nothing, and no query (a bad vector is not even looked at).
+	for _, f := range []domain.ArtifactFilter{{FolderIDs: []string{folderA}}, {Kinds: []string{kindSkill}}} {
+		if got := must(idx.ArtifactFTSCandidates(t.Context(), "deploy", 50, f)); got == nil || len(got) != 0 {
+			t.Fatalf("%+v: %#v", f, got)
+		}
+		if got := must(idx.ArtifactVectorCandidates(t.Context(), []float32{float32(math.NaN())}, 50, 0, f)); got == nil || len(got) != 0 {
+			t.Fatalf("%+v: %#v", f, got)
+		}
+	}
+}
+
+// TestToolQueriesIgnoreArtifactDocuments: an artifact row has an empty server, so the tool queries are
+// asked for that server too; the source filter still keeps it out.
+func TestToolQueriesIgnoreArtifactDocuments(t *testing.T) {
+	_, idx := setupIndex(t)
+	put(t, idx, "s.deploy", "s", unit(0))
+	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(1), Kind: kindSkill, FolderID: folderA, Name: "deploy", Description: "d deploy", Embedding: unit(0)})
+	servers := []string{"s", ""}
+	want := []domain.Candidate{{Ref: "s.deploy", Server: "s"}}
+	if got := must(idx.FTSCandidates(t.Context(), "deploy", 50, servers)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("full text: %v", got)
+	}
+	if got := must(idx.VectorCandidates(t.Context(), unit(0), 50, 0, servers)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("vector: %v", got)
+	}
+	if n := must(idx.Count(t.Context())); n != 1 {
+		t.Fatalf("count %d", n)
+	}
+	if got := must(idx.Servers(t.Context())); !reflect.DeepEqual(got, []string{"s"}) {
+		t.Fatalf("servers %v", got)
+	}
+	if got := must(idx.RefsOfServer(t.Context(), "")); len(got) != 0 {
+		t.Fatalf("refs of the empty server %v", got)
+	}
+	if n := must(idx.CountArtifacts(t.Context())); n != 1 {
+		t.Fatalf("artifacts %d", n)
+	}
+}
+
+func artifactRow(t *testing.T, pool *pgxpool.Pool, id string) (server, source, kind, folder, title, desc, body string, vec *string, marked bool) {
+	t.Helper()
+	mustOK(t, pool.QueryRow(t.Context(), `select server, source, kind, folder_id::text, title, description, body, embedding::text, embed_failed_at is not null
+		from search.documents where ref = $1`, id).Scan(&server, &source, &kind, &folder, &title, &desc, &body, &vec, &marked))
+	return
+}
+
+func TestArtifactUpsertSemantics(t *testing.T) {
+	pool, idx := setupIndex(t)
+	id := artifactID(1)
+	putArtifact(t, idx, app.ArtifactDocument{ID: id, Kind: kindSkill, FolderID: folderA, Name: "deploy-to-prod", Description: "Ships it", Body: "steps here", Embedding: unit(0)})
+	server, source, kind, folder, title, desc, body, vec, marked := artifactRow(t, pool, id)
+	if server != "" || source != "artifacts" || kind != kindSkill || folder != folderA || title != "deploy-to-prod" || desc != "Ships it" || body != "steps here" || vec == nil || marked {
+		t.Fatalf("row: %q %q %q %q %q %q %q %v %v", server, source, kind, folder, title, desc, body, vec != nil, marked)
+	}
+	var tsv string
+	mustOK(t, pool.QueryRow(t.Context(), `select tsv::text from search.documents where ref = $1`, id).Scan(&tsv))
+	// The name's dashes became spaces (A), the whole name follows (A); the description is B, the body C.
+	for _, want := range []string{"'deploy':1A", "'prod':3A", "'deploy-to-prod':4A", "'ship':", "'step':"} {
+		if !strings.Contains(tsv, want) {
+			t.Errorf("tsv %s lacks %s", tsv, want)
+		}
+	}
+	before := *vec
+
+	// A failed re-embedding keeps the vector byte for byte, writes the text and marks the row.
+	mustOK(t, idx.UpsertArtifactEmbedFailed(t.Context(), app.ArtifactDocument{ID: id, Kind: kindSkill, FolderID: folderB, Name: "deploy-to-prod", Description: "Ships it again", Embedding: unit(4)}))
+	_, _, _, folder, _, desc, _, vec, marked = artifactRow(t, pool, id)
+	if vec == nil || *vec != before || !marked || desc != "Ships it again" || folder != folderB {
+		t.Fatalf("after a failed embedding: vector kept %v, marked %v, %q, folder %s", vec != nil && *vec == before, marked, desc, folder)
+	}
+	// A vector replaces it and clears the mark.
+	putArtifact(t, idx, app.ArtifactDocument{ID: id, Kind: kindSkill, FolderID: folderB, Name: "deploy-to-prod", Description: "d", Embedding: unit(1)})
+	if _, _, _, _, _, _, _, _, marked = artifactRow(t, pool, id); marked {
+		t.Fatal("a vector did not clear the mark")
+	}
+	if got := storedEmbedding(t, pool, id); !reflect.DeepEqual(got, unit(1)) {
+		t.Fatal("the new vector was not stored")
+	}
+	// A new row whose embedding failed has no vector and no mark.
+	mustOK(t, idx.UpsertArtifactEmbedFailed(t.Context(), app.ArtifactDocument{ID: artifactID(3), Kind: kindSubagent, FolderID: folderA, Name: "x", Description: "d"}))
+	if _, _, kind, _, _, _, _, vec, marked = artifactRow(t, pool, artifactID(3)); vec != nil || marked || kind != kindSubagent {
+		t.Fatalf("new failed row: vector %v, marked %v, kind %s", vec != nil, marked, kind)
+	}
+	if err := idx.UpsertArtifact(t.Context(), app.ArtifactDocument{ID: id, Kind: kindSkill, FolderID: folderA, Name: "n", Description: "d", Embedding: []float32{1, 2}}); err == nil {
+		t.Fatal("2 dimensions accepted")
+	}
+
+	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(2), Kind: kindSkill, FolderID: folderA, Name: "y", Description: "d"})
+	put(t, idx, "s.a", "s", nil)
+	if got := must(idx.ArtifactIDs(t.Context())); !reflect.DeepEqual(got, []string{artifactID(1), artifactID(2), artifactID(3)}) {
+		t.Fatalf("ids %v", got)
+	}
+	mustOK(t, idx.RemoveArtifacts(t.Context(), nil))
+	// A tool ref is not an artifact id: RemoveArtifacts leaves the tool alone.
+	mustOK(t, idx.RemoveArtifacts(t.Context(), []string{artifactID(1), artifactID(3), "s.a", artifactID(7)}))
+	if got := must(idx.ArtifactIDs(t.Context())); !reflect.DeepEqual(got, []string{artifactID(2)}) {
+		t.Fatalf("ids after removal %v", got)
+	}
+	if n := must(idx.Count(t.Context())); n != 1 {
+		t.Fatalf("the tool was removed: %d", n)
+	}
+	if n := must(idx.CountArtifacts(t.Context())); n != 1 {
+		t.Fatalf("artifacts %d", n)
+	}
+}
+
+func TestEmptyArtifactReads(t *testing.T) {
+	_, idx := setupIndex(t)
+	if got := must(idx.ArtifactIDs(t.Context())); got == nil || len(got) != 0 {
+		t.Fatalf("%#v", got)
+	}
+	if n := must(idx.CountArtifacts(t.Context())); n != 0 {
+		t.Fatalf("%d", n)
+	}
+}
+
+// capBody is distinct words of the given alphabet, joined by spaces, exactly MaxArtifactBodyChars
+// UTF-16 units long (every letter is one unit).
+func capBody(alphabet []rune) (body string, someWord string) {
+	var b strings.Builder
+	units := 0
+	for i := 0; ; i++ {
+		w := []rune{alphabet[0]}
+		for n := i; ; n /= len(alphabet) {
+			w = append(w, alphabet[n%len(alphabet)])
+			if n < len(alphabet) {
+				break
+			}
+		}
+		if units+len(w)+1 > domain.MaxArtifactBodyChars {
+			break
+		}
+		if units > 0 {
+			b.WriteRune(' ')
+			units++
+		}
+		b.WriteString(string(w))
+		units += len(w)
+		if i == 4000 {
+			someWord = string(w)
+		}
+	}
+	for units < domain.MaxArtifactBodyChars {
+		b.WriteRune(alphabet[0])
+		units++
+	}
+	return b.String(), someWord
+}
+
+// TestABodyAtTheCapIsIndexed: a body of MaxArtifactBodyChars units of distinct words (latin and
+// cyrillic, the larger in bytes) is written and found by one of its words.
+func TestABodyAtTheCapIsIndexed(t *testing.T) {
+	_, idx := setupIndex(t)
+	for i, alphabet := range [][]rune{[]rune("abcdefghijklmnopqrstuvwxyz"), []rune("абвгдежзиклмнопрстуфхцчшщ")} {
+		body, word := capBody(alphabet)
+		if n := len(utf16.Encode([]rune(body))); n != domain.MaxArtifactBodyChars {
+			t.Fatalf("body is %d units", n)
+		}
+		id := artifactID(i + 1)
+		putArtifact(t, idx, app.ArtifactDocument{ID: id, Kind: kindSkill, FolderID: folderA, Name: "big", Description: "d", Body: body})
+		f := domain.ArtifactFilter{Kinds: []string{kindSkill}, FolderIDs: []string{folderA}}
+		if got := must(idx.ArtifactFTSCandidates(t.Context(), word, 50, f)); !reflect.DeepEqual(refsOf(got), []string{id}) {
+			t.Fatalf("%q: %v", word, got)
+		}
+	}
+}
+
+func TestWithoutEmbeddingReturnsBothSources(t *testing.T) {
+	_, idx := setupIndex(t)
+	put(t, idx, "s.a", "s", nil)
+	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(1), Kind: kindSubagent, FolderID: folderA, Name: "x", Description: "d"})
+	want := []domain.Candidate{
+		{Ref: artifactID(1), Source: domain.SourceArtifacts, Kind: kindSubagent, FolderID: folderA},
+		{Ref: "s.a", Server: "s", Source: domain.SourceCatalog, Kind: domain.KindTool},
+	}
+	if got := must(idx.WithoutEmbedding(t.Context(), 10)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestTheDocumentShapeIsEnforced(t *testing.T) {
+	pool, _ := setupIndex(t)
+	for name, sql := range map[string]string{
+		"an artifact without a folder": `insert into search.documents (ref, server, source, kind, description, tsv) values ('` + artifactID(1) + `', '', 'artifacts', 'skill', 'd', ''::tsvector)`,
+		"an artifact of kind tool":     `insert into search.documents (ref, server, source, kind, folder_id, description, tsv) values ('` + artifactID(1) + `', '', 'artifacts', 'tool', '` + folderA + `', 'd', ''::tsvector)`,
+		"an artifact with a server":    `insert into search.documents (ref, server, source, kind, folder_id, description, tsv) values ('` + artifactID(1) + `', 's', 'artifacts', 'skill', '` + folderA + `', 'd', ''::tsvector)`,
+		"a tool with a folder":         `insert into search.documents (ref, server, folder_id, description, tsv) values ('s.a', 's', '` + folderA + `', 'd', ''::tsvector)`,
+		"a tool of kind skill":         `insert into search.documents (ref, server, kind, description, tsv) values ('s.a', 's', 'skill', 'd', ''::tsvector)`,
+		"a tool without a server":      `insert into search.documents (ref, server, description, tsv) values ('s.a', '', 'd', ''::tsvector)`,
+		"an unknown source":            `insert into search.documents (ref, server, source, description, tsv) values ('s.a', 's', 'other', 'd', ''::tsvector)`,
+		"an unknown kind":              `insert into search.documents (ref, server, source, kind, folder_id, description, tsv) values ('` + artifactID(1) + `', '', 'artifacts', 'other', '` + folderA + `', 'd', ''::tsvector)`,
+	} {
+		var pgErr *pgconn.PgError
+		if _, err := pool.Exec(t.Context(), sql); !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestTheTwoXStatementsStillWork: 2.x's insert without the new columns and its upsert (upsertSQL,
+// the statement 2.x sends, unchanged) work on a database with the sources migration, and give a
+// catalog tool. An existing tool row keeps its 2.x column values.
+func TestTheTwoXStatementsStillWork(t *testing.T) {
+	pool, _ := setupIndex(t)
+	_, err := pool.Exec(t.Context(), `insert into search.documents (ref, server, title, description, body, tsv, embedding)
+		values ('k.keep', 'k', 'T', 'kept', 'b', to_tsvector('kept'), $1::text::vector)`, must(vectorLiteral(unit(2))))
+	mustOK(t, err)
+	digest := func(ref string) string {
+		var d string
+		mustOK(t, pool.QueryRow(t.Context(), `select md5(row(d.ref, d.server, d.title, d.description, d.body, d.tsv, d.embedding, d.embed_failed_at, d.updated_at)::text)
+			from search.documents d where ref = $1`, ref).Scan(&d))
+		return d
+	}
+	kept := digest("k.keep")
+
+	_, err = pool.Exec(t.Context(), `insert into search.documents (ref, server, description, tsv) values ('s.a', 's', 'd', to_tsvector('d'))`)
+	mustOK(t, err)
+	_, err = pool.Exec(t.Context(), upsertSQL, "s.a", "s", "Title", "new description", "body", must(vectorLiteral(unit(1))))
+	mustOK(t, err)
+	var server, desc, source, kind string
+	var folder *string
+	mustOK(t, pool.QueryRow(t.Context(), `select server, description, source, kind, folder_id::text from search.documents where ref = 's.a'`).Scan(&server, &desc, &source, &kind, &folder))
+	if server != "s" || desc != "new description" || source != "catalog" || kind != "tool" || folder != nil {
+		t.Fatalf("row: %q %q %q %q %v", server, desc, source, kind, folder)
+	}
+	if got := digest("k.keep"); got != kept {
+		t.Fatal("an existing tool row changed")
 	}
 }
