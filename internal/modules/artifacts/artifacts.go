@@ -59,6 +59,16 @@ type (
 	Version = domain.Version
 	// People is the port that answers who identity knows, by user id.
 	People = app.People
+	// SearchHit is one artifact the search index found.
+	SearchHit = app.SearchHit
+	// ArtifactSearch is the port over the search index (the composition adapts the search module).
+	ArtifactSearch = app.ArtifactSearch
+	// SearchQuery searches the artifacts of a kind the principal may see.
+	SearchQuery = app.SearchQuery
+	// SearchResult is the re-checked hits of a search, or the requested folder that is unknown.
+	SearchResult = app.SearchResult
+	// ArtifactHit is one search result: the artifact and its score.
+	ArtifactHit = app.ArtifactHit
 
 	// FolderView is a folder as the interfaces show it.
 	FolderView = app.FolderView
@@ -359,4 +369,15 @@ func (s *Service) GetVersion(ctx context.Context, p Principal, kind Kind, slug s
 // DiffVersions compares two versions of a visible artifact (or one and the pending version).
 func (s *Service) DiffVersions(ctx context.Context, q DiffQuery) ([]FileDiff, error) {
 	return app.DiffVersions(ctx, s.d, q)
+}
+
+// SearchArtifacts searches the published artifacts of a kind the principal may see; every hit is
+// re-checked on the live artifact before the limit.
+func (s *Service) SearchArtifacts(ctx context.Context, q SearchQuery) (SearchResult, error) {
+	return app.SearchArtifacts(ctx, s.d, q)
+}
+
+// ServedSkill is the active, published skill in a folder the principal sees, or nil.
+func (s *Service) ServedSkill(ctx context.Context, p Principal, slug string) (*ArtifactView, error) {
+	return app.ServedSkill(ctx, s.d, p, slug)
 }

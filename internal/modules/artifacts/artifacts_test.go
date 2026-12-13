@@ -130,6 +130,36 @@ func TestServiceIndexSourceDelegates(t *testing.T) {
 	}
 }
 
+func TestServiceSearchAndServedSkillDelegate(t *testing.T) {
+	d := newDeps(t)
+	s := artifacts.New(d)
+	ctx := context.Background()
+	p := artifacts.Principal{UserID: "u"}
+	if _, err := s.CreateArtifact(ctx, artifacts.CreateArtifactCommand{
+		Principal: p, Kind: artifacts.KindSkill, Slug: "alpha",
+		Files: []artifacts.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: alpha\ndescription: d\n---\nbody")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := d.Artifacts.FindBySlug(ctx, artifacts.KindSkill, "alpha")
+	d.Search.(*search).ids = []string{a.ID()}
+	var res artifacts.SearchResult
+	res, err := s.SearchArtifacts(ctx, artifacts.SearchQuery{Principal: p, Kind: artifacts.KindSkill, Query: "alpha", Limit: 5})
+	var hit artifacts.ArtifactHit
+	if len(res.Hits) == 1 {
+		hit = res.Hits[0]
+	}
+	if err != nil || len(res.Hits) != 1 || res.UnknownFolder != "" || hit.Score != 1 || hit.Artifact.Slug != "alpha" {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	if v, err := s.ServedSkill(ctx, p, "alpha"); err != nil || v == nil || v.Current == nil {
+		t.Fatalf("served = %+v, %v", v, err)
+	}
+	if v, err := s.ServedSkill(ctx, p, "missing"); err != nil || v != nil {
+		t.Fatalf("served missing = %+v, %v", v, err)
+	}
+}
+
 func TestServiceFolderAndSkillSetMethodsDelegate(t *testing.T) {
 	d := newDeps(t)
 	s := artifacts.New(d)

@@ -229,6 +229,7 @@ func newWirings(rt Runtime) wirings {
 	con := newConnectionsWiring(rt, id, cat)
 	art := newArtifactsWiring(rt, id)
 	srch := newSearchWiring(rt, cat, art)
+	art.bindSearch(srch)
 	gw := newGatewayWiring(rt, id, cat, con, srch)
 	keys := newKeysWiring(rt, cat, con)
 	return wirings{id: id, cat: cat, con: con, srch: srch, gw: gw, keys: keys, art: art}

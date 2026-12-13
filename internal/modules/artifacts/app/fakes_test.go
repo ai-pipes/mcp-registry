@@ -394,12 +394,40 @@ func (m *memPeople) Names(_ context.Context, ids []string) (map[string]string, e
 	return out, nil
 }
 
+// searchCall is one call of the search port.
+type searchCall struct {
+	query            string
+	limit            int
+	kinds, folderIDs []string
+}
+
+// fakeSearch is the search index: it answers the ids it is given (scores 1, 1/2, 1/3, ...), as a
+// stale index would, and records every call.
+type fakeSearch struct {
+	ids   []string
+	err   error
+	calls []searchCall
+}
+
+func (f *fakeSearch) Search(_ context.Context, query string, limit int, kinds, folderIDs []string) ([]app.SearchHit, error) {
+	f.calls = append(f.calls, searchCall{query, limit, kinds, folderIDs})
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make([]app.SearchHit, 0, len(f.ids))
+	for i, id := range f.ids {
+		out = append(out, app.SearchHit{ID: id, Score: 1 / float64(i+1)})
+	}
+	return out, nil
+}
+
 type env struct {
 	deps      app.Deps
 	artifacts *memArtifacts
 	folders   *memFolders
 	sets      *memSkillSets
 	people    *memPeople
+	search    *fakeSearch
 }
 
 func newEnv() *env {
@@ -412,11 +440,13 @@ func newEnv() *env {
 			hidden: map[string]map[string]bool{},
 		},
 		people: &memPeople{names: map[string]string{}},
+		search: &fakeSearch{},
 	}
 	e.folders.artifacts = e.artifacts
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
+		Search: e.search,
 	}
 	return e
 }

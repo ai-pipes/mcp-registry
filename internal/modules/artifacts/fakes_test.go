@@ -266,6 +266,19 @@ func (people) Names(context.Context, []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
 
+// search answers every id it holds, with score 1, whatever the query (artifacts.ArtifactSearch).
+type search struct{ ids []string }
+
+var _ artifacts.ArtifactSearch = (*search)(nil)
+
+func (s *search) Search(context.Context, string, int, []string, []string) ([]artifacts.SearchHit, error) {
+	out := []artifacts.SearchHit{}
+	for _, id := range s.ids {
+		out = append(out, artifacts.SearchHit{ID: id, Score: 1})
+	}
+	return out, nil
+}
+
 func newDeps(t *testing.T) artifacts.Deps {
 	t.Helper()
 	f, err := domain.NewFolder(domain.NewFolderParams{ID: "f", Slug: "general", Name: "General", Description: "g", Now: t0})
@@ -277,6 +290,6 @@ func newDeps(t *testing.T) artifacts.Deps {
 	return artifacts.Deps{
 		Artifacts: r, Folders: folders{byID: map[string]*domain.Folder{f.ID(): f}}, Blobs: b,
 		SkillSets: &skillSets{baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{}, hidden: map[string]map[string]bool{}}, Hasher: hasher{}, Decoder: decoder{},
-		IDs: &ids{}, Clock: kernel.FixedClock{T: t0}, People: people{},
+		IDs: &ids{}, Clock: kernel.FixedClock{T: t0}, People: people{}, Search: &search{},
 	}
 }

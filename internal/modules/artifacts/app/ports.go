@@ -91,6 +91,20 @@ type People interface {
 	Names(ctx context.Context, ids []string) (map[string]string, error)
 }
 
+// SearchHit is one artifact the search index found: its id and a score in (0, 1].
+type SearchHit struct {
+	ID    string
+	Score float64
+}
+
+// ArtifactSearch is the search index over the published artifacts: the hits of the kinds in the
+// folders, best first, at most limit. The folder ids are those read from the folder repository (the
+// index takes UUIDs only). The index is updated asynchronously, so a hit's kind, status and folder
+// may be stale: callers re-check every hit on the live artifact.
+type ArtifactSearch interface {
+	Search(ctx context.Context, query string, limit int, kinds, folderIDs []string) ([]SearchHit, error)
+}
+
 // IDs makes new unique ids.
 type IDs interface{ New() string }
 
@@ -105,4 +119,5 @@ type Deps struct {
 	IDs       IDs
 	Clock     kernel.Clock
 	People    People
+	Search    ArtifactSearch
 }

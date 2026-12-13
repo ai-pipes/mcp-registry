@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	artinfra "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 )
 
 // artifactsWiring is the artifacts module built from the runtime. Building it does no I/O.
@@ -13,6 +15,8 @@ type artifactsWiring struct {
 	rt      Runtime
 	deps    artifacts.Deps
 	service *artifacts.Service
+	// search is the module's search port, bound to the search service by bindSearch.
+	search *lateArtifactSearch
 }
 
 func newArtifactsWiring(rt Runtime, id identityWiring) artifactsWiring {
@@ -26,12 +30,39 @@ func artifactsWiringOver(rt Runtime, id identityWiring, repos artinfra.Repos) ar
 		// the first policy with a person in it.
 		panic("artifacts wiring: no people (the identity service is missing)")
 	}
+	late := &lateArtifactSearch{}
 	deps := artifacts.Deps{
 		Artifacts: repos.Artifacts, Folders: repos.Folders, SkillSets: repos.SkillSets, Blobs: repos.Blobs,
 		Hasher: artinfra.SHA256Hasher{}, Decoder: artinfra.YAMLDecoder{}, IDs: artinfra.NewUUIDs(), Clock: rt.Clock,
-		People: artifactsPeople{id.service},
+		People: artifactsPeople{id.service}, Search: late,
 	}
-	return artifactsWiring{rt: rt, deps: deps, service: artifacts.New(deps)}
+	return artifactsWiring{rt: rt, deps: deps, service: artifacts.New(deps), search: late}
+}
+
+// bindSearch hands the artifacts' search port the search service. Search is built from the
+// artifacts service (it indexes the artifacts), so the port is bound right after it.
+func (w artifactsWiring) bindSearch(srch searchWiring) { w.search.srch = srch.service }
+
+// errArtifactSearchUnwired is the answer of the search port before bindSearch.
+var errArtifactSearchUnwired = errors.New("artifacts search is not wired")
+
+// lateArtifactSearch is the artifacts module's ArtifactSearch port over the search module's
+// SearchArtifacts, bound after both modules are built.
+type lateArtifactSearch struct{ srch *search.Service }
+
+func (l *lateArtifactSearch) Search(ctx context.Context, query string, limit int, kinds, folderIDs []string) ([]artifacts.SearchHit, error) {
+	if l.srch == nil {
+		return nil, errArtifactSearchUnwired
+	}
+	found, err := l.srch.SearchArtifacts(ctx, query, limit, search.ArtifactFilter{Kinds: kinds, FolderIDs: folderIDs})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]artifacts.SearchHit, 0, len(found))
+	for _, h := range found {
+		out = append(out, artifacts.SearchHit{ID: h.ID, Score: h.Score})
+	}
+	return out, nil
 }
 
 // artifactsPeople is the artifacts module's People port over identity's root: which user ids name
