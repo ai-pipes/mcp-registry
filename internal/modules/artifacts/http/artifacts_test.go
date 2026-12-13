@@ -1,9 +1,12 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -112,6 +115,17 @@ func TestUploadRefusals(t *testing.T) {
 	})
 	t.Run("bad slug", func(t *testing.T) {
 		wantCode(t, e.upload("POST", "/api/artifacts/skill", part{name: "slug", value: "Bad Slug"}), 422, "invalid_request")
+	})
+	t.Run("the body is not read past an oversized part", func(t *testing.T) {
+		body, ct := multipartBody(t, part{name: "slug", value: "deploy"},
+			part{name: "big.bin", value: strings.Repeat("x", 3*1_048_576), file: true},
+			part{name: "after.txt", value: "never read", file: true})
+		// The reader may take the part's first 1 MiB + 1 byte and what the multipart reader buffers
+		// around it, never the rest of the 3 MiB part or the part after it.
+		limit := bytes.Index(body, []byte("big.bin")) + 1_048_576 + 64*1024
+		req := newRequest(t, "POST", "/api/artifacts/skill", nil, "Content-Type", ct)
+		req.Body = io.NopCloser(&tripwire{t: t, r: bytes.NewReader(body), limit: limit})
+		wantCode(t, e.send(req), 413, "limit_exceeded")
 	})
 	t.Run("a cut body", func(t *testing.T) {
 		body, ct := multipartBody(t, part{name: "slug", value: "deploy"}, part{name: "a.txt", value: strings.Repeat("x", 4096), file: true})
@@ -343,7 +357,7 @@ func TestGetFile(t *testing.T) {
 		}
 		h := got.Header
 		if h.Get("Content-Type") != "text/plain; charset=utf-8" || h.Get("ETag") != `"sha256-`+sha+`"` || h.Get("Cache-Control") != "private, no-cache" || h.Get("Content-Disposition") != "" ||
-			h.Get("X-Content-Type-Options") != "nosniff" {
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
 			t.Fatalf("headers %v", h)
 		}
 		if f := e.svc.file; f.path != "docs/a.md" || f.version != 0 || f.kind != artifacts.KindSkill {
@@ -354,7 +368,8 @@ func TestGetFile(t *testing.T) {
 		e.svc.fileBytes, e.svc.fileEntry = []byte{0, 1, 2}, artifacts.ManifestEntry{Path: "img/logo.png", SHA256: sha, Size: 3, Binary: true}
 		got := e.do("GET", "/api/artifacts/skill/deploy/file?path=img/logo.png&version=2", nil)
 		h := got.Header
-		if got.Status != 200 || h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Disposition") != `attachment; filename="logo.png"` {
+		if got.Status != 200 || h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Disposition") != `attachment; filename="logo.png"` ||
+			h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
 			t.Fatalf("got %d %v", got.Status, h)
 		}
 		if e.svc.file.version != 2 {
@@ -479,4 +494,22 @@ func TestArchiveMoveRestore(t *testing.T) {
 		e.svc.err = kernel.NewDomainError("forbidden", "you may not publish in folder \"general\"")
 		wantCode(t, e.do("POST", "/api/artifacts/skill/deploy/archive", nil), 403, "forbidden")
 	})
+}
+
+// tripwire is a body that fails the test when it is read past limit bytes.
+type tripwire struct {
+	t     *testing.T
+	r     *bytes.Reader
+	read  int
+	limit int
+}
+
+func (w *tripwire) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	w.read += n
+	if w.read > w.limit {
+		w.t.Errorf("the body was read to byte %d, past %d", w.read, w.limit)
+		return n, errors.New("read past the limit")
+	}
+	return n, err
 }

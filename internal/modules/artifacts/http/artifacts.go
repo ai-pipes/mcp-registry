@@ -376,8 +376,10 @@ func (h *handlers) file(w http.ResponseWriter, r *http.Request) {
 	hd.Set("ETag", `"sha256-`+entry.SHA256+`"`)
 	hd.Set("Cache-Control", "private, no-cache")
 	// Set here too, not only by SecurityHeaders: the bytes are a user's file and must never be
-	// sniffed into markup.
+	// sniffed into markup, and should a browser render them anyway, they run sandboxed with
+	// nothing allowed.
 	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b) //nolint:gosec // G705: an uploaded file served as text/plain or as an octet-stream attachment, with nosniff; never as HTML
 }

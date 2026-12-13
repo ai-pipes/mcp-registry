@@ -4,20 +4,48 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// TestCodesListsEveryCode reads the Code* constants of errors.go: each must be in Codes() exactly
-// once, so a new code cannot miss the status decision the interfaces pin over Codes().
+// TestCodesListsEveryCode reads the Code* constants of every non-test Go file of this package: each
+// must be in Codes() exactly once, so a new code cannot miss the status decision the interfaces pin
+// over Codes(), wherever it is declared.
 func TestCodesListsEveryCode(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "errors.go", nil, 0)
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var declared []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		declared = append(declared, codeConstants(t, name)...)
+	}
+	codes := Codes()
+	if len(declared) < 20 {
+		t.Fatalf("read %d codes from the package", len(declared))
+	}
+	slices.Sort(declared)
+	sorted := slices.Clone(codes)
+	slices.Sort(sorted)
+	if !slices.Equal(declared, sorted) {
+		t.Fatalf("Codes() = %v\nthe package declares %v", sorted, declared)
+	}
+}
+
+// codeConstants is the values of the Code* string constants a file declares.
+func codeConstants(t *testing.T, name string) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.CONST {
@@ -25,27 +53,18 @@ func TestCodesListsEveryCode(t *testing.T) {
 		}
 		for _, spec := range gd.Specs {
 			vs := spec.(*ast.ValueSpec)
-			for i, name := range vs.Names {
-				if !strings.HasPrefix(name.Name, "Code") {
+			for i, n := range vs.Names {
+				if !strings.HasPrefix(n.Name, "Code") {
 					continue
 				}
 				lit, ok := vs.Values[i].(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
-					t.Fatalf("%s is not a string literal", name.Name)
+					t.Fatalf("%s: %s is not a string literal", name, n.Name)
 				}
 				v, _ := strconv.Unquote(lit.Value)
-				declared = append(declared, v)
+				out = append(out, v)
 			}
 		}
 	}
-	codes := Codes()
-	if len(declared) < 20 {
-		t.Fatalf("read %d codes from errors.go", len(declared))
-	}
-	slices.Sort(declared)
-	sorted := slices.Clone(codes)
-	slices.Sort(sorted)
-	if !slices.Equal(declared, sorted) {
-		t.Fatalf("Codes() = %v\nerrors.go declares %v", sorted, declared)
-	}
+	return out
 }

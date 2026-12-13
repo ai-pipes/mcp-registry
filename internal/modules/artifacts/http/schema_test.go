@@ -22,7 +22,7 @@ func validList(t *testing.T, name, body string) {
 }
 
 // artifactCodeStatus is the HTTP status of every error code of the artifacts domain. A code added
-// to internal/modules/artifacts/domain/errors.go must get a row here (and in httpx.StatusFor when
+// to internal/modules/artifacts/domain (any file) must get a row here (and in httpx.StatusFor when
 // the default is wrong) in the same change: TestEveryArtifactCodeHasAStatus enumerates them.
 var artifactCodeStatus = map[string]int{
 	domain.CodeInvalidSlug:        http.StatusUnprocessableEntity,
