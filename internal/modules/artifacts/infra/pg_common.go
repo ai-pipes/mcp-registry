@@ -14,10 +14,24 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // uniqueViolation is the Postgres error code of a unique constraint violation.
 const uniqueViolation = "23505"
+
+// The unique keys a create can meet, by the names Postgres gives them in migration 0026.
+const (
+	artifactSlugKey = "artifacts_kind_slug_key"
+	folderSlugKey   = "folders_slug_key"
+)
+
+// isUniqueViolation reports a violation of the named unique constraint; any other unique
+// violation (a primary key, say) stays an internal error.
+func isUniqueViolation(err error, constraint string) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == uniqueViolation && pg.ConstraintName == constraint
+}
 
 func domainErr(code, format string, args ...any) error {
 	return kernel.NewDomainError(code, fmt.Sprintf(format, args...))

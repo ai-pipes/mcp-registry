@@ -174,6 +174,21 @@ func TestFolderCreateOfATakenSlugIsExistsAndWritesNothing(t *testing.T) {
 	}
 }
 
+func TestFolderCreateOfATakenIDIsAnInternalError(t *testing.T) {
+	pool, r := setup(t)
+	createFolder(t, r, newFolder(t, folderID1, "docs"))
+	err := r.Folders.Create(context.Background(), newFolder(t, folderID1, "other"), kernel.Effects{})
+	if err == nil {
+		t.Fatal("a duplicate id was accepted")
+	}
+	if _, ok := kernel.AsDomainError(err); ok {
+		t.Fatalf("a duplicate id is a domain error: %v", err)
+	}
+	if folderCount(t, pool) != 2 {
+		t.Fatalf("folders = %d", folderCount(t, pool))
+	}
+}
+
 func TestFolderSaveIsCompareAndSet(t *testing.T) {
 	ctx := context.Background()
 	pool, r := setup(t)

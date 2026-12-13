@@ -2,6 +2,9 @@ package app
 
 import (
 	"fmt"
+	"math"
+	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -103,5 +106,62 @@ func BuildContent(deps Deps, spec domain.KindSpec, files []FileInput, authorID s
 	if err != nil {
 		return domain.Content{}, nil, err
 	}
+	if err := checkStorable(spec.EntryFile, parsed); err != nil {
+		return domain.Content{}, nil, err
+	}
 	return domain.Content{Parsed: parsed, Manifest: manifest, AuthorID: authorID, Message: message}, blobs, nil
+}
+
+// checkStorable refuses frontmatter the database cannot hold: the description is a text column and
+// Fields a JSON document, so neither may carry a NUL character (YAML writes one as "\0"), and a
+// number must be finite (YAML's .inf and .nan have no JSON form). The top-level key is named.
+func checkStorable(entryFile string, p domain.Parsed) error {
+	refuse := func(key string) error {
+		return kernel.NewDomainError(domain.CodeInvalidFrontmatter, fmt.Sprintf(
+			"%s frontmatter %q has a value that cannot be stored: an infinite or NaN number or a NUL character", entryFile, key))
+	}
+	if strings.ContainsRune(p.Description, 0) {
+		return refuse("description")
+	}
+	keys := make([]string, 0, len(p.Fields))
+	for k := range p.Fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if strings.ContainsRune(k, 0) || !storable(p.Fields[k]) {
+			return refuse(k)
+		}
+	}
+	return nil
+}
+
+// storable reports whether a decoded frontmatter value has no NUL character and no non-finite
+// number, at any depth.
+func storable(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return !strings.ContainsRune(x, 0)
+	case float64:
+		return !math.IsInf(x, 0) && !math.IsNaN(x)
+	case []any:
+		for _, e := range x {
+			if !storable(e) {
+				return false
+			}
+		}
+	case []string:
+		for _, e := range x {
+			if !storable(e) {
+				return false
+			}
+		}
+	case map[string]any:
+		for k, e := range x {
+			if strings.ContainsRune(k, 0) || !storable(e) {
+				return false
+			}
+		}
+	}
+	return true
 }

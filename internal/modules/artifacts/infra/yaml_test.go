@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 )
 
@@ -93,5 +96,23 @@ func TestYAMLDecoderRefusesALargeDocumentWithoutAliases(t *testing.T) {
 	_, err := infra.YAMLDecoder{}.Decode(doc)
 	if err == nil || err.Error() != "line 1: too many nodes" {
 		t.Fatalf("got %v, want line 1: too many nodes", err)
+	}
+}
+
+// TestNonFiniteFrontmatterNumbersAreRefused: YAML's .inf and .nan decode to floats JSON cannot
+// hold, so BuildContent refuses them before anything is stored.
+func TestNonFiniteFrontmatterNumbersAreRefused(t *testing.T) {
+	spec, err := domain.SpecFor(domain.KindSkill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := app.Deps{Hasher: infra.SHA256Hasher{}, Decoder: infra.YAMLDecoder{}}
+	for _, v := range []string{".inf", "-.Inf", ".nan", `"a\0b"`} {
+		md := "---\nname: demo\ndescription: d\nx: " + v + "\n---\n"
+		_, _, err := app.BuildContent(deps, spec, []app.FileInput{{Path: "SKILL.md", Bytes: []byte(md)}}, "u", nil)
+		de, ok := kernel.AsDomainError(err)
+		if !ok || de.Code != domain.CodeInvalidFrontmatter {
+			t.Fatalf("x: %s: err = %v, want invalid_frontmatter", v, err)
+		}
 	}
 }

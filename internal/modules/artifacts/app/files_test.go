@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"bytes"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -111,6 +112,59 @@ func TestBuildContent(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got.Parsed, lf.Parsed) {
 			t.Fatalf("parsed differs: %+v vs %+v", got.Parsed, lf.Parsed)
+		}
+	})
+}
+
+// fixedYAML decodes every frontmatter block to the same mapping.
+type fixedYAML map[string]any
+
+func (f fixedYAML) Decode(string) (map[string]any, error) { return f, nil }
+
+func TestBuildContentRefusesValuesThatCannotBeStored(t *testing.T) {
+	skill := specOf(t, domain.KindSkill)
+	base := func(extra map[string]any) fixedYAML {
+		m := fixedYAML{"name": "demo", "description": "d"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		data fixedYAML
+		msg  string
+	}{
+		{"infinite number", base(map[string]any{"limit": math.Inf(1)}), `SKILL.md frontmatter "limit" has a value that cannot be stored`},
+		{"NaN in a list", base(map[string]any{"list": []any{"a", math.NaN()}}), `"list"`},
+		{"negative infinity nested", base(map[string]any{"meta": map[string]any{"x": []any{map[string]any{"y": math.Inf(-1)}}}}), `"meta"`},
+		{"NUL in a value", base(map[string]any{"note": "a\x00b"}), `"note"`},
+		{"NUL in a nested key", base(map[string]any{"meta": map[string]any{"a\x00": 1}}), `"meta"`},
+		{"NUL in a key", base(map[string]any{"k\x00": 1}), `"k\x00"`},
+		{"NUL in the description", fixedYAML{"name": "demo", "description": "d\x00"}, `"description"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			deps := newEnv().deps
+			deps.Decoder = c.data
+			_, _, err := app.BuildContent(deps, skill, []app.FileInput{{Path: "SKILL.md", Bytes: []byte(skillMD)}}, "u", nil)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if got := code(t, err); got != domain.CodeInvalidFrontmatter {
+				t.Fatalf("code = %s (%v)", got, err)
+			}
+			if !strings.Contains(err.Error(), c.msg) {
+				t.Fatalf("message %q lacks %q", err, c.msg)
+			}
+		})
+	}
+
+	t.Run("finite numbers, booleans and null are stored", func(t *testing.T) {
+		deps := newEnv().deps
+		deps.Decoder = base(map[string]any{"f": 1.5, "i": 7, "b": true, "n": nil, "l": []any{1, "x"}})
+		if _, _, err := app.BuildContent(deps, skill, []app.FileInput{{Path: "SKILL.md", Bytes: []byte(skillMD)}}, "u", nil); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
