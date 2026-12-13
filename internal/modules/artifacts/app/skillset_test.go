@@ -262,3 +262,32 @@ func TestSetBaselineChecksNamedPeople(t *testing.T) {
 		t.Fatalf("looked up %v", e.people.existingCalls)
 	}
 }
+
+// TestSkillSetForIsOrderedBySlug: the set is in slug order, not in the order of the artifact ids
+// the resolution works in (REST and skills/list show it as it is).
+func TestSkillSetForIsOrderedBySlug(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	e.addSkill(t, "beta", open)
+	spec, _ := domain.SpecFor(domain.KindSkill)
+	content, _, err := app.BuildContent(e.deps, spec, []app.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: alpha\ndescription: d\n---\n")}}, "u", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha, err := domain.NewArtifact(domain.NewArtifactParams{ID: "z-last-id", VersionID: "v-alpha", Kind: domain.KindSkill, Slug: "alpha", FolderID: open.ID(), Content: content, Now: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.artifacts.byID[alpha.ID()] = alpha
+	if err := app.Subscribe(ctx, e.deps, app.SubscriptionCommand{Principal: member, FolderSlug: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.SkillSetFor(ctx, e.deps, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Slug != "alpha" || got[1].Slug != "beta" {
+		t.Fatalf("set = %+v", got)
+	}
+}

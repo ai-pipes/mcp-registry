@@ -46,6 +46,26 @@ type Service interface {
 	GetFile(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, version int, path string) ([]byte, artifacts.ManifestEntry, error)
 	DiffVersions(ctx context.Context, q artifacts.DiffQuery) ([]artifacts.FileDiff, error)
 	SearchArtifacts(ctx context.Context, q artifacts.SearchQuery) (artifacts.SearchResult, error)
+
+	PendingReviews(ctx context.Context, p artifacts.Principal) ([]artifacts.ReviewItem, error)
+	ApproveVersion(ctx context.Context, cmd artifacts.ReviewCommand) (artifacts.VersionView, error)
+	RejectVersion(ctx context.Context, cmd artifacts.ReviewCommand) (artifacts.VersionView, error)
+
+	ListFolders(ctx context.Context, p artifacts.Principal, status string) ([]artifacts.FolderListing, error)
+	CreateFolder(ctx context.Context, cmd artifacts.CreateFolderCommand) (artifacts.FolderListing, error)
+	EditFolder(ctx context.Context, cmd artifacts.EditFolderCommand) (artifacts.FolderListing, error)
+	SetFolderPolicy(ctx context.Context, cmd artifacts.SetFolderPolicyCommand) (artifacts.FolderListing, error)
+	ArchiveFolder(ctx context.Context, cmd artifacts.FolderCommand) (artifacts.FolderListing, error)
+	UnarchiveFolder(ctx context.Context, cmd artifacts.FolderCommand) (artifacts.FolderListing, error)
+
+	SkillSetFor(ctx context.Context, p artifacts.Principal) ([]artifacts.SkillSetEntry, error)
+	MyChoices(ctx context.Context, p artifacts.Principal) (artifacts.Choices, error)
+	Subscribe(ctx context.Context, cmd artifacts.SubscriptionCommand) error
+	Unsubscribe(ctx context.Context, cmd artifacts.SubscriptionCommand) error
+	SetHidden(ctx context.Context, cmd artifacts.HideCommand) error
+	ListBaselines(ctx context.Context, p artifacts.Principal) ([]artifacts.BaselineView, error)
+	SetBaseline(ctx context.Context, cmd artifacts.SetBaselineCommand) error
+	RemoveBaseline(ctx context.Context, cmd artifacts.BaselineCommand) error
 }
 
 // Routes is everything the artifacts module serves under /api, guarded by identity's
@@ -55,10 +75,13 @@ func Routes(svc *identity.Service, art *artifacts.Service) ([]httpx.Route, []htt
 }
 
 // RoutesWith is Routes over the given guards and service. Every token prefix carries g.Auth, so
-// an unknown path under one gets the guard's answer before the 404.
+// an unknown path under one gets the guard's answer before the 404. The administration routes
+// (folder changes, baselines) carry g.Admin too, so a member is refused before the body or the
+// slug is read; reviewing is the folder's right, not an admin's, and is decided by the use case.
 func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 	h := &handlers{g: g, art: art}
 	fn := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return http.HandlerFunc(f) }
+	admin := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return httpx.Chain(fn(f), g.Admin) }
 	routes := []httpx.Route{
 		{Method: "GET", Path: "/api/artifacts/{kind}", Handler: fn(h.list)},
 		{Method: "POST", Path: "/api/artifacts/{kind}", Handler: fn(h.create)},
@@ -72,6 +95,26 @@ func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/archive", Handler: fn(h.archive)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/unarchive", Handler: fn(h.unarchive)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/move", Handler: fn(h.move)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/approve", Handler: fn(h.approve)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/reject", Handler: fn(h.reject)},
+		{Method: "GET", Path: "/api/reviews", Handler: fn(h.pendingReviews)},
+
+		{Method: "GET", Path: "/api/folders", Handler: fn(h.listFolders)},
+		{Method: "POST", Path: "/api/folders", Handler: admin(h.createFolder)},
+		{Method: "PUT", Path: "/api/folders/{slug}", Handler: admin(h.editFolder)},
+		{Method: "PUT", Path: "/api/folders/{slug}/policy", Handler: admin(h.setFolderPolicy)},
+		{Method: "DELETE", Path: "/api/folders/{slug}/policy", Handler: admin(h.clearFolderPolicy)},
+		{Method: "POST", Path: "/api/folders/{slug}/archive", Handler: admin(h.archiveFolder)},
+		{Method: "POST", Path: "/api/folders/{slug}/unarchive", Handler: admin(h.unarchiveFolder)},
+
+		{Method: "GET", Path: "/api/skill-set", Handler: fn(h.skillSet)},
+		{Method: "GET", Path: "/api/skill-set/choices", Handler: fn(h.choices)},
+		{Method: "POST", Path: "/api/skill-set/subscribe", Handler: fn(h.subscribe)},
+		{Method: "POST", Path: "/api/skill-set/unsubscribe", Handler: fn(h.unsubscribe)},
+		{Method: "PUT", Path: "/api/skill-set/hidden/{slug}", Handler: fn(h.setHidden)},
+		{Method: "GET", Path: "/api/baselines", Handler: admin(h.listBaselines)},
+		{Method: "PUT", Path: "/api/baselines/{slug}", Handler: admin(h.setBaseline)},
+		{Method: "DELETE", Path: "/api/baselines/{slug}", Handler: admin(h.removeBaseline)},
 	}
 	prefixes := make([]httpx.Prefix, 0, len(TokenPrefixes))
 	for _, p := range TokenPrefixes {
@@ -120,6 +163,21 @@ func (h *handlers) target(w http.ResponseWriter, r *http.Request) (p identity.Pr
 		return p, "", "", false
 	}
 	return p, kind, slug, true
+}
+
+// slugParam is the {slug} of a route that names a folder or a skill by itself: a value that is
+// not a slug names nothing and gets the answer of a missing one (`<what> "<slug>" not found`, the
+// use cases' text).
+func (h *handlers) slugParam(w http.ResponseWriter, r *http.Request, what string) (p identity.Principal, slug string, ok bool) {
+	if p, ok = h.principal(w, r); !ok {
+		return p, "", false
+	}
+	slug = httpx.PathParam(r, "slug")
+	if _, err := domain.ParseSlug(slug); err != nil {
+		notFound(w, fmt.Sprintf("%s %q not found", what, slug))
+		return p, "", false
+	}
+	return p, slug, true
 }
 
 // detached is the context of a write: the client going away must not leave a change half

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
@@ -156,7 +158,7 @@ func SetHidden(ctx context.Context, deps Deps, cmd HideCommand) error {
 }
 
 // SkillSetFor is the user's skill set: active skills with a published version, from folders the
-// user sees, chosen by baselines, subscriptions and hidden defaults.
+// user sees, chosen by baselines, subscriptions and hidden defaults, ordered by slug.
 func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, error) {
 	actor := actorOf(p)
 	skills, err := deps.Artifacts.ListByKind(ctx, domain.KindSkill)
@@ -199,5 +201,6 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 			Slug: a.Slug(), FolderSlug: f.Slug(), FolderName: f.Name(), Required: it.Required, Current: *a.Current(),
 		})
 	}
+	slices.SortFunc(out, func(x, y SkillSetEntry) int { return strings.Compare(x.Slug, y.Slug) })
 	return out, nil
 }

@@ -24,21 +24,38 @@ const who = "X-Test-User"
 
 type principalKey struct{}
 
-var member = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleMember}
+var (
+	member = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleMember}
+	admin  = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a2", Role: identity.RoleAdmin}
+)
 
-// testGuards stand in for identity's: Auth demands the X-Test-User header and stores the member.
+// testGuards stand in for identity's: Auth demands the X-Test-User header and stores the member
+// (the admin when the header says "admin"); Admin lets only the admin through, as
+// identity.RequireAdmin does.
 func testGuards() arthttp.Guards {
 	return arthttp.Guards{
 		Auth: func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get(who) == "" {
+				p := member
+				switch r.Header.Get(who) {
+				case "":
 					httpx.WriteError(w, "unauthenticated", "sign in required")
 					return
+				case "admin":
+					p = admin
 				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, member)))
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 			})
 		},
-		Admin: func(next http.Handler) http.Handler { return next },
+		Admin: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if p, _ := r.Context().Value(principalKey{}).(identity.Principal); p.Role != identity.RoleAdmin {
+					httpx.WriteError(w, "forbidden", "admin only")
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		},
 		Principal: func(r *http.Request) (identity.Principal, bool) {
 			p, ok := r.Context().Value(principalKey{}).(identity.Principal)
 			return p, ok
@@ -64,6 +81,25 @@ type fakeService struct {
 		path    string
 	}
 	listFolder string
+
+	// Tasks 9: review, folders, skill set and baselines.
+	review       artifacts.ReviewCommand
+	pendingItems []artifacts.ReviewItem
+	folderStatus string
+	folders      []artifacts.FolderListing
+	folder       artifacts.FolderListing
+	createFolder artifacts.CreateFolderCommand
+	editFolder   artifacts.EditFolderCommand
+	policy       artifacts.SetFolderPolicyCommand
+	folderCmd    artifacts.FolderCommand
+	baseline     artifacts.SetBaselineCommand
+	baselineCmd  artifacts.BaselineCommand
+	baselines    []artifacts.BaselineView
+	subscription artifacts.SubscriptionCommand
+	hide         artifacts.HideCommand
+	skillSet     []artifacts.SkillSetEntry
+	choices      artifacts.Choices
+	asked        artifacts.Principal // the principal of the last query
 
 	err         error
 	writeCtxErr error // ctx.Err() as the write saw it
@@ -314,7 +350,18 @@ func wantCode(t *testing.T, got reply, status int, code string) {
 }
 
 // parameterised is one request per route with a path parameter, with {kind} and {slug} to fill.
+// A route without {kind} is sent by the admin, so that the Admin guard does not answer first.
 var parameterised = []struct{ method, path string }{
+	{"POST", "/api/artifacts/{kind}/{slug}/approve"},
+	{"POST", "/api/artifacts/{kind}/{slug}/reject"},
+	{"PUT", "/api/folders/{slug}"},
+	{"PUT", "/api/folders/{slug}/policy"},
+	{"DELETE", "/api/folders/{slug}/policy"},
+	{"POST", "/api/folders/{slug}/archive"},
+	{"POST", "/api/folders/{slug}/unarchive"},
+	{"PUT", "/api/skill-set/hidden/{slug}"},
+	{"PUT", "/api/baselines/{slug}"},
+	{"DELETE", "/api/baselines/{slug}"},
 	{"GET", "/api/artifacts/{kind}"},
 	{"POST", "/api/artifacts/{kind}"},
 	{"GET", "/api/artifacts/{kind}/{slug}"},
@@ -338,9 +385,11 @@ func TestUnknownKindAndNUL(t *testing.T) {
 	wantReply(t, e.do("GET", "/api/artifacts/rule", nil), 404, errBody("not_found", "unknown artifact kind"))
 	for _, r := range parameterised {
 		t.Run(r.method+" "+r.path, func(t *testing.T) {
-			wantReply(t, e.do(r.method, fill(r.path, "rule", "deploy"), nil), 404, errBody("not_found", "unknown artifact kind"))
+			if strings.Contains(r.path, "{kind}") {
+				wantReply(t, e.do(r.method, fill(r.path, "rule", "deploy"), nil), 404, errBody("not_found", "unknown artifact kind"))
+			}
 			if strings.Contains(r.path, "{slug}") {
-				wantCode(t, e.do(r.method, fill(r.path, "skill", "a%00b"), nil), 404, "not_found")
+				wantCode(t, e.do(r.method, fill(r.path, "skill", "a%00b"), nil, who, "admin"), 404, "not_found")
 			}
 		})
 	}
@@ -356,12 +405,15 @@ func TestEncodedTraversalNeverReachesAHandler(t *testing.T) {
 	bad := []string{"..%2F..%2Fx", "%2E%2E%2Fx", "a%2Fb", "skill%2F..", "%2e%2e", "Deploy", "-x", "a%5Cb"}
 	for _, r := range parameterised {
 		for _, v := range bad {
-			paths := []string{fill(r.path, v, "deploy")}
+			var paths []string
+			if strings.Contains(r.path, "{kind}") {
+				paths = append(paths, fill(r.path, v, "deploy"))
+			}
 			if strings.Contains(r.path, "{slug}") {
 				paths = append(paths, fill(r.path, "skill", v))
 			}
 			for _, path := range paths {
-				got := e.do(r.method, path, nil)
+				got := e.do(r.method, path, nil, who, "admin")
 				if got.Status != 404 && got.Status != 422 {
 					t.Errorf("%s %s: %d %s", r.method, path, got.Status, got.Body)
 				}

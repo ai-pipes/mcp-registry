@@ -351,7 +351,7 @@ func (s *Service) SetHidden(ctx context.Context, cmd HideCommand) error {
 	return app.SetHidden(ctx, s.d, cmd)
 }
 
-// SkillSetFor is the user's skill set.
+// SkillSetFor is the user's skill set, ordered by slug.
 func (s *Service) SkillSetFor(ctx context.Context, p Principal) ([]SkillSetEntry, error) {
 	return app.SkillSetFor(ctx, s.d, p)
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"slices"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
@@ -31,27 +30,9 @@ func actorOf(p Principal) domain.Actor {
 // checkPeople refuses an access that names a person who does not exist: invalid_access
 // `unknown user <id>` for the first one, in the order given. Only the people not in before (the
 // stored access of an edit; the zero Access for a new server) are looked up, so a person granted
-// earlier never blocks an unrelated edit.
+// earlier never blocks an unrelated edit (kernel.CheckPeople, the rule the artifacts module shares).
 func checkPeople(ctx context.Context, deps Deps, access, before domain.Access) error {
-	added := []string{}
-	for _, id := range access.Users {
-		if !slices.Contains(before.Users, id) {
-			added = append(added, id)
-		}
-	}
-	if len(added) == 0 {
-		return nil
-	}
-	existing, err := deps.People.Existing(ctx, added)
-	if err != nil {
-		return err
-	}
-	for _, id := range added {
-		if !slices.Contains(existing, id) {
-			return kernel.NewDomainError(domain.CodeInvalidAccess, "unknown user "+id)
-		}
-	}
-	return nil
+	return kernel.CheckPeople(ctx, deps.People, []domain.Access{before}, []domain.Access{access})
 }
 
 // requireAdmin: catalog administration is for admins only.

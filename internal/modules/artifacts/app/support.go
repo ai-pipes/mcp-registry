@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
@@ -23,37 +22,10 @@ func actorOf(p Principal) kernel.Actor {
 }
 
 // checkPeople refuses accesses that name a person identity does not know: invalid_access
-// `unknown user <id>` for the first one, in the order of next. Only the people named in none of
-// stored (the accesses being replaced) are looked up, in one call, so a person granted earlier
-// never blocks an unrelated edit.
+// `unknown user <id>` for the first one, in the order of next; only the people named in none of
+// stored (the accesses being replaced) are looked up (kernel.CheckPeople, the catalog's rule too).
 func checkPeople(ctx context.Context, deps Deps, stored, next []kernel.Access) error {
-	granted := map[string]bool{}
-	for _, a := range stored {
-		for _, id := range a.Users {
-			granted[id] = true
-		}
-	}
-	var added []string
-	for _, a := range next {
-		for _, id := range a.Users {
-			if !granted[id] && !slices.Contains(added, id) {
-				added = append(added, id)
-			}
-		}
-	}
-	if len(added) == 0 {
-		return nil
-	}
-	existing, err := deps.People.Existing(ctx, added)
-	if err != nil {
-		return err
-	}
-	for _, id := range added {
-		if !slices.Contains(existing, id) {
-			return kernel.NewDomainError(domain.CodeInvalidAccess, "unknown user "+id)
-		}
-	}
-	return nil
+	return kernel.CheckPeople(ctx, deps.People, stored, next)
 }
 
 // requireAdmin refuses everybody but an administrator with forbidden.
