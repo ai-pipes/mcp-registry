@@ -764,3 +764,18 @@ func TestNotFound(t *testing.T) {
 		}
 	}
 }
+
+// The artifacts module's codes (TypeScript table parity), with guard rows for codes other modules
+// already answer with.
+func TestStatusForArtifactCodes(t *testing.T) {
+	want := map[string]int{
+		"exists": 409, "version_conflict": 409, "archived": 409, "not_imported": 409, "no_pending": 409,
+		"missing_entry_file": 422, "name_mismatch": 422, "duplicate_path": 422, "unknown_kind": 422,
+		"not_found": 404, "invalid_access": 422, "server_conflict": 409,
+	}
+	for code, status := range want {
+		if got := httpx.StatusFor(code); got != status {
+			t.Errorf("StatusFor(%q) = %d, want %d", code, got, status)
+		}
+	}
+}

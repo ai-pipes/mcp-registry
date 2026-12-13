@@ -9,6 +9,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 func TestServiceAccountCreate(t *testing.T) {
@@ -19,7 +20,7 @@ func TestServiceAccountCreate(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	valid(t, "UserSummary", b)
+	schematest.Valid(t, "UserSummary", b)
 	var got struct {
 		ID     string   `json:"id"`
 		Sub    string   `json:"sub"`
@@ -89,7 +90,7 @@ func TestServiceAccountToken(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	valid(t, "CreateTokenResponse", b)
+	schematest.Valid(t, "CreateTokenResponse", b)
 	if !strings.Contains(b, `"token":"sk_`) {
 		t.Fatalf("body = %s", b)
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 // TestNoBinaryLinksTestSupport pins that the server binaries never depend on test-support
-// packages (the test identity provider, the Postgres test helper): once the identity module is
+// packages (the test identity provider, the Postgres test helper, the contract checker): once the identity module is
 // wired into cmd/..., an import of one from non-test code would ship it.
 func TestNoBinaryLinksTestSupport(t *testing.T) {
 	cmd := exec.Command("go", "list", "-deps", "./cmd/...")
@@ -32,9 +32,10 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 		"fmt", "github.com/ai-pipes/mcp-registry/internal/kernel",
 		"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra/oidctest",
 		"github.com/ai-pipes/mcp-registry/internal/platform/pgtest",
+		"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest",
 	}
-	if bad := testSupportDeps(deps); len(bad) != 2 {
-		t.Fatalf("found %v, want both test-support packages", bad)
+	if bad := testSupportDeps(deps); len(bad) != 3 {
+		t.Fatalf("found %v, want the three test-support packages", bad)
 	}
 	if bad := testSupportDeps(deps[:2]); len(bad) != 0 {
 		t.Fatalf("found %v in a clean list", bad)
@@ -44,7 +45,7 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 func testSupportDeps(deps []string) []string {
 	var bad []string
 	for _, d := range deps {
-		if strings.HasSuffix(d, "/oidctest") || strings.HasSuffix(d, "/pgtest") {
+		if strings.HasSuffix(d, "/oidctest") || strings.HasSuffix(d, "/pgtest") || strings.HasSuffix(d, "/schematest") {
 			bad = append(bad, d)
 		}
 	}

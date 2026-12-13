@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseVersion": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "keep": {
+      "default": "[]",
+      "type": "string"
+    },
+    "message": {
+      "maxLength": 2000,
+      "type": "string"
+    },
+    "sourceCommit": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "baseVersion",
+    "keep"
+  ],
+  "type": "object"
+}

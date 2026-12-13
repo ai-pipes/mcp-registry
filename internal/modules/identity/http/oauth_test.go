@@ -12,6 +12,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	idhttp "github.com/ai-pipes/mcp-registry/internal/modules/identity/http"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 // The OAuth authorization server of /mcp over HTTP: the metadata documents, registration,
@@ -298,7 +299,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 	if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-store" || b != `{"clientName":"Code","clientUri":null,"redirectHost":"127.0.0.1:7000","scope":"mcp","clientHost":null,"loopbackRedirect":false}` {
 		t.Fatalf("view: %d %s", r.StatusCode, b)
 	}
-	valid(t, "AuthorizationView", b)
+	schematest.Valid(t, "AuthorizationView", b)
 	if r := e.do("POST", "/api/oauth/authorization", `{"request":"`+id+`"}`); r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("view without a session: %d", r.StatusCode)
 	}
@@ -320,7 +321,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 	}
 	r = e.do("POST", "/api/oauth/authorization/decision", `{"request":"`+id+`","allow":true}`, withCookie(ann))
 	b = bodyOf(t, r)
-	valid(t, "DecisionResponse", b)
+	schematest.Valid(t, "DecisionResponse", b)
 	var dec struct {
 		RedirectTo string `json:"redirectTo"`
 	}
@@ -360,7 +361,7 @@ func TestTheFlowOverHTTP(t *testing.T) {
 
 	r = e.do("GET", "/api/oauth/grants", "", withCookie(ann))
 	b = bodyOf(t, r)
-	valid(t, "OAuthGrantList", b)
+	schematest.Valid(t, "OAuthGrantList", b)
 	var grants []map[string]any
 	_ = json.Unmarshal([]byte(b), &grants)
 	if r.StatusCode != 200 || len(grants) != 1 || grants[0]["clientName"] != "Code" || grants[0]["startedAt"] != "2026-01-01T00:00:00.000Z" {

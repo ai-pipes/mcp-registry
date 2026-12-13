@@ -15,8 +15,9 @@ import (
 const errBodyTooLarge = "request body is too large"
 
 // StatusFor is the HTTP status of an error code: the table of the reference server
-// (v1.0.1:apps/server/src/platform/http/errors.ts), plus internal -> 500. Any other invalid_* is 422,
-// everything else 400.
+// (v1.0.1:apps/server/src/platform/http/errors.ts), the artifacts module's codes (the skills
+// registry's table: conflicts 409, a rejected upload 422), plus internal -> 500. Any other invalid_*
+// is 422, everything else 400.
 func StatusFor(code string) int {
 	switch code {
 	case "not_found":
@@ -29,8 +30,11 @@ func StatusFor(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case "rate_limited":
 		return http.StatusTooManyRequests
-	case "server_exists", "server_conflict", "service_account_exists", "group_exists", "directory_managed":
+	case "server_exists", "server_conflict", "service_account_exists", "group_exists", "directory_managed",
+		"exists", "version_conflict", "archived", "not_imported", "no_pending":
 		return http.StatusConflict
+	case "missing_entry_file", "name_mismatch", "duplicate_path", "unknown_kind":
+		return http.StatusUnprocessableEntity
 	case "sync_failed":
 		return http.StatusBadGateway
 	case "internal":

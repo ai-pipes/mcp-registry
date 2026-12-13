@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 func TestRotateToken(t *testing.T) {
@@ -21,7 +23,7 @@ func TestRotateToken(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	valid(t, "CreateTokenResponse", b)
+	schematest.Valid(t, "CreateTokenResponse", b)
 	if !strings.Contains(b, `"token":"sk_`) || strings.Contains(b, created.ID) {
 		t.Fatalf("body = %s", b)
 	}

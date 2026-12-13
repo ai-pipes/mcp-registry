@@ -3,6 +3,8 @@ package http_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 func TestUserTokens(t *testing.T) {
@@ -23,7 +25,7 @@ func TestUserTokens(t *testing.T) {
 	if r.StatusCode != 200 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	validList(t, "TokenSummary", b)
+	schematest.ValidList(t, "TokenSummary", b)
 	if !strings.Contains(b, `"name":"laptop"`) || strings.Contains(b, `"token"`) || strings.Contains(b, `"hash"`) {
 		t.Errorf("list = %s", b)
 	}
