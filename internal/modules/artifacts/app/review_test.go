@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -167,4 +168,23 @@ func withPendingAuthor(t *testing.T, e *env, authorID string) *domain.Artifact {
 	p.AuthorID = authorID
 	st.Pending = &p
 	return domain.RehydrateArtifact(st)
+}
+
+// A kept file is taken only from a published base: another author's pending version (which a
+// repository does return by number) answers not_found, and nothing of it leaks.
+func TestSubmitKeepAgainstPendingBaseIsNotFound(t *testing.T) {
+	e, _ := pendingEnv(t)
+	// as a real repository does, FindVersion also finds the pending version, by its number
+	pendingV := *e.artifacts.byID["a-alpha"].Pending()
+	pendingV.Number = 2
+	e.artifacts.versions["a-alpha"] = append(e.artifacts.versions["a-alpha"], pendingV)
+	other := app.Principal{UserID: "other", Role: identity.RoleMember}
+	_, err := app.SubmitVersion(context.Background(), e.deps, app.SubmitVersionCommand{
+		Principal: other, Kind: domain.KindSkill, Slug: "alpha", BaseVersion: 2,
+		Files: skillFiles("alpha", "v3"), Keep: []string{"SKILL.md"},
+	})
+	de, ok := kernel.AsDomainError(err)
+	if !ok || de.Code != domain.CodeNotFound || de.Message != `file "SKILL.md" not found in version 2` {
+		t.Fatalf("keep against a pending base: %v", err)
+	}
 }

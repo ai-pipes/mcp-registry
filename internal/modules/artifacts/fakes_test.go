@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -196,16 +197,23 @@ type skillSets struct {
 	hidden    map[string]map[string]bool
 }
 
+// cloneBaseline copies the slices of the access, so a caller never shares them with the store.
+func cloneBaseline(b domain.Baseline) domain.Baseline {
+	b.Access.Groups = slices.Clone(b.Access.Groups)
+	b.Access.Users = slices.Clone(b.Access.Users)
+	return b
+}
+
 func (s *skillSets) Baselines(context.Context) ([]domain.Baseline, error) {
 	out := make([]domain.Baseline, 0, len(s.baselines))
 	for _, b := range s.baselines {
-		out = append(out, b)
+		out = append(out, cloneBaseline(b))
 	}
 	return out, nil
 }
 
 func (s *skillSets) PutBaseline(_ context.Context, b domain.Baseline, _ []kernel.AuditEntry) error {
-	s.baselines[b.ArtifactID] = b
+	s.baselines[b.ArtifactID] = cloneBaseline(b)
 	return nil
 }
 
