@@ -53,6 +53,9 @@ func TestListFolders(t *testing.T) {
 	e.addArtifact(t, domain.KindSkill, "published", a, false)
 	e.addArtifact(t, domain.KindSkill, "pending-only", a, true)
 	e.addArtifact(t, domain.KindSubagent, "old-agent", a, false).Archive(t0)
+	// never published, then archived (directly or by a folder archive): no count, as for an
+	// active one without a published version
+	e.addArtifact(t, domain.KindSubagent, "never-published", a, true).Archive(t0)
 	e.addArtifact(t, domain.KindSkill, "elsewhere", c, false)
 
 	memberX := app.Principal{UserID: "mx", Role: identity.RoleMember, Groups: []string{"x"}}

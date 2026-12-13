@@ -357,7 +357,7 @@ func TestGetFile(t *testing.T) {
 		}
 		h := got.Header
 		if h.Get("Content-Type") != "text/plain; charset=utf-8" || h.Get("ETag") != `"sha256-`+sha+`"` || h.Get("Cache-Control") != "private, no-cache" || h.Get("Content-Disposition") != "" ||
-			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "sandbox; default-src 'none'; frame-ancestors 'none'" {
 			t.Fatalf("headers %v", h)
 		}
 		if f := e.svc.file; f.path != "docs/a.md" || f.version != 0 || f.kind != artifacts.KindSkill {
@@ -369,7 +369,7 @@ func TestGetFile(t *testing.T) {
 		got := e.do("GET", "/api/artifacts/skill/deploy/file?path=img/logo.png&version=2", nil)
 		h := got.Header
 		if got.Status != 200 || h.Get("Content-Type") != "application/octet-stream" || h.Get("Content-Disposition") != `attachment; filename="logo.png"` ||
-			h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+			h.Get("Content-Security-Policy") != "sandbox; default-src 'none'; frame-ancestors 'none'" {
 			t.Fatalf("got %d %v", got.Status, h)
 		}
 		if e.svc.file.version != 2 {

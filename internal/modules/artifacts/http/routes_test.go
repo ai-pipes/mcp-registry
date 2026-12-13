@@ -393,6 +393,14 @@ func TestUnknownKindAndNUL(t *testing.T) {
 			}
 		})
 	}
+	// The routes a member may call answer a NUL slug with the same 404 for them.
+	for _, r := range []struct{ method, path string }{
+		{"POST", "/api/artifacts/skill/a%00b/approve"},
+		{"POST", "/api/artifacts/skill/a%00b/reject"},
+		{"PUT", "/api/skill-set/hidden/a%00b"},
+	} {
+		wantCode(t, e.do(r.method, r.path, nil), 404, "not_found")
+	}
 	if len(e.svc.calls) != 0 {
 		t.Fatalf("the service was reached: %v", e.svc.calls)
 	}

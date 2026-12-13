@@ -62,10 +62,10 @@ func reviewedFolder() artifacts.FolderListing {
 	f := sampleFolder()
 	f.Slug, f.OwnPolicy, f.CanPublish, f.CanReview = "team-a", true, false, true
 	f.Policy = artifacts.Policy{
-		Visibility: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}, Users: []string{member.UserID}},
-		Publishers: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}},
+		Visibility: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"see-group-q7"}, Users: []string{member.UserID}},
+		Publishers: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"pub-group-q7"}},
 		Review:     artifacts.ReviewRequired,
-		Reviewers:  kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"leads"}},
+		Reviewers:  kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"rev-group-q7"}},
 	}
 	return f
 }
@@ -94,8 +94,10 @@ func TestFolderViewsHidePolicyFromMembers(t *testing.T) {
 			t.Fatalf("a member sees ownPolicy: %s", got.Body)
 		}
 	}
-	if strings.Contains(got.Body, "leads") || strings.Contains(got.Body, member.UserID) {
-		t.Fatalf("group names or user ids leak: %s", got.Body)
+	for _, secret := range []string{"see-group-q7", "pub-group-q7", "rev-group-q7", member.UserID} {
+		if strings.Contains(got.Body, secret) {
+			t.Fatalf("%s leaks to a member: %s", secret, got.Body)
+		}
 	}
 	if !strings.Contains(got.Body, `"counts":{"skill":{"active":2,"archived":1},"subagent":{"active":0,"archived":0}}`) ||
 		!strings.Contains(got.Body, `"review":"required","canPublish":false,"canReview":true`) {
@@ -124,8 +126,8 @@ func TestFolderViewsHidePolicyFromMembers(t *testing.T) {
 	if general.Policy == nil || general.Policy.Visibility["kind"] != "all" || general.OwnPolicy == nil || *general.OwnPolicy || general.Policy.Reviewers != nil {
 		t.Fatalf("admin body %s", got.Body)
 	}
-	if !strings.Contains(got.Body, `"visibility":{"kind":"groups","groups":["dev"],"users":["`+member.UserID+`"]}`) ||
-		!strings.Contains(got.Body, `"publishers":{"kind":"groups","groups":["dev"]}`) || !strings.Contains(got.Body, `"reviewers":{"kind":"groups","groups":["leads"]}`) ||
+	if !strings.Contains(got.Body, `"visibility":{"kind":"groups","groups":["see-group-q7"],"users":["`+member.UserID+`"]}`) ||
+		!strings.Contains(got.Body, `"publishers":{"kind":"groups","groups":["pub-group-q7"]}`) || !strings.Contains(got.Body, `"reviewers":{"kind":"groups","groups":["rev-group-q7"]}`) ||
 		!strings.Contains(got.Body, `"ownPolicy":true`) {
 		t.Fatalf("admin body %s", got.Body)
 	}
