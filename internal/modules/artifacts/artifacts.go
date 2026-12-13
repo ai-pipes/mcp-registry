@@ -49,6 +49,10 @@ type (
 	ArtifactView = app.ArtifactView
 	// IndexSource is what search indexes of a published artifact.
 	IndexSource = app.IndexSource
+	// FileDiff is what happened to one file between two versions.
+	FileDiff = app.FileDiff
+	// DiffQuery asks for the difference between two versions, or a version and the pending one.
+	DiffQuery = app.DiffQuery
 	// ReviewItem is a pending version waiting for a review.
 	ReviewItem = app.ReviewItem
 	// Version is a version of an artifact (a skill-set entry carries its current one).
@@ -350,4 +354,9 @@ func (s *Service) MyChoices(ctx context.Context, p Principal) (Choices, error) {
 // GetVersion reads a published version of a visible artifact.
 func (s *Service) GetVersion(ctx context.Context, p Principal, kind Kind, slug string, number int) (VersionView, error) {
 	return app.GetVersion(ctx, s.d, p, kind, slug, number)
+}
+
+// DiffVersions compares two versions of a visible artifact (or one and the pending version).
+func (s *Service) DiffVersions(ctx context.Context, q DiffQuery) ([]FileDiff, error) {
+	return app.DiffVersions(ctx, s.d, q)
 }

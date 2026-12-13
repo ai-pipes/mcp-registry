@@ -173,6 +173,12 @@ func TestServiceFolderAndSkillSetMethodsDelegate(t *testing.T) {
 	if v, err := s.GetVersion(ctx, user, artifacts.KindSkill, "alpha", 1); err != nil || v.Number != 1 {
 		t.Fatalf("get version = %+v, %v", v, err)
 	}
+	if d, err := s.DiffVersions(ctx, artifacts.DiffQuery{Principal: user, Kind: artifacts.KindSkill, Slug: "alpha", From: 0, To: 1}); err != nil || len(d) != 1 || d[0].Path != "SKILL.md" || d[0].Status != "added" || d[0].Patch == nil {
+		t.Fatalf("diff = %+v, %v", d, err)
+	}
+	if _, err := s.DiffVersions(ctx, artifacts.DiffQuery{Principal: user, Kind: artifacts.KindSkill, Slug: "alpha", From: 1, ToPending: true}); !hasCode(err, artifacts.CodeNotFound) {
+		t.Fatalf("diff against a missing pending version: %v", err)
+	}
 	all := kernel.Access{Kind: kernel.AccessAll}
 	if err := s.SetBaseline(ctx, artifacts.SetBaselineCommand{Principal: admin, Slug: "alpha", Access: all, Mode: artifacts.BaselineDefault}); err != nil {
 		t.Fatal(err)

@@ -72,6 +72,16 @@ func versionViewPtr(v *domain.Version) *VersionView {
 	return &out
 }
 
+// visiblePending is the pending version of the artifact if the principal may see it: its author,
+// those who may review in the folder and administrators; nil otherwise (or without one).
+func visiblePending(a *domain.Artifact, f *domain.Folder, p Principal) *domain.Version {
+	pending := a.Pending()
+	if pending != nil && (pending.AuthorID == p.UserID || f.Policy().CanReview(actorOf(p))) {
+		return pending
+	}
+	return nil
+}
+
 // toArtifactView shows the artifact in its folder. The pending version is part of it only for its
 // author, for those who may review in the folder and for administrators.
 func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactView {
@@ -79,9 +89,7 @@ func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactV
 		Kind: a.Kind(), Slug: a.Slug(), FolderSlug: f.Slug(), FolderName: f.Name(), Status: a.Status(),
 		Current: versionViewPtr(a.Current()), Source: a.Source(), UpdatedAt: a.State().UpdatedAt,
 	}
-	if pending := a.Pending(); pending != nil && (pending.AuthorID == p.UserID || f.Policy().CanReview(actorOf(p))) {
-		v.Pending = versionViewPtr(pending)
-	}
+	v.Pending = versionViewPtr(visiblePending(a, f, p))
 	for _, shown := range []*VersionView{v.Current, v.Pending} {
 		if shown != nil {
 			v.Name, v.Description = shown.Name, shown.Description
