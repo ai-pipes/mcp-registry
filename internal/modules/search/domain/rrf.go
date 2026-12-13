@@ -55,7 +55,9 @@ const (
 )
 
 // Candidate is one row of a candidate list: a tool ref and the server (slug) of its document, or
-// an artifact id with its kind and folder. Tool candidates leave Source, Kind and FolderID empty.
+// an artifact id with its kind and folder. The tool search queries leave Source, Kind and FolderID
+// empty; the sweep's list (WithoutEmbedding) sets Source and Kind on every row, and FolderID on an
+// artifact's.
 type Candidate struct {
 	Ref    string
 	Server string

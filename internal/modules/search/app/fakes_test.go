@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
@@ -71,10 +72,22 @@ type memIndex struct {
 	panicFTS bool
 
 	errUpsert, errRemove, errRefs, errServers, errCount, errWithout, errMark, errFTS, errVec error
+
+	// arts is the artifact documents, by id; failed and stale apply to them as to tools.
+	arts map[string]app.ArtifactDocument
+	// marks is every candidate MarkEmbedFailed received.
+	marks []domain.Candidate
+	// the filter of every artifact candidate query
+	artFTSFilters, artVecFilters []domain.ArtifactFilter
+
+	errArtUpsert, errArtRemove, errArtIDs, errArtCount, errArtFTS, errArtVec error
 }
 
 func newIndex(j *journal) *memIndex {
-	return &memIndex{j: j, docs: map[string]app.Document{}, failed: map[string]bool{}, stale: map[string]bool{}}
+	return &memIndex{
+		j: j, docs: map[string]app.Document{}, failed: map[string]bool{}, stale: map[string]bool{},
+		arts: map[string]app.ArtifactDocument{},
+	}
 }
 
 func (m *memIndex) Upsert(_ context.Context, doc app.Document) error {
@@ -171,7 +184,12 @@ func (m *memIndex) WithoutEmbedding(_ context.Context, limit int) ([]domain.Cand
 	var out []domain.Candidate
 	for _, d := range m.docs {
 		if (d.Embedding == nil || m.stale[d.Ref]) && !m.failed[d.Ref] {
-			out = append(out, domain.Candidate{Ref: d.Ref, Server: d.Server})
+			out = append(out, domain.Candidate{Ref: d.Ref, Server: d.Server, Source: domain.SourceCatalog, Kind: domain.KindTool})
+		}
+	}
+	for _, d := range m.arts {
+		if (d.Embedding == nil || m.stale[d.ID]) && !m.failed[d.ID] {
+			out = append(out, domain.Candidate{Ref: d.ID, Source: domain.SourceArtifacts, Kind: d.Kind, FolderID: d.FolderID})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
@@ -181,15 +199,152 @@ func (m *memIndex) WithoutEmbedding(_ context.Context, limit int) ([]domain.Cand
 	return out, nil
 }
 
-func (m *memIndex) MarkEmbedFailed(_ context.Context, ref string) error {
-	m.j.add("mark %s", ref)
+func (m *memIndex) MarkEmbedFailed(_ context.Context, c domain.Candidate) error {
+	m.j.add("mark %s", c.Ref)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.errMark != nil {
 		return m.errMark
 	}
-	m.failed[ref] = true
+	m.marks = append(m.marks, c)
+	m.failed[c.Ref] = true
 	return nil
+}
+
+func (m *memIndex) UpsertArtifact(_ context.Context, doc app.ArtifactDocument) error {
+	m.j.add("upsert-artifact %s", doc.ID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errArtUpsert != nil {
+		return m.errArtUpsert
+	}
+	m.arts[doc.ID] = doc
+	if doc.Embedding != nil {
+		delete(m.failed, doc.ID)
+		delete(m.stale, doc.ID)
+	}
+	return nil
+}
+
+func (m *memIndex) UpsertArtifactEmbedFailed(_ context.Context, doc app.ArtifactDocument) error {
+	m.j.add("upsert-artifact-failed %s", doc.ID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errArtUpsert != nil {
+		return m.errArtUpsert
+	}
+	if old, ok := m.arts[doc.ID]; ok && old.Embedding != nil {
+		doc.Embedding = old.Embedding
+		m.stale[doc.ID] = true
+	} else {
+		doc.Embedding = nil
+	}
+	m.arts[doc.ID] = doc
+	return nil
+}
+
+func (m *memIndex) RemoveArtifacts(_ context.Context, ids []string) error {
+	m.j.add("remove-artifacts %s", strings.Join(ids, ","))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errArtRemove != nil {
+		return m.errArtRemove
+	}
+	for _, id := range ids {
+		delete(m.arts, id)
+	}
+	return nil
+}
+
+func (m *memIndex) ArtifactIDs(context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errArtIDs != nil {
+		return nil, m.errArtIDs
+	}
+	out := []string{}
+	for id := range m.arts {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (m *memIndex) CountArtifacts(context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.arts), m.errArtCount
+}
+
+// artifactMatches applies the filter as the real index does.
+func artifactMatches(d app.ArtifactDocument, f domain.ArtifactFilter) bool {
+	return slices.Contains(f.Kinds, d.Kind) && slices.Contains(f.FolderIDs, d.FolderID)
+}
+
+func artifactCandidate(d app.ArtifactDocument) domain.Candidate {
+	return domain.Candidate{Ref: d.ID, Source: domain.SourceArtifacts, Kind: d.Kind, FolderID: d.FolderID}
+}
+
+func (m *memIndex) ArtifactFTSCandidates(_ context.Context, query string, limit int, f domain.ArtifactFilter) ([]domain.Candidate, error) {
+	m.j.add("artifact-fts")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.artFTSFilters = append(m.artFTSFilters, f)
+	if m.errArtFTS != nil {
+		return nil, m.errArtFTS
+	}
+	words := strings.Fields(strings.ToLower(query))
+	out := []domain.Candidate{}
+	for _, d := range m.arts {
+		if !artifactMatches(d, f) {
+			continue
+		}
+		text := strings.ToLower(d.Name + " " + d.Description + " " + d.Body)
+		all := true
+		for _, w := range words {
+			all = all && strings.Contains(text, w)
+		}
+		if all {
+			out = append(out, artifactCandidate(d))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *memIndex) ArtifactVectorCandidates(_ context.Context, emb []float32, limit int, floor float64, f domain.ArtifactFilter) ([]domain.Candidate, error) {
+	m.j.add("artifact-vector")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.artVecFilters = append(m.artVecFilters, f)
+	m.lastFloor, m.lastLimit = floor, limit
+	if m.errArtVec != nil {
+		return nil, m.errArtVec
+	}
+	var docs []app.ArtifactDocument
+	for _, d := range m.arts {
+		if d.Embedding != nil && artifactMatches(d, f) && dot(d.Embedding, emb) >= floor {
+			docs = append(docs, d)
+		}
+	}
+	sort.Slice(docs, func(i, j int) bool {
+		di, dj := dot(docs[i].Embedding, emb), dot(docs[j].Embedding, emb)
+		if di != dj {
+			return di > dj
+		}
+		return docs[i].ID < docs[j].ID
+	})
+	if len(docs) > limit {
+		docs = docs[:limit]
+	}
+	out := make([]domain.Candidate, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, artifactCandidate(d))
+	}
+	return out, nil
 }
 
 func (m *memIndex) FTSCandidates(_ context.Context, query string, limit int, servers []string) ([]domain.Candidate, error) {
@@ -428,6 +583,62 @@ func (c *memCatalog) tool(slug, name string) *catalog.IndexedTool {
 	return nil
 }
 
+// memArtifacts is an ArtifactSource over a map of index sources; errFor fails ArtifactForIndex
+// for one id.
+type memArtifacts struct {
+	j       *journal
+	mu      sync.Mutex
+	srcs    map[string]*artifacts.IndexSource
+	errFor  map[string]error
+	errList error
+}
+
+func newArtifacts(j *journal) *memArtifacts {
+	return &memArtifacts{j: j, srcs: map[string]*artifacts.IndexSource{}, errFor: map[string]error{}}
+}
+
+func (a *memArtifacts) ArtifactForIndex(_ context.Context, id string) (*artifacts.IndexSource, error) {
+	a.j.add("artifact %s", id)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.errFor[id]; err != nil {
+		return nil, err
+	}
+	src, ok := a.srcs[id]
+	if !ok {
+		return nil, nil
+	}
+	cp := *src
+	return &cp, nil
+}
+
+func (a *memArtifacts) ArtifactIDsForIndex(context.Context) ([]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.errList != nil {
+		return nil, a.errList
+	}
+	out := []string{}
+	for id := range a.srcs {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// put (re)defines a published skill of folder f1.
+func (a *memArtifacts) put(id, name, description, body string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.srcs[id] = &artifacts.IndexSource{ID: id, Kind: artifacts.KindSkill, Slug: name, FolderID: "f1", Name: name, Description: description, Body: body}
+}
+
+func (a *memArtifacts) drop(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.srcs, id)
+}
+
 type recordedLog struct {
 	mu   sync.Mutex
 	logs []logRecord
@@ -460,6 +671,7 @@ type world struct {
 	idx *memIndex
 	emb *fakeEmbedder
 	cat *memCatalog
+	art *memArtifacts
 	log *recordedLog
 	d   app.Deps
 }
@@ -467,8 +679,8 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	j := &journal{}
-	w := &world{j: j, idx: newIndex(j), emb: &fakeEmbedder{j: j}, cat: newCatalog(j), log: &recordedLog{}}
-	w.d = app.Deps{Index: w.idx, Embedder: w.emb, Tools: w.cat, Logger: w.log, MinSimilarity: 0.5}
+	w := &world{j: j, idx: newIndex(j), emb: &fakeEmbedder{j: j}, cat: newCatalog(j), art: newArtifacts(j), log: &recordedLog{}}
+	w.d = app.Deps{Index: w.idx, Embedder: w.emb, Tools: w.cat, Artifacts: w.art, Logger: w.log, MinSimilarity: 0.5}
 	return w
 }
 
@@ -510,6 +722,24 @@ func (w *world) seed(ref string, withVector bool) {
 	w.idx.mu.Lock()
 	defer w.idx.mu.Unlock()
 	w.idx.docs[ref] = d
+}
+
+func (w *world) artifact(id string) (app.ArtifactDocument, bool) {
+	w.idx.mu.Lock()
+	defer w.idx.mu.Unlock()
+	d, ok := w.idx.arts[id]
+	return d, ok
+}
+
+// seedArtifact stores an artifact document of folder f1, with or without a vector.
+func (w *world) seedArtifact(id string, withVector bool) {
+	d := app.ArtifactDocument{ID: id, Kind: "skill", FolderID: "f1", Name: id}
+	if withVector {
+		d.Embedding = vectorOf(id)
+	}
+	w.idx.mu.Lock()
+	defer w.idx.mu.Unlock()
+	w.idx.arts[id] = d
 }
 
 func (w *world) isStale(ref string) bool {

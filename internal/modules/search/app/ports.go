@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
 )
@@ -33,6 +34,18 @@ type ToolSource interface {
 	ListToolsForIndex(ctx context.Context, slug string) (*catalog.ServerIndexSource, error)
 	// ListServerSlugs is every server, disabled ones included.
 	ListServerSlugs(ctx context.Context) ([]string, error)
+}
+
+// ArtifactSource is the artifacts module as the index needs it: the artifacts root Service
+// satisfies it.
+type ArtifactSource interface {
+	// ArtifactForIndex is the current published version of an indexable artifact (a skill or a
+	// subagent, active, in an active folder), or nil, nil when there is none: unknown, archived,
+	// unpublished, or in a missing or archived folder. A content it cannot read (a missing blob, a
+	// broken entry file) is a *kernel.DomainError; any other error is an infrastructure failure.
+	ArtifactForIndex(ctx context.Context, id string) (*artifacts.IndexSource, error)
+	// ArtifactIDsForIndex is the ids of the indexable artifacts, sorted.
+	ArtifactIDsForIndex(ctx context.Context) ([]string, error)
 }
 
 // Document is one row of search.documents as the use cases write it.
@@ -76,7 +89,8 @@ type SearchIndex interface {
 	// the retry back at every attempt). A row without a vector, new or not, stays without one and
 	// keeps its mark as it is.
 	UpsertEmbedFailed(ctx context.Context, doc Document) error
-	// Remove deletes the documents of the refs; unknown refs are ignored, an empty list is a no-op.
+	// Remove deletes the tool documents of the refs; unknown refs and artifact documents are
+	// ignored, an empty list is a no-op.
 	Remove(ctx context.Context, refs []string) error
 	// RefsOfServer is the refs indexed for a server, ordered by ref.
 	RefsOfServer(ctx context.Context, server string) ([]string, error)
@@ -90,14 +104,35 @@ type SearchIndex interface {
 	// last hour: the rows stored without a vector and the rows that kept a stale one after a failed
 	// re-embedding (UpsertEmbedFailed; their mark is set, their vector is not NULL).
 	WithoutEmbedding(ctx context.Context, limit int) ([]domain.Candidate, error)
-	// MarkEmbedFailed records that embedding ref failed, so the sweep skips it for a while.
-	MarkEmbedFailed(ctx context.Context, ref string) error
+	// MarkEmbedFailed records that embedding the candidate's document failed, so the sweep skips it
+	// for a while: the row (c.Source, or SourceCatalog when empty; c.Ref).
+	MarkEmbedFailed(ctx context.Context, c domain.Candidate) error
 	// FTSCandidates is up to limit refs ranked by full-text relevance, best first, among the
 	// documents of servers only (filtered before the limit).
 	FTSCandidates(ctx context.Context, query string, limit int, servers []string) ([]domain.Candidate, error)
 	// VectorCandidates is up to limit documents whose cosine similarity to embedding is at least
 	// minSimilarity, nearest first, among the documents of servers only (filtered before the limit).
 	VectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, servers []string) ([]domain.Candidate, error)
+
+	// UpsertArtifact writes the artifact's document by id as Upsert does a tool's ("set this
+	// vector"); it does not cut the body (the use cases do).
+	UpsertArtifact(ctx context.Context, doc ArtifactDocument) error
+	// UpsertArtifactEmbedFailed writes the artifact's document when embedding it failed, as
+	// UpsertEmbedFailed does a tool's: a stored vector is kept and marked, a new row has none.
+	UpsertArtifactEmbedFailed(ctx context.Context, doc ArtifactDocument) error
+	// RemoveArtifacts deletes the artifact documents of the ids; unknown ids and tool refs are
+	// ignored, an empty list is a no-op.
+	RemoveArtifacts(ctx context.Context, ids []string) error
+	// ArtifactIDs is the ids of every artifact document, ordered by id.
+	ArtifactIDs(ctx context.Context) ([]string, error)
+	// CountArtifacts is the number of artifact documents.
+	CountArtifacts(ctx context.Context) (int, error)
+	// ArtifactFTSCandidates is FTSCandidates over the artifact documents of the filter's kinds and
+	// folders (filtered before the limit). The folder ids are UUIDs.
+	ArtifactFTSCandidates(ctx context.Context, query string, limit int, f domain.ArtifactFilter) ([]domain.Candidate, error)
+	// ArtifactVectorCandidates is VectorCandidates over the artifact documents of the filter's
+	// kinds and folders (filtered before the limit).
+	ArtifactVectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, f domain.ArtifactFilter) ([]domain.Candidate, error)
 }
 
 // Logger receives the warnings the module absorbs. Fields never carry query text or document
@@ -111,6 +146,8 @@ type Deps struct {
 	Index    SearchIndex
 	Embedder Embedder
 	Tools    ToolSource
+	// Artifacts is the source of the artifact documents.
+	Artifacts ArtifactSource
 	// Logger may be nil.
 	Logger Logger
 	// Clock may be nil (the wall clock); the sweep's time budget reads it.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
@@ -169,13 +170,14 @@ func newRuntime(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, vers
 // (it reads the catalog through the catalog's public API), then connections (the catalog's
 // synchronisation reads personal credentials through it: the catalog is built first and bound to
 // the connections service afterwards), then the gateway (the call log, `/mcp`; it needs all of
-// them), then the extensions. Tests pick modules by name or position from the end of the list: append, never insert.
+// them), then the key commands, then artifacts (its events are handled by search, which is built
+// over it), then the extensions. Tests pick modules by name or position from the end of the list: append, never insert.
 func modules(rt Runtime, ext ...Extension) []Module {
 	mods, _ := buildModules(rt, ext)
 	return mods
 }
 
-// Core is the services of the five core modules, the very pointers the core's own wiring holds,
+// Core is the services of the six core modules, the very pointers the core's own wiring holds,
 // handed to an Extension so that it can use what the modules publish (identity's session guards,
 // the catalog, ...). It carries no more than the modules' public surface.
 type Core struct {
@@ -184,6 +186,7 @@ type Core struct {
 	Connections *connections.Service
 	Search      *search.Service
 	Gateway     *gateway.Service
+	Artifacts   *artifacts.Service
 }
 
 // Extension builds one more module on top of the core: a second edition's code, linked into the
@@ -217,26 +220,31 @@ type wirings struct {
 	srch searchWiring
 	gw   gatewayWiring
 	keys keysWiring
+	art  artifactsWiring
 }
 
 func newWirings(rt Runtime) wirings {
 	id := newIdentityWiring(rt)
 	cat := newCatalogWiring(rt, id)
 	con := newConnectionsWiring(rt, id, cat)
-	srch := newSearchWiring(rt, cat)
+	art := newArtifactsWiring(rt)
+	srch := newSearchWiring(rt, cat, art)
 	gw := newGatewayWiring(rt, id, cat, con, srch)
 	keys := newKeysWiring(rt, cat, con)
-	return wirings{id: id, cat: cat, con: con, srch: srch, gw: gw, keys: keys}
+	return wirings{id: id, cat: cat, con: con, srch: srch, gw: gw, keys: keys, art: art}
 }
 
 func (w wirings) core() Core {
-	return Core{Identity: w.id.service, Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.gw.service}
+	return Core{
+		Identity: w.id.service, Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service,
+		Gateway: w.gw.service, Artifacts: w.art.service,
+	}
 }
 
 // buildModules is modules with the wirings it built, for the tests that compare pointers.
 func buildModules(rt Runtime, ext []Extension) ([]Module, wirings) {
 	w := newWirings(rt)
-	mods := []Module{w.id.module(), platformModule(rt, w.id), w.cat.module(), w.srch.module(), w.con.module(), w.gw.module(), w.keys.module()}
+	mods := []Module{w.id.module(), platformModule(rt, w.id), w.cat.module(), w.srch.module(), w.con.module(), w.gw.module(), w.keys.module(), w.art.module()}
 	return appendExtensions(mods, rt, w.core(), ext), w
 }
 

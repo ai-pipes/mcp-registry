@@ -10,8 +10,8 @@ import (
 // The types the composition and the other modules exchange with the search module. They are
 // aliases, so a value of one is a value of the module's own type.
 type (
-	// Deps is what the use cases need: the index, the embedder, the catalog's tool source and plain
-	// values. The composition fills it from the infrastructure.
+	// Deps is what the use cases need: the index, the embedder, the catalog's tool source, the
+	// artifacts module's source and plain values. The composition fills it from the infrastructure.
 	Deps = app.Deps
 	// Embedder turns a text into a vector (Ready, EmbedPassage, EmbedQuery; the prefixes are its own).
 	Embedder = app.Embedder
@@ -19,8 +19,17 @@ type (
 	Index = app.SearchIndex
 	// ToolSource is the catalog as the index reads it (the catalog's Service satisfies it).
 	ToolSource = app.ToolSource
-	// Document is one row of the index.
+	// ArtifactSource is the artifacts module as the index reads it (the artifacts Service
+	// satisfies it).
+	ArtifactSource = app.ArtifactSource
+	// Document is one tool row of the index.
 	Document = app.Document
+	// ArtifactDocument is one artifact row of the index.
+	ArtifactDocument = app.ArtifactDocument
+	// ArtifactFilter narrows an artifact search to kinds and folders (both required).
+	ArtifactFilter = domain.ArtifactFilter
+	// ArtifactHit is one artifact search result: the id, its kind and folder and a score in (0, 1].
+	ArtifactHit = domain.ArtifactHit
 	// Logger is what the module logs to (a *slog.Logger); it logs one warning and never content.
 	Logger = app.Logger
 	// Candidate is a document a query or the sweep names: its ref and server (SearchIndex returns them).
@@ -38,18 +47,22 @@ type (
 // Dimensions is the length of every vector (multilingual-e5-small).
 const Dimensions = app.Dimensions
 
-// MsgVectorFallback is the one record the module logs: the vector half of a search failed and the
+// MsgVectorFallback is a record the module logs: the vector half of a search failed and the
 // answer is text only.
 const MsgVectorFallback = app.MsgVectorFallback
+
+// MsgArtifactSkipped is the module's other record: an artifact was not indexed because its content
+// cannot be read (it names the artifact id, never content).
+const MsgArtifactSkipped = app.MsgArtifactSkipped
 
 // Service is the search module's surface for the other modules, the CLI and the outbox worker. It
 // holds the dependencies privately, since callers cannot name the application layer. Build it once
 // with New and share it; it is safe for concurrent use as far as its ports are.
 type Service struct{ d app.Deps }
 
-// New builds the service over the module's dependencies. It panics when Index, Embedder or Tools
-// is nil (a module without them would fail at the first event or search); Logger and Clock may be
-// nil.
+// New builds the service over the module's dependencies. It panics when Index, Embedder, Tools or
+// Artifacts is nil (a module without them would fail at the first event or search); Logger and
+// Clock may be nil.
 func New(d Deps) *Service {
 	switch {
 	case d.Index == nil:
@@ -58,6 +71,8 @@ func New(d Deps) *Service {
 		panic("search: Deps.Embedder is nil")
 	case d.Tools == nil:
 		panic("search: Deps.Tools is nil")
+	case d.Artifacts == nil:
+		panic("search: Deps.Artifacts is nil")
 	}
 	return &Service{d: d}
 }
@@ -67,6 +82,21 @@ func New(d Deps) *Service {
 // not checked against the catalog here.
 func (s *Service) SearchTools(ctx context.Context, query string, limit int, servers []string) ([]ToolHit, error) {
 	return app.SearchTools(ctx, s.d, query, limit, servers)
+}
+
+// SearchArtifacts ranks the artifacts of the filter's kinds and folders for a query (full text and
+// vector, fused). The caller passes the folder ids the person may see, as read from the database;
+// no kind or no folder means no hits.
+func (s *Service) SearchArtifacts(ctx context.Context, query string, limit int, f ArtifactFilter) ([]ArtifactHit, error) {
+	return app.SearchArtifacts(ctx, s.d, query, limit, f)
+}
+
+// ReindexArtifacts rebuilds the artifact documents and drops those of artifacts no longer
+// indexable; it returns the number of artifact documents afterwards. An artifact whose content
+// cannot be read is skipped and logged; an embedder failure does not stop the run (the first error
+// is returned at the end).
+func (s *Service) ReindexArtifacts(ctx context.Context) (int, error) {
+	return app.ReindexArtifacts(ctx, s.d)
 }
 
 // ReindexAll rebuilds the index from the catalog and drops documents of servers that are gone; it
@@ -80,6 +110,8 @@ func (s *Service) IndexMissingEmbeddings(ctx context.Context, opts SweepOptions)
 	return app.IndexMissingEmbeddings(ctx, s.d, opts)
 }
 
-// EventHandlers is the table of outbox handlers for the catalog events, keyed by event type
-// (exactly catalog.EventTypes()).
+// EventHandlers is the table of outbox handlers keyed by event type: exactly catalog.EventTypes()
+// (tools_changed, tools_removed, server_changed) and artifacts.EventTypes() (version_published,
+// archived, unarchived and moved re-index the artifact; version_submitted, version_rejected,
+// folder_policy_changed, folder_archived and folder_unarchived change no searchable row).
 func (s *Service) EventHandlers() map[string]EventHandler { return app.EventHandlers(s.d) }

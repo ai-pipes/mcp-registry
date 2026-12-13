@@ -5,25 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
 )
 
-func TestEventHandlersCoverEveryCatalogEventType(t *testing.T) {
-	h := app.EventHandlers(newWorld(t).d)
-	var got []string
-	for k := range h {
-		got = append(got, k)
-	}
-	want := catalog.EventTypes()
-	sort.Strings(got)
-	sort.Strings(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("handlers %v, catalog emits %v", got, want)
-	}
+// The keys of the table are checked in TestEventHandlersCoverCatalogAndArtifacts.
+func TestCatalogEventTypeNames(t *testing.T) {
 	if catalog.EventToolsChanged != "catalog.tools_changed" || catalog.EventToolsRemoved != "catalog.tools_removed" || catalog.EventServerChanged != "catalog.server_changed" {
 		t.Fatal("event type names changed")
 	}

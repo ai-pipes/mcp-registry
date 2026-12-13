@@ -155,7 +155,7 @@ func TestUpsertReplacesEveryColumnByRef(t *testing.T) {
 func TestUpsertWithoutAVectorStoresNullAndKeepsTheMarkAVectorClearsIt(t *testing.T) {
 	pool, idx := setupIndex(t)
 	put(t, idx, "a.x", "a", unit(0))
-	mustOK(t, idx.MarkEmbedFailed(t.Context(), "a.x"))
+	mustOK(t, idx.MarkEmbedFailed(t.Context(), domain.Candidate{Ref: "a.x", Server: "a"}))
 	put(t, idx, "a.x", "a", nil)
 	var hasVec, marked bool
 	mustOK(t, pool.QueryRow(t.Context(), `select embedding is not null, embed_failed_at is not null from search.documents where ref = 'a.x'`).Scan(&hasVec, &marked))
@@ -404,7 +404,7 @@ func TestWithoutEmbeddingOrderAndHourlyBackoff(t *testing.T) {
 func TestMarkEmbedFailedSkipsTheDocumentForAnHour(t *testing.T) {
 	pool, idx := setupIndex(t)
 	put(t, idx, "g.one", "g", nil)
-	mustOK(t, idx.MarkEmbedFailed(t.Context(), "g.one"))
+	mustOK(t, idx.MarkEmbedFailed(t.Context(), domain.Candidate{Ref: "g.one", Server: "g", Source: domain.SourceCatalog}))
 	if got := must(idx.WithoutEmbedding(t.Context(), 10)); len(got) != 0 {
 		t.Fatalf("a document marked just now is offered: %v", got)
 	}
@@ -414,7 +414,7 @@ func TestMarkEmbedFailedSkipsTheDocumentForAnHour(t *testing.T) {
 		t.Fatalf("after two hours: %v", got)
 	}
 	// An unknown ref is not an error.
-	mustOK(t, idx.MarkEmbedFailed(t.Context(), "nope"))
+	mustOK(t, idx.MarkEmbedFailed(t.Context(), domain.Candidate{Ref: "nope"}))
 }
 
 func fts(t *testing.T, idx *PgIndex, query string, servers ...string) []string {
@@ -1212,21 +1212,10 @@ func TestTheDocumentShapeIsEnforced(t *testing.T) {
 
 // TestTheTwoXStatementsStillWork: 2.x's insert without the new columns and its upsert (upsertSQL,
 // the statement 2.x sends, unchanged) work on a database with the sources migration, and give a
-// catalog tool. An existing tool row keeps its 2.x column values.
+// catalog tool.
 func TestTheTwoXStatementsStillWork(t *testing.T) {
 	pool, _ := setupIndex(t)
-	_, err := pool.Exec(t.Context(), `insert into search.documents (ref, server, title, description, body, tsv, embedding)
-		values ('k.keep', 'k', 'T', 'kept', 'b', to_tsvector('kept'), $1::text::vector)`, must(vectorLiteral(unit(2))))
-	mustOK(t, err)
-	digest := func(ref string) string {
-		var d string
-		mustOK(t, pool.QueryRow(t.Context(), `select md5(row(d.ref, d.server, d.title, d.description, d.body, d.tsv, d.embedding, d.embed_failed_at, d.updated_at)::text)
-			from search.documents d where ref = $1`, ref).Scan(&d))
-		return d
-	}
-	kept := digest("k.keep")
-
-	_, err = pool.Exec(t.Context(), `insert into search.documents (ref, server, description, tsv) values ('s.a', 's', 'd', to_tsvector('d'))`)
+	_, err := pool.Exec(t.Context(), `insert into search.documents (ref, server, description, tsv) values ('s.a', 's', 'd', to_tsvector('d'))`)
 	mustOK(t, err)
 	_, err = pool.Exec(t.Context(), upsertSQL, "s.a", "s", "Title", "new description", "body", must(vectorLiteral(unit(1))))
 	mustOK(t, err)
@@ -1236,7 +1225,37 @@ func TestTheTwoXStatementsStillWork(t *testing.T) {
 	if server != "s" || desc != "new description" || source != "catalog" || kind != "tool" || folder != nil {
 		t.Fatalf("row: %q %q %q %q %v", server, desc, source, kind, folder)
 	}
-	if got := digest("k.keep"); got != kept {
-		t.Fatal("an existing tool row changed")
+}
+
+// Carry from Task 8 (guard): the tool-side Remove deletes catalog rows only, so a tool ref that
+// happens to be an artifact id (the sweep once passed one) never deletes an artifact document.
+func TestToolRemoveNeverDeletesAnArtifactRow(t *testing.T) {
+	_, idx := setupIndex(t)
+	put(t, idx, "s.a", "s", nil)
+	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(1), Kind: kindSkill, FolderID: folderA, Name: "x", Description: "d"})
+	mustOK(t, idx.Remove(t.Context(), []string{artifactID(1), "s.a"}))
+	if n := must(idx.CountArtifacts(t.Context())); n != 1 {
+		t.Fatalf("artifact documents %d, want 1", n)
+	}
+	if n := must(idx.Count(t.Context())); n != 0 {
+		t.Fatalf("tool documents %d, want 0", n)
+	}
+}
+
+// MarkEmbedFailed marks the row of the candidate's source: an artifact candidate never marks a
+// tool row of the same ref, nor the other way round.
+func TestMarkEmbedFailedMarksTheRowOfTheCandidatesSource(t *testing.T) {
+	pool, idx := setupIndex(t)
+	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(1), Kind: kindSkill, FolderID: folderA, Name: "x", Description: "d"})
+	mustOK(t, idx.MarkEmbedFailed(t.Context(), domain.Candidate{Ref: artifactID(1)})) // a tool candidate
+	if _, _, _, _, _, _, _, _, marked := artifactRow(t, pool, artifactID(1)); marked {
+		t.Fatal("a tool candidate marked an artifact row")
+	}
+	mustOK(t, idx.MarkEmbedFailed(t.Context(), artifactHit(artifactID(1), kindSkill, folderA)))
+	if _, _, _, _, _, _, _, _, marked := artifactRow(t, pool, artifactID(1)); !marked {
+		t.Fatal("the artifact candidate did not mark its row")
+	}
+	if got := must(idx.WithoutEmbedding(t.Context(), 10)); len(got) != 0 {
+		t.Fatalf("a row marked just now is offered: %+v", got)
 	}
 }

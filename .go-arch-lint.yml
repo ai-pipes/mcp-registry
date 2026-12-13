@@ -343,6 +343,10 @@ deps:
       - gateway-app
       - gateway-infra
       - gateway-http
+      - artifacts-root
+      - artifacts-domain
+      - artifacts-app
+      - artifacts-infra
     anyVendorDeps: true
   # Leaves import kernel (a common component) and the leaves named here, nothing of modules/** and
   # nothing of the composition. The vendors are the ones the code uses today.
@@ -592,6 +596,7 @@ deps:
       - search-root
       - search-domain
       - search-app
+      - artifacts-root
       - platform-httpx
   search-domain:
     mayDependOn:
@@ -604,6 +609,7 @@ deps:
       - catalog-root
       - connections-root
       - gateway-root
+      - artifacts-root
   search-infra:
     mayDependOn:
       - search-infra

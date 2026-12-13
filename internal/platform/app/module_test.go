@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -25,9 +26,9 @@ func say(s string) http.Handler {
 
 // Building the modules makes no request (the CLI builds them for every command): a Runtime
 // without a pool is enough.
-func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSearchThenConnectionsThenTheGatewayThenTheKeyCommands(t *testing.T) {
+func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSearchThenConnectionsThenTheGatewayThenTheKeyCommandsThenArtifacts(t *testing.T) {
 	got := modules(bareRuntime(t))
-	if len(got) != 7 {
+	if len(got) != 8 {
 		t.Fatalf("modules() = %d entries", len(got))
 	}
 	paths := func(m Module) (out []string) {
@@ -54,7 +55,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	} else if err := got[2].Closers[0](context.Background()); err != nil {
 		t.Errorf("closing the upstream client: %v", err)
 	}
-	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes()) || len(s.Sweeps) != 1 ||
+	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
 		s.Sweeps[0].Every != 5*time.Minute || len(s.Commands) != 1 || s.Commands[0].Name != "reindex" ||
 		s.BeforeServing == nil || len(s.Closers) != 1 {
 		t.Errorf("search module: %+v", s)
@@ -67,10 +68,16 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		len(g.Handlers) != 0 || len(g.Emits) != 0 || len(g.Closers) != 0 || len(g.Commands) != 0 {
 		t.Errorf("gateway module: %+v", g)
 	}
-	// The key commands are the last module: no routes, jobs or handlers, only the two commands.
+	// The key commands: no routes, jobs or handlers, only the two commands.
 	if k := got[6]; len(k.Routes) != 0 || len(k.Jobs) != 0 || len(k.Handlers) != 0 || len(k.Commands) != 2 ||
 		k.Commands[0].Name != "rotate-secrets-key" || k.Commands[1].Name != "reset-key-check" {
 		t.Errorf("key module: %+v", k)
+	}
+	// Artifacts is the last core module ("append, never insert"): for now it only announces its
+	// events, which search handles.
+	if a := got[7]; len(a.Routes) != 0 || len(a.Jobs) != 0 || len(a.Handlers) != 0 || len(a.Commands) != 0 ||
+		!slices.Equal(a.Emits, artifacts.EventTypes()) {
+		t.Errorf("artifacts module: %+v", a)
 	}
 	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
@@ -256,6 +263,23 @@ func TestTheDefaultModulesAnnounceTheCatalogEventTypes(t *testing.T) {
 	}
 }
 
+// Artifacts (module 7) emits its events; search (module 3) handles every type of the catalog and
+// of artifacts, so the default list assembles.
+func TestArtifactsEmitsItsEventsAndSearchHandlesThem(t *testing.T) {
+	got := modules(bareRuntime(t))
+	if !slices.Equal(got[7].Emits, artifacts.EventTypes()) {
+		t.Fatalf("artifacts Emits = %v, want %v", got[7].Emits, artifacts.EventTypes())
+	}
+	for _, typ := range append(catalog.EventTypes(), artifacts.EventTypes()...) {
+		if got[3].Handlers[typ] == nil {
+			t.Errorf("search has no handler for %s", typ)
+		}
+	}
+	if _, err := assemble(got); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Identity emits identity.user_disabled; connections (module 4) handles it and only it.
 func TestIdentityEmitsUserDisabledAndConnectionsHandlesIt(t *testing.T) {
 	got := modules(bareRuntime(t))
@@ -376,7 +400,7 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(append(catalog.EventTypes(), identity.EventTypes()...))) {
+	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(append(append(catalog.EventTypes(), identity.EventTypes()...), artifacts.EventTypes()...))) {
 		t.Errorf("handlers %v", got)
 	}
 	if a.sweep == nil || a.sweep.Every != 5*time.Minute {

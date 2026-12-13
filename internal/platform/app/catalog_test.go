@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	catapp "github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
@@ -262,7 +263,7 @@ func TestTheServerModuleListHasTheCatalog(t *testing.T) {
 	}
 	// Since milestone 4 the search module handles every catalog event, so the worker starts;
 	// connections handles identity's one event.
-	want := append(catalog.EventTypes(), identity.EventTypes()...)
+	want := append(append(catalog.EventTypes(), identity.EventTypes()...), artifacts.EventTypes()...)
 	if got := sortedKeys(asm.handlers); !slices.Equal(got, sortedCopy(want)) {
 		t.Errorf("handlers %v, want one for each of %v", got, want)
 	}

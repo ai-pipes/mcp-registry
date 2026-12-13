@@ -111,6 +111,11 @@ func (f fakeTools) ListToolsForIndex(_ context.Context, slug string) (*catalog.S
 	return src, nil
 }
 
+// fakeArtifacts is the artifacts module without any artifact.
+type fakeArtifacts struct{ searchapp.ArtifactSource }
+
+func (fakeArtifacts) ArtifactIDsForIndex(context.Context) ([]string, error) { return []string{}, nil }
+
 // fakeEmbedder answers a fixed vector, or the error it is given.
 type fakeEmbedder struct {
 	mu    sync.Mutex
@@ -142,7 +147,7 @@ func searchRuntime(buf *logBuf) Runtime {
 }
 
 func wiringOver(buf *logBuf, idx search.Index, emb embedderHandle, tools search.ToolSource) searchWiring {
-	return searchWiringOver(searchRuntime(buf), idx, emb, tools)
+	return searchWiringOver(searchRuntime(buf), idx, emb, tools, fakeArtifacts{})
 }
 
 func TestTheEmbedderFollowsTheConfiguration(t *testing.T) {
@@ -174,7 +179,7 @@ func TestTheModuleOfTheOpenAICompatibleEmbedderLoadsNothingAndClosesNothing(t *t
 	cfg.Embedder, cfg.EmbedderURL, cfg.EmbedderModel = "openai-compatible", "http://emb.invalid/v1", "m"
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{}).module()
+	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{}, fakeArtifacts{}).module()
 	if m.BeforeServing != nil || len(m.Closers) != 0 {
 		t.Errorf("BeforeServing %v, closers %d", m.BeforeServing != nil, len(m.Closers))
 	}
@@ -239,7 +244,7 @@ func TestTheDefaultBuildLoadsWithTheNotBuiltReason(t *testing.T) {
 	cfg := testConfig()
 	rt := searchRuntime(&buf)
 	rt.Config = cfg
-	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{})
+	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{}, fakeArtifacts{})
 	w.module().BeforeServing(context.Background())
 	recs := buf.find(t, msgEmbedderUnavailable)
 	if len(recs) != 1 || recs[0]["reason"] != "not_built" {
@@ -347,7 +352,7 @@ func TestReindexWithTheLocalEmbedderNotBuiltBehavesLikeAMissingModel(t *testing.
 	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a"}}}
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	w := searchWiringOver(rt, idx, embedderFor(cfg), tools)
+	w := searchWiringOver(rt, idx, embedderFor(cfg), tools, fakeArtifacts{})
 	code, stdout, stderr := runReindex(t, w)
 	if code != 1 || stdout != "" || stderr != "error: unexpected failure\n" || len(idx.docs) != 1 {
 		t.Fatalf("%d %q %q, docs %d", code, stdout, stderr, len(idx.docs))
@@ -401,11 +406,16 @@ func TestTheReindexCommandUsesTheWarnGuardAndItsOwnUsage(t *testing.T) {
 func TestTheSearchWiringRefusesToBeBuiltWithoutItsParts(t *testing.T) {
 	for name, build := range map[string]func(){
 		"index": func() {
-			searchWiringOver(searchRuntime(&logBuf{}), nil, embedderHandle{Embedder: &fakeEmbedder{}}, fakeTools{})
+			searchWiringOver(searchRuntime(&logBuf{}), nil, embedderHandle{Embedder: &fakeEmbedder{}}, fakeTools{}, fakeArtifacts{})
 		},
-		"embedder": func() { searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{}, fakeTools{}) },
+		"embedder": func() {
+			searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{}, fakeTools{}, fakeArtifacts{})
+		},
 		"tools": func() {
-			searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, nil)
+			searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, nil, fakeArtifacts{})
+		},
+		"artifacts": func() {
+			searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, fakeTools{}, nil)
 		},
 	} {
 		func() {
@@ -478,7 +488,7 @@ func TestTheSimilarityFloorOfTheConfigurationReachesTheVectorQuery(t *testing.T)
 		idx := &floorIndex{fakeIndex: newFakeIndex()}
 		rt := searchRuntime(&logBuf{})
 		rt.Config.SearchMinSimilarity = floor
-		w := searchWiringOver(rt, idx, embedderHandle{Embedder: &fakeEmbedder{ready: true}}, fakeTools{})
+		w := searchWiringOver(rt, idx, embedderHandle{Embedder: &fakeEmbedder{ready: true}}, fakeTools{}, fakeArtifacts{})
 		if _, err := w.service.SearchTools(context.Background(), "create issue", 5, []string{"gitea"}); err != nil {
 			t.Fatal(err)
 		}

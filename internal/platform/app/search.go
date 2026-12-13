@@ -67,25 +67,25 @@ type searchWiring struct {
 	loadBound time.Duration
 }
 
-func newSearchWiring(rt Runtime, cat catalogWiring) searchWiring {
-	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config), cat.service)
+func newSearchWiring(rt Runtime, cat catalogWiring, art artifactsWiring) searchWiring {
+	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config), cat.service, art.service)
 }
 
-// searchWiringOver builds the module over the given index, embedder and catalog (tests hand in an
-// in-memory index and a fake embedder). It panics when one of them would be nil.
-func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools search.ToolSource) searchWiring {
+// searchWiringOver builds the module over the given index, embedder, catalog and artifacts (tests
+// hand in an in-memory index and a fake embedder). It panics when one of them would be nil.
+func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools search.ToolSource, arts search.ArtifactSource) searchWiring {
 	return searchWiring{
 		rt: rt, embedder: emb, loadBound: modelLoadBound,
 		service: search.New(search.Deps{
-			Index: index, Embedder: emb.Embedder, Tools: tools,
+			Index: index, Embedder: emb.Embedder, Tools: tools, Artifacts: arts,
 			Clock: rt.Clock, Logger: rt.Logger, MinSimilarity: rt.Config.SearchMinSimilarity,
 		}),
 	}
 }
 
-// module is what search adds to the server: handlers for ALL the catalog's event types (the
-// assembly refuses a partial table, because the worker marks an event of an unhandled type as
-// processed), the sweep, the model load before serving, the embedder's release and `reindex`.
+// module is what search adds to the server: handlers for ALL the catalog's and the artifacts'
+// event types (the assembly refuses a partial table, because the worker marks an event of an
+// unhandled type as processed), the sweep, the model load before serving, the embedder's release and `reindex`.
 // search_tools is the gateway's (a later milestone); search has no routes.
 func (w searchWiring) module() Module {
 	m := Module{

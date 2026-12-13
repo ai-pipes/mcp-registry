@@ -98,12 +98,13 @@ func (p *PgIndex) UpsertEmbedFailed(ctx context.Context, doc app.Document) error
 	return nil
 }
 
-// Remove deletes the documents of the refs; an empty list sends nothing.
+// Remove deletes the tool documents of the refs (an artifact document of the same ref is never
+// touched); an empty list sends nothing.
 func (p *PgIndex) Remove(ctx context.Context, refs []string) error {
 	if len(refs) == 0 {
 		return nil
 	}
-	if _, err := p.pool.Exec(ctx, `delete from search.documents where ref = any($1::text[])`, refs); err != nil {
+	if _, err := p.pool.Exec(ctx, `delete from search.documents where source = 'catalog' and ref = any($1::text[])`, refs); err != nil {
 		return wrap("remove", err)
 	}
 	return nil
@@ -202,9 +203,14 @@ order by embed_failed_at nulls first, ref limit $1`, limit)
 	return out, nil
 }
 
-// MarkEmbedFailed records that embedding ref failed, so the sweep skips it for an hour.
-func (p *PgIndex) MarkEmbedFailed(ctx context.Context, ref string) error {
-	if _, err := p.pool.Exec(ctx, `update search.documents set embed_failed_at = now() where ref = $1`, ref); err != nil {
+// MarkEmbedFailed records that embedding the candidate's document failed, so the sweep skips it
+// for an hour: the row of c.Source (SourceCatalog when empty) and c.Ref.
+func (p *PgIndex) MarkEmbedFailed(ctx context.Context, c domain.Candidate) error {
+	source := c.Source
+	if source == "" {
+		source = domain.SourceCatalog
+	}
+	if _, err := p.pool.Exec(ctx, `update search.documents set embed_failed_at = now() where source = $1 and ref = $2`, source, c.Ref); err != nil {
 		return wrap("mark embed failed", err)
 	}
 	return nil

@@ -36,7 +36,7 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	client := &markedUpstream{id: 1}
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), client)
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
+	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt)))
 
 	if got, ok := gw.deps.Credentials.(*connections.Service); !ok || got != con.service {
 		t.Errorf("the gateway's credentials are %T %p, want the connections wiring's one service %p", gw.deps.Credentials, got, con.service)
@@ -77,7 +77,7 @@ func TestTheGatewayCapsCallsInFlightPerPersonFromTheConfiguration(t *testing.T) 
 	id := newIdentityWiring(rt)
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 2})
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
+	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt)))
 	l, ok := gw.deps.Concurrency.(*gwinfra.ConcurrencyLimiter)
 	if !ok || l.Limit() != 3 {
 		t.Fatalf("limiter %T, want *infra.ConcurrencyLimiter with limit 3", gw.deps.Concurrency)
@@ -99,7 +99,7 @@ func TestTheModulesCountIntoTheRuntimesMetrics(t *testing.T) {
 	id := newIdentityWiring(rt)
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 3})
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat))
+	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt)))
 	if gw.deps.Metrics != kernel.Metrics(m) {
 		t.Errorf("the gateway's metrics are %T, not Runtime.Metrics", gw.deps.Metrics)
 	}
