@@ -372,7 +372,8 @@ func (s *Service) DiffVersions(ctx context.Context, q DiffQuery) ([]FileDiff, er
 }
 
 // SearchArtifacts searches the published artifacts of a kind the principal may see; every hit is
-// re-checked on the live artifact before the limit.
+// re-checked on the live artifact before the limit. The limit is at most 50, the candidates the
+// index is asked for: the interfaces hold it there (REST asks for 50, MCP validates 1..50).
 func (s *Service) SearchArtifacts(ctx context.Context, q SearchQuery) (SearchResult, error) {
 	return app.SearchArtifacts(ctx, s.d, q)
 }

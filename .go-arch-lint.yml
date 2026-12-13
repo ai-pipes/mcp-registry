@@ -249,6 +249,8 @@ components:
     in: internal/modules/artifacts/app/**
   artifacts-infra:
     in: internal/modules/artifacts/infra/**
+  artifacts-http:
+    in: internal/modules/artifacts/http/**
   connections-root:
     in: internal/modules/connections
   connections-domain:
@@ -348,6 +350,7 @@ deps:
       - artifacts-domain
       - artifacts-app
       - artifacts-infra
+      - artifacts-http
     anyVendorDeps: true
   # Leaves import kernel (a common component) and the leaves named here, nothing of modules/** and
   # nothing of the composition. The vendors are the ones the code uses today.
@@ -541,6 +544,17 @@ deps:
     canUse:
       - pgx
       - yaml
+  # The REST routes of the artifacts module: never gateway/** (the MCP extension contract is met
+  # structurally) nor search/** (search is reached through the artifacts root); no vendor.
+  artifacts-http:
+    mayDependOn:
+      - artifacts-http
+      - artifacts-root
+      - artifacts-app
+      - artifacts-domain
+      - identity-root
+      - platform-httpx
+      - platform-logging
   connections-root:
     mayDependOn:
       - connections-root

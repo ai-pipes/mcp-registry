@@ -30,5 +30,16 @@ const (
 	CodeInvalidAccess = "invalid_access"
 )
 
+// Codes lists every error code of the module, so that an interface can decide (and a test can pin)
+// how each one is answered. TestCodesListsEveryCode keeps it in step with the constants above.
+func Codes() []string {
+	return []string{
+		CodeInvalidSlug, CodeInvalidPath, CodeInvalidFrontmatter, CodeMissingEntryFile, CodeNameMismatch,
+		CodeDuplicatePath, CodeVersionConflict, CodeNotFound, CodeArchived, CodeExists, CodeLimitExceeded,
+		CodeInvalidFolder, CodeInvalidPolicy, CodeInvalidSource, CodeNotImported, CodeForbidden, CodeNoPending,
+		CodeUnknownKind, CodeInvalidInput, CodeInvalidAccess,
+	}
+}
+
 // newError is the module's refusal: a kernel.DomainError (kernel.AsDomainError finds it).
 func newError(code, message string) error { return kernel.NewDomainError(code, message) }

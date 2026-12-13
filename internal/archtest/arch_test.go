@@ -192,6 +192,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"platform-leaves (http imports config)", "http-imports-config", "catalog-http", modPath + "platform/config"},
 	{"no-inward-infra (module root imports its http)", "root-imports-http", "catalog-root", modPath + "modules/catalog/http"},
 	{"modules-via-index (http imports another module's app)", "http-imports-other-module-internals", "catalog-http", modPath + "modules/identity/app"},
+	// artifacts-http reaches neither the gateway (the MCP extension contract is structural) nor
+	// search (it goes through the artifacts root), not even their roots.
+	{"artifacts-http (imports the gateway)", "artifacts-http-imports-gateway", "artifacts-http", modPath + "modules/gateway"},
+	{"artifacts-http (imports search)", "artifacts-http-imports-search", "artifacts-http", modPath + "modules/search"},
 	{"no-inward-infra (domain imports its own infra)", "domain-imports-own-infra", "catalog-domain", modPath + "modules/catalog/infra"},
 	// netguard-leaf: the address check of UPSTREAM_DENY_PRIVATE is for the infra layers and the
 	// upstream client only, and imports nothing of the project.

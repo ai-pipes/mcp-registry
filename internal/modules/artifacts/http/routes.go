@@ -1,0 +1,133 @@
+package http
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+)
+
+// TokenPrefixes are the paths where an `sk_` token opens the REST API (as well as a session): the
+// composition gives them to httpx.CSRF, and every one carries the Auth guard here.
+var TokenPrefixes = []string{"/api/artifacts", "/api/folders", "/api/reviews", "/api/skill-set", "/api/baselines"}
+
+// UploadPrefix is where artifact uploads arrive: the composition gives it the large body limit.
+const UploadPrefix = "/api/artifacts"
+
+// searchLimit is how many hits a REST search answers with: the most the artifacts search allows
+// (its candidate count), so a caller never asks for more than the re-check can fill.
+const searchLimit = 50
+
+// Guards are what the routes take from the identity module: the middleware that demands a session
+// or an `sk_` token, the one that demands an admin (run after Auth) and the way to read the
+// principal Auth stored.
+type Guards struct {
+	Auth, Admin httpx.Middleware
+	Principal   func(*http.Request) (identity.Principal, bool)
+}
+
+// Service is what the handlers call of the artifacts root (*artifacts.Service), so that tests can
+// put a fake behind the routes.
+type Service interface {
+	CreateArtifact(ctx context.Context, cmd artifacts.CreateArtifactCommand) (artifacts.VersionView, error)
+	SubmitVersion(ctx context.Context, cmd artifacts.SubmitVersionCommand) (artifacts.VersionView, error)
+	RestoreVersion(ctx context.Context, cmd artifacts.RestoreVersionCommand) (artifacts.VersionView, error)
+	ArchiveArtifact(ctx context.Context, cmd artifacts.ArtifactCommand) error
+	UnarchiveArtifact(ctx context.Context, cmd artifacts.ArtifactCommand) error
+	MoveArtifact(ctx context.Context, cmd artifacts.MoveArtifactCommand) error
+	GetArtifact(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string) (artifacts.ArtifactView, error)
+	ListArtifacts(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, folderSlug string) ([]artifacts.ArtifactView, error)
+	History(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string) ([]artifacts.VersionView, error)
+	GetVersion(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, number int) (artifacts.VersionView, error)
+	GetFile(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, version int, path string) ([]byte, artifacts.ManifestEntry, error)
+	DiffVersions(ctx context.Context, q artifacts.DiffQuery) ([]artifacts.FileDiff, error)
+	SearchArtifacts(ctx context.Context, q artifacts.SearchQuery) (artifacts.SearchResult, error)
+}
+
+// Routes is everything the artifacts module serves under /api, guarded by identity's
+// RequireSessionOrToken.
+func Routes(svc *identity.Service, art *artifacts.Service) ([]httpx.Route, []httpx.Prefix) {
+	return RoutesWith(Guards{Auth: svc.RequireSessionOrToken(), Admin: identity.RequireAdmin(), Principal: identity.PrincipalOf}, art)
+}
+
+// RoutesWith is Routes over the given guards and service. Every token prefix carries g.Auth, so
+// an unknown path under one gets the guard's answer before the 404.
+func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
+	h := &handlers{g: g, art: art}
+	fn := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return http.HandlerFunc(f) }
+	routes := []httpx.Route{
+		{Method: "GET", Path: "/api/artifacts/{kind}", Handler: fn(h.list)},
+		{Method: "POST", Path: "/api/artifacts/{kind}", Handler: fn(h.create)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}", Handler: fn(h.get)},
+		{Method: "PUT", Path: "/api/artifacts/{kind}/{slug}", Handler: fn(h.publish)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/history", Handler: fn(h.history)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/versions/{number}", Handler: fn(h.version)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/file", Handler: fn(h.file)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/diff", Handler: fn(h.diff)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/restore", Handler: fn(h.restore)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/archive", Handler: fn(h.archive)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/unarchive", Handler: fn(h.unarchive)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/move", Handler: fn(h.move)},
+	}
+	prefixes := make([]httpx.Prefix, 0, len(TokenPrefixes))
+	for _, p := range TokenPrefixes {
+		prefixes = append(prefixes, httpx.Prefix{Path: p, Middleware: []httpx.Middleware{g.Auth}})
+	}
+	return routes, prefixes
+}
+
+type handlers struct {
+	g   Guards
+	art Service
+}
+
+func (h *handlers) principal(w http.ResponseWriter, r *http.Request) (identity.Principal, bool) {
+	p, ok := h.g.Principal(r)
+	if !ok {
+		httpx.WriteError(w, "unauthenticated", "sign in required")
+	}
+	return p, ok
+}
+
+// kindParam is the {kind} of the route as a known kind; any other value (one that decodes to a
+// slash or a dot segment included) is answered not_found here.
+func kindParam(w http.ResponseWriter, r *http.Request) (artifacts.Kind, bool) {
+	kind := artifacts.Kind(httpx.PathParam(r, "kind"))
+	if _, err := domain.SpecFor(kind); err != nil {
+		notFound(w, "unknown artifact kind")
+		return "", false
+	}
+	return kind, true
+}
+
+// target is who is asking and which artifact the route names. The kind and the slug go through
+// the domain's parsers: a slug that is not one (a NUL, a slash or a dot segment the router
+// decoded, upper case) names no artifact and gets the answer of an unknown one.
+func (h *handlers) target(w http.ResponseWriter, r *http.Request) (p identity.Principal, kind artifacts.Kind, slug string, ok bool) {
+	if p, ok = h.principal(w, r); !ok {
+		return p, "", "", false
+	}
+	if kind, ok = kindParam(w, r); !ok {
+		return p, "", "", false
+	}
+	slug = httpx.PathParam(r, "slug")
+	if _, err := domain.ParseSlug(slug); err != nil {
+		notFound(w, fmt.Sprintf("%s %q not found", kind, slug))
+		return p, "", "", false
+	}
+	return p, kind, slug, true
+}
+
+// detached is the context of a write: the client going away must not leave a change half
+// recorded.
+func detached(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
+
+func notFound(w http.ResponseWriter, message string) { httpx.WriteError(w, "not_found", message) }
+
+func fail(w http.ResponseWriter, r *http.Request, err error) { httpx.WriteDomainError(w, r, err) }
+
+func noContent(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }
