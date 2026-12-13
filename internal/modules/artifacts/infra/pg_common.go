@@ -33,6 +33,12 @@ func isUniqueViolation(err error, constraint string) bool {
 	return errors.As(err, &pg) && pg.Code == uniqueViolation && pg.ConstraintName == constraint
 }
 
+// isViolation reports a Postgres error of the given code (any constraint).
+func isViolation(err error, code string) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == code
+}
+
 func domainErr(code, format string, args ...any) error {
 	return kernel.NewDomainError(code, fmt.Sprintf(format, args...))
 }

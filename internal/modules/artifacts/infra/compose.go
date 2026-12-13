@@ -18,5 +18,5 @@ type Repos struct {
 
 // NewPg builds the repositories on one pool.
 func NewPg(pool *pgxpool.Pool) Repos {
-	return Repos{Artifacts: &pgArtifacts{pool: pool}, Folders: &pgFolders{pool: pool}, Blobs: &pgBlobs{pool: pool}}
+	return Repos{Artifacts: &pgArtifacts{pool: pool}, Folders: &pgFolders{pool: pool}, SkillSets: &pgSkillSets{pool: pool}, Blobs: &pgBlobs{pool: pool}}
 }
