@@ -306,6 +306,28 @@ func TestArchiveWithAStaleArtifactConflicts(t *testing.T) {
 	}
 }
 
+// TestArchiveWithAnArtifactOfAnotherFolderConflicts: an artifact passed by mistake that belongs to
+// another folder is a version conflict and nothing is written.
+func TestArchiveWithAnArtifactOfAnotherFolderConflicts(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	createFolder(t, r, newFolder(t, folderID1, "ops"))
+	createFolder(t, r, newFolder(t, folderID2, "docs"))
+	a, blobs := newSkillIn(t, artifactID1, "demo", folderID2, skillFiles("demo", "x"), false)
+	createArtifact(t, r, a, blobs)
+	f := loadFolder(t, r, "ops")
+	foreign := loadArtifact(t, r, artifactID1)
+	before := len(outboxRows(t, pool))
+
+	err := r.Folders.ArchiveWithContents(ctx, f, []*domain.Artifact{foreign}, archiveEffects(f, foreign))
+	wantCode(t, err, domain.CodeVersionConflict, `skill "demo" was changed meanwhile; reload it and try again`)
+	wantFolder(t, r, "ops", domain.FolderActive, 1)
+	wantArtifact(t, r, artifactID1, domain.StatusActive, folderID2, 1)
+	if len(outboxRows(t, pool)) != before || len(auditRows(t, pool)) != 0 {
+		t.Fatal("a refused archive left effects")
+	}
+}
+
 // TestArchivingAnArtifactInAnArchivedFolderIsAllowed: only a write whose result is active is
 // refused in an archived folder. The folder is archived with a plain Save, leaving an active
 // artifact behind (as data written before the folder lock existed could).

@@ -168,7 +168,7 @@ func folderChanged(f *domain.Folder) error {
 // ArchiveWithContents stores the archived folder and its archived artifacts in one transaction.
 // It locks the folder row FOR UPDATE first, so no artifact write that locks it FOR SHARE (see
 // lockFolderForWrite) runs alongside; then it checks the folder's revision, writes each artifact
-// by compare-and-set (in id order: the lock order of every write is the folder row, then artifact
+// by compare-and-set, only while it is in this folder (in id order: the lock order of every write is the folder row, then artifact
 // rows by id), and refuses when an artifact of the folder is still active (one created, moved in
 // or unarchived since the caller listed the folder). Every refusal is version_conflict (not_found
 // when the folder is gone) and writes nothing.
@@ -193,8 +193,8 @@ func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, a
 		}
 		for _, a := range ordered {
 			tag, err := tx.Exec(ctx, `update artifacts.artifacts set status = $2, updated_at = $3, revision = $4 + 1
-              where id = $1::uuid and revision = $4`,
-				a.ID(), string(a.Status()), us(a.State().UpdatedAt), a.LoadedRevision())
+              where id = $1::uuid and revision = $4 and folder_id = $5::uuid`,
+				a.ID(), string(a.Status()), us(a.State().UpdatedAt), a.LoadedRevision(), f.ID())
 			if err != nil {
 				return err
 			}
@@ -215,6 +215,7 @@ func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, a
 			return err
 		}
 		if !hit {
+			// Unreachable while the folder row is held FOR UPDATE and its revision was just checked.
 			return folderChanged(f)
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
