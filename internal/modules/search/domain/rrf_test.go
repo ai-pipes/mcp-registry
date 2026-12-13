@@ -196,3 +196,62 @@ func TestRRFTiesStayStableBeyondTwelveElements(t *testing.T) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}
 }
+
+func TestFuseArtifacts(t *testing.T) {
+	fts := []domain.Candidate{
+		{Ref: "x", Source: domain.SourceArtifacts, Kind: "skill", FolderID: "f1"},
+		{Ref: "y", Source: domain.SourceArtifacts, Kind: "subagent", FolderID: "f2"},
+	}
+	vec := []domain.Candidate{
+		{Ref: "x", Source: domain.SourceArtifacts, Kind: "skill", FolderID: "f1"},
+	}
+	hits := domain.FuseArtifacts(fts, vec, 10)
+	if len(hits) != 2 || hits[0].ID != "x" || hits[1].ID != "y" {
+		t.Fatalf("hits = %+v", hits)
+	}
+	if d := hits[0].Score - 1; d > 1e-12 || d < -1e-12 {
+		t.Errorf("x score = %v, want 1", hits[0].Score)
+	}
+	if hits[1].Score >= hits[0].Score {
+		t.Errorf("y must score below x: %v", hits[1].Score)
+	}
+	if hits[0].Kind != "skill" || hits[0].FolderID != "f1" || hits[1].Kind != "subagent" || hits[1].FolderID != "f2" {
+		t.Errorf("kind/folder not copied: %+v", hits)
+	}
+	yOnly := domain.FuseArtifacts(fts[1:], nil, 5)
+	if len(yOnly) != 1 || yOnly[0].ID != "y" || yOnly[0].Score < 0.5-1e-12 || yOnly[0].Score > 0.5+1e-12 {
+		t.Errorf("y alone at FTS rank 1 = %+v, want score 0.5", yOnly)
+	}
+	if got := domain.FuseArtifacts(fts, vec, 1); len(got) != 1 || got[0].ID != "x" {
+		t.Errorf("limit 1 = %+v", got)
+	}
+	if got := domain.FuseArtifacts(fts, vec, 0); len(got) != 0 {
+		t.Errorf("limit 0 = %+v", got)
+	}
+}
+
+func TestFuseArtifactsVectorHalfStandsAlone(t *testing.T) {
+	// The similarity floor is applied to the vector candidates before fusion, so an empty or
+	// floored-out vector half leaves the full-text hits scored as without it.
+	fts := []domain.Candidate{{Ref: "a", Kind: "skill", FolderID: "f"}}
+	vec := []domain.Candidate{{Ref: "b", Kind: "subagent", FolderID: "g"}}
+	only := domain.FuseArtifacts(nil, vec, 10)
+	if len(only) != 1 || only[0].ID != "b" || only[0].Kind != "subagent" || only[0].FolderID != "g" {
+		t.Fatalf("vector only = %+v", only)
+	}
+	if d := only[0].Score - 0.5; d > 1e-12 || d < -1e-12 {
+		t.Errorf("vector-only score = %v, want 0.5", only[0].Score)
+	}
+	withEmpty := domain.FuseArtifacts(fts, nil, 10)
+	if len(withEmpty) != 1 || withEmpty[0].Score != domain.FuseArtifacts(fts, []domain.Candidate{}, 10)[0].Score {
+		t.Errorf("nil and empty vector differ: %+v", withEmpty)
+	}
+}
+
+func TestFuseArtifactsTakesKindAndFolderFromTheVectorRow(t *testing.T) {
+	fts := []domain.Candidate{{Ref: "x", Kind: "skill", FolderID: "old"}}
+	vec := []domain.Candidate{{Ref: "x", Kind: "skill", FolderID: "new"}}
+	if got := domain.FuseArtifacts(fts, vec, 5); got[0].FolderID != "new" {
+		t.Errorf("folder = %q, want the vector row's", got[0].FolderID)
+	}
+}

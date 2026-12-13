@@ -27,3 +27,18 @@ func PrepareQuery(query string, limit int, servers []string) (trimmed string, ok
 // QueryFitsTheEmbedder reports whether a (trimmed) query is at most MaxPassageChars UTF-16 units;
 // a longer one is searched by text only, without a warning.
 func QueryFitsTheEmbedder(query string) bool { return UTF16Len(query) <= MaxPassageChars }
+
+// ArtifactFilter narrows an artifact search; both lists are required to be non-empty.
+type ArtifactFilter struct {
+	Kinds     []string
+	FolderIDs []string
+}
+
+// PrepareArtifactQuery is PrepareQuery over the filter's folders; ok is also false when no kinds
+// are allowed (no hits, no query).
+func PrepareArtifactQuery(query string, limit int, f ArtifactFilter) (trimmed string, ok bool) {
+	if len(f.Kinds) == 0 {
+		return "", false
+	}
+	return PrepareQuery(query, limit, f.FolderIDs)
+}

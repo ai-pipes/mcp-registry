@@ -58,3 +58,19 @@ func TestQueryFitsTheEmbedderCountsUTF16Units(t *testing.T) {
 		t.Fatal("empty fits")
 	}
 }
+
+func TestPrepareArtifactQuery(t *testing.T) {
+	if _, ok := domain.PrepareArtifactQuery("q", 5, domain.ArtifactFilter{FolderIDs: []string{"f"}}); ok {
+		t.Error("no kinds must refuse")
+	}
+	if _, ok := domain.PrepareArtifactQuery("q", 5, domain.ArtifactFilter{Kinds: []string{"skill"}}); ok {
+		t.Error("no folders must refuse")
+	}
+	f := domain.ArtifactFilter{Kinds: []string{"skill"}, FolderIDs: []string{"f"}}
+	if got, ok := domain.PrepareArtifactQuery("  q ", 5, f); !ok || got != "q" {
+		t.Errorf("got %q, %v", got, ok)
+	}
+	if _, ok := domain.PrepareArtifactQuery("  ", 5, f); ok {
+		t.Error("blank must refuse")
+	}
+}

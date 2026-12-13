@@ -285,3 +285,33 @@ func TestSchemaTextReadsNumbersOfAnySize(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildArtifactPassage(t *testing.T) {
+	if got := domain.BuildArtifactPassage("n", "d", "b"); got != "n\nd\nb" {
+		t.Errorf("got %q", got)
+	}
+	long := domain.BuildArtifactPassage("n", "d", strings.Repeat("a", 3000))
+	if domain.UTF16Len(long) != domain.MaxPassageChars {
+		t.Errorf("units = %d", domain.UTF16Len(long))
+	}
+	// "n\nd\n" is 4 units; 1995 'a' put the emoji at units 1999-2000, so the cut falls inside it.
+	split := domain.BuildArtifactPassage("n", "d", strings.Repeat("a", 1995)+"😀")
+	if !strings.HasSuffix(split, domain.SplitPairStandIn) {
+		t.Errorf("a cut inside a pair must end with the stand-in")
+	}
+}
+
+func TestArtifactFTSBody(t *testing.T) {
+	if got := domain.UTF16Len(domain.ArtifactFTSBody(strings.Repeat("a", 70000))); got != domain.MaxArtifactBodyChars {
+		t.Errorf("units = %d", got)
+	}
+	if got := domain.ArtifactFTSBody("short"); got != "short" {
+		t.Errorf("got %q", got)
+	}
+	// a split pair is dropped, not replaced
+	body := strings.Repeat("a", domain.MaxArtifactBodyChars-1) + "😀"
+	got := domain.ArtifactFTSBody(body)
+	if got != strings.Repeat("a", domain.MaxArtifactBodyChars-1) {
+		t.Errorf("split pair kept: %d units", domain.UTF16Len(got))
+	}
+}

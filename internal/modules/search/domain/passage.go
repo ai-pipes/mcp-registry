@@ -240,3 +240,25 @@ func parseValue(dec *json.Decoder) (any, error) {
 	}
 	return nil, errMalformed
 }
+
+// MaxArtifactBodyChars caps an artifact's full-text body, in UTF-16 units. It keeps to_tsvector far
+// below Postgres's 1 MB tsvector limit for a 1 MiB entry file.
+const MaxArtifactBodyChars = 65536
+
+// BuildArtifactPassage is the text the embedder reads for an artifact: "<name>\n<description>\n<body>",
+// cut to MaxPassageChars UTF-16 units. When the cut splits a surrogate pair the text ends with
+// SplitPairStandIn, as BuildPassage does.
+func BuildArtifactPassage(name, description, body string) string {
+	kept, split := cutUnits(name+"\n"+description+"\n"+body, MaxPassageChars)
+	if split {
+		return kept + SplitPairStandIn
+	}
+	return kept
+}
+
+// ArtifactFTSBody is body cut to MaxArtifactBodyChars UTF-16 units; a split surrogate pair is
+// dropped, not replaced.
+func ArtifactFTSBody(body string) string {
+	kept, _ := cutUnits(body, MaxArtifactBodyChars)
+	return kept
+}
