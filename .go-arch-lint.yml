@@ -30,8 +30,9 @@
 #                           imports the package it tests; this opens no other layer
 #
 #   netguard-leaf           platform-netguard (internal/platform/netguard, the address check of
-#                           UPSTREAM_DENY_PRIVATE) is a leaf the infra layers and the upstream client
-#                           may import; domain, app, http and module roots never; it imports nothing
+#                           UPSTREAM_DENY_PRIVATE) is a leaf the infra layers of the modules that list it
+#                           (catalog, connections, search, gateway, identity, ee-scim; not
+#                           artifacts-infra) and the upstream client may import; domain, app, http and module roots never; it imports nothing
 #                           of the project but itself (kernel, as a common component, is allowed)
 #
 #   auditlog-leaf           platform-auditlog (internal/platform/auditlog, auditlog.Append: audit records

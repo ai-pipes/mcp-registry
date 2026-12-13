@@ -108,7 +108,7 @@ func (r *pgFolders) Create(ctx context.Context, f *domain.Folder, eff kernel.Eff
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
 	})
-	if isUniqueViolation(err, folderSlugKey) {
+	if isViolation(err, uniqueViolation, folderSlugKey) {
 		return domainErr(domain.CodeExists, "folder %q already exists", f.Slug())
 	}
 	return err
@@ -124,6 +124,9 @@ func (r *pgFolders) Save(ctx context.Context, f *domain.Folder, eff kernel.Effec
 		return err
 	}
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := refuseArchiving(ctx, tx, f); err != nil {
+			return err
+		}
 		hit, err := updateFolder(ctx, tx, f, policy)
 		if err != nil {
 			return err
@@ -133,6 +136,29 @@ func (r *pgFolders) Save(ctx context.Context, f *domain.Folder, eff kernel.Effec
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
 	})
+}
+
+// refuseArchiving guards Save: a folder goes from active to archived only through
+// ArchiveWithContents, which archives its artifacts in the same transaction. The application never
+// asks Save for it; a caller that did would leave active artifacts in an archived folder. A gone
+// folder or a stale revision passes (the update then reports not_found or version_conflict).
+func refuseArchiving(ctx context.Context, tx pgx.Tx, f *domain.Folder) error {
+	if f.Status() != domain.FolderArchived {
+		return nil
+	}
+	var stored string
+	var revision int
+	err := tx.QueryRow(ctx, `select status, revision from artifacts.folders where id = $1::uuid for update`, f.ID()).Scan(&stored, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if domain.FolderStatus(stored) == domain.FolderActive && revision == f.LoadedRevision() {
+		return fmt.Errorf("artifacts folder %q: archive a folder through ArchiveWithContents", f.Slug())
+	}
+	return nil
 }
 
 // updateFolder is the folder's compare-and-set write; false when the row is not at

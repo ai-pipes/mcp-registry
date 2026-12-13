@@ -209,7 +209,7 @@ func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[
 		}
 		return r.writeContent(ctx, tx, a, blobs, eff)
 	})
-	if isUniqueViolation(err, artifactSlugKey) {
+	if isViolation(err, uniqueViolation, artifactSlugKey) {
 		return domainErr(domain.CodeExists, "%s %q already exists", a.Kind(), a.Slug())
 	}
 	return err

@@ -12,9 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// foreignKeyViolation is the Postgres error code of a foreign key violation.
-const foreignKeyViolation = "23503"
-
 // pgSkillSets is app.SkillSetRepository on artifacts.baselines, subscriptions and hidden.
 type pgSkillSets struct{ pool *pgxpool.Pool }
 
@@ -65,7 +62,7 @@ func (r *pgSkillSets) PutBaseline(ctx context.Context, b domain.Baseline, audit 
 		}
 		return auditlog.Append(ctx, tx, audit)
 	})
-	if isViolation(err, foreignKeyViolation) {
+	if isViolation(err, foreignKeyViolation, "") {
 		return artifactNotFound()
 	}
 	return err
@@ -132,7 +129,7 @@ func (r *pgSkillSets) Subscribe(ctx context.Context, userID string, s domain.Sub
 	}
 	_, err = r.pool.Exec(ctx, `insert into artifacts.subscriptions (user_id, artifact_id, folder_id)
       values ($1::uuid, $2::uuid, $3::uuid) on conflict do nothing`, userID, artifact, folder)
-	if isViolation(err, foreignKeyViolation) {
+	if isViolation(err, foreignKeyViolation, "") {
 		return domainErr(domain.CodeNotFound, "subscription target not found")
 	}
 	return err
@@ -189,7 +186,7 @@ func (r *pgSkillSets) SetHidden(ctx context.Context, userID, artifactID string, 
 	}
 	_, err := r.pool.Exec(ctx, `insert into artifacts.hidden (user_id, artifact_id) values ($1::uuid, $2::uuid) on conflict do nothing`,
 		userID, artifactID)
-	if isViolation(err, foreignKeyViolation) {
+	if isViolation(err, foreignKeyViolation, "") {
 		return artifactNotFound()
 	}
 	return err

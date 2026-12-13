@@ -43,6 +43,9 @@ func scanVersion(row pgx.Row) (storedVersion, error) {
 	if err := json.Unmarshal(fields, &v.Parsed.Fields); err != nil {
 		return s, fmt.Errorf("artifacts version %s: stored fields are not valid", v.ID)
 	}
+	if s.kind == domain.KindSubagent {
+		stringLists(v.Parsed.Fields, "tools", "skills")
+	}
 	v.CreatedAt = created.UTC()
 	if published != nil {
 		p := published.UTC()
@@ -169,4 +172,29 @@ func insertFiles(ctx context.Context, tx pgx.Tx, v *domain.Version) error {
       select $1::uuid, p, h, s, b from unnest($2::text[], $3::text[], $4::bigint[], $5::boolean[]) as t(p, h, s, b)
       on conflict do nothing`, v.ID, paths, hashes, sizes, binary)
 	return err
+}
+
+// stringLists turns the named JSON arrays of strings back into the []string a fresh parse holds
+// (decoding gives []any), so a stored version equals a freshly built one for these keys; a null or
+// absent key stays as it is. The other values come back as JSON decoding makes them: a number is
+// a float64.
+func stringLists(fields map[string]any, keys ...string) {
+	for _, key := range keys {
+		list, ok := fields[key].([]any)
+		if !ok {
+			continue
+		}
+		out := make([]string, 0, len(list))
+		for _, e := range list {
+			str, ok := e.(string)
+			if !ok {
+				out = nil
+				break
+			}
+			out = append(out, str)
+		}
+		if out != nil {
+			fields[key] = out
+		}
+	}
 }

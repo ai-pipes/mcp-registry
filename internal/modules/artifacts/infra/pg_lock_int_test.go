@@ -329,17 +329,16 @@ func TestArchiveWithAnArtifactOfAnotherFolderConflicts(t *testing.T) {
 }
 
 // TestArchivingAnArtifactInAnArchivedFolderIsAllowed: only a write whose result is active is
-// refused in an archived folder. The folder is archived with a plain Save, leaving an active
-// artifact behind (as data written before the folder lock existed could).
+// refused in an archived folder. The folder is archived with plain SQL, leaving an active
+// artifact behind (as data written before the folder lock existed could; Save refuses to do it).
 func TestArchivingAnArtifactInAnArchivedFolderIsAllowed(t *testing.T) {
 	ctx := context.Background()
-	_, r := setup(t)
+	pool, r := setup(t)
 	createFolder(t, r, newFolder(t, folderID1, "ops"))
 	a, blobs := newSkillIn(t, artifactID1, "demo", folderID1, skillFiles("demo", "x"), false)
 	createArtifact(t, r, a, blobs)
-	f := loadFolder(t, r, "ops")
-	f.Archive(t1)
-	mustOK(t, r.Folders.Save(ctx, f, kernel.Effects{Events: f.PullEvents()}))
+	_, err0 := pool.Exec(ctx, `update artifacts.folders set status = 'archived' where id = $1::uuid`, folderID1)
+	mustOK(t, err0)
 
 	active := loadArtifact(t, r, artifactID1)
 	c, blobs2 := buildContent(t, domain.KindSkill, skillFiles("demo", "two"))

@@ -17,8 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// uniqueViolation is the Postgres error code of a unique constraint violation.
-const uniqueViolation = "23505"
+// The Postgres error codes of the violations the repositories tell from other errors.
+const (
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+)
 
 // The unique keys a create can meet, by the names Postgres gives them in migration 0026.
 const (
@@ -26,17 +29,12 @@ const (
 	folderSlugKey   = "folders_slug_key"
 )
 
-// isUniqueViolation reports a violation of the named unique constraint; any other unique
-// violation (a primary key, say) stays an internal error.
-func isUniqueViolation(err error, constraint string) bool {
+// isViolation reports a Postgres error of the given code on the named constraint; an empty
+// constraint matches any. A violation of another constraint (a primary key, say, where a slug key
+// is asked) stays an internal error.
+func isViolation(err error, code, constraint string) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == uniqueViolation && pg.ConstraintName == constraint
-}
-
-// isViolation reports a Postgres error of the given code (any constraint).
-func isViolation(err error, code string) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == code
+	return errors.As(err, &pg) && pg.Code == code && (constraint == "" || pg.ConstraintName == constraint)
 }
 
 func domainErr(code, format string, args ...any) error {

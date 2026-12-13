@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,12 +147,34 @@ func TestFolderSaveStoresNameDescriptionAndStatus(t *testing.T) {
 	f := loadFolder(t, r, "docs")
 	_, err := f.Edit("Documents", "Everything written", t1)
 	mustOK(t, err)
-	f.Archive(t1)
 	mustOK(t, r.Folders.Save(ctx, f, kernel.Effects{Events: f.PullEvents()}))
 	got := loadFolder(t, r, "docs")
-	if got.Name() != "Documents" || got.Description() != "Everything written" || got.Status() != domain.FolderArchived ||
+	if got.Name() != "Documents" || got.Description() != "Everything written" || got.Status() != domain.FolderActive ||
 		!got.State().CreatedAt.Equal(t0) || !got.State().UpdatedAt.Equal(t1) {
 		t.Fatalf("saved %+v", got.State())
+	}
+}
+
+// Archiving a folder takes its artifacts with it (ArchiveWithContents); Save alone would leave
+// them active in an archived folder, so it refuses the change. Nothing is written.
+func TestFolderSaveRefusesToArchiveAnActiveFolder(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	createFolder(t, r, newFolder(t, folderID1, "docs"))
+	f := loadFolder(t, r, "docs")
+	f.Archive(t1)
+	err := r.Folders.Save(ctx, f, kernel.Effects{Events: f.PullEvents()})
+	if err == nil || !strings.Contains(err.Error(), "ArchiveWithContents") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, isDomain := kernel.AsDomainError(err); isDomain {
+		t.Fatalf("want an internal error, got %v", err)
+	}
+	if got := loadFolder(t, r, "docs"); got.Status() != domain.FolderActive || got.LoadedRevision() != 1 {
+		t.Fatalf("stored %+v at revision %d", got.State(), got.LoadedRevision())
+	}
+	if rows := outboxRows(t, pool); len(rows) != 0 {
+		t.Fatalf("outbox = %+v", rows)
 	}
 }
 

@@ -100,7 +100,8 @@ func (s *Service) ReindexArtifacts(ctx context.Context) (int, error) {
 }
 
 // ReindexAll rebuilds the index from the catalog and drops documents of servers that are gone; it
-// returns the number of rows in the index afterwards. An embedder failure does not stop the run:
+// returns the number of tool rows in the index afterwards (artifact documents
+// are rebuilt by ReindexArtifacts). An embedder failure does not stop the run:
 // every tool still gets its text row, then the first error is returned.
 func (s *Service) ReindexAll(ctx context.Context) (int, error) { return app.ReindexAll(ctx, s.d) }
 

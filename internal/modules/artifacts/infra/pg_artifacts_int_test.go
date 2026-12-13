@@ -233,6 +233,38 @@ func TestASubagentRoundTripsItsFields(t *testing.T) {
 	}
 }
 
+// A Postgres round trip gives back the typed lists a fresh build holds: tools and skills are
+// []string, not the []any that JSON decoding makes; an absent tools list stays nil.
+func TestASubagentsListFieldsComeBackAsStringSlices(t *testing.T) {
+	_, r := setup(t)
+	c, blobs := buildContent(t, domain.KindSubagent, []app.FileInput{{Path: "SUBAGENT.md", Bytes: []byte("---\nname: helper\ndescription: d\ntools: [Read, Grep]\nskills: [alpha, beta]\n---\n")}})
+	a, err := domain.NewArtifact(domain.NewArtifactParams{
+		ID: artifactID1, VersionID: versionID(nextVersion()), Kind: domain.KindSubagent, Slug: "helper", FolderID: GeneralFolderID, Content: c, Now: t0,
+	})
+	mustOK(t, err)
+	createArtifact(t, r, a, blobs)
+	fresh, got := a.Current().Parsed.Fields, loadArtifact(t, r, artifactID1).Current().Parsed.Fields
+	for _, key := range []string{"tools", "skills"} {
+		if !reflect.DeepEqual(got[key], fresh[key]) {
+			t.Fatalf("%s: round trip %#v, fresh %#v", key, got[key], fresh[key])
+		}
+	}
+	if !reflect.DeepEqual(got["tools"], []string{"Read", "Grep"}) || !reflect.DeepEqual(got["skills"], []string{"alpha", "beta"}) {
+		t.Fatalf("fields = %#v", got)
+	}
+
+	c2, blobs2 := buildContent(t, domain.KindSubagent, []app.FileInput{{Path: "SUBAGENT.md", Bytes: []byte("---\nname: bare\ndescription: d\n---\n")}})
+	b, err := domain.NewArtifact(domain.NewArtifactParams{
+		ID: artifactID2, VersionID: versionID(nextVersion()), Kind: domain.KindSubagent, Slug: "bare", FolderID: GeneralFolderID, Content: c2, Now: t0,
+	})
+	mustOK(t, err)
+	createArtifact(t, r, b, blobs2)
+	bare := loadArtifact(t, r, artifactID2).Current().Parsed.Fields
+	if bare["tools"] != nil || bare["skills"] != nil {
+		t.Fatalf("bare fields = %#v, fresh %#v", bare, b.Current().Parsed.Fields)
+	}
+}
+
 func TestCreateOfATakenSlugIsExists(t *testing.T) {
 	ctx := context.Background()
 	pool, r := setup(t)

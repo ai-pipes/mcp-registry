@@ -46,7 +46,8 @@ type SweepResult struct {
 // embedder outage outlasted the outbox retries), in the index's order, one
 // after the other: an artifact document through IndexArtifact, a tool through IndexToolRefs (so a
 // document whose source is gone is removed and counts as indexed). It does nothing until the
-// embedder is ready, and logs nothing.
+// embedder is ready. It logs only the skip of an artifact whose content cannot be read (its row
+// is removed and it counts as indexed, as in the event handlers).
 //
 // A failure is an isolated poison document only if a later document succeeds; then it is marked
 // failed (skipped for an hour). After outageStreak failures in a row a known-good passage is
@@ -125,7 +126,7 @@ func IndexMissingEmbeddings(ctx context.Context, d Deps, opts SweepOptions) (Swe
 // indexCandidate re-indexes the document of a sweep candidate from its own source.
 func indexCandidate(ctx context.Context, d Deps, c domain.Candidate) error {
 	if c.Source == domain.SourceArtifacts {
-		return IndexArtifact(ctx, d, c.Ref)
+		return skipUnreadable(ctx, d, c.Ref, IndexArtifact(ctx, d, c.Ref))
 	}
 	return IndexToolRefs(ctx, d, c.Server, []string{c.Ref})
 }
