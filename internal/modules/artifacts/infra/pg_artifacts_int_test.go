@@ -287,6 +287,7 @@ func TestSaveIsCompareAndSet(t *testing.T) {
 	}
 
 	second.Archive(t1)
+	auditBefore := len(auditRows(t, pool))
 	err := r.Artifacts.Save(ctx, second, nil, kernel.Effects{Events: second.PullEvents(), Audit: []kernel.AuditEntry{auditEntry("skill.archive", "demo")}})
 	wantCode(t, err, domain.CodeVersionConflict, "")
 	got = loadArtifact(t, r, artifactID1)
@@ -296,6 +297,9 @@ func TestSaveIsCompareAndSet(t *testing.T) {
 	rows := outboxRows(t, pool)[outboxBefore:]
 	if len(rows) != len(firstEvents) || rows[0].Type != firstEvents[0].Type {
 		t.Fatalf("outbox = %+v, want the first save's %d events", rows, len(firstEvents))
+	}
+	if len(auditRows(t, pool)) != auditBefore {
+		t.Fatal("a refused save wrote an audit record")
 	}
 
 	ghost, _ := newSkill(t, artifactID2, "ghost", skillFiles("ghost", "x"), false)
@@ -616,5 +620,101 @@ func TestArtifactEffectsRollBackWithTheChange(t *testing.T) {
 	if again.LoadedRevision() != 1 || again.CurrentNumber() != 1 || len(outboxRows(t, pool)) != 0 ||
 		count(t, pool, `select count(*) from artifacts.versions`) != 1 || count(t, pool, `select count(*) from artifacts.blobs`) != 1 {
 		t.Fatalf("a failed save changed the artifact: %+v", again.State())
+	}
+}
+
+// TestReadsSeeOneStateWhileThePendingVersionIsReplaced: every read is one snapshot. A writer
+// keeps replacing the pending version (its description names the revision it is saved at) while
+// readers load the artifact: no read fails on a version whose files were deleted meanwhile, and the
+// pending version a read returns is the one of the revision it read.
+func TestReadsSeeOneStateWhileThePendingVersionIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	_, r := setup(t)
+	pendingMD := func(rev int) []app.FileInput {
+		return []app.FileInput{
+			{Path: "SKILL.md", Bytes: fmt.Appendf(nil, "---\nname: demo\ndescription: rev %d\n---\n", rev)},
+			{Path: "docs/a.md", Bytes: fmt.Appendf(nil, "a %d", rev)},
+		}
+	}
+	a, blobs := newSkill(t, artifactID1, "demo", pendingMD(1), true)
+	createArtifact(t, r, a, blobs)
+
+	const writes = 150
+	done := make(chan struct{})
+	var writeErr error
+	check := func(a *domain.Artifact) error {
+		p := a.Pending()
+		if p == nil {
+			return fmt.Errorf("revision %d has no pending version", a.LoadedRevision())
+		}
+		if want := fmt.Sprintf("rev %d", a.LoadedRevision()); p.Parsed.Description != want || len(p.Manifest.Entries()) != 2 {
+			return fmt.Errorf("revision %d has pending %q with %d files", a.LoadedRevision(), p.Parsed.Description, len(p.Manifest.Entries()))
+		}
+		return nil
+	}
+	reader := func(read func() ([]*domain.Artifact, error)) func() error {
+		return func() error {
+			for {
+				select {
+				case <-done:
+					return nil
+				default:
+				}
+				list, err := read()
+				if err != nil {
+					return err
+				}
+				for _, a := range list {
+					if err := check(a); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	readers := []func() error{
+		reader(func() ([]*domain.Artifact, error) {
+			a, err := r.Artifacts.FindByID(ctx, artifactID1)
+			return []*domain.Artifact{a}, err
+		}),
+		reader(func() ([]*domain.Artifact, error) {
+			a, err := r.Artifacts.FindBySlug(ctx, domain.KindSkill, "demo")
+			return []*domain.Artifact{a}, err
+		}),
+		reader(func() ([]*domain.Artifact, error) { return r.Artifacts.ListPending(ctx) }),
+		reader(func() ([]*domain.Artifact, error) { return r.Artifacts.ListByKind(ctx, domain.KindSkill) }),
+	}
+	readErrs := make([]error, len(readers))
+	fns := []func(){func() {
+		defer close(done)
+		for range writes {
+			x, err := r.Artifacts.FindByID(ctx, artifactID1)
+			if err != nil {
+				writeErr = err
+				return
+			}
+			c, blobs := buildContent(t, domain.KindSkill, pendingMD(x.LoadedRevision()+1))
+			if _, err := x.Submit(domain.SubmitParams{VersionID: versionID(nextVersion()), Content: c, Review: true, Now: t1}); err != nil {
+				writeErr = err
+				return
+			}
+			if err := r.Artifacts.Save(ctx, x, blobs, kernel.Effects{Events: x.PullEvents()}); err != nil {
+				writeErr = err
+				return
+			}
+		}
+	}}
+	for i, read := range readers {
+		fns = append(fns, func() { readErrs[i] = read() })
+	}
+	gate(fns...)
+	mustOK(t, writeErr)
+	for i, err := range readErrs {
+		if err != nil {
+			t.Fatalf("reader %d: %v", i, err)
+		}
+	}
+	if got := loadArtifact(t, r, artifactID1).LoadedRevision(); got != writes+1 {
+		t.Fatalf("revision = %d, want %d", got, writes+1)
 	}
 }

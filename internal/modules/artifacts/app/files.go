@@ -48,6 +48,9 @@ func isBinary(b []byte) bool {
 // file is present) and parses the entry file's frontmatter. It returns the content and the blobs
 // to store, keyed by hash.
 func BuildContent(deps Deps, spec domain.KindSpec, files []FileInput, authorID string, message *string) (domain.Content, map[string][]byte, error) {
+	if err := checkText("message", message); err != nil {
+		return domain.Content{}, nil, err
+	}
 	if len(files) > maxFiles {
 		return domain.Content{}, nil, limitExceeded(fmt.Sprintf("a %s may contain at most %d files", spec.Kind, maxFiles))
 	}
@@ -110,6 +113,15 @@ func BuildContent(deps Deps, spec domain.KindSpec, files []FileInput, authorID s
 		return domain.Content{}, nil, err
 	}
 	return domain.Content{Parsed: parsed, Manifest: manifest, AuthorID: authorID, Message: message}, blobs, nil
+}
+
+// checkText refuses a free text the database cannot store: a NUL character (Postgres text
+// columns reject it). nil is no text.
+func checkText(field string, s *string) error {
+	if s != nil && strings.ContainsRune(*s, 0) {
+		return kernel.NewDomainError(domain.CodeInvalidInput, field+" must not contain a NUL character")
+	}
+	return nil
 }
 
 // checkStorable refuses frontmatter the database cannot hold: the description is a text column and

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -34,14 +35,25 @@ func DefaultPolicy() Policy {
 	}
 }
 
+// parseAccess is kernel.ParseAccess that also refuses a group name with a NUL character, which
+// the stored JSON (Postgres jsonb) cannot hold.
+func parseAccess(a kernel.Access) (kernel.Access, error) {
+	for _, g := range a.Groups {
+		if strings.ContainsRune(g, 0) {
+			return kernel.Access{}, newError(CodeInvalidPolicy, "group names must not contain a NUL character")
+		}
+	}
+	return kernel.ParseAccess(a)
+}
+
 // ParsePolicy validates a policy. Reviewers are required with ReviewRequired and cleared with ReviewNone.
 func ParsePolicy(p Policy) (Policy, error) {
 	var out Policy
 	var err error
-	if out.Visibility, err = kernel.ParseAccess(p.Visibility); err != nil {
+	if out.Visibility, err = parseAccess(p.Visibility); err != nil {
 		return Policy{}, err
 	}
-	if out.Publishers, err = kernel.ParseAccess(p.Publishers); err != nil {
+	if out.Publishers, err = parseAccess(p.Publishers); err != nil {
 		return Policy{}, err
 	}
 	switch p.Review {
@@ -51,7 +63,7 @@ func ParsePolicy(p Policy) (Policy, error) {
 		if p.Reviewers.Kind == "" {
 			return Policy{}, newError(CodeInvalidPolicy, "reviewers are required when review is required")
 		}
-		if out.Reviewers, err = kernel.ParseAccess(p.Reviewers); err != nil {
+		if out.Reviewers, err = parseAccess(p.Reviewers); err != nil {
 			return Policy{}, err
 		}
 		out.Review = ReviewRequired
@@ -128,6 +140,9 @@ type Folder struct {
 
 func validateFolderFields(name, description string) (string, string, error) {
 	name, description = kernel.JSTrim(name), kernel.JSTrim(description)
+	if strings.ContainsRune(name, 0) || strings.ContainsRune(description, 0) {
+		return "", "", newError(CodeInvalidFolder, "folder name and description must not contain a NUL character")
+	}
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxFolderName {
 		return "", "", newError(CodeInvalidFolder, fmt.Sprintf("folder name must be 1-%d characters", maxFolderName))
 	}

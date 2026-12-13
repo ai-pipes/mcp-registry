@@ -47,6 +47,9 @@ func review(ctx context.Context, deps Deps, cmd ReviewCommand, action string, au
 	if err != nil {
 		return VersionView{}, err
 	}
+	if err := checkText("note", cmd.Note); err != nil {
+		return VersionView{}, err
+	}
 	withdrawal := authorMay && isPendingAuthor(a, cmd)
 	if !withdrawal && !f.Policy().CanReview(actorOf(cmd.Principal)) {
 		return VersionView{}, forbiddenIn(f, "review")

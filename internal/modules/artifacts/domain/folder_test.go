@@ -215,3 +215,23 @@ func TestFolderRehydrate(t *testing.T) {
 		t.Fatal("State must copy the policy")
 	}
 }
+
+// TestNULIsRefusedInStoredFolderText: Postgres text and jsonb cannot hold a NUL character.
+func TestNULIsRefusedInStoredFolderText(t *testing.T) {
+	for _, p := range []NewFolderParams{
+		{ID: "f", Slug: "ok", Name: "a\x00", Description: "d", Now: t0},
+		{ID: "f", Slug: "ok", Name: "n", Description: "\x00", Now: t0},
+	} {
+		if _, err := NewFolder(p); code(t, err) != CodeInvalidFolder {
+			t.Fatalf("%q/%q: %v", p.Name, p.Description, err)
+		}
+	}
+	p := DefaultPolicy()
+	p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev", "x\x00"}}
+	if _, err := ParsePolicy(p); code(t, err) != CodeInvalidPolicy {
+		t.Fatalf("policy group: %v", err)
+	}
+	if _, err := ParseBaseline(Baseline{ArtifactID: "a", Access: p.Visibility, Mode: BaselineDefault}); code(t, err) != CodeInvalidPolicy {
+		t.Fatalf("baseline group: %v", err)
+	}
+}

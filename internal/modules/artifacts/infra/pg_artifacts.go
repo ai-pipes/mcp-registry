@@ -47,11 +47,34 @@ func scanArtifact(row pgx.Row) (domain.ArtifactState, error) {
 	return st, nil
 }
 
-// load reads whole artifacts in three queries whatever their number: the rows (with the source),
-// then the current and pending versions, then their files. where filters artifacts.artifacts a;
-// the order is kind, then slug.
+// snapshot begins read-only REPEATABLE READ transactions: every query of one read sees the same
+// committed state, so a write landing between two of them cannot tear the aggregate.
+type snapshot struct{ pool *pgxpool.Pool }
+
+func (s snapshot) Begin(ctx context.Context) (pgx.Tx, error) {
+	return s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+}
+
+// inSnapshot runs a read of several queries in one snapshot.
+func inSnapshot[T any](ctx context.Context, pool *pgxpool.Pool, read func(tx pgx.Tx) (T, error)) (T, error) {
+	var out T
+	err := db.InTx(ctx, snapshot{pool}, func(tx pgx.Tx) error {
+		var err error
+		out, err = read(tx)
+		return err
+	})
+	return out, err
+}
+
+// load reads whole artifacts in one snapshot and three queries whatever their number: the rows
+// (with the source), then the current and pending versions, then their files. where filters
+// artifacts.artifacts a; the order is kind, then slug.
 func (r *pgArtifacts) load(ctx context.Context, where string, args ...any) ([]*domain.Artifact, error) {
-	rows, err := r.pool.Query(ctx, `select `+artifactColumns+` from artifacts.artifacts a
+	return inSnapshot(ctx, r.pool, func(tx pgx.Tx) ([]*domain.Artifact, error) { return loadArtifacts(ctx, tx, where, args...) })
+}
+
+func loadArtifacts(ctx context.Context, q querier, where string, args ...any) ([]*domain.Artifact, error) {
+	rows, err := q.Query(ctx, `select `+artifactColumns+` from artifacts.artifacts a
       left join artifacts.sources s on s.artifact_id = a.id
       where `+where+` order by a.kind, a.slug collate "C"`, args...)
 	if err != nil {
@@ -69,7 +92,7 @@ func (r *pgArtifacts) load(ctx context.Context, where string, args ...any) ([]*d
 	for i, st := range states {
 		ids[i] = st.ID
 	}
-	versions, err := loadVersions(ctx, r.pool, `v.artifact_id = any($1::uuid[])
+	versions, err := loadVersions(ctx, q, `v.artifact_id = any($1::uuid[])
       and (v.state = 'pending' or (v.state = 'published' and v.number = a.current_version))`, ids)
 	if err != nil {
 		return nil, err
@@ -128,12 +151,17 @@ func (r *pgArtifacts) ListPending(ctx context.Context) ([]*domain.Artifact, erro
 	return r.load(ctx, `exists (select 1 from artifacts.versions p where p.artifact_id = a.id and p.state = 'pending')`)
 }
 
+// versions reads versions with their files in one snapshot.
+func (r *pgArtifacts) versions(ctx context.Context, whereOrder string, args ...any) ([]storedVersion, error) {
+	return inSnapshot(ctx, r.pool, func(tx pgx.Tx) ([]storedVersion, error) { return loadVersions(ctx, tx, whereOrder, args...) })
+}
+
 // FindVersion is the published version number of the artifact, or nil, nil.
 func (r *pgArtifacts) FindVersion(ctx context.Context, artifactID string, number int) (*domain.Version, error) {
 	if !isUUID(artifactID) {
 		return nil, nil
 	}
-	versions, err := loadVersions(ctx, r.pool, `v.artifact_id = $1::uuid and v.state = 'published' and v.number = $2`, artifactID, number)
+	versions, err := r.versions(ctx, `v.artifact_id = $1::uuid and v.state = 'published' and v.number = $2`, artifactID, number)
 	if err != nil || len(versions) == 0 {
 		return nil, err
 	}
@@ -146,7 +174,7 @@ func (r *pgArtifacts) History(ctx context.Context, artifactID string) ([]domain.
 	if !isUUID(artifactID) {
 		return out, nil
 	}
-	versions, err := loadVersions(ctx, r.pool, `v.artifact_id = $1::uuid and v.state = 'published' order by v.number`, artifactID)
+	versions, err := r.versions(ctx, `v.artifact_id = $1::uuid and v.state = 'published' order by v.number`, artifactID)
 	if err != nil {
 		return nil, err
 	}

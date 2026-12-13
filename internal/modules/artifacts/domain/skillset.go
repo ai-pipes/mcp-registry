@@ -27,7 +27,7 @@ func ParseBaseline(b Baseline) (Baseline, error) {
 	if b.Mode != BaselineDefault && b.Mode != BaselineRequired {
 		return Baseline{}, newError(CodeInvalidPolicy, "unknown baseline mode")
 	}
-	access, err := kernel.ParseAccess(b.Access)
+	access, err := parseAccess(b.Access)
 	if err != nil {
 		return Baseline{}, err
 	}
