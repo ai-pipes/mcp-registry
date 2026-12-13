@@ -8,17 +8,6 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
-var t0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-
-func code(t *testing.T, err error) string {
-	t.Helper()
-	de, ok := kernel.AsDomainError(err)
-	if !ok {
-		t.Fatalf("not a domain error: %v", err)
-	}
-	return de.Code
-}
-
 func newTestFolder(t *testing.T) *Folder {
 	t.Helper()
 	f, err := NewFolder(NewFolderParams{ID: "f1", Slug: "ops", Name: " Ops ", Description: " desc ", Now: t0})
@@ -48,6 +37,19 @@ func TestNewFolder(t *testing.T) {
 	_, err = NewFolder(NewFolderParams{ID: "f", Slug: "ok", Name: "n", Description: "  ", Now: t0})
 	if code(t, err) != CodeInvalidFolder || err.Error() != "folder description must be 1-1000 characters" {
 		t.Fatalf("description: %v", err)
+	}
+}
+
+func TestFolderNameCountsRunes(t *testing.T) {
+	mk := func(n int) error {
+		_, err := NewFolder(NewFolderParams{ID: "f", Slug: "ok", Name: strings.Repeat("😀", n), Description: "d", Now: t0})
+		return err
+	}
+	if err := mk(100); err != nil {
+		t.Fatalf("100 emoji: %v", err)
+	}
+	if err := mk(101); code(t, err) != CodeInvalidFolder {
+		t.Fatalf("101 emoji: %v", err)
 	}
 }
 
@@ -97,8 +99,6 @@ func TestFolderPolicyDefault(t *testing.T) {
 		t.Fatal("default publishers")
 	}
 }
-
-func groups(g ...string) kernel.Access { return kernel.Access{Kind: kernel.AccessGroups, Groups: g} }
 
 func TestParsePolicy(t *testing.T) {
 	all := kernel.Access{Kind: kernel.AccessAll}

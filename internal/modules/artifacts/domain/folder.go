@@ -3,7 +3,7 @@ package domain
 import (
 	"fmt"
 	"time"
-	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
@@ -123,15 +123,12 @@ type Folder struct {
 	events []kernel.Event
 }
 
-// jsLen is the length in UTF-16 code units, as the TypeScript original counted.
-func jsLen(s string) int { return len(utf16.Encode([]rune(s))) }
-
 func validateFolderFields(name, description string) (string, string, error) {
 	name, description = kernel.JSTrim(name), kernel.JSTrim(description)
-	if n := jsLen(name); n < 1 || n > maxFolderName {
+	if n := utf8.RuneCountInString(name); n < 1 || n > maxFolderName {
 		return "", "", newError(CodeInvalidFolder, fmt.Sprintf("folder name must be 1-%d characters", maxFolderName))
 	}
-	if n := jsLen(description); n < 1 || n > maxFolderDescription {
+	if n := utf8.RuneCountInString(description); n < 1 || n > maxFolderDescription {
 		return "", "", newError(CodeInvalidFolder, fmt.Sprintf("folder description must be 1-%d characters", maxFolderDescription))
 	}
 	return name, description, nil
