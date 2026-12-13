@@ -19,7 +19,7 @@ const CoverageThreshold = 90.0
 
 // GatedModules are the modules whose domain and app packages the gate covers. The list is
 // explicit so that a module that loses a layer, or is renamed, fails the gate instead of dropping out.
-var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway"}
+var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway", "artifacts"}
 
 // GatedEEModules are the enterprise edition's modules (ee/modules/<m>) whose domain and app the
 // gate covers, keyed "ee/<m>/<layer>". A directory under ee/modules that is not listed fails the
