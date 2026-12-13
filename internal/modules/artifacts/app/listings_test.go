@@ -318,18 +318,21 @@ func TestArtifactViewsCarryFolderAndSummary(t *testing.T) {
 	if err != nil || live.FolderSlug != "rev" || live.FolderName != "Reviewed" || live.Name != "live" || live.Description != "about live" {
 		t.Fatalf("live = %+v, %v", live, err)
 	}
-	// the author sees their pending version's name; anyone else sees an empty summary
+	// the author sees their pending version's name; anyone else does not see the never-published
+	// artifact at all
 	mine, err := app.GetArtifact(ctx, e.deps, author, domain.KindSkill, "fresh")
 	if err != nil || mine.Name != "fresh" || mine.Description != "d" {
 		t.Fatalf("author = %+v, %v", mine, err)
 	}
-	theirs, err := app.GetArtifact(ctx, e.deps, member, domain.KindSkill, "fresh")
-	if err != nil || theirs.Pending != nil || theirs.Name != "" || theirs.Description != "" {
-		t.Fatalf("member = %+v, %v", theirs, err)
+	if _, err := app.GetArtifact(ctx, e.deps, member, domain.KindSkill, "fresh"); code(t, err) != domain.CodeNotFound {
+		t.Fatalf("member: %v", err)
 	}
-	list, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, "")
+	list, err := app.ListArtifacts(ctx, e.deps, author, domain.KindSkill, "")
 	if err != nil || len(list) != 2 || list[1].FolderName != "Reviewed" {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if list, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, ""); err != nil || len(list) != 1 || list[0].Slug != "live" {
+		t.Fatalf("member list = %+v, %v", list, err)
 	}
 
 	// the skill set names each entry's folder

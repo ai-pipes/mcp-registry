@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -74,6 +75,7 @@ type write struct {
 type memArtifacts struct {
 	byID     map[string]*domain.Artifact
 	versions map[string][]domain.Version // published versions per artifact id, by number
+	authors  map[string][]string         // authors of every version per artifact id (VersionAuthors)
 	blobs    *memBlobs
 	writes   []write
 	// beforeWrite, when set, runs once at the start of the next write: a competing write that
@@ -81,6 +83,8 @@ type memArtifacts struct {
 	beforeWrite func()
 	// findByIDErr, when set, is what FindByID answers (a store failure).
 	findByIDErr error
+	// authorsErr, when set, is what VersionAuthors answers.
+	authorsErr error
 }
 
 // runOnce runs and clears the hook (cleared first, so the competing write does not re-enter it).
@@ -91,8 +95,14 @@ func runOnce(hook *func()) {
 	}
 }
 
-// record remembers the artifact's current version and the blobs written with it.
+// record remembers the artifact's current version, the authors of every version it has held
+// (current, pending, rejected) and the blobs written with it.
 func (m *memArtifacts) record(a *domain.Artifact, blobs map[string][]byte) {
+	for _, v := range []*domain.Version{a.Current(), a.Pending(), a.Rejected()} {
+		if v != nil && !slices.Contains(m.authors[a.ID()], v.AuthorID) {
+			m.authors[a.ID()] = append(m.authors[a.ID()], v.AuthorID)
+		}
+	}
 	if cur := a.Current(); cur != nil {
 		vs := m.versions[a.ID()]
 		if len(vs) < cur.Number {
@@ -202,6 +212,10 @@ func (m *memArtifacts) FindVersion(_ context.Context, id string, number int) (*d
 
 func (m *memArtifacts) History(_ context.Context, id string) ([]domain.Version, error) {
 	return append([]domain.Version(nil), m.versions[id]...), nil
+}
+
+func (m *memArtifacts) VersionAuthors(_ context.Context, id string) ([]string, error) {
+	return append([]string(nil), m.authors[id]...), m.authorsErr
 }
 
 func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
@@ -438,7 +452,7 @@ type env struct {
 func newEnv() *env {
 	blobs := &memBlobs{byHash: map[string][]byte{}}
 	e := &env{
-		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, blobs: blobs},
+		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, authors: map[string][]string{}, blobs: blobs},
 		folders:   &memFolders{byID: map[string]*domain.Folder{}},
 		sets: &memSkillSets{
 			baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{},

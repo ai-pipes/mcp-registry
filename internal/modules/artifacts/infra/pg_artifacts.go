@@ -185,6 +185,18 @@ func (r *pgArtifacts) History(ctx context.Context, artifactID string) ([]domain.
 	return out, nil
 }
 
+// VersionAuthors is the distinct authors of the artifact's versions in any state, sorted.
+func (r *pgArtifacts) VersionAuthors(ctx context.Context, artifactID string) ([]string, error) {
+	if !isUUID(artifactID) {
+		return []string{}, nil
+	}
+	rows, err := r.pool.Query(ctx, `select distinct author_id::text from artifacts.versions where artifact_id = $1::uuid order by 1`, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // currentParam is the current_version column: null while nothing is published.
 func currentParam(a *domain.Artifact) *int {
 	if n := a.CurrentNumber(); n > 0 {

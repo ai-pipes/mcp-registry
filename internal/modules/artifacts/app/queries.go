@@ -24,7 +24,8 @@ func GetArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, 
 }
 
 // ListArtifacts lists the artifacts of a kind the principal may see, in one folder or (folderSlug
-// "") in all, archived ones included (their Status says so), ordered by slug.
+// "") in all, archived ones included (their Status says so), ordered by slug. One never published
+// is listed only for those knowsArtifact admits.
 func ListArtifacts(ctx context.Context, deps Deps, p Principal, kind domain.Kind, folderSlug string) ([]ArtifactView, error) {
 	if _, err := domain.SpecFor(kind); err != nil {
 		return nil, err
@@ -49,7 +50,15 @@ func ListArtifacts(ctx context.Context, deps Deps, p Principal, kind domain.Kind
 	}
 	out := make([]ArtifactView, 0, len(found))
 	for _, a := range found {
-		if f := folders[a.FolderID()]; f != nil && a.Kind() == kind {
+		f := folders[a.FolderID()]
+		if f == nil || a.Kind() != kind {
+			continue
+		}
+		known, err := knowsArtifact(ctx, deps, a, f, p)
+		if err != nil {
+			return nil, err
+		}
+		if known {
 			out = append(out, toArtifactView(a, f, p))
 		}
 	}
@@ -202,7 +211,8 @@ func PendingReviews(ctx context.Context, deps Deps, p Principal) ([]ReviewItem, 
 	return out, nil
 }
 
-// CanSee reports whether the principal may see the artifact (its folder is visible to them), for
+// CanSee reports whether the principal may see the artifact (its folder is visible to them and
+// knowsArtifact admits them), for
 // the search candidates and the MCP tools.
 func CanSee(ctx context.Context, deps Deps, p Principal, a *domain.Artifact) (bool, error) {
 	if a == nil {
@@ -212,5 +222,8 @@ func CanSee(ctx context.Context, deps Deps, p Principal, a *domain.Artifact) (bo
 	if err != nil || f == nil {
 		return false, err
 	}
-	return f.Policy().CanSee(actorOf(p)), nil
+	if !f.Policy().CanSee(actorOf(p)) {
+		return false, nil
+	}
+	return knowsArtifact(ctx, deps, a, f, p)
 }

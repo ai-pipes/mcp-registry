@@ -28,6 +28,10 @@ type ArtifactRepository interface {
 	ListPending(ctx context.Context) ([]*domain.Artifact, error)
 	FindVersion(ctx context.Context, artifactID string, number int) (*domain.Version, error)
 	History(ctx context.Context, artifactID string) ([]domain.Version, error)
+	// VersionAuthors is the ids of the authors of the artifact's versions in any state (pending,
+	// published, rejected), each once; empty for an unknown id. It tells who may still see an
+	// artifact whose only versions were rejected (the aggregate keeps no rejected version).
+	VersionAuthors(ctx context.Context, artifactID string) ([]string, error)
 	// Create stores a new artifact and the blobs of its content; a duplicate (kind, slug) is a
 	// domain.CodeExists error.
 	Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error

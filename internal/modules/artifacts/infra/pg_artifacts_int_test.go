@@ -475,6 +475,15 @@ func TestApproveAndRejectUpdateTheVersionRow(t *testing.T) {
 	if h := historyNumbers(t, r, artifactID1); !slices.Equal(h, []int{1, 2}) {
 		t.Fatalf("history = %v", h)
 	}
+	// every version's author, any state, once each; nothing for an id that names no artifact
+	authors, err := r.Artifacts.VersionAuthors(ctx, artifactID1)
+	mustOK(t, err)
+	if !slices.Equal(authors, []string{authorA}) {
+		t.Fatalf("authors = %v", authors)
+	}
+	if none, err := r.Artifacts.VersionAuthors(ctx, "not-a-uuid"); err != nil || len(none) != 0 {
+		t.Fatalf("authors of a bad id = %v, %v", none, err)
+	}
 	pending, err := r.Artifacts.ListPending(ctx)
 	mustOK(t, err)
 	if len(pending) != 0 {

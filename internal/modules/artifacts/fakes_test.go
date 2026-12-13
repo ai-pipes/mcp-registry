@@ -100,6 +100,8 @@ func (r *repo) ListByKind(_ context.Context, k domain.Kind) ([]*domain.Artifact,
 	return out, nil
 }
 func (r *repo) ListPending(context.Context) ([]*domain.Artifact, error) { return nil, nil }
+
+func (r *repo) VersionAuthors(context.Context, string) ([]string, error) { return nil, nil }
 func (r *repo) FindVersion(_ context.Context, id string, n int) (*domain.Version, error) {
 	for _, v := range r.versions[id] {
 		if v.Number == n {

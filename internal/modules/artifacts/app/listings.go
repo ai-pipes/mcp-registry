@@ -39,7 +39,9 @@ func emptyCounts() map[domain.Kind]FolderCounts {
 
 // countInto adds an artifact to its kind's count by its status. Only an artifact with a published
 // version counts, active or archived: one that was never published (pending or rejected only,
-// and possibly archived since, directly or by its folder's archive) is not counted.
+// and possibly archived since, directly or by its folder's archive) is not counted. The counts are
+// the same for every viewer of the folder, so its author, its reviewers and admins may list such
+// an artifact (knowsArtifact) that the counts leave out; that is intended.
 func countInto(counts map[domain.Kind]FolderCounts, a *domain.Artifact) {
 	if a.Current() == nil {
 		return

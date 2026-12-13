@@ -82,6 +82,25 @@ func visiblePending(a *domain.Artifact, f *domain.Folder, p Principal) *domain.V
 	return nil
 }
 
+// knowsArtifact reports whether the principal, who sees the folder, may know the artifact exists:
+// always once it has a published version. Before that only administrators, those who may review
+// in the folder while a version is pending (visiblePending) and the author of any of its versions
+// (pending, or rejected: the author may resubmit). For anyone else it is absent from listings and
+// a read by slug is the not_found of a missing one. Only that last case reads the repository.
+func knowsArtifact(ctx context.Context, deps Deps, a *domain.Artifact, f *domain.Folder, p Principal) (bool, error) {
+	if a.Current() != nil || actorOf(p).Admin || visiblePending(a, f, p) != nil {
+		return true, nil
+	}
+	if p.UserID == "" {
+		return false, nil
+	}
+	authors, err := deps.Artifacts.VersionAuthors(ctx, a.ID())
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(authors, p.UserID), nil
+}
+
 // toArtifactView shows the artifact in its folder. The pending version is part of it only for its
 // author, for those who may review in the folder and for administrators.
 func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactView {

@@ -78,7 +78,8 @@ func visibleFolder(ctx context.Context, deps Deps, p Principal, slug string) (*d
 }
 
 // visibleArtifact reads an artifact of the kind together with its folder; one the principal may
-// not see is not_found, so a hidden artifact cannot be told from a missing one. With active set,
+// not see (its folder is hidden, or knowsArtifact says no) is not_found, so a hidden artifact
+// cannot be told from a missing one. With active set,
 // an artifact in an archived folder is refused with archived.
 func visibleArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string, active bool) (*domain.Artifact, *domain.Folder, error) {
 	if _, err := domain.SpecFor(kind); err != nil {
@@ -96,6 +97,12 @@ func visibleArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Ki
 		return nil, nil, err
 	}
 	if f == nil || !f.Policy().CanSee(actorOf(p)) {
+		return nil, nil, notFound(string(kind), slug)
+	}
+	if known, err := knowsArtifact(ctx, deps, a, f, p); err != nil || !known {
+		if err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, notFound(string(kind), slug)
 	}
 	if active && f.Status() == domain.FolderArchived {
