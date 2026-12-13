@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
 
@@ -108,6 +109,10 @@ func GetFile(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug
 	} else if v, err = deps.Artifacts.FindVersion(ctx, a.ID(), version); err != nil {
 		return nil, domain.ManifestEntry{}, err
 	}
+	if v == nil && version == 0 {
+		return nil, domain.ManifestEntry{}, kernel.NewDomainError(domain.CodeNotFound,
+			fmt.Sprintf("%s %q has no published version", kind, slug))
+	}
 	if v == nil || v.State != domain.StatePublished {
 		return nil, domain.ManifestEntry{}, notFound(fmt.Sprintf("%s %q version", kind, slug), fmt.Sprint(version))
 	}
@@ -158,6 +163,9 @@ func PendingReviews(ctx context.Context, deps Deps, p Principal) ([]ReviewItem, 
 // CanSee reports whether the principal may see the artifact (its folder is visible to them), for
 // the search candidates and the MCP tools.
 func CanSee(ctx context.Context, deps Deps, p Principal, a *domain.Artifact) (bool, error) {
+	if a == nil {
+		return false, nil
+	}
 	f, err := deps.Folders.FindByID(ctx, a.FolderID())
 	if err != nil || f == nil {
 		return false, err

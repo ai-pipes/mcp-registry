@@ -273,6 +273,10 @@ func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error
 	if to.Status() == domain.FolderArchived {
 		return kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", to.Slug()))
 	}
+	// A move must not put unreviewed content under a review guarantee.
+	if to.Policy().NeedsReview() && !to.Policy().CanReview(actorOf(cmd.Principal)) {
+		return forbiddenIn(to, "move artifacts without a review")
+	}
 	moved, err := a.MoveTo(to.ID(), to.Slug(), deps.Clock.Now())
 	if err != nil || !moved {
 		return err

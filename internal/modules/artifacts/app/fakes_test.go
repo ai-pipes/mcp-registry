@@ -394,7 +394,7 @@ func reviewPolicy() *domain.Policy {
 	return &p
 }
 
-// hiddenPolicy is visible to the "dev" group only.
+// hiddenPolicy is visible to the "hidden-group" group only (nobody in the test principals).
 func hiddenPolicy() *domain.Policy {
 	p := domain.DefaultPolicy()
 	p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"hidden-group"}}

@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 // ReviewCommand approves or rejects the pending version VersionID of an artifact.
@@ -16,7 +18,13 @@ type ReviewCommand struct {
 
 // ApproveVersion publishes the pending version as the next number.
 func ApproveVersion(ctx context.Context, deps Deps, cmd ReviewCommand) (VersionView, error) {
-	return review(ctx, deps, cmd, "artifact.approve", (*domain.Artifact).Approve)
+	return review(ctx, deps, cmd, "artifact.approve", func(a *domain.Artifact, rp domain.ReviewParams) (*domain.Version, error) {
+		if pending := a.Pending(); pending != nil && pending.ID == rp.VersionID &&
+			pending.AuthorID == cmd.UserID && cmd.Role != identity.RoleAdmin {
+			return nil, kernel.NewDomainError(domain.CodeForbidden, "you cannot approve your own version")
+		}
+		return a.Approve(rp)
+	})
 }
 
 // RejectVersion rejects the pending version; the current one stays.

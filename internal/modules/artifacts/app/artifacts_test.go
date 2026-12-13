@@ -525,3 +525,27 @@ func TestMoveRequiresBothFolders(t *testing.T) {
 		t.Fatalf("move out of locked: %v", err)
 	}
 }
+
+func TestMoveIntoReviewFolder(t *testing.T) {
+	e := newEnv()
+	src := e.addFolder(t, "src", nil)
+	e.addFolder(t, "reviewed", reviewPolicy())
+	e.addSkill(t, "alpha", src)
+	ctx := context.Background()
+	move := func(p app.Principal) error {
+		return app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: p, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "reviewed"})
+	}
+	if code(t, move(member)) != domain.CodeForbidden || len(e.artifacts.writes) != 0 {
+		t.Fatal("member moved into a review folder")
+	}
+	if err := move(reviewer); err != nil {
+		t.Fatalf("reviewer: %v", err)
+	}
+	e2 := newEnv()
+	e2.addFolder(t, "src", nil)
+	e2.addFolder(t, "reviewed", reviewPolicy())
+	e2.addSkill(t, "alpha", e2.folders.byID["f-src"])
+	if err := app.MoveArtifact(ctx, e2.deps, app.MoveArtifactCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "reviewed"}); err != nil {
+		t.Fatalf("admin: %v", err)
+	}
+}

@@ -201,3 +201,9 @@ func TestCanSee(t *testing.T) {
 		t.Errorf("artifact without folder: %v, %v", got, err)
 	}
 }
+
+func TestCanSeeNilArtifact(t *testing.T) {
+	if ok, err := app.CanSee(context.Background(), newEnv().deps, member, nil); ok || err != nil {
+		t.Fatalf("nil = %v, %v", ok, err)
+	}
+}

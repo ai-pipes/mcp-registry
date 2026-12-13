@@ -6,6 +6,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 // pendingEnv has a review folder with the published skill alpha (v1) and a pending version by author.
@@ -105,4 +106,41 @@ func TestApproveStaleBase(t *testing.T) {
 	if code(t, err) != domain.CodeVersionConflict {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestSelfApprovalRefused(t *testing.T) {
+	ctx := context.Background()
+	// a reviewer who is also the author may withdraw (reject) but not approve
+	e, v := pendingEnv(t)
+	selfRev := app.Principal{UserID: "rev", Role: identity.RoleMember, Groups: []string{"rev"}}
+	e.artifacts.byID["a-alpha"] = withPendingAuthor(t, e, "rev")
+	pv := e.artifacts.byID["a-alpha"].Pending()
+	cmd := app.ReviewCommand{Principal: selfRev, Kind: domain.KindSkill, Slug: "alpha", VersionID: pv.ID}
+	_, err := app.ApproveVersion(ctx, e.deps, cmd)
+	if code(t, err) != domain.CodeForbidden || err.Error() != "you cannot approve your own version" {
+		t.Fatalf("self approve: %v", err)
+	}
+	if _, err := app.RejectVersion(ctx, e.deps, cmd); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	_ = v
+
+	// an admin may approve their own version
+	e2, _ := pendingEnv(t)
+	e2.artifacts.byID["a-alpha"] = withPendingAuthor(t, e2, "admin")
+	pv2 := e2.artifacts.byID["a-alpha"].Pending()
+	got, err := app.ApproveVersion(ctx, e2.deps, app.ReviewCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", VersionID: pv2.ID})
+	if err != nil || got.Number != 2 {
+		t.Fatalf("admin self approve: %+v, %v", got, err)
+	}
+}
+
+// withPendingAuthor replaces the stored artifact by one whose pending version is by authorID.
+func withPendingAuthor(t *testing.T, e *env, authorID string) *domain.Artifact {
+	t.Helper()
+	st := e.artifacts.byID["a-alpha"].State()
+	p := *st.Pending
+	p.AuthorID = authorID
+	st.Pending = &p
+	return domain.RehydrateArtifact(st)
 }
