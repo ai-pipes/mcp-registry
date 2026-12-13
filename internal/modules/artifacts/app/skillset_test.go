@@ -112,6 +112,7 @@ func TestSubscriptions(t *testing.T) {
 	old.Archive(t0)
 	s := e.addSkill(t, "s", open)
 	e.addSkill(t, "h", hidden)
+	e.addSkill(t, "in-old", old)
 	sub := func(skill, folder string) app.SubscriptionCommand {
 		return app.SubscriptionCommand{Principal: member, SkillSlug: skill, FolderSlug: folder}
 	}
@@ -120,13 +121,14 @@ func TestSubscriptions(t *testing.T) {
 		cmd  app.SubscriptionCommand
 		code string
 	}{
-		"neither":          {sub("", ""), domain.CodeInvalidSlug},
-		"both":             {sub("s", "open"), domain.CodeInvalidSlug},
-		"missing skill":    {sub("zzz", ""), domain.CodeNotFound},
-		"invisible skill":  {sub("h", ""), domain.CodeNotFound},
-		"missing folder":   {sub("", "zzz"), domain.CodeNotFound},
-		"invisible folder": {sub("", "hidden"), domain.CodeNotFound},
-		"archived folder":  {sub("", "old"), domain.CodeArchived},
+		"neither":                  {sub("", ""), domain.CodeInvalidSlug},
+		"both":                     {sub("s", "open"), domain.CodeInvalidSlug},
+		"missing skill":            {sub("zzz", ""), domain.CodeNotFound},
+		"invisible skill":          {sub("h", ""), domain.CodeNotFound},
+		"missing folder":           {sub("", "zzz"), domain.CodeNotFound},
+		"invisible folder":         {sub("", "hidden"), domain.CodeNotFound},
+		"archived folder":          {sub("", "old"), domain.CodeArchived},
+		"skill in archived folder": {sub("in-old", ""), domain.CodeArchived},
 	} {
 		if got := code(t, app.Subscribe(ctx, e.deps, c.cmd)); got != c.code {
 			t.Errorf("%s: code = %s, want %s", name, got, c.code)
@@ -148,8 +150,15 @@ func TestSubscriptions(t *testing.T) {
 	if err := app.Unsubscribe(ctx, e.deps, sub("", "old")); err != nil {
 		t.Fatal(err)
 	}
-	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", "zzz"))); got != domain.CodeNotFound {
-		t.Fatalf("unsubscribe missing: %s", got)
+	// a hidden target answers exactly like a missing one
+	for name, c := range map[string]app.SubscriptionCommand{
+		"missing folder": sub("", "zzz"), "invisible folder": sub("", "hidden"),
+		"missing skill": sub("zzz", ""), "invisible skill": sub("h", ""),
+	} {
+		err := app.Unsubscribe(ctx, e.deps, c)
+		if got := code(t, err); got != domain.CodeNotFound {
+			t.Errorf("unsubscribe %s: %s", name, got)
+		}
 	}
 	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", ""))); got != domain.CodeInvalidSlug {
 		t.Fatalf("unsubscribe neither: %s", got)

@@ -59,8 +59,9 @@ func findSkill(ctx context.Context, deps Deps, slug string) (*domain.Artifact, e
 }
 
 // visibleSkill reads a skill the principal may see (its folder is visible to them); anything else
-// is not_found, so a hidden skill cannot be told from a missing one.
-func visibleSkill(ctx context.Context, deps Deps, p Principal, slug string) (*domain.Artifact, error) {
+// is not_found, so a hidden skill cannot be told from a missing one. With active set, a skill in
+// an archived folder is refused with archived.
+func visibleSkill(ctx context.Context, deps Deps, p Principal, slug string, active bool) (*domain.Artifact, error) {
 	a, err := findSkill(ctx, deps, slug)
 	if err != nil {
 		return nil, err
@@ -71,6 +72,9 @@ func visibleSkill(ctx context.Context, deps Deps, p Principal, slug string) (*do
 	}
 	if f == nil || !f.Policy().CanSee(actorOf(p)) {
 		return nil, notFound("skill", slug)
+	}
+	if active && f.Status() == domain.FolderArchived {
+		return nil, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
 	}
 	return a, nil
 }
@@ -103,21 +107,15 @@ func RemoveBaseline(ctx context.Context, deps Deps, cmd BaselineCommand) error {
 	return deps.SkillSets.RemoveBaseline(ctx, a.ID(), []kernel.AuditEntry{auditOf(cmd.Principal, "skillset.baseline_remove", a.Slug(), nil)})
 }
 
-// resolveSubscription turns the command into a Subscription of ids. For a new subscription the
-// target must be visible to the user and a folder must be active; removing one only needs the
-// target to exist.
+// resolveSubscription turns the command into a Subscription of ids. The target must be visible to
+// the user (else not_found, the same as a missing one); a new subscription also needs an active
+// folder, while removing one stays possible after the folder was archived.
 func resolveSubscription(ctx context.Context, deps Deps, cmd SubscriptionCommand, adding bool) (domain.Subscription, error) {
 	if (cmd.SkillSlug == "") == (cmd.FolderSlug == "") {
 		return domain.Subscription{}, kernel.NewDomainError(domain.CodeInvalidSlug, "exactly one of a skill or a folder is required")
 	}
 	if cmd.SkillSlug != "" {
-		var a *domain.Artifact
-		var err error
-		if adding {
-			a, err = visibleSkill(ctx, deps, cmd.Principal, cmd.SkillSlug)
-		} else {
-			a, err = findSkill(ctx, deps, cmd.SkillSlug)
-		}
+		a, err := visibleSkill(ctx, deps, cmd.Principal, cmd.SkillSlug, adding)
 		if err != nil {
 			return domain.Subscription{}, err
 		}
@@ -127,7 +125,7 @@ func resolveSubscription(ctx context.Context, deps Deps, cmd SubscriptionCommand
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	if f == nil || (adding && !f.Policy().CanSee(actorOf(cmd.Principal))) {
+	if f == nil || !f.Policy().CanSee(actorOf(cmd.Principal)) {
 		return domain.Subscription{}, notFound("folder", cmd.FolderSlug)
 	}
 	if adding && f.Status() == domain.FolderArchived {
@@ -156,7 +154,7 @@ func Unsubscribe(ctx context.Context, deps Deps, cmd SubscriptionCommand) error 
 
 // SetHidden hides or shows a skill for the user; it matters for default baselines only.
 func SetHidden(ctx context.Context, deps Deps, cmd HideCommand) error {
-	a, err := visibleSkill(ctx, deps, cmd.Principal, cmd.Slug)
+	a, err := visibleSkill(ctx, deps, cmd.Principal, cmd.Slug, false)
 	if err != nil {
 		return err
 	}
