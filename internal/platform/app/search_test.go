@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	searchapp "github.com/ai-pipes/mcp-registry/internal/modules/search/app"
@@ -24,10 +26,13 @@ type fakeIndex struct {
 	searchapp.SearchIndex
 	mu         sync.Mutex
 	docs       map[string]searchapp.Document
+	arts       map[string]searchapp.ArtifactDocument
 	upsertFail error
 }
 
-func newFakeIndex() *fakeIndex { return &fakeIndex{docs: map[string]searchapp.Document{}} }
+func newFakeIndex() *fakeIndex {
+	return &fakeIndex{docs: map[string]searchapp.Document{}, arts: map[string]searchapp.ArtifactDocument{}}
+}
 
 func (i *fakeIndex) Upsert(_ context.Context, d searchapp.Document) error {
 	i.mu.Lock()
@@ -90,6 +95,44 @@ func (i *fakeIndex) WithoutEmbedding(context.Context, int) ([]search.Candidate, 
 	return []search.Candidate{}, nil
 }
 
+func (i *fakeIndex) UpsertArtifact(_ context.Context, d searchapp.ArtifactDocument) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.arts[d.ID] = d
+	return nil
+}
+
+func (i *fakeIndex) UpsertArtifactEmbedFailed(ctx context.Context, d searchapp.ArtifactDocument) error {
+	d.Embedding = nil
+	return i.UpsertArtifact(ctx, d)
+}
+
+func (i *fakeIndex) RemoveArtifacts(_ context.Context, ids []string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, id := range ids {
+		delete(i.arts, id)
+	}
+	return nil
+}
+
+func (i *fakeIndex) ArtifactIDs(context.Context) ([]string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	out := make([]string, 0, len(i.arts))
+	for id := range i.arts {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (i *fakeIndex) CountArtifacts(context.Context) (int, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return len(i.arts), nil
+}
+
 // fakeTools is the catalog: slug -> tool names.
 type fakeTools struct {
 	searchapp.ToolSource
@@ -115,6 +158,24 @@ func (f fakeTools) ListToolsForIndex(_ context.Context, slug string) (*catalog.S
 type fakeArtifacts struct{ searchapp.ArtifactSource }
 
 func (fakeArtifacts) ArtifactIDsForIndex(context.Context) ([]string, error) { return []string{}, nil }
+
+// someArtifacts is the artifacts module with a published skill for each id.
+type someArtifacts struct {
+	searchapp.ArtifactSource
+	ids []string
+}
+
+func (a someArtifacts) ArtifactIDsForIndex(context.Context) ([]string, error) { return a.ids, nil }
+
+func (a someArtifacts) ArtifactForIndex(_ context.Context, id string) (*artifacts.IndexSource, error) {
+	if !slices.Contains(a.ids, id) {
+		return nil, nil
+	}
+	return &artifacts.IndexSource{ID: id, Kind: artifacts.KindSkill, Slug: id, FolderID: "f1", Name: id, Description: "about " + id, Body: artifactMarker}, nil
+}
+
+// artifactMarker is in the passage of every artifact of someArtifacts and of no tool.
+const artifactMarker = "an artifact body"
 
 // fakeEmbedder answers a fixed vector, or the error it is given.
 type fakeEmbedder struct {
@@ -380,6 +441,99 @@ func TestReindexInterruptedBySignalSaysSoAndExitsOne(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := runCommand(ctx, w.reindexCommand(), CLIIO{Stdout: &out, Stderr: &errb}, nil, discardLogger(), "USAGE\n")
 	if code != 1 || out.String() != "" || errb.String() != "error: "+msgInterrupted+"\n" {
+		t.Fatalf("%d %q %q", code, out.String(), errb.String())
+	}
+}
+
+func TestReindexPrintsTheArtifactLineOnlyWhenThereAreArtifacts(t *testing.T) {
+	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a", "b", "c"}}}
+	idx := newFakeIndex()
+	// A document of an artifact the module no longer lists: reindex drops it.
+	idx.arts["gone"] = searchapp.ArtifactDocument{ID: "gone", Kind: "skill"}
+	w := searchWiringOver(searchRuntime(&logBuf{}), idx, embedderHandle{Embedder: &fakeEmbedder{}}, tools, someArtifacts{ids: []string{"a1", "a2"}})
+	code, stdout, stderr := runReindex(t, w)
+	if code != 0 || stdout != "reindexed 3 tool(s)\nreindexed 2 artifact(s)\n" || stderr != "" {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	if _, gone := idx.arts["gone"]; gone || len(idx.arts) != 2 || len(idx.arts["a1"].Embedding) != searchapp.Dimensions {
+		t.Errorf("artifact documents %v", idx.arts)
+	}
+
+	w = searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, tools, someArtifacts{})
+	if code, stdout, stderr := runReindex(t, w); code != 0 || stdout != "reindexed 3 tool(s)\n" || stderr != "" {
+		t.Fatalf("no artifacts: %d %q %q", code, stdout, stderr)
+	}
+}
+
+// failingOn fails the passages that contain (or, with !match, lack) the text.
+type failingOn struct {
+	text  string
+	match bool
+}
+
+func (e failingOn) Ready(context.Context) bool { return true }
+
+func (e failingOn) EmbedPassage(_ context.Context, p string) ([]float32, error) {
+	if strings.Contains(p, e.text) == e.match {
+		return nil, errors.New("embedder down")
+	}
+	return make([]float32, searchapp.Dimensions), nil
+}
+
+func (e failingOn) EmbedQuery(ctx context.Context, q string) ([]float32, error) {
+	return e.EmbedPassage(ctx, q)
+}
+
+func TestReindexIndexesArtifactsEvenWhenToolsFail(t *testing.T) {
+	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a", "b"}}}
+	idx := newFakeIndex()
+	w := searchWiringOver(searchRuntime(&logBuf{}), idx, embedderHandle{Embedder: failingOn{text: artifactMarker}}, tools, someArtifacts{ids: []string{"a1", "a2"}})
+	code, stdout, stderr := runReindex(t, w)
+	if code != 1 || stdout != "reindexed 2 artifact(s)\n" || stderr != "error: unexpected failure\n" {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	if len(idx.docs) != 2 || len(idx.arts) != 2 {
+		t.Fatalf("tools %v, artifacts %v", idx.docs, idx.arts)
+	}
+	for _, d := range idx.arts {
+		if len(d.Embedding) != searchapp.Dimensions {
+			t.Errorf("%s has no vector", d.ID)
+		}
+	}
+}
+
+func TestReindexPrintsTheToolLineWhenOnlyArtifactsFail(t *testing.T) {
+	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a"}}}
+	idx := newFakeIndex()
+	w := searchWiringOver(searchRuntime(&logBuf{}), idx, embedderHandle{Embedder: failingOn{text: artifactMarker, match: true}}, tools, someArtifacts{ids: []string{"a1"}})
+	code, stdout, stderr := runReindex(t, w)
+	if code != 1 || stdout != "reindexed 1 tool(s)\n" || stderr != "error: unexpected failure\n" {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	if d, ok := idx.arts["a1"]; !ok || d.Embedding != nil {
+		t.Errorf("the artifact's text row: %v", idx.arts)
+	}
+}
+
+// cancellingArtifacts is interrupted while it lists the artifacts.
+type cancellingArtifacts struct {
+	searchapp.ArtifactSource
+	cancel context.CancelFunc
+}
+
+func (a cancellingArtifacts) ArtifactIDsForIndex(ctx context.Context) ([]string, error) {
+	a.cancel()
+	return nil, ctx.Err()
+}
+
+func TestReindexInterruptedDuringTheArtifactsSaysSoAfterTheToolLine(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a"}}}
+	w := searchWiringOver(searchRuntime(&logBuf{}), newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, tools, cancellingArtifacts{cancel: cancel})
+	var out, errb bytes.Buffer
+	code := runCommand(ctx, w.reindexCommand(), CLIIO{Stdout: &out, Stderr: &errb}, nil, discardLogger(), "USAGE\n")
+	if code != 1 || out.String() != "reindexed 1 tool(s)\n" || errb.String() != "error: "+msgInterrupted+"\n" {
 		t.Fatalf("%d %q %q", code, out.String(), errb.String())
 	}
 }

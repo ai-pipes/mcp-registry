@@ -159,14 +159,17 @@ func (w searchWiring) loadModel(ctx context.Context) {
 // reindexCommand is `reindex` (v1.0.1:apps/server/src/platform/cli-commands.ts reindexCommand; the guard only warns).
 func (w searchWiring) reindexCommand() CLICommand {
 	return CLICommand{Name: "reindex", Usage: `  reindex
-      Rebuild the search index for every server.
+      Rebuild the search index for every server and artifact.
 `, Guard: GuardWarn, Run: w.reindex}
 }
 
 // reindex rebuilds the index from the catalog, drops the documents of servers that are gone and
-// prints `reindexed <n> tool(s)`, n being the rows of the index afterwards (decided deviation
-// reindex-wording: the reference says `server(s)` for the same number). An embedder failure does
-// not stop the run: every tool gets its text row first, then the command fails with
+// prints `reindexed <n> tool(s)`, n being the tool rows of the index afterwards (decided deviation
+// reindex-wording: the reference says `server(s)` for the same number). It then rebuilds the
+// artifact documents, even when the tools failed, and prints `reindexed <m> artifact(s)` when m >
+// 0: an install without artifacts prints exactly what it printed before (compat pins it). Each
+// line is printed only when its part succeeded. An embedder failure does not stop either part:
+// every tool and artifact gets its text row first, then the command fails with the first error,
 // `error: unexpected failure` (the reference ends with an unhandled rejection), exit 1, and what
 // was written stays. The process loads the model itself, on its first embedding, and releases it
 // on exit.
@@ -178,13 +181,27 @@ func (w searchWiring) reindex(ctx context.Context, cio CLIIO, args []string) err
 	if err := p.expectPositionals(0); err != nil {
 		return err
 	}
-	count, err := w.service.ReindexAll(ctx)
-	if err != nil {
-		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return CommandError(msgInterrupted)
-		}
-		return err
+	tools, toolsErr := w.service.ReindexAll(ctx)
+	if toolsErr == nil {
+		out(cio, fmt.Sprintf("reindexed %d tool(s)", tools))
 	}
-	out(cio, fmt.Sprintf("reindexed %d tool(s)", count))
-	return nil
+	artsErr := ctx.Err() // an interrupted run stops here
+	if artsErr == nil {
+		var arts int
+		arts, artsErr = w.service.ReindexArtifacts(ctx)
+		if artsErr == nil && arts > 0 {
+			out(cio, fmt.Sprintf("reindexed %d artifact(s)", arts))
+		}
+	}
+	err = toolsErr
+	if err == nil {
+		err = artsErr
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return CommandError(msgInterrupted)
+	}
+	return err
 }
