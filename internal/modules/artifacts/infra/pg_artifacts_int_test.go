@@ -59,9 +59,15 @@ func skillFiles(slug, body string) []app.FileInput {
 // newSkill is a skill in the general folder with one published version (or a pending one).
 func newSkill(t *testing.T, id, slug string, files []app.FileInput, review bool) (*domain.Artifact, map[string][]byte) {
 	t.Helper()
+	return newSkillIn(t, id, slug, GeneralFolderID, files, review)
+}
+
+// newSkillIn is newSkill in the given folder.
+func newSkillIn(t *testing.T, id, slug, folderID string, files []app.FileInput, review bool) (*domain.Artifact, map[string][]byte) {
+	t.Helper()
 	c, blobs := buildContent(t, domain.KindSkill, files)
 	a, err := domain.NewArtifact(domain.NewArtifactParams{
-		ID: id, VersionID: versionID(nextVersion()), Kind: domain.KindSkill, Slug: slug, FolderID: GeneralFolderID,
+		ID: id, VersionID: versionID(nextVersion()), Kind: domain.KindSkill, Slug: slug, FolderID: folderID,
 		Content: c, Review: review, Now: t0,
 	})
 	mustOK(t, err)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -122,18 +124,28 @@ func (r *pgFolders) Save(ctx context.Context, f *domain.Folder, eff kernel.Effec
 		return err
 	}
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `update artifacts.folders set
-          name = $2, description = $3, status = $4, policy = $5::text::jsonb, updated_at = $6, revision = $7 + 1
-        where id = $1::uuid and revision = $7`,
-			f.ID(), f.Name(), f.Description(), string(f.Status()), policy, us(f.State().UpdatedAt), f.LoadedRevision())
+		hit, err := updateFolder(ctx, tx, f, policy)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != 1 {
+		if !hit {
 			return folderMiss(ctx, tx, f)
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
 	})
+}
+
+// updateFolder is the folder's compare-and-set write; false when the row is not at
+// f.LoadedRevision() (or is gone).
+func updateFolder(ctx context.Context, tx pgx.Tx, f *domain.Folder, policy *string) (bool, error) {
+	tag, err := tx.Exec(ctx, `update artifacts.folders set
+      name = $2, description = $3, status = $4, policy = $5::text::jsonb, updated_at = $6, revision = $7 + 1
+    where id = $1::uuid and revision = $7`,
+		f.ID(), f.Name(), f.Description(), string(f.Status()), policy, us(f.State().UpdatedAt), f.LoadedRevision())
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // folderMiss tells a gone folder (not_found) from one written meanwhile (version_conflict).
@@ -146,10 +158,65 @@ func folderMiss(ctx context.Context, tx pgx.Tx, f *domain.Folder) error {
 	if err != nil {
 		return err
 	}
+	return folderChanged(f)
+}
+
+func folderChanged(f *domain.Folder) error {
 	return domainErr(domain.CodeVersionConflict, "folder %q was changed meanwhile; reload it and try again", f.Slug())
 }
 
-// ArchiveWithContents comes with the folder lock (plan 02, Task 5).
-func (r *pgFolders) ArchiveWithContents(context.Context, *domain.Folder, []*domain.Artifact, kernel.Effects) error {
-	return errors.New("not implemented")
+// ArchiveWithContents stores the archived folder and its archived artifacts in one transaction.
+// It locks the folder row FOR UPDATE first, so no artifact write that locks it FOR SHARE (see
+// lockFolderForWrite) runs alongside; then it checks the folder's revision, writes each artifact
+// by compare-and-set (in id order: the lock order of every write is the folder row, then artifact
+// rows by id), and refuses when an artifact of the folder is still active (one created, moved in
+// or unarchived since the caller listed the folder). Every refusal is version_conflict (not_found
+// when the folder is gone) and writes nothing.
+func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, artifacts []*domain.Artifact, eff kernel.Effects) error {
+	policy, err := policyParam(f)
+	if err != nil {
+		return err
+	}
+	ordered := slices.Clone(artifacts)
+	slices.SortFunc(ordered, func(a, b *domain.Artifact) int { return strings.Compare(a.ID(), b.ID()) })
+	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var revision int
+		err := tx.QueryRow(ctx, `select revision from artifacts.folders where id = $1::uuid for update`, f.ID()).Scan(&revision)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domainErr(domain.CodeNotFound, "folder %q not found", f.Slug())
+		}
+		if err != nil {
+			return err
+		}
+		if revision != f.LoadedRevision() {
+			return folderChanged(f)
+		}
+		for _, a := range ordered {
+			tag, err := tx.Exec(ctx, `update artifacts.artifacts set status = $2, updated_at = $3, revision = $4 + 1
+              where id = $1::uuid and revision = $4`,
+				a.ID(), string(a.Status()), us(a.State().UpdatedAt), a.LoadedRevision())
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return domainErr(domain.CodeVersionConflict, "%s %q was changed meanwhile; reload it and try again", a.Kind(), a.Slug())
+			}
+		}
+		var active int
+		if err := tx.QueryRow(ctx, `select count(*) from artifacts.artifacts where folder_id = $1::uuid and status = 'active'`,
+			f.ID()).Scan(&active); err != nil {
+			return err
+		}
+		if active > 0 {
+			return folderChanged(f)
+		}
+		hit, err := updateFolder(ctx, tx, f, policy)
+		if err != nil {
+			return err
+		}
+		if !hit {
+			return folderChanged(f)
+		}
+		return appendEffects(ctx, tx, eff, r.afterEvents)
+	})
 }

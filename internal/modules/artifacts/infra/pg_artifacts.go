@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -197,6 +198,9 @@ func currentParam(a *domain.Artifact) *int {
 // writes nothing.
 func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
+			return err
+		}
 		updated := us(a.State().UpdatedAt)
 		if _, err := tx.Exec(ctx, `insert into artifacts.artifacts (id, kind, slug, folder_id, status, current_version, revision, created_at, updated_at)
           values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $7)`,
@@ -211,12 +215,16 @@ func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[
 	return err
 }
 
-// Save is compare-and-set (see pgFolders.Save), then the source's synced version, the new blobs,
-// the current, rejected and pending versions, and the effects. A replaced pending version is
-// deleted (the audit log keeps the submission) before the new one is stored, so the partial
-// unique index never sees two pending rows.
+// Save locks the artifact's folders (see lockFolders), then is compare-and-set (see
+// pgFolders.Save), then stores the source's synced version, the new blobs, the current, rejected
+// and pending versions, and the effects. A replaced pending version is deleted (the audit log
+// keeps the submission) before the new one is stored, so the partial unique index never sees two
+// pending rows.
 func (r *pgArtifacts) Save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockFolders(ctx, tx, a); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `update artifacts.artifacts set
           folder_id = $2::uuid, status = $3, current_version = $4, updated_at = $5, revision = $6 + 1
         where id = $1::uuid and revision = $6`,
@@ -229,6 +237,49 @@ func (r *pgArtifacts) Save(ctx context.Context, a *domain.Artifact, blobs map[st
 		}
 		return r.writeContent(ctx, tx, a, blobs, eff)
 	})
+}
+
+// lockFolderForWrite locks the folder row FOR SHARE, so a write of an artifact in it waits for
+// an archive of the folder (which locks the row FOR UPDATE) and an archive waits for it. When the
+// written artifact is active, an archived folder refuses the write: no artifact ends up active in
+// an archived folder.
+func lockFolderForWrite(ctx context.Context, tx pgx.Tx, folderID string, active bool) error {
+	var slug, status string
+	err := tx.QueryRow(ctx, `select slug, status from artifacts.folders where id = $1::uuid for share`, folderID).Scan(&slug, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainErr(domain.CodeNotFound, "folder %q not found", folderID)
+	}
+	if err != nil {
+		return err
+	}
+	if active && domain.FolderStatus(status) == domain.FolderArchived {
+		return domainErr(domain.CodeArchived, "folder %q is archived", slug)
+	}
+	return nil
+}
+
+// lockFolders locks, before the artifact row, the folder the artifact is written to and, on a
+// move, the folder it leaves, in id order: the lock order of every write is folder rows by id,
+// then artifact rows. Only the folder it is written to refuses an active artifact when archived.
+// The stored folder is read without a lock; a move landing meanwhile changes the revision, so the
+// compare-and-set that follows fails.
+func lockFolders(ctx context.Context, tx pgx.Tx, a *domain.Artifact) error {
+	var stored string
+	err := tx.QueryRow(ctx, `select folder_id::text from artifacts.artifacts where id = $1::uuid`, a.ID()).Scan(&stored)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	folders := []string{a.FolderID()}
+	if stored != "" && stored != a.FolderID() {
+		folders = append(folders, stored)
+		slices.Sort(folders)
+	}
+	for _, id := range folders {
+		if err := lockFolderForWrite(ctx, tx, id, id == a.FolderID() && a.Status() == domain.StatusActive); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeContent stores what Create and Save share once the artifact row is written: the source,
