@@ -103,7 +103,9 @@ func (r *repo) History(_ context.Context, id string) ([]domain.Version, error) {
 }
 
 func (r *repo) store(a *domain.Artifact, b map[string][]byte) {
-	r.byID[a.ID()] = domain.RehydrateArtifact(a.State())
+	st := a.State()
+	st.Revision = a.LoadedRevision() + 1
+	r.byID[a.ID()] = domain.RehydrateArtifact(st)
 	if cur := a.Current(); cur != nil && len(r.versions[a.ID()]) < cur.Number {
 		r.versions[a.ID()] = append(r.versions[a.ID()], *cur)
 	}
@@ -118,6 +120,9 @@ func (r *repo) Create(_ context.Context, a *domain.Artifact, b map[string][]byte
 }
 
 func (r *repo) Save(_ context.Context, a *domain.Artifact, b map[string][]byte, _ kernel.Effects) error {
+	if stored := r.byID[a.ID()]; stored == nil || stored.LoadedRevision() != a.LoadedRevision() {
+		return kernel.NewDomainError(domain.CodeVersionConflict, "stale")
+	}
 	r.store(a, b)
 	return nil
 }

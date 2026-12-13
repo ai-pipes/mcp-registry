@@ -76,6 +76,17 @@ type memArtifacts struct {
 	versions map[string][]domain.Version // published versions per artifact id, by number
 	blobs    *memBlobs
 	writes   []write
+	// beforeWrite, when set, runs once at the start of the next write: a competing write that
+	// lands between the use case's load and its write.
+	beforeWrite func()
+}
+
+// runOnce runs and clears the hook (cleared first, so the competing write does not re-enter it).
+func runOnce(hook *func()) {
+	if h := *hook; h != nil {
+		*hook = nil
+		h()
+	}
 }
 
 // record remembers the artifact's current version and the blobs written with it.
@@ -92,13 +103,28 @@ func (m *memArtifacts) record(a *domain.Artifact, blobs map[string][]byte) {
 }
 
 // copyOf is what a database gives: a fresh aggregate loaded from the stored state, so a change the
-// caller makes is lost unless it is saved (and the compare-and-set sees the loaded number).
+// caller makes is lost unless it is saved (and the compare-and-set sees the loaded revision).
 func copyOf(a *domain.Artifact) *domain.Artifact {
 	if a == nil {
 		return nil
 	}
 	return domain.RehydrateArtifact(a.State())
 }
+
+// written is the stored form of a written artifact: its state at the next revision.
+func written(a *domain.Artifact) *domain.Artifact {
+	st := a.State()
+	st.Revision = a.LoadedRevision() + 1
+	return domain.RehydrateArtifact(st)
+}
+
+// stale reports whether the stored artifact moved on since a was loaded.
+func (m *memArtifacts) stale(a *domain.Artifact) bool {
+	stored := m.byID[a.ID()]
+	return stored == nil || stored.LoadedRevision() != a.LoadedRevision()
+}
+
+func conflict() error { return kernel.NewDomainError(domain.CodeVersionConflict, "stale") }
 
 func copies(in []*domain.Artifact) []*domain.Artifact {
 	out := make([]*domain.Artifact, len(in))
@@ -177,18 +203,18 @@ func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map
 	if found, _ := m.FindBySlug(ctx, a.Kind(), a.Slug()); found != nil {
 		return kernel.NewDomainError(domain.CodeExists, "exists")
 	}
-	m.byID[a.ID()] = copyOf(a)
+	m.byID[a.ID()] = written(a)
 	m.record(a, blobs)
 	m.writes = append(m.writes, write{"create " + a.Slug(), eff})
 	return nil
 }
 
 func (m *memArtifacts) Save(_ context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
-	stored := m.byID[a.ID()]
-	if stored == nil || stored.CurrentNumber() != a.LoadedNumber() || stored.FolderID() != a.LoadedFolderID() {
-		return kernel.NewDomainError(domain.CodeVersionConflict, "stale")
+	runOnce(&m.beforeWrite)
+	if m.stale(a) {
+		return conflict()
 	}
-	m.byID[a.ID()] = copyOf(a)
+	m.byID[a.ID()] = written(a)
 	m.record(a, blobs)
 	m.writes = append(m.writes, write{"save " + a.Slug(), eff})
 	return nil
@@ -198,25 +224,47 @@ type memFolders struct {
 	byID      map[string]*domain.Folder
 	artifacts *memArtifacts // ArchiveWithContents stores the archived artifacts here
 	writes    []write
+	// beforeWrite: see memArtifacts.beforeWrite.
+	beforeWrite func()
+}
+
+// folderCopy is a fresh folder loaded from the stored state.
+func folderCopy(f *domain.Folder) *domain.Folder {
+	if f == nil {
+		return nil
+	}
+	return domain.RehydrateFolder(f.State())
+}
+
+// writtenFolder is the stored form of a written folder: its state at the next revision.
+func writtenFolder(f *domain.Folder) *domain.Folder {
+	st := f.State()
+	st.Revision = f.LoadedRevision() + 1
+	return domain.RehydrateFolder(st)
+}
+
+func (m *memFolders) stale(f *domain.Folder) bool {
+	stored := m.byID[f.ID()]
+	return stored == nil || stored.LoadedRevision() != f.LoadedRevision()
 }
 
 func (m *memFolders) FindBySlug(_ context.Context, slug string) (*domain.Folder, error) {
 	for _, f := range m.byID {
 		if f.Slug() == slug {
-			return f, nil
+			return folderCopy(f), nil
 		}
 	}
 	return nil, nil
 }
 
 func (m *memFolders) FindByID(_ context.Context, id string) (*domain.Folder, error) {
-	return m.byID[id], nil
+	return folderCopy(m.byID[id]), nil
 }
 
 func (m *memFolders) List(context.Context) ([]*domain.Folder, error) {
 	var out []*domain.Folder
 	for _, f := range m.byID {
-		out = append(out, f)
+		out = append(out, folderCopy(f))
 	}
 	return out, nil
 }
@@ -225,21 +273,34 @@ func (m *memFolders) Create(ctx context.Context, f *domain.Folder, eff kernel.Ef
 	if found, _ := m.FindBySlug(ctx, f.Slug()); found != nil {
 		return kernel.NewDomainError(domain.CodeExists, "exists")
 	}
-	m.byID[f.ID()] = f
+	m.byID[f.ID()] = writtenFolder(f)
 	m.writes = append(m.writes, write{"create " + f.Slug(), eff})
 	return nil
 }
 
 func (m *memFolders) Save(_ context.Context, f *domain.Folder, eff kernel.Effects) error {
-	m.byID[f.ID()] = f
+	runOnce(&m.beforeWrite)
+	if m.stale(f) {
+		return conflict()
+	}
+	m.byID[f.ID()] = writtenFolder(f)
 	m.writes = append(m.writes, write{"save " + f.Slug(), eff})
 	return nil
 }
 
 func (m *memFolders) ArchiveWithContents(_ context.Context, f *domain.Folder, as []*domain.Artifact, eff kernel.Effects) error {
-	m.byID[f.ID()] = f
+	runOnce(&m.beforeWrite)
+	if m.stale(f) {
+		return conflict()
+	}
 	for _, a := range as {
-		m.artifacts.byID[a.ID()] = copyOf(a)
+		if m.artifacts.stale(a) {
+			return conflict()
+		}
+	}
+	m.byID[f.ID()] = writtenFolder(f)
+	for _, a := range as {
+		m.artifacts.byID[a.ID()] = written(a)
 	}
 	m.writes = append(m.writes, write{fmt.Sprintf("archive %s with %d", f.Slug(), len(as)), eff})
 	return nil

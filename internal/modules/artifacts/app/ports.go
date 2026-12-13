@@ -15,6 +15,11 @@ type Principal = identity.Principal
 // ArtifactRepository stores artifacts. Every write takes its effects (outbox events and audit
 // records) and writes them in ONE transaction with the change. FindBy* return nil, nil when the
 // artifact is absent.
+//
+// Compare-and-set: every stored artifact carries an opaque revision. The repository rehydrates an
+// artifact with the stored revision (ArtifactState.Revision, read back as LoadedRevision) and
+// every write stores LoadedRevision()+1, so a write of an aggregate loaded before any other write
+// of the same artifact is detected, whatever that other write changed.
 type ArtifactRepository interface {
 	FindBySlug(ctx context.Context, kind domain.Kind, slug string) (*domain.Artifact, error)
 	FindByID(ctx context.Context, id string) (*domain.Artifact, error)
@@ -26,19 +31,28 @@ type ArtifactRepository interface {
 	// Create stores a new artifact and the blobs of its content; a duplicate (kind, slug) is a
 	// domain.CodeExists error.
 	Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error
-	// Save stores a changed artifact; it fails with version_conflict when the stored current
-	// number or folder differs from a.LoadedNumber() / a.LoadedFolderID().
+	// Save stores a changed artifact at revision a.LoadedRevision()+1; it fails with
+	// version_conflict (and writes nothing) when the stored revision differs from
+	// a.LoadedRevision().
 	Save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error
 }
 
-// FolderRepository stores folders. FindBy* return nil, nil when the folder is absent.
+// FolderRepository stores folders. FindBy* return nil, nil when the folder is absent. Folders use
+// the same compare-and-set as artifacts: rehydrated with the stored revision (FolderState.Revision,
+// LoadedRevision), every write stores LoadedRevision()+1.
 type FolderRepository interface {
 	FindBySlug(ctx context.Context, slug string) (*domain.Folder, error)
 	FindByID(ctx context.Context, id string) (*domain.Folder, error)
 	List(ctx context.Context) ([]*domain.Folder, error)
 	Create(ctx context.Context, f *domain.Folder, eff kernel.Effects) error
+	// Save stores a changed folder at revision f.LoadedRevision()+1; it fails with
+	// version_conflict (and writes nothing) when the stored revision differs from
+	// f.LoadedRevision().
 	Save(ctx context.Context, f *domain.Folder, eff kernel.Effects) error
-	// ArchiveWithContents stores the archived folder and its archived artifacts in one transaction.
+	// ArchiveWithContents stores the archived folder and its archived artifacts in one
+	// transaction, each at its LoadedRevision()+1; it fails with version_conflict (and writes
+	// nothing) when the stored revision of the folder or of any of the artifacts differs from
+	// its LoadedRevision().
 	ArchiveWithContents(ctx context.Context, f *domain.Folder, artifacts []*domain.Artifact, eff kernel.Effects) error
 }
 

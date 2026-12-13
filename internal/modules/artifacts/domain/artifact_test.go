@@ -44,7 +44,7 @@ func TestNewArtifactPublishesWithoutReview(t *testing.T) {
 	if a.CurrentNumber() != 1 || a.Pending() != nil || a.Current().State != StatePublished || a.Current().PublishedAt == nil {
 		t.Fatalf("state: %+v", a.State())
 	}
-	if a.LoadedNumber() != 1 || a.LoadedFolderID() != "f1" || a.ID() != "a1" || a.Kind() != KindSkill || a.Status() != StatusActive || a.FolderID() != "f1" {
+	if a.LoadedRevision() != 0 || a.State().Revision != 0 || a.ID() != "a1" || a.Kind() != KindSkill || a.Status() != StatusActive || a.FolderID() != "f1" {
 		t.Fatal("accessors")
 	}
 	ev := a.PullEvents()
@@ -107,7 +107,7 @@ func TestSubmitStaleBase(t *testing.T) {
 func TestSubmitPublishesNext(t *testing.T) {
 	a := newTestArtifact(t, false)
 	v := submit(t, a, "v2", 1, false)
-	if v.Number != 2 || a.CurrentNumber() != 2 || a.LoadedNumber() != 1 {
+	if v.Number != 2 || a.CurrentNumber() != 2 || a.LoadedRevision() != 0 {
 		t.Fatalf("number %d", v.Number)
 	}
 	// returned versions do not alias the aggregate
@@ -297,7 +297,7 @@ func TestMoveTo(t *testing.T) {
 		t.Fatal("same folder")
 	}
 	moved, err := a.MoveTo("f2", "ops", t0)
-	if !moved || err != nil || a.FolderID() != "f2" || a.LoadedFolderID() != "f1" {
+	if !moved || err != nil || a.FolderID() != "f2" || a.LoadedRevision() != 0 {
 		t.Fatal("move")
 	}
 	ev := a.PullEvents()
@@ -309,13 +309,15 @@ func TestMoveTo(t *testing.T) {
 func TestRehydrateRoundTrip(t *testing.T) {
 	a := newTestArtifact(t, false)
 	submit(t, a, "p1", 1, true)
-	b := RehydrateArtifact(a.State())
-	if b.CurrentNumber() != 1 || b.LoadedNumber() != 1 || b.Pending().ID != "p1" || len(b.PullEvents()) != 0 || b.Source() != nil {
+	st0 := a.State()
+	st0.Revision = 7
+	b := RehydrateArtifact(st0)
+	if b.CurrentNumber() != 1 || b.LoadedRevision() != 7 || b.State().Revision != 7 || b.Pending().ID != "p1" || len(b.PullEvents()) != 0 || b.Source() != nil {
 		t.Fatalf("state: %+v", b.State())
 	}
 	submit(t, b, "v2", 1, false)
-	if b.LoadedNumber() != 1 {
-		t.Fatal("loaded number moved")
+	if b.LoadedRevision() != 7 {
+		t.Fatal("loaded revision moved")
 	}
 	ref := "r"
 	st := a.State()

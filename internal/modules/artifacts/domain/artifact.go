@@ -30,7 +30,8 @@ type NewArtifactParams struct {
 	Now           time.Time
 }
 
-// ArtifactState is the persisted shape of an artifact.
+// ArtifactState is the persisted shape of an artifact. Revision is the repository's opaque
+// write counter (compare-and-set key): State returns the revision the artifact was loaded at.
 type ArtifactState struct {
 	ID        string
 	Kind      Kind
@@ -40,6 +41,7 @@ type ArtifactState struct {
 	Current   *Version
 	Pending   *Version
 	Source    *Source
+	Revision  int
 	UpdatedAt time.Time
 }
 
@@ -73,18 +75,17 @@ type ReviewParams struct {
 // Artifact is the aggregate: a skill or subagent with its current published version and at
 // most one pending version.
 type Artifact struct {
-	id           string
-	kind         Kind
-	slug         string
-	folderID     string
-	status       Status
-	current      *Version
-	pending      *Version
-	source       *Source
-	updatedAt    time.Time
-	loadedNumber int
-	loadedFolder string
-	events       []kernel.Event
+	id        string
+	kind      Kind
+	slug      string
+	folderID  string
+	status    Status
+	current   *Version
+	pending   *Version
+	source    *Source
+	updatedAt time.Time
+	loadedRev int
+	events    []kernel.Event
 }
 
 // NewArtifact creates an artifact with its first version.
@@ -113,8 +114,6 @@ func NewArtifact(p NewArtifactParams) (*Artifact, error) {
 		a.source = &Source{SourceRef: cloneSourceRef(*p.Source)}
 	}
 	a.addVersion(p.VersionID, p.Content, nil, p.SourceCommit, p.Review, p.Now)
-	a.loadedNumber = a.CurrentNumber()
-	a.loadedFolder = a.folderID
 	return a, nil
 }
 
@@ -123,13 +122,11 @@ func RehydrateArtifact(s ArtifactState) *Artifact {
 	a := &Artifact{
 		id: s.ID, kind: s.Kind, slug: s.Slug, folderID: s.FolderID, status: s.Status,
 		current: cloneVersionPtr(s.Current), pending: cloneVersionPtr(s.Pending),
-		updatedAt: s.UpdatedAt,
+		updatedAt: s.UpdatedAt, loadedRev: s.Revision,
 	}
 	if s.Source != nil {
 		a.source = &Source{SourceRef: cloneSourceRef(s.Source.SourceRef), SyncedVersion: s.Source.SyncedVersion}
 	}
-	a.loadedNumber = a.CurrentNumber()
-	a.loadedFolder = a.folderID
 	return a
 }
 
@@ -182,18 +179,15 @@ func (a *Artifact) CurrentNumber() int {
 	return a.current.Number
 }
 
-// LoadedNumber is the current number at construction or rehydration (the repository's
-// compare-and-set key); it does not change when the aggregate mutates.
-func (a *Artifact) LoadedNumber() int { return a.loadedNumber }
-
-// LoadedFolderID is the folder at construction or rehydration (compare-and-set key).
-func (a *Artifact) LoadedFolderID() string { return a.loadedFolder }
+// LoadedRevision is the stored revision the artifact was rehydrated at (0 for a new one): the
+// repository's compare-and-set key. It does not change when the aggregate mutates.
+func (a *Artifact) LoadedRevision() int { return a.loadedRev }
 
 // State returns the persisted shape (copies).
 func (a *Artifact) State() ArtifactState {
 	return ArtifactState{
 		ID: a.id, Kind: a.kind, Slug: a.slug, FolderID: a.folderID, Status: a.status,
-		Current: a.Current(), Pending: a.Pending(), Source: a.Source(), UpdatedAt: a.updatedAt,
+		Current: a.Current(), Pending: a.Pending(), Source: a.Source(), Revision: a.loadedRev, UpdatedAt: a.updatedAt,
 	}
 }
 

@@ -27,7 +27,7 @@ func TestNewFolder(t *testing.T) {
 		t.Fatalf("slug: %v", err)
 	}
 	f := newTestFolder(t)
-	if f.Name() != "Ops" || f.Description() != "desc" || f.Status() != FolderActive || f.Slug() != "ops" || f.ID() != "f1" {
+	if f.Name() != "Ops" || f.Description() != "desc" || f.Status() != FolderActive || f.Slug() != "ops" || f.ID() != "f1" || f.LoadedRevision() != 0 {
 		t.Fatalf("folder: %+v", f.State())
 	}
 	_, err = NewFolder(NewFolderParams{ID: "f", Slug: "ok", Name: strings.Repeat("a", 101), Description: "d", Now: t0})
@@ -199,9 +199,15 @@ func TestFolderSetPolicyEvents(t *testing.T) {
 
 func TestFolderRehydrate(t *testing.T) {
 	p := Policy{Visibility: groups("dev"), Publishers: groups("dev"), Review: ReviewNone}
-	f := RehydrateFolder(FolderState{ID: "f", Slug: "new", Name: "n", Description: "d", Status: FolderArchived, Policy: &p, CreatedAt: t0, UpdatedAt: t0})
+	f := RehydrateFolder(FolderState{ID: "f", Slug: "new", Name: "n", Description: "d", Status: FolderArchived, Policy: &p, Revision: 3, CreatedAt: t0, UpdatedAt: t0})
+	if f.LoadedRevision() != 3 {
+		t.Fatalf("loaded revision = %d", f.LoadedRevision())
+	}
+	if _, err := f.Edit("other", "d", t0); err != nil || f.LoadedRevision() != 3 {
+		t.Fatalf("an edit moved the loaded revision: %v", err)
+	}
 	st := f.State()
-	if !f.HasOwnPolicy() || st.Status != FolderArchived || st.Policy == nil || !st.Policy.Visibility.Equal(p.Visibility) {
+	if st.Revision != 3 || !f.HasOwnPolicy() || st.Status != FolderArchived || st.Policy == nil || !st.Policy.Visibility.Equal(p.Visibility) {
 		t.Fatalf("state: %+v", st)
 	}
 	st.Policy.Visibility.Groups[0] = "mutated"

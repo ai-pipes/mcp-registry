@@ -45,6 +45,7 @@ func TestResolveSkillSet(t *testing.T) {
 		{"default hidden out", dev, vis("a"), []Baseline{{"a", groups("dev"), BaselineDefault}}, nil, map[string]bool{"a": true}, nil},
 		{"default not hidden in", dev, vis("a"), []Baseline{{"a", groups("dev"), BaselineDefault}}, nil, nil, []SkillSetItem{{"a", false}}},
 		{"folder sub two candidates", dev, []Candidate{{"b", "f", true}, {"a", "f", true}, {"c", "g", true}}, nil, []Subscription{{FolderID: "f"}}, nil, []SkillSetItem{{"a", false}, {"b", false}}},
+		{"invisible candidate inside a subscribed folder is excluded", dev, []Candidate{{"a", "f", true}, {"b", "f", false}}, nil, []Subscription{{FolderID: "f"}}, nil, []SkillSetItem{{"a", false}}},
 		{"sub to invisible out", dev, []Candidate{{"a", "", false}}, nil, []Subscription{{ArtifactID: "a"}}, nil, nil},
 		{"invisible default out", dev, []Candidate{{"a", "", false}}, []Baseline{{"a", groups("dev"), BaselineDefault}}, nil, nil, nil},
 		{"other group out", dev, vis("a"), []Baseline{{"a", groups("ops"), BaselineRequired}}, nil, nil, nil},

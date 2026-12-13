@@ -104,10 +104,13 @@ const (
 )
 
 // FolderState is the persisted shape of a Folder. Policy is nil when the folder has no own policy.
+// Revision is the repository's opaque write counter (compare-and-set key); the folder never
+// changes it.
 type FolderState struct {
 	ID, Slug, Name, Description string
 	Status                      FolderStatus
 	Policy                      *Policy
+	Revision                    int
 	CreatedAt, UpdatedAt        time.Time
 }
 
@@ -184,6 +187,10 @@ func (f *Folder) Policy() Policy {
 	}
 	return f.s.Policy.clone()
 }
+
+// LoadedRevision is the stored revision the folder was rehydrated at (0 for a new one): the
+// repository's compare-and-set key.
+func (f *Folder) LoadedRevision() int { return f.s.Revision }
 
 // HasOwnPolicy reports whether the folder has a policy of its own.
 func (f *Folder) HasOwnPolicy() bool { return f.s.Policy != nil }
