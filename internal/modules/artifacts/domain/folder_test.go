@@ -228,10 +228,10 @@ func TestNULIsRefusedInStoredFolderText(t *testing.T) {
 	}
 	p := DefaultPolicy()
 	p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev", "x\x00"}}
-	if _, err := ParsePolicy(p); code(t, err) != CodeInvalidPolicy {
+	if _, err := ParsePolicy(p); code(t, err) != "invalid_access" {
 		t.Fatalf("policy group: %v", err)
 	}
-	if _, err := ParseBaseline(Baseline{ArtifactID: "a", Access: p.Visibility, Mode: BaselineDefault}); code(t, err) != CodeInvalidPolicy {
+	if _, err := ParseBaseline(Baseline{ArtifactID: "a", Access: p.Visibility, Mode: BaselineDefault}); code(t, err) != "invalid_access" {
 		t.Fatalf("baseline group: %v", err)
 	}
 }

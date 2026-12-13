@@ -115,6 +115,7 @@ func TestCreateServer(t *testing.T) {
 			{"secret on a mode without one", createCmd("gitea", ptr("k")), "invalid_server"},
 			{"blank name", createCmd("gitea", nil, func(f *app.ServerFields) { f.Name = "   " }), "invalid_server"},
 			{"blank group", createCmd("gitea", nil, func(f *app.ServerFields) { f.Access = groups("  ") }), "invalid_access"},
+			{"NUL in a group", createCmd("gitea", nil, func(f *app.ServerFields) { f.Access = groups("dev\x00ops") }), "invalid_access"},
 		}
 		for _, c := range cases {
 			_, err := app.CreateServer(ctx, h.deps, c.cmd)

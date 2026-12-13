@@ -49,19 +49,19 @@ func TestFreeTextWithANULIsRefused(t *testing.T) {
 			e.addFolder(t, "docs", nil)
 			return mustErr(app.EditFolder(ctx, e.deps, app.EditFolderCommand{Principal: admin, Slug: "docs", Name: "n", Description: nul}))
 		}},
-		{"policy group", domain.CodeInvalidPolicy, func(e *env) error {
+		{"policy group", "invalid_access", func(e *env) error {
 			e.addFolder(t, "docs", nil)
 			p := domain.DefaultPolicy()
 			p.Publishers = groupsNUL
 			return mustErr(app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &p}))
 		}},
-		{"policy reviewer group", domain.CodeInvalidPolicy, func(e *env) error {
+		{"policy reviewer group", "invalid_access", func(e *env) error {
 			e.addFolder(t, "docs", nil)
 			p := domain.DefaultPolicy()
 			p.Review, p.Reviewers = domain.ReviewRequired, groupsNUL
 			return mustErr(app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &p}))
 		}},
-		{"baseline group", domain.CodeInvalidPolicy, func(e *env) error {
+		{"baseline group", "invalid_access", func(e *env) error {
 			e.addSkill(t, "alpha", e.addFolder(t, "general", nil))
 			return app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{Principal: admin, Slug: "alpha", Access: groupsNUL, Mode: domain.BaselineDefault})
 		}},

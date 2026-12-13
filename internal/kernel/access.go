@@ -45,7 +45,7 @@ var uuidPattern = regexp.MustCompile(`^(?i:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]
 func IsUserID(s string) bool { return uuidPattern.MatchString(s) }
 
 // ParseAccess validates and normalises access: groups are trimmed and de-duplicated (first
-// occurrence kept) and none may be blank; people are trimmed, lower-cased and de-duplicated, must
+// occurrence kept) and none may be blank or contain a NUL character (Postgres text and jsonb cannot hold one); people are trimmed, lower-cased and de-duplicated, must
 // be UUIDs and at most MaxAccessUsers; at least one group or one person is required. Whether a
 // named person exists is the application's question.
 func ParseAccess(a Access) (Access, error) {
@@ -56,6 +56,9 @@ func ParseAccess(a Access) (Access, error) {
 		groups := make([]string, 0, len(a.Groups))
 		for _, g := range a.Groups {
 			g = JSTrim(g)
+			if strings.ContainsRune(g, 0) {
+				return Access{}, NewDomainError(codeInvalidAccess, "group names must not contain a NUL character")
+			}
 			if !slices.Contains(groups, g) {
 				groups = append(groups, g)
 			}

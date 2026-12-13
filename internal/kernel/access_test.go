@@ -52,6 +52,14 @@ func TestParseAccess(t *testing.T) {
 	wantMsg(t, err, "invalid_access", "unknown access kind")
 }
 
+func TestParseAccessRefusesNUL(t *testing.T) {
+	_, err := kernel.ParseAccess(groupsAccess("dev\x00ops"))
+	wantMsg(t, err, "invalid_access", "group names must not contain a NUL character")
+	// A NUL after trimming is still a NUL; a lone NUL is not blank, so the NUL message wins.
+	_, err = kernel.ParseAccess(groupsAccess(" \x00 "))
+	wantMsg(t, err, "invalid_access", "group names must not contain a NUL character")
+}
+
 func TestAccessEqual(t *testing.T) {
 	if !groupsAccess("a", "b").Equal(groupsAccess("a", "b")) {
 		t.Fatal("same")
