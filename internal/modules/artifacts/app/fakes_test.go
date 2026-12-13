@@ -60,9 +60,10 @@ type seqIDs struct{ n int }
 
 func (s *seqIDs) New() string { s.n++; return fmt.Sprintf("id-%d", s.n) }
 
-type nopBlobs struct{}
+// memBlobs keeps the blobs the repository was given.
+type memBlobs struct{ byHash map[string][]byte }
 
-func (nopBlobs) Get(context.Context, string) ([]byte, error) { return nil, nil }
+func (m *memBlobs) Get(_ context.Context, hash string) ([]byte, error) { return m.byHash[hash], nil }
 
 // write records one repository write.
 type write struct {
@@ -71,8 +72,40 @@ type write struct {
 }
 
 type memArtifacts struct {
-	byID   map[string]*domain.Artifact
-	writes []write
+	byID     map[string]*domain.Artifact
+	versions map[string][]domain.Version // published versions per artifact id, by number
+	blobs    *memBlobs
+	writes   []write
+}
+
+// record remembers the artifact's current version and the blobs written with it.
+func (m *memArtifacts) record(a *domain.Artifact, blobs map[string][]byte) {
+	if cur := a.Current(); cur != nil {
+		vs := m.versions[a.ID()]
+		if len(vs) < cur.Number {
+			m.versions[a.ID()] = append(vs, *cur)
+		}
+	}
+	for h, b := range blobs {
+		m.blobs.byHash[h] = b
+	}
+}
+
+// copyOf is what a database gives: a fresh aggregate loaded from the stored state, so a change the
+// caller makes is lost unless it is saved (and the compare-and-set sees the loaded number).
+func copyOf(a *domain.Artifact) *domain.Artifact {
+	if a == nil {
+		return nil
+	}
+	return domain.RehydrateArtifact(a.State())
+}
+
+func copies(in []*domain.Artifact) []*domain.Artifact {
+	out := make([]*domain.Artifact, len(in))
+	for i, a := range in {
+		out[i] = copyOf(a)
+	}
+	return out
 }
 
 func (m *memArtifacts) all() []*domain.Artifact {
@@ -87,14 +120,14 @@ func (m *memArtifacts) all() []*domain.Artifact {
 func (m *memArtifacts) FindBySlug(_ context.Context, k domain.Kind, slug string) (*domain.Artifact, error) {
 	for _, a := range m.all() {
 		if a.Kind() == k && a.Slug() == slug {
-			return a, nil
+			return copyOf(a), nil
 		}
 	}
 	return nil, nil
 }
 
 func (m *memArtifacts) FindByID(_ context.Context, id string) (*domain.Artifact, error) {
-	return m.byID[id], nil
+	return copyOf(m.byID[id]), nil
 }
 
 func (m *memArtifacts) ListInFolder(_ context.Context, folderID string) ([]*domain.Artifact, error) {
@@ -104,7 +137,7 @@ func (m *memArtifacts) ListInFolder(_ context.Context, folderID string) ([]*doma
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return copies(out), nil
 }
 
 func (m *memArtifacts) ListByKind(_ context.Context, k domain.Kind) ([]*domain.Artifact, error) {
@@ -114,7 +147,7 @@ func (m *memArtifacts) ListByKind(_ context.Context, k domain.Kind) ([]*domain.A
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return copies(out), nil
 }
 
 func (m *memArtifacts) ListPending(context.Context) ([]*domain.Artifact, error) {
@@ -124,37 +157,47 @@ func (m *memArtifacts) ListPending(context.Context) ([]*domain.Artifact, error) 
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return copies(out), nil
 }
 
-func (m *memArtifacts) FindVersion(context.Context, string, int) (*domain.Version, error) {
+func (m *memArtifacts) FindVersion(_ context.Context, id string, number int) (*domain.Version, error) {
+	for _, v := range m.versions[id] {
+		if v.Number == number {
+			return &v, nil
+		}
+	}
 	return nil, nil
 }
 
-func (m *memArtifacts) History(context.Context, string) ([]domain.Version, error) { return nil, nil }
+func (m *memArtifacts) History(_ context.Context, id string) ([]domain.Version, error) {
+	return append([]domain.Version(nil), m.versions[id]...), nil
+}
 
-func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, _ map[string][]byte, eff kernel.Effects) error {
+func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
 	if found, _ := m.FindBySlug(ctx, a.Kind(), a.Slug()); found != nil {
 		return kernel.NewDomainError(domain.CodeExists, "exists")
 	}
-	m.byID[a.ID()] = a
+	m.byID[a.ID()] = copyOf(a)
+	m.record(a, blobs)
 	m.writes = append(m.writes, write{"create " + a.Slug(), eff})
 	return nil
 }
 
-func (m *memArtifacts) Save(_ context.Context, a *domain.Artifact, _ map[string][]byte, eff kernel.Effects) error {
+func (m *memArtifacts) Save(_ context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
 	stored := m.byID[a.ID()]
 	if stored == nil || stored.CurrentNumber() != a.LoadedNumber() || stored.FolderID() != a.LoadedFolderID() {
 		return kernel.NewDomainError(domain.CodeVersionConflict, "stale")
 	}
-	m.byID[a.ID()] = a
+	m.byID[a.ID()] = copyOf(a)
+	m.record(a, blobs)
 	m.writes = append(m.writes, write{"save " + a.Slug(), eff})
 	return nil
 }
 
 type memFolders struct {
-	byID   map[string]*domain.Folder
-	writes []write
+	byID      map[string]*domain.Folder
+	artifacts *memArtifacts // ArchiveWithContents stores the archived artifacts here
+	writes    []write
 }
 
 func (m *memFolders) FindBySlug(_ context.Context, slug string) (*domain.Folder, error) {
@@ -195,6 +238,9 @@ func (m *memFolders) Save(_ context.Context, f *domain.Folder, eff kernel.Effect
 
 func (m *memFolders) ArchiveWithContents(_ context.Context, f *domain.Folder, as []*domain.Artifact, eff kernel.Effects) error {
 	m.byID[f.ID()] = f
+	for _, a := range as {
+		m.artifacts.byID[a.ID()] = copyOf(a)
+	}
 	m.writes = append(m.writes, write{fmt.Sprintf("archive %s with %d", f.Slug(), len(as)), eff})
 	return nil
 }
@@ -266,16 +312,18 @@ type env struct {
 }
 
 func newEnv() *env {
+	blobs := &memBlobs{byHash: map[string][]byte{}}
 	e := &env{
-		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}},
+		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, blobs: blobs},
 		folders:   &memFolders{byID: map[string]*domain.Folder{}},
 		sets: &memSkillSets{
 			baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{},
 			hidden: map[string]map[string]bool{},
 		},
 	}
+	e.folders.artifacts = e.artifacts
 	e.deps = app.Deps{
-		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: nopBlobs{},
+		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0},
 	}
 	return e
@@ -329,5 +377,26 @@ func (e *env) addSkill(t *testing.T, slug string, f *domain.Folder) *domain.Arti
 	}
 	a.PullEvents()
 	e.artifacts.byID[a.ID()] = a
+	e.artifacts.record(a, nil)
 	return a
+}
+
+// skillFiles is the files of a skill whose body is body.
+func skillFiles(slug, body string) []app.FileInput {
+	return []app.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: " + slug + "\ndescription: d\n---\n" + body)}}
+}
+
+// reviewPolicy requires review by the "rev" group; everybody sees and publishes.
+func reviewPolicy() *domain.Policy {
+	p := domain.DefaultPolicy()
+	p.Review = domain.ReviewRequired
+	p.Reviewers = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"rev"}}
+	return &p
+}
+
+// hiddenPolicy is visible to the "dev" group only.
+func hiddenPolicy() *domain.Policy {
+	p := domain.DefaultPolicy()
+	p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"hidden-group"}}
+	return &p
 }

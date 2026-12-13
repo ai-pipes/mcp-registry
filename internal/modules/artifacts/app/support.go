@@ -40,3 +40,50 @@ func loadFolder(ctx context.Context, deps Deps, slug string) (*domain.Folder, er
 	}
 	return f, nil
 }
+
+// visibleArtifact reads an artifact of the kind together with its folder; one the principal may
+// not see is not_found, so a hidden artifact cannot be told from a missing one. With active set,
+// an artifact in an archived folder is refused with archived.
+func visibleArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string, active bool) (*domain.Artifact, *domain.Folder, error) {
+	if _, err := domain.SpecFor(kind); err != nil {
+		return nil, nil, err
+	}
+	a, err := deps.Artifacts.FindBySlug(ctx, kind, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if a == nil {
+		return nil, nil, notFound(string(kind), slug)
+	}
+	f, err := deps.Folders.FindByID(ctx, a.FolderID())
+	if err != nil {
+		return nil, nil, err
+	}
+	if f == nil || !f.Policy().CanSee(actorOf(p)) {
+		return nil, nil, notFound(string(kind), slug)
+	}
+	if active && f.Status() == domain.FolderArchived {
+		return nil, nil, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+	}
+	return a, f, nil
+}
+
+// publishableArtifact is visibleArtifact for a change: the principal must also be allowed to
+// publish into the folder (forbidden, as the folder is visible to them).
+func publishableArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string) (*domain.Artifact, *domain.Folder, error) {
+	a, f, err := visibleArtifact(ctx, deps, p, kind, slug, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !f.Policy().CanPublish(actorOf(p)) {
+		return nil, nil, forbiddenIn(f, "publish")
+	}
+	return a, f, nil
+}
+
+func forbiddenIn(f *domain.Folder, what string) error {
+	return kernel.NewDomainError(domain.CodeForbidden, fmt.Sprintf("you may not %s in folder %q", what, f.Slug()))
+}
+
+// targetOf is the audit target of an artifact: "<kind>/<slug>".
+func targetOf(a *domain.Artifact) string { return string(a.Kind()) + "/" + a.Slug() }

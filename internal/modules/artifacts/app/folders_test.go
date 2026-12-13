@@ -149,8 +149,9 @@ func TestArchiveFolderArchivesArtifacts(t *testing.T) {
 	if err != nil || v.Status != domain.FolderArchived {
 		t.Fatalf("archive: %+v, %v", v, err)
 	}
-	if a1.Status() != domain.StatusArchived || a3.Status() != domain.StatusActive {
-		t.Fatalf("statuses: a1=%s a3=%s", a1.Status(), a3.Status())
+	// the repository holds its own copies: read the stored state
+	if s1, s3 := e.artifacts.byID[a1.ID()].Status(), e.artifacts.byID[a3.ID()].Status(); s1 != domain.StatusArchived || s3 != domain.StatusActive {
+		t.Fatalf("statuses: a1=%s a3=%s", s1, s3)
 	}
 	w := e.folders.writes[0]
 	if w.what != "archive docs with 1" {
@@ -182,7 +183,7 @@ func TestArchiveFolderArchivesArtifacts(t *testing.T) {
 	if w := e.folders.writes[1]; w.eff.Audit[0].Action != "folder.unarchive" || w.eff.Events[0].Type != domain.EventFolderUnarchived {
 		t.Fatalf("write = %+v", w)
 	}
-	if a1.Status() != domain.StatusArchived {
+	if e.artifacts.byID[a1.ID()].Status() != domain.StatusArchived {
 		t.Fatal("unarchiving a folder must not unarchive its artifacts")
 	}
 }

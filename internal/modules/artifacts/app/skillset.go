@@ -62,21 +62,8 @@ func findSkill(ctx context.Context, deps Deps, slug string) (*domain.Artifact, e
 // is not_found, so a hidden skill cannot be told from a missing one. With active set, a skill in
 // an archived folder is refused with archived.
 func visibleSkill(ctx context.Context, deps Deps, p Principal, slug string, active bool) (*domain.Artifact, error) {
-	a, err := findSkill(ctx, deps, slug)
-	if err != nil {
-		return nil, err
-	}
-	f, err := deps.Folders.FindByID(ctx, a.FolderID())
-	if err != nil {
-		return nil, err
-	}
-	if f == nil || !f.Policy().CanSee(actorOf(p)) {
-		return nil, notFound("skill", slug)
-	}
-	if active && f.Status() == domain.FolderArchived {
-		return nil, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
-	}
-	return a, nil
+	a, _, err := visibleArtifact(ctx, deps, p, domain.KindSkill, slug, active)
+	return a, err
 }
 
 // SetBaseline makes a skill part of the skill set of everyone the access allows (admin only).
