@@ -92,7 +92,7 @@ func TestEveryArtifactsEventFromPostgresIsHandledBySearch(t *testing.T) {
 	pool := pgtest.StartMigrated(t)
 	rt := bareRuntime(t)
 	rt.Pool = pool
-	art := newArtifactsWiring(rt)
+	art := newArtifactsWiring(rt, newIdentityWiring(rt))
 	srch := searchWiringOver(rt, searchinfra.NewPgIndex(pool), embedderHandle{Embedder: unitEmbedder{}}, fakeTools{}, art.service)
 	out := &outboxDelivery{pool: pool, handlers: srch.service.EventHandlers(), seen: map[string]bool{}}
 	d := art.deps

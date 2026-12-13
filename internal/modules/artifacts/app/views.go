@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
 
 // VersionView is a version as the interfaces show it. Number is 0 until the version is published.
+// AuthorName is the author's name as identity knows it (nil when it does not); only the queries
+// that say so fill it.
 type VersionView struct {
 	ID           string
 	Number       int
@@ -17,8 +21,12 @@ type VersionView struct {
 	Fields       map[string]any
 	Files        []domain.ManifestEntry
 	AuthorID     string
+	AuthorName   *string
 	Message      *string
 	RestoredFrom *int
+	SourceCommit *string
+	ReviewerID   *string
+	ReviewNote   *string
 	CreatedAt    time.Time
 	PublishedAt  *time.Time
 }
@@ -48,7 +56,8 @@ func toVersionView(v domain.Version) VersionView {
 		ID: v.ID, Number: v.Number, State: v.State, BaseVersion: v.BaseVersion,
 		Name: v.Parsed.Name, Description: v.Parsed.Description, Fields: v.Parsed.Fields,
 		Files: v.Manifest.Entries(), AuthorID: v.AuthorID, Message: v.Message,
-		RestoredFrom: v.RestoredFrom, CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
+		RestoredFrom: v.RestoredFrom, SourceCommit: v.SourceCommit, ReviewerID: v.ReviewerID, ReviewNote: v.ReviewNote,
+		CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
 	}
 }
 
@@ -71,4 +80,31 @@ func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactV
 		v.Pending = versionViewPtr(pending)
 	}
 	return v
+}
+
+// withAuthorNames fills AuthorName of every view with one People.Names call over their author
+// ids; an author identity does not know keeps a nil name.
+func withAuthorNames(ctx context.Context, deps Deps, views ...*VersionView) error {
+	var ids []string
+	for _, v := range views {
+		if v != nil && !slices.Contains(ids, v.AuthorID) {
+			ids = append(ids, v.AuthorID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	names, err := deps.People.Names(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, v := range views {
+		if v == nil {
+			continue
+		}
+		if name, ok := names[v.AuthorID]; ok {
+			v.AuthorName = &name
+		}
+	}
+	return nil
 }

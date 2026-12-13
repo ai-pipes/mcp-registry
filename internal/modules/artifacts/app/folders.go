@@ -93,8 +93,21 @@ func SetFolderPolicy(ctx context.Context, deps Deps, cmd SetFolderPolicyCommand)
 		if cmd.Policy == nil {
 			return f.ClearPolicy(now), nil
 		}
-		return f.SetPolicy(*cmd.Policy, now)
+		var stored []kernel.Access
+		if f.HasOwnPolicy() {
+			stored = policyAccesses(f.Policy())
+		}
+		changed, err := f.SetPolicy(*cmd.Policy, now)
+		if err != nil || !changed {
+			return changed, err
+		}
+		return true, checkPeople(ctx, deps, stored, policyAccesses(f.Policy()))
 	})
+}
+
+// policyAccesses is the three accesses of a policy, in the order the policy lists them.
+func policyAccesses(p domain.Policy) []kernel.Access {
+	return []kernel.Access{p.Visibility, p.Publishers, p.Reviewers}
 }
 
 // UnarchiveFolder makes a folder active again (admin only); its artifacts stay archived.
@@ -104,10 +117,15 @@ func UnarchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderV
 	})
 }
 
-// ArchiveFolder archives a folder and, in the same write, its active artifacts (admin only).
+// ArchiveFolder archives a folder and, in the same write, its active artifacts (admin only). The
+// default folder cannot be archived: an artifact created without a folder goes there.
 func ArchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderView, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
 		return FolderView{}, err
+	}
+	if cmd.Slug == defaultFolderSlug {
+		return FolderView{}, kernel.NewDomainError(domain.CodeInvalidFolder,
+			fmt.Sprintf("the default folder %q cannot be archived", defaultFolderSlug))
 	}
 	f, err := loadFolder(ctx, deps, cmd.Slug)
 	if err != nil {

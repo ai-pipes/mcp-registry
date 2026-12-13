@@ -16,7 +16,11 @@ func GetArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, 
 	if err != nil {
 		return ArtifactView{}, err
 	}
-	return toArtifactView(a, f, p), nil
+	v := toArtifactView(a, f, p)
+	if err := withAuthorNames(ctx, deps, v.Current, v.Pending); err != nil {
+		return ArtifactView{}, err
+	}
+	return v, nil
 }
 
 // ListArtifacts lists the artifacts of a kind the principal may see, in one folder or (folderSlug
@@ -94,6 +98,13 @@ func History(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug
 		}
 	}
 	slices.SortFunc(out, func(x, y VersionView) int { return y.Number - x.Number })
+	views := make([]*VersionView, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	if err := withAuthorNames(ctx, deps, views...); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -158,6 +169,13 @@ func PendingReviews(ctx context.Context, deps Deps, p Principal) ([]ReviewItem, 
 	slices.SortFunc(out, func(x, y ReviewItem) int {
 		return strings.Compare(string(x.Artifact.Kind)+"/"+x.Artifact.Slug, string(y.Artifact.Kind)+"/"+y.Artifact.Slug)
 	})
+	var views []*VersionView
+	for i := range out {
+		views = append(views, out[i].Artifact.Current, out[i].Artifact.Pending, &out[i].Pending)
+	}
+	if err := withAuthorNames(ctx, deps, views...); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

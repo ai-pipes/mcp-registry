@@ -75,6 +75,19 @@ func SetBaseline(ctx context.Context, deps Deps, cmd SetBaselineCommand) error {
 	if err != nil {
 		return err
 	}
+	baselines, err := deps.SkillSets.Baselines(ctx)
+	if err != nil {
+		return err
+	}
+	var stored []kernel.Access
+	for _, x := range baselines {
+		if x.ArtifactID == a.ID() {
+			stored = append(stored, x.Access)
+		}
+	}
+	if err := checkPeople(ctx, deps, stored, []kernel.Access{b.Access}); err != nil {
+		return err
+	}
 	return deps.SkillSets.PutBaseline(ctx, b, []kernel.AuditEntry{auditOf(cmd.Principal, "skillset.baseline_set", a.Slug(), nil)})
 }
 

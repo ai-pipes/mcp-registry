@@ -143,6 +143,14 @@ func (folders) ArchiveWithContents(context.Context, *domain.Folder, []*domain.Ar
 	return nil
 }
 
+// people knows nobody: every named person is unknown, every author nameless.
+type people struct{}
+
+func (people) Existing(context.Context, []string) ([]string, error) { return []string{}, nil }
+func (people) Names(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 func newDeps(t *testing.T) artifacts.Deps {
 	t.Helper()
 	f, err := domain.NewFolder(domain.NewFolderParams{ID: "f", Slug: "general", Name: "General", Description: "g", Now: t0})
@@ -153,6 +161,6 @@ func newDeps(t *testing.T) artifacts.Deps {
 	r := &repo{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, blobs: b}
 	return artifacts.Deps{
 		Artifacts: r, Folders: folders{f}, Blobs: b, Hasher: hasher{}, Decoder: decoder{},
-		IDs: &ids{}, Clock: kernel.FixedClock{T: t0},
+		IDs: &ids{}, Clock: kernel.FixedClock{T: t0}, People: people{},
 	}
 }

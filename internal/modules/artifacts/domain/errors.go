@@ -25,6 +25,9 @@ const (
 	CodeNoPending          = "no_pending"
 	CodeUnknownKind        = "unknown_kind"
 	CodeInvalidInput       = "invalid_input"
+	// CodeInvalidAccess is an access kernel.ParseAccess refuses, or one that names a person
+	// identity does not know (the application's check).
+	CodeInvalidAccess = "invalid_access"
 )
 
 // newError is the module's refusal: a kernel.DomainError (kernel.AsDomainError finds it).

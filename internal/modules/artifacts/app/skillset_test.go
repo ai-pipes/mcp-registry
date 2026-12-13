@@ -228,3 +228,37 @@ func TestSkillSetForOnlyTakesSkills(t *testing.T) {
 		t.Fatalf("set = %v", g)
 	}
 }
+
+func TestSetBaselineChecksNamedPeople(t *testing.T) {
+	e := newEnv()
+	s := e.addSkill(t, "s", e.addFolder(t, "open", nil))
+	e.people.names[u2] = "Two"
+	ctx := context.Background()
+	set := func(users ...string) error {
+		return app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{
+			Principal: admin, Slug: "s", Mode: domain.BaselineDefault,
+			Access: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}, Users: users},
+		})
+	}
+
+	if err := set(u1); code(t, err) != domain.CodeInvalidAccess || err.Error() != "unknown user "+u1 {
+		t.Fatalf("unknown person: %v", err)
+	}
+	if len(e.sets.baselines) != 0 || len(e.sets.audits) != 0 {
+		t.Fatalf("a refused baseline was written: %+v", e.sets.baselines)
+	}
+
+	e.people.names[u1] = "One"
+	if err := set(u1); err != nil || len(e.sets.baselines[s.ID()].Access.Users) != 1 {
+		t.Fatalf("known person: %v, %+v", err, e.sets.baselines)
+	}
+
+	delete(e.people.names, u1)
+	e.people.existingCalls = nil
+	if err := set(u1); err != nil || len(e.sets.audits) != 2 {
+		t.Fatalf("kept person: %v, audits %d", err, len(e.sets.audits))
+	}
+	if len(e.people.existingCalls) != 0 {
+		t.Fatalf("looked up %v", e.people.existingCalls)
+	}
+}

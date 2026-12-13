@@ -336,6 +336,12 @@ func (s *Service) ExistingUsers(ctx context.Context, ids []string) ([]string, er
 	return app.ExistingUsers(ctx, s.d, ids)
 }
 
+// UserNames maps the ids that name a stored person or service account (disabled ones too) to their
+// names, in one read; unknown ids (and ids that are not UUIDs) are absent.
+func (s *Service) UserNames(ctx context.Context, ids []string) (map[string]string, error) {
+	return app.UserNames(ctx, s.d, ids)
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an
 // admin's behalf without a session, such as scheduled catalog sync.
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {

@@ -156,8 +156,8 @@ func TestCreateArtifactSource(t *testing.T) {
 	if _, err := app.CreateArtifact(ctx, e.deps, cmd("lonely-commit", nil, &commit)); code(t, err) != domain.CodeInvalidSource {
 		t.Fatal("commit without source accepted")
 	}
-	if _, err := app.CreateArtifact(ctx, e.deps, cmd("imported", good, &commit)); err != nil {
-		t.Fatal(err)
+	if v, err := app.CreateArtifact(ctx, e.deps, cmd("imported", good, &commit)); err != nil || v.SourceCommit == nil || *v.SourceCommit != commit {
+		t.Fatalf("imported: %+v, %v", v, err)
 	}
 	imported, _ := e.artifacts.FindBySlug(ctx, domain.KindSkill, "imported")
 	if s := imported.Source(); s == nil || s.Repo != "o/r" || s.SyncedVersion != 1 {

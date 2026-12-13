@@ -82,6 +82,15 @@ type FrontmatterDecoder interface {
 	Decode(yamlText string) (map[string]any, error)
 }
 
+// People answers questions about the people (and service accounts) identity stores, by user id.
+// Existing returns the subset of ids that name one (any order), for an access that grants by
+// name; Names maps the ids of the known ones to their names (unknown ids absent). An unexpected
+// failure is the error.
+type People interface {
+	Existing(ctx context.Context, ids []string) ([]string, error)
+	Names(ctx context.Context, ids []string) (map[string]string, error)
+}
+
 // IDs makes new unique ids.
 type IDs interface{ New() string }
 
@@ -95,4 +104,5 @@ type Deps struct {
 	Decoder   FrontmatterDecoder
 	IDs       IDs
 	Clock     kernel.Clock
+	People    People
 }

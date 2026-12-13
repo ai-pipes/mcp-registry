@@ -365,11 +365,41 @@ func (m *memSkillSets) SetHidden(_ context.Context, u, id string, hidden bool) e
 	return nil
 }
 
+// memPeople is identity's people: id → name. It records every lookup.
+type memPeople struct {
+	names         map[string]string
+	existingCalls [][]string
+	namesCalls    [][]string
+}
+
+func (m *memPeople) Existing(_ context.Context, ids []string) ([]string, error) {
+	m.existingCalls = append(m.existingCalls, ids)
+	out := []string{}
+	for _, id := range ids {
+		if _, ok := m.names[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (m *memPeople) Names(_ context.Context, ids []string) (map[string]string, error) {
+	m.namesCalls = append(m.namesCalls, ids)
+	out := map[string]string{}
+	for _, id := range ids {
+		if n, ok := m.names[id]; ok {
+			out[id] = n
+		}
+	}
+	return out, nil
+}
+
 type env struct {
 	deps      app.Deps
 	artifacts *memArtifacts
 	folders   *memFolders
 	sets      *memSkillSets
+	people    *memPeople
 }
 
 func newEnv() *env {
@@ -381,11 +411,12 @@ func newEnv() *env {
 			baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{},
 			hidden: map[string]map[string]bool{},
 		},
+		people: &memPeople{names: map[string]string{}},
 	}
 	e.folders.artifacts = e.artifacts
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
-		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0},
+		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
 	}
 	return e
 }

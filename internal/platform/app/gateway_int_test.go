@@ -529,7 +529,7 @@ func buildWithHold(hold *holdConnections) func(Runtime) []Module {
 		stores := coninfra.NewPg(rt.Pool)
 		hold.ConnectionStore = stores.Connections
 		con := connectionsWiringOver(rt, id, cat, hold, stores.Pending)
-		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt)))
+		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt, id)))
 		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module(), catalogEventsDiscarded()}
 	}
 }
@@ -565,7 +565,7 @@ func buildWithServerHold(hold *holdServerRead) func(Runtime) []Module {
 		repos.Servers = hold
 		cat := catalogWiringOver(rt, id, repos, upstream.New(upstream.Options{}))
 		con := newConnectionsWiring(rt, id, cat)
-		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt)))
+		gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt, id)))
 		return []Module{id.module(), platformModule(rt, id), cat.module(), con.module(), gw.module(), catalogEventsDiscarded()}
 	}
 }

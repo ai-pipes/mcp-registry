@@ -227,7 +227,7 @@ func newWirings(rt Runtime) wirings {
 	id := newIdentityWiring(rt)
 	cat := newCatalogWiring(rt, id)
 	con := newConnectionsWiring(rt, id, cat)
-	art := newArtifactsWiring(rt)
+	art := newArtifactsWiring(rt, id)
 	srch := newSearchWiring(rt, cat, art)
 	gw := newGatewayWiring(rt, id, cat, con, srch)
 	keys := newKeysWiring(rt, cat, con)

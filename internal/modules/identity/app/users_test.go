@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -333,4 +334,26 @@ func TestRekeyUserKeepsTheTokensWorking(t *testing.T) {
 
 func (g goneDirectory) Unlink(context.Context, string, []kernel.AuditEntry) (bool, error) {
 	return false, g.err
+}
+
+// UserNames maps the ids of stored people and service accounts (disabled ones too) to their names;
+// unknown ids are absent, and no ids read nothing.
+func TestUserNames(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{ID: "ann", Name: "Ann"})
+	f.seed(domain.User{ID: "bot", Name: "Build bot", Kind: domain.KindService, Disabled: true})
+	got, err := app.UserNames(ctx, f.Deps, []string{"ann", "ghost", "bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"ann": "Ann", "bot": "Build bot"}; !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	f.Deps.Users = faultyUsers{f.Deps.Users, faults{"users.FindByIDs": true}}
+	if got, err := app.UserNames(ctx, f.Deps, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("no ids: %v %v", got, err)
+	}
+	if _, err := app.UserNames(ctx, f.Deps, []string{"ann"}); !errors.Is(err, errBoom) {
+		t.Fatalf("failure: %v", err)
+	}
 }

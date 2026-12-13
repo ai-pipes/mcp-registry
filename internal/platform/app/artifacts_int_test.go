@@ -6,8 +6,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	artapp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
+	artdomain "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 	artinfra "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
@@ -94,5 +96,53 @@ func TestArtifactsRunOnPostgresAndReachSearch(t *testing.T) {
 		if queryInt(t, url, auditActionCount, action) == 0 {
 			t.Errorf("no %s in the audit log", action)
 		}
+	}
+}
+
+// Over Postgres the artifacts module asks identity about people: a policy naming an unknown person
+// is refused, a stored one is accepted, a version carries its author's name, and the default
+// folder stays active.
+func TestArtifactsAskIdentityAboutPeople(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.StartMigrated(t)
+	rt := bareRuntime(t)
+	rt.Pool = pool
+	art := newArtifactsWiring(rt, newIdentityWiring(rt))
+	var ann string
+	if err := pool.QueryRow(ctx, `insert into identity.users (oidc_sub, name, role) values ('ann', 'Ann', 'member') returning id::text`).Scan(&ann); err != nil {
+		t.Fatal(err)
+	}
+	admin := identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleAdmin, Groups: []string{}}
+	if _, err := artapp.CreateFolder(ctx, art.deps, artapp.CreateFolderCommand{Principal: admin, Slug: "team", Name: "Team", Description: "team skills"}); err != nil {
+		t.Fatal(err)
+	}
+	policy := artdomain.DefaultPolicy()
+	set := func(user string) error {
+		policy.Visibility = kernel.Access{Kind: kernel.AccessGroups, Users: []string{user}}
+		_, err := artapp.SetFolderPolicy(ctx, art.deps, artapp.SetFolderPolicyCommand{Principal: admin, Slug: "team", Policy: &policy})
+		return err
+	}
+	unknown := "00000000-0000-4000-8000-0000000000ff"
+	if err := set(unknown); err == nil || err.Error() != "unknown user "+unknown {
+		t.Fatalf("unknown person: %v", err)
+	}
+	if err := set(ann); err != nil {
+		t.Fatalf("stored person: %v", err)
+	}
+
+	p := identity.Principal{UserID: ann, Role: identity.RoleMember, Groups: []string{}}
+	if _, err := art.service.CreateArtifact(ctx, artapp.CreateArtifactCommand{
+		Principal: p, Kind: artifacts.KindSkill, Slug: "notes", FolderSlug: "team",
+		Files: []artapp.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: notes\ndescription: takes notes\n---\nbody")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := artapp.GetArtifact(ctx, art.deps, p, artifacts.KindSkill, "notes")
+	if err != nil || v.Current == nil || v.Current.AuthorName == nil || *v.Current.AuthorName != "Ann" {
+		t.Fatalf("author name: %+v, %v", v.Current, err)
+	}
+
+	if _, err := artapp.ArchiveFolder(ctx, art.deps, artapp.FolderCommand{Principal: admin, Slug: "general"}); err == nil {
+		t.Fatal("the default folder was archived")
 	}
 }

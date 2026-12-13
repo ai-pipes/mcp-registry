@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -231,5 +232,66 @@ func TestPendingReviewsExcludesOwnVersions(t *testing.T) {
 	selfAdmin.UserID = "rev"
 	if all, _ := app.PendingReviews(ctx, e.deps, selfAdmin); len(all) != 2 {
 		t.Fatalf("an admin sees their own pending versions too: %d", len(all))
+	}
+}
+
+func TestProviderOwnedPersonIgnoresGrantsByName(t *testing.T) {
+	e := newEnv()
+	named := domain.DefaultPolicy()
+	named.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"x"}, Users: []string{u1}}
+	e.addSkill(t, "alpha", e.addFolder(t, "docs", &named))
+	p := app.Principal{UserID: u1, Role: identity.RoleMember, Groups: []string{"y"}, ProviderOwned: true}
+	if _, err := app.GetArtifact(context.Background(), e.deps, p, domain.KindSkill, "alpha"); code(t, err) != domain.CodeNotFound {
+		t.Fatalf("provider-owned: %v", err)
+	}
+	p.ProviderOwned = false
+	if _, err := app.GetArtifact(context.Background(), e.deps, p, domain.KindSkill, "alpha"); err != nil {
+		t.Fatalf("local: %v", err)
+	}
+}
+
+func TestViewsCarryAuthorNames(t *testing.T) {
+	e := newEnv()
+	e.addFolder(t, "general", nil)
+	e.people.names["author"] = "Ann"
+	create(t, e, author, "", "alpha")
+	create(t, e, member, "", "beta")
+	ctx := context.Background()
+
+	h, err := app.History(ctx, e.deps, member, domain.KindSkill, "alpha")
+	if err != nil || len(h) != 1 || h[0].AuthorName == nil || *h[0].AuthorName != "Ann" {
+		t.Fatalf("known author: %+v, %v", h, err)
+	}
+	if len(e.people.namesCalls) != 1 {
+		t.Fatalf("names calls = %v", e.people.namesCalls)
+	}
+	if h, err := app.History(ctx, e.deps, member, domain.KindSkill, "beta"); err != nil || len(h) != 1 || h[0].AuthorName != nil {
+		t.Fatalf("unknown author: %+v, %v", h, err)
+	}
+
+	if _, err := app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "general", Policy: reviewPolicy()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SubmitVersion(ctx, e.deps, app.SubmitVersionCommand{
+		Principal: member, Kind: domain.KindSkill, Slug: "alpha", BaseVersion: 1, Files: skillFiles("alpha", "v2"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.people.names["member"] = "Max"
+	e.people.namesCalls = nil
+	v, err := app.GetArtifact(ctx, e.deps, reviewer, domain.KindSkill, "alpha")
+	if err != nil || *v.Current.AuthorName != "Ann" || *v.Pending.AuthorName != "Max" || len(e.people.namesCalls) != 1 {
+		t.Fatalf("artifact: %+v, %v, calls %v", v, err, e.people.namesCalls)
+	}
+	e.people.namesCalls = nil
+	items, err := app.PendingReviews(ctx, e.deps, reviewer)
+	if err != nil || len(items) != 1 || *items[0].Pending.AuthorName != "Max" ||
+		*items[0].Artifact.Current.AuthorName != "Ann" || *items[0].Artifact.Pending.AuthorName != "Max" || len(e.people.namesCalls) != 1 {
+		t.Fatalf("reviews: %+v, %v, calls %v", items, err, e.people.namesCalls)
+	}
+
+	approved, err := app.ApproveVersion(ctx, e.deps, app.ReviewCommand{Principal: reviewer, Kind: domain.KindSkill, Slug: "alpha", VersionID: v.Pending.ID, Note: str("ok")})
+	if err != nil || approved.ReviewerID == nil || *approved.ReviewerID != "rev" || approved.ReviewNote == nil || *approved.ReviewNote != "ok" {
+		t.Fatalf("approved view: %+v, %v", approved, err)
 	}
 }

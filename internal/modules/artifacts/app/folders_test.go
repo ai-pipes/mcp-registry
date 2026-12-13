@@ -187,3 +187,64 @@ func TestArchiveFolderArchivesArtifacts(t *testing.T) {
 		t.Fatal("unarchiving a folder must not unarchive its artifacts")
 	}
 }
+
+const (
+	u1 = "00000000-0000-4000-8000-000000000001"
+	u2 = "00000000-0000-4000-8000-000000000002"
+)
+
+func TestSetFolderPolicyChecksNamedPeople(t *testing.T) {
+	e := newEnv()
+	f := e.addFolder(t, "docs", nil)
+	e.people.names[u2] = "Two"
+	ctx := context.Background()
+	named := domain.DefaultPolicy()
+	named.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}, Users: []string{u1}}
+
+	err := mustErr(app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &named}))
+	if code(t, err) != domain.CodeInvalidAccess || err.Error() != "unknown user "+u1 {
+		t.Fatalf("unknown person: %v", err)
+	}
+	if e.folders.byID[f.ID()].HasOwnPolicy() || len(e.folders.writes) != 0 {
+		t.Fatalf("a refused policy was written: %+v", e.folders.writes)
+	}
+
+	e.people.names[u1] = "One"
+	if v, err := app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &named}); err != nil || !v.OwnPolicy {
+		t.Fatalf("known person: %+v, %v", v, err)
+	}
+
+	// u1 is granted already: an edit that keeps them and names nobody new does not look anybody up.
+	delete(e.people.names, u1)
+	e.people.existingCalls = nil
+	named.Publishers = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}}
+	if _, err := app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &named}); err != nil || len(e.folders.writes) != 2 {
+		t.Fatalf("kept person: %v, writes %d", err, len(e.folders.writes))
+	}
+	if len(e.people.existingCalls) != 0 {
+		t.Fatalf("looked up %v", e.people.existingCalls)
+	}
+
+	// A person named in any stored access counts as granted; only new ones are looked up, in one call.
+	named.Reviewers = kernel.Access{Kind: kernel.AccessGroups, Users: []string{u2, u1}}
+	named.Review = domain.ReviewRequired
+	if _, err := app.SetFolderPolicy(ctx, e.deps, app.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &named}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.people.existingCalls) != 1 || len(e.people.existingCalls[0]) != 1 || e.people.existingCalls[0][0] != u2 {
+		t.Fatalf("looked up %v", e.people.existingCalls)
+	}
+}
+
+func TestTheDefaultFolderCannotBeArchived(t *testing.T) {
+	e := newEnv()
+	f := e.addFolder(t, "general", nil)
+	s := e.addSkill(t, "alpha", f)
+	err := mustErr(app.ArchiveFolder(context.Background(), e.deps, app.FolderCommand{Principal: admin, Slug: "general"}))
+	if code(t, err) != domain.CodeInvalidFolder || err.Error() != `the default folder "general" cannot be archived` {
+		t.Fatalf("archive general: %v", err)
+	}
+	if e.folders.byID[f.ID()].Status() != domain.FolderActive || e.artifacts.byID[s.ID()].Status() != domain.StatusActive || len(e.folders.writes) != 0 {
+		t.Fatalf("the refusal wrote: %+v", e.folders.writes)
+	}
+}
