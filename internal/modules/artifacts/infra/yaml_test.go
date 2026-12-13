@@ -1,0 +1,88 @@
+package infra_test
+
+import (
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
+)
+
+func TestYAMLDecoder(t *testing.T) {
+	cases := []struct {
+		name, in string
+		want     map[string]any
+	}{
+		{"flat", "name: x\ntools: [Read, Grep]", map[string]any{"name": "x", "tools": []any{"Read", "Grep"}}},
+		{"timestamp stays text", "date: 2026-01-02", map[string]any{"date": "2026-01-02"}},
+		{"nested", "meta:\n  a: 1\n  b: true", map[string]any{"meta": map[string]any{"a": 1, "b": true}}},
+		{"scalars", "n: null\nf: 1.5\ni: 7\ns: 'x'", map[string]any{"n": nil, "f": 1.5, "i": 7, "s": "x"}},
+		{"alias", "a: &x [1, 2]\nb: *x", map[string]any{"a": []any{1, 2}, "b": []any{1, 2}}},
+		{"empty", "", nil},
+		{"comment only", "# c", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := infra.YAMLDecoder{}.Decode(tc.in)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestYAMLDecoderErrors(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"non-string key", "1: x", "line 1: keys must be strings"},
+		{"not a mapping", "- a", "line 1: frontmatter must be a mapping"},
+		{"duplicate key", "name: a\nname: b", "line 2: duplicate key"},
+		{"syntax", "a: [x", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := infra.YAMLDecoder{}.Decode(tc.in)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if tc.want != "" && err.Error() != tc.want {
+				t.Fatalf("got %q, want %q", err.Error(), tc.want)
+			}
+		})
+	}
+}
+
+func TestYAMLDecoderErrorsCarryNoContent(t *testing.T) {
+	shape := regexp.MustCompile(`^(line \d+(: [a-z ]+)?|syntax error)$`)
+	for _, in := range []string{"name: secret-a\nname: secret-b", "secret: [unclosed", "- secret-item", "secret-key: 1\n? [secret]\n: 2"} {
+		_, err := infra.YAMLDecoder{}.Decode(in)
+		if err == nil {
+			t.Fatalf("%q: expected an error", in)
+		}
+		if !shape.MatchString(err.Error()) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: error %q leaks content or has the wrong shape", in, err.Error())
+		}
+	}
+}
+
+func TestYAMLDecoderStopsAnAliasBomb(t *testing.T) {
+	// Nine levels, each a list of nine references to the level below: 9^9 nodes once expanded.
+	doc := "a0: &a0 [x, x, x, x, x, x, x, x, x]\n"
+	for i := 1; i <= 9; i++ {
+		prev := "*a" + strconv.Itoa(i-1)
+		doc += "a" + strconv.Itoa(i) + ": &a" + strconv.Itoa(i) + " [" + strings.TrimSuffix(strings.Repeat(prev+", ", 9), ", ") + "]\n"
+	}
+	start := time.Now()
+	_, err := infra.YAMLDecoder{}.Decode(doc)
+	if err == nil || !strings.HasSuffix(err.Error(), "too many aliases") {
+		t.Fatalf("got %v, want too many aliases", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("took %s", time.Since(start))
+	}
+}

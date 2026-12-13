@@ -168,6 +168,8 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"deps-only-in-infra (x/text in another module's infra)", "embedder-libs-other-infra-xtext", "catalog-infra", "golang.org/x/text/unicode/norm"},
 	{"deps-only-in-infra (x/term is the composition's, not even infra's)", "deps-only-in-infra-term", "catalog-infra", "golang.org/x/term"},
 	// The JSON Schema library is gateway/infra's alone: not an app layer, not another module's infra.
+	{"deps-only-in-infra (YAML library)", "deps-only-in-infra-yaml", "catalog-app", "go.yaml.in/yaml/v3"},
+	{"deps-only-in-infra (YAML library in another module's infra)", "yaml-other-infra", "catalog-infra", "go.yaml.in/yaml/v3"},
 	{"deps-only-in-infra (JSON Schema library)", "deps-only-in-infra-jsonschema", "catalog-app", "github.com/santhosh-tekuri/jsonschema/v6"},
 	{"deps-only-in-infra (JSON Schema library in another module's infra)", "jsonschema-other-infra", "catalog-infra", "github.com/santhosh-tekuri/jsonschema/v6"},
 	{"modules-via-index", "modules-via-index", "gateway-infra", modPath + "modules/catalog/domain"},
@@ -351,6 +353,7 @@ func TestDepguardDeniesTheEmbedderLibraries(t *testing.T) {
 		{"deps-only-in-infra-depguard-tokenizers", "github.com/daulet/tokenizers"},
 		{"deps-only-in-infra-depguard-xtext", "golang.org/x/text/unicode/norm"},
 		{"deps-only-in-infra-depguard-jsonschema", "github.com/santhosh-tekuri/jsonschema/v6"},
+		{"deps-only-in-infra-depguard-yaml", "go.yaml.in/yaml/v3"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) { depguardDenies(t, tc.fixture, tc.pkg) })
 	}

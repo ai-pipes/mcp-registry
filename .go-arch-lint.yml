@@ -16,7 +16,8 @@
 #   deps-only-in-infra      pgx, go-oidc and x/oauth2 only in infra (and platform); the MCP SDK also
 #                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform); the local embedder's
 #                           libraries (onnx, daulet-tokenizers, x-text) only in search/infra (and
-#                           platform), not in another module's infra
+#                           platform), not in another module's infra; the YAML library (frontmatter)
+#                           only in artifacts/infra (and platform)
 #   modules-via-index       another module is imported only by its root package; a module's http
 #                           layer may also import its OWN root (the session guards, the principal),
 #                           which does not make a cycle: a root never imports its http or infra
@@ -119,6 +120,9 @@ vendors:
     in:
       - github.com/santhosh-tekuri/jsonschema/v6
       - github.com/santhosh-tekuri/jsonschema/v6/**
+  # The YAML library that decodes frontmatter: artifacts-infra only.
+  yaml:
+    in: go.yaml.in/yaml/v3
   testcontainers:
     in: github.com/testcontainers/**
   # The Prometheus client (and its own modules): platform-metrics only. depguard holds the
@@ -242,6 +246,8 @@ components:
     in: internal/modules/artifacts/domain/**
   artifacts-app:
     in: internal/modules/artifacts/app/**
+  artifacts-infra:
+    in: internal/modules/artifacts/infra/**
   connections-root:
     in: internal/modules/connections
   connections-domain:
@@ -517,6 +523,19 @@ deps:
       - artifacts-app
       - artifacts-domain
       - identity-root
+  artifacts-infra:
+    mayDependOn:
+      - artifacts-infra
+      - artifacts-domain
+      - artifacts-app
+      - identity-root
+      - platform-outbox
+      - platform-auditlog
+      - platform-db
+      - platform-pgtest
+    canUse:
+      - pgx
+      - yaml
   connections-root:
     mayDependOn:
       - connections-root
