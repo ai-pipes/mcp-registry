@@ -12,7 +12,8 @@ import (
 
 // ErrArtifactUnreadable wraps what the artifact source answers for an artifact whose content it
 // cannot read (a missing blob, a broken entry file): retrying does not help, so the event
-// handlers and ReindexArtifacts skip it (MsgArtifactSkipped) instead of failing.
+// handlers and ReindexArtifacts remove its document and skip it (MsgArtifactSkipped) instead of
+// failing.
 var ErrArtifactUnreadable = errors.New("search: the artifact's content cannot be read")
 
 // MsgArtifactSkipped is the warning logged for an artifact skipped because its content cannot be
@@ -57,10 +58,15 @@ func IndexArtifact(ctx context.Context, d Deps, id string) error {
 	return d.Index.UpsertArtifact(ctx, doc)
 }
 
-// skipUnreadable turns ErrArtifactUnreadable into a logged skip; other errors pass.
-func skipUnreadable(d Deps, id string, err error) error {
+// skipUnreadable turns ErrArtifactUnreadable into a removal of the artifact's document and a
+// logged skip; other errors pass. The safe failure is "not searchable": a row left in place would
+// keep its old folder (after a move) and its old text. An error of the removal is returned.
+func skipUnreadable(ctx context.Context, d Deps, id string, err error) error {
 	if !errors.Is(err, ErrArtifactUnreadable) {
 		return err
+	}
+	if rerr := d.Index.RemoveArtifacts(ctx, []string{id}); rerr != nil {
+		return rerr
 	}
 	if d.Logger != nil {
 		d.Logger.Warn(MsgArtifactSkipped, "artifact", id, "err", kernel.ErrorLabel(err))
@@ -70,7 +76,7 @@ func skipUnreadable(d Deps, id string, err error) error {
 
 // ReindexArtifacts rebuilds the artifact documents: IndexArtifact for every id the source lists
 // and every id the index holds (so the documents of artifacts no longer indexable go), one after
-// the other. An artifact whose content cannot be read is skipped and logged; any other failure
+// the other. An artifact whose content cannot be read loses its document and is logged; any other failure
 // (the embedder included) does not stop the run either, and the first one is returned at the
 // end. A cancelled context stops it at once. It returns the number of artifact documents
 // afterwards.
@@ -83,15 +89,19 @@ func ReindexArtifacts(ctx context.Context, d Deps) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	listed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		listed[id] = true
+	}
 	all := slices.Clone(ids)
 	for _, id := range indexed {
-		if !slices.Contains(ids, id) {
+		if !listed[id] {
 			all = append(all, id)
 		}
 	}
 	var first error
 	for _, id := range all {
-		if err := skipUnreadable(d, id, IndexArtifact(ctx, d, id)); err != nil {
+		if err := skipUnreadable(ctx, d, id, IndexArtifact(ctx, d, id)); err != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
 			}

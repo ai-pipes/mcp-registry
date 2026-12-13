@@ -93,7 +93,7 @@ func (s *Service) SearchArtifacts(ctx context.Context, query string, limit int, 
 
 // ReindexArtifacts rebuilds the artifact documents and drops those of artifacts no longer
 // indexable; it returns the number of artifact documents afterwards. An artifact whose content
-// cannot be read is skipped and logged; an embedder failure does not stop the run (the first error
+// cannot be read loses its document and is logged; an embedder failure does not stop the run (the first error
 // is returned at the end).
 func (s *Service) ReindexArtifacts(ctx context.Context) (int, error) {
 	return app.ReindexArtifacts(ctx, s.d)

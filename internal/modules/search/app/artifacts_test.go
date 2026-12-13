@@ -35,9 +35,7 @@ func TestIndexArtifactWritesTheCurrentVersion(t *testing.T) {
 		t.Fatal("no document")
 	}
 	want := app.ArtifactDocument{ID: artA, Kind: "skill", FolderID: "f1", Name: "deploy-docker", Description: "deploy services", Body: "deploy with docker compose"}
-	got := doc
-	got.Embedding = nil
-	if got.ID != want.ID || got.Kind != want.Kind || got.FolderID != want.FolderID || got.Name != want.Name || got.Description != want.Description || got.Body != want.Body {
+	if got := doc; got.ID != want.ID || got.Kind != want.Kind || got.FolderID != want.FolderID || got.Name != want.Name || got.Description != want.Description || got.Body != want.Body {
 		t.Fatalf("document = %+v, want %+v", got, want)
 	}
 	passage := domain.BuildArtifactPassage("deploy-docker", "deploy services", "deploy with docker compose")
@@ -242,13 +240,18 @@ func TestArtifactEventsBringTheDocumentInLineWithTheSource(t *testing.T) {
 // and logged with its id; retrying would not fix it. An infrastructure error is still returned.
 func TestArtifactEventOfAnUnreadableArtifactIsSkippedAndLogged(t *testing.T) {
 	w := newWorld(t)
-	h := app.EventHandlers(w.d)[artifacts.EventVersionPublished]
+	h := app.EventHandlers(w.d)[artifacts.EventMoved]
+	w.seedArtifact(artA, true) // its row still names the folder it left
 	w.art.errFor[artA] = unreadable
 	if err := h(ctx, map[string]any{"artifactId": artA, "kind": "skill", "slug": "a"}); err != nil {
 		t.Fatalf("err = %v", err)
 	}
 	if len(w.log.logs) != 1 || w.log.logs[0].msg != app.MsgArtifactSkipped || !slices.Contains(w.log.logs[0].args, any(artA)) {
 		t.Fatalf("logs = %+v", w.log.logs)
+	}
+	// Fix round 1: the safe failure is "not searchable", so a stale row (old folder) is removed.
+	if _, ok := w.artifact(artA); ok {
+		t.Fatal("the row of an unreadable artifact stays, with its old folder")
 	}
 	for _, a := range w.log.logs[0].args {
 		if s, ok := a.(string); ok && strings.Contains(s, "frontmatter block") {
@@ -376,12 +379,27 @@ func TestReindexArtifactsSkipsAnUnreadableArtifact(t *testing.T) {
 	w.art.put(artB, "b", "d", "body b")
 	w.art.put(artC, "c", "d", "body c")
 	w.art.errFor[artB] = unreadable
+	w.seedArtifact(artB, true)
 	n, err := app.ReindexArtifacts(ctx, w.d)
 	if err != nil || n != 2 {
 		t.Fatalf("n = %d, err = %v", n, err)
 	}
 	if len(w.log.logs) != 1 || !slices.Contains(w.log.logs[0].args, any(artB)) {
 		t.Fatalf("logs = %+v", w.log.logs)
+	}
+	if _, ok := w.artifact(artB); ok {
+		t.Fatal("the row of the unreadable artifact stays")
+	}
+}
+
+func TestAnUnreadableArtifactWhoseRowCannotBeRemovedFails(t *testing.T) {
+	w := newWorld(t)
+	boom := errors.New("boom")
+	w.art.errFor[artA] = unreadable
+	w.idx.errArtRemove = boom
+	h := app.EventHandlers(w.d)[artifacts.EventMoved]
+	if err := h(ctx, map[string]any{"artifactId": artA, "kind": "skill", "slug": "a"}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

@@ -40,8 +40,8 @@ var ErrBadPayload = errors.New("event payload is malformed")
 //   - version_published, archived, unarchived, moved {artifactId, kind, slug}: IndexArtifact, which
 //     indexes the current published version or removes the document of an artifact no longer
 //     indexable. It fails as the catalog handlers do (malformed payload, source, index, embedder);
-//     an artifact whose content cannot be read is skipped and logged (MsgArtifactSkipped), not
-//     retried.
+//     an artifact whose content cannot be read loses its document and is logged
+//     (MsgArtifactSkipped), not retried.
 //   - version_submitted, version_rejected, folder_policy_changed, folder_archived,
 //     folder_unarchived: nothing, since none changes a searchable row. Pending content is never
 //     indexed, visibility is applied per query by folder id, and archiving a folder writes each
@@ -52,7 +52,7 @@ func EventHandlers(d Deps) map[string]EventHandler {
 		if !ok {
 			return ErrBadPayload
 		}
-		return skipUnreadable(d, ev.ArtifactID, IndexArtifact(ctx, d, ev.ArtifactID))
+		return skipUnreadable(ctx, d, ev.ArtifactID, IndexArtifact(ctx, d, ev.ArtifactID))
 	}
 	nothing := func(context.Context, map[string]any) error { return nil }
 	return map[string]EventHandler{
