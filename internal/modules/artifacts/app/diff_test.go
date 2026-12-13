@@ -127,7 +127,12 @@ func TestDiffVersionsRefusals(t *testing.T) {
 		"invalid kind":  {Principal: member, Kind: "widget", Slug: "alpha", From: 0, To: 1},
 		"negative from": {Principal: member, Kind: domain.KindSkill, Slug: "alpha", From: -1, To: 1},
 	} {
-		if _, err := app.DiffVersions(ctx, e.deps, q); err == nil || code(t, err) != domain.CodeNotFound && name != "invalid kind" {
+		_, err := app.DiffVersions(ctx, e.deps, q)
+		if err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		if c := code(t, err); c != domain.CodeNotFound && (name != "invalid kind" || c != domain.CodeUnknownKind) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -163,7 +168,7 @@ func TestDiffVersionsBounds(t *testing.T) {
 
 func TestDiffVersionsRequestBudget(t *testing.T) {
 	e := diffEnv(t)
-	// 6 files of 190 000 bytes on both sides (2 x 6 x 190 000 > 1 000 000 chars): the last pairs are too large
+	// 6 files of 190 000 bytes on both sides: two pairs (760 020 bytes) fit the 1 000 000 budget, the other four do not
 	var v1, v2 []app.FileInput
 	for _, n := range []string{"a", "b", "c", "d", "e", "f"} {
 		text := strings.Repeat(n+"\n", 95000)
@@ -176,17 +181,17 @@ func TestDiffVersionsRequestBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	patched, large := 0, 0
 	for _, f := range got {
-		switch {
-		case f.TooLarge && f.Patch == nil:
-			large++
-		case f.Patch != nil && f.Status == "modified":
-			patched++
+		switch f.Path {
+		case "a.txt", "b.txt":
+			if f.TooLarge || f.Patch == nil || f.Status != "modified" {
+				t.Errorf("%s should be patched: %+v", f.Path, f)
+			}
+		case "c.txt", "d.txt", "e.txt", "f.txt":
+			if !f.TooLarge || f.Patch != nil || f.Status != "modified" {
+				t.Errorf("%s should be too large: %+v", f.Path, f)
+			}
 		}
-	}
-	if patched == 0 || large == 0 || patched+large != 6 {
-		t.Fatalf("patched %d, too large %d: %+v", patched, large, got)
 	}
 }
 

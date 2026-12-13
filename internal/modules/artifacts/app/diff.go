@@ -11,7 +11,8 @@ import (
 
 // Bounds of a diff (parity with the TypeScript service): a file is diffed only when each side is
 // at most maxDiffFileBytes, judged on the manifest size before any blob is read; one request reads
-// at most maxDiffRequestChars of text; one file needs at most maxDiffEdits changed lines.
+// at most maxDiffRequestChars of text (counted as manifest bytes, read or not, which is stricter
+// than decoded characters; the owner accepted that); one file needs at most maxDiffEdits changed lines.
 const (
 	maxDiffFileBytes    = 200000
 	maxDiffRequestChars = 1000000

@@ -16,7 +16,7 @@ const (
 // with their terminator, so a text that gains or loses its final newline changes its last line.
 // The patch is a shortest edit script (Myers); ok is false, and the patch empty, when that needs
 // more than maxEdits added and removed lines together, which bounds the work to O(N*maxEdits).
-// Identical texts give the header only.
+// A negative maxEdits means no bound. Identical texts give the header only.
 func UnifiedPatch(path, oldText, newText string, maxEdits int) (patch string, ok bool) {
 	a, b := splitLines(oldText), splitLines(newText)
 	ops, ok := diffLines(a, b, maxEdits)
@@ -56,7 +56,34 @@ func diffLines(a, b []string, maxEdits int) ([]byte, bool) {
 	if !diffRange(&ops, a, b, limit, maxEdits) {
 		return nil, false
 	}
+	deletionsFirst(ops)
 	return ops, true
+}
+
+// deletionsFirst reorders every maximal run of changes to all '-' then all '+', as jsdiff, git and
+// GNU diff print them. Any order of a run is a valid script: the run touches no equal line.
+func deletionsFirst(ops []byte) {
+	for i := 0; i < len(ops); {
+		if ops[i] == ' ' {
+			i++
+			continue
+		}
+		j, dels := i, 0
+		for j < len(ops) && ops[j] != ' ' {
+			if ops[j] == '-' {
+				dels++
+			}
+			j++
+		}
+		for k := i; k < j; k++ {
+			if k-i < dels {
+				ops[k] = '-'
+			} else {
+				ops[k] = '+'
+			}
+		}
+		i = j
+	}
 }
 
 // diffRange appends the edit script of a into b to ops. It trims the common ends, then splits the

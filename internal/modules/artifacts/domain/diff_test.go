@@ -39,6 +39,8 @@ func TestUnifiedPatch(t *testing.T) {
 		{"insert in the middle", "a\nc\n", "a\nb\nc\n", patchHeader + "@@ -1,2 +1,3 @@\n a\n+b\n c\n"},
 		{"unterminated context", "a\nb", "a\nB", patchHeader + "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"},
 		{"unterminated equal tail", "a\nb\nz", "a\nB\nz", patchHeader + "@@ -1,3 +1,3 @@\n a\n-b\n+B\n z\n\\ No newline at end of file\n"},
+		{"deletions before additions", "a\nb\nc\n", "b\nx\nc\n", patchHeader + "@@ -1,3 +1,3 @@\n-a\n b\n+x\n c\n"},
+		{"replaced block", "k\na\nb\nz\n", "k\nx\ny\nz\n", patchHeader + "@@ -1,4 +1,4 @@\n k\n-a\n-b\n+x\n+y\n z\n"},
 		{"swap", "a\nb\nc\nd\n", "d\nc\nb\na\n", patchHeader + "@@ -1,4 +1,4 @@\n-a\n-b\n-c\n d\n+c\n+b\n+a\n"},
 	}
 	for _, c := range cases {
@@ -116,9 +118,29 @@ func TestUnifiedPatchRoundTrip(t *testing.T) {
 			if !ok {
 				t.Fatalf("%q -> %q gave up", o, n)
 			}
+			assertDeletionsFirst(t, patch)
 			if got := applyPatch(t, o, patch); got != n {
 				t.Fatalf("%q -> %q: patch\n%s\napplied gives %q", o, n, patch, got)
 			}
+		}
+	}
+}
+
+// assertDeletionsFirst fails when a "+" line precedes a "-" line inside one block of changes.
+func assertDeletionsFirst(t *testing.T, patch string) {
+	t.Helper()
+	sawAdd := false
+	for _, l := range strings.SplitAfter(patch, "\n")[4:] {
+		switch {
+		case strings.HasPrefix(l, "+"):
+			sawAdd = true
+		case strings.HasPrefix(l, "-"):
+			if sawAdd {
+				t.Fatalf("a + line precedes a - line in one block:\n%s", patch)
+			}
+		case strings.HasPrefix(l, "\\"):
+		default:
+			sawAdd = false
 		}
 	}
 }
