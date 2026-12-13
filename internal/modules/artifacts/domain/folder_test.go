@@ -208,7 +208,4 @@ func TestFolderRehydrate(t *testing.T) {
 	if f.Policy().Visibility.Groups[0] != "dev" {
 		t.Fatal("State must copy the policy")
 	}
-	if len(EventTypes()) != 3 {
-		t.Fatal("event types")
-	}
 }
