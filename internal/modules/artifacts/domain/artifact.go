@@ -82,6 +82,7 @@ type Artifact struct {
 	status    Status
 	current   *Version
 	pending   *Version
+	rejected  *Version // set by Reject on this value; never stored in ArtifactState
 	source    *Source
 	updatedAt time.Time
 	loadedRev int
@@ -159,6 +160,11 @@ func (a *Artifact) Status() Status { return a.status }
 
 // Current returns a copy of the current published version, or nil.
 func (a *Artifact) Current() *Version { return cloneVersionPtr(a.current) }
+
+// Rejected returns a copy of the version Reject rejected on this aggregate value, or nil. The
+// aggregate drops a rejected version from its state, so the repository reads its reviewer and note
+// here. A rehydrated artifact always starts with nil.
+func (a *Artifact) Rejected() *Version { return cloneVersionPtr(a.rejected) }
 
 // Pending returns a copy of the pending version, or nil.
 func (a *Artifact) Pending() *Version { return cloneVersionPtr(a.pending) }
@@ -309,6 +315,7 @@ func (a *Artifact) Reject(p ReviewParams) (*Version, error) {
 	v.State = StateRejected
 	v.ReviewerID = clonePtr(&p.ReviewerID)
 	v.ReviewNote = clonePtr(p.Note)
+	a.rejected = v
 	a.updatedAt = p.Now
 	a.events = append(a.events, artifactEvent(EventVersionRejected, a.id, a.kind, a.slug,
 		map[string]any{"versionId": v.ID}))

@@ -341,3 +341,25 @@ func TestCloneValue(t *testing.T) {
 		t.Fatal("aliased")
 	}
 }
+
+func TestRejectedIsKeptUntilReload(t *testing.T) {
+	a := newTestArtifact(t, false)
+	if a.Rejected() != nil {
+		t.Fatal("a fresh artifact has a rejected version")
+	}
+	submit(t, a, "p1", 1, true)
+	note := "no"
+	if _, err := a.Reject(ReviewParams{VersionID: "p1", ReviewerID: "rev", Note: &note, Now: t0}); err != nil {
+		t.Fatal(err)
+	}
+	r := a.Rejected()
+	if r == nil || r.State != StateRejected || *r.ReviewerID != "rev" || *r.ReviewNote != "no" {
+		t.Fatalf("rejected = %+v", r)
+	}
+	if a.Pending() != nil {
+		t.Fatal("pending kept")
+	}
+	if RehydrateArtifact(a.State()).Rejected() != nil {
+		t.Fatal("a reloaded artifact has a rejected version")
+	}
+}

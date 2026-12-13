@@ -107,3 +107,23 @@ func TestServiceDelegates(t *testing.T) {
 		t.Fatalf("CanSee = %v, %v", ok, err)
 	}
 }
+
+func TestServiceIndexSourceDelegates(t *testing.T) {
+	d := newDeps(t)
+	s := artifacts.New(d)
+	ctx := context.Background()
+	if _, err := s.CreateArtifact(ctx, artifacts.CreateArtifactCommand{
+		Principal: artifacts.Principal{UserID: "u"}, Kind: artifacts.KindSkill, Slug: "alpha",
+		Files: []artifacts.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: alpha\ndescription: d\n---\n body ")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.ArtifactIDsForIndex(ctx)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("ids = %v, %v", ids, err)
+	}
+	src, err := s.ArtifactForIndex(ctx, ids[0])
+	if err != nil || src == nil || src.Slug != "alpha" || src.Body != "body" || src.FolderID != "f" {
+		t.Fatalf("source = %+v, %v", src, err)
+	}
+}

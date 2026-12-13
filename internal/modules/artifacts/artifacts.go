@@ -47,6 +47,8 @@ type (
 	VersionView = app.VersionView
 	// ArtifactView is an artifact with its current (and maybe pending) version.
 	ArtifactView = app.ArtifactView
+	// IndexSource is what search indexes of a published artifact.
+	IndexSource = app.IndexSource
 	// ReviewItem is a pending version waiting for a review.
 	ReviewItem = app.ReviewItem
 )
@@ -82,6 +84,10 @@ const (
 	EventArchived         = domain.EventArchived
 	EventUnarchived       = domain.EventUnarchived
 	EventMoved            = domain.EventMoved
+
+	EventFolderPolicyChanged = domain.EventFolderPolicyChanged
+	EventFolderArchived      = domain.EventFolderArchived
+	EventFolderUnarchived    = domain.EventFolderUnarchived
 )
 
 // EventTypes lists every event type the module may write to the outbox (the outbox registry
@@ -201,4 +207,15 @@ func (s *Service) PendingReviews(ctx context.Context, p Principal) ([]ReviewItem
 // CanSee reports whether the principal may see the artifact.
 func (s *Service) CanSee(ctx context.Context, p Principal, a *Artifact) (bool, error) {
 	return app.CanSee(ctx, s.d, p, a)
+}
+
+// ArtifactForIndex reads what search indexes of an artifact; nil when it is unknown, archived,
+// unpublished or in a missing or archived folder.
+func (s *Service) ArtifactForIndex(ctx context.Context, id string) (*IndexSource, error) {
+	return app.IndexSourceOf(ctx, s.d, id)
+}
+
+// ArtifactIDsForIndex lists the ids ArtifactForIndex answers for, sorted.
+func (s *Service) ArtifactIDsForIndex(ctx context.Context) ([]string, error) {
+	return app.IndexIDs(ctx, s.d)
 }
