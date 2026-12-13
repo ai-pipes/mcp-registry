@@ -38,6 +38,7 @@ type HideCommand struct {
 type SkillSetEntry struct {
 	Slug       string
 	FolderSlug string
+	FolderName string
 	Required   bool
 	Current    domain.Version
 }
@@ -162,13 +163,9 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 	if err != nil {
 		return nil, err
 	}
-	folders, err := deps.Folders.List(ctx)
+	folderByID, err := foldersByID(ctx, deps)
 	if err != nil {
 		return nil, err
-	}
-	folderByID := make(map[string]*domain.Folder, len(folders))
-	for _, f := range folders {
-		folderByID[f.ID()] = f
 	}
 	var candidates []domain.Candidate
 	byID := map[string]*domain.Artifact{}
@@ -197,8 +194,9 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 	out := make([]SkillSetEntry, 0, len(items))
 	for _, it := range items {
 		a := byID[it.ArtifactID]
+		f := folderByID[a.FolderID()]
 		out = append(out, SkillSetEntry{
-			Slug: a.Slug(), FolderSlug: folderByID[a.FolderID()].Slug(), Required: it.Required, Current: *a.Current(),
+			Slug: a.Slug(), FolderSlug: f.Slug(), FolderName: f.Name(), Required: it.Required, Current: *a.Current(),
 		})
 	}
 	return out, nil

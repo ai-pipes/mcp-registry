@@ -32,16 +32,19 @@ type VersionView struct {
 }
 
 // ArtifactView is an artifact with its current version and, when the viewer may see it, the
-// pending one. Current is nil while nothing is published.
+// pending one. Current is nil while nothing is published. Name and Description summarise it: those
+// of the current version, else of the pending one shown, else empty.
 type ArtifactView struct {
-	Kind       domain.Kind
-	Slug       string
-	FolderSlug string
-	Status     domain.Status
-	Current    *VersionView
-	Pending    *VersionView
-	Source     *domain.Source
-	UpdatedAt  time.Time
+	Kind              domain.Kind
+	Slug              string
+	FolderSlug        string
+	FolderName        string
+	Name, Description string
+	Status            domain.Status
+	Current           *VersionView
+	Pending           *VersionView
+	Source            *domain.Source
+	UpdatedAt         time.Time
 }
 
 // ReviewItem is an artifact waiting for a review and the version to review (plan 03 adds the diff
@@ -73,11 +76,17 @@ func versionViewPtr(v *domain.Version) *VersionView {
 // author, for those who may review in the folder and for administrators.
 func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactView {
 	v := ArtifactView{
-		Kind: a.Kind(), Slug: a.Slug(), FolderSlug: f.Slug(), Status: a.Status(),
+		Kind: a.Kind(), Slug: a.Slug(), FolderSlug: f.Slug(), FolderName: f.Name(), Status: a.Status(),
 		Current: versionViewPtr(a.Current()), Source: a.Source(), UpdatedAt: a.State().UpdatedAt,
 	}
 	if pending := a.Pending(); pending != nil && (pending.AuthorID == p.UserID || f.Policy().CanReview(actorOf(p))) {
 		v.Pending = versionViewPtr(pending)
+	}
+	for _, shown := range []*VersionView{v.Current, v.Pending} {
+		if shown != nil {
+			v.Name, v.Description = shown.Name, shown.Description
+			break
+		}
 	}
 	return v
 }

@@ -77,7 +77,17 @@ func (r *repo) FindByID(_ context.Context, id string) (*domain.Artifact, error) 
 	}
 	return nil, nil
 }
-func (r *repo) ListInFolder(context.Context, string) ([]*domain.Artifact, error) { return nil, nil }
+
+func (r *repo) ListInFolder(_ context.Context, folderID string) ([]*domain.Artifact, error) {
+	var out []*domain.Artifact
+	for _, a := range r.byID {
+		if a.FolderID() == folderID {
+			out = append(out, domain.RehydrateArtifact(a.State()))
+		}
+	}
+	return out, nil
+}
+
 func (r *repo) ListByKind(_ context.Context, k domain.Kind) ([]*domain.Artifact, error) {
 	var out []*domain.Artifact
 	for _, a := range r.byID {
@@ -127,19 +137,116 @@ func (r *repo) Save(_ context.Context, a *domain.Artifact, b map[string][]byte, 
 	return nil
 }
 
-type folders struct{ f *domain.Folder }
+// folders keeps folders by id and hands out fresh copies, as a database would.
+type folders struct{ byID map[string]*domain.Folder }
+
+func folderCopy(f *domain.Folder) *domain.Folder {
+	if f == nil {
+		return nil
+	}
+	return domain.RehydrateFolder(f.State())
+}
+
+func (f folders) store(x *domain.Folder) {
+	st := x.State()
+	st.Revision = x.LoadedRevision() + 1
+	f.byID[x.ID()] = domain.RehydrateFolder(st)
+}
 
 func (f folders) FindBySlug(_ context.Context, slug string) (*domain.Folder, error) {
-	if slug == f.f.Slug() {
-		return f.f, nil
+	for _, x := range f.byID {
+		if x.Slug() == slug {
+			return folderCopy(x), nil
+		}
 	}
 	return nil, nil
 }
-func (f folders) FindByID(context.Context, string) (*domain.Folder, error)   { return f.f, nil }
-func (f folders) List(context.Context) ([]*domain.Folder, error)             { return []*domain.Folder{f.f}, nil }
-func (folders) Create(context.Context, *domain.Folder, kernel.Effects) error { return nil }
-func (folders) Save(context.Context, *domain.Folder, kernel.Effects) error   { return nil }
-func (folders) ArchiveWithContents(context.Context, *domain.Folder, []*domain.Artifact, kernel.Effects) error {
+
+func (f folders) FindByID(_ context.Context, id string) (*domain.Folder, error) {
+	return folderCopy(f.byID[id]), nil
+}
+
+func (f folders) List(context.Context) ([]*domain.Folder, error) {
+	out := make([]*domain.Folder, 0, len(f.byID))
+	for _, x := range f.byID {
+		out = append(out, folderCopy(x))
+	}
+	return out, nil
+}
+
+func (f folders) Create(_ context.Context, x *domain.Folder, _ kernel.Effects) error {
+	f.store(x)
+	return nil
+}
+
+func (f folders) Save(_ context.Context, x *domain.Folder, _ kernel.Effects) error {
+	f.store(x)
+	return nil
+}
+
+func (f folders) ArchiveWithContents(_ context.Context, x *domain.Folder, _ []*domain.Artifact, _ kernel.Effects) error {
+	f.store(x)
+	return nil
+}
+
+// skillSets keeps baselines, subscriptions and hidden defaults in memory, handing out copies.
+type skillSets struct {
+	baselines map[string]domain.Baseline
+	subs      map[string][]domain.Subscription
+	hidden    map[string]map[string]bool
+}
+
+func (s *skillSets) Baselines(context.Context) ([]domain.Baseline, error) {
+	out := make([]domain.Baseline, 0, len(s.baselines))
+	for _, b := range s.baselines {
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func (s *skillSets) PutBaseline(_ context.Context, b domain.Baseline, _ []kernel.AuditEntry) error {
+	s.baselines[b.ArtifactID] = b
+	return nil
+}
+
+func (s *skillSets) RemoveBaseline(_ context.Context, id string, _ []kernel.AuditEntry) error {
+	delete(s.baselines, id)
+	return nil
+}
+
+func (s *skillSets) Subscriptions(_ context.Context, u string) ([]domain.Subscription, error) {
+	return append([]domain.Subscription(nil), s.subs[u]...), nil
+}
+
+func (s *skillSets) Subscribe(_ context.Context, u string, x domain.Subscription) error {
+	s.subs[u] = append(s.subs[u], x)
+	return nil
+}
+
+func (s *skillSets) Unsubscribe(_ context.Context, u string, x domain.Subscription) error {
+	var keep []domain.Subscription
+	for _, y := range s.subs[u] {
+		if y != x {
+			keep = append(keep, y)
+		}
+	}
+	s.subs[u] = keep
+	return nil
+}
+
+func (s *skillSets) Hidden(_ context.Context, u string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for k, v := range s.hidden[u] {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *skillSets) SetHidden(_ context.Context, u, id string, hidden bool) error {
+	if s.hidden[u] == nil {
+		s.hidden[u] = map[string]bool{}
+	}
+	s.hidden[u][id] = hidden
 	return nil
 }
 
@@ -160,7 +267,8 @@ func newDeps(t *testing.T) artifacts.Deps {
 	b := blobs{}
 	r := &repo{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, blobs: b}
 	return artifacts.Deps{
-		Artifacts: r, Folders: folders{f}, Blobs: b, Hasher: hasher{}, Decoder: decoder{},
+		Artifacts: r, Folders: folders{byID: map[string]*domain.Folder{f.ID(): f}}, Blobs: b,
+		SkillSets: &skillSets{baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{}, hidden: map[string]map[string]bool{}}, Hasher: hasher{}, Decoder: decoder{},
 		IDs: &ids{}, Clock: kernel.FixedClock{T: t0}, People: people{},
 	}
 }

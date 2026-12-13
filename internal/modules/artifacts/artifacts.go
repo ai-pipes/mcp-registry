@@ -51,9 +51,52 @@ type (
 	IndexSource = app.IndexSource
 	// ReviewItem is a pending version waiting for a review.
 	ReviewItem = app.ReviewItem
+	// Version is a version of an artifact (a skill-set entry carries its current one).
+	Version = domain.Version
+	// People is the port that answers who identity knows, by user id.
+	People = app.People
+
+	// FolderView is a folder as the interfaces show it.
+	FolderView = app.FolderView
+	// FolderListing is a folder with its counts and the principal's permissions.
+	FolderListing = app.FolderListing
+	// FolderCounts counts a folder's artifacts of one kind.
+	FolderCounts = app.FolderCounts
+	// CreateFolderCommand creates a folder.
+	CreateFolderCommand = app.CreateFolderCommand
+	// EditFolderCommand changes a folder's name and description.
+	EditFolderCommand = app.EditFolderCommand
+	// SetFolderPolicyCommand sets or clears a folder's own policy.
+	SetFolderPolicyCommand = app.SetFolderPolicyCommand
+	// FolderCommand names a folder.
+	FolderCommand = app.FolderCommand
+	// Policy is who may see, publish into and review in a folder.
+	Policy = domain.Policy
+	// ReviewMode says whether a folder's publications wait for a reviewer.
+	ReviewMode = domain.ReviewMode
+	// FolderStatus is a folder's lifecycle state.
+	FolderStatus = domain.FolderStatus
+
+	// BaselineMode says whether a baseline skill is required or a hideable default.
+	BaselineMode = domain.BaselineMode
+	// SetBaselineCommand puts a skill into the skill set of everyone an access allows.
+	SetBaselineCommand = app.SetBaselineCommand
+	// BaselineCommand names the skill of a baseline.
+	BaselineCommand = app.BaselineCommand
+	// SubscriptionCommand names a skill or a folder to (un)subscribe.
+	SubscriptionCommand = app.SubscriptionCommand
+	// HideCommand hides or shows a default baseline skill for the user.
+	HideCommand = app.HideCommand
+	// SkillSetEntry is one skill of a user's set.
+	SkillSetEntry = app.SkillSetEntry
+	// BaselineView is a baseline as the interfaces show it.
+	BaselineView = app.BaselineView
+	// Choices is what the user chose for their own skill set.
+	Choices = app.Choices
 )
 
-// The kinds, the statuses and the version states.
+// The kinds, the statuses, the version states, the review modes, the folder statuses and the
+// baseline modes.
 const (
 	KindSkill    = domain.KindSkill
 	KindSubagent = domain.KindSubagent
@@ -64,6 +107,15 @@ const (
 	StatePending   = domain.StatePending
 	StatePublished = domain.StatePublished
 	StateRejected  = domain.StateRejected
+
+	ReviewNone     = domain.ReviewNone
+	ReviewRequired = domain.ReviewRequired
+
+	FolderActive   = domain.FolderActive
+	FolderArchived = domain.FolderArchived
+
+	BaselineDefault  = domain.BaselineDefault
+	BaselineRequired = domain.BaselineRequired
 )
 
 // The error codes the module answers with (kernel.DomainError.Code) that callers act on.
@@ -74,6 +126,8 @@ const (
 	CodeArchived        = domain.CodeArchived
 	CodeVersionConflict = domain.CodeVersionConflict
 	CodeNoPending       = domain.CodeNoPending
+	CodeInvalidFolder   = domain.CodeInvalidFolder
+	CodeLimitExceeded   = domain.CodeLimitExceeded
 )
 
 // The outbox events of the module that the search module reads with ParseArtifactEvent.
@@ -221,4 +275,79 @@ func (s *Service) ArtifactForIndex(ctx context.Context, id string) (*IndexSource
 // read.
 func (s *Service) ArtifactIDsForIndex(ctx context.Context) ([]string, error) {
 	return app.IndexIDs(ctx, s.d)
+}
+
+// CreateFolder creates a folder (admin only); see app.CreateFolder.
+func (s *Service) CreateFolder(ctx context.Context, cmd CreateFolderCommand) (FolderListing, error) {
+	return app.CreateFolder(ctx, s.d, cmd)
+}
+
+// EditFolder changes a folder's name and description (admin only).
+func (s *Service) EditFolder(ctx context.Context, cmd EditFolderCommand) (FolderListing, error) {
+	return app.EditFolder(ctx, s.d, cmd)
+}
+
+// SetFolderPolicy sets or clears a folder's own policy (admin only).
+func (s *Service) SetFolderPolicy(ctx context.Context, cmd SetFolderPolicyCommand) (FolderListing, error) {
+	return app.SetFolderPolicy(ctx, s.d, cmd)
+}
+
+// ArchiveFolder archives a folder and its artifacts (admin only).
+func (s *Service) ArchiveFolder(ctx context.Context, cmd FolderCommand) (FolderListing, error) {
+	return app.ArchiveFolder(ctx, s.d, cmd)
+}
+
+// UnarchiveFolder makes a folder active again (admin only).
+func (s *Service) UnarchiveFolder(ctx context.Context, cmd FolderCommand) (FolderListing, error) {
+	return app.UnarchiveFolder(ctx, s.d, cmd)
+}
+
+// ListFolders lists the visible folders with the status (active, archived or all).
+func (s *Service) ListFolders(ctx context.Context, p Principal, status string) ([]FolderListing, error) {
+	return app.ListFolders(ctx, s.d, p, status)
+}
+
+// SetBaseline puts a skill into the skill set of everyone the access allows (admin only).
+func (s *Service) SetBaseline(ctx context.Context, cmd SetBaselineCommand) error {
+	return app.SetBaseline(ctx, s.d, cmd)
+}
+
+// RemoveBaseline takes a skill out of the baselines (admin only).
+func (s *Service) RemoveBaseline(ctx context.Context, cmd BaselineCommand) error {
+	return app.RemoveBaseline(ctx, s.d, cmd)
+}
+
+// ListBaselines lists every baseline (admin only).
+func (s *Service) ListBaselines(ctx context.Context, p Principal) ([]BaselineView, error) {
+	return app.ListBaselines(ctx, s.d, p)
+}
+
+// Subscribe adds a skill or a folder to the user's own skill set.
+func (s *Service) Subscribe(ctx context.Context, cmd SubscriptionCommand) error {
+	return app.Subscribe(ctx, s.d, cmd)
+}
+
+// Unsubscribe removes a skill or a folder from the user's own skill set.
+func (s *Service) Unsubscribe(ctx context.Context, cmd SubscriptionCommand) error {
+	return app.Unsubscribe(ctx, s.d, cmd)
+}
+
+// SetHidden hides or shows a default baseline skill for the user.
+func (s *Service) SetHidden(ctx context.Context, cmd HideCommand) error {
+	return app.SetHidden(ctx, s.d, cmd)
+}
+
+// SkillSetFor is the user's skill set.
+func (s *Service) SkillSetFor(ctx context.Context, p Principal) ([]SkillSetEntry, error) {
+	return app.SkillSetFor(ctx, s.d, p)
+}
+
+// MyChoices is the user's subscriptions and hidden skills they can still see.
+func (s *Service) MyChoices(ctx context.Context, p Principal) (Choices, error) {
+	return app.MyChoices(ctx, s.d, p)
+}
+
+// GetVersion reads a published version of a visible artifact.
+func (s *Service) GetVersion(ctx context.Context, p Principal, kind Kind, slug string, number int) (VersionView, error) {
+	return app.GetVersion(ctx, s.d, p, kind, slug, number)
 }

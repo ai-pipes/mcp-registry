@@ -50,41 +50,42 @@ type FolderCommand struct {
 	Slug string
 }
 
-// CreateFolder creates a folder (admin only); the slug must be free.
-func CreateFolder(ctx context.Context, deps Deps, cmd CreateFolderCommand) (FolderView, error) {
+// CreateFolder creates a folder (admin only); the slug must be free. Like every folder change,
+// it answers with the folder's listing (counts and the principal's permissions included).
+func CreateFolder(ctx context.Context, deps Deps, cmd CreateFolderCommand) (FolderListing, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	f, err := domain.NewFolder(domain.NewFolderParams{
 		ID: deps.IDs.New(), Slug: cmd.Slug, Name: cmd.Name, Description: cmd.Description, Now: deps.Clock.Now(),
 	})
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	existing, err := deps.Folders.FindBySlug(ctx, f.Slug())
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	if existing != nil {
-		return FolderView{}, kernel.NewDomainError(domain.CodeExists, fmt.Sprintf("folder %q already exists", f.Slug()))
+		return FolderListing{}, kernel.NewDomainError(domain.CodeExists, fmt.Sprintf("folder %q already exists", f.Slug()))
 	}
 	eff := kernel.Effects{Events: f.PullEvents(), Audit: []kernel.AuditEntry{auditOf(cmd.Principal, "folder.create", f.Slug(), nil)}}
 	if err := deps.Folders.Create(ctx, f, eff); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
-	return toFolderView(f), nil
+	return toListing(f, emptyCounts(), cmd.Principal), nil
 }
 
 // EditFolder changes a folder's name and description (admin only); nothing is written when they
 // are unchanged.
-func EditFolder(ctx context.Context, deps Deps, cmd EditFolderCommand) (FolderView, error) {
+func EditFolder(ctx context.Context, deps Deps, cmd EditFolderCommand) (FolderListing, error) {
 	return changeFolder(ctx, deps, cmd.Principal, cmd.Slug, "folder.edit", func(f *domain.Folder, now time.Time) (bool, error) {
 		return f.Edit(cmd.Name, cmd.Description, now)
 	})
 }
 
 // SetFolderPolicy sets the folder's own policy, or clears it when the policy is nil (admin only).
-func SetFolderPolicy(ctx context.Context, deps Deps, cmd SetFolderPolicyCommand) (FolderView, error) {
+func SetFolderPolicy(ctx context.Context, deps Deps, cmd SetFolderPolicyCommand) (FolderListing, error) {
 	action := "folder.policy_set"
 	if cmd.Policy == nil {
 		action = "folder.policy_clear"
@@ -111,7 +112,7 @@ func policyAccesses(p domain.Policy) []kernel.Access {
 }
 
 // UnarchiveFolder makes a folder active again (admin only); its artifacts stay archived.
-func UnarchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderView, error) {
+func UnarchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderListing, error) {
 	return changeFolder(ctx, deps, cmd.Principal, cmd.Slug, "folder.unarchive", func(f *domain.Folder, now time.Time) (bool, error) {
 		return f.Unarchive(now), nil
 	})
@@ -119,25 +120,25 @@ func UnarchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderV
 
 // ArchiveFolder archives a folder and, in the same write, its active artifacts (admin only). The
 // default folder cannot be archived: an artifact created without a folder goes there.
-func ArchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderView, error) {
+func ArchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderListing, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	if cmd.Slug == defaultFolderSlug {
-		return FolderView{}, kernel.NewDomainError(domain.CodeInvalidFolder,
+		return FolderListing{}, kernel.NewDomainError(domain.CodeInvalidFolder,
 			fmt.Sprintf("the default folder %q cannot be archived", defaultFolderSlug))
 	}
 	f, err := loadFolder(ctx, deps, cmd.Slug)
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	now := deps.Clock.Now()
 	if !f.Archive(now) {
-		return toFolderView(f), nil
+		return listingOf(ctx, deps, cmd.Principal, f)
 	}
 	inFolder, err := deps.Artifacts.ListInFolder(ctx, f.ID())
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	eff := kernel.Effects{Events: f.PullEvents(), Audit: []kernel.AuditEntry{auditOf(cmd.Principal, "folder.archive", f.Slug(), nil)}}
 	var archived []*domain.Artifact
@@ -148,31 +149,31 @@ func ArchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderVie
 		}
 	}
 	if err := deps.Folders.ArchiveWithContents(ctx, f, archived, eff); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
-	return toFolderView(f), nil
+	return listingOf(ctx, deps, cmd.Principal, f)
 }
 
 // changeFolder is the shape of the admin edits of one folder: load, change, write with the event
 // and audit record when something changed.
-func changeFolder(ctx context.Context, deps Deps, p Principal, slug, action string, change func(*domain.Folder, time.Time) (bool, error)) (FolderView, error) {
+func changeFolder(ctx context.Context, deps Deps, p Principal, slug, action string, change func(*domain.Folder, time.Time) (bool, error)) (FolderListing, error) {
 	if err := requireAdmin(p); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	f, err := loadFolder(ctx, deps, slug)
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	changed, err := change(f, deps.Clock.Now())
 	if err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
 	if !changed {
-		return toFolderView(f), nil
+		return listingOf(ctx, deps, p, f)
 	}
 	eff := kernel.Effects{Events: f.PullEvents(), Audit: []kernel.AuditEntry{auditOf(p, action, f.Slug(), nil)}}
 	if err := deps.Folders.Save(ctx, f, eff); err != nil {
-		return FolderView{}, err
+		return FolderListing{}, err
 	}
-	return toFolderView(f), nil
+	return listingOf(ctx, deps, p, f)
 }

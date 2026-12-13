@@ -251,6 +251,78 @@ func TestSubmitVersion(t *testing.T) {
 	}
 }
 
+func TestSubmitVersionKeepsFiles(t *testing.T) {
+	e := newEnv()
+	e.addFolder(t, "general", nil)
+	ctx := context.Background()
+	v1, err := app.CreateArtifact(ctx, e.deps, app.CreateArtifactCommand{
+		Principal: author, Kind: domain.KindSkill, Slug: "alpha",
+		Files: append(skillFiles("alpha", "v1"), app.FileInput{Path: "a.txt", Bytes: []byte("kept bytes")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(base int, files []app.FileInput, keep []string) (app.VersionView, error) {
+		return app.SubmitVersion(ctx, e.deps, app.SubmitVersionCommand{
+			Principal: author, Kind: domain.KindSkill, Slug: "alpha", BaseVersion: base, Files: files, Keep: keep,
+		})
+	}
+	hashOf := func(v app.VersionView, path string) string {
+		for _, f := range v.Files {
+			if f.Path == path {
+				return f.SHA256
+			}
+		}
+		return ""
+	}
+
+	v2, err := submit(1, skillFiles("alpha", "v2"), []string{"./a.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v2.Files) != 2 || hashOf(v2, "a.txt") == "" || hashOf(v2, "a.txt") != hashOf(v1, "a.txt") || hashOf(v2, "SKILL.md") == hashOf(v1, "SKILL.md") {
+		t.Fatalf("v2 files = %+v (v1 %+v)", v2.Files, v1.Files)
+	}
+	b, _, err := app.GetFile(ctx, e.deps, author, domain.KindSkill, "alpha", 2, "a.txt")
+	if err != nil || string(b) != "kept bytes" {
+		t.Fatalf("kept file = %q, %v", b, err)
+	}
+
+	_, err = submit(2, skillFiles("alpha", "v3"), []string{"nope"})
+	if de, _ := kernel.AsDomainError(err); de == nil || de.Code != domain.CodeNotFound || de.Message != `file "nope" not found in version 2` {
+		t.Fatalf("missing kept path: %v", err)
+	}
+	if _, err := submit(2, skillFiles("alpha", "v3"), []string{"SKILL.md"}); code(t, err) != domain.CodeDuplicatePath {
+		t.Fatalf("kept and uploaded: %v", err)
+	}
+	if _, err := submit(2, skillFiles("alpha", "v3"), []string{"../x"}); code(t, err) != domain.CodeInvalidPath {
+		t.Fatalf("bad kept path: %v", err)
+	}
+	if _, err := submit(2, skillFiles("alpha", "v3"), make([]string, 501)); code(t, err) != domain.CodeLimitExceeded {
+		t.Fatalf("501 kept paths: %v", err)
+	}
+	// a kept entry file supplies the frontmatter
+	v3, err := submit(2, nil, []string{"SKILL.md", "a.txt"})
+	if err != nil || v3.Number != 3 || hashOf(v3, "SKILL.md") != hashOf(v2, "SKILL.md") {
+		t.Fatalf("v3 = %+v, %v", v3, err)
+	}
+	// a stale base resolves against that version, then the write is refused as stale
+	if _, err := submit(1, skillFiles("alpha", "v4"), []string{"a.txt"}); code(t, err) != domain.CodeVersionConflict {
+		t.Fatalf("stale base: %v", err)
+	}
+	// a base that was never published has no files to keep
+	if _, err := submit(7, skillFiles("alpha", "v4"), []string{"a.txt"}); code(t, err) != domain.CodeNotFound {
+		t.Fatalf("unknown base: %v", err)
+	}
+	// a blob the store lost is an unexpected failure, not an empty file
+	e.blobs().byHash = map[string][]byte{}
+	if _, err := submit(3, skillFiles("alpha", "v4"), []string{"a.txt"}); err == nil {
+		t.Fatal("missing blob accepted")
+	} else if _, ok := kernel.AsDomainError(err); ok {
+		t.Fatalf("missing blob is a domain error: %v", err)
+	}
+}
+
 func TestSubmitInReviewFolderIsPending(t *testing.T) {
 	e := newEnv()
 	f := e.addFolder(t, "general", nil)

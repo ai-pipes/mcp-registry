@@ -108,6 +108,29 @@ func History(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug
 	return out, nil
 }
 
+// GetVersion reads a published version of an artifact the principal may see; a pending, rejected
+// or missing number is not_found, and so is a hidden artifact.
+func GetVersion(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string, number int) (VersionView, error) {
+	a, _, err := visibleArtifact(ctx, deps, p, kind, slug, false)
+	if err != nil {
+		return VersionView{}, err
+	}
+	var v *domain.Version
+	if number > 0 {
+		if v, err = deps.Artifacts.FindVersion(ctx, a.ID(), number); err != nil {
+			return VersionView{}, err
+		}
+	}
+	if v == nil || v.State != domain.StatePublished {
+		return VersionView{}, notFound(fmt.Sprintf("%s %q version", kind, slug), fmt.Sprint(number))
+	}
+	out := toVersionView(*v)
+	if err := withAuthorNames(ctx, deps, &out); err != nil {
+		return VersionView{}, err
+	}
+	return out, nil
+}
+
 // GetFile reads a file of a published version (version 0 = the current one).
 func GetFile(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string, version int, path string) ([]byte, domain.ManifestEntry, error) {
 	a, _, err := visibleArtifact(ctx, deps, p, kind, slug, false)

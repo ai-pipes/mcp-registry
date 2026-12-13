@@ -2,8 +2,10 @@ package artifacts_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
@@ -126,4 +128,96 @@ func TestServiceIndexSourceDelegates(t *testing.T) {
 	if err != nil || src == nil || src.Slug != "alpha" || src.Body != "body" || src.FolderID != "f" {
 		t.Fatalf("source = %+v, %v", src, err)
 	}
+}
+
+func TestServiceFolderAndSkillSetMethodsDelegate(t *testing.T) {
+	d := newDeps(t)
+	s := artifacts.New(d)
+	ctx := context.Background()
+	admin := artifacts.Principal{UserID: "admin", Role: "admin"} // identity's admin role (the root may not import identity)
+	user := artifacts.Principal{UserID: "u"}
+
+	created, err := s.CreateFolder(ctx, artifacts.CreateFolderCommand{Principal: admin, Slug: "docs", Name: "Docs", Description: "d"})
+	if err != nil || created.Slug != "docs" || !created.CanReview || len(created.Counts) != 2 {
+		t.Fatalf("create folder = %+v, %v", created, err)
+	}
+	if f, err := s.EditFolder(ctx, artifacts.EditFolderCommand{Principal: admin, Slug: "docs", Name: "Documents", Description: "d"}); err != nil || f.Name != "Documents" {
+		t.Fatalf("edit folder = %+v, %v", f, err)
+	}
+	policy := artifacts.Policy{
+		Visibility: kernel.Access{Kind: kernel.AccessAll}, Publishers: kernel.Access{Kind: kernel.AccessAll},
+		Review: artifacts.ReviewNone,
+	}
+	if f, err := s.SetFolderPolicy(ctx, artifacts.SetFolderPolicyCommand{Principal: admin, Slug: "docs", Policy: &policy}); err != nil || !f.OwnPolicy {
+		t.Fatalf("set policy = %+v, %v", f, err)
+	}
+	if f, err := s.ArchiveFolder(ctx, artifacts.FolderCommand{Principal: admin, Slug: "docs"}); err != nil || f.Status != artifacts.FolderArchived {
+		t.Fatalf("archive folder = %+v, %v", f, err)
+	}
+	if f, err := s.UnarchiveFolder(ctx, artifacts.FolderCommand{Principal: admin, Slug: "docs"}); err != nil || f.Status != artifacts.FolderActive {
+		t.Fatalf("unarchive folder = %+v, %v", f, err)
+	}
+	if _, err := s.ArchiveFolder(ctx, artifacts.FolderCommand{Principal: admin, Slug: "general"}); !hasCode(err, artifacts.CodeInvalidFolder) {
+		t.Fatalf("archive general: %v", err)
+	}
+	if list, err := s.ListFolders(ctx, user, "all"); err != nil || len(list) != 2 {
+		t.Fatalf("list folders = %+v, %v", list, err)
+	}
+
+	if _, err := s.CreateArtifact(ctx, artifacts.CreateArtifactCommand{
+		Principal: user, Kind: artifacts.KindSkill, Slug: "alpha",
+		Files: []artifacts.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: alpha\ndescription: d\n---\nbody")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.GetVersion(ctx, user, artifacts.KindSkill, "alpha", 1); err != nil || v.Number != 1 {
+		t.Fatalf("get version = %+v, %v", v, err)
+	}
+	all := kernel.Access{Kind: kernel.AccessAll}
+	if err := s.SetBaseline(ctx, artifacts.SetBaselineCommand{Principal: admin, Slug: "alpha", Access: all, Mode: artifacts.BaselineDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.ListBaselines(ctx, admin); err != nil || len(b) != 1 || b[0].Mode != artifacts.BaselineDefault {
+		t.Fatalf("baselines = %+v, %v", b, err)
+	}
+	if set, err := s.SkillSetFor(ctx, user); err != nil || len(set) != 1 || set[0].Required {
+		t.Fatalf("skill set = %+v, %v", set, err)
+	}
+	if err := s.SetHidden(ctx, artifacts.HideCommand{Principal: user, Slug: "alpha", Hidden: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Subscribe(ctx, artifacts.SubscriptionCommand{Principal: user, FolderSlug: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.MyChoices(ctx, user)
+	if want := (artifacts.Choices{Skills: []string{}, Folders: []string{"docs"}, Hidden: []string{"alpha"}}); err != nil || !reflect.DeepEqual(c, want) {
+		t.Fatalf("choices = %+v, %v", c, err)
+	}
+	if err := s.Unsubscribe(ctx, artifacts.SubscriptionCommand{Principal: user, FolderSlug: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveBaseline(ctx, artifacts.BaselineCommand{Principal: admin, Slug: "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SubmitVersion(ctx, artifacts.SubmitVersionCommand{
+		Principal: user, Kind: artifacts.KindSkill, Slug: "alpha", BaseVersion: 1, Keep: make([]string, 501),
+	}); !hasCode(err, artifacts.CodeLimitExceeded) {
+		t.Fatalf("keep limit: %v", err)
+	}
+	b, _ := s.ListBaselines(ctx, admin)
+	set, _ := s.SkillSetFor(ctx, user)
+	aliasesCompile(d.People, set, created.FolderView, created.Counts[artifacts.KindSkill],
+		artifacts.ReviewRequired, artifacts.BaselineRequired, artifacts.FolderActive, b)
+}
+
+// aliasesCompile takes a value of every alias the delegation test does not otherwise name.
+func aliasesCompile(artifacts.People, []artifacts.SkillSetEntry, artifacts.FolderView, artifacts.FolderCounts,
+	artifacts.ReviewMode, artifacts.BaselineMode, artifacts.FolderStatus, []artifacts.BaselineView,
+) {
+	var _ artifacts.Version
+}
+
+func hasCode(err error, code string) bool {
+	de, ok := kernel.AsDomainError(err)
+	return ok && de.Code == code
 }

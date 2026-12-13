@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
@@ -25,12 +26,15 @@ type CreateArtifactCommand struct {
 }
 
 // SubmitVersionCommand adds a version on top of BaseVersion (the current number the author saw).
+// Keep names files of published version BaseVersion that the new version takes over unchanged, so
+// their content is not sent again.
 type SubmitVersionCommand struct {
 	Principal
 	Kind         domain.Kind
 	Slug         string
 	BaseVersion  int
 	Files        []FileInput
+	Keep         []string
 	Message      *string
 	SourceCommit *string
 }
@@ -174,7 +178,11 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 	if err != nil {
 		return VersionView{}, err
 	}
-	content, blobs, err := BuildContent(deps, spec, cmd.Files, cmd.UserID, cmd.Message)
+	kept, err := keptFiles(ctx, deps, a, cmd.BaseVersion, cmd.Keep)
+	if err != nil {
+		return VersionView{}, err
+	}
+	content, blobs, err := BuildContent(deps, spec, append(slices.Clip(cmd.Files), kept...), cmd.UserID, cmd.Message)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -193,6 +201,52 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 		return VersionView{}, err
 	}
 	return toVersionView(*v), nil
+}
+
+// keptFiles reads the kept paths of published version base as files of the submission: at most
+// maxFiles (limit_exceeded), each a valid path present in that version (else not_found). A blob
+// the store does not have (or of another size) is an unexpected failure, not an empty file.
+func keptFiles(ctx context.Context, deps Deps, a *domain.Artifact, base int, keep []string) ([]FileInput, error) {
+	if len(keep) == 0 {
+		return nil, nil
+	}
+	if len(keep) > maxFiles {
+		return nil, limitExceeded(fmt.Sprintf("at most %d files may be kept", maxFiles))
+	}
+	var from *domain.Version
+	if base > 0 {
+		v, err := deps.Artifacts.FindVersion(ctx, a.ID(), base)
+		if err != nil {
+			return nil, err
+		}
+		if v != nil && v.State == domain.StatePublished {
+			from = v
+		}
+	}
+	out := make([]FileInput, 0, len(keep))
+	for _, raw := range keep {
+		path, err := domain.ParsePath(raw)
+		if err != nil {
+			return nil, err
+		}
+		var entry domain.ManifestEntry
+		found := false
+		if from != nil {
+			entry, found = from.Manifest.Get(path)
+		}
+		if !found {
+			return nil, kernel.NewDomainError(domain.CodeNotFound, fmt.Sprintf("file %q not found in version %d", path, base))
+		}
+		b, err := deps.Blobs.Get(ctx, entry.SHA256)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(b)) != entry.Size {
+			return nil, fmt.Errorf("blob %s of %s %q version %d is missing", entry.SHA256, a.Kind(), a.Slug(), base)
+		}
+		out = append(out, FileInput{Path: path, Bytes: b})
+	}
+	return out, nil
 }
 
 // RestoreVersion re-creates the content of a published version as a new version (pending when
