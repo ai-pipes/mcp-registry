@@ -55,8 +55,10 @@ func CSRF(publicURL string, tokenPrefixes ...string) Middleware {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			p := path.Clean("/" + r.URL.Path) // so //api/x and /x/../api/x are covered
-			isAPI := p == "/api" || strings.HasPrefix(p, "/api/")
+			// An /api request in either form: decoded and cleaned (so //api/x and /x/../api/x are
+			// covered) or as sent, which the router matches (so /api/x/..%2F..%2Fy is covered).
+			p := path.Clean("/" + r.URL.Path)
+			isAPI := underPrefix(p, "/api") || underPrefix(path.Clean("/"+r.URL.EscapedPath()), "/api")
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				origin := r.Header.Get("Origin")
@@ -91,6 +93,8 @@ func tokenRequest(r *http.Request, cleaned string, prefixes []string) bool {
 // tokenMark starts every API token (identity's domain.TokenMark; platform does not import modules).
 const tokenMark = "sk_"
 
+// isSKBearer's grammar must stay a subset of identity's bearerToken (what the guard accepts).
+//
 // isSKBearer: exactly one header, "Bearer" in any case, blanks, then one sk_ token without
 // whitespace and nothing after it (identity's guard parses the same grammar and checks the token).
 func isSKBearer(values []string) bool {

@@ -467,6 +467,22 @@ func TestCSRF(t *testing.T) {
 			}
 		}
 	})
+	// The router matches the escaped path, so an /api path whose decoded form climbs out of /api is
+	// still an /api request; a path outside /api in both forms stays unchecked.
+	t.Run("an escaped /api path whose decoded form leaves /api is checked", func(t *testing.T) {
+		for _, c := range []struct{ method, path string }{
+			{"POST", "/api/servers/..%2F..%2Fx"},
+			{"DELETE", "/api/artifacts/skill/s/files/..%2F..%2F..%2F..%2F..%2Fx"},
+		} {
+			w := a.do(c.method, c.path, nil, "Cookie: mcp_session=abc", "Origin: http://evil.example")
+			if w.Code != 403 || errorOf(t, w) != want {
+				t.Fatalf("%s %s: %d %s", c.method, c.path, w.Code, w.Body)
+			}
+		}
+		if w := a.do("POST", "/other/..%2Fx", nil, "Origin: http://evil.example"); w.Code != 404 {
+			t.Fatalf("non-API control: %d %s", w.Code, w.Body)
+		}
+	})
 	t.Run("paths outside /api are not checked", func(t *testing.T) {
 		for _, p := range []string{"/mcp", "/apix", "/other"} {
 			if w := a.do("POST", p, nil); w.Code != 404 {
