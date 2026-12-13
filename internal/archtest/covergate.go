@@ -19,7 +19,7 @@ const CoverageThreshold = 90.0
 
 // GatedModules are the modules whose domain and app packages the gate covers. The list is
 // explicit so that a module that loses a layer, or is renamed, fails the gate instead of dropping out.
-var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway"}
+var GatedModules = []string{"identity", "catalog", "connections", "search", "gateway", "artifacts"}
 
 // GatedEEModules are the enterprise edition's modules (ee/modules/<m>) whose domain and app the
 // gate covers, keyed "ee/<m>/<layer>". A directory under ee/modules that is not listed fails the
@@ -28,7 +28,10 @@ var GatedEEModules = []string{"scim", "auditexport"}
 
 // GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{}
+var GateExemptions = map[string]string{
+	// TODO(artifacts plan 01, Task 8): remove when artifacts/app gets its use cases and tests.
+	"artifacts/app": "the application layer arrives in a later task of the artifacts core plan; app/doc.go is a placeholder",
+}
 
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}

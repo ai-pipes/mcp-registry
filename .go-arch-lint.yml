@@ -236,6 +236,12 @@ components:
     in: internal/modules/catalog/infra/**
   catalog-http:
     in: internal/modules/catalog/http/**
+  artifacts-root:
+    in: internal/modules/artifacts
+  artifacts-domain:
+    in: internal/modules/artifacts/domain/**
+  artifacts-app:
+    in: internal/modules/artifacts/app/**
   connections-root:
     in: internal/modules/connections
   connections-domain:
@@ -498,6 +504,23 @@ deps:
       - platform-logging
     canUse:
       - mcp-sdk
+  artifacts-root:
+    mayDependOn:
+      - artifacts-root
+      - artifacts-domain
+      - artifacts-app
+      - platform-httpx
+  artifacts-domain:
+    mayDependOn:
+      - artifacts-domain
+  artifacts-app:
+    mayDependOn:
+      - artifacts-app
+      - artifacts-domain
+      - identity-root
+      - connections-root
+      - search-root
+      - gateway-root
   connections-root:
     mayDependOn:
       - connections-root

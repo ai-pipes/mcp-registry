@@ -1,0 +1,30 @@
+package domain
+
+import "github.com/ai-pipes/mcp-registry/internal/kernel"
+
+// Error codes of the artifacts module (the TypeScript CatalogErrorCode of skills and subagents).
+// The domain itself returns the invalid_*, missing_entry_file, name_mismatch and duplicate_path
+// codes; the others are used by the application layer.
+const (
+	CodeInvalidSlug        = "invalid_slug"
+	CodeInvalidPath        = "invalid_path"
+	CodeInvalidFrontmatter = "invalid_frontmatter"
+	CodeMissingEntryFile   = "missing_entry_file"
+	CodeNameMismatch       = "name_mismatch"
+	CodeDuplicatePath      = "duplicate_path"
+	CodeVersionConflict    = "version_conflict"
+	CodeNotFound           = "not_found"
+	CodeArchived           = "archived"
+	CodeExists             = "exists"
+	CodeLimitExceeded      = "limit_exceeded"
+	CodeInvalidFolder      = "invalid_folder"
+	CodeInvalidPolicy      = "invalid_policy"
+	CodeInvalidSource      = "invalid_source"
+	CodeNotImported        = "not_imported"
+	CodeForbidden          = "forbidden"
+	CodeNoPending          = "no_pending"
+	CodeUnknownKind        = "unknown_kind"
+)
+
+// newError is the module's refusal: a kernel.DomainError (kernel.AsDomainError finds it).
+func newError(code, message string) error { return kernel.NewDomainError(code, message) }
