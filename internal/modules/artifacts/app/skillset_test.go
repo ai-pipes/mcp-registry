@@ -1,0 +1,193 @@
+package app_test
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+)
+
+func slugs(entries []app.SkillSetEntry) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range entries {
+		out[e.Artifact.Slug()] = e.Required
+	}
+	return out
+}
+
+func TestSkillSetFor(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	private := e.addFolder(t, "private", func() *domain.Policy {
+		p := domain.DefaultPolicy()
+		p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"ops"}}
+		return &p
+	}())
+	archivedFolder := e.addFolder(t, "gone", nil)
+	e.addSkill(t, "required-one", open)
+	e.addSkill(t, "default-one", open)
+	e.addSkill(t, "subscribed", open)
+	e.addSkill(t, "unrelated", open)
+	e.addSkill(t, "secret", private)
+	e.addSkill(t, "in-gone", archivedFolder)
+	archivedFolder.Archive(t0)
+	arch := e.addSkill(t, "archived", open)
+	arch.Archive(t0)
+	// an artifact without a published version is not a candidate
+	spec, _ := domain.SpecFor(domain.KindSkill)
+	content, _, _ := app.BuildContent(e.deps, spec, []app.FileInput{{Path: "SKILL.md", Bytes: []byte("---\nname: draft\ndescription: d\n---\n")}}, "u", nil)
+	draft, err := domain.NewArtifact(domain.NewArtifactParams{ID: "a-draft", VersionID: "v", Kind: domain.KindSkill, Slug: "draft", FolderID: open.ID(), Content: content, Review: true, Now: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.artifacts.byID[draft.ID()] = draft
+
+	all := kernel.Access{Kind: kernel.AccessAll}
+	for _, c := range []app.SetBaselineCommand{
+		{Principal: admin, Slug: "required-one", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "default-one", Access: all, Mode: domain.BaselineDefault},
+		{Principal: admin, Slug: "secret", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "in-gone", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "archived", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "draft", Access: all, Mode: domain.BaselineRequired},
+	} {
+		if err := app.SetBaseline(ctx, e.deps, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.Subscribe(ctx, e.deps, app.SubscriptionCommand{Principal: member, SkillSlug: "subscribed"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := app.SkillSetFor(ctx, e.deps, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"required-one": true, "default-one": false, "subscribed": false}
+	if g := slugs(got); !reflect.DeepEqual(g, want) {
+		t.Fatalf("set = %v, want %v", g, want)
+	}
+	if got[0].FolderSlug != "open" {
+		t.Fatalf("folder slug = %s", got[0].FolderSlug)
+	}
+
+	// hiding a default drops it; hiding a required one does not
+	for _, slug := range []string{"default-one", "required-one"} {
+		if err := app.SetHidden(ctx, e.deps, app.HideCommand{Principal: member, Slug: slug, Hidden: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ = app.SkillSetFor(ctx, e.deps, member)
+	if g := slugs(got); len(g) != 2 || !g["required-one"] {
+		t.Fatalf("after hiding = %v", g)
+	}
+
+	// a folder subscription brings its visible skills; an admin sees the private one too
+	if err := app.Subscribe(ctx, e.deps, app.SubscriptionCommand{Principal: admin, FolderSlug: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = app.SkillSetFor(ctx, e.deps, admin)
+	if _, ok := slugs(got)["secret"]; !ok {
+		t.Fatalf("admin must get secret: %v", slugs(got))
+	}
+	if _, ok := slugs(got)["unrelated"]; ok {
+		t.Fatal("unrelated must not be in the set")
+	}
+}
+
+func TestSubscriptions(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	hidden := e.addFolder(t, "hidden", func() *domain.Policy {
+		p := domain.DefaultPolicy()
+		p.Visibility = kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"ops"}}
+		return &p
+	}())
+	old := e.addFolder(t, "old", nil)
+	old.Archive(t0)
+	s := e.addSkill(t, "s", open)
+	e.addSkill(t, "h", hidden)
+	sub := func(skill, folder string) app.SubscriptionCommand {
+		return app.SubscriptionCommand{Principal: member, SkillSlug: skill, FolderSlug: folder}
+	}
+
+	for name, c := range map[string]struct {
+		cmd  app.SubscriptionCommand
+		code string
+	}{
+		"neither":          {sub("", ""), domain.CodeInvalidSlug},
+		"both":             {sub("s", "open"), domain.CodeInvalidSlug},
+		"missing skill":    {sub("zzz", ""), domain.CodeNotFound},
+		"invisible skill":  {sub("h", ""), domain.CodeNotFound},
+		"missing folder":   {sub("", "zzz"), domain.CodeNotFound},
+		"invisible folder": {sub("", "hidden"), domain.CodeNotFound},
+		"archived folder":  {sub("", "old"), domain.CodeArchived},
+	} {
+		if got := code(t, app.Subscribe(ctx, e.deps, c.cmd)); got != c.code {
+			t.Errorf("%s: code = %s, want %s", name, got, c.code)
+		}
+	}
+
+	if err := app.Subscribe(ctx, e.deps, sub("s", "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Subscribe(ctx, e.deps, sub("", "open")); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.sets.subs["member"]) != 2 || e.sets.subs["member"][0].ArtifactID != s.ID() {
+		t.Fatalf("subs = %+v", e.sets.subs)
+	}
+	if err := app.Unsubscribe(ctx, e.deps, sub("s", "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Unsubscribe(ctx, e.deps, sub("", "old")); err != nil {
+		t.Fatal(err)
+	}
+	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", "zzz"))); got != domain.CodeNotFound {
+		t.Fatalf("unsubscribe missing: %s", got)
+	}
+	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", ""))); got != domain.CodeInvalidSlug {
+		t.Fatalf("unsubscribe neither: %s", got)
+	}
+	if len(e.sets.subs["member"]) != 1 {
+		t.Fatalf("subs = %+v", e.sets.subs)
+	}
+	if got := code(t, app.SetHidden(ctx, e.deps, app.HideCommand{Principal: member, Slug: "h", Hidden: true})); got != domain.CodeNotFound {
+		t.Fatalf("hide invisible: %s", got)
+	}
+}
+
+func TestBaselines(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	s := e.addSkill(t, "s", open)
+	all := kernel.Access{Kind: kernel.AccessAll}
+
+	if got := code(t, app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{Principal: admin, Slug: "zzz", Access: all, Mode: domain.BaselineDefault})); got != domain.CodeNotFound {
+		t.Fatalf("missing: %s", got)
+	}
+	if got := code(t, app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{Principal: admin, Slug: "s", Access: all, Mode: "weird"})); got != domain.CodeInvalidPolicy {
+		t.Fatalf("mode: %s", got)
+	}
+	if err := app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{Principal: admin, Slug: "s", Access: all, Mode: domain.BaselineDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if e.sets.baselines[s.ID()].Mode != domain.BaselineDefault || e.sets.audits[0].Action != "skillset.baseline_set" || *e.sets.audits[0].Target != "s" {
+		t.Fatalf("baselines = %+v audits = %+v", e.sets.baselines, e.sets.audits)
+	}
+	if err := app.RemoveBaseline(ctx, e.deps, app.BaselineCommand{Principal: admin, Slug: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.sets.baselines) != 0 || e.sets.audits[1].Action != "skillset.baseline_remove" {
+		t.Fatalf("baselines = %+v audits = %+v", e.sets.baselines, e.sets.audits)
+	}
+	if got := code(t, app.RemoveBaseline(ctx, e.deps, app.BaselineCommand{Principal: admin, Slug: "zzz"})); got != domain.CodeNotFound {
+		t.Fatalf("remove missing: %s", got)
+	}
+}

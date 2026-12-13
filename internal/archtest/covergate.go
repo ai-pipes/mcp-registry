@@ -28,10 +28,7 @@ var GatedEEModules = []string{"scim", "auditexport"}
 
 // GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{
-	// TODO(artifacts plan 01, Task 8): remove when artifacts/app gets its use cases and tests.
-	"artifacts/app": "the application layer arrives in a later task of the artifacts core plan; app/doc.go is a placeholder",
-}
+var GateExemptions = map[string]string{}
 
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}
