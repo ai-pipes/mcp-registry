@@ -22,7 +22,7 @@ func TestCheckAcceptsValidDocuments(t *testing.T) {
 		{"AccessInput", `{"kind":"groups","groups":["a"],"users":["7c9e6679-7425-40de-944b-e07fc1f90ae7"]}`},
 		{"DiffQuery", `{"from":0,"to":"pending"}`},
 		{"DiffQuery", `{"from":1,"to":2}`},
-		{"CreateFolderRequest", `{"slug":"team-a","name":"Team","description":""}`},
+		{"CreateFolderRequest", `{"slug":"team-a","name":"Team","description":"d"}`},
 		{"FileDiff", `{"path":"a","status":"added","patch":null,"tooLarge":true}`},
 		{"CallsQuery", `{"before":"2026-12-13T10:00:00+01:00","limit":5,"beforeId":"12"}`},
 		{"ServerView", `{"slug":"s","name":"n","description":"","url":"https://x.example","auth":{"kind":"none"},
@@ -53,9 +53,9 @@ func TestCheckRefusesEachKeyword(t *testing.T) {
 		{"oneOf", "AccessInput", `{"kind":"groups"}`, "$: matches none of oneOf"},
 		{"minimum", "DiffQuery", `{"from":-1,"to":1}`, "$.from: below the minimum 0"},
 		{"maximum", "CallsQuery", `{"limit":501}`, "$.limit: above the maximum 500"},
-		{"minLength", "CreateFolderRequest", `{"slug":"","name":"n","description":""}`, "$.slug: shorter than 1"},
-		{"maxLength", "CreateFolderRequest", `{"slug":"` + strings.Repeat("a", 65) + `","name":"n","description":""}`, "$.slug: longer than 64"},
-		{"pattern", "CreateFolderRequest", `{"slug":"Team_A","name":"n","description":""}`, "$.slug: does not match"},
+		{"minLength", "CreateFolderRequest", `{"slug":"","name":"n","description":"d"}`, "$.slug: shorter than 1"},
+		{"maxLength", "CreateFolderRequest", `{"slug":"` + strings.Repeat("a", 65) + `","name":"n","description":"d"}`, "$.slug: longer than 64"},
+		{"pattern", "CreateFolderRequest", `{"slug":"Team_A","name":"n","description":"d"}`, "$.slug: does not match"},
 		{"maxItems", "AccessInput", `{"kind":"groups","groups":[` + strings.Repeat(`"g",`, 100) + `"g"]}`, "$: matches none of oneOf"},
 		{"format uuid", "ReviewRequest", `{"versionId":"not-a-uuid"}`, "$.versionId: not a uuid"},
 		{"format date-time", "CallsQuery", `{"limit":1,"before":"yesterday"}`, "$.before: not a date-time"},
@@ -129,6 +129,16 @@ func TestUnsupportedSchemaIsAnError(t *testing.T) {
 		if err := schematest.CheckIn(writeSchema(t, c.schema), "Odd", `{}`); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("got %v, want %q", err, c.want)
 		}
+	}
+}
+
+func TestMaxItems(t *testing.T) {
+	dir := writeSchema(t, map[string]any{"type": "array", "maxItems": 1})
+	if err := schematest.CheckIn(dir, "Odd", `[1,2]`); err == nil || !strings.Contains(err.Error(), "$: more than 1 items") {
+		t.Fatalf("got %v", err)
+	}
+	if err := schematest.CheckIn(dir, "Odd", `[1]`); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -15,6 +15,13 @@ const Slug = z
   .max(64)
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const message = z.string().max(2000);
+/** The largest version number (the database's int4). */
+const MAX_VERSION = 2_147_483_647;
+/** The folder's name and description as the domain bounds them (code points). */
+const folderName = z.string().min(1).max(100);
+const folderDescription = z.string().min(1).max(1000);
+/** An upstream commit: a full lower-case sha. */
+const sourceCommit = z.string().regex(/^[0-9a-f]{40}$/);
 
 export const ArtifactKind = z.enum(['skill', 'subagent']);
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
@@ -190,22 +197,22 @@ export type Baseline = z.infer<typeof Baseline>;
 /** `POST /api/folders` */
 export const CreateFolderRequest = z.object({
   slug: Slug,
-  name: z.string().max(200),
-  description: z.string().max(2000),
+  name: folderName,
+  description: folderDescription,
 });
 export type CreateFolderRequest = z.infer<typeof CreateFolderRequest>;
 
 /** `PUT /api/folders/{slug}` */
 export const UpdateFolderRequest = z.object({
-  name: z.string().max(200),
-  description: z.string().max(2000),
+  name: folderName,
+  description: folderDescription,
 });
 export type UpdateFolderRequest = z.infer<typeof UpdateFolderRequest>;
 
 /** `POST /api/artifacts/{kind}/{slug}/restore`: publish an old version's content again. */
 export const RestoreVersionRequest = z.object({
-  version: z.number().int().min(1),
-  baseVersion: z.number().int().min(1),
+  version: z.number().int().min(1).max(MAX_VERSION),
+  baseVersion: z.number().int().min(1).max(MAX_VERSION),
 });
 export type RestoreVersionRequest = z.infer<typeof RestoreVersionRequest>;
 
@@ -247,8 +254,8 @@ export type ListArtifactsQuery = z.infer<typeof ListArtifactsQuery>;
 
 /** `GET /api/artifacts/{kind}/{slug}/diff?from=&to=`; `from=0` is the empty version. */
 export const DiffQuery = z.object({
-  from: z.coerce.number().int().min(0),
-  to: z.union([z.literal('pending'), z.coerce.number().int().min(1)]),
+  from: z.coerce.number().int().min(0).max(MAX_VERSION),
+  to: z.union([z.literal('pending'), z.coerce.number().int().min(1).max(MAX_VERSION)]),
 });
 export type DiffQuery = z.infer<typeof DiffQuery>;
 
@@ -263,10 +270,15 @@ export const CreateArtifactFields = z
     folder: Slug.optional(),
     message: message.optional(),
     sourceHost: z.string().optional(),
-    sourceRepo: z.string().optional(),
+    /** `<owner>/<repo>` on the host. */
+    sourceRepo: z
+      .string()
+      .max(200)
+      .regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/)
+      .optional(),
     sourcePath: z.string().optional(),
-    sourceRef: z.string().optional(),
-    sourceCommit: z.string().optional(),
+    sourceRef: z.string().min(1).max(255).optional(),
+    sourceCommit: sourceCommit.optional(),
   })
   .refine(
     (f) => {
@@ -282,13 +294,15 @@ export type CreateArtifactFields = z.infer<typeof CreateArtifactFields>;
 
 /**
  * Text fields of the `PUT /api/artifacts/{kind}/{slug}` multipart body. The new version is the file
- * parts plus the base version's files named in `keep` (a JSON array of paths).
+ * parts plus the base version's files named in `keep` (a JSON array of paths). `baseVersion` is the
+ * current published number the change was made on: 0 while nothing is published (a first version
+ * resubmitted while pending, or after it was rejected).
  */
 export const PublishVersionFields = z.object({
-  baseVersion: z.coerce.number().int().min(1),
+  baseVersion: z.coerce.number().int().min(0).max(MAX_VERSION),
   message: message.optional(),
   keep: z.string().default('[]'),
   /** The upstream commit this version was taken from; only for an imported artifact. */
-  sourceCommit: z.string().optional(),
+  sourceCommit: sourceCommit.optional(),
 });
 export type PublishVersionFields = z.infer<typeof PublishVersionFields>;

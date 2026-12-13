@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "properties": {
     "from": {
-      "maximum": 9007199254740991,
+      "maximum": 2147483647,
       "minimum": 0,
       "type": "integer"
     },
@@ -14,7 +14,7 @@
           "type": "string"
         },
         {
-          "maximum": 9007199254740991,
+          "maximum": 2147483647,
           "minimum": 1,
           "type": "integer"
         }

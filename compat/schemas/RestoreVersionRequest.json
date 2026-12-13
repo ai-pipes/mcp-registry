@@ -3,12 +3,12 @@
   "additionalProperties": false,
   "properties": {
     "baseVersion": {
-      "maximum": 9007199254740991,
+      "maximum": 2147483647,
       "minimum": 1,
       "type": "integer"
     },
     "version": {
-      "maximum": 9007199254740991,
+      "maximum": 2147483647,
       "minimum": 1,
       "type": "integer"
     }
