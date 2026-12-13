@@ -326,12 +326,18 @@ func newEnvWith(t *testing.T, with func(*gwhttp.Options), allowedHosts ...string
 // newEnvWrapped is newEnvWith whose handler is wrapped (nil: not), e.g. in httpx.RequestID.
 func newEnvWrapped(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) *env {
 	t.Helper()
+	return newEnvExtended(t, with, wrap, nil, allowedHosts...)
+}
+
+// newEnvExtended is newEnvWrapped whose /mcp takes the given extensions (Deps.Extensions).
+func newEnvExtended(t *testing.T, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, exts []gwhttp.MCPExtension, allowedHosts ...string) *env {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	e, handler := buildHandler(t, "http://localhost:"+port, with, wrap, allowedHosts...)
+	e, handler := buildHandlerExtended(t, "http://localhost:"+port, with, wrap, exts, allowedHosts...)
 	e.url, e.port = "http://"+ln.Addr().String(), port
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	e.srv = srv
@@ -351,6 +357,12 @@ func newHandler(tb testing.TB) http.Handler {
 // buildHandler builds the fakes and the module's routes behind the /mcp body limit, as the
 // composition does; publicURL is PUBLIC_URL without its trailing slash.
 func buildHandler(tb testing.TB, publicURL string, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, allowedHosts ...string) (*env, http.Handler) {
+	tb.Helper()
+	return buildHandlerExtended(tb, publicURL, with, wrap, nil, allowedHosts...)
+}
+
+// buildHandlerExtended is buildHandler with Deps.Extensions.
+func buildHandlerExtended(tb testing.TB, publicURL string, with func(*gwhttp.Options), wrap func(*slog.Logger, http.Handler) http.Handler, exts []gwhttp.MCPExtension, allowedHosts ...string) (*env, http.Handler) {
 	tb.Helper()
 	e := &env{
 		publicURL: publicURL,
@@ -376,7 +388,7 @@ func buildHandler(tb testing.TB, publicURL string, with func(*gwhttp.Options), w
 	}
 	routes, prefixes := gwhttp.RoutesWith(
 		gwhttp.Guards{Session: pp.session(), Admin: admin(), Bearer: pp.bearer(), Principal: principalOf},
-		gwhttp.Deps{Catalog: e.cat, Connections: e.con, Search: e.search, Gateway: e.gw},
+		gwhttp.Deps{Catalog: e.cat, Connections: e.con, Search: e.search, Gateway: e.gw, Extensions: exts},
 		opts,
 	)
 	router := httpx.NewRouter(routes, prefixes, httpx.NotFound())

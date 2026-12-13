@@ -37,6 +37,8 @@ type Deps struct {
 	Connections Connections
 	Search      Search
 	Gateway     Gateway
+	// Extensions are what other modules add to /mcp (MCPHandler merges them once, in order).
+	Extensions []MCPExtension
 }
 
 // Options configure the routes.
@@ -103,7 +105,8 @@ func RoutesWith(g Guards, d Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
 }
 
 // MCPHandler is /mcp with its guards, in the reference's order: the Host allow-list, the Origin,
-// the bearer token, then the JSON-RPC endpoint. The body limit is the composition's.
+// the bearer token, then the JSON-RPC endpoint. The body limit is the composition's. It panics on
+// extensions that collide with the gateway or with each other (newSurface).
 func MCPHandler(g Guards, d Deps, o Options) http.Handler {
 	origin, ok := httpx.OriginOf(o.PublicURL)
 	if !ok {
@@ -112,12 +115,13 @@ func MCPHandler(g Guards, d Deps, o Options) http.Handler {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	if ext := bytes.TrimSpace(o.ServerExtensions); len(ext) > 0 && (kindOf(ext) != "object" || !json.Valid(ext)) {
+	if ext := bytes.TrimSpace(o.ServerExtensions); len(ext) > 0 && (httpx.JSONKind(ext) != "object" || !json.Valid(ext)) {
 		panic("gateway http: ServerExtensions is not a JSON object")
 	}
 	h := &endpoint{
 		d: d, o: o, principal: g.Principal, log: o.Logger,
-		meta: app.MetaDeps{Catalog: d.Catalog, Connections: d.Connections, Search: d.Search, PublicURL: o.PublicURL},
+		meta:    app.MetaDeps{Catalog: d.Catalog, Connections: d.Connections, Search: d.Search, PublicURL: o.PublicURL},
+		surface: newSurface(d.Extensions, o.ServerExtensions),
 	}
 	return httpx.Chain(h, hostCheck(AllowedHosts(o.PublicURL, o.AllowedHosts)), originCheck(origin), g.Bearer)
 }

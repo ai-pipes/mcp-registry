@@ -39,6 +39,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,6 +77,45 @@ func mcpChallenge(s *harness.Stack, code, description string) string {
 	return v
 }
 
+// The decided artifacts-mcp surface (harness.DevArtifactsMCP): the four tools unchanged, then the
+// artifacts' three, the resources capability and the skills extension, and the instructions
+// starting with the reference text.
+var (
+	mcpReferenceTools = []string{"list_servers", "search_tools", "describe_tool", "call_tool"}
+	mcpArtifactTools  = []string{"search_skills", "get_skill", "list_folders"}
+	mcpArtifactsCaps  = map[string]any{
+		"tools":      map[string]any{"listChanged": false},
+		"resources":  map[string]any{"listChanged": false},
+		"extensions": map[string]any{"io.modelcontextprotocol/skills": map[string]any{}},
+	}
+)
+
+// mcpExpectedTools are the tool names tools/list must give in order.
+func mcpExpectedTools(s *harness.Stack) []string {
+	if s.Fixed(harness.DevArtifactsMCP) {
+		return append(slices.Clone(mcpReferenceTools), mcpArtifactTools...)
+	}
+	return mcpReferenceTools
+}
+
+// mcpExpectedCapabilities are the capabilities of initialize and server/discover's own (without the
+// gateway's tasks extension, which only server/discover adds).
+func mcpExpectedCapabilities(s *harness.Stack) map[string]any {
+	if s.Fixed(harness.DevArtifactsMCP) {
+		return mcpArtifactsCaps
+	}
+	return map[string]any{"tools": map[string]any{"listChanged": false}}
+}
+
+// mcpInstructionsOK reports instructions the image under test may serve: the reference text, or
+// with artifacts-mcp the reference text, one space and the skills sentence.
+func mcpInstructionsOK(s *harness.Stack, got string) bool {
+	if s.Fixed(harness.DevArtifactsMCP) {
+		return strings.HasPrefix(got, mcpInstruction+" ") && len(got) > len(mcpInstruction)+1
+	}
+	return got == mcpInstruction
+}
+
 // mcpSupported are the revisions of the initialize handshake the image speaks; a request for an
 // unknown one is answered with one of them.
 var mcpSupported = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
@@ -106,14 +147,14 @@ func TestMCPProtocolClassic(t *testing.T) {
 			if (c.want != "" && got != c.want) || (c.want == "" && !slices.Contains(mcpSupported, got)) {
 				t.Errorf("initialize %q: protocolVersion %q, want %q (an unknown revision gets one of %v)", c.asked, got, c.want, mcpSupported)
 			}
-			if !reflect.DeepEqual(res["capabilities"], map[string]any{"tools": map[string]any{"listChanged": false}}) {
-				t.Errorf("initialize %q: capabilities %v, want only tools with listChanged false", c.asked, res["capabilities"])
+			if want := mcpExpectedCapabilities(s); !reflect.DeepEqual(res["capabilities"], want) {
+				t.Errorf("initialize %q: capabilities %v, want %v", c.asked, res["capabilities"], want)
 			}
 			info, _ := res["serverInfo"].(map[string]any)
 			if info["name"] != "mcp-registry" || info["version"] == "" || info["version"] == nil {
 				t.Errorf("initialize %q: serverInfo %v", c.asked, info)
 			}
-			if res["instructions"] != mcpInstruction {
+			if got, _ := res["instructions"].(string); !mcpInstructionsOK(s, got) {
 				t.Errorf("initialize %q: instructions %v", c.asked, res["instructions"])
 			}
 		}
@@ -136,8 +177,8 @@ func TestMCPProtocolClassic(t *testing.T) {
 		}
 		mcpNoSession(t, "tools/list", list)
 		names := mcpToolNames(list.Msg.Result)
-		if !slices.Equal(names, []string{"list_servers", "search_tools", "describe_tool", "call_tool"}) {
-			t.Fatalf("tools/list names %v, want the four meta-tools in this order", names)
+		if want := mcpExpectedTools(s); !slices.Equal(names, want) {
+			t.Fatalf("tools/list names %v, want %v in this order", names, want)
 		}
 		if r := mcpPost(t, led, anon, token, mcpClassicBody(5, "ping", nil)); r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || r.Msg.Result == nil || len(r.Msg.Result) != 0 {
 			t.Fatalf("ping: %d %.200s, want an empty result", r.Status, r.Body)
@@ -291,8 +332,8 @@ func TestMCPSDKClient(t *testing.T) {
 	for _, tl := range list.Tools {
 		names = append(names, tl.Name)
 	}
-	if !slices.Equal(names, []string{"list_servers", "search_tools", "describe_tool", "call_tool"}) {
-		t.Fatalf("the SDK client lists %v", names)
+	if want := mcpExpectedTools(s); !slices.Equal(names, want) {
+		t.Fatalf("the SDK client lists %v, want %v", names, want)
 	}
 	res := led.call(sess, "list_servers", map[string]any{})
 	if res.IsError || res.StructuredContent == nil {
@@ -326,7 +367,7 @@ func TestMCPSurface(t *testing.T) {
 	t.Run("the Go SDK client sees the same surface as the wire", func(t *testing.T) {
 		sess := led.session(token)
 		got := sess.InitializeResult()
-		if got.ServerInfo == nil || got.ServerInfo.Name != "mcp-registry" || got.ServerInfo.Version != version.Version || got.Instructions != mcpInstruction ||
+		if got.ServerInfo == nil || got.ServerInfo.Name != "mcp-registry" || got.ServerInfo.Version != version.Version || !mcpInstructionsOK(s, got.Instructions) ||
 			got.Capabilities == nil || got.Capabilities.Tools == nil || got.Capabilities.Tools.ListChanged {
 			t.Fatalf("initialize result %+v", got)
 		}
@@ -354,6 +395,43 @@ func TestMCPSurface(t *testing.T) {
 	})
 
 	t.Run("the golden holds the four tools, the instructions, the server info and the capabilities", func(t *testing.T) {
+		if s.Fixed(harness.DevArtifactsMCP) {
+			// Decided: the golden (recorded from the reference) is unchanged; the four tools equal its
+			// tools, the artifacts' three follow, the capabilities and instructions are the decided ones.
+			raw, err := os.ReadFile(filepath.Join("golden", "mcp-surface.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var golden struct {
+				Tools []any `json:"tools"`
+			}
+			if err := json.Unmarshal(raw, &golden); err != nil {
+				t.Fatal(err)
+			}
+			if len(tools) != len(golden.Tools)+len(mcpArtifactTools) || !reflect.DeepEqual(tools[:len(golden.Tools)], golden.Tools) {
+				t.Fatalf("the first tools differ from the golden's %d or the count is not %d: %v", len(golden.Tools), len(golden.Tools)+len(mcpArtifactTools), tools)
+			}
+			if names := mcpToolNames(list.Msg.Result)[len(golden.Tools):]; !slices.Equal(names, mcpArtifactTools) {
+				t.Fatalf("the tools after the four: %v, want %v", names, mcpArtifactTools)
+			}
+			if !reflect.DeepEqual(init.Msg.Result["capabilities"], mcpArtifactsCaps) {
+				t.Fatalf("capabilities %v, want %v", init.Msg.Result["capabilities"], mcpArtifactsCaps)
+			}
+			if got, _ := init.Msg.Result["instructions"].(string); !mcpInstructionsOK(s, got) {
+				t.Fatalf("instructions %q do not start with the reference text", got)
+			}
+			// server/discover: the same resources capability and skills extension (beside the tasks one).
+			discover := tasksPost(t, led, s, token, "server/discover", nil, nil)
+			caps, _ := discover.Msg.Result["capabilities"].(map[string]any)
+			extensions, _ := caps["extensions"].(map[string]any)
+			if _, has := extensions["io.modelcontextprotocol/skills"]; !has || !reflect.DeepEqual(caps["resources"], mcpArtifactsCaps["resources"]) {
+				t.Fatalf("server/discover capabilities %v", caps)
+			}
+			if got, _ := discover.Msg.Result["instructions"].(string); got != init.Msg.Result["instructions"] {
+				t.Fatalf("server/discover instructions %q, initialize's %q", got, init.Msg.Result["instructions"])
+			}
+			return
+		}
 		// Written from parsed JSON with sorted keys (encoding/json sorts map keys), so it is compared
 		// as a document, not as the key order of one server.
 		golden := map[string]any{
@@ -379,7 +457,9 @@ func TestMCPSurface(t *testing.T) {
 		if err := enc.Encode(map[string]any{"tools": tools}); err != nil {
 			t.Fatal(err)
 		}
-		size := mcpUTF16Len(strings.TrimSpace(buf.String())) + mcpUTF16Len(mcpInstruction)
+		// The instructions as served (with artifacts-mcp, longer than the reference text).
+		served, _ := init.Msg.Result["instructions"].(string)
+		size := mcpUTF16Len(strings.TrimSpace(buf.String())) + mcpUTF16Len(served)
 		if size >= mcpBudget {
 			t.Fatalf("tools/list + instructions: %d characters, the budget is under %d", size, mcpBudget)
 		}

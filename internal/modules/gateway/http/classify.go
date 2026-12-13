@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
 
 // Every message is decoded ONCE, into maps keyed by the exact JSON keys: as JSON.parse reads a
@@ -60,7 +62,7 @@ var nullID = json.RawMessage("null")
 func parseMessage(raw json.RawMessage) message {
 	m := message{echo: nullID}
 	var obj map[string]json.RawMessage
-	if kindOf(raw) != "object" || json.Unmarshal(raw, &obj) != nil {
+	if httpx.JSONKind(raw) != "object" || json.Unmarshal(raw, &obj) != nil {
 		return m
 	}
 	id, hasID := obj["id"]
@@ -69,17 +71,17 @@ func parseMessage(raw json.RawMessage) message {
 	if hasID {
 		m.id = bytes.TrimSpace(id)
 	}
-	if hasMethod && kindOf(methodRaw) == "string" {
+	if hasMethod && httpx.JSONKind(methodRaw) == "string" {
 		_ = json.Unmarshal(methodRaw, &m.method)
-		if k := kindOf(id); hasID && (k == "string" || k == "number") {
+		if k := httpx.JSONKind(id); hasID && (k == "string" || k == "number") {
 			m.echo = m.id
 		}
 	}
 	// The claim is seen before the shape is judged (classifyBatch asks hasEnvelopeClaim, which
 	// looks only at params._meta, before it validates the element).
-	if hasParams && kindOf(params) == "object" {
+	if hasParams && httpx.JSONKind(params) == "object" {
 		_ = json.Unmarshal(params, &m.params)
-		if metaRaw, ok := m.params["_meta"]; ok && kindOf(metaRaw) == "object" {
+		if metaRaw, ok := m.params["_meta"]; ok && httpx.JSONKind(metaRaw) == "object" {
 			_ = json.Unmarshal(metaRaw, &m.meta)
 		}
 	}
@@ -88,10 +90,10 @@ func parseMessage(raw json.RawMessage) message {
 	}
 	switch {
 	case hasMethod:
-		if kindOf(methodRaw) != "string" || (hasID && !requestID(m.id)) || !onlyKeys(obj, "jsonrpc", "id", "method", "params") {
+		if httpx.JSONKind(methodRaw) != "string" || (hasID && !requestID(m.id)) || !onlyKeys(obj, "jsonrpc", "id", "method", "params") {
 			return m
 		}
-		if hasParams && (kindOf(params) != "object" || !requestMeta(m.params)) {
+		if hasParams && (httpx.JSONKind(params) != "object" || !requestMeta(m.params)) {
 			return m
 		}
 		m.kind = kindNotification
@@ -99,7 +101,7 @@ func parseMessage(raw json.RawMessage) message {
 			m.kind = kindRequest
 		}
 	case hasID && obj["result"] != nil:
-		if requestID(m.id) && kindOf(obj["result"]) == "object" && onlyKeys(obj, "jsonrpc", "id", "result") {
+		if requestID(m.id) && httpx.JSONKind(obj["result"]) == "object" && onlyKeys(obj, "jsonrpc", "id", "result") {
 			m.kind = kindResponse
 		}
 	case obj["error"] != nil:
@@ -119,7 +121,7 @@ func requestMeta(params map[string]json.RawMessage) bool {
 		return true
 	}
 	var meta map[string]json.RawMessage
-	if kindOf(raw) != "object" || json.Unmarshal(raw, &meta) != nil {
+	if httpx.JSONKind(raw) != "object" || json.Unmarshal(raw, &meta) != nil {
 		return false
 	}
 	if tok, ok := meta["progressToken"]; ok && !requestID(tok) {
@@ -127,7 +129,7 @@ func requestMeta(params map[string]json.RawMessage) bool {
 	}
 	if task, ok := meta["io.modelcontextprotocol/related-task"]; ok {
 		var t map[string]json.RawMessage
-		if kindOf(task) != "object" || json.Unmarshal(task, &t) != nil || kindOf(t["taskId"]) != "string" {
+		if httpx.JSONKind(task) != "object" || json.Unmarshal(task, &t) != nil || httpx.JSONKind(t["taskId"]) != "string" {
 			return false
 		}
 	}
@@ -136,12 +138,12 @@ func requestMeta(params map[string]json.RawMessage) bool {
 
 func jsonrpcVersion(raw json.RawMessage) bool {
 	var v string
-	return kindOf(raw) == "string" && json.Unmarshal(raw, &v) == nil && v == "2.0"
+	return httpx.JSONKind(raw) == "string" && json.Unmarshal(raw, &v) == nil && v == "2.0"
 }
 
 // requestID is z.union([z.string(), z.number().int()]).
 func requestID(raw json.RawMessage) bool {
-	switch kindOf(raw) {
+	switch httpx.JSONKind(raw) {
 	case "string":
 		return true
 	case "number":
@@ -166,7 +168,7 @@ func onlyKeys(obj map[string]json.RawMessage, allowed ...string) bool {
 
 func errorObject(raw json.RawMessage) bool {
 	var e map[string]json.RawMessage
-	if kindOf(raw) != "object" || json.Unmarshal(raw, &e) != nil || kindOf(e["message"]) != "string" || !requestID(e["code"]) || kindOf(e["code"]) != "number" {
+	if httpx.JSONKind(raw) != "object" || json.Unmarshal(raw, &e) != nil || httpx.JSONKind(e["message"]) != "string" || !requestID(e["code"]) || httpx.JSONKind(e["code"]) != "number" {
 		return false
 	}
 	return onlyKeys(e, "code", "message", "data")
@@ -181,7 +183,7 @@ func (m message) hasClaim() bool {
 // claimVersion is the claimed revision when the claim is a string.
 func (m message) claimVersion() (string, bool) {
 	raw, ok := m.meta[claimKey]
-	if !ok || kindOf(raw) != "string" {
+	if !ok || httpx.JSONKind(raw) != "string" {
 		return "", false
 	}
 	var v string
@@ -210,18 +212,18 @@ func envelopeIssues(meta map[string]json.RawMessage) []envelopeIssue {
 		if !ok || missing[key] {
 			return
 		}
-		if got := kindOf(raw); got != want {
+		if got := httpx.JSONKind(raw); got != want {
 			out = append(out, envelopeIssue{key, "Invalid input: expected " + want + ", received " + got})
 		}
 	}
 	expect(claimKey, "string")
 	if raw, ok := meta[clientInfoKey]; ok {
 		var info map[string]json.RawMessage
-		if kindOf(raw) != "object" || json.Unmarshal(raw, &info) != nil {
-			out = append(out, envelopeIssue{clientInfoKey, "Invalid input: expected object, received " + kindOf(raw)})
+		if httpx.JSONKind(raw) != "object" || json.Unmarshal(raw, &info) != nil {
+			out = append(out, envelopeIssue{clientInfoKey, "Invalid input: expected object, received " + httpx.JSONKind(raw)})
 		} else {
 			for _, f := range []string{"name", "version"} {
-				if k := kindOf(info[f]); k != "string" {
+				if k := httpx.JSONKind(info[f]); k != "string" {
 					out = append(out, envelopeIssue{clientInfoKey + "." + f, "Invalid input: expected string, received " + k})
 				}
 			}
@@ -234,8 +236,8 @@ func envelopeIssues(meta map[string]json.RawMessage) []envelopeIssue {
 	if raw, ok := meta[logLevelKey]; ok {
 		var level string
 		switch {
-		case kindOf(raw) != "string" || json.Unmarshal(raw, &level) != nil:
-			out = append(out, envelopeIssue{logLevelKey, "Invalid input: expected string, received " + kindOf(raw)})
+		case httpx.JSONKind(raw) != "string" || json.Unmarshal(raw, &level) != nil:
+			out = append(out, envelopeIssue{logLevelKey, "Invalid input: expected string, received " + httpx.JSONKind(raw)})
 		case !slices.Contains(logLevels, level):
 			out = append(out, envelopeIssue{logLevelKey, `Invalid option: expected one of "` + strings.Join(logLevels, `"|"`) + `"`})
 		}
@@ -270,9 +272,12 @@ func isModern(version string) bool { return version >= modernRevision }
 
 // nameOf is the params.name of a tools/call (the source of the Mcp-Name header), ok false when it
 // is not a string.
-func (m message) nameOf() (string, bool) {
-	raw := m.params["name"]
-	if kindOf(raw) != "string" {
+func (m message) nameOf() (string, bool) { return m.stringParam("name") }
+
+// stringParam is the string params[key]; false when it is absent or not a string.
+func (m message) stringParam(key string) (string, bool) {
+	raw := m.params[key]
+	if httpx.JSONKind(raw) != "string" {
 		return "", false
 	}
 	var name string
