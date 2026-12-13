@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -484,6 +485,93 @@ func TestCSRF(t *testing.T) {
 	})
 }
 
+// Review Focus 4 (unit half): a mutating request at or under a token prefix that carries an sk_
+// bearer and no Cookie header needs no Origin; anything else keeps the Origin check.
+func TestCSRFTokenPrefixes(t *testing.T) {
+	h := httpx.Chain(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), httpx.CSRF(publicURL, "/api/artifacts", "/api/folders"))
+	do := func(method, target string, hdr ...string) int {
+		r := httptest.NewRequest(method, "http://localhost:3000/", nil)
+		u, err := url.ParseRequestURI(target) // as the server parses a request line: //api/x is a path
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.URL = u
+		for _, kv := range hdr {
+			k, v, _ := strings.Cut(kv, ": ")
+			r.Header.Add(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	const bearer = "Authorization: Bearer sk_x"
+	t.Run("an sk_ bearer without a cookie needs no Origin under a prefix", func(t *testing.T) {
+		for _, c := range []struct{ method, path, auth string }{
+			{"POST", "/api/artifacts/skill", bearer},
+			{"POST", "/api/artifacts", bearer},
+			{"PUT", "/api/artifacts/skill/a", bearer},
+			{"PATCH", "/api/artifacts/skill/a", bearer},
+			{"DELETE", "/api/folders/team/policy", bearer},
+			{"POST", "/api/folders", "Authorization: bearer \t sk_x"},
+		} {
+			if got := do(c.method, c.path, c.auth); got != 200 {
+				t.Errorf("%s %s %q: %d", c.method, c.path, c.auth, got)
+			}
+		}
+		if got := do("POST", "/api/artifacts/skill", bearer, "Origin: "+publicURL); got != 200 {
+			t.Errorf("with the right Origin: %d", got)
+		}
+	})
+	t.Run("a Cookie header brings the Origin check back", func(t *testing.T) {
+		for _, c := range []string{"Cookie: mcp_session=abc", "Cookie: other=1", "Cookie: "} {
+			if got := do("POST", "/api/artifacts/skill", bearer, c); got != 403 {
+				t.Errorf("%q: %d", c, got)
+			}
+		}
+		if got := do("POST", "/api/artifacts/skill", bearer, "Cookie: mcp_session=abc", "Origin: "+publicURL); got != 200 {
+			t.Errorf("cookie with the right Origin: %d", got)
+		}
+	})
+	t.Run("a foreign Origin is refused even with a bearer", func(t *testing.T) {
+		if got := do("POST", "/api/artifacts/skill", bearer, "Origin: http://evil.example"); got != 403 {
+			t.Errorf("%d", got)
+		}
+	})
+	t.Run("only an sk_ bearer counts", func(t *testing.T) {
+		for _, a := range []string{
+			"Authorization: Bearer oat_x", "Authorization: Basic sk_x", "Authorization: Bearer", "Authorization: Bearer ",
+			"Authorization: Bearersk_x", "Authorization: Bearer sk_x extra", "Authorization: Bearer x_sk_x", "Authorization: Token sk_x",
+		} {
+			if got := do("POST", "/api/artifacts/skill", a); got != 403 {
+				t.Errorf("%q: %d", a, got)
+			}
+		}
+		if got := do("POST", "/api/artifacts/skill", bearer, bearer); got != 403 {
+			t.Errorf("two Authorization headers: %d", got)
+		}
+		if got := do("POST", "/api/artifacts/skill"); got != 403 {
+			t.Errorf("no Authorization: %d", got)
+		}
+	})
+	t.Run("paths outside the prefixes keep the check", func(t *testing.T) {
+		for _, p := range []string{
+			"/api/servers", "/api", "/api/artifactsX", "/api/artifacts-x/skill", "/api/folder",
+			"/api/artifacts/../servers", "/api/artifacts/%2e%2e/servers", "/api/artifacts%2F..%2Fservers",
+			"/api/artifacts/skill%2F..%2F..%2Fservers", "/api/servers%2F..%2Fartifacts%2Fskill", "/api/servers/..%2Fartifacts/skill",
+			"//api/artifacts/skill", "/api/artifacts/./skill", "/api/artifacts//skill", "/x/../api/servers",
+		} {
+			if got := do("POST", p, bearer); got != 403 {
+				t.Errorf("%s: %d", p, got)
+			}
+		}
+	})
+	t.Run("safe methods are untouched", func(t *testing.T) {
+		if got := do("GET", "/api/servers"); got != 200 {
+			t.Errorf("%d", got)
+		}
+	})
+}
+
 func TestCSRFComparesTheOriginOfPublicURL(t *testing.T) {
 	for _, c := range []struct{ public, origin string }{
 		{"https://mcp.example.com/gateway/", "https://mcp.example.com"},
@@ -511,6 +599,19 @@ func TestCSRFPanicsOnANonURL(t *testing.T) {
 		}
 	}()
 	httpx.CSRF("not a url")
+}
+
+func TestCSRFPanicsOnAnInvalidTokenPrefix(t *testing.T) {
+	for _, p := range []string{"", "/", "api/artifacts", "/api/artifacts/", "/api/../x"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%q: no panic", p)
+				}
+			}()
+			httpx.CSRF(publicURL, p)
+		}()
+	}
 }
 
 func TestClientIP(t *testing.T) {
