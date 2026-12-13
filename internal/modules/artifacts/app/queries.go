@@ -132,7 +132,8 @@ func GetFile(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug
 }
 
 // PendingReviews lists the pending versions the principal may review: those of active artifacts
-// in folders where they CanReview, ordered by slug.
+// in folders where they CanReview, except (for a non-admin) the ones they wrote themselves, which
+// they cannot approve; ordered by slug.
 func PendingReviews(ctx context.Context, deps Deps, p Principal) ([]ReviewItem, error) {
 	folders, err := visibleFolders(ctx, deps, p)
 	if err != nil {
@@ -149,7 +150,7 @@ func PendingReviews(ctx context.Context, deps Deps, p Principal) ([]ReviewItem, 
 			continue
 		}
 		view := toArtifactView(a, f, p)
-		if view.Pending == nil {
+		if view.Pending == nil || (view.Pending.AuthorID == p.UserID && !actorOf(p).Admin) {
 			continue
 		}
 		out = append(out, ReviewItem{Artifact: view, Pending: *view.Pending})

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
@@ -35,15 +34,12 @@ type HideCommand struct {
 	Hidden bool
 }
 
-// SkillSetEntry is one skill of a user's set.
+// SkillSetEntry is one skill of a user's set with its current published version.
 type SkillSetEntry struct {
-	Artifact   *domain.Artifact
+	Slug       string
 	FolderSlug string
 	Required   bool
-}
-
-func notFound(what, slug string) error {
-	return kernel.NewDomainError(domain.CodeNotFound, fmt.Sprintf("%s %q not found", what, slug))
+	Current    domain.Version
 }
 
 // findSkill reads a skill by slug; an unknown one is not_found.
@@ -99,7 +95,7 @@ func RemoveBaseline(ctx context.Context, deps Deps, cmd BaselineCommand) error {
 // folder, while removing one stays possible after the folder was archived.
 func resolveSubscription(ctx context.Context, deps Deps, cmd SubscriptionCommand, adding bool) (domain.Subscription, error) {
 	if (cmd.SkillSlug == "") == (cmd.FolderSlug == "") {
-		return domain.Subscription{}, kernel.NewDomainError(domain.CodeInvalidSlug, "exactly one of a skill or a folder is required")
+		return domain.Subscription{}, kernel.NewDomainError(domain.CodeInvalidInput, "exactly one of a skill or a folder is required")
 	}
 	if cmd.SkillSlug != "" {
 		a, err := visibleSkill(ctx, deps, cmd.Principal, cmd.SkillSlug, adding)
@@ -108,15 +104,12 @@ func resolveSubscription(ctx context.Context, deps Deps, cmd SubscriptionCommand
 		}
 		return domain.Subscription{ArtifactID: a.ID()}, nil
 	}
-	f, err := deps.Folders.FindBySlug(ctx, cmd.FolderSlug)
+	f, err := visibleFolder(ctx, deps, cmd.Principal, cmd.FolderSlug)
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	if f == nil || !f.Policy().CanSee(actorOf(cmd.Principal)) {
-		return domain.Subscription{}, notFound("folder", cmd.FolderSlug)
-	}
 	if adding && f.Status() == domain.FolderArchived {
-		return domain.Subscription{}, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+		return domain.Subscription{}, archivedFolder(f)
 	}
 	return domain.Subscription{FolderID: f.ID()}, nil
 }
@@ -167,7 +160,7 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 	var candidates []domain.Candidate
 	byID := map[string]*domain.Artifact{}
 	for _, a := range skills {
-		if a.Status() != domain.StatusActive || a.Current() == nil {
+		if a.Kind() != domain.KindSkill || a.Status() != domain.StatusActive || a.Current() == nil {
 			continue
 		}
 		f := folderByID[a.FolderID()]
@@ -191,7 +184,9 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 	out := make([]SkillSetEntry, 0, len(items))
 	for _, it := range items {
 		a := byID[it.ArtifactID]
-		out = append(out, SkillSetEntry{Artifact: a, FolderSlug: folderByID[a.FolderID()].Slug(), Required: it.Required})
+		out = append(out, SkillSetEntry{
+			Slug: a.Slug(), FolderSlug: folderByID[a.FolderID()].Slug(), Required: it.Required, Current: *a.Current(),
+		})
 	}
 	return out, nil
 }

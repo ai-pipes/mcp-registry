@@ -84,18 +84,15 @@ func CreateArtifact(ctx context.Context, deps Deps, cmd CreateArtifactCommand) (
 	if folderSlug == "" {
 		folderSlug = defaultFolderSlug
 	}
-	f, err := deps.Folders.FindBySlug(ctx, folderSlug)
+	f, err := visibleFolder(ctx, deps, cmd.Principal, folderSlug)
 	if err != nil {
 		return VersionView{}, err
-	}
-	if f == nil || !f.Policy().CanSee(actorOf(cmd.Principal)) {
-		return VersionView{}, notFound("folder", folderSlug)
 	}
 	if !f.Policy().CanPublish(actorOf(cmd.Principal)) {
 		return VersionView{}, forbiddenIn(f, "publish")
 	}
 	if f.Status() == domain.FolderArchived {
-		return VersionView{}, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+		return VersionView{}, archivedFolder(f)
 	}
 	var source *domain.SourceRef
 	if cmd.Source != nil {
@@ -165,7 +162,7 @@ func parseCommit(raw *string) (*string, error) {
 // SubmitVersion adds a version to an artifact: published at once, or pending when the folder
 // requires review (also for a version taken from the artifact's GitHub source).
 func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (VersionView, error) {
-	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug)
+	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -201,7 +198,7 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 // RestoreVersion re-creates the content of a published version as a new version (pending when
 // the folder requires review).
 func RestoreVersion(ctx context.Context, deps Deps, cmd RestoreVersionCommand) (VersionView, error) {
-	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug)
+	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -227,7 +224,7 @@ func RestoreVersion(ctx context.Context, deps Deps, cmd RestoreVersionCommand) (
 
 // ArchiveArtifact archives an artifact; nothing is written when it already is. Never needs review.
 func ArchiveArtifact(ctx context.Context, deps Deps, cmd ArtifactCommand) error {
-	a, _, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug)
+	a, _, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
 	if err != nil {
 		return err
 	}
@@ -240,12 +237,12 @@ func ArchiveArtifact(ctx context.Context, deps Deps, cmd ArtifactCommand) error 
 // UnarchiveArtifact reactivates an archived artifact (its folder must be active); nothing is
 // written when it already is active. Never needs review.
 func UnarchiveArtifact(ctx context.Context, deps Deps, cmd ArtifactCommand) error {
-	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug)
+	a, f, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, false)
 	if err != nil {
 		return err
 	}
 	if f.Status() == domain.FolderArchived {
-		return kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+		return archivedFolder(f)
 	}
 	if !a.Unarchive(deps.Clock.Now()) {
 		return nil
@@ -254,32 +251,45 @@ func UnarchiveArtifact(ctx context.Context, deps Deps, cmd ArtifactCommand) erro
 }
 
 // MoveArtifact moves an artifact to another folder; the principal must be able to publish into
-// both, and the target must be active and visible to them.
+// both, both must be active, and the target must be visible to them.
 func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error {
-	a, _, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug)
+	a, _, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
 	if err != nil {
 		return err
 	}
-	to, err := deps.Folders.FindBySlug(ctx, cmd.ToFolder)
+	to, err := visibleFolder(ctx, deps, cmd.Principal, cmd.ToFolder)
 	if err != nil {
 		return err
-	}
-	if to == nil || !to.Policy().CanSee(actorOf(cmd.Principal)) {
-		return notFound("folder", cmd.ToFolder)
 	}
 	if !to.Policy().CanPublish(actorOf(cmd.Principal)) {
 		return forbiddenIn(to, "publish")
 	}
 	if to.Status() == domain.FolderArchived {
-		return kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", to.Slug()))
+		return archivedFolder(to)
 	}
-	// A move must not put unreviewed content under a review guarantee.
-	if to.Policy().NeedsReview() && !to.Policy().CanReview(actorOf(cmd.Principal)) {
-		return forbiddenIn(to, "move artifacts without a review")
+	if err := checkMoveUnderReview(cmd.Principal, a, to); err != nil {
+		return err
 	}
 	moved, err := a.MoveTo(to.ID(), to.Slug(), deps.Clock.Now())
 	if err != nil || !moved {
 		return err
 	}
 	return writeChange(ctx, deps, cmd.Principal, a, nil, "artifact.move", map[string]any{"folder": to.Slug()})
+}
+
+// checkMoveUnderReview keeps a move from putting unreviewed content under a review guarantee: only
+// a reviewer of the target may move into a folder that requires review, and (unless an admin)
+// not an artifact whose current version they wrote, which would approve their own version.
+func checkMoveUnderReview(p Principal, a *domain.Artifact, to *domain.Folder) error {
+	if !to.Policy().NeedsReview() {
+		return nil
+	}
+	actor := actorOf(p)
+	if !to.Policy().CanReview(actor) {
+		return forbiddenIn(to, "move artifacts without a review")
+	}
+	if cur := a.Current(); !actor.Admin && cur != nil && cur.AuthorID == p.UserID {
+		return kernel.NewDomainError(domain.CodeForbidden, "you cannot move your own version into a folder that requires review")
+	}
+	return nil
 }

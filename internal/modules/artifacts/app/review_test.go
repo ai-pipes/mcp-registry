@@ -31,11 +31,36 @@ func TestApproveRequiresReviewer(t *testing.T) {
 	if _, err := app.ApproveVersion(ctx, e.deps, cmd); code(t, err) != domain.CodeForbidden {
 		t.Fatalf("approve by author: %v", err)
 	}
-	if _, err := app.RejectVersion(ctx, e.deps, cmd); code(t, err) != domain.CodeForbidden {
-		t.Fatalf("reject by author: %v", err)
+	other := app.ReviewCommand{Principal: member, Kind: domain.KindSkill, Slug: "alpha", VersionID: v.ID}
+	if _, err := app.RejectVersion(ctx, e.deps, other); code(t, err) != domain.CodeForbidden {
+		t.Fatalf("reject by a member who is neither author nor reviewer: %v", err)
 	}
 	if e.artifacts.byID["a-alpha"].Pending() == nil || len(e.artifacts.writes) != 1 {
 		t.Fatal("a refused review changed the artifact")
+	}
+}
+
+func TestAuthorWithdrawsOwnPending(t *testing.T) {
+	e, v := pendingEnv(t)
+	ctx := context.Background()
+	got, err := app.RejectVersion(ctx, e.deps, app.ReviewCommand{Principal: author, Kind: domain.KindSkill, Slug: "alpha", VersionID: v.ID})
+	if err != nil || got.State != domain.StateRejected {
+		t.Fatalf("withdraw: %+v, %v", got, err)
+	}
+	if a := lastAudit(t, e); a.Action != "artifact.reject" || *a.ActorID != "author" {
+		t.Fatalf("audit = %+v", a)
+	}
+
+	// a pending version left stuck after the folder switched review off can still be withdrawn
+	e2, v2 := pendingEnv(t)
+	if !e2.folders.byID["f-general"].ClearPolicy(t0) {
+		t.Fatal("policy not cleared")
+	}
+	if _, err := app.RejectVersion(ctx, e2.deps, app.ReviewCommand{Principal: author, Kind: domain.KindSkill, Slug: "alpha", VersionID: v2.ID}); err != nil {
+		t.Fatalf("withdraw after review was switched off: %v", err)
+	}
+	if e2.artifacts.byID["a-alpha"].Pending() != nil {
+		t.Fatal("still pending")
 	}
 }
 
@@ -111,7 +136,7 @@ func TestApproveStaleBase(t *testing.T) {
 func TestSelfApprovalRefused(t *testing.T) {
 	ctx := context.Background()
 	// a reviewer who is also the author may withdraw (reject) but not approve
-	e, v := pendingEnv(t)
+	e, _ := pendingEnv(t)
 	selfRev := app.Principal{UserID: "rev", Role: identity.RoleMember, Groups: []string{"rev"}}
 	e.artifacts.byID["a-alpha"] = withPendingAuthor(t, e, "rev")
 	pv := e.artifacts.byID["a-alpha"].Pending()
@@ -123,7 +148,6 @@ func TestSelfApprovalRefused(t *testing.T) {
 	if _, err := app.RejectVersion(ctx, e.deps, cmd); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
-	_ = v
 
 	// an admin may approve their own version
 	e2, _ := pendingEnv(t)

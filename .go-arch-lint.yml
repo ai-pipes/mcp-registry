@@ -509,7 +509,6 @@ deps:
       - artifacts-root
       - artifacts-domain
       - artifacts-app
-      - platform-httpx
   artifacts-domain:
     mayDependOn:
       - artifacts-domain
@@ -518,9 +517,6 @@ deps:
       - artifacts-app
       - artifacts-domain
       - identity-root
-      - connections-root
-      - search-root
-      - gateway-root
   connections-root:
     mayDependOn:
       - connections-root

@@ -134,7 +134,7 @@ func TestGetFileWithoutPublishedVersion(t *testing.T) {
 	e.addFolder(t, "general", reviewPolicy())
 	create(t, e, author, "general", "fresh")
 	_, _, err := app.GetFile(context.Background(), e.deps, author, domain.KindSkill, "fresh", 0, "SKILL.md")
-	if code(t, err) != domain.CodeNotFound {
+	if code(t, err) != domain.CodeNotFound || err.Error() != `skill "fresh" has no published version` {
 		t.Fatalf("err = %v", err)
 	}
 	h, err := app.History(context.Background(), e.deps, author, domain.KindSkill, "fresh")
@@ -205,5 +205,31 @@ func TestCanSee(t *testing.T) {
 func TestCanSeeNilArtifact(t *testing.T) {
 	if ok, err := app.CanSee(context.Background(), newEnv().deps, member, nil); ok || err != nil {
 		t.Fatalf("nil = %v, %v", ok, err)
+	}
+}
+
+func TestPendingReviewsExcludesOwnVersions(t *testing.T) {
+	e := newEnv()
+	f := e.addFolder(t, "reviewed", reviewPolicy())
+	ctx := context.Background()
+	for slug, authorID := range map[string]string{"mine": "rev", "theirs": "author"} {
+		a := e.addSkill(t, slug, f)
+		spec, _ := domain.SpecFor(domain.KindSkill)
+		c, _, _ := app.BuildContent(e.deps, spec, skillFiles(slug, "next"), authorID, nil)
+		if _, err := a.Submit(domain.SubmitParams{VersionID: "p-" + slug, Content: c, BaseVersion: 1, Review: true, Now: t0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := app.PendingReviews(ctx, e.deps, reviewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Artifact.Slug != "theirs" {
+		t.Fatalf("reviewer items = %+v", items)
+	}
+	selfAdmin := admin
+	selfAdmin.UserID = "rev"
+	if all, _ := app.PendingReviews(ctx, e.deps, selfAdmin); len(all) != 2 {
+		t.Fatalf("an admin sees their own pending versions too: %d", len(all))
 	}
 }

@@ -13,7 +13,7 @@ import (
 func slugs(entries []app.SkillSetEntry) map[string]bool {
 	out := map[string]bool{}
 	for _, e := range entries {
-		out[e.Artifact.Slug()] = e.Required
+		out[e.Slug] = e.Required
 	}
 	return out
 }
@@ -71,8 +71,8 @@ func TestSkillSetFor(t *testing.T) {
 	if g := slugs(got); !reflect.DeepEqual(g, want) {
 		t.Fatalf("set = %v, want %v", g, want)
 	}
-	if got[0].FolderSlug != "open" {
-		t.Fatalf("folder slug = %s", got[0].FolderSlug)
+	if got[0].FolderSlug != "open" || got[0].Current.Number != 1 || got[0].Current.State != domain.StatePublished || got[0].Current.Parsed.Name != got[0].Slug {
+		t.Fatalf("entry = %+v", got[0])
 	}
 
 	// hiding a default drops it; hiding a required one does not
@@ -121,8 +121,8 @@ func TestSubscriptions(t *testing.T) {
 		cmd  app.SubscriptionCommand
 		code string
 	}{
-		"neither":                  {sub("", ""), domain.CodeInvalidSlug},
-		"both":                     {sub("s", "open"), domain.CodeInvalidSlug},
+		"neither":                  {sub("", ""), domain.CodeInvalidInput},
+		"both":                     {sub("s", "open"), domain.CodeInvalidInput},
 		"missing skill":            {sub("zzz", ""), domain.CodeNotFound},
 		"invisible skill":          {sub("h", ""), domain.CodeNotFound},
 		"missing folder":           {sub("", "zzz"), domain.CodeNotFound},
@@ -160,7 +160,7 @@ func TestSubscriptions(t *testing.T) {
 			t.Errorf("unsubscribe %s: %s", name, got)
 		}
 	}
-	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", ""))); got != domain.CodeInvalidSlug {
+	if got := code(t, app.Unsubscribe(ctx, e.deps, sub("", ""))); got != domain.CodeInvalidInput {
 		t.Fatalf("unsubscribe neither: %s", got)
 	}
 	if len(e.sets.subs["member"]) != 1 {
@@ -198,5 +198,33 @@ func TestBaselines(t *testing.T) {
 	}
 	if got := code(t, app.RemoveBaseline(ctx, e.deps, app.BaselineCommand{Principal: admin, Slug: "zzz"})); got != domain.CodeNotFound {
 		t.Fatalf("remove missing: %s", got)
+	}
+}
+
+// allKinds is a repository whose ListByKind ignores the kind: SkillSetFor must not trust it.
+type allKinds struct{ *memArtifacts }
+
+func (r allKinds) ListByKind(context.Context, domain.Kind) ([]*domain.Artifact, error) {
+	return copies(r.all()), nil
+}
+
+func TestSkillSetForOnlyTakesSkills(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	e.addSkill(t, "real", open)
+	st := e.addSkill(t, "agent", open).State()
+	st.Kind = domain.KindSubagent
+	e.artifacts.byID[st.ID] = domain.RehydrateArtifact(st)
+	all := kernel.Access{Kind: kernel.AccessAll}
+	e.sets.baselines[st.ID] = domain.Baseline{ArtifactID: st.ID, Access: all, Mode: domain.BaselineRequired}
+	e.sets.baselines["a-real"] = domain.Baseline{ArtifactID: "a-real", Access: all, Mode: domain.BaselineRequired}
+	e.deps.Artifacts = allKinds{e.artifacts}
+	got, err := app.SkillSetFor(ctx, e.deps, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := slugs(got); !reflect.DeepEqual(g, map[string]bool{"real": true}) {
+		t.Fatalf("set = %v", g)
 	}
 }

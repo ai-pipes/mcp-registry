@@ -549,3 +549,73 @@ func TestMoveIntoReviewFolder(t *testing.T) {
 		t.Fatalf("admin: %v", err)
 	}
 }
+
+func TestMoveOwnVersionIntoReviewFolder(t *testing.T) {
+	e := newEnv()
+	e.addFolder(t, "general", nil)
+	e.addFolder(t, "a", reviewPolicy())
+	ctx := context.Background()
+	move := func(p app.Principal, slug string) error {
+		return app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: p, Kind: domain.KindSkill, Slug: slug, ToFolder: "a"})
+	}
+	// a reviewer publishes in the open folder, then tries to move the unreviewed version under review
+	create(t, e, reviewer, "general", "mine")
+	err := move(reviewer, "mine")
+	if code(t, err) != domain.CodeForbidden || err.Error() != "you cannot move your own version into a folder that requires review" {
+		t.Fatalf("self move: %v", err)
+	}
+	if e.artifacts.byID["id-1"].FolderID() != "f-general" {
+		t.Fatal("moved")
+	}
+	// an admin may move it, and may move their own
+	if err := move(admin, "mine"); err != nil {
+		t.Fatalf("admin moves the reviewer's skill: %v", err)
+	}
+	create(t, e, admin, "general", "admins")
+	if err := move(admin, "admins"); err != nil {
+		t.Fatalf("admin moves their own skill: %v", err)
+	}
+	// a reviewer may move somebody else's skill
+	create(t, e, author, "general", "theirs")
+	if err := move(reviewer, "theirs"); err != nil {
+		t.Fatalf("reviewer moves another author's skill: %v", err)
+	}
+}
+
+func TestWritesInArchivedFolderRefused(t *testing.T) {
+	e, v := pendingEnv(t)
+	e.addFolder(t, "dst", nil)
+	e.folders.byID["f-general"].Archive(t0)
+	ctx := context.Background()
+	writes := len(e.artifacts.writes)
+	ref := app.ArtifactCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha"}
+	review := app.ReviewCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", VersionID: v.ID}
+	for name, run := range map[string]func() error{
+		"submit": func() error {
+			_, err := app.SubmitVersion(ctx, e.deps, app.SubmitVersionCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", BaseVersion: 1, Files: skillFiles("alpha", "x")})
+			return err
+		},
+		"restore": func() error {
+			_, err := app.RestoreVersion(ctx, e.deps, app.RestoreVersionCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", Version: 1, BaseVersion: 1})
+			return err
+		},
+		"approve": func() error { _, err := app.ApproveVersion(ctx, e.deps, review); return err },
+		"reject":  func() error { _, err := app.RejectVersion(ctx, e.deps, review); return err },
+		"archive": func() error { return app.ArchiveArtifact(ctx, e.deps, ref) },
+		"move": func() error {
+			return app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "dst"})
+		},
+	} {
+		err := run()
+		if code(t, err) != domain.CodeArchived || err.Error() != `folder "general" is archived` {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(e.artifacts.writes) != writes {
+		t.Fatal("a refused write changed the artifact")
+	}
+	// queries still read it
+	if _, err := app.GetArtifact(ctx, e.deps, admin, domain.KindSkill, "alpha"); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+}

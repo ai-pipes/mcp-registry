@@ -29,6 +29,15 @@ func auditOf(p Principal, action, target string, meta map[string]any) kernel.Aud
 	return kernel.AuditEntry{ActorID: &actor, Action: action, Target: &tgt, Meta: meta}
 }
 
+func notFound(what, slug string) error {
+	return kernel.NewDomainError(domain.CodeNotFound, fmt.Sprintf("%s %q not found", what, slug))
+}
+
+// archivedFolder refuses a change in (or into) an archived folder.
+func archivedFolder(f *domain.Folder) error {
+	return kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+}
+
 // loadFolder reads a folder; an unknown slug is not_found.
 func loadFolder(ctx context.Context, deps Deps, slug string) (*domain.Folder, error) {
 	f, err := deps.Folders.FindBySlug(ctx, slug)
@@ -36,7 +45,20 @@ func loadFolder(ctx context.Context, deps Deps, slug string) (*domain.Folder, er
 		return nil, err
 	}
 	if f == nil {
-		return nil, kernel.NewDomainError(domain.CodeNotFound, fmt.Sprintf("folder %q not found", slug))
+		return nil, notFound("folder", slug)
+	}
+	return f, nil
+}
+
+// visibleFolder reads a folder the principal may see; a hidden one is not_found, the same as a
+// missing one.
+func visibleFolder(ctx context.Context, deps Deps, p Principal, slug string) (*domain.Folder, error) {
+	f, err := deps.Folders.FindBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if f == nil || !f.Policy().CanSee(actorOf(p)) {
+		return nil, notFound("folder", slug)
 	}
 	return f, nil
 }
@@ -63,15 +85,15 @@ func visibleArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Ki
 		return nil, nil, notFound(string(kind), slug)
 	}
 	if active && f.Status() == domain.FolderArchived {
-		return nil, nil, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", f.Slug()))
+		return nil, nil, archivedFolder(f)
 	}
 	return a, f, nil
 }
 
 // publishableArtifact is visibleArtifact for a change: the principal must also be allowed to
 // publish into the folder (forbidden, as the folder is visible to them).
-func publishableArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string) (*domain.Artifact, *domain.Folder, error) {
-	a, f, err := visibleArtifact(ctx, deps, p, kind, slug, false)
+func publishableArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string, active bool) (*domain.Artifact, *domain.Folder, error) {
+	a, f, err := visibleArtifact(ctx, deps, p, kind, slug, active)
 	if err != nil {
 		return nil, nil, err
 	}
