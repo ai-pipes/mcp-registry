@@ -79,10 +79,19 @@ func TestYAMLDecoderStopsAnAliasBomb(t *testing.T) {
 	}
 	start := time.Now()
 	_, err := infra.YAMLDecoder{}.Decode(doc)
-	if err == nil || !strings.HasSuffix(err.Error(), "too many aliases") {
-		t.Fatalf("got %v, want too many aliases", err)
+	if err == nil || !regexp.MustCompile(`^line \d+: too many nodes$`).MatchString(err.Error()) {
+		t.Fatalf("got %v, want line N: too many nodes", err)
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+func TestYAMLDecoderRefusesALargeDocumentWithoutAliases(t *testing.T) {
+	// The node budget counts every node, not only aliases followed.
+	doc := "items: [" + strings.TrimSuffix(strings.Repeat("x, ", 10_001), ", ") + "]\n"
+	_, err := infra.YAMLDecoder{}.Decode(doc)
+	if err == nil || err.Error() != "line 1: too many nodes" {
+		t.Fatalf("got %v, want line 1: too many nodes", err)
 	}
 }

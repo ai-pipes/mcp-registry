@@ -62,7 +62,7 @@ func lineError(n *yaml.Node, msg string) error {
 
 func convert(n *yaml.Node, budget *int) (any, error) {
 	if *budget--; *budget < 0 {
-		return nil, lineError(n, "too many aliases")
+		return nil, lineError(n, "too many nodes")
 	}
 	switch n.Kind {
 	case yaml.AliasNode:
@@ -91,7 +91,7 @@ func convertMapping(n *yaml.Node, budget *int) (any, error) {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key := n.Content[i]
 		if *budget--; *budget < 0 {
-			return nil, lineError(key, "too many aliases")
+			return nil, lineError(key, "too many nodes")
 		}
 		for key.Kind == yaml.AliasNode {
 			key = key.Alias
