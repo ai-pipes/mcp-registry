@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
@@ -144,5 +145,27 @@ func TestIndexIDsListsActivePublishedOfEveryKind(t *testing.T) {
 	slices.Sort(want)
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("ids = %v, want %v (%v)", got, want, err)
+	}
+}
+
+// Ruling (Task 9): IndexIDs lists by state and reads no content, so one artifact whose entry file
+// cannot be read does not fail the whole list; IndexSourceOf reports that artifact alone, with a
+// domain error.
+func TestIndexIDsListsAnArtifactWhoseContentCannotBeRead(t *testing.T) {
+	e := newEnv()
+	e.addFolder(t, "general", nil)
+	ctx := context.Background()
+	publish(t, e, admin, "alpha", "a")
+	publish(t, e, admin, "beta", "b")
+	clear(e.blobs().byHash)
+	got, err := app.IndexIDs(ctx, e.deps)
+	want := []string{idOf(e, domain.KindSkill, "alpha"), idOf(e, domain.KindSkill, "beta")}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v (%v)", got, want, err)
+	}
+	src, err := app.IndexSourceOf(ctx, e.deps, want[0])
+	if _, ok := kernel.AsDomainError(err); !ok || src != nil {
+		t.Fatalf("source = %+v, err = %v; want a domain error", src, err)
 	}
 }

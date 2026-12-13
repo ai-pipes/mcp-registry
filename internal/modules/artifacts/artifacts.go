@@ -210,12 +210,15 @@ func (s *Service) CanSee(ctx context.Context, p Principal, a *Artifact) (bool, e
 }
 
 // ArtifactForIndex reads what search indexes of an artifact; nil when it is unknown, archived,
-// unpublished or in a missing or archived folder.
+// unpublished or in a missing or archived folder. A content it cannot read (a missing blob, a
+// broken entry file) is a *kernel.DomainError.
 func (s *Service) ArtifactForIndex(ctx context.Context, id string) (*IndexSource, error) {
 	return app.IndexSourceOf(ctx, s.d, id)
 }
 
-// ArtifactIDsForIndex lists the ids ArtifactForIndex answers for, sorted.
+// ArtifactIDsForIndex lists the ids of the artifacts indexable by their state, sorted; it reads no
+// content, so ArtifactForIndex may still fail (a domain error) for one whose entry file cannot be
+// read.
 func (s *Service) ArtifactIDsForIndex(ctx context.Context) ([]string, error) {
 	return app.IndexIDs(ctx, s.d)
 }

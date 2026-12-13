@@ -63,21 +63,33 @@ func entryBody(ctx context.Context, deps Deps, v *domain.Version, spec domain.Ki
 	return strings.TrimSpace(body), nil
 }
 
-// IndexIDs lists the ids of every artifact of every kind that IndexSourceOf answers for, sorted.
+// IndexIDs lists the ids of every artifact of every kind that is indexable by its state, sorted:
+// active, with a current published version, in an active folder. It reads no content, so an
+// artifact whose entry file cannot be read is listed (IndexSourceOf then reports it alone) and
+// one broken artifact never fails the list.
 func IndexIDs(ctx context.Context, deps Deps) ([]string, error) {
 	var ids []string
+	folderActive := map[string]bool{}
 	for _, kind := range domain.Kinds() {
 		all, err := deps.Artifacts.ListByKind(ctx, kind)
 		if err != nil {
 			return nil, err
 		}
 		for _, a := range all {
-			src, err := IndexSourceOf(ctx, deps, a.ID())
-			if err != nil {
-				return nil, err
+			if a.Status() != domain.StatusActive || a.Current() == nil {
+				continue
 			}
-			if src != nil {
-				ids = append(ids, src.ID)
+			active, seen := folderActive[a.FolderID()]
+			if !seen {
+				f, err := deps.Folders.FindByID(ctx, a.FolderID())
+				if err != nil {
+					return nil, err
+				}
+				active = f != nil && f.Status() == domain.FolderActive
+				folderActive[a.FolderID()] = active
+			}
+			if active {
+				ids = append(ids, a.ID())
 			}
 		}
 	}
