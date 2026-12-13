@@ -79,6 +79,8 @@ type memArtifacts struct {
 	// beforeWrite, when set, runs once at the start of the next write: a competing write that
 	// lands between the use case's load and its write.
 	beforeWrite func()
+	// findByIDErr, when set, is what FindByID answers (a store failure).
+	findByIDErr error
 }
 
 // runOnce runs and clears the hook (cleared first, so the competing write does not re-enter it).
@@ -153,6 +155,9 @@ func (m *memArtifacts) FindBySlug(_ context.Context, k domain.Kind, slug string)
 }
 
 func (m *memArtifacts) FindByID(_ context.Context, id string) (*domain.Artifact, error) {
+	if m.findByIDErr != nil {
+		return nil, m.findByIDErr
+	}
 	return copyOf(m.byID[id]), nil
 }
 

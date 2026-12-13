@@ -8,6 +8,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 func hitSlugs(hits []app.ArtifactHit) []string {
@@ -169,5 +170,58 @@ func TestServedSkillLeavesThePendingVersionOut(t *testing.T) {
 	v, err := app.ServedSkill(ctx, e.deps, member, "served")
 	if err != nil || v == nil || v.Pending != nil || v.Current == nil || v.Current.Number != 1 {
 		t.Fatalf("served = %+v, %v", v, err)
+	}
+}
+
+// A hit is the artifact as the caller sees it: a pending version shows to its author and to the
+// folder's reviewers only.
+func TestSearchHitHidesThePendingVersionFromOthers(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	a := e.addFolder(t, "a", reviewPolicy())
+	e.addSkill(t, "served", a)
+	if _, err := app.SubmitVersion(ctx, e.deps, app.SubmitVersionCommand{
+		Principal: member, Kind: domain.KindSkill, Slug: "served", BaseVersion: 1, Files: skillFiles("served", "v2"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.search.ids = []string{"a-served"}
+	outsider := app.Principal{UserID: "outsider", Role: identity.RoleMember, Groups: []string{"dev"}}
+	for _, c := range []struct {
+		name        string
+		p           app.Principal
+		seesPending bool
+	}{{"author", member, true}, {"reviewer", reviewer, true}, {"neither author nor reviewer", outsider, false}} {
+		got, err := app.SearchArtifacts(ctx, e.deps, app.SearchQuery{Principal: c.p, Kind: domain.KindSkill, Query: "x", Limit: 5})
+		if err != nil || len(got.Hits) != 1 {
+			t.Fatalf("%s: %+v, %v", c.name, got, err)
+		}
+		v := got.Hits[0].Artifact
+		if v.Current == nil || v.Current.Number != 1 || (v.Pending != nil) != c.seesPending {
+			t.Errorf("%s: current %+v, pending %+v, want pending shown %v", c.name, v.Current, v.Pending, c.seesPending)
+		}
+	}
+}
+
+func TestSearchLoadFailureIsTheError(t *testing.T) {
+	e := newEnv()
+	a := e.addFolder(t, "a", nil)
+	e.addSkill(t, "s1", a)
+	e.search.ids = []string{"a-s1"}
+	e.artifacts.findByIDErr = errors.New("store down")
+	if _, err := app.SearchArtifacts(context.Background(), e.deps, skillQuery("x", 5, nil)); !errors.Is(err, e.artifacts.findByIDErr) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestServedSkillInAnArchivedFolderIsNil(t *testing.T) {
+	e := newEnv()
+	f := e.addFolder(t, "a", nil)
+	e.addSkill(t, "served", f)
+	if !f.Archive(t0) {
+		t.Fatal("not archived")
+	}
+	if v, err := app.ServedSkill(context.Background(), e.deps, admin, "served"); v != nil || err != nil {
+		t.Fatalf("served = %+v, %v, want nil, nil", v, err)
 	}
 }
