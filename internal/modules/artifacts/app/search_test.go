@@ -90,7 +90,19 @@ func TestSearchFolderFilter(t *testing.T) {
 	if len(e.search.calls) != 1 || !reflect.DeepEqual(e.search.calls[0].folderIDs, []string{a.ID()}) {
 		t.Fatalf("calls = %+v, want folder ids [%s] once", e.search.calls, a.ID())
 	}
-	for _, slugs := range [][]string{{"a", "h"}, {"old"}, {"missing", "h"}} {
+	// An archived folder the principal sees is no unknown one (the listing shows its artifacts):
+	// it is named apart and nothing is searched; an unknown or hidden folder named with it wins.
+	for slugs, want := range map[string][]string{"old": {"old"}, "a old": {"a", "old"}} {
+		e.search.calls = nil
+		got, err := app.SearchArtifacts(ctx, e.deps, skillQuery("x", 5, want))
+		if err != nil || got.ArchivedFolder != "old" || got.UnknownFolder != "" || got.Hits == nil || len(got.Hits) != 0 || len(e.search.calls) != 0 {
+			t.Fatalf("%s: search = %#v, %v, calls %v", slugs, got, err, e.search.calls)
+		}
+	}
+	if got, _ := app.SearchArtifacts(ctx, e.deps, skillQuery("x", 5, []string{"old", "h"})); got.UnknownFolder != "h" || got.ArchivedFolder != "" {
+		t.Fatalf("old and h: %#v", got)
+	}
+	for _, slugs := range [][]string{{"a", "h"}, {"missing", "h"}} {
 		e.search.calls = nil
 		got, err := app.SearchArtifacts(ctx, e.deps, skillQuery("x", 5, slugs))
 		want := slugs[len(slugs)-1]

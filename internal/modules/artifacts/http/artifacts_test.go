@@ -215,6 +215,10 @@ func TestListWithQuery(t *testing.T) {
 	t.Run("unknown folder", func(t *testing.T) {
 		e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}, UnknownFolder: "a"}
 		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker&folder=a", nil), 404, errBody("not_found", `folder "a" not found`))
+		// an archived folder the caller sees is no unknown one (it lists): only active folders are
+		// searched, so the answer is empty
+		e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}, ArchivedFolder: "a"}
+		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker&folder=a", nil), 200, "[]")
 	})
 	t.Run("no hits is an empty list", func(t *testing.T) {
 		e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}}

@@ -65,7 +65,8 @@ type (
 	ArtifactSearch = app.ArtifactSearch
 	// SearchQuery searches the artifacts of a kind the principal may see.
 	SearchQuery = app.SearchQuery
-	// SearchResult is the re-checked hits of a search, or the requested folder that is unknown.
+	// SearchResult is the re-checked hits of a search, or the requested folder that is unknown (or
+	// archived).
 	SearchResult = app.SearchResult
 	// ArtifactHit is one search result: the artifact and its score.
 	ArtifactHit = app.ArtifactHit

@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"math"
@@ -109,8 +110,9 @@ func (m *MCP) searchSkills(ctx context.Context, p identity.Principal, args map[s
 	if err != nil {
 		return nil, err
 	}
-	if found.UnknownFolder != "" {
-		return httpx.Failure(`Unknown folder "` + found.UnknownFolder + `". Call list_folders.`), nil
+	// list_folders shows active folders only, so an archived one is unknown to the agent too.
+	if unknown := cmp.Or(found.UnknownFolder, found.ArchivedFolder); unknown != "" {
+		return httpx.Failure(`Unknown folder "` + unknown + `". Call list_folders.`), nil
 	}
 	results := make([]skillHit, 0, len(found.Hits))
 	for _, h := range found.Hits {

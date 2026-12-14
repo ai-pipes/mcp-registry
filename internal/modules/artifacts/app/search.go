@@ -29,10 +29,13 @@ type ArtifactHit struct {
 }
 
 // SearchResult is the hits, best first (never nil). UnknownFolder is the first requested folder
-// slug that is unknown, hidden or archived (the three cannot be told apart); the hits are empty then.
+// slug that is unknown or hidden (the two cannot be told apart); ArchivedFolder, when no requested
+// folder is unknown, the first one that the principal sees but is archived (only active folders
+// are searched). The hits are empty when either is set.
 type SearchResult struct {
-	Hits          []ArtifactHit
-	UnknownFolder string
+	Hits           []ArtifactHit
+	UnknownFolder  string
+	ArchivedFolder string
 }
 
 // SearchArtifacts searches the published active artifacts of the kind in the folders the principal
@@ -48,23 +51,34 @@ func SearchArtifacts(ctx context.Context, deps Deps, q SearchQuery) (SearchResul
 		return SearchResult{}, err
 	}
 	actor := actorOf(q.Principal)
-	var open []*domain.Folder
+	var visible, open []*domain.Folder
 	for _, f := range all {
-		if f.Status() == domain.FolderActive && f.Policy().CanSee(actor) {
-			open = append(open, f)
+		if f.Policy().CanSee(actor) {
+			visible = append(visible, f)
+			if f.Status() == domain.FolderActive {
+				open = append(open, f)
+			}
 		}
 	}
 	searched := open
 	if q.FolderSlugs != nil {
 		searched = nil
+		archived := ""
 		for _, slug := range q.FolderSlugs {
-			i := slices.IndexFunc(open, func(f *domain.Folder) bool { return f.Slug() == slug })
-			if i < 0 {
+			i := slices.IndexFunc(visible, func(f *domain.Folder) bool { return f.Slug() == slug })
+			switch {
+			case i < 0:
 				return SearchResult{Hits: []ArtifactHit{}, UnknownFolder: slug}, nil
+			case visible[i].Status() != domain.FolderActive:
+				if archived == "" {
+					archived = slug
+				}
+			case !slices.Contains(searched, visible[i]):
+				searched = append(searched, visible[i])
 			}
-			if !slices.Contains(searched, open[i]) {
-				searched = append(searched, open[i])
-			}
+		}
+		if archived != "" {
+			return SearchResult{Hits: []ArtifactHit{}, ArchivedFolder: archived}, nil
 		}
 	}
 	query := kernel.JSTrim(q.Query)

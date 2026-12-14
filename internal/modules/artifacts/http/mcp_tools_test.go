@@ -172,6 +172,12 @@ func TestSearchSkillsUnknownFolder(t *testing.T) {
 	if text := failureText(t, res); text != `Unknown folder "h". Call list_folders.` {
 		t.Fatalf("%s", res)
 	}
+	// list_folders shows no archived folder, so to the agent an archived one is unknown too
+	svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}, ArchivedFolder: "old"}
+	res = call(t, m, "search_skills", `{"query":"pdf","folders":["old"]}`)
+	if text := failureText(t, res); text != `Unknown folder "old". Call list_folders.` {
+		t.Fatalf("%s", res)
+	}
 }
 
 func TestGetSkillHiddenLooksMissing(t *testing.T) {
