@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -20,17 +21,19 @@ type MCPExtension interface {
 	// MCPTools are tool definitions (JSON objects with a string name), listed after the gateway's
 	// four, in order.
 	MCPTools() []json.RawMessage
-	// MCPCallTool serves tools/call of a name the gateway does not know; handled false: not its
-	// tool. A non-nil err is answered "Internal error." (isError) and logged.
+	// MCPCallTool serves tools/call of a tool it listed in MCPTools (it is asked only for those);
+	// handled false: the tool is not found after all. A non-nil err is answered "Internal error."
+	// (isError) and logged; a result that is not a JSON object is answered -32603 and logged.
 	MCPCallTool(ctx context.Context, p identity.Principal, name string, args map[string]json.RawMessage) (result []byte, handled bool, err error)
 	// MCPMethods are the JSON-RPC methods it serves, e.g. "skills/list".
 	MCPMethods() []string
 	// MCPServe answers one of its methods: the result object, or a JSON-RPC error (rpcCode not 0),
-	// or err (answered -32603 Internal error and logged).
+	// or err (answered -32603 Internal error and logged; so is a result that is not a JSON object).
 	MCPServe(ctx context.Context, p identity.Principal, method string, params map[string]json.RawMessage) (result []byte, rpcCode int, rpcMessage string, err error)
 	// MCPCapabilities are merged into the capabilities, e.g. "resources".
 	MCPCapabilities() map[string]json.RawMessage
-	// MCPExtensions are merged into capabilities.extensions.
+	// MCPExtensions are merged into capabilities.extensions (server/discover's with
+	// Options.ServerExtensions, whose values must then be JSON objects too).
 	MCPExtensions() map[string]json.RawMessage
 	// MCPInstructions is appended to the instructions after one space ("" adds nothing).
 	MCPInstructions() string
@@ -50,6 +53,8 @@ const methodResourcesRead = "resources/read"
 type surface struct {
 	extensions []MCPExtension
 	methods    map[string]MCPExtension
+	// tools is the extension that listed each extension tool name.
+	tools map[string]MCPExtension
 	// toolsList is the tools/list result; capabilities those of initialize, discoverCapabilities
 	// those of server/discover (plus Options.ServerExtensions); instructions the full text.
 	toolsList            []byte
@@ -62,14 +67,18 @@ type surface struct {
 // across the gateway and the extensions, a tool definition that is not a JSON object with a string
 // name, a repeated method or one the gateway serves, a capability key tools or extensions or one
 // repeated, a capability or an extension entry that is not a JSON object, or an extension key
-// repeated (Options.ServerExtensions included).
+// repeated (Options.ServerExtensions included; once an extension declares a key, every
+// Options.ServerExtensions value must be a JSON object as well).
 func newSurface(exts []MCPExtension, serverExtensions json.RawMessage) surface {
-	s := surface{extensions: exts, methods: map[string]MCPExtension{}, instructions: Instructions}
+	s := surface{
+		extensions: slices.Clone(exts), methods: map[string]MCPExtension{}, tools: map[string]MCPExtension{},
+		instructions: Instructions,
+	}
 	tools := map[string]bool{"list_servers": true, "search_tools": true, "describe_tool": true, "call_tool": true}
 	var defs [][]byte
 	caps := map[string][]byte{}
 	entries := map[string][]byte{}
-	for _, ext := range exts {
+	for _, ext := range s.extensions {
 		for _, def := range ext.MCPTools() {
 			var head struct {
 				Name *string `json:"name"`
@@ -81,6 +90,7 @@ func newSurface(exts []MCPExtension, serverExtensions json.RawMessage) surface {
 				panic("gateway http: the MCP tool " + *head.Name + " is defined twice")
 			}
 			tools[*head.Name] = true
+			s.tools[*head.Name] = ext
 			defs = append(defs, compactObject(def, "tool "+*head.Name))
 		}
 		for _, m := range ext.MCPMethods() {
@@ -215,25 +225,41 @@ func (x *exchange) extensionMethod(m message) (outcome, bool) {
 		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
 	case code != 0:
 		return outcome{err: &rpcErr{Code: code, Message: msg}}, true
+	case !isObject(res):
+		x.h.log.Error("mcp method failed", append([]any{"method", m.method, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
+		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
 	}
 	return outcome{result: res}, true
 }
 
-// extensionTool asks the extensions in order to serve tools/call of name (ok false: none takes it).
+// errResultNotObject is logged for an extension's result that is not a JSON object.
+var errResultNotObject = errors.New("mcp extension result is not a JSON object")
+
+// isObject reports a JSON object (an extension's result is spliced into the answer as it is).
+func isObject(res []byte) bool {
+	return httpx.JSONKind(res) == "object" && json.Valid(res)
+}
+
+// extensionTool serves tools/call of name by the extension that listed it (ok false: none did, or
+// it does not take the name after all).
 func (x *exchange) extensionTool(ctx context.Context, name string, args map[string]json.RawMessage) (outcome, bool) {
-	for _, ext := range x.h.surface.extensions {
-		res, handled, err := ext.MCPCallTool(ctx, x.p, name, args)
-		if !handled {
-			continue
-		}
-		if err != nil {
-			// Only the tool's name and the error's label: never the arguments or the error's text.
-			x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-			return outcome{result: httpx.Failure(msgInternal)}, true
-		}
-		return outcome{result: res}, true
+	ext, ok := x.h.surface.tools[name]
+	if !ok {
+		return outcome{}, false
 	}
-	return outcome{}, false
+	res, handled, err := ext.MCPCallTool(ctx, x.p, name, args)
+	switch {
+	case !handled:
+		return outcome{}, false
+	case err != nil:
+		// Only the tool's name and the error's label: never the arguments or the error's text.
+		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+		return outcome{result: httpx.Failure(msgInternal)}, true
+	case !isObject(res):
+		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
+		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
+	}
+	return outcome{result: res}, true
 }
 
 // cacheHints reports a modern result that carries ttlMs and cacheScope: server/discover and every

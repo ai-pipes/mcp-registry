@@ -57,7 +57,9 @@ type Options struct {
 	Logger *slog.Logger
 	// ServerExtensions is the extensions object server/discover advertises in its capabilities
 	// (2026-07-28 ServerCapabilities.extensions); nil or empty: none, the key is left out. It must be
-	// a JSON object. The classic initialize result never carries it.
+	// a JSON object; once an extension declares an extension key, its values must be JSON objects
+	// too (they are merged with the extensions' entries). The classic initialize result never
+	// carries it.
 	ServerExtensions json.RawMessage
 }
 

@@ -1,15 +1,1 @@
-{
-  "result": {
-    "supportedVersions": ["2026-07-28"],
-    "capabilities": { "tools": { "listChanged": false } },
-    "instructions": "This server is a gateway to the user's services (git hosting, issue tracker and others). When a task needs one of them, call search_tools with a short description of the action, then describe_tool for the chosen tool, then call_tool. If nothing fits, continue without them. If a tool needs a connection, tell the user the link from the error.",
-    "resultType": "complete",
-    "ttlMs": 0,
-    "cacheScope": "private",
-    "_meta": {
-      "io.modelcontextprotocol/serverInfo": { "name": "mcp-registry", "version": "1.0.1" }
-    }
-  },
-  "jsonrpc": "2.0",
-  "id": 1
-}
+{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":false}},"instructions":"This server is a gateway to the user's services (git hosting, issue tracker and others). When a task needs one of them, call search_tools with a short description of the action, then describe_tool for the chosen tool, then call_tool. If nothing fits, continue without them. If a tool needs a connection, tell the user the link from the error.","resultType":"complete","ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcp-registry","version":"1.0.1"}}},"jsonrpc":"2.0","id":1}

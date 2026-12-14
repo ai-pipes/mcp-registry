@@ -91,7 +91,7 @@ func retryOf(m message, modern bool) (retry, *rpcErr) {
 	return r, nil
 }
 
-// toolsCall serves tools/call: the gateway's four tools, then the extensions' (asked in order); a
+// toolsCall serves tools/call: the gateway's four tools, then the extension that listed the name; a
 // name nobody takes is a JSON-RPC error, everything else a result.
 func (x *exchange) toolsCall(m message) outcome {
 	// The name and the arguments are read from the one parsed message (exact keys, the last
