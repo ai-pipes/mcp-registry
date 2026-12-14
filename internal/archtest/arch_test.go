@@ -224,6 +224,9 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// edition (ee/**, another licence).
 	{"core-imports-ee (the composition imports ee)", "core-imports-ee", "platform", eePath + "platform/eeapp"},
 	{"core-imports-ee (the core binary imports ee)", "core-imports-ee-cmd", "cmd-core", eePath + "platform/eeapp"},
+	// cli-no-server: the client CLI (cmd/skills-registry) depends on nothing of internal/** or
+	// ee/**; it talks to the server over REST.
+	{"cli-no-server (the client CLI imports the server)", "cli-imports-server", "cmd-cli", modPath + "platform/httpx"},
 	// The enterprise modules hold the core's layer rules.
 	{"ee module layers (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-scim-domain", eePath + "modules/scim/infra"},
 }

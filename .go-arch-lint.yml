@@ -14,10 +14,10 @@
 #                           other modules
 #   no-inward-infra         domain and app never import infra, http or platform
 #   deps-only-in-infra      pgx, go-oidc and x/oauth2 only in infra (and platform); the MCP SDK also
-#                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform); the local embedder's
+#                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform) and the client CLI (cmd-cli); the local embedder's
 #                           libraries (onnx, daulet-tokenizers, x-text) only in search/infra (and
 #                           platform), not in another module's infra; the YAML library (frontmatter)
-#                           only in artifacts/infra (and platform)
+#                           only in artifacts/infra (and platform) and the client CLI (cmd-cli)
 #   modules-via-index       another module is imported only by its root package; a module's http
 #                           layer may also import its OWN root (the session guards, the principal),
 #                           which does not make a cycle: a root never imports its http or infra
@@ -52,6 +52,12 @@
 #                           linked binary: internal/archtest TestCoreBinaryLinksNoEE
 #   ee modules              ee/modules/<m>/{domain,app,infra,http} and its root follow the core's
 #                           layer rules (components ee-<m>-*, one set per module, as the core's)
+#
+#   cli-no-server           the client CLI (cmd/skills-registry, component cmd-cli) depends on nothing
+#                           of internal/** or ee/** (it talks to the server over REST); it may use
+#                           the vendors yaml and x-term. go-arch-lint checks the imports (kernel, a
+#                           common component, is caught on the linked binary by internal/archtest
+#                           TestCLIBinaryLinksNoServer)
 #
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
@@ -106,8 +112,8 @@ vendors:
     in:
       - golang.org/x/text
       - golang.org/x/text/**
-  # Terminal handling (reading a secret without echo): the composition only (platform has
-  # anyVendorDeps); no module layer lists it under canUse, infra included.
+  # Terminal handling (reading a secret without echo): the composition (platform has
+  # anyVendorDeps) and the client CLI (cmd-cli); no module layer lists it under canUse, infra included.
   x-term:
     in:
       - golang.org/x/term
@@ -121,7 +127,7 @@ vendors:
     in:
       - github.com/santhosh-tekuri/jsonschema/v6
       - github.com/santhosh-tekuri/jsonschema/v6/**
-  # The YAML library that decodes frontmatter: artifacts-infra only.
+  # The YAML library that decodes frontmatter: artifacts-infra and the client CLI (cmd-cli).
   yaml:
     in: go.yaml.in/yaml/v3
   testcontainers:
@@ -141,6 +147,9 @@ components:
   # The enterprise binary (cmd/mcp-registry-ee): the entry program with the edition of ee/platform.
   cmd-ee:
     in: cmd/mcp-registry-ee/**
+  # The client CLI (cmd/skills-registry): nothing of the server or the edition (cli-no-server).
+  cmd-cli:
+    in: cmd/skills-registry/**
   # The enterprise edition (ee/, its own licence). ee-platform is its composition (the edition,
   # the licence check): it may depend on the core and on the edition's modules; nothing of the core
   # depends on ee/** (core-imports-ee). ee-migrations is the edition's migration set.
@@ -302,6 +311,12 @@ deps:
       - platform-migrate
       - platform-pgtest
     anyVendorDeps: true
+  cmd-cli:
+    mayDependOn:
+      - cmd-cli
+    canUse:
+      - yaml
+      - x-term
   ee-platform:
     anyProjectDeps: true
     anyVendorDeps: true

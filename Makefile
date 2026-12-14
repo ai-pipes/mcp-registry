@@ -9,7 +9,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee print-go-arch-lint print-golangci-lint
+.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -40,17 +40,21 @@ print-golangci-lint:
 # and run by go-test-int, which go-verify includes.
 # The coverage gate: domain and app of every module cover at least 90 % of their statements, per
 # package, measured by the unit tests alone (no build tags, no Docker; integration tests do not
-# count); the enterprise edition's modules (ee/modules/*, GatedEEModules) likewise.
+# count); the enterprise edition's modules (ee/modules/*, GatedEEModules) likewise; every package of
+# the client CLI (cmd/skills-registry/internal/*, GatedCLIPackages) at least 85 %.
 # internal/archtest/cmd/covergate lists the expected packages itself and fails for a
 # missing or empty one. The unit tests run with coverage here, which go test ./... cannot reuse
 # (different flags, different cache entry): about 7 s.
 go-cover:
 	@profile="$$(mktemp)"; trap 'rm -f "$$profile"' EXIT; \
-	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(wildcard ee/modules/*/domain ee/modules/*/app)) >/dev/null || { echo "go-cover: unit tests failed (run go test ./internal/modules/...)"; exit 1; }; \
+	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(wildcard ee/modules/*/domain ee/modules/*/app)) ./cmd/skills-registry/internal/... >/dev/null || { echo "go-cover: unit tests failed (run go test ./internal/modules/... ./cmd/skills-registry/...)"; exit 1; }; \
 	go run ./internal/archtest/cmd/covergate -profile "$$profile" -root .
 
 go-verify: go-lint go-arch-lint go-cover
 	go vet ./...
+	# The client CLI is shipped for Windows and macOS too: vet it for both.
+	GOOS=windows GOARCH=amd64 go vet ./cmd/skills-registry/...
+	GOOS=darwin GOARCH=arm64 go vet ./cmd/skills-registry/...
 	go vet -tags integration ./...
 	go vet -tags compat ./...
 	go vet -tags "compat selfcheck" ./compat/selfcheck/
@@ -238,6 +242,11 @@ helm-smoke:
 
 go-build: check-version
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/mcp-registry ./cmd/mcp-registry
+
+# The client CLI (cmd/skills-registry): a static binary for the host, bin/skills-registry, which
+# reports VERSION (skills-registry --version).
+go-build-cli: check-version
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/skills-registry ./cmd/skills-registry
 
 # The enterprise edition's binary (cmd/mcp-registry-ee: the core with ee/), without the local
 # embedder like go-build. Not shipped as an image yet.

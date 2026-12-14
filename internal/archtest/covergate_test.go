@@ -61,7 +61,7 @@ func TestCheckCoverageThresholdBoundary(t *testing.T) {
 		"a/domain": {Statements: 100, Covered: 90}, // exactly the floor passes
 		"b/app":    {Statements: 1000, Covered: 899},
 	}
-	_, failures := CheckCoverage(cov, exp, 90)
+	_, failures := CheckCoverage(cov, exp)
 	if len(failures) != 1 || !strings.HasPrefix(failures[0], "b/app: 89.9%") {
 		t.Fatalf("failures = %v", failures)
 	}
@@ -73,7 +73,7 @@ func TestCheckCoverageFailsAMissingOrEmptyPackage(t *testing.T) {
 		"a/domain": {Statements: 10, Covered: 10},
 		"b/app":    {Statements: 0, Covered: 0},
 	}
-	report, failures := CheckCoverage(cov, exp, 90)
+	report, failures := CheckCoverage(cov, exp)
 	if len(failures) != 2 || !strings.HasPrefix(failures[0], "b/app:") || !strings.HasPrefix(failures[1], "c/app:") {
 		t.Fatalf("failures = %v", failures)
 	}
@@ -84,7 +84,7 @@ func TestCheckCoverageFailsAMissingOrEmptyPackage(t *testing.T) {
 
 func TestCheckCoverageNamesEveryFailingPackage(t *testing.T) {
 	cov := map[string]PackageCoverage{"a/domain": {10, 1}, "b/app": {10, 2}}
-	_, failures := CheckCoverage(cov, []string{"a/domain", "b/app"}, 90)
+	_, failures := CheckCoverage(cov, []string{"a/domain", "b/app"})
 	if len(failures) != 2 || !strings.Contains(failures[0], "10.0%") || !strings.Contains(failures[1], "20.0%") {
 		t.Fatalf("failures = %v", failures)
 	}
@@ -95,13 +95,16 @@ func TestExpectedPackagesExistInTheRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != (len(GatedModules)+len(GatedEEModules))*len(GatedLayers)-len(GateExemptions) {
+	if len(got) != (len(GatedModules)+len(GatedEEModules))*len(GatedLayers)-len(GateExemptions)+len(GatedCLIPackages) {
 		t.Fatalf("got %v", got)
 	}
 	for _, p := range got {
 		if _, exempt := GateExemptions[p]; exempt {
 			t.Fatalf("the exempted package %s is expected", p)
 		}
+	}
+	if !slices.Contains(got, "cli/cli") || !slices.Contains(got, "cli/usage") {
+		t.Fatalf("the client CLI's packages are not expected: %v", got)
 	}
 	if !slices.Contains(got, "ee/scim/domain") {
 		t.Fatalf("the enterprise module's domain is not expected: %v", got)
@@ -235,5 +238,84 @@ func TestExpectedPackagesFailsForAnUnlistedEnterpriseModule(t *testing.T) {
 	_, err := ExpectedPackages(root)
 	if err == nil || !strings.Contains(err.Error(), "audit") {
 		t.Fatalf("err = %v, want one naming the unlisted enterprise module", err)
+	}
+}
+
+// The client CLI's packages (keys cli/<pkg>) have their own floor, CLICoverageThreshold; the
+// modules keep CoverageThreshold.
+func TestCLIGateThreshold(t *testing.T) {
+	if CLICoverageThreshold != 85.0 {
+		t.Fatalf("CLICoverageThreshold = %v, want exactly 85: the gate is never lowered", CLICoverageThreshold)
+	}
+	if ThresholdFor("cli/install") != 85 || ThresholdFor("catalog/app") != CoverageThreshold || ThresholdFor("ee/scim/app") != CoverageThreshold {
+		t.Fatal("ThresholdFor must give 85 for cli/... and CoverageThreshold for the rest")
+	}
+	exp := []string{"catalog/app", "cli/install", "cli/usage"}
+	cov := map[string]PackageCoverage{
+		"cli/install": {Statements: 100, Covered: 86},
+		"cli/usage":   {Statements: 100, Covered: 84},
+		"catalog/app": {Statements: 100, Covered: 89},
+	}
+	_, failures := CheckCoverage(cov, exp)
+	if len(failures) != 2 || !strings.HasPrefix(failures[0], "catalog/app: 89.0% is under 90%") || !strings.HasPrefix(failures[1], "cli/usage: 84.0% is under 85%") {
+		t.Fatalf("failures = %v", failures)
+	}
+}
+
+func TestCLIPackagesAreListed(t *testing.T) {
+	gated := []string{"cli", "usage"}
+	if p := CLIGateProblems("testdata/gate-cli-ok/cmd/skills-registry/internal", gated, nil); len(p) != 0 {
+		t.Fatalf("problems: %v", p)
+	}
+	p := CLIGateProblems("testdata/gate-cli-unlisted/cmd/skills-registry/internal", gated, nil)
+	if len(p) != 1 || !strings.Contains(p[0], "rogue") || !strings.Contains(p[0], "GatedCLIPackages") {
+		t.Fatalf("problems = %v, want one naming rogue and GatedCLIPackages", p)
+	}
+	if p := CLIGateProblems("testdata/gate-cli-unlisted/cmd/skills-registry/internal", gated, map[string]string{"rogue": "test support"}); len(p) != 0 {
+		t.Fatalf("an exempted directory is no problem: %v", p)
+	}
+	if p := CLIGateProblems("testdata/gate-cli-unlisted/cmd/skills-registry/internal", gated, map[string]string{"rogue": " "}); len(p) != 1 || !strings.Contains(p[0], "no reason") {
+		t.Fatalf("an exemption without a reason: %v", p)
+	}
+	if p := CLIGateProblems("testdata/gate-cli-ok/cmd/skills-registry/internal", []string{"cli", "usage", "gone"}, nil); len(p) != 1 || !strings.Contains(p[0], "gone") {
+		t.Fatalf("a gated package without a directory: %v", p)
+	}
+	if p := CLIGateProblems("testdata/no-such-dir", gated, nil); len(p) == 0 {
+		t.Fatal("gated packages without the directory are a problem")
+	}
+	if p := CLIGateProblems("../../cmd/skills-registry/internal", GatedCLIPackages, CLIGateExemptions); len(p) != 0 {
+		t.Fatalf("problems of the real tree: %v", p)
+	}
+}
+
+func TestExpectedPackagesFailsForAnUnlistedCLIPackage(t *testing.T) {
+	root := t.TempDir()
+	for _, m := range GatedModules {
+		for _, l := range GatedLayers {
+			if err := os.MkdirAll(filepath.Join(root, "internal", "modules", m, l), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, p := range append(append([]string(nil), GatedCLIPackages...), "extra") {
+		if err := os.MkdirAll(filepath.Join(root, "cmd", "skills-registry", "internal", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := ExpectedPackages(root)
+	if err == nil || !strings.Contains(err.Error(), "extra") {
+		t.Fatalf("err = %v, want one naming the unlisted CLI package", err)
+	}
+}
+
+func TestPackageKeyMapsTheCLI(t *testing.T) {
+	for file, want := range map[string]string{
+		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/github/tar.go": "cli/github",
+		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/main.go":                "",
+		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/x.go":          "",
+	} {
+		if got := packageKey(file); got != want {
+			t.Errorf("packageKey(%q) = %q, want %q", file, got, want)
+		}
 	}
 }

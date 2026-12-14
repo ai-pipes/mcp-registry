@@ -1,6 +1,6 @@
 // Command covergate judges a `go test -coverprofile` file: every domain and app package of every
-// module must cover at least archtest.CoverageThreshold percent of its statements. It is run by
-// `make go-cover`.
+// module must cover at least archtest.CoverageThreshold percent of its statements, every package
+// of the client CLI at least archtest.CLICoverageThreshold. It is run by `make go-cover`.
 package main
 
 import (
@@ -35,12 +35,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "covergate:", err)
 		os.Exit(1)
 	}
-	report, failures := archtest.CheckCoverage(cov, expected, archtest.CoverageThreshold)
+	report, failures := archtest.CheckCoverage(cov, expected)
 	for _, l := range report {
 		fmt.Println(l)
 	}
 	if len(failures) > 0 {
-		fmt.Fprintf(os.Stderr, "covergate: %d package(s) under the %.0f%% gate:\n", len(failures), archtest.CoverageThreshold)
+		fmt.Fprintf(os.Stderr, "covergate: %d package(s) under their gate (%.0f%% for the modules, %.0f%% for the client CLI):\n", len(failures), archtest.CoverageThreshold, archtest.CLICoverageThreshold)
 		for _, f := range failures {
 			fmt.Fprintln(os.Stderr, "  "+f)
 		}

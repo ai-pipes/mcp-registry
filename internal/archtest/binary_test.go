@@ -109,3 +109,51 @@ func eeDeps(deps []string) []string {
 	}
 	return bad
 }
+
+// TestCLIBinaryLinksNoServer: the client CLI (cmd/skills-registry) links nothing of the server or
+// the enterprise edition, whatever its imports go through (cli-no-server is the lint's view of the
+// same rule; the lint cannot forbid internal/kernel, a common component, so this test is what
+// catches it).
+func TestCLIBinaryLinksNoServer(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", "./cmd/skills-registry")
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps ./cmd/skills-registry: %v", err)
+	}
+	deps := strings.Fields(string(out))
+	if !slices.Contains(deps, "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli") {
+		t.Fatal("go list did not report cmd/skills-registry/internal/cli: the check would pass vacuously")
+	}
+	if bad := serverDeps(deps); len(bad) != 0 {
+		t.Fatalf("the client CLI links the server: %v", bad)
+	}
+}
+
+// TestServerDepsFindsThem is the failing fixture of that rule: a dependency list that has server
+// and enterprise packages.
+func TestServerDepsFindsThem(t *testing.T) {
+	deps := []string{
+		"fmt", "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli",
+		"github.com/ai-pipes/mcp-registry/internal/kernel",
+		"github.com/ai-pipes/mcp-registry/ee/platform/eeapp",
+		"github.com/someone/else/internal/thing", // another module's internal is not ours
+	}
+	if bad := serverDeps(deps); len(bad) != 2 {
+		t.Fatalf("found %v, want the kernel and the ee package", bad)
+	}
+	if bad := serverDeps(deps[:2]); len(bad) != 0 {
+		t.Fatalf("found %v in a clean list", bad)
+	}
+}
+
+// serverDeps returns the packages of this module's internal/ and ee/ trees in a dependency list.
+func serverDeps(deps []string) []string {
+	var bad []string
+	for _, d := range deps {
+		if strings.HasPrefix(d, "github.com/ai-pipes/mcp-registry/internal/") || strings.HasPrefix(d, "github.com/ai-pipes/mcp-registry/ee/") {
+			bad = append(bad, d)
+		}
+	}
+	return bad
+}

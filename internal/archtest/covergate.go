@@ -30,6 +30,30 @@ var GatedEEModules = []string{"scim", "auditexport"}
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
 var GateExemptions = map[string]string{}
 
+// CLICoverageThreshold is the floor, in percent of statements, for every package of the client CLI
+// (cmd/skills-registry/internal/<pkg>, keyed "cli/<pkg>"): lower than the modules' because its OS
+// error branches are not reachable without fault injection. Never lowered either.
+const CLICoverageThreshold = 85.0
+
+// GatedCLIPackages are the packages under cmd/skills-registry/internal that the gate covers, keyed
+// "cli/<pkg>". A directory there that is neither listed nor in CLIGateExemptions fails the gate.
+var GatedCLIPackages = []string{"cli", "usage"}
+
+// CLIGateExemptions are the client CLI's packages deliberately not gated, each with the reason.
+var CLIGateExemptions = map[string]string{}
+
+// cliDir is where the client CLI's packages live, relative to the repository root.
+var cliDir = filepath.Join("cmd", "skills-registry", "internal")
+
+// ThresholdFor is the floor of one package key: CLICoverageThreshold for the client CLI ("cli/..."),
+// CoverageThreshold for everything else.
+func ThresholdFor(key string) float64 {
+	if strings.HasPrefix(key, "cli/") {
+		return CLICoverageThreshold
+	}
+	return CoverageThreshold
+}
+
 // GatedLayers are the packages of a module under the gate.
 var GatedLayers = []string{"domain", "app"}
 
@@ -98,13 +122,48 @@ func moduleGateProblems(modulesDir, listName string, gated []string, exempt map[
 	return out
 }
 
+// CLIGateProblems compares the directories under dir (cmd/skills-registry/internal) with the
+// gated list: a directory neither in gated nor in exempt (with a reason) is a package the gate
+// would silently skip, and a gated package without a directory dropped out. One line per problem,
+// sorted.
+func CLIGateProblems(dir string, gated []string, exempt map[string]string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []string{fmt.Sprintf("cannot read the client CLI's packages %s: %v", dir, err)}
+	}
+	var out []string
+	listed := map[string]bool{}
+	for _, p := range gated {
+		listed[p] = true
+	}
+	for k, why := range exempt {
+		if strings.TrimSpace(why) == "" {
+			out = append(out, fmt.Sprintf("exemption of cli/%s has no reason", k))
+		}
+	}
+	for _, e := range entries {
+		if _, ok := exempt[e.Name()]; e.IsDir() && !listed[e.Name()] && !ok {
+			out = append(out, fmt.Sprintf("package %s of the client CLI is not in GatedCLIPackages: it would not be covered (list it, or exempt it in CLIGateExemptions with a reason)", e.Name()))
+		}
+	}
+	for _, p := range gated {
+		if st, err := os.Stat(filepath.Join(dir, p)); err != nil || !st.IsDir() {
+			out = append(out, fmt.Sprintf("gated package directory %s is missing", filepath.Join(dir, p)))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // ExpectedPackages lists "<module>/<layer>" for every gated package of the core and
 // "ee/<module>/<layer>" for every gated package of the enterprise edition (minus the exempted
 // ones), and fails when root/internal/modules or root/ee/modules holds a module that is not gated
-// or lacks a gated directory.
+// or lacks a gated directory; and "cli/<pkg>" for every gated package of the client CLI, failing
+// when root/cmd/skills-registry/internal holds a package that is neither gated nor exempt.
 func ExpectedPackages(root string) ([]string, error) {
 	p := ModuleGateProblems(filepath.Join(root, "internal", "modules"), GatedModules, GateExemptions)
 	p = append(p, EEModuleGateProblems(filepath.Join(root, "ee", "modules"), GatedEEModules, eeExemptions())...)
+	p = append(p, CLIGateProblems(filepath.Join(root, cliDir), GatedCLIPackages, CLIGateExemptions)...)
 	if len(p) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(p, "; "))
 	}
@@ -123,6 +182,9 @@ func ExpectedPackages(root string) ([]string, error) {
 			}
 		}
 	}
+	for _, p := range GatedCLIPackages {
+		out = append(out, "cli/"+p)
+	}
 	return out, nil
 }
 
@@ -139,7 +201,8 @@ func eeExemptions() map[string]string {
 }
 
 // ParseCoverProfile reads a `go test -coverprofile` file (mode set, count or atomic) and sums the
-// statements per package, keyed "<module>/<layer>" for files under internal/modules. A block that
+// statements per package, keyed "<module>/<layer>" for files under internal/modules (see
+// packageKey for ee/modules and the client CLI). A block that
 // appears more than once (a merged profile) counts once and is covered if any copy ran.
 func ParseCoverProfile(r io.Reader) (map[string]PackageCoverage, error) {
 	type block struct {
@@ -210,9 +273,17 @@ func ParseCoverProfile(r io.Reader) (map[string]PackageCoverage, error) {
 	return out, nil
 }
 
-// packageKey maps a profile file path to "<module>/<layer>" (internal/modules) or
-// "ee/<module>/<layer>" (ee/modules), or "" for a file outside the modules.
+// packageKey maps a profile file path to "<module>/<layer>" (internal/modules),
+// "ee/<module>/<layer>" (ee/modules) or "cli/<pkg>" (cmd/skills-registry/internal/<pkg>), or ""
+// for any other file.
 func packageKey(file string) string {
+	if i := strings.Index("/"+file, "/cmd/skills-registry/internal/"); i >= 0 {
+		parts := strings.Split(file[i+len("/cmd/skills-registry/internal/")-1:], "/")
+		if len(parts) < 2 { // pkg/file.go
+			return ""
+		}
+		return "cli/" + parts[0]
+	}
 	for _, m := range []struct{ marker, prefix string }{{"/internal/modules/", ""}, {"/ee/modules/", "ee/"}} {
 		i := strings.Index("/"+file, m.marker)
 		if i < 0 {
@@ -227,13 +298,14 @@ func packageKey(file string) string {
 	return ""
 }
 
-// CheckCoverage judges every expected package against threshold. It returns one report line per
-// package and one failure per package that is missing from the profile, has no statements, or is
-// under the threshold; the failure names the package and its number.
-func CheckCoverage(cov map[string]PackageCoverage, expected []string, threshold float64) (report, failures []string) {
+// CheckCoverage judges every expected package against its threshold (ThresholdFor). It returns
+// one report line per package and one failure per package that is missing from the profile, has no
+// statements, or is under its threshold; the failure names the package and its number.
+func CheckCoverage(cov map[string]PackageCoverage, expected []string) (report, failures []string) {
 	exp := append([]string(nil), expected...)
 	sort.Strings(exp)
 	for _, p := range exp {
+		threshold := ThresholdFor(p)
 		c, ok := cov[p]
 		switch {
 		case !ok || c.Statements == 0:
