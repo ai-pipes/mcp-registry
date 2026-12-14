@@ -89,4 +89,29 @@ describe('drafts and the session', () => {
       expect(draftKeys()).toEqual([KEY]);
     });
   });
+
+  it('sign-out freezes again before clearing: a /me answer during the request cannot unfreeze', async () => {
+    signIn();
+    server.use(
+      http.post('/api/auth/logout', () => {
+        unfreezeDrafts(); // what a signed-in /me answering meanwhile does
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    saveDraft(KEY, draft);
+    const { user } = renderWithApp(routes, { route: QUIET });
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
+    saveDraft(KEY, draft);
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it('a sign-in removes the drafts another user left on this tab', async () => {
+    signIn('member', 'u1');
+    saveDraft(KEY, draft);
+    saveDraft(draftKey('subagent', 'new'), { ...draft, user: 'u2' });
+    renderWithApp(routes, { route: QUIET });
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    await waitFor(() => expect(draftKeys()).toEqual([KEY]));
+  });
 });

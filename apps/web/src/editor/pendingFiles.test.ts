@@ -51,4 +51,10 @@ describe('filesFromPendingDiff', () => {
     expect(reupload).toEqual(['logo.png', 'huge.md']);
     expect(files.map((f) => f.path)).toEqual(['SKILL.md']);
   });
+
+  it('reads lines only after a real hunk header (@@ -a,b +c,d @@)', () => {
+    const patch = `@@ not a hunk\n${header('x.md')}@@ -0,0 +1,1 @@\n+x\n`;
+    const { files } = filesFromPendingDiff([added('x.md', patch)]);
+    expect(files).toEqual([{ path: 'x.md', kind: 'text', text: 'x\n', size: 2 }]);
+  });
 });

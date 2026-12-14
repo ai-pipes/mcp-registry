@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import {
   clearAllDrafts,
   clearDraft,
+  clearOtherUsersDrafts,
   draftKey,
   freezeDrafts,
   loadDraft,
@@ -11,6 +12,7 @@ import {
 } from './draft.ts';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   sessionStorage.clear();
   unfreezeDrafts();
 });
@@ -129,5 +131,30 @@ describe('draft', () => {
     unfreezeDrafts();
     saveDraft(KEY, draft);
     expect(sessionStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it('reports a stored draft as saved, and a frozen write as nothing to report', () => {
+    expect(saveDraft(KEY, draft)).toBe(true);
+    freezeDrafts();
+    expect(saveDraft(KEY, draft)).toBe(true);
+  });
+
+  it('a write the browser refuses (quota) removes the stale draft and reports it', () => {
+    saveDraft(KEY, { ...draft, message: 'old' });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    expect(saveDraft(KEY, draft)).toBe(false);
+    // The older draft must not come back on the next visit as if it were the latest.
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('clearOtherUsersDrafts removes drafts another user wrote and unreadable ones, nothing else', () => {
+    saveDraft(KEY, draft);
+    saveDraft(draftKey('subagent', 'new'), { ...draft, user: 'u2' });
+    sessionStorage.setItem(draftKey('skill', 'broken'), 'not json');
+    sessionStorage.setItem('other', 'x');
+    clearOtherUsersDrafts('u1');
+    expect(Object.keys(sessionStorage).toSorted()).toEqual([KEY, 'other']);
   });
 });

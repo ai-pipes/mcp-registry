@@ -15,6 +15,9 @@ describe('CodeEditor', () => {
     expect(host.shadowRoot?.querySelector('.cm-editor')).not.toBeNull();
     expect(document.head.querySelectorAll('style').length).toBe(before);
     expect(document.querySelectorAll('style')).toHaveLength(0);
+    // jsdom has no adoptedStyleSheets, so style-mod falls back to a <style> inside the shadow root
+    // (still outside the document); a real browser adopts constructable sheets (Task 14's e2e).
+    expect(host.shadowRoot?.querySelector('style')).not.toBeNull();
     expect(host.shadowRoot?.querySelector('[aria-label="SKILL.md"]')).not.toBeNull();
   });
 

@@ -2,6 +2,8 @@ import type { FileDiff } from '@mcp/contracts';
 import type { DraftFile } from './draft.ts';
 
 const encoder = new TextEncoder();
+/** A hunk header as the server writes it (counts always present). */
+const HUNK_START = /^@@ -\d+,\d+ \+\d+,\d+ @@$/;
 
 /**
  * The new text of an added file from its patch: the `+` lines of the hunk joined with `\n`, ending
@@ -11,7 +13,7 @@ const encoder = new TextEncoder();
 function addedText(patch: string): string {
   const rows = patch.split('\n');
   if (rows.at(-1) === '') rows.pop();
-  const hunk = rows.findIndex((row) => row.startsWith('@@ '));
+  const hunk = rows.findIndex((row) => HUNK_START.test(row));
   if (hunk < 0) return ''; // the header alone: an empty file
   const lines: string[] = [];
   let finalNewline = true;

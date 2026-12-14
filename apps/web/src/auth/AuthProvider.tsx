@@ -3,7 +3,12 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { createContext, use, useEffect, useMemo, type ReactNode } from 'react';
 import { api, onUnauthorized } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
-import { clearAllDrafts, freezeDrafts, unfreezeDrafts } from '@/editor/draft.ts';
+import {
+  clearAllDrafts,
+  clearOtherUsersDrafts,
+  freezeDrafts,
+  unfreezeDrafts,
+} from '@/editor/draft.ts';
 
 export interface Auth {
   me: MeResponse | null;
@@ -44,17 +49,21 @@ export async function endSession(queryClient: QueryClient, path: string): Promis
       throw e;
     }
   }
+  // Again: a signed-in `/me` answering while the request ran has unfrozen them.
+  freezeDrafts();
   clearAllDrafts();
   resetSession(queryClient, null);
 }
 
 /**
  * The signed-in user, or null: a 401 from `/me` means "signed out", not an error. A signed-in
- * answer lets editor drafts be written again (after a sign-out froze them).
+ * answer lets editor drafts be written again (after a sign-out froze them) and removes drafts
+ * another person left on this tab.
  */
 async function fetchMe(): Promise<MeResponse | null> {
   try {
     const me = await api.get('/api/auth/me', MeResponse);
+    clearOtherUsersDrafts(me.userId);
     unfreezeDrafts();
     return me;
   } catch (e) {

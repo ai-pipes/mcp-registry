@@ -67,6 +67,34 @@ export function clearAllDrafts(): void {
   }
 }
 
+/**
+ * Removes every stored draft not written by `user`, unreadable ones included (after a sign-in: a
+ * draft another person left on this tab is never shown and must not linger).
+ */
+export function clearOtherUsersDrafts(user: string): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(PREFIX) && ownerOf(sessionStorage.getItem(key)) !== user) keys.push(key);
+    }
+    for (const key of keys) sessionStorage.removeItem(key);
+  } catch {
+    // Storage unavailable: nothing stored either.
+  }
+}
+
+/** The `user` of a stored draft, or undefined when it does not parse. */
+function ownerOf(raw: string | null): string | undefined {
+  if (raw === null) return undefined;
+  try {
+    const parsed = StoredDraft.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data.user : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const StoredFile = z.union([
   z.object({ path: z.string(), kind: z.literal('kept'), size: z.number() }),
   z.object({ path: z.string(), kind: z.literal('text'), text: z.string(), size: z.number() }),
@@ -84,11 +112,13 @@ const StoredDraft = z.object({
 
 /**
  * Stores the draft under `key`. Uploads are not stored (a `File` does not survive serialization):
- * only their paths, in `reupload`. Cached base texts of kept files are dropped too. Storage errors
- * (quota, disabled storage) are swallowed: the draft is a safety net, not the source of truth.
+ * only their paths, in `reupload`. Cached base texts of kept files are dropped too. Returns false
+ * when the browser refuses the write (quota, disabled storage): the older draft under `key` is
+ * removed then, so it does not come back later as if it were the latest, and the editor says the
+ * draft is not being kept. While frozen nothing is written and there is nothing to report (true).
  */
-export function saveDraft(key: string, d: Draft): void {
-  if (frozen) return;
+export function saveDraft(key: string, d: Draft): boolean {
+  if (frozen) return true;
   const files: z.infer<typeof StoredFile>[] = [];
   const reupload = new Set(d.reupload);
   for (const f of d.files) {
@@ -108,8 +138,10 @@ export function saveDraft(key: string, d: Draft): void {
   };
   try {
     sessionStorage.setItem(key, JSON.stringify(stored));
+    return true;
   } catch {
-    // Quota exceeded or storage unavailable: nothing to do.
+    clearDraft(key);
+    return false;
   }
 }
 
