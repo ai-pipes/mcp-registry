@@ -131,4 +131,8 @@ export const api = {
   async getText(path: string): Promise<string> {
     return (await send('GET', path)).text();
   },
+  /** A file's bytes exactly (`text()` would drop a BOM and replace invalid UTF-8). */
+  async getBlob(path: string): Promise<Blob> {
+    return new Blob([await (await send('GET', path)).arrayBuffer()]);
+  },
 };

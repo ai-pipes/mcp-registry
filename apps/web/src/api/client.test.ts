@@ -145,6 +145,13 @@ describe('api client', () => {
     });
   });
 
+  it('getBlob returns the bytes as sent, a BOM and invalid UTF-8 included', async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0d, 0x0a, 0xff]);
+    server.use(http.get('/api/b', () => new HttpResponse(bytes, { status: 200 })));
+    const blob = await api.getBlob('/api/b');
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+  });
+
   it('deleteJson parses the body of a DELETE answer', async () => {
     server.use(http.delete('/api/items/a', () => HttpResponse.json({ id: 'a' })));
     await expect(api.deleteJson('/api/items/a', Item)).resolves.toEqual({ id: 'a' });

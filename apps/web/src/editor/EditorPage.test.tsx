@@ -1,5 +1,5 @@
 import type { ArtifactView, FileDiff, FolderView, VersionView } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
@@ -42,6 +42,14 @@ function setupEdit(
     }),
   );
   return sent;
+}
+
+/** The edit page's reads only (`view` per request); the test answers PUT itself. */
+function common(view: () => ArtifactView) {
+  server.use(
+    ...artifactPageHandlers(),
+    http.get(VIEW_URL, () => HttpResponse.json(view())),
+  );
 }
 
 const save = () => screen.getByRole('button', { name: 'Save' });
@@ -360,6 +368,88 @@ describe('EditorPage: editing', () => {
     expect(await screen.findByText('Submitted for review')).toBeTruthy();
     expect(sent[0]!.fields).toEqual({ baseVersion: '0', keep: '[]' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': '# Pending\nmore\n' });
+  });
+
+  it('the re-upload notice can be dismissed', async () => {
+    signIn();
+    const pending = versionView({ number: null, state: 'pending', publishedAt: null });
+    const diff: FileDiff[] = [
+      {
+        path: 'SKILL.md',
+        status: 'added',
+        patch: '--- SKILL.md\n+++ SKILL.md\n@@ -0,0 +1,1 @@\n+# Pending\n',
+      },
+      { path: 'logo.png', status: 'added', patch: null },
+    ];
+    setupEdit(
+      artifactView({ version: null, current: null, entry: null, hasPending: true, pending }),
+    );
+    server.use(http.get(`${VIEW_URL}/diff`, () => HttpResponse.json(diff)));
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await findEditor();
+    const notice = screen.getByText(strings.editor.reupload('logo.png'));
+    await user.click(screen.getByRole('button', { name: strings.editor.dismiss }));
+    expect(notice.isConnected).toBe(false);
+  });
+
+  it('warns while the SKILL.md name differs from the slug', async () => {
+    signIn();
+    setupEdit(
+      artifactView({
+        entry: {
+          path: 'SKILL.md',
+          content: '---\nname: other\ndescription: d\n---\n',
+          sha256: 'a'.repeat(64),
+        },
+      }),
+    );
+    renderWithApp(routes, { route: EDIT });
+    const view = await findEditor();
+    expect(await screen.findByText(strings.editor.nameMismatch('other', SLUG))).toBeTruthy();
+    act(() => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: `---\nname: ${SLUG}\n---\n` },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(strings.editor.nameMismatch('other', SLUG))).toBeNull(),
+    );
+  });
+
+  it('saving over a version that lost a kept text file resends its bytes exactly', async () => {
+    signIn();
+    let latest = 1;
+    const files = [
+      { path: 'SKILL.md', size: 9, binary: false, sha256: 'a'.repeat(64) },
+      { path: 'notes.md', size: 8, binary: false, sha256: 'b'.repeat(64) },
+    ];
+    const v1 = artifactView({ current: published(1, { files }) });
+    const v2 = artifactView({ version: 2, current: published(2, { files: [files[0]!] }) });
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0d, 0x0a]); // BOM "hi" CRLF
+    const parts: Record<string, Uint8Array>[] = [];
+    common(() => (latest === 1 ? v1 : v2));
+    server.use(
+      http.get(`${VIEW_URL}/file`, () => new HttpResponse(bytes)),
+      http.put(VIEW_URL, async ({ request }) => {
+        const entries = [...(await request.formData()).entries()];
+        const read = entries.map(async ([name, value]) =>
+          typeof value === 'string' ? [] : [[name, new Uint8Array(await value.arrayBuffer())]],
+        );
+        parts.push(Object.fromEntries((await Promise.all(read)).flat()));
+        if (parts.length === 1) {
+          latest = 2;
+          return errorResponse(409, 'version_conflict', 'conflict');
+        }
+        return answer(published(3));
+      }),
+    );
+    const { user } = renderWithApp(routes, { route: EDIT });
+    typeInEditor(await findEditor(), 'x');
+    await user.click(save());
+    const card = await screen.findByRole('alert');
+    await user.click(within(card).getByRole('button', { name: 'Save over version 2' }));
+    await screen.findByText('Saved: version 3');
+    expect(parts[1]!['notes.md']).toEqual(bytes);
   });
 
   it('a never-published skill without a pending version starts from the template', async () => {

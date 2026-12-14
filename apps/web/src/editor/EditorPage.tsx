@@ -1,4 +1,5 @@
 import type { ArtifactView, FolderView, ManifestFile } from '@mcp/contracts';
+import { XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { fileUrl, useArtifactText, useVersion } from '@/api/artifacts.ts';
@@ -8,7 +9,9 @@ import { ENTRY_FILE } from '@/artifacts/kinds.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { frontMatterName } from '@/lib/frontMatter.ts';
 import { strings } from '@/strings.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { ConflictCard } from './ConflictCard.tsx';
@@ -101,6 +104,7 @@ function SkillEditor({
   const [baseVersion, setBaseVersion] = useState(initial.baseVersion);
   const [baseFiles, setBaseFiles] = useState(initialBaseFiles);
   const [reupload, setReupload] = useState(initial.reupload);
+  const [reuploadDismissed, setReuploadDismissed] = useState(false);
   const [selected, setSelected] = useState<string>(ENTRY);
 
   const draft: Draft = {
@@ -201,8 +205,12 @@ function SkillEditor({
       const ours = await Promise.all(
         files.map(async (f): Promise<DraftFile> => {
           if (gone(f)) {
-            const text = f.text ?? (await api.getText(fileUrl(KIND, slug, f.path, c.base)));
-            return textFile(f.path, text);
+            if (f.text !== undefined) return textFile(f.path, f.text);
+            // Sent as the base version's bytes, not as decoded text: `text()` would drop a BOM
+            // and replace invalid UTF-8.
+            const blob = await api.getBlob(fileUrl(KIND, slug, f.path, c.base));
+            const file = new File([blob], f.path.slice(f.path.lastIndexOf('/') + 1));
+            return { path: f.path, kind: 'upload', file, size: blob.size };
           }
           // Kept now means N's file: a cached text of the old base must not be shown or resent.
           if (f.kind === 'kept') {
@@ -230,6 +238,14 @@ function SkillEditor({
   }
 
   const current = files.find((f) => f.path === selected) ?? files.find((f) => f.path === ENTRY);
+  // A hint only: the server decides (`name_mismatch`).
+  const entryText = files.find((f) => f.path === ENTRY)?.text;
+  const entryName = entryText === undefined ? null : frontMatterName(entryText);
+  const expectedName = isNew ? slugInput : slug;
+  const nameMismatch =
+    entryName !== null && expectedName !== '' && entryName !== expectedName
+      ? t.nameMismatch(entryName, expectedName)
+      : null;
 
   function fileBody(f: DraftFile | undefined) {
     if (!f) return null;
@@ -269,9 +285,22 @@ function SkillEditor({
       )}
 
       {replacesPending && <Notice>{t.replacesPending}</Notice>}
-      {reupload.length > 0 && (
-        <p className="rounded-md border bg-muted px-3 py-2 text-sm">
-          {t.reupload(reupload.join(', '))}
+      {reupload.length > 0 && !reuploadDismissed && (
+        <div className="flex items-start justify-between gap-2 rounded-md border bg-muted px-3 py-2 text-sm">
+          <p>{t.reupload(reupload.join(', '))}</p>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t.dismiss}
+            onClick={() => setReuploadDismissed(true)}
+          >
+            <XIcon aria-hidden />
+          </Button>
+        </div>
+      )}
+      {nameMismatch && (
+        <p role="status" className="text-sm text-destructive">
+          {nameMismatch}
         </p>
       )}
       {!drafts.draftKept && (

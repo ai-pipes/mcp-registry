@@ -734,6 +734,9 @@ export const strings = {
     draftNotSaved:
       'Your browser refused to keep a draft of these changes: save them before you leave.',
     reupload: (paths: string) => `Upload these files again: ${paths}`,
+    dismiss: 'Dismiss',
+    nameMismatch: (name: string, slug: string) =>
+      `name in SKILL.md is "${name}", not the slug "${slug}": the server will refuse the save.`,
     conflict: (version: number) =>
       `The skill was changed while you were editing (version ${version}).`,
     viewChanges: 'View changes',
