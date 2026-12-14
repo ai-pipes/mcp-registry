@@ -397,6 +397,8 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await page.getByRole('combobox', { name: 'People' }).fill('CI');
   await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
   await page.keyboard.press('Escape');
+  // The next goto runs the init script again and resets `window.cspViolations`: check this page first.
+  await checkCsp();
 
   await page.goto('/admin/groups');
   await page.getByRole('button', { name: 'Members' }).click();
