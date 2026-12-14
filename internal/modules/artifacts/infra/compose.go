@@ -14,9 +14,12 @@ type Repos struct {
 	Folders   app.FolderRepository
 	SkillSets app.SkillSetRepository
 	Blobs     app.BlobStore
+	// Imports is the same repository as Artifacts.
+	Imports app.ImportRepository
 }
 
 // NewPg builds the repositories on one pool.
 func NewPg(pool *pgxpool.Pool) Repos {
-	return Repos{Artifacts: &pgArtifacts{pool: pool}, Folders: &pgFolders{pool: pool}, SkillSets: &pgSkillSets{pool: pool}, Blobs: &pgBlobs{pool: pool}}
+	artifacts := &pgArtifacts{pool: pool}
+	return Repos{Artifacts: artifacts, Folders: &pgFolders{pool: pool}, SkillSets: &pgSkillSets{pool: pool}, Blobs: &pgBlobs{pool: pool}, Imports: artifacts}
 }

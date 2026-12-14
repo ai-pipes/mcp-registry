@@ -36,7 +36,7 @@ func artifactsWiringOver(rt Runtime, id identityWiring, repos artinfra.Repos) ar
 	deps := artifacts.Deps{
 		Artifacts: repos.Artifacts, Folders: repos.Folders, SkillSets: repos.SkillSets, Blobs: repos.Blobs,
 		Hasher: artinfra.SHA256Hasher{}, Decoder: artinfra.YAMLDecoder{}, IDs: artinfra.NewUUIDs(), Clock: rt.Clock,
-		People: artifactsPeople{id.service}, Search: late,
+		People: artifactsPeople{id.service}, Search: late, Imports: repos.Imports,
 	}
 	return artifactsWiring{rt: rt, id: id.service, deps: deps, service: artifacts.New(deps), search: late}
 }

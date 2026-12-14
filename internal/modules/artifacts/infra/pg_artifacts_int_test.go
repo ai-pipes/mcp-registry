@@ -92,29 +92,32 @@ func loadArtifact(t *testing.T, r Repos, id string) *domain.Artifact {
 	return a
 }
 
-// asStored is a state in the form a database gives it back: Fields round-tripped through JSON,
-// the manifest ordered by path.
+// asStored is a state in the form a database gives it back (see asStoredVersion).
 func asStored(t *testing.T, st domain.ArtifactState) domain.ArtifactState {
 	t.Helper()
-	spec, err := domain.SpecFor(st.Kind)
-	mustOK(t, err)
-	norm := func(v *domain.Version) {
-		if v == nil {
-			return
-		}
-		raw, err := json.Marshal(v.Parsed.Fields)
-		mustOK(t, err)
-		var fields map[string]any
-		mustOK(t, json.Unmarshal(raw, &fields))
-		v.Parsed.Fields = fields
-		entries := v.Manifest.Entries()
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-		v.Manifest, err = domain.NewManifest(entries, spec.EntryFile)
-		mustOK(t, err)
-	}
-	norm(st.Current)
-	norm(st.Pending)
+	asStoredVersion(t, st.Kind, st.Current)
+	asStoredVersion(t, st.Kind, st.Pending)
 	return st
+}
+
+// asStoredVersion puts a version in the form a database gives it back: Fields round-tripped
+// through JSON, the manifest ordered by path. A nil version stays nil.
+func asStoredVersion(t *testing.T, kind domain.Kind, v *domain.Version) {
+	t.Helper()
+	if v == nil {
+		return
+	}
+	spec, err := domain.SpecFor(kind)
+	mustOK(t, err)
+	raw, err := json.Marshal(v.Parsed.Fields)
+	mustOK(t, err)
+	var fields map[string]any
+	mustOK(t, json.Unmarshal(raw, &fields))
+	v.Parsed.Fields = fields
+	entries := v.Manifest.Entries()
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	v.Manifest, err = domain.NewManifest(entries, spec.EntryFile)
+	mustOK(t, err)
 }
 
 func versionRows(t *testing.T, pool *pgxpool.Pool, artifactID, state string) []string {

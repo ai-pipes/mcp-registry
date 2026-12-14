@@ -25,8 +25,9 @@ const (
 
 // The unique keys a create can meet, by the names Postgres gives them in migration 0026.
 const (
-	artifactSlugKey = "artifacts_kind_slug_key"
-	folderSlugKey   = "folders_slug_key"
+	artifactSlugKey    = "artifacts_kind_slug_key"
+	artifactPrimaryKey = "artifacts_pkey"
+	folderSlugKey      = "folders_slug_key"
 )
 
 // isViolation reports a Postgres error of the given code on the named constraint; an empty

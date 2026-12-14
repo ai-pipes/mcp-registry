@@ -11,9 +11,10 @@ import (
 )
 
 // versionColumns are read from artifacts.versions v joined with its artifact a (for the kind,
-// which names the manifest's entry file).
+// which names the manifest's entry file). A version has exactly one of author_id and author_name
+// (the name an imported source recorded, migration 0028); a null author_id reads as "".
 const versionColumns = `v.id::text, v.artifact_id::text, a.kind, v.number, v.state, v.base_version, v.name,
-  v.description, v.fields, v.author_id::text, v.message, v.restored_from, v.source_commit, v.created_at,
+  v.description, v.fields, coalesce(v.author_id::text, ''), v.author_name, v.message, v.restored_from, v.source_commit, v.created_at,
   v.published_at, v.reviewer_id::text, v.review_note`
 
 // storedVersion is a version row before its files are attached.
@@ -32,7 +33,7 @@ func scanVersion(row pgx.Row) (storedVersion, error) {
 	var published *time.Time
 	v := &s.v
 	if err := row.Scan(&v.ID, &s.artifactID, &kind, &number, &state, &v.BaseVersion, &v.Parsed.Name,
-		&v.Parsed.Description, &fields, &v.AuthorID, &v.Message, &v.RestoredFrom, &v.SourceCommit, &created,
+		&v.Parsed.Description, &fields, &v.AuthorID, &v.RecordedAuthor, &v.Message, &v.RestoredFrom, &v.SourceCommit, &created,
 		&published, &v.ReviewerID, &v.ReviewNote); err != nil {
 		return s, err
 	}
@@ -132,7 +133,8 @@ func numberParam(v *domain.Version) *int {
 
 // upsertVersion stores a version of the artifact. A new row is inserted with its files; an
 // existing row (a pending version approved or rejected) takes the review outcome: state, number,
-// published_at, reviewer and note. The content of a version never changes.
+// published_at, reviewer and note. The content of a version never changes. The author is the user
+// AuthorID or, when it is "", the RecordedAuthor name (versions_author_check holds exactly one).
 func upsertVersion(ctx context.Context, tx pgx.Tx, artifactID string, v *domain.Version) error {
 	if v == nil {
 		return nil
@@ -142,13 +144,15 @@ func upsertVersion(ctx context.Context, tx pgx.Tx, artifactID string, v *domain.
 		return err
 	}
 	tag, err := tx.Exec(ctx, `insert into artifacts.versions (id, artifact_id, number, state, base_version, name,
-        description, fields, author_id, message, restored_from, source_commit, created_at, published_at, reviewer_id, review_note)
-      values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::text::jsonb, $9::uuid, $10, $11, $12, $13, $14, $15::uuid, $16)
+        description, fields, author_id, message, restored_from, source_commit, created_at, published_at, reviewer_id, review_note,
+        author_name)
+      values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::text::jsonb, nullif($9, '')::uuid, $10, $11, $12, $13, $14, $15::uuid, $16, $17)
       on conflict (id) do update set state = excluded.state, number = excluded.number, published_at = excluded.published_at,
         reviewer_id = excluded.reviewer_id, review_note = excluded.review_note
       where artifacts.versions.artifact_id = excluded.artifact_id`,
 		v.ID, artifactID, numberParam(v), string(v.State), v.BaseVersion, v.Parsed.Name, v.Parsed.Description, fields,
-		v.AuthorID, v.Message, v.RestoredFrom, v.SourceCommit, us(v.CreatedAt), usPtr(v.PublishedAt), v.ReviewerID, v.ReviewNote)
+		v.AuthorID, v.Message, v.RestoredFrom, v.SourceCommit, us(v.CreatedAt), usPtr(v.PublishedAt), v.ReviewerID, v.ReviewNote,
+		v.RecordedAuthor)
 	if err != nil {
 		return err
 	}

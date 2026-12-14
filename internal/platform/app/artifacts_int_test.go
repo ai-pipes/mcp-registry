@@ -4,7 +4,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
@@ -12,6 +17,8 @@ import (
 	artdomain "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 	artinfra "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	iddomain "github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 )
@@ -144,5 +151,58 @@ func TestArtifactsAskIdentityAboutPeople(t *testing.T) {
 
 	if _, err := artapp.ArchiveFolder(ctx, art.deps, artapp.FolderCommand{Principal: admin, Slug: "general"}); err == nil {
 		t.Fatal("the default folder was archived")
+	}
+}
+
+// An imported artifact reads over REST like any other: its history keeps the version numbers and
+// times, a version whose author matched no user here shows the name skills-registry recorded
+// (authorId ""), and a matched one its user id.
+func TestImportedHistoryReadsOverREST(t *testing.T) {
+	ctx := context.Background()
+	url := pgtest.StartURL(t)
+	var ws wirings
+	rs := startRealWith(t, url, newKey(t), remoteEmbedder(newFakeEmbeddingServer(t)), func(rt Runtime) []Module {
+		mods, w := buildModules(rt, nil)
+		ws = w
+		return mods
+	})
+	rs.person("ann", idapp.RoleMember)
+	ann := adminID(t, rs, "ann")
+	created, err := idapp.CreateToken(ctx, rs.deps, iddomain.Principal{UserID: ann, Role: iddomain.RoleMember, Groups: []string{}, Via: iddomain.ViaSession}, idapp.CreateTokenInput{Name: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func(n int, body, authorID string, recorded *string, at time.Time) artapp.ImportVersion {
+		md := "---\nname: imported\ndescription: an imported skill\n---\n" + body
+		sum := sha256.Sum256([]byte(md))
+		return artapp.ImportVersion{
+			Number: n, Files: []artapp.ImportFile{{Path: "SKILL.md", Bytes: []byte(md), SHA256: hex.EncodeToString(sum[:])}},
+			AuthorID: authorID, RecordedAuthor: recorded, CreatedAt: at,
+		}
+	}
+	admin := "admin"
+	t1 := time.Date(2025, 3, 1, 9, 0, 0, 123456000, time.UTC)
+	t2 := time.Date(2025, 3, 2, 9, 0, 0, 234567000, time.UTC)
+	res, err := artapp.ImportArtifact(ctx, ws.art.deps, artapp.ImportArtifactCommand{
+		ID: "61000000-0000-4000-8000-0000000000aa", Kind: artifacts.KindSkill, Slug: "imported", FolderID: artinfra.GeneralFolderID,
+		Status: artifacts.StatusActive, Versions: []artapp.ImportVersion{version(1, "first", "", &admin, t1), version(2, "second", ann, &admin, t2)},
+		CreatedAt: t1, UpdatedAt: t2,
+	})
+	if err != nil || res.Outcome != artapp.ImportImported {
+		t.Fatalf("import: %+v, %v", res, err)
+	}
+
+	e := &deliveryEnv{t: t, rs: rs, url: url, base: rs.base}
+	status, raw := e.send("GET", "/api/artifacts/skill/imported/history", nil, "Authorization", "Bearer "+created.Token.Reveal())
+	var history []map[string]any
+	if status != http.StatusOK || json.Unmarshal([]byte(raw), &history) != nil || len(history) != 2 {
+		t.Fatalf("history: %d %s", status, raw)
+	}
+	// Newest first, times in milliseconds as REST shows every time.
+	if v := history[0]; v["number"] != float64(2) || v["authorId"] != ann || v["authorName"] != "ann" {
+		t.Fatalf("v2: %v", v)
+	}
+	if v := history[1]; v["number"] != float64(1) || v["authorId"] != "" || v["authorName"] != "admin" || v["createdAt"] != "2025-03-01T09:00:00.123Z" {
+		t.Fatalf("v1: %v", v)
 	}
 }

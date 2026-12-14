@@ -54,7 +54,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -80,7 +80,7 @@ const (
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
 	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
-	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql and 0027_search_sources.sql, which 2.4.0 lacks. The
+	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql and 0028_artifacts_imported_authors.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.

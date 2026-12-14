@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Upgrade notes
 
-1. **The migrations `0026_artifacts.sql` and `0027_search_sources.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets) and the columns `source`, `kind` and `folder_id` of `search.documents`; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
+1. **The migrations `0026_artifacts.sql`, `0027_search_sources.sql` and `0028_artifacts_imported_authors.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets), the columns `source`, `kind` and `folder_id` of `search.documents`, and the author name a version imported from skills-registry keeps; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
 2. **The client CLI is now a binary on the GitHub Release; the npm package `@isqanderm/skills-registry` is replaced.** `skills-registry` keeps its commands, options, environment variables and files, so existing installs keep working. Log in again with a token of this server, using the same URL as before (installs made under another URL show as modified until `--force`); `import` no longer creates folders (an admin does); the default `--mcp-server` of `subagent install` is `mcp-registry`. See UPGRADING.md, "From the npm `@isqanderm/skills-registry` CLI".
 
 ### Added
