@@ -162,6 +162,38 @@ export const strings = {
     created: 'Folder created',
     saved: 'Folder saved',
   },
+  /** The shared access fieldset (`admin/access/AccessFieldset.tsx`): server access, folder policy. */
+  accessField: {
+    all: 'Everyone',
+    groupsOnly: 'Groups and people only',
+    groups: 'Groups',
+    groupsHint:
+      'Pick a known group or type any group name from your identity provider and press Enter. Local groups start with local:.',
+    people: 'People',
+    peopleHint:
+      'People and service accounts granted by name, whatever their groups. People managed by the identity provider through SCIM get access only from its groups.',
+  },
+  policy: {
+    title: 'Policy',
+    defaultPolicy: 'Default policy (open)',
+    visibility: 'Visibility',
+    publishers: 'Publishers',
+    reviewers: 'Reviewers',
+    review: 'Review',
+    reviewNone: 'No review',
+    reviewRequired: 'Review required',
+    reviewHint:
+      'With review required, a new version is published only after one of the reviewers approves it. Choose who reviews.',
+    groupNul: 'Group names must not contain a NUL character',
+    save: 'Save policy',
+    saving: 'Saving…',
+    saved: 'Policy saved',
+    useDefault: 'Use the default policy',
+    useDefaultTitle: 'Use the default policy?',
+    useDefaultDescription:
+      "The folder's own policy is removed: everyone sees the folder and can publish into it, without review.",
+    cleared: 'Default policy restored',
+  },
   history: {
     title: 'History',
     empty: 'Nothing has been published yet.',
@@ -501,17 +533,9 @@ export const strings = {
     secretClearedAfterSave:
       'The stored secret was cleared because the address it is sent to changed. Enter the secret again and save.',
     access: 'Access',
-    accessAll: 'Everyone',
-    accessGroups: 'Groups and people only',
-    groups: 'Groups',
-    groupsHint:
-      'Pick a known group or type any group name from your identity provider and press Enter. Local groups start with local:.',
     groupsPlaceholder: 'e.g. mcp-users or local:ops',
     useGroup: (name: string) => `Add "${name}"`,
     removeGroup: (name: string) => `Remove group ${name}`,
-    people: 'People',
-    peopleHint:
-      'People and service accounts granted by name, whatever their groups. People managed by the identity provider through SCIM get access only from its groups.',
     accessEmpty: 'List at least one group or person',
     timeoutMs: 'Call timeout, ms',
     dailyLimit: 'Daily call limit per person',

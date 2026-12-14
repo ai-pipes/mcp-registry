@@ -29,7 +29,7 @@ export interface GroupsInputProps {
 }
 
 /**
- * The groups of a server's access, as chips: suggestions from `GET /api/groups/known` (local
+ * The groups of an access, as chips: suggestions from `GET /api/groups/known` (local
  * groups and the groups people have), and any other name typed and added with Enter or by picking
  * "Add …", since an IdP group may have no member the gateway knows yet.
  */

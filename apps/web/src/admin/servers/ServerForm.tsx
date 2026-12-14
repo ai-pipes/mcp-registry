@@ -1,7 +1,7 @@
 import { ServerView } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
@@ -9,15 +9,14 @@ import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
-import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
+import { AccessFieldset, Field } from '@/admin/access/AccessFieldset.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
-import { GroupsInput } from './GroupsInput.tsx';
 import {
   AUTH_KINDS,
+  accessOf,
   build,
   initialState,
   isAuthKind,
@@ -26,48 +25,10 @@ import {
   type FieldErrors,
   type FieldName,
   type FormState,
+  withAccess,
 } from './formModel.ts';
 
 const t = strings.form;
-
-interface FieldProps {
-  label: string;
-  hint?: string | undefined;
-  error?: string | undefined;
-  children: (a: {
-    id: string;
-    invalid: true | undefined;
-    describedBy: string | undefined;
-  }) => ReactNode;
-}
-
-/** Label, control, hint and the error under it (wired with aria-invalid / aria-describedby). */
-function Field({ label, hint, error, children }: FieldProps) {
-  const id = useId();
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ');
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children({
-        id,
-        invalid: error ? true : undefined,
-        describedBy: describedBy || undefined,
-      })}
-      {error && (
-        <p id={errorId} className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {hint && (
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
 
 export interface ServerFormProps {
   /** Present when editing; absent when creating. */
@@ -78,6 +39,7 @@ export interface ServerFormProps {
 /** Create / edit form of an upstream server (auth mode decides the fields shown). */
 export function ServerForm({ server, onSaved }: ServerFormProps) {
   const editing = server !== undefined;
+  const formId = useId();
   const client = useQueryClient();
   const [f, setF] = useState<FormState>(() => initialState(server));
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -336,50 +298,13 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
         </p>
       )}
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">{t.access}</legend>
-        <RadioGroup
-          value={f.accessKind}
-          onValueChange={(v) => (v === 'all' || v === 'groups') && set('accessKind', v)}
-        >
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="all" aria-label={t.accessAll} />
-            <span className="text-sm">{t.accessAll}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="groups" aria-label={t.accessGroups} />
-            <span className="text-sm">{t.accessGroups}</span>
-          </div>
-        </RadioGroup>
-        {f.accessKind === 'groups' && (
-          <>
-            <Field label={t.groups} hint={t.groupsHint} error={err('groups')}>
-              {({ id, invalid, describedBy }) => (
-                <GroupsInput
-                  id={id}
-                  value={f.groups}
-                  onChange={(groups) => set('groups', groups)}
-                  draft={f.groupsDraft}
-                  onDraftChange={(draft) => set('groupsDraft', draft)}
-                  invalid={invalid}
-                  describedBy={describedBy}
-                />
-              )}
-            </Field>
-            <Field label={t.people} hint={t.peopleHint} error={err('users')}>
-              {({ id, invalid, describedBy }) => (
-                <PeoplePicker
-                  id={id}
-                  value={f.users}
-                  onChange={(users) => set('users', users)}
-                  invalid={invalid}
-                  describedBy={describedBy}
-                />
-              )}
-            </Field>
-          </>
-        )}
-      </fieldset>
+      <AccessFieldset
+        legend={t.access}
+        idPrefix={`${formId}-access`}
+        value={accessOf(f)}
+        onChange={(v) => setF((prev) => withAccess(prev, v))}
+        errors={{ groups: err('groups'), users: err('users') }}
+      />
 
       {text('timeoutMs', t.timeoutMs, { type: 'number' })}
       {text('dailyLimit', t.dailyLimit, { type: 'number', hint: t.dailyLimitHint })}

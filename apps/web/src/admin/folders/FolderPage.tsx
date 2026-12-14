@@ -5,6 +5,7 @@ import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
 import { FolderDetailsForm } from './FolderDetailsForm.tsx';
+import { PolicyEditor } from './PolicyEditor.tsx';
 
 const t = strings.folders;
 
@@ -26,12 +27,12 @@ function ExistingFolder({ slug }: { slug: string }) {
     <>
       <h1 className="text-2xl font-semibold">{folder.name}</h1>
       <FolderDetailsForm key={folder.slug} folder={folder} onSaved={() => undefined} />
-      {/* The policy editor goes below the details. */}
+      <PolicyEditor key={folder.slug} folder={folder} />
     </>
   );
 }
 
-/** `/admin/folders/new` (create) and `/admin/folders/:slug` (details and, later, policy). */
+/** `/admin/folders/new` (create) and `/admin/folders/:slug` (details and policy). */
 export function FolderPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
