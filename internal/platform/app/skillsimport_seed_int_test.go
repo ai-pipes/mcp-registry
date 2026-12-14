@@ -41,7 +41,7 @@ const (
 	tsDeployRun     = "#!/bin/sh\necho deploy\n"
 	tsLegacySkill   = "---\nname: legacy\ndescription: An old skill\n---\n# Legacy\n"
 	tsReviewerV1    = "---\nname: reviewer\ndescription: Reviews changes\nmodel: inherit\nskills:\n  - deploy\n---\nReview the change.\n"
-	tsReviewerV2    = "---\nname: reviewer\ndescription: Reviews changes\ntools: Read, Grep\nmodel: sonnet\nskills:\n  - deploy\n---\nReview the change carefully.\n"
+	tsReviewerV2    = "---\nname: reviewer\ndescription: Reviews changes\ntools: [Read, Grep]\nmodel: sonnet\nskills:\n  - deploy\n---\nReview the change carefully.\n"
 )
 
 // tsDeployImage is a binary file: its bytes include 0x00 and 0xff.

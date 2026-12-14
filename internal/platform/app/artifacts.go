@@ -83,13 +83,14 @@ func (p artifactsPeople) Names(ctx context.Context, ids []string) (map[string]st
 // module is what artifacts adds to the server: its REST API under the token prefixes (a session or
 // an `sk_` token, httpx.CSRF's exemption there), the large body limit for uploads under
 // /api/artifacts, and the event types it writes, which the search module handles (the assembly
-// checks that every one has a handler). Its MCP tools reach /mcp through the gateway wiring
-// (gatewayWiring.mcpDeps).
+// checks that every one has a handler), and the operator command import-skills-registry. Its MCP
+// tools reach /mcp through the gateway wiring (gatewayWiring.mcpDeps).
 func (w artifactsWiring) module() Module {
 	routes, prefixes := arthttp.Routes(w.id, w.service)
 	return Module{
 		Routes: routes, Prefixes: prefixes,
 		TokenPrefixes: arthttp.TokenPrefixes, UploadPrefixes: []string{arthttp.UploadPrefix},
-		Emits: artifacts.EventTypes(),
+		Emits:    artifacts.EventTypes(),
+		Commands: w.commands(),
 	}
 }

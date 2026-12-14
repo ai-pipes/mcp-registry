@@ -589,3 +589,25 @@ func TestRecordedAuthorIsTheViewsAuthorName(t *testing.T) {
 		t.Fatalf("names calls: %q", e.people.namesCalls)
 	}
 }
+
+// A dry run of a folder import stores nothing, so the dry run of an artifact in that folder names
+// the folder the folder import would create (PendingFolder). The real run ignores it: the folder
+// must be stored.
+func TestImportArtifactDryRunIntoAPendingFolder(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	archived := domain.FolderArchived
+	cmd := importSkill("deploy", "f-pending", 2)
+	cmd.DryRun, cmd.PendingFolder = true, &archived
+	res, err := app.ImportArtifact(ctx, e.deps, cmd)
+	if err != nil || res.Outcome != app.ImportImported || res.Versions != 2 || !res.FolderArchived {
+		t.Fatalf("dry run: %+v %v", res, err)
+	}
+	cmd.DryRun = false
+	if _, err := app.ImportArtifact(ctx, e.deps, cmd); err == nil || code(t, err) != domain.CodeInvalidImport {
+		t.Fatalf("real run: %v", err)
+	}
+	if len(e.artifacts.imports) != 0 {
+		t.Fatal("stored")
+	}
+}

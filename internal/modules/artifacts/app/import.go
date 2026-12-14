@@ -38,7 +38,8 @@ type ImportVersion struct {
 
 // ImportArtifactCommand imports an artifact with its whole history. ID is the source's id, kept
 // as this registry's; FolderID is the folder of this registry it goes into. With DryRun nothing
-// is written.
+// is written. PendingFolder counts only with DryRun: FolderID is a folder that a dry run of
+// ImportFolder reported imported (so it is not stored), with this status.
 type ImportArtifactCommand struct {
 	ID                   string
 	Kind                 domain.Kind
@@ -48,6 +49,7 @@ type ImportArtifactCommand struct {
 	Versions             []ImportVersion
 	CreatedAt, UpdatedAt time.Time
 	DryRun               bool
+	PendingFolder        *domain.FolderStatus
 }
 
 // ImportOutcome is what ImportArtifact did, or (dry run) would do.
@@ -73,7 +75,8 @@ type ImportResult struct {
 
 // ImportArtifact imports an artifact with every version. Each version goes through the kind's
 // rules (BuildContent) and its files must hash to the sha256 the source recorded; the target
-// folder must exist (invalid_import otherwise, in a dry run too). An artifact whose id is already
+// folder must exist (invalid_import otherwise, in a dry run too, unless the dry run names it as
+// PendingFolder). An artifact whose id is already
 // stored is compared and never written (unchanged or differs); one whose (kind, slug) is taken
 // under another id is refused with exists. The rest is stored with its
 // whole history, one version_published event and one audit record without an actor.
@@ -106,11 +109,17 @@ func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (
 	if err != nil {
 		return ImportResult{}, err
 	}
-	if folder == nil {
+	var folderStatus domain.FolderStatus
+	switch {
+	case folder != nil:
+		folderStatus = folder.Status()
+	case cmd.DryRun && cmd.PendingFolder != nil:
+		folderStatus = *cmd.PendingFolder
+	default:
 		return ImportResult{}, kernel.NewDomainError(domain.CodeInvalidImport, fmt.Sprintf("folder %q does not exist", cmd.FolderID))
 	}
 	n := len(history)
-	result := ImportResult{Outcome: ImportImported, Versions: n, FolderArchived: folder.Status() == domain.FolderArchived}
+	result := ImportResult{Outcome: ImportImported, Versions: n, FolderArchived: folderStatus == domain.FolderArchived}
 	stored, err := deps.Artifacts.FindByID(ctx, cmd.ID)
 	if err != nil {
 		return ImportResult{}, err

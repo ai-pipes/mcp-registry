@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -72,8 +75,15 @@ func TestTSSourceReadsTheStandardFixture(t *testing.T) {
 	if len(sub) != 1 || sub[0].Path != "SUBAGENT.md" || sub[0].SHA256 != tsHash([]byte(tsReviewerV2)) {
 		t.Fatalf("reviewer v2 files %+v", sub)
 	}
-	if !got.Skills[0].Versions[0].CreatedAt.Equal(fx.Snapshot.Skills[0].Versions[0].CreatedAt) || got.Skills[0].Versions[0].CreatedAt.Nanosecond()%1000 != 0 || got.Skills[0].Versions[0].CreatedAt.Nanosecond() == 0 {
-		t.Fatalf("deploy v1 created at %v, want %v", got.Skills[0].Versions[0].CreatedAt, fx.Snapshot.Skills[0].Versions[0].CreatedAt)
+	created := got.Skills[0].Versions[0].CreatedAt
+	if want := fx.Snapshot.Skills[0].Versions[0].CreatedAt; !created.Equal(want) {
+		t.Fatalf("deploy v1 created at %v, want %v", created, want)
+	}
+	if created.Nanosecond() == 0 {
+		t.Fatalf("deploy v1 created at %v: the microseconds are lost", created)
+	}
+	if created.Nanosecond()%1000 != 0 {
+		t.Fatalf("deploy v1 created at %v: finer than a microsecond", created)
 	}
 	if !reflect.DeepEqual(got, fx.Snapshot) {
 		t.Fatalf("snapshot:\n got %+v\nwant %+v", got, fx.Snapshot)
@@ -83,8 +93,16 @@ func TestTSSourceReadsTheStandardFixture(t *testing.T) {
 func TestTSSourceIsReadOnly(t *testing.T) {
 	url, pool := startTS(t)
 	seedStandard(t, pool)
-	s := openTS(t, url)
 	ctx := context.Background()
+	// Timeouts the source's operator set on the database apply to new sessions, unless the session
+	// sets its own.
+	if _, err := pool.Exec(ctx, `do $$ begin
+      execute format('alter database %I set statement_timeout = %L', current_database(), '5s');
+      execute format('alter database %I set idle_in_transaction_session_timeout = %L', current_database(), '5s');
+      end $$`); err != nil {
+		t.Fatal(err)
+	}
+	s := openTS(t, url)
 
 	var setting string
 	if err := s.conn.QueryRow(ctx, `show default_transaction_read_only`).Scan(&setting); err != nil {
@@ -99,6 +117,16 @@ func TestTSSourceIsReadOnly(t *testing.T) {
 	}
 	if isolation != "repeatable read" {
 		t.Fatalf("transaction_isolation = %q", isolation)
+	}
+	// The server's own session timeouts would end a long import half way: the source session has none.
+	for _, name := range []string{"idle_in_transaction_session_timeout", "statement_timeout"} {
+		var value string
+		if err := s.conn.QueryRow(ctx, `select current_setting($1)`, name).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		if value != "0" {
+			t.Fatalf("%s = %q", name, value)
+		}
 	}
 	_, err := s.tx.Exec(ctx, `insert into catalog.folders (id, slug, name, description, status) values (gen_random_uuid(), 'x', 'X', '', 'active')`)
 	var pgErr *pgconn.PgError
@@ -163,6 +191,35 @@ func TestTSSourceErrorsNeverQuoteTheURL(t *testing.T) {
 	}
 	_, err = openTSSource(ctx, "postgres://%zz")
 	wantCommandError(t, err, "the skills-registry database URL is not valid")
+	for _, empty := range []string{"", "  "} {
+		_, err = openTSSource(ctx, empty)
+		wantCommandError(t, err, "the skills-registry database URL is empty")
+	}
+}
+
+// A server that answers but refuses the login or does not have the database gives the fixed
+// connect text: never the user, the database or the password.
+func TestTSSourceRefusedConnectionsNeverQuoteTheURL(t *testing.T) {
+	ctx := context.Background()
+	good, err := neturl.Parse(pgtest.StartURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, _ := good.User.Password()
+	user := good.User.Username()
+	wrongPassword := *good
+	wrongPassword.User = neturl.UserPassword(user, "wrong-"+password)
+	wrongDB := *good
+	wrongDB.Path = "/no_such_database_x"
+	for name, u := range map[string]*neturl.URL{"wrong password": &wrongPassword, "wrong database": &wrongDB} {
+		_, err := openTSSource(ctx, u.String())
+		wantCommandError(t, err, "cannot connect to the skills-registry database")
+		for _, part := range []string{user, password, "no_such_database_x", strings.TrimPrefix(good.Path, "/"), good.Hostname()} {
+			if part != "" && strings.Contains(err.Error(), part) {
+				t.Fatalf("%s: error %q quotes %q", name, err, part)
+			}
+		}
+	}
 }
 
 func TestTSSourceBlobs(t *testing.T) {
@@ -194,5 +251,9 @@ func TestTSSourceRefusesABlobOverTheFileLimit(t *testing.T) {
 	}
 	s := openTS(t, url)
 	_, err := s.Blobs(context.Background(), []string{h})
-	wantCommandError(t, err, fmt.Sprintf("the skills-registry database has blob %s of %d bytes, over the limit of %d", h, len(big), tsMaxBlobBytes))
+	// A refusal of that artifact (the command goes on with the next), not a failed read.
+	de, ok := kernel.AsDomainError(err)
+	if want := fmt.Sprintf("blob %s of %d bytes in skills-registry is over the limit of %d", h, len(big), tsMaxBlobBytes); !ok || de.Code != artifacts.CodeInvalidImport || de.Message != want {
+		t.Fatalf("error %v (%T), want invalid_import %q", err, err, want)
+	}
 }

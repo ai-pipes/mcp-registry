@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -37,6 +40,9 @@ var tsMigrations = []string{
 // tsMaxBlobBytes bounds one blob read from the source: skills-registry's own file limit
 // (MAX_FILE_BYTES; SUBAGENT.md is smaller still). A larger blob is refused, not read.
 const tsMaxBlobBytes = 1_048_576
+
+// msgTSURLEmpty refuses an empty source URL (the reader and the command).
+const msgTSURLEmpty = "the skills-registry database URL is empty"
 
 const (
 	tsConnectTimeout = 10 * time.Second
@@ -105,12 +111,20 @@ type tsFile struct {
 // openTSSource connects to the skills-registry database at url read-only, begins the snapshot
 // transaction and checks that the database's migration set is exactly tsMigrations.
 func openTSSource(ctx context.Context, url string) (*tsSource, error) {
+	if strings.TrimSpace(url) == "" {
+		// pgx would take an empty URL as "connect by the PG* environment".
+		return nil, CommandError(msgTSURLEmpty)
+	}
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, CommandError("the skills-registry database URL is not valid")
 	}
 	cfg.RuntimeParams["default_transaction_read_only"] = "on"
 	cfg.RuntimeParams["application_name"] = tsAppName
+	// One snapshot transaction spans the whole import, with this registry's writes in between: a
+	// timeout the source database sets for its own sessions must not end it half way.
+	cfg.RuntimeParams["idle_in_transaction_session_timeout"] = "0"
+	cfg.RuntimeParams["statement_timeout"] = "0"
 	cfg.ConnectTimeout = tsConnectTimeout
 	connectCtx, cancel := context.WithTimeout(ctx, tsConnectTimeout)
 	defer cancel()
@@ -365,8 +379,9 @@ func (s *tsSource) subagents(ctx context.Context) ([]tsArtifact, error) {
 }
 
 // Blobs reads the blobs of hashes; a hash the source does not hold is absent from the result. A
-// blob over tsMaxBlobBytes is refused before its bytes are read, so one call holds at most
-// len(hashes) × tsMaxBlobBytes: the caller asks for one artifact's blobs at a time.
+// blob over tsMaxBlobBytes is refused before its bytes are read (an invalid_import refusal of the
+// artifact that needs it), so one call holds at most len(hashes) × tsMaxBlobBytes: the caller asks
+// for one artifact's blobs at a time.
 func (s *tsSource) Blobs(ctx context.Context, hashes []string) (map[string][]byte, error) {
 	rows, err := s.tx.Query(ctx, `select hash, octet_length(bytes), case when octet_length(bytes) <= $2 then bytes end
       from catalog.blobs where hash = any($1::char(64)[])`, hashes, tsMaxBlobBytes)
@@ -379,13 +394,13 @@ func (s *tsSource) Blobs(ctx context.Context, hashes []string) (map[string][]byt
 	var bytes []byte
 	if _, err := pgx.ForEachRow(rows, []any{&hash, &size, &bytes}, func() error {
 		if size > tsMaxBlobBytes {
-			return CommandError(fmt.Sprintf("the skills-registry database has blob %s of %d bytes, over the limit of %d", hash, size, tsMaxBlobBytes))
+			return kernel.NewDomainError(artifacts.CodeInvalidImport,
+				fmt.Sprintf("blob %s of %d bytes in skills-registry is over the limit of %d", hash, size, tsMaxBlobBytes))
 		}
 		out[hash] = bytes
 		return nil
 	}); err != nil {
-		var ce *CommandErr
-		if errors.As(err, &ce) {
+		if _, ok := kernel.AsDomainError(err); ok {
 			return nil, err
 		}
 		return nil, tsReadError(err)

@@ -75,8 +75,10 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		t.Errorf("key module: %+v", k)
 	}
 	// Artifacts is the last core module ("append, never insert"): its REST API (see
-	// TestArtifactsServesItsAPIWithTokenAndUploadPrefixes) and its events, which search handles.
-	if a := got[7]; !slices.Contains(paths(a), "POST /api/artifacts/{kind}") || len(a.Jobs) != 0 || len(a.Handlers) != 0 || len(a.Commands) != 0 ||
+	// TestArtifactsServesItsAPIWithTokenAndUploadPrefixes), its events, which search handles, and
+	// the import from skills-registry.
+	if a := got[7]; !slices.Contains(paths(a), "POST /api/artifacts/{kind}") || len(a.Jobs) != 0 || len(a.Handlers) != 0 ||
+		len(a.Commands) != 1 || a.Commands[0].Name != "import-skills-registry" || a.Commands[0].Guard != GuardWarn ||
 		!slices.Equal(a.Emits, artifacts.EventTypes()) {
 		t.Errorf("artifacts module: %+v", a)
 	}
