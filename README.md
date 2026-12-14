@@ -1,6 +1,6 @@
 <h1><img src=".github/assets/logo.svg" width="44" height="44" alt="" align="top"> mcp-registry</h1>
 
-**A self-hosted MCP gateway.** One MCP endpoint for Claude Code, Codex and other AI agents in front of all the MCP servers your team uses. Each person calls each service with their own account, and the agent sees four tools instead of hundreds.
+**A self-hosted MCP gateway.** One MCP endpoint for Claude Code, Codex and other AI agents in front of all the MCP servers your team uses. Each person calls each service with their own account, and the agent sees seven tools instead of hundreds: four to find and call upstream tools, three to find and load your team's skills.
 
 [![Release](https://img.shields.io/github/v/release/ai-pipes/mcp-registry)](https://github.com/ai-pipes/mcp-registry/releases)
 [![CI](https://github.com/ai-pipes/mcp-registry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ai-pipes/mcp-registry/actions/workflows/ci.yml)
@@ -19,7 +19,7 @@
 
 Without a gateway, every agent on every laptop carries its own list of MCP servers and their keys; a dozen servers put hundreds of tool definitions into the agent's context on every request; a shared service key hides who did what; and nobody sees which tools are used.
 
-- **One endpoint, four tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool`. It finds the tool it needs with a hybrid full-text and vector search, so its context stays small however many servers you add.
+- **One endpoint, seven tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool` for the upstream servers, and `search_skills`, `list_folders` and `get_skill` for the skills your team keeps in the gateway. It finds what it needs with a hybrid full-text and vector search, so its context stays small however many servers and skills you add.
 - **Every call as the person.** Each person connects their own account to each service (OAuth with automatic token refresh, or a personal access token). A shared server secret is possible too and never leaves the gateway.
 - **Access from your identity provider.** Sign in with any OIDC provider, or with one-time links when there is none. Servers are visible to groups or named people, with per-person daily limits, a call log and an audit log.
 - **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 2.x.
@@ -36,7 +36,7 @@ flowchart LR
   G --- DB[(Postgres + pgvector)]
 ```
 
-The agent sees exactly four tools, whatever the catalog contains:
+The agent sees exactly seven tools, whatever the catalog contains:
 
 | Tool            | What it does                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -44,8 +44,11 @@ The agent sees exactly four tools, whatever the catalog contains:
 | `search_tools`  | Hybrid search (full-text + vector) over tool descriptions; returns `<server>.<tool>` refs.    |
 | `describe_tool` | Full description and `inputSchema` of one tool.                                               |
 | `call_tool`     | Calls the upstream tool with the person's credentials; the upstream result is returned as is. |
+| `search_skills` | Searches the skills (`SKILL.md` and its files) the person may see.                            |
+| `list_folders`  | The skill folders the person sees, to narrow `search_skills`.                                 |
+| `get_skill`     | A skill's `SKILL.md` and its file list, or one of its files.                                  |
 
-Search returns an empty list when nothing is relevant enough, rather than padding results with near misses.
+Search returns an empty list when nothing is relevant enough, rather than padding results with near misses. Clients that speak the MCP Skills Extension (SEP-2640) also get the person's skill set through `skills/list`, `skills/get` and `resources/read` (see [Skills at `/mcp`](MCP.md#skills-at-mcp)).
 
 ## Who it is for
 
@@ -181,7 +184,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ![The new token dialog: the token field and the start of the claude mcp add command, with the token replaced by a placeholder](.github/assets/connect-agent.png)
 
-Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. A client that supports MCP's OAuth sign-in needs no token at all: register the address without the header and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees four tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool` and `call_tool` (see [How it works](#how-it-works)).
+Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. A client that supports MCP's OAuth sign-in needs no token at all: register the address without the header and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
 
 Now ask the agent something that needs the server:
 

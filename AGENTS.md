@@ -2,7 +2,7 @@
 
 ## Installing or using mcp-registry
 
-mcp-registry is a self-hosted MCP gateway: one MCP endpoint (`<PUBLIC_URL>/mcp`, Streamable HTTP) in front of many upstream MCP servers. The agent connected to it sees four tools: `list_servers`, `search_tools`, `describe_tool`, `call_tool`. To use an upstream tool: `search_tools` with a short description of the action, `describe_tool` for the chosen `<server>.<tool>`, then `call_tool` with arguments that match its `inputSchema`.
+mcp-registry is a self-hosted MCP gateway: one MCP endpoint (`<PUBLIC_URL>/mcp`, Streamable HTTP) in front of many upstream MCP servers. The agent connected to it sees seven tools: `list_servers`, `search_tools`, `describe_tool`, `call_tool` for upstream tools, and `search_skills`, `list_folders`, `get_skill` for the team's skills. To use an upstream tool: `search_tools` with a short description of the action, `describe_tool` for the chosen `<server>.<tool>`, then `call_tool` with arguments that match its `inputSchema`. To use a skill: `search_skills` with a short description of the task, then `get_skill` with the chosen slug and follow its `SKILL.md`. Clients of the MCP Skills Extension (SEP-2640) can also read the person's skill set with `skills/list`, `skills/get` and `resources/read`.
 
 - **Install on this machine** (needs Docker with Compose; published on `127.0.0.1` only; prints a one-time sign-in link for the web UI and registers the gateway in Claude Code when `claude` is installed):
 
