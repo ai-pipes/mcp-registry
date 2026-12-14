@@ -141,14 +141,24 @@ func validateFolderFields(name, description string) (string, string, error) {
 	return name, description, nil
 }
 
-// NewFolder creates an active folder without its own policy.
-func NewFolder(p NewFolderParams) (*Folder, error) {
-	slug, err := ParseSlug(p.Slug)
+// parseNewFolderSlug validates the slug of a folder being created (or imported): a reserved slug
+// is refused too.
+func parseNewFolderSlug(raw string) (string, error) {
+	slug, err := ParseSlug(raw)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if IsReservedSlug(slug) {
-		return nil, newError(CodeInvalidSlug, fmt.Sprintf("slug %q is reserved: /folders/new is the new-folder page", slug))
+		return "", newError(CodeInvalidSlug, fmt.Sprintf("slug %q is reserved: /folders/new is the new-folder page", slug))
+	}
+	return slug, nil
+}
+
+// NewFolder creates an active folder without its own policy.
+func NewFolder(p NewFolderParams) (*Folder, error) {
+	slug, err := parseNewFolderSlug(p.Slug)
+	if err != nil {
+		return nil, err
 	}
 	name, description, err := validateFolderFields(p.Name, p.Description)
 	if err != nil {

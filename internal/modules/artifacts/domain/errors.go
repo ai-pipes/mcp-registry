@@ -25,6 +25,9 @@ const (
 	CodeNoPending          = "no_pending"
 	CodeUnknownKind        = "unknown_kind"
 	CodeInvalidInput       = "invalid_input"
+	// CodeInvalidImport is a history ImportArtifact or ImportFolder refuses (the migration from the
+	// skills-registry server); it never reaches HTTP.
+	CodeInvalidImport = "invalid_import"
 	// CodeInvalidAccess is an access kernel.ParseAccess refuses, or one that names a person
 	// identity does not know (the application's check).
 	CodeInvalidAccess = "invalid_access"
@@ -37,7 +40,7 @@ func Codes() []string {
 		CodeInvalidSlug, CodeInvalidPath, CodeInvalidFrontmatter, CodeMissingEntryFile, CodeNameMismatch,
 		CodeDuplicatePath, CodeVersionConflict, CodeNotFound, CodeArchived, CodeExists, CodeLimitExceeded,
 		CodeInvalidFolder, CodeInvalidPolicy, CodeInvalidSource, CodeNotImported, CodeForbidden, CodeNoPending,
-		CodeUnknownKind, CodeInvalidInput, CodeInvalidAccess,
+		CodeUnknownKind, CodeInvalidInput, CodeInvalidAccess, CodeInvalidImport,
 	}
 }
 

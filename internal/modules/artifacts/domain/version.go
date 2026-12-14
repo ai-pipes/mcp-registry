@@ -15,18 +15,21 @@ const (
 
 // Version is an immutable snapshot of an artifact's content. Number is 0 until published.
 type Version struct {
-	ID           string
-	Number       int
-	State        VersionState
-	BaseVersion  int
-	Parsed       Parsed
-	Manifest     Manifest
-	AuthorID     string
-	Message      *string
-	RestoredFrom *int
-	SourceCommit *string
-	CreatedAt    time.Time
-	PublishedAt  *time.Time
+	ID          string
+	Number      int
+	State       VersionState
+	BaseVersion int
+	Parsed      Parsed
+	Manifest    Manifest
+	AuthorID    string
+	// RecordedAuthor is the author's name as an imported source recorded it, set only when
+	// AuthorID is "" (the author matched no user of the registry).
+	RecordedAuthor *string
+	Message        *string
+	RestoredFrom   *int
+	SourceCommit   *string
+	CreatedAt      time.Time
+	PublishedAt    *time.Time
 
 	ReviewerID, ReviewNote *string
 }
@@ -77,6 +80,7 @@ func cloneParsed(p Parsed) Parsed {
 // clone returns a copy sharing no mutable data with v (Manifest is immutable already).
 func (v Version) clone() Version {
 	v.Parsed = cloneParsed(v.Parsed)
+	v.RecordedAuthor = clonePtr(v.RecordedAuthor)
 	v.Message = clonePtr(v.Message)
 	v.RestoredFrom = clonePtr(v.RestoredFrom)
 	v.SourceCommit = clonePtr(v.SourceCommit)

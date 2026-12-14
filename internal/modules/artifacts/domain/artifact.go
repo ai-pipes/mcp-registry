@@ -94,12 +94,8 @@ func NewArtifact(p NewArtifactParams) (*Artifact, error) {
 	if _, err := SpecFor(p.Kind); err != nil {
 		return nil, err
 	}
-	if _, err := ParseSlug(p.Slug); err != nil {
+	if err := checkNewSlug(p.Kind, p.Slug); err != nil {
 		return nil, err
-	}
-	if IsReservedSlug(p.Slug) {
-		return nil, newError(CodeInvalidSlug, fmt.Sprintf(
-			"slug %q is reserved: /%ss/%s is the new-%s page", p.Slug, p.Kind, p.Slug, p.Kind))
 	}
 	if (p.Source == nil) != (p.SourceCommit == nil) {
 		return nil, newError(CodeInvalidSource, "source and source commit go together")
@@ -129,6 +125,19 @@ func RehydrateArtifact(s ArtifactState) *Artifact {
 		a.source = &Source{SourceRef: cloneSourceRef(s.Source.SourceRef), SyncedVersion: s.Source.SyncedVersion}
 	}
 	return a
+}
+
+// checkNewSlug validates the slug of an artifact being created (or imported): a reserved slug
+// is refused too.
+func checkNewSlug(kind Kind, slug string) error {
+	if _, err := ParseSlug(slug); err != nil {
+		return err
+	}
+	if IsReservedSlug(slug) {
+		return newError(CodeInvalidSlug, fmt.Sprintf(
+			"slug %q is reserved: /%ss/%s is the new-%s page", slug, kind, slug, kind))
+	}
+	return nil
 }
 
 func cloneSourceRef(r SourceRef) SourceRef {

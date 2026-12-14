@@ -39,6 +39,7 @@ var artifactCodeStatus = map[string]int{
 	domain.CodeInvalidFolder:      http.StatusUnprocessableEntity,
 	domain.CodeInvalidPolicy:      http.StatusUnprocessableEntity,
 	domain.CodeInvalidSource:      http.StatusUnprocessableEntity,
+	domain.CodeInvalidImport:      http.StatusUnprocessableEntity,
 	domain.CodeNotImported:        http.StatusConflict,
 	domain.CodeForbidden:          http.StatusForbidden,
 	domain.CodeNoPending:          http.StatusConflict,
