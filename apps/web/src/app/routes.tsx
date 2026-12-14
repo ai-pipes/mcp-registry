@@ -11,6 +11,8 @@ import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
+import { DiffPage } from '@/artifacts/DiffPage.tsx';
+import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
@@ -48,8 +50,12 @@ export const routes: RouteObject[] = [
               { path: 'catalog', element: <CatalogPage /> },
               { path: 'skills', element: <ArtifactListPage kind="skill" /> },
               { path: 'skills/:slug', element: <ArtifactPage kind="skill" /> },
+              { path: 'skills/:slug/history', element: <HistoryPage kind="skill" /> },
+              { path: 'skills/:slug/diff', element: <DiffPage kind="skill" /> },
               { path: 'subagents', element: <ArtifactListPage kind="subagent" /> },
               { path: 'subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+              { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
+              { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'tokens', element: <TokensPage /> },
               {
