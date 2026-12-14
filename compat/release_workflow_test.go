@@ -23,10 +23,15 @@ import (
 //   - only the publishing jobs (push-digest, publish, github-release) have a write permission:
 //     packages: write for push-digest and publish, id-token: write and attestations: write (the
 //     OIDC token Sigstore certifies, the attestations GitHub stores) for publish alone, and
-//     contents: write (the GitHub Release) for github-release alone, which needs publish and builds,
-//     pushes and signs nothing; each of them runs only if the event is a push of a tag and needs
-//     the test job; every other job has no permissions key or contents: read
+//     contents: write (the GitHub Release) for github-release alone, which needs publish and cli
+//     and builds, pushes and signs nothing; each of them runs only if the event is a push of a tag
+//     and needs the test job; every other job has no permissions key or contents: read
 //     (scopes set to none allowed);
+//   - the cli job builds the client CLI's release assets on every event (no if) with no write
+//     permission: it runs make cli-dist (six static binaries, SHA256SUMS, NOTICES), checks the
+//     linux/amd64 binary's --version against VERSION and that both linux binaries are statically
+//     linked, and uploads dist/cli/ as the workflow artifact cli; github-release downloads it and
+//     attaches it to the Release with gh release upload (unsigned: only publish signs);
 //   - publish signs (cosign, keyless), attests the build provenance and attests an SPDX SBOM of the
 //     one list digest its tag check recorded, after that check, and verifies them; nothing outside
 //     the publishing jobs signs or attests, and an SBOM action there gets no token;
@@ -217,6 +222,8 @@ func releaseWorkflowProblems(raw []byte) []string {
 	problems = append(problems, signingProblems(jobs)...)
 	problems = append(problems, scanProblems(jobs)...)
 	problems = append(problems, chartProblems(jobs)...)
+	problems = append(problems, cliProblems(jobs)...)
+	problems = append(problems, githubReleaseProblems(jobs)...)
 	problems = append(problems, pinnedActionProblems(text)...)
 	return slices.Compact(problems)
 }
@@ -755,15 +762,20 @@ func githubReleaseProblems(jobs map[string]any) []string {
 	if !ok {
 		return []string{"release.yml has no " + releaseJob + " job"}
 	}
-	if needs := stringList(job["needs"]); !slices.Contains(needs, "test") || !slices.Contains(needs, "publish") {
-		add("job %s needs %v, want test and publish (the release follows both published images)", releaseJob, needs)
+	if needs := stringList(job["needs"]); !slices.Contains(needs, "test") || !slices.Contains(needs, "publish") || !slices.Contains(needs, cliJob) {
+		add("job %s needs %v, want test, publish and %s (the release follows both published images and the built client CLI)", releaseJob, needs, cliJob)
 	}
 	if perms, _ := job["permissions"].(map[string]any); len(perms) != 1 || perms["contents"] != "write" {
 		add("job %s has permissions %v, want exactly contents: write", releaseJob, job["permissions"])
 	}
 	var runs strings.Builder
+	downloads := false
 	for _, step := range stepsOf(job) {
 		uses, _ := step["uses"].(string)
+		if strings.HasPrefix(uses, "actions/download-artifact@") {
+			with, _ := step["with"].(map[string]any)
+			downloads = downloads || (with["name"] == cliJob && with["path"] == "dist/cli")
+		}
 		for _, banned := range []string{"docker/", "sigstore/", "azure/setup-helm", "actions/attest", "anchore/"} {
 			if strings.HasPrefix(uses, banned) {
 				add("job %s uses %s: it builds, pushes, signs and attests nothing", releaseJob, uses)
@@ -781,6 +793,65 @@ func githubReleaseProblems(jobs map[string]any) []string {
 		if !strings.Contains(runs.String(), want) {
 			add("job %s never runs %q (notes from the changelog; create the release, or edit it when a re-run finds it)", releaseJob, want)
 		}
+	}
+	if !downloads {
+		add("job %s never downloads the artifact %s into dist/cli (actions/download-artifact, name: %s, path: dist/cli)", releaseJob, cliJob, cliJob)
+	}
+	if !strings.Contains(runs.String(), "gh release upload \"$TAG\" dist/cli/* --clobber") {
+		add("job %s never runs \"gh release upload\" of dist/cli/* with --clobber (the client CLI's binaries, SHA256SUMS and NOTICES; a re-run replaces them)", releaseJob)
+	}
+	return problems
+}
+
+// cliJob builds the client CLI's release assets; github-release attaches them to the Release.
+const cliJob = "cli"
+
+// cliProblems: the cli job runs on every event (a rehearsal builds and checks the binaries too), holds
+// no write permission, runs make cli-dist, checks the linux/amd64 binary's --version against VERSION
+// and that both linux binaries are statically linked, checks the NOTICES are there, and uploads
+// dist/cli/ as the artifact cli. It signs and attests nothing (rehearsalStepProblems judges its
+// steps like any job outside the publishing ones).
+func cliProblems(jobs map[string]any) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	job, ok := jobs[cliJob].(map[string]any)
+	if !ok {
+		return []string{"release.yml has no " + cliJob + " job (the client CLI's release binaries)"}
+	}
+	if cond, ok := job["if"]; ok {
+		add("job %s runs only if %v: it builds and checks the binaries on every event", cliJob, cond)
+	}
+	if perms, ok := job["permissions"]; ok {
+		if m, _ := perms.(map[string]any); len(m) != 1 || m["contents"] != "read" {
+			add("job %s has permissions %v, want none or exactly contents: read", cliJob, perms)
+		}
+	}
+	var runs strings.Builder
+	uploads := false
+	for _, step := range stepsOf(job) {
+		run, _ := step["run"].(string)
+		runs.WriteString(run + "\n")
+		uses, _ := step["uses"].(string)
+		if strings.HasPrefix(uses, "actions/upload-artifact@") {
+			with, _ := step["with"].(map[string]any)
+			uploads = uploads || (with["name"] == cliJob && with["path"] == "dist/cli/")
+		}
+	}
+	text := runs.String()
+	for _, want := range []string{
+		"make cli-dist",
+		"dist/cli/skills-registry-linux-amd64 --version",
+		"VERSION",
+		"dist/cli/skills-registry-linux-amd64 dist/cli/skills-registry-linux-arm64",
+		"| grep -q 'statically linked'",
+		"dist/cli/NOTICES",
+	} {
+		if !strings.Contains(text, want) {
+			add("job %s never runs %q (build with make cli-dist, check the version against VERSION, both linux binaries statically linked, the NOTICES present)", cliJob, want)
+		}
+	}
+	if !uploads {
+		add("job %s never uploads dist/cli/ as the artifact %s (actions/upload-artifact, name: %s, path: dist/cli/)", cliJob, cliJob, cliJob)
 	}
 	return problems
 }
@@ -870,9 +941,63 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "github-release runs on every event",
-			old:    "  github-release:\n    needs: [test, publish]\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n",
-			new:    "  github-release:\n    needs: [test, publish]\n",
+			old:    "  github-release:\n    needs: [test, publish, cli]\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n",
+			new:    "  github-release:\n    needs: [test, publish, cli]\n",
 			reason: "job github-release runs if",
+		},
+		{
+			name:   "github-release does not wait for the cli job",
+			old:    "  github-release:\n    needs: [test, publish, cli]\n",
+			new:    "  github-release:\n    needs: [test, publish]\n",
+			reason: "job github-release needs [test publish], want test, publish and cli",
+		},
+		{
+			name:   "github-release no longer attaches the client CLI",
+			old:    "          gh release upload \"$TAG\" dist/cli/* --clobber -R \"$REPO\"\n",
+			new:    "",
+			reason: "job github-release never runs \"gh release upload\"",
+		},
+		{
+			name:   "github-release does not download the client CLI",
+			old:    "          name: cli\n          path: dist/cli\n",
+			new:    "          name: cli\n          path: dist\n",
+			reason: "job github-release never downloads the artifact cli",
+		},
+		{
+			name:   "the cli job gets contents: write",
+			old:    "  cli:\n    name: cli (skills-registry binaries)\n",
+			new:    "  cli:\n    name: cli (skills-registry binaries)\n    permissions:\n      contents: write\n",
+			reason: "job cli has permission contents: write",
+		},
+		{
+			name:   "the cli job runs only on a tag push",
+			old:    "  cli:\n    name: cli (skills-registry binaries)\n",
+			new:    "  cli:\n    name: cli (skills-registry binaries)\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n",
+			reason: "job cli runs only if",
+		},
+		{
+			name:   "the cli job no longer runs make cli-dist",
+			old:    "        run: make cli-dist\n",
+			new:    "        run: make go-build-cli\n",
+			reason: "job cli never runs \"make cli-dist\"",
+		},
+		{
+			name:   "the cli job no longer checks that the linux binaries are static",
+			old:    "file \"$bin\" | grep -q 'statically linked'",
+			new:    "file \"$bin\"",
+			reason: "job cli never runs \"| grep -q 'statically linked'\"",
+		},
+		{
+			name:   "the cli job no longer checks the NOTICES",
+			old:    "          grep -q '^golang.org/x/term ' dist/cli/NOTICES ||\n            { echo \"::error::dist/cli/NOTICES does not list the modules the binaries link\"; exit 1; }\n",
+			new:    "",
+			reason: "job cli never runs \"dist/cli/NOTICES\"",
+		},
+		{
+			name:   "the cli job no longer uploads its binaries",
+			old:    "          name: cli\n          path: dist/cli/\n",
+			new:    "          name: cli\n          path: bin/\n",
+			reason: "job cli never uploads dist/cli/ as the artifact cli",
 		},
 		{
 			name:   "the test job gets contents: write",

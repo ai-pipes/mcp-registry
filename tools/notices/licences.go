@@ -266,7 +266,7 @@ func classifyFiles(dir string, files []string) (string, error) {
 // Runtime (identified from its committed LICENSE now).
 func shippedComponents(root string) ([]component, error) {
 	var comps []component
-	for _, f := range []string{goNotices, rustNotices, webNotices} {
+	for _, f := range []string{goNotices, cliNotices, rustNotices, webNotices} {
 		text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: a fixed path in the repository
 		if err != nil {
 			return nil, err

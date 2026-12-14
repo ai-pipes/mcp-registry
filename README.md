@@ -200,6 +200,42 @@ The call log in **Call log** (admins) shows who called which tool, the outcome a
 
 ![The call log: three calls of the admin to DeepWiki and Context7 tools, each with its duration and the outcome Success](.github/assets/call-log.png)
 
+## Client CLI
+
+`skills-registry` is a command-line client for the team's skills and subagents: it imports skills from GitHub into the gateway, updates them from their source, and installs skills and subagents where coding agents read them. It talks to the gateway's REST API with an `sk_` token and needs nothing else.
+
+**Install.** Each release from 3.0.0 on carries one static binary per platform on its [releases page](https://github.com/ai-pipes/mcp-registry/releases): `skills-registry-linux-amd64`, `skills-registry-linux-arm64`, `skills-registry-darwin-amd64`, `skills-registry-darwin-arm64`, `skills-registry-windows-amd64.exe` and `skills-registry-windows-arm64.exe`, with `SHA256SUMS` (their checksums) and `NOTICES` (the licences of the Go modules they contain). Download the binary for your platform and `SHA256SUMS` into one directory, check it and put it on your `PATH`:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+chmod +x skills-registry-linux-amd64 && mv skills-registry-linux-amd64 ~/.local/bin/skills-registry
+skills-registry --version
+```
+
+The binaries are not signed; the checksums come from the same release.
+
+**Log in.** Create a token on the **Tokens** page, then run `skills-registry login <PUBLIC_URL>` and paste it (it is read without echo; on a pipe, from stdin). The CLI checks it against the server and saves the URL and the token. `logout` forgets them.
+
+**Commands** (`skills-registry help` prints them):
+
+| Command                                                                                                                                                    | What it does                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list [--folder <slug>]`, `search <query> [--folder <slug>]`                                                                                               | list or search the active skills you may see                                                                                                                                                                       |
+| `import <source> [--skill <name>]... [--folder <slug>] [--ref <ref>] [--dry-run]`                                                                          | import skills from a public GitHub repository (`owner/repo` or `https://github.com/owner/repo[/tree/<ref>/<path>]`) into an existing folder, `general` by default                                                  |
+| `update <slug> [<source>] [--dry-run]`                                                                                                                     | publish a new version of an imported skill from its GitHub source                                                                                                                                                  |
+| `install <slug>[@<version>]... [-g] [-a <agent>]... [--copy] [--dir <path>] [--force]`                                                                     | install skills for coding agents (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others; the detected ones by default), in the project or with `-g` in your home directory                             |
+| `uninstall <slug>... [-g] [-a <agent>]... [--dir <path>]`                                                                                                  | remove installed skills                                                                                                                                                                                            |
+| `subagent list [--folder <slug>] [--installed] [-g]`                                                                                                       | list subagents, or the installed ones with their state                                                                                                                                                             |
+| `subagent install <slug>... [-g] [--mcp-server <name>] [--force] [--yes]`, `subagent update [<slug>...] [-g] [--yes]`, `subagent uninstall <slug>... [-g]` | install, update and remove subagents for Claude Code (`.claude/agents/<slug>.md`); their skills load over the gateway at run time, through the MCP server named `mcp-registry` unless `--mcp-server` names another |
+
+In a folder that requires review, `import` and `update` submit the version for review and say so. A token cannot create folders: an admin creates them in the web UI.
+
+**Environment.** `SKILLS_REGISTRY_URL` and `SKILLS_REGISTRY_TOKEN` (both or neither) override the saved login; `GITHUB_TOKEN` is an optional GitHub API token for `import` and `update` (it is sent only to GitHub, never to the gateway); `GITHUB_API_URL` defaults to `https://api.github.com`; `SKILLS_REGISTRY_MAX_TARBALL_BYTES` and `SKILLS_REGISTRY_MAX_UNPACKED_BYTES` limit the GitHub archive.
+
+**Exit codes.** `0` success, `1` the operation failed (`error: <message>`), `2` wrong invocation (the message and the usage).
+
+**Files it writes.** The login in `~/.config/skills-registry/config.json` (`$XDG_CONFIG_HOME/skills-registry/config.json` when set; mode 0600); for each installed skill a marker `.agents/skills/<slug>/.skills-registry.json` (server, slug, version, file hashes), so `install` and `uninstall` never overwrite or delete a skill you changed or one that is not theirs without `--force`; for subagents `.claude/agents/.skills-registry.json`, the record of the subagents it installed. They are the files of the earlier npm CLI `@isqanderm/skills-registry`, read and written unchanged (see [UPGRADING.md](UPGRADING.md#from-the-npm-isqandermskills-registry-cli)).
+
 ## Features
 
 - UI login through any OIDC provider that can put the person's groups or roles into a claim of the ID token or UserInfo, or, with no provider, through one-time sign-in links; no passwords stored.

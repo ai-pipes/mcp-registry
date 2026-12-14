@@ -7,8 +7,11 @@ All notable changes to this project are documented in this file. The format foll
 ### Upgrade notes
 
 1. **The migrations `0026_artifacts.sql` and `0027_search_sources.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets) and the columns `source`, `kind` and `folder_id` of `search.documents`; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
+2. **The client CLI is now a binary on the GitHub Release; the npm package `@isqanderm/skills-registry` is replaced.** `skills-registry` keeps its commands, options, environment variables and files, so existing installs keep working. Log in again with a token of this server, using the same URL as before (installs made under another URL show as modified until `--force`); `import` no longer creates folders (an admin does); the default `--mcp-server` of `subagent install` is `mcp-registry`. See UPGRADING.md, "From the npm `@isqanderm/skills-registry` CLI".
 
 ### Added
+
+- **The client CLI `skills-registry`** (`cmd/skills-registry`, a port of the npm CLI): `login`, `logout`, `list`, `search`, `import` from GitHub, `update` from the source, `install` and `uninstall` for coding agents, and `subagent list|install|update|uninstall` for Claude Code, over the artifact REST API with an `sk_` token. Each release carries six static binaries (`skills-registry-{linux,darwin}-{amd64,arm64}`, `skills-registry-windows-{amd64,arm64}.exe`), `SHA256SUMS` and `NOTICES` (the licences of the Go modules they link); `make cli-dist` builds them. See the README, section "Client CLI".
 
 - **Skills and subagents.** The gateway keeps skills (`SKILL.md` and its files) and subagents (`SUBAGENT.md`) in folders, with folder policies (who sees, who publishes), review before publishing, immutable versions, diffs between versions and restoring an earlier one. See OPERATIONS.md, "Skills and subagents".
 - **The artifact REST API**: `/api/artifacts/{kind}` (multipart uploads up to 11 MiB), `/api/folders`, `/api/reviews`, `/api/skill-set` and `/api/baselines`; the shapes are in `packages/contracts/src/artifacts.ts`.

@@ -1,7 +1,8 @@
 // Release notes: `node scripts/release-notes.mjs <version> <owner/repo>` prints the GitHub Release
 // text of a version: its dated section of CHANGELOG.md (`## [<version>] - YYYY-MM-DD`, up to the
 // next `## [` heading, sub-headings included), then the commands that verify its images (the core,
-// and from 2.6.0 the enterprise image). The images are named in lower case, as the registry
+// and from 2.5.0 the enterprise image), then from 3.0.0 a "Client CLI" block: the release assets of
+// the skills-registry binaries (make cli-dist), how to check them and how to log in. The images are named in lower case, as the registry
 // requires; `-R` keeps the repository as given.
 // `--rehearsal <owner/repo>` (every non-tag workflow run) takes the version from the VERSION file
 // and its dated section, or while it is not dated yet its staged `## [<version>] - Unreleased`
@@ -70,10 +71,31 @@ ${fence}`,
   )
   .join('\n\n');
 
+const cli =
+  major >= 3
+    ? `
+
+## Client CLI
+
+The \`skills-registry\` client CLI is attached to this release as one static binary per platform (README, section "Client CLI"):
+
+- \`skills-registry-linux-amd64\`, \`skills-registry-linux-arm64\`
+- \`skills-registry-darwin-amd64\`, \`skills-registry-darwin-arm64\`
+- \`skills-registry-windows-amd64.exe\`, \`skills-registry-windows-arm64.exe\`
+
+\`SHA256SUMS\` holds their checksums (and that of \`NOTICES\`, the licences of the Go modules they link). Download the binary for your platform and \`SHA256SUMS\` into one directory, then:
+
+${fence}bash
+sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+chmod +x skills-registry-<os>-<arch> && mv skills-registry-<os>-<arch> ~/.local/bin/skills-registry
+skills-registry login <PUBLIC_URL>          # with an sk_ token from the Tokens page
+${fence}`
+    : '';
+
 console.log(`${body}
 
 ## Verify the images
 
 Signed by this repository's release workflow, with build provenance and an SPDX SBOM attached (README, section "Verifying the image"):
 
-${verify}`);
+${verify}${cli}`);

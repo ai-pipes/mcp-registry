@@ -9,7 +9,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli print-go-arch-lint print-golangci-lint
+.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -247,6 +247,14 @@ go-build: check-version
 # reports VERSION (skills-registry --version).
 go-build-cli: check-version
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/skills-registry ./cmd/skills-registry
+
+# The client CLI's release assets in dist/cli/ (scripts/cli-dist.sh): a static binary per platform
+# (skills-registry-<os>-<arch>[.exe] for linux, darwin and windows on amd64 and arm64), NOTICES (a
+# copy of third_party/cli/NOTICES) and SHA256SUMS. The release workflow's cli job attaches them to
+# the GitHub Release.
+cli-dist: check-version
+	rm -rf dist/cli
+	bash scripts/cli-dist.sh
 
 # The enterprise edition's binary (cmd/mcp-registry-ee: the core with ee/), without the local
 # embedder like go-build. Not shipped as an image yet.

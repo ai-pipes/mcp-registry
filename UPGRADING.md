@@ -104,6 +104,17 @@ There are no down migrations, so a backup is the way back. In the commands below
 
 3. **Start with the key you have been using.** The first start with a version that has the key check records it; a different key later stops the server (see "Recovering from a key mismatch"). Migrations run at startup under a lock; check `docker compose logs app` for the `starting` record with the new version and for `listening`.
 
+## From the npm `@isqanderm/skills-registry` CLI
+
+From 3.0.0 the client CLI is `skills-registry`, a single static binary attached to each GitHub Release (README, section "Client CLI"). It replaces the npm package `@isqanderm/skills-registry`: uninstall that (`npm uninstall -g @isqanderm/skills-registry`) and put the binary on your `PATH` under the same name.
+
+- **Same commands, options, environment variables and exit codes**: `login`, `logout`, `list`, `search`, `import`, `update`, `install`, `uninstall` and `subagent list|install|update|uninstall`; `SKILLS_REGISTRY_URL`, `SKILLS_REGISTRY_TOKEN`, `GITHUB_TOKEN`, `GITHUB_API_URL`.
+- **Same files, read and written unchanged**: the login in `~/.config/skills-registry/config.json`, the marker `.agents/skills/<slug>/.skills-registry.json` of every installed skill and `.claude/agents/.skills-registry.json` for subagents. Existing installs keep working: `install`, `uninstall` and `subagent update` recognise what the npm CLI installed.
+- **Log in again** with a token of the new server (Tokens page): `skills-registry login <url>`. Use the same URL as before (for example `https://skills.example.com`, not another host name for the same server): the markers record the server's URL, and installs made under another URL show as modified until you reinstall them with `--force`.
+- **`import` no longer creates folders**: an API token cannot. The default folder is `general`; for another one an admin creates it in the web UI first, then `import --folder <slug>`.
+- **The default `--mcp-server` of `subagent install` is now `mcp-registry`** (the name the gateway's `claude mcp add` command uses; it was `skills`). A subagent installed earlier keeps the name it was installed with; for a new one whose Claude Code connection is named otherwise, pass `--mcp-server <name>` once.
+- In a folder that requires review, `import` and `update` submit the version for review and print so (exit 0); `install` refuses a skill that was never published, and an archived one unless a version is pinned with `<slug>@<n>` (the npm CLI installed archived skills).
+
 ## Going back
 
 **From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.

@@ -13,6 +13,7 @@ mcp-registry is a self-hosted MCP gateway: one MCP endpoint (`<PUBLIC_URL>/mcp`,
   Options: `--port <port>`, `--token-name <name>`, `--no-claude`, `--example deepwiki`. Stop with `docker compose -p mcp-registry down` (keeps the data); `down -v` deletes the data and the secrets key for good.
 
 - **Operator CLI** inside the container: `docker compose -p mcp-registry exec app mcp-registry <command>` (`help` lists every command; `create-token <sub> --name <name>`, `login-link <sub>`, `create-server --json /dev/stdin --as <sub>`).
+- **Client CLI** `skills-registry` (a binary on each GitHub Release from 3.0.0, README section "Client CLI"): `skills-registry login <PUBLIC_URL>` with an `sk_` token on stdin, then `search`, `import <owner/repo>`, `install <slug>`, `subagent install <slug>`; `skills-registry help` lists every command.
 - **Connect a client by hand:** endpoint `<PUBLIC_URL>/mcp`, header `Authorization: Bearer sk_...` (a token from the web UI's Tokens page or `create-token`); a client that supports MCP OAuth needs only the address.
 - **Where things are:** [README.md](README.md) (quick start, production setup, troubleshooting), [CONFIGURATION.md](CONFIGURATION.md) (environment variables, OIDC, upstream servers), [OPERATIONS.md](OPERATIONS.md), [MCP.md](MCP.md), [UPGRADING.md](UPGRADING.md), [the Helm chart](deploy/helm/mcp-registry/README.md), [the enterprise edition](ee/README.md), [SECURITY.md](SECURITY.md).
 

@@ -24,16 +24,22 @@
 #     (both pushed to the registry next to the image) and verifies all three as the README does;
 #     then, on the core's leg only, packages the Helm chart at VERSION (it deploys the core image), pushes it to oci://ghcr.io/<owner>/charts, signs its
 #     digest with cosign and verifies that signature.
-#   github-release (tag push only, contents: write and nothing else): after both publish legs,
-#     creates the tag's GitHub Release (or edits it, on a re-run) with the version's changelog
-#     section and the commands that verify both images (scripts/release-notes.mjs); it builds,
-#     pushes and signs nothing.
+#   cli (every event, contents: read): the client CLI's release assets, make cli-dist: six static
+#     skills-registry binaries (linux, darwin, windows on amd64 and arm64), NOTICES (the licences of
+#     the Go modules they link) and SHA256SUMS; checks the linux/amd64 binary's --version against
+#     VERSION and that both linux binaries are statically linked, then uploads dist/cli/ as the
+#     workflow artifact cli. Nothing is signed or attested (only publish signs).
+#   github-release (tag push only, contents: write and nothing else): after both publish legs and
+#     the cli job, creates the tag's GitHub Release (or edits it, on a re-run) with the version's
+#     changelog section, the commands that verify both images and, from 3.0.0, the client CLI's
+#     assets (scripts/release-notes.mjs), then attaches the cli artifact to it (gh release upload
+#     --clobber); it builds, pushes and signs nothing.
 #   assemble (every event except a tag push, contents: read): the rehearsal's dry assembly, the
 #     SBOM step on the reference image and the chart linted and packaged (nothing signed, attested,
 #     pushed or uploaded).
 # Only push-digest and publish have packages: write, only publish can mint an OIDC token or write an
-# attestation, only github-release can write to the repository (contents: write, for the Release),
-# and all three run only on a tag push.
+# attestation, only github-release can write to the repository (contents: write, for the Release and
+# its assets), and all three run only on a tag push.
 # Any event other than a tag push is a rehearsal: a manual run (workflow_dispatch, any branch) or a
 # pull request that touches the release path. It builds and tests everything on both architectures,
 # the version check only needs a non-empty version, the ancestry check is skipped and the manifest
@@ -78,6 +84,7 @@ on:
       - scripts/smoke.prebuilt.compose.yml
       - scripts/check-release-version.mjs
       - scripts/release-notes.mjs
+      - scripts/cli-dist.sh
       - scripts/check-release-manifest.sh
       - scripts/check-edition-dist.mjs
       - deploy/helm/**
@@ -653,12 +660,53 @@ jobs:
   # steps it runs what needs no OIDC token and writes nothing: the cosign installer and the SBOM
   # action on the reference list (no token handed to it, nothing uploaded); the signature and the
   # attestations need publish's id-token: write and are left to a tag run.
-  # The tag's GitHub Release: the version's changelog section and the commands that verify both
-  # images. A job of its own so that the one permission to write to the repository is held by a
-  # job that builds, pushes and signs nothing; it waits for both publish legs, so a release page
-  # never announces an image that is not out. A re-run edits the release a previous run created.
+  # The client CLI's release assets, built and checked on every event (a rehearsal too) with no
+  # permission beyond the workflow's contents: read, and handed to github-release as the workflow
+  # artifact cli. The Go module cache is not restored (cache: false): release binaries are built
+  # from the module proxy's checksummed sources, never from a cache another run wrote.
+  cli:
+    name: cli (skills-registry binaries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the binaries, NOTICES and SHA256SUMS
+        run: make cli-dist
+      - name: The binaries report VERSION, the linux ones are static, the checksums hold
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          got="$(dist/cli/skills-registry-linux-amd64 --version)"
+          [ "$got" = "skills-registry $version" ] ||
+            { echo "::error::dist/cli/skills-registry-linux-amd64 --version printed '$got', want 'skills-registry $version' (VERSION)"; exit 1; }
+          for bin in dist/cli/skills-registry-linux-amd64 dist/cli/skills-registry-linux-arm64; do
+            file "$bin" | grep -q 'statically linked' ||
+              { echo "::error::$bin is not statically linked: $(file "$bin")"; exit 1; }
+          done
+          grep -q '^golang.org/x/term ' dist/cli/NOTICES ||
+            { echo "::error::dist/cli/NOTICES does not list the modules the binaries link"; exit 1; }
+          (cd dist/cli && sha256sum -c SHA256SUMS)
+          [ "$(find dist/cli -type f | wc -l)" -eq 8 ] ||
+            { echo "::error::dist/cli holds other than six binaries, NOTICES and SHA256SUMS:"; ls -l dist/cli; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli
+          path: dist/cli/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The tag's GitHub Release: the version's changelog section, the commands that verify both
+  # images and the client CLI's assets. A job of its own so that the one permission to write to the
+  # repository is held by a job that builds, pushes and signs nothing; it waits for both publish
+  # legs and the cli job, so a release page never announces an image that is not out or misses the
+  # binaries. A re-run edits the release a previous run created and replaces its assets.
   github-release:
-    needs: [test, publish]
+    needs: [test, publish, cli]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -671,6 +719,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli
+          path: dist/cli
       - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -678,6 +730,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           version="${TAG#v}"
+          # The client CLI's assets as the cli job checked them, before anything is written.
+          (cd dist/cli && sha256sum -c SHA256SUMS)
           notes="$RUNNER_TEMP/notes.md"
           node scripts/release-notes.mjs "$version" "$REPO" > "$notes"
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
@@ -685,6 +739,7 @@ jobs:
           else
             gh release create "$TAG" -R "$REPO" --verify-tag --title "mcp-registry $version" --notes-file "$notes"
           fi
+          gh release upload "$TAG" dist/cli/* --clobber -R "$REPO"
 
   assemble:
     needs: test
