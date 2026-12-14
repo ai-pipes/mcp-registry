@@ -797,8 +797,27 @@ func githubReleaseProblems(jobs map[string]any) []string {
 	if !downloads {
 		add("job %s never downloads the artifact %s into dist/cli (actions/download-artifact, name: %s, path: dist/cli)", releaseJob, cliJob, cliJob)
 	}
-	if !strings.Contains(runs.String(), "gh release upload \"$TAG\" dist/cli/* --clobber") {
+	text := runs.String()
+	if !strings.Contains(text, "sha256sum -c SHA256SUMS") {
+		add("job %s never runs \"sha256sum -c SHA256SUMS\" (the downloaded client CLI assets are checked before anything is written)", releaseJob)
+	}
+	// A new release is created with its assets (gh uploads them to a draft and publishes it once all
+	// are there); a re-run uploads before the edit that publishes, so no published release ever
+	// announces binaries it does not carry.
+	if !strings.Contains(text, "gh release create \"$TAG\" dist/cli/*") {
+		add("job %s never runs \"gh release create\" with dist/cli/* (a new release is published only with the client CLI's assets)", releaseJob)
+	}
+	upload := strings.Index(text, "gh release upload \"$TAG\" dist/cli/* --clobber")
+	if upload < 0 {
 		add("job %s never runs \"gh release upload\" of dist/cli/* with --clobber (the client CLI's binaries, SHA256SUMS and NOTICES; a re-run replaces them)", releaseJob)
+	}
+	if edit := strings.Index(text, "gh release edit"); edit >= 0 {
+		if upload > edit {
+			add("job %s runs \"gh release edit\" before \"gh release upload\": a re-run must replace the assets before the edit that publishes", releaseJob)
+		}
+		if line, _, _ := strings.Cut(text[edit:], "\n"); !strings.Contains(line, "--draft=false") {
+			add("job %s runs \"gh release edit\" without --draft=false (a draft left by a failed create is published only by the edit after the upload)", releaseJob)
+		}
 	}
 	return problems
 }
@@ -827,27 +846,37 @@ func cliProblems(jobs map[string]any) []string {
 		}
 	}
 	var runs strings.Builder
-	uploads := false
+	uploads, setupGoUncached := false, false
 	for _, step := range stepsOf(job) {
 		run, _ := step["run"].(string)
 		runs.WriteString(run + "\n")
 		uses, _ := step["uses"].(string)
+		if strings.HasPrefix(uses, "actions/setup-go@") {
+			with, _ := step["with"].(map[string]any)
+			setupGoUncached = with["cache"] == false
+		}
 		if strings.HasPrefix(uses, "actions/upload-artifact@") {
 			with, _ := step["with"].(map[string]any)
 			uploads = uploads || (with["name"] == cliJob && with["path"] == "dist/cli/")
 		}
 	}
+	if !setupGoUncached {
+		add("job %s does not set up Go with cache: false (release binaries are built from the module proxy's checksummed sources, never from a cache another run wrote)", cliJob)
+	}
 	text := runs.String()
 	for _, want := range []string{
 		"make cli-dist",
-		"dist/cli/skills-registry-linux-amd64 --version",
-		"VERSION",
+		"version=\"$(tr -d '[:space:]' < VERSION)\"",
+		"got=\"$(dist/cli/skills-registry-linux-amd64 --version)\"",
+		"[ \"$got\" = \"skills-registry $version\" ] ||",
+		"sha256sum -c SHA256SUMS",
+		"[ \"$(find dist/cli -type f | wc -l)\" -eq 8 ] ||",
 		"dist/cli/skills-registry-linux-amd64 dist/cli/skills-registry-linux-arm64",
 		"| grep -q 'statically linked'",
 		"dist/cli/NOTICES",
 	} {
 		if !strings.Contains(text, want) {
-			add("job %s never runs %q (build with make cli-dist, check the version against VERSION, both linux binaries statically linked, the NOTICES present)", cliJob, want)
+			add("job %s never runs %q (build with make cli-dist, check the version against VERSION, both linux binaries statically linked, the NOTICES present, the checksums hold, exactly eight files)", cliJob, want)
 		}
 	}
 	if !uploads {
@@ -953,9 +982,57 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 		},
 		{
 			name:   "github-release no longer attaches the client CLI",
-			old:    "          gh release upload \"$TAG\" dist/cli/* --clobber -R \"$REPO\"\n",
+			old:    "            gh release upload \"$TAG\" dist/cli/* --clobber -R \"$REPO\"\n",
 			new:    "",
 			reason: "job github-release never runs \"gh release upload\"",
+		},
+		{
+			name:   "github-release creates the release without its assets",
+			old:    "gh release create \"$TAG\" dist/cli/* -R",
+			new:    "gh release create \"$TAG\" -R",
+			reason: "job github-release never runs \"gh release create\" with dist/cli/*",
+		},
+		{
+			name:   "github-release edits the release before uploading on a re-run",
+			old:    "            gh release upload \"$TAG\" dist/cli/* --clobber -R \"$REPO\"\n            gh release edit \"$TAG\" -R \"$REPO\" --draft=false --title \"mcp-registry $version\" --notes-file \"$notes\"\n",
+			new:    "            gh release edit \"$TAG\" -R \"$REPO\" --draft=false --title \"mcp-registry $version\" --notes-file \"$notes\"\n            gh release upload \"$TAG\" dist/cli/* --clobber -R \"$REPO\"\n",
+			reason: "job github-release runs \"gh release edit\" before \"gh release upload\"",
+		},
+		{
+			name:   "github-release leaves a draft from a failed create unpublished",
+			old:    " --draft=false --title",
+			new:    " --title",
+			reason: "job github-release runs \"gh release edit\" without --draft=false",
+		},
+		{
+			name:   "github-release no longer checks the downloaded assets",
+			old:    "          # The client CLI's assets as the cli job checked them, before anything is written.\n          (cd dist/cli && sha256sum -c SHA256SUMS)\n",
+			new:    "",
+			reason: "job github-release never runs \"sha256sum -c SHA256SUMS\"",
+		},
+		{
+			name:   "the cli job no longer compares --version with VERSION",
+			old:    "          [ \"$got\" = \"skills-registry $version\" ] ||\n            { echo \"::error::dist/cli/skills-registry-linux-amd64 --version printed '$got', want 'skills-registry $version' (VERSION)\"; exit 1; }\n",
+			new:    "",
+			reason: "job cli never runs \"[ \\\"$got\\\" = \\\"skills-registry $version\\\" ] ||\"",
+		},
+		{
+			name:   "the cli job no longer checks the checksums",
+			old:    "          (cd dist/cli && sha256sum -c SHA256SUMS)\n          [ \"$(find",
+			new:    "          [ \"$(find",
+			reason: "job cli never runs \"sha256sum -c SHA256SUMS\"",
+		},
+		{
+			name:   "the cli job no longer counts the files",
+			old:    "          [ \"$(find dist/cli -type f | wc -l)\" -eq 8 ] ||\n            { echo \"::error::dist/cli holds other than six binaries, NOTICES and SHA256SUMS:\"; ls -l dist/cli; exit 1; }\n",
+			new:    "",
+			reason: "job cli never runs \"[ \\\"$(find dist/cli -type f | wc -l)\\\" -eq 8 ] ||\"",
+		},
+		{
+			name:   "the cli job restores the Go module cache",
+			old:    "          go-version-file: go.mod\n          cache: false\n      - name: Build the binaries, NOTICES and SHA256SUMS\n",
+			new:    "          go-version-file: go.mod\n      - name: Build the binaries, NOTICES and SHA256SUMS\n",
+			reason: "job cli does not set up Go with cache: false",
 		},
 		{
 			name:   "github-release does not download the client CLI",

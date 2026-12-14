@@ -704,7 +704,7 @@ jobs:
   # images and the client CLI's assets. A job of its own so that the one permission to write to the
   # repository is held by a job that builds, pushes and signs nothing; it waits for both publish
   # legs and the cli job, so a release page never announces an image that is not out or misses the
-  # binaries. A re-run edits the release a previous run created and replaces its assets.
+  # binaries. A re-run replaces the assets of the release a previous run created, then edits it.
   github-release:
     needs: [test, publish, cli]
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -734,12 +734,15 @@ jobs:
           (cd dist/cli && sha256sum -c SHA256SUMS)
           notes="$RUNNER_TEMP/notes.md"
           node scripts/release-notes.mjs "$version" "$REPO" > "$notes"
+          # No published release ever lacks its assets. A new one is created with them: gh uploads
+          # them to a draft and publishes it once every one is there. A re-run replaces the assets
+          # first, then edits the notes; --draft=false publishes a draft a failed create left behind.
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release edit "$TAG" -R "$REPO" --title "mcp-registry $version" --notes-file "$notes"
+            gh release upload "$TAG" dist/cli/* --clobber -R "$REPO"
+            gh release edit "$TAG" -R "$REPO" --draft=false --title "mcp-registry $version" --notes-file "$notes"
           else
-            gh release create "$TAG" -R "$REPO" --verify-tag --title "mcp-registry $version" --notes-file "$notes"
+            gh release create "$TAG" dist/cli/* -R "$REPO" --verify-tag --title "mcp-registry $version" --notes-file "$notes"
           fi
-          gh release upload "$TAG" dist/cli/* --clobber -R "$REPO"
 
   assemble:
     needs: test
