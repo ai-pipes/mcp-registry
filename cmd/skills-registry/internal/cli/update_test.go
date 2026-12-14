@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest"
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 const (
@@ -68,7 +69,7 @@ func (p updateSetup) version(t *testing.T, n int, content files, commit *string)
 	v := clitest.FixtureList(t, "VersionView.list.history")[0]
 	var list []map[string]any
 	for _, path := range slices.Sorted(maps.Keys(content)) {
-		list = append(list, map[string]any{"path": path, "size": len(content[path]), "binary": false, "sha256": sha256Hex([]byte(content[path]))})
+		list = append(list, map[string]any{"path": path, "size": len(content[path]), "binary": false, "sha256": kit.SHA256Hex([]byte(content[path]))})
 	}
 	v["files"], v["number"], v["sourceCommit"] = list, n, nil
 	if commit != nil {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
@@ -84,39 +84,25 @@ func parseConfig(b []byte) (*Connection, bool) {
 }
 
 // saveConnection writes the config as the TypeScript CLI did (2-space JSON and a newline):
-// directory 0700, file 0600, also when they already existed.
+// directory 0700, file 0600, also when they already existed; the file is replaced through a 0600
+// temporary file renamed into place, so the token never lands in a looser existing file.
 func saveConnection(env *Env, c Connection) error {
 	path, err := configPath(env)
 	if err != nil {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, kit.PrivateDirMode); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its search bit; 0700 is owner-only
+	if err := os.Chmod(dir, kit.PrivateDirMode); err != nil { //nolint:gosec // G302: a directory needs its search bit; 0700 is owner-only
 		return err
 	}
-	b, err := marshalIndent(c)
+	b, err := kit.EncodeJSON(c)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
-}
-
-// marshalIndent is JSON.stringify(v, null, 2) + "\n": 2-space indent, no HTML escaping.
-func marshalIndent(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return kit.WritePrivateFile(path, b)
 }
 
 // deleteConnection removes the config file; false when there was none.

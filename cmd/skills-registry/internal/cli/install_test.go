@@ -18,6 +18,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/install"
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // skillRegistry is a fake registry's state for skill x: published versions (the highest is
@@ -37,7 +38,7 @@ func versionView(t *testing.T, n int, content files) map[string]any {
 	v := clitest.FixtureList(t, "VersionView.list.history")[0]
 	list := []map[string]any{}
 	for _, p := range slices.Sorted(maps.Keys(content)) {
-		list = append(list, map[string]any{"path": p, "size": len(content[p]), "binary": false, "sha256": sha256Hex([]byte(content[p]))})
+		list = append(list, map[string]any{"path": p, "size": len(content[p]), "binary": false, "sha256": kit.SHA256Hex([]byte(content[p]))})
 	}
 	v["number"], v["files"], v["name"] = n, list, "x"
 	return v
@@ -154,9 +155,9 @@ func TestInstallIntoTheProject(t *testing.T) {
 		t.Fatalf("readlink %q", target)
 	}
 	want := "{\n  \"server\": \"https://r.example\",\n  \"slug\": \"x\",\n  \"version\": 1,\n  \"files\": {\n" +
-		"    \"SKILL.md\": \"" + sha256Hex([]byte("# x v1")) + "\",\n" +
-		"    \"img/a.bin\": \"" + sha256Hex([]byte("\x00\xff")) + "\",\n" +
-		"    \"scripts/run.sh\": \"" + sha256Hex([]byte("echo")) + "\"\n  }\n}\n"
+		"    \"SKILL.md\": \"" + kit.SHA256Hex([]byte("# x v1")) + "\",\n" +
+		"    \"img/a.bin\": \"" + kit.SHA256Hex([]byte("\x00\xff")) + "\",\n" +
+		"    \"scripts/run.sh\": \"" + kit.SHA256Hex([]byte("echo")) + "\"\n  }\n}\n"
 	if got := readFile(t, filepath.Join(dir, install.MarkerName)); got != want {
 		t.Fatalf("marker\n%s\nwant\n%s", got, want)
 	}
@@ -461,8 +462,8 @@ func TestInstallRecognisesATypeScriptInstall(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# pdf"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "ref", "a.md"), []byte("a"), 0o600)
 	ts := "{\n  \"server\": \"https://r.example\",\n  \"slug\": \"pdf\",\n  \"version\": 3,\n  \"files\": {\n" +
-		"    \"SKILL.md\": \"" + sha256Hex([]byte("# pdf")) + "\",\n" +
-		"    \"ref/a.md\": \"" + sha256Hex([]byte("a")) + "\"\n  }\n}\n"
+		"    \"SKILL.md\": \"" + kit.SHA256Hex([]byte("# pdf")) + "\",\n" +
+		"    \"ref/a.md\": \"" + kit.SHA256Hex([]byte("a")) + "\"\n  }\n}\n"
 	_ = os.WriteFile(filepath.Join(dir, install.MarkerName), []byte(ts), 0o600)
 	if code := run(env, "install", "pdf"); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)

@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/install"
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
@@ -32,14 +33,11 @@ const downloads = 8
 // linkOrCopy is install.LinkOrCopy (replaced in tests).
 var linkOrCopy = install.LinkOrCopy
 
-var (
-	slugPattern    = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
-	versionPattern = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
-)
+var versionPattern = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
 
 // checkSlug refuses a slug that is not kebab-case (it becomes a directory name): a usage error.
 func checkSlug(slug string) error {
-	if !slugPattern.MatchString(slug) {
+	if !kit.IsSlug(slug) {
 		return usage.Errorf("invalid skill slug \"%s\"", slug)
 	}
 	return nil
@@ -318,7 +316,7 @@ func (in *skillInstaller) download(ctx context.Context, slug string, version int
 		wg.Go(func() {
 			for p := range queue {
 				b, err := in.client.File(ctx, registry.KindSkill, slug, p, version)
-				if err == nil && sha256Hex(b) != manifest[p] {
+				if err == nil && kit.SHA256Hex(b) != manifest[p] {
 					err = fmt.Errorf("checksum mismatch for \"%s\"", p)
 				}
 				mu.Lock()

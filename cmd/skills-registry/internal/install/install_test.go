@@ -537,7 +537,7 @@ func TestWriteSkillDirLeftover(t *testing.T) {
 	_ = os.Chmod(ro, 0o500) //nolint:gosec // G302: a read-only test directory
 	var left *LeftoverError
 	err := WriteSkillDir(target, skillFiles, marker(1))
-	if !errors.As(err, &left) || !strings.HasPrefix(left.Path, filepath.Join(filepath.Dir(target), ".x.tmp-")) {
+	if !errors.As(err, &left) || !strings.HasPrefix(left.Path, filepath.Join(filepath.Dir(target), ".x.")) || !strings.HasSuffix(left.Path, ".tmp.old") {
 		t.Fatalf("err %v", err)
 	}
 	_ = os.Chmod(filepath.Join(left.Path, "ro"), 0o700) //nolint:gosec // G302: test cleanup

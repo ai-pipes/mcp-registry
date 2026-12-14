@@ -1,14 +1,14 @@
 package install
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // CheckPath refuses a server-provided file path that is not a plain relative '/'-path inside the
@@ -39,21 +39,8 @@ func inside(root, p string) (string, error) {
 	return full, nil
 }
 
-// encodeMarker is JSON.stringify(m, null, 2) + "\n": 2-space indent, no HTML escaping (the
-// TypeScript CLI's bytes, files sorted by path).
-func encodeMarker(m Marker) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(m); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
 // WriteSkillDir writes files and the marker into a temporary sibling of target, then renames it
-// into place; a previous target (a symlink included, never followed) is moved aside first and
+// into place (kit's write policy: directories and files get the umask's share of 0777 and 0666); a previous target (a symlink included, never followed) is moved aside first and
 // removed after the rename (a *LeftoverError when it cannot be), or put back if the rename fails. Every path is checked before
 // anything is written.
 func WriteSkillDir(target string, files map[string][]byte, m Marker) error {
@@ -62,36 +49,33 @@ func WriteSkillDir(target string, files map[string][]byte, m Marker) error {
 			return err
 		}
 	}
-	marker, err := encodeMarker(m)
+	marker, err := kit.EncodeJSON(m) // the TypeScript CLI's bytes, files sorted by path
 	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(target)
-	if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // G301: an agent's skills directory, readable like the project around it (the umask applies)
+	if err := kit.MkdirAll(parent); err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp(parent, "."+filepath.Base(target)+".tmp-")
+	tmp, err := kit.MkdirTemp(parent, filepath.Base(target))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // renamed into place on success; a leftover only on failure
-	// MkdirTemp makes 0700; the skill directory is readable like any other the agent reads.
-	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // G302: a directory needs its search bit; a skill directory readable like the project
-		return err
-	}
+	// The files go straight into the temporary directory, which is the unit renamed into place.
 	for p, b := range files {
 		full, err := inside(tmp, p)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil { //nolint:gosec // G301: a directory of the skill, inside the temporary directory
+		if err := kit.MkdirAll(filepath.Dir(full)); err != nil {
 			return err
 		}
-		if err := os.WriteFile(full, b, 0o644); err != nil { //nolint:gosec // G306: a skill file the coding agent and the project read, as the TypeScript CLI wrote it (the umask applies)
+		if err := os.WriteFile(full, b, kit.FileMode); err != nil { //nolint:gosec // G306: a skill file the coding agent and the project read, as the TypeScript CLI wrote it (the umask applies)
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tmp, MarkerName), marker, 0o644); err != nil { //nolint:gosec // G306: the marker holds no secret (server URL, slug, version, hashes)
+	if err := os.WriteFile(filepath.Join(tmp, MarkerName), marker, kit.FileMode); err != nil { //nolint:gosec // G306: the marker holds no secret (server URL, slug, version, hashes)
 		return err
 	}
 	old := tmp + ".old"

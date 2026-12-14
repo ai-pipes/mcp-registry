@@ -7,9 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
-	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
@@ -106,9 +104,6 @@ func report(env *Env, err error) int {
 		return 2
 	}
 	_, _ = fmt.Fprintf(env.Stderr, "error: %s\n", safe(err.Error()))
-	var re *registry.Error
-	if errors.As(err, &re) && re.Status == http.StatusUnauthorized {
-		_, _ = fmt.Fprintf(env.Stderr, "hint: run skills-registry login %s again with a token from this server\n", safe(re.URL))
-	}
+	loginHint(env, err)
 	return 1
 }

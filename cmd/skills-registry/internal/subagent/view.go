@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 )
 
@@ -20,7 +21,6 @@ type View struct {
 
 // The registry's patterns (internal/modules/artifacts/domain/kind_subagent.go and the slug rule).
 var (
-	slugPattern     = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	builtinToolName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	mcpToolName     = regexp.MustCompile(`^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$`)
 	models          = []string{"inherit", "sonnet", "opus", "haiku"}
@@ -90,7 +90,7 @@ func stringList(raw any, field string) ([]string, error) {
 
 // check holds the view to the registry's rules before anything is rendered from it.
 func (v View) check() error {
-	if !slugPattern.MatchString(v.Slug) {
+	if !kit.IsSlug(v.Slug) {
 		return invalid(`slug "%s"`, v.Slug)
 	}
 	if !slices.Contains(models, v.Model) {
@@ -105,7 +105,7 @@ func (v View) check() error {
 		}
 	}
 	for _, s := range v.Skills {
-		if !slugPattern.MatchString(s) {
+		if !kit.IsSlug(s) {
 			return invalid(`skill slug "%s"`, s)
 		}
 	}

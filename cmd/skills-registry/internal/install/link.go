@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // SharesDir reports whether link's directory is, through symlinks, the canonical copy's directory
@@ -24,7 +26,7 @@ var symlink = os.Symlink
 // asCopy, or when the OS denies the symlink (see denied), it makes an independent copy instead and
 // returns "copy" (the caller warns in the second case). Any other error is returned.
 func LinkOrCopy(canonical, link string, asCopy bool) (made string, err error) {
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil { //nolint:gosec // G301: an agent's skills directory, readable like the project around it (the umask applies)
+	if err := kit.MkdirAll(filepath.Dir(link)); err != nil {
 		return "", err
 	}
 	if !asCopy {
@@ -52,8 +54,26 @@ func LinkOrCopy(canonical, link string, asCopy bool) (made string, err error) {
 			return "", err
 		}
 	}
-	if err := os.CopyFS(link, os.DirFS(canonical)); err != nil {
+	if err := copyDir(canonical, link); err != nil {
 		return "", err
 	}
 	return "copy", nil
+}
+
+// copyDir copies the directory canonical to link through a temporary sibling renamed into place
+// (os.CopyFS makes directories 0777 and files 0666 less the umask, kit's policy); a failed copy
+// leaves nothing behind.
+func copyDir(canonical, link string) error {
+	tmp, err := kit.MkdirTemp(filepath.Dir(link), filepath.Base(link))
+	if err != nil {
+		return err
+	}
+	// CopyFS refuses an existing destination, so it copies into a fresh directory below tmp.
+	staged := filepath.Join(tmp, "copy")
+	err = os.CopyFS(staged, os.DirFS(canonical))
+	if err == nil {
+		err = os.Rename(staged, link)
+	}
+	_ = os.RemoveAll(tmp) // empty after the rename; the partial copy otherwise
+	return err
 }

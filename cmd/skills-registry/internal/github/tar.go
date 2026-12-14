@@ -2,14 +2,14 @@ package github
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // Extracted is what Extract kept: regular files by path (without the archive's root directory),
@@ -42,11 +42,8 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 
 // quote is s as JSON.stringify writes it (no HTML escapes), the TypeScript CLI's quoting.
 func quote(s string) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s) // a string always encodes
-	return strings.TrimSuffix(buf.String(), "\n")
+	b, _ := kit.EncodeJSON(s) // a string always encodes
+	return strings.TrimSuffix(string(b), "\n")
 }
 
 // memberPath is a member's name without the archive's root directory (owner-repo-sha/), as is

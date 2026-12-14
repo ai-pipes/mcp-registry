@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
@@ -209,5 +210,33 @@ func TestNormalizeServerURL(t *testing.T) {
 		if !errors.As(err, &u) || u.Msg != want {
 			t.Errorf("normalizeServerURL(%q) err = %v; want usage %q", raw, err, want)
 		}
+	}
+}
+
+// The config is replaced through a temporary file renamed into place: the token is never written
+// into an existing file (which may be looser than 0600, or linked elsewhere), and nothing else is
+// left in the directory.
+func TestSaveConnectionReplacesTheFileAtomically(t *testing.T) {
+	env, _, _ := newTestEnv(t, nil)
+	if err := saveConnection(env, Connection{URL: "https://old.example", Token: "sk_old"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.Home, ".config", "skills-registry")
+	path := filepath.Join(dir, "config.json")
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.Link(path, other); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	if err := saveConnection(env, Connection{URL: "https://r.example", Token: "sk_new"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(other); strings.Contains(string(b), "sk_new") { //nolint:gosec // G304: a test's temporary file
+		t.Fatalf("the new token was written into the existing file: %q", b)
+	}
+	if list, _ := os.ReadDir(dir); len(list) != 1 || list[0].Name() != "config.json" {
+		t.Fatalf("directory holds %v", list)
+	}
+	if m := mode(t, path); m != 0o600 {
+		t.Errorf("file mode %o", m)
 	}
 }

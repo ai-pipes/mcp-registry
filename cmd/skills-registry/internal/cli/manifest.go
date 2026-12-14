@@ -1,23 +1,17 @@
 package cli
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"maps"
 	"slices"
-)
 
-// sha256Hex is the lower-case hex SHA-256 of b.
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
+)
 
 // hashFiles is the manifest of files: path -> sha256 hex.
 func hashFiles(files map[string][]byte) map[string]string {
 	m := make(map[string]string, len(files))
 	for p, b := range files {
-		m[p] = sha256Hex(b)
+		m[p] = kit.SHA256Hex(b)
 	}
 	return m
 }

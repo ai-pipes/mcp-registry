@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest"
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/subagent"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
@@ -280,7 +281,7 @@ func TestSubagentInstallPrintsThePermissions(t *testing.T) {
 		t.Fatalf("text %q", text)
 	}
 	e := h.manifest()["devops"]
-	if e.Server != subagentServer || e.Version != 1 || e.MCPServer != "mcp-registry" || !slices.Equal(e.Tools, []string{"Bash", "Read"}) || e.SHA256 != sha256Hex([]byte(text)) {
+	if e.Server != subagentServer || e.Version != 1 || e.MCPServer != "mcp-registry" || !slices.Equal(e.Tools, []string{"Bash", "Read"}) || e.SHA256 != kit.SHA256Hex([]byte(text)) {
 		t.Fatalf("entry %+v", e)
 	}
 }
@@ -463,7 +464,7 @@ func TestSubagentInstallRewritesForAnotherMCPServer(t *testing.T) {
 		t.Fatalf("text %q", text)
 	}
 	e := h.manifest()["devops"]
-	if e.MCPServer != "mcp-registry" || e.Version != 1 || e.SHA256 != sha256Hex([]byte(text)) || !slices.Equal(e.Tools, []string{"Read"}) {
+	if e.MCPServer != "mcp-registry" || e.Version != 1 || e.SHA256 != kit.SHA256Hex([]byte(text)) || !slices.Equal(e.Tools, []string{"Read"}) {
 		t.Fatalf("entry %+v", e)
 	}
 	h.mustRun(withA("install", "devops", "--mcp-server", "mcp-registry")...)

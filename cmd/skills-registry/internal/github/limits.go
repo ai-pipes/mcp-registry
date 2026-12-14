@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
@@ -29,9 +30,6 @@ const (
 // alike).
 type Limits struct{ CompressedBytes, UnpackedBytes int64 }
 
-// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER, the TypeScript CLI's ceiling.
-const maxSafeInteger = 1<<53 - 1
-
 var digits = regexp.MustCompile(`^[0-9]+$`)
 
 // LimitsFromEnv is 200 MiB and 1 GiB, or SKILLS_REGISTRY_MAX_TARBALL_BYTES and
@@ -54,7 +52,7 @@ func positiveInt(getenv func(string) string, key string, fallback int64) (int64,
 		return fallback, nil
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
-	if !digits.MatchString(raw) || err != nil || n < 1 || n > maxSafeInteger {
+	if !digits.MatchString(raw) || err != nil || n < 1 || n > kit.MaxSafeInteger {
 		return 0, usage.Errorf("%s must be a positive integer", key)
 	}
 	return n, nil

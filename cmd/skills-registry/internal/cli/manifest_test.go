@@ -11,9 +11,6 @@ func TestManifestHashFiles(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("hashFiles = %v", got)
 	}
-	if sha256Hex(nil) != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
-		t.Fatal("sha256Hex of nothing")
-	}
 }
 
 func TestManifestDiff(t *testing.T) {

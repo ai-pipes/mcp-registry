@@ -1,8 +1,6 @@
 package install
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // MarkerName is the service file in an installed skill directory (no token in it).
@@ -23,9 +23,6 @@ type Marker struct {
 	Version int               `json:"version"`
 	Files   map[string]string `json:"files"`
 }
-
-// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER: the largest version zod accepted.
-const maxSafeInteger = 1<<53 - 1
 
 // ReadMarker is the marker of dir; nil when there is none, it is not a regular file, or it is not
 // a valid marker: an object with exactly-named keys server and slug (strings), version (an
@@ -66,7 +63,7 @@ func parseMarker(b []byte) (*Marker, bool) {
 		return nil, false
 	}
 	v := *version
-	if v < 1 || v > maxSafeInteger || v != math.Trunc(v) {
+	if v < 1 || v > kit.MaxSafeInteger || v != math.Trunc(v) {
 		return nil, false
 	}
 	m := &Marker{Server: *server, Slug: *slug, Version: int(v), Files: make(map[string]string, len(files))}
@@ -126,17 +123,11 @@ func VerifyMarker(dir string, m Marker) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if sha256Hex(b) != want {
+		if kit.SHA256Hex(b) != want {
 			return false, nil
 		}
 	}
 	return n == len(m.Files), nil
-}
-
-// sha256Hex is the lower-case hex SHA-256 of b.
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 // State is what is at a skill's path.

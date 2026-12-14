@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/install"
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/subagent"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
@@ -74,7 +75,7 @@ func selectSubagentTarget(ids []string, home string) error {
 // checkSubagentSlugs refuses a positional that is not a subagent slug: a usage error.
 func checkSubagentSlugs(slugs []string) error {
 	for _, s := range slugs {
-		if !slugPattern.MatchString(s) {
+		if !kit.IsSlug(s) {
 			return usage.Errorf("invalid subagent slug \"%s\"", s)
 		}
 	}
@@ -142,7 +143,7 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 		return "", err
 	}
 	s.manifest.Subagents[slug] = subagent.Entry{
-		Server: s.server, Version: view.Version, SHA256: sha256Hex([]byte(text)), MCPServer: mcpServer, Tools: view.Tools,
+		Server: s.server, Version: view.Version, SHA256: kit.SHA256Hex([]byte(text)), MCPServer: mcpServer, Tools: view.Tools,
 	}
 	if err := subagent.WriteManifest(s.dir, s.manifest); err != nil {
 		return "", err

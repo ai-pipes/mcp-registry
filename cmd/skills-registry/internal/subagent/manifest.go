@@ -1,10 +1,6 @@
 package subagent
 
 import (
-	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
@@ -34,9 +31,6 @@ type Manifest struct {
 	Subagents map[string]Entry `json:"subagents"`
 }
 
-// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER: the largest version zod accepted.
-const maxSafeInteger = 1<<53 - 1
-
 // AgentsDir is <cwd or home>/.claude/agents.
 func AgentsDir(cwd, home string, global bool) string {
 	base := cwd
@@ -56,7 +50,7 @@ func CheckMCPServer(name string) error {
 
 // checkSlug refuses a slug that is not kebab-case (it becomes a file name): a usage error.
 func checkSlug(slug string) error {
-	if !slugPattern.MatchString(slug) {
+	if !kit.IsSlug(slug) {
 		return usage.Errorf(`invalid subagent slug "%s"`, slug)
 	}
 	return nil
@@ -120,7 +114,7 @@ func parseEntry(e map[string]json.RawMessage) (Entry, bool) {
 		return Entry{}, false
 	}
 	v := *version
-	if v < 1 || v > maxSafeInteger || v != math.Trunc(v) {
+	if v < 1 || v > kit.MaxSafeInteger || v != math.Trunc(v) {
 		return Entry{}, false
 	}
 	return Entry{Server: *server, Version: int(v), SHA256: *sha, MCPServer: *mcp, Tools: tools}, true
@@ -132,14 +126,11 @@ func WriteManifest(dir string, m Manifest) error {
 	if m.Subagents == nil {
 		m.Subagents = map[string]Entry{}
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(m); err != nil {
+	b, err := kit.EncodeJSON(m)
+	if err != nil {
 		return err
 	}
-	return writeAtomic(dir, ManifestName, buf.Bytes())
+	return writeAtomic(dir, ManifestName, b)
 }
 
 // WriteFile writes <slug>.md in dir through a temporary file, creating dir.
@@ -150,45 +141,14 @@ func WriteFile(dir, slug, text string) error {
 	return writeAtomic(dir, slug+".md", []byte(text))
 }
 
-// writeAtomic writes dir/name through a temporary file in dir renamed into place; the temporary
-// file is removed when anything fails.
-func writeAtomic(dir, name string, b []byte) (err error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the agents directory, readable like the project around it (the umask applies)
+// writeAtomic writes dir/name with kit's write policy (a temporary file in dir renamed into place,
+// 0666 less the umask, as the TypeScript CLI's writeFile made the subagent file and the manifest),
+// creating dir.
+func writeAtomic(dir, name string, b []byte) error {
+	if err := kit.MkdirAll(dir); err != nil {
 		return err
 	}
-	f, err := createTemp(dir, name)
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp)
-		}
-	}()
-	_, err = f.Write(b)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, name))
-}
-
-// createTemp creates a new file .<name>.<random>.tmp in dir with mode 0666 less the umask, as the
-// TypeScript CLI's writeFile made the subagent file and the manifest (os.CreateTemp makes 0600).
-func createTemp(dir, name string) (*os.File, error) {
-	for range 100 {
-		var r [8]byte
-		_, _ = rand.Read(r[:]) // never fails (crypto/rand)
-		p := filepath.Join(dir, "."+name+"."+hex.EncodeToString(r[:])+".tmp")
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302/G304: a subagent file or the manifest, no secret in either, in the checked agents directory (the umask applies)
-		if !errors.Is(err, fs.ErrExist) {
-			return f, err
-		}
-	}
-	return nil, fmt.Errorf("cannot create a temporary file in %s", dir)
+	return kit.WriteFile(filepath.Join(dir, name), b)
 }
 
 // State is what is at a subagent's path.
@@ -228,14 +188,8 @@ func Inspect(dir, slug, server string, m Manifest) (State, Entry, error) {
 	if err != nil {
 		return Absent, Entry{}, err
 	}
-	if sha256Hex(b) != entry.SHA256 {
+	if kit.SHA256Hex(b) != entry.SHA256 {
 		return Foreign, Entry{}, nil
 	}
 	return Ours, entry, nil
-}
-
-// sha256Hex is the lower-case hex SHA-256 of b.
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
