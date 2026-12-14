@@ -21,12 +21,13 @@ import (
 )
 
 // Request is one request the fake registry received. A multipart body is parsed: its text parts
-// are Fields, its file parts Files, both keyed by form name.
+// are Fields, its file parts Files (with their file names in FileNames), all keyed by form name.
 type Request struct {
 	Method, Path, RawQuery string
 	Header                 http.Header
 	Fields                 map[string]string
 	Files                  map[string][]byte
+	FileNames              map[string]string
 }
 
 // Registry is a fake registry server that records each request before its handler answers.
@@ -86,7 +87,7 @@ func record(r *http.Request) (Request, error) {
 	if !strings.HasPrefix(mediaType, "multipart/") {
 		return rec, nil
 	}
-	rec.Fields, rec.Files = map[string]string{}, map[string][]byte{}
+	rec.Fields, rec.Files, rec.FileNames = map[string]string{}, map[string][]byte{}, map[string]string{}
 	mr := multipart.NewReader(r.Body, params["boundary"])
 	for {
 		part, err := mr.NextPart()
@@ -102,6 +103,7 @@ func record(r *http.Request) (Request, error) {
 		}
 		if part.FileName() != "" {
 			rec.Files[part.FormName()] = b
+			rec.FileNames[part.FormName()] = part.FileName()
 		} else {
 			rec.Fields[part.FormName()] = string(b)
 		}

@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -288,5 +289,151 @@ func TestNewCopiesTheHTTPClient(t *testing.T) {
 	registry.New("https://r.example", "sk_t", userAgent, hc)
 	if hc.CheckRedirect != nil || hc.Jar != nil {
 		t.Fatal("New changed the given client")
+	}
+}
+
+func versionResponse(t *testing.T, name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := 200
+		if r.Method == http.MethodPost {
+			status = 201
+		}
+		clitest.JSON(w, status, clitest.Fixture(t, name))
+	}
+}
+
+func TestCreate(t *testing.T) {
+	reg := clitest.NewRegistry(t, versionResponse(t, "ArtifactVersionResponse.published"))
+	ref := "v1"
+	got, err := newClient(reg).Create(context.Background(), registry.KindSkill, registry.CreateInput{
+		Slug: "pdf", Folder: "docs", Message: "import from o/r@abc1234",
+		Source: &registry.SourceInput{Host: "github.com", Repo: "o/r", Path: "skills/pdf", Ref: &ref, Commit: strings.Repeat("a", 40)},
+		Files:  map[string][]byte{"SKILL.md": []byte("md"), "ref/a.md": []byte("a")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != registry.KindSkill || got.Slug != "pdf" || got.Version.State != "published" || *got.Version.Number != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	r := reg.Requests()[0]
+	if r.Method != http.MethodPost || r.Path != "/api/artifacts/skill" || !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data; boundary=") {
+		t.Fatalf("request %s %s %q", r.Method, r.Path, r.Header.Get("Content-Type"))
+	}
+	if r.Header.Get("Authorization") != "Bearer sk_t" || r.Header.Get("Accept") != "application/json" || r.Header.Get("User-Agent") != userAgent {
+		t.Fatalf("headers %v", r.Header)
+	}
+	wantFields := map[string]string{
+		"slug": "pdf", "folder": "docs", "message": "import from o/r@abc1234", "sourceHost": "github.com",
+		"sourceRepo": "o/r", "sourcePath": "skills/pdf", "sourceRef": "v1", "sourceCommit": strings.Repeat("a", 40),
+	}
+	if !reflect.DeepEqual(r.Fields, wantFields) {
+		t.Errorf("fields %v", r.Fields)
+	}
+	if string(r.Files["SKILL.md"]) != "md" || string(r.Files["ref/a.md"]) != "a" || len(r.Files) != 2 {
+		t.Errorf("files %q", r.Files)
+	}
+	if r.FileNames["SKILL.md"] != "SKILL.md" || r.FileNames["ref/a.md"] != "a.md" {
+		t.Errorf("file names %q", r.FileNames)
+	}
+}
+
+func TestCreateWithoutFolderSourceOrRef(t *testing.T) {
+	reg := clitest.NewRegistry(t, versionResponse(t, "ArtifactVersionResponse.pending"))
+	got, err := newClient(reg).Create(context.Background(), registry.KindSubagent, registry.CreateInput{
+		Slug: "rev", Message: "m", Files: map[string][]byte{"SUBAGENT.md": []byte("x")},
+	})
+	if err != nil || got.Version.State != "pending" || got.Version.Number != nil {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	r := reg.Requests()[0]
+	if r.Path != "/api/artifacts/subagent" || !reflect.DeepEqual(r.Fields, map[string]string{"slug": "rev", "message": "m"}) {
+		t.Fatalf("request %s %v", r.Path, r.Fields)
+	}
+	reg = clitest.NewRegistry(t, versionResponse(t, "ArtifactVersionResponse.published"))
+	if _, err := newClient(reg).Create(context.Background(), registry.KindSkill, registry.CreateInput{
+		Slug: "pdf", Message: "m", Source: &registry.SourceInput{Host: "github.com", Repo: "o/r", Path: "", Commit: "c"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := reg.Requests()[0].Fields
+	if _, ok := f["sourceRef"]; ok || f["sourcePath"] != "" || len(f) != 6 {
+		t.Fatalf("fields %v", f)
+	}
+}
+
+func TestPublish(t *testing.T) {
+	reg := clitest.NewRegistry(t, versionResponse(t, "ArtifactVersionResponse.pending"))
+	got, err := newClient(reg).Publish(context.Background(), registry.KindSkill, "p f", registry.PublishInput{
+		BaseVersion: 0, Message: "update from o/r@abc1234", SourceCommit: strings.Repeat("b", 40),
+		Files: map[string][]byte{"SKILL.md": []byte("md")},
+	})
+	if err != nil || got.Version.State != "pending" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	r := reg.Requests()[0]
+	if r.Method != http.MethodPut || r.Path != "/api/artifacts/skill/p f" {
+		t.Fatalf("request %s %s", r.Method, r.Path)
+	}
+	want := map[string]string{"baseVersion": "0", "message": "update from o/r@abc1234", "keep": "[]", "sourceCommit": strings.Repeat("b", 40)}
+	if !reflect.DeepEqual(r.Fields, want) || string(r.Files["SKILL.md"]) != "md" {
+		t.Fatalf("fields %v files %q", r.Fields, r.Files)
+	}
+	reg = clitest.NewRegistry(t, versionResponse(t, "ArtifactVersionResponse.published"))
+	if _, err := newClient(reg).Publish(context.Background(), registry.KindSkill, "pdf", registry.PublishInput{BaseVersion: 2, Message: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if f := reg.Requests()[0].Fields; !reflect.DeepEqual(f, map[string]string{"baseVersion": "2", "message": "m", "keep": "[]"}) {
+		t.Fatalf("fields %v", f)
+	}
+}
+
+func TestUploadRefusal(t *testing.T) {
+	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) {
+		clitest.Fail(w, 409, "version_conflict", "stale")
+	})
+	_, err := newClient(reg).Publish(context.Background(), registry.KindSkill, "pdf", registry.PublishInput{BaseVersion: 1})
+	var e *registry.Error
+	if !errors.As(err, &e) || e.Status != 409 || e.Code != "version_conflict" || e.Message != "stale" {
+		t.Fatalf("err = %#v", err)
+	}
+	reg = clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte("null"))
+	})
+	_, err = newClient(reg).Create(context.Background(), registry.KindSkill, registry.CreateInput{Slug: "pdf"})
+	if !errors.As(err, &e) || e.Code != "bad_response" {
+		t.Fatalf("null answer: err = %#v", err)
+	}
+}
+
+func TestVersionAndHistory(t *testing.T) {
+	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/artifacts/skill/pdf/versions/2":
+			clitest.JSON(w, 200, clitest.FixtureList(t, "VersionView.list.history")[0])
+		case "/api/artifacts/skill/pdf/history":
+			clitest.JSON(w, 200, clitest.FixtureList(t, "VersionView.list.history"))
+		case "/api/artifacts/skill/pdf/versions/7":
+			clitest.Fail(w, 404, "not_found", "no such version")
+		default:
+			clitest.Fail(w, 500, "internal", "boom")
+		}
+	})
+	c := newClient(reg)
+	ctx := context.Background()
+	v, err := c.Version(ctx, registry.KindSkill, "pdf", 2)
+	if err != nil || v == nil || *v.Number != 2 || *v.SourceCommit != strings.Repeat("1", 40) {
+		t.Fatalf("Version = %+v, %v", v, err)
+	}
+	if v, err := c.Version(ctx, registry.KindSkill, "pdf", 7); v != nil || err != nil {
+		t.Fatalf("missing version = %+v, %v", v, err)
+	}
+	if _, err := c.Version(ctx, registry.KindSkill, "pdf", 8); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+	h, err := c.History(ctx, registry.KindSkill, "pdf")
+	if err != nil || len(h) != 2 || *h[1].Number != 1 || h[1].AuthorName != nil || *h[0].AuthorName != "Ann" {
+		t.Fatalf("History = %+v, %v", h, err)
 	}
 }

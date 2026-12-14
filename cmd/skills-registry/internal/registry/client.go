@@ -4,13 +4,19 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -83,12 +89,136 @@ func (c *Client) Get(ctx context.Context, kind Kind, slug string) (*Artifact, er
 	return out, err
 }
 
+// SourceInput is the GitHub source of a created artifact; Ref nil is the default branch.
+type SourceInput struct {
+	Host, Repo, Path string
+	Ref              *string
+	Commit           string
+}
+
+// CreateInput is a new artifact. Folder "" is not sent (the registry uses general); Source nil
+// sends no source fields.
+type CreateInput struct {
+	Slug, Folder, Message string
+	Source                *SourceInput
+	Files                 map[string][]byte
+}
+
+// PublishInput is a new version made from BaseVersion (0 when nothing is published). Files are
+// the whole version (keep is always "[]"); SourceCommit "" is not sent.
+type PublishInput struct {
+	BaseVersion           int
+	Message, SourceCommit string
+	Files                 map[string][]byte
+}
+
+// VersionResponse is the answer to a create or a publish (ArtifactVersionResponse): the version
+// is published, or pending in a folder that requires review.
+type VersionResponse struct {
+	Kind    Kind    `json:"kind"`
+	Slug    string  `json:"slug"`
+	Version Version `json:"version"`
+}
+
+func artifactPath(kind Kind, slug string) string {
+	return "/api/artifacts/" + url.PathEscape(string(kind)) + "/" + url.PathEscape(slug)
+}
+
+// Create is POST /api/artifacts/{kind}: a multipart form of the text fields and one part per file.
+func (c *Client) Create(ctx context.Context, kind Kind, in CreateInput) (VersionResponse, error) {
+	fields := [][2]string{{"slug", in.Slug}}
+	if in.Folder != "" {
+		fields = append(fields, [2]string{"folder", in.Folder})
+	}
+	fields = append(fields, [2]string{"message", in.Message})
+	if s := in.Source; s != nil {
+		fields = append(fields, [2]string{"sourceHost", s.Host}, [2]string{"sourceRepo", s.Repo}, [2]string{"sourcePath", s.Path})
+		if s.Ref != nil {
+			fields = append(fields, [2]string{"sourceRef", *s.Ref})
+		}
+		fields = append(fields, [2]string{"sourceCommit", s.Commit})
+	}
+	return c.upload(ctx, http.MethodPost, "/api/artifacts/"+url.PathEscape(string(kind)), fields, in.Files)
+}
+
+// Publish is PUT /api/artifacts/{kind}/{slug}: a new version of the whole file set.
+func (c *Client) Publish(ctx context.Context, kind Kind, slug string, in PublishInput) (VersionResponse, error) {
+	fields := [][2]string{{"baseVersion", strconv.Itoa(in.BaseVersion)}, {"message", in.Message}, {"keep", "[]"}}
+	if in.SourceCommit != "" {
+		fields = append(fields, [2]string{"sourceCommit", in.SourceCommit})
+	}
+	return c.upload(ctx, http.MethodPut, artifactPath(kind, slug), fields, in.Files)
+}
+
+// Version is GET /api/artifacts/{kind}/{slug}/versions/{n}; nil, nil when there is none (404).
+func (c *Client) Version(ctx context.Context, kind Kind, slug string, n int) (*Version, error) {
+	var out *Version
+	err := c.getJSON(ctx, artifactPath(kind, slug)+"/versions/"+strconv.Itoa(n), &out)
+	var e *Error
+	if errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err == nil && out == nil {
+		return nil, c.badResponse(http.StatusOK)
+	}
+	return out, err
+}
+
+// History is GET /api/artifacts/{kind}/{slug}/history: the versions the caller may see, newest
+// first (a pending one without a number).
+func (c *Client) History(ctx context.Context, kind Kind, slug string) ([]Version, error) {
+	var out []Version
+	err := c.getJSON(ctx, artifactPath(kind, slug)+"/history", &out)
+	return out, err
+}
+
+// upload sends a multipart form: the fields in order, then each file (sorted by path) as a part
+// named by its path with its base name as the file name.
+func (c *Client) upload(ctx context.Context, method, route string, fields [][2]string, files map[string][]byte) (VersionResponse, error) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, f := range fields {
+		if err := mw.WriteField(f[0], f[1]); err != nil {
+			return VersionResponse{}, err
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		w, err := mw.CreateFormFile(p, path.Base(p))
+		if err != nil {
+			return VersionResponse{}, err
+		}
+		if _, err := w.Write(files[p]); err != nil {
+			return VersionResponse{}, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return VersionResponse{}, err
+	}
+	var out *VersionResponse
+	res, err := c.do(ctx, method, route, &body, mw.FormDataContentType())
+	if err != nil {
+		return VersionResponse{}, err
+	}
+	if err := c.decode(res, &out); err != nil {
+		return VersionResponse{}, err
+	}
+	if out == nil {
+		return VersionResponse{}, c.badResponse(res.StatusCode)
+	}
+	return *out, nil
+}
+
 // getJSON GETs path and decodes the JSON answer into out.
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	res, err := c.send(ctx, http.MethodGet, path)
 	if err != nil {
 		return err
 	}
+	return c.decode(res, out)
+}
+
+// decode reads a successful answer (closing it) and decodes its JSON into out.
+func (c *Client) decode(res *http.Response, out any) error {
 	defer func() { _ = res.Body.Close() }() // read to the end or abandoned: nothing to report
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if len(raw) > maxBody {
@@ -100,11 +230,20 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// send makes one request; any answer outside 2xx is an *Error (the body closed).
+// send makes one request without a body; any answer outside 2xx is an *Error (the body closed).
 func (c *Client) send(ctx context.Context, method, path string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, http.NoBody)
+	return c.do(ctx, method, path, http.NoBody, "")
+}
+
+// do makes one request with body (of contentType, "" for none); any answer outside 2xx is an
+// *Error (the body closed).
+func (c *Client) do(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return nil, c.unreachable(err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
