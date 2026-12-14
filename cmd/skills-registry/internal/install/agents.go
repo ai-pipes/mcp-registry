@@ -18,7 +18,8 @@ import (
 type Agent struct{ ID, Project, Global, Detect string }
 
 // Agents are the known agents, in the TypeScript CLI's order (checked against
-// vercel-labs/skills docs/agents.md).
+// vercel-labs/skills docs/agents.md), then the ones added since: pi (pi.dev; it reads project
+// skills from .agents/skills and global ones from ~/.pi/agent/skills).
 var Agents = []Agent{
 	{"claude-code", ".claude/skills", ".claude/skills", ".claude"},
 	{"codex", ".agents/skills", ".agents/skills", ".codex"},
@@ -31,6 +32,7 @@ var Agents = []Agent{
 	{"goose", ".goose/skills", ".config/goose/skills", ".config/goose"},
 	{"amp", ".agents/skills", ".config/agents/skills", ".config/amp"},
 	{"roo", ".roo/skills", ".roo/skills", ".roo"},
+	{"pi", ".agents/skills", ".pi/agent/skills", ".pi"},
 }
 
 // SelectAgents picks agents by id: none given are the agents detected under home, "*" is all of

@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - **The client CLI `skills-registry`** (`cmd/skills-registry`, a port of the npm CLI): `login`, `logout`, `list`, `search`, `import` from GitHub, `update` from the source, `install` and `uninstall` for coding agents, and `subagent list|install|update|uninstall` for Claude Code, over the artifact REST API with an `sk_` token. Each release carries six static binaries (`skills-registry-{linux,darwin}-{amd64,arm64}`, `skills-registry-windows-{amd64,arm64}.exe`), `SHA256SUMS` and `NOTICES` (the licences of the Go modules they link); `make cli-dist` builds them. See the README, section "Client CLI".
+- **`skills-registry install -a pi`**: skills for the pi coding agent (pi.dev), which reads project skills from `.agents/skills` (the canonical copy, so no extra link) and global ones from `~/.pi/agent/skills` (linked with `-g`); detected by `~/.pi`.
 
 - **Skills and subagents.** The gateway keeps skills (`SKILL.md` and its files) and subagents (`SUBAGENT.md`) in folders, with folder policies (who sees, who publishes), review before publishing, immutable versions, diffs between versions and restoring an earlier one. See OPERATIONS.md, "Skills and subagents".
 - **The artifact REST API**: `/api/artifacts/{kind}` (multipart uploads up to 11 MiB), `/api/folders`, `/api/reviews`, `/api/skill-set` and `/api/baselines`; the shapes are in `packages/contracts/src/artifacts.ts`.

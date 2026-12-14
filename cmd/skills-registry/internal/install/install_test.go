@@ -69,7 +69,7 @@ func exists(p string) bool {
 }
 
 func TestAgentsAreTheTypeScriptRows(t *testing.T) {
-	want := []string{"claude-code", "codex", "cursor", "gemini-cli", "github-copilot", "opencode", "cline", "windsurf", "goose", "amp", "roo"}
+	want := []string{"claude-code", "codex", "cursor", "gemini-cli", "github-copilot", "opencode", "cline", "windsurf", "goose", "amp", "roo", "pi"}
 	if got := ids(Agents); !reflect.DeepEqual(got, want) {
 		t.Fatalf("agents %v", got)
 	}
@@ -99,7 +99,7 @@ func TestSelectAgents(t *testing.T) {
 	}
 	_, err := SelectAgents([]string{"vim"}, home)
 	var u *usage.Error
-	if !errors.As(err, &u) || u.Msg != `unknown agent "vim"; known: claude-code, codex, cursor, gemini-cli, github-copilot, opencode, cline, windsurf, goose, amp, roo` {
+	if !errors.As(err, &u) || u.Msg != `unknown agent "vim"; known: claude-code, codex, cursor, gemini-cli, github-copilot, opencode, cline, windsurf, goose, amp, roo, pi` {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -118,6 +118,15 @@ func TestPlanInstall(t *testing.T) {
 	want = Plan{Canonical: filepath.Join(home, ".agents", "skills", "x"), Links: []Link{{Agent: "cursor", Path: filepath.Join(home, ".cursor", "skills", "x")}}}
 	if !reflect.DeepEqual(g, want) {
 		t.Fatalf("global plan %+v", g)
+	}
+	// pi reads the canonical directory in a project (no link) and ~/.pi/agent/skills globally.
+	if p := PlanInstall("x", []Agent{agent(t, "pi")}, false, "", cwd, home); len(p.Links) != 0 {
+		t.Fatalf("pi project plan %+v", p)
+	}
+	pg := PlanInstall("x", []Agent{agent(t, "pi")}, true, "", cwd, home)
+	want = Plan{Canonical: filepath.Join(home, ".agents", "skills", "x"), Links: []Link{{Agent: "pi", Path: filepath.Join(home, ".pi", "agent", "skills", "x")}}}
+	if !reflect.DeepEqual(pg, want) {
+		t.Fatalf("pi global plan %+v", pg)
 	}
 	d := PlanInstall("x", []Agent{agent(t, "cursor")}, false, "out", cwd, home)
 	if !reflect.DeepEqual(d, Plan{Canonical: filepath.Join(cwd, "out", "x")}) {
