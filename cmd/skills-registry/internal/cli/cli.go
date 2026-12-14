@@ -63,6 +63,7 @@ var commands = map[string]command{
 
 	"install":   installCmd,
 	"uninstall": uninstallCmd,
+	"subagent":  subagentCmd,
 }
 
 // Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation.
