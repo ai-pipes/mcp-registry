@@ -5,6 +5,7 @@ import { LinkLogin } from '@/auth/LinkLogin.tsx';
 import { CatalogPage } from '@/catalog/CatalogPage.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
+import { FolderPage } from '@/admin/folders/FolderPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
@@ -15,6 +16,7 @@ import { DiffPage } from '@/artifacts/DiffPage.tsx';
 import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
+import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
@@ -62,6 +64,7 @@ export const routes: RouteObject[] = [
               { path: 'subagents/:slug/edit', element: <SubagentEditorPage /> },
               { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
               { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
+              { path: 'folders', element: <FoldersPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'tokens', element: <TokensPage /> },
               {
@@ -73,6 +76,8 @@ export const routes: RouteObject[] = [
                 ),
                 children: [
                   { index: true, element: <Navigate to="/admin/servers" replace /> },
+                  { path: 'folders/new', element: <FolderPage /> },
+                  { path: 'folders/:slug', element: <FolderPage /> },
                   { path: 'servers', element: <ServersPage /> },
                   { path: 'servers/new', element: <ServerPage /> },
                   { path: 'servers/:slug', element: <ServerPage /> },

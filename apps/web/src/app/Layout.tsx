@@ -1,4 +1,5 @@
 import {
+  FolderIcon,
   KeyRoundIcon,
   LibraryIcon,
   BotIcon,
@@ -33,6 +34,7 @@ const MEMBER_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/catalog', label: strings.nav.catalog, icon: LibraryIcon },
   { to: '/skills', label: strings.nav.skills, icon: SparklesIcon },
   { to: '/subagents', label: strings.nav.subagents, icon: BotIcon },
+  { to: '/folders', label: strings.nav.folders, icon: FolderIcon },
   { to: '/connections', label: strings.nav.connections, icon: PlugIcon },
   { to: '/tokens', label: strings.nav.tokens, icon: KeyRoundIcon },
 ];
