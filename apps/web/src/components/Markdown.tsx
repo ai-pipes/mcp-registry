@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { fileUrl } from '@/api/artifacts.ts';
+import { parsePath } from '@/editor/paths.ts';
 import { cn } from '@/lib/utils.ts';
 
 const SAFE_SCHEME = /^(https?|mailto):$/i;
@@ -49,13 +50,14 @@ function isRelative(url: unknown): url is string {
 }
 
 /**
- * A link or image URL relative to the artifact root (where SKILL.md lives), resolved to a file
- * path: `./` and `../` are applied, `?query` and `#fragment` dropped, segments percent-decoded.
- * `undefined` when it escapes the root or names no file.
+ * A link or image URL relative to the file the Markdown is in (`dir`, its folder; '' at the root),
+ * resolved to a file path: `./` and `../` are applied, `?query` and `#fragment` dropped, segments
+ * percent-decoded, the result held to the editor's path rules (`parsePath`). `undefined` when it
+ * escapes the artifact root or names no file the artifact could hold.
  */
-function relativePath(url: string): string | undefined {
+function relativePath(url: string, dir: string): string | undefined {
   const raw = url.split(/[?#]/, 1)[0] ?? '';
-  const out: string[] = [];
+  const out = dir === '' ? [] : dir.split('/');
   for (const segment of raw.split('/')) {
     let name: string;
     try {
@@ -71,15 +73,21 @@ function relativePath(url: string): string | undefined {
     if (name.includes('/') || name.includes('\\')) return undefined;
     out.push(name);
   }
-  return out.length === 0 ? undefined : out.join('/');
+  if (out.length === 0) return undefined;
+  const parsed = parsePath(out.join('/'));
+  return 'path' in parsed ? parsed.path : undefined;
 }
 
 /** The artifact whose files relative links open and relative images load. */
 interface MarkdownFiles {
   kind: ArtifactKind;
   slug: string;
-  /** The version being viewed; omitted for the current one. */
+  /** The version images are read from; omitted for the current one. */
   version?: number | undefined;
+  /** The folder of the file the Markdown is in ('' or omitted at the root). */
+  dir?: string | undefined;
+  /** An old version is viewed: relative links keep `&version=`; otherwise they open the current one. */
+  pinVersion?: boolean | undefined;
 }
 
 type NodeProps<T extends 'a' | 'img'> = ComponentProps<T> & { node?: unknown };
@@ -110,10 +118,11 @@ function makeComponents(files: MarkdownFiles | undefined): Components {
         </a>
       );
     }
-    const path = files === undefined ? undefined : relativePath(href);
+    const path = files === undefined ? undefined : relativePath(href, files.dir ?? '');
     if (files === undefined || path === undefined) return <span>{children}</span>;
     const encoded = path.split('/').map(encodeURIComponent).join('/');
-    const version = files.version === undefined ? '' : `&version=${files.version}`;
+    const version =
+      files.pinVersion === true && files.version !== undefined ? `&version=${files.version}` : '';
     return (
       <Link {...props} to={`?file=${encoded}${version}`}>
         {children}
@@ -127,7 +136,8 @@ function makeComponents(files: MarkdownFiles | undefined): Components {
    * it keeps only its alt text.
    */
   function Image({ node: _node, src, alt, ...props }: NodeProps<'img'>) {
-    const path = files !== undefined && isRelative(src) ? relativePath(src) : undefined;
+    const path =
+      files !== undefined && isRelative(src) ? relativePath(src, files.dir ?? '') : undefined;
     return (
       <img
         {...props}
@@ -158,17 +168,20 @@ interface MarkdownProps {
 /**
  * Renders untrusted Markdown: GFM, sanitized with the default `rehype-sanitize` (GitHub) schema,
  * raw HTML never parsed (no `rehype-raw`), URLs through `safeUrl`, external links open in a new
- * tab with `rel="noopener noreferrer"`; a relative URL escaping the artifact root is dropped.
+ * tab with `rel="noopener noreferrer"`; a relative URL resolves against the file's folder and is
+ * dropped when it escapes the artifact root.
  * Styles: `.prose` in global.css.
  */
 export const Markdown = memo(function Markdown({ source, files, className }: MarkdownProps) {
-  const { kind, slug, version } = files ?? {};
+  const { kind, slug, version, dir, pinVersion } = files ?? {};
   const components = useMemo(
     () =>
       makeComponents(
-        kind === undefined || slug === undefined ? undefined : { kind, slug, version },
+        kind === undefined || slug === undefined
+          ? undefined
+          : { kind, slug, version, dir, pinVersion },
       ),
-    [kind, slug, version],
+    [kind, slug, version, dir, pinVersion],
   );
   return (
     <div className={cn('prose', className)}>

@@ -14,6 +14,8 @@ interface FileViewProps {
   file: ManifestFile;
   /** The text of the file when the page already has it (the current version's entry file). */
   content: string | undefined;
+  /** An old version is viewed: relative Markdown links keep it. */
+  old: boolean;
 }
 
 const t = strings.skillFiles;
@@ -22,7 +24,7 @@ const t = strings.skillFiles;
  * One file of a version: Markdown rendered (sanitized), other text as `<pre>`, a binary as a
  * download link; the bytes are never framed or navigated to.
  */
-export function FileView({ kind, slug, version, file, content }: FileViewProps) {
+export function FileView({ kind, slug, version, file, content, old }: FileViewProps) {
   const showsText = !file.binary && file.size > 0;
   const text = useArtifactText(kind, slug, file.path, version, {
     enabled: showsText && content === undefined,
@@ -50,7 +52,13 @@ export function FileView({ kind, slug, version, file, content }: FileViewProps) 
     return <Skeleton className="h-40 w-full" />;
   }
   if (/\.md$/i.test(file.path)) {
-    return <Markdown source={withoutFrontMatter(body)} files={{ kind, slug, version }} />;
+    const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+    return (
+      <Markdown
+        source={withoutFrontMatter(body)}
+        files={{ kind, slug, version, dir, pinVersion: old }}
+      />
+    );
   }
   return (
     <pre className="overflow-x-auto rounded-md border bg-muted p-3 text-sm whitespace-pre-wrap break-words">

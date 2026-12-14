@@ -36,7 +36,7 @@ function filesHandler(text: string, seen: Seen[] = []) {
 function renderFiles(
   files: ManifestFile[],
   route = '/skills/deploy-docker',
-  props: { entry?: typeof entry | null; version?: number } = {},
+  props: { entry?: typeof entry | null; version?: number; old?: boolean } = {},
 ) {
   return renderWithApp(
     <SkillFiles
@@ -45,6 +45,7 @@ function renderFiles(
       version={props.version ?? 1}
       files={files}
       entry={props.entry === undefined ? entry : props.entry}
+      old={props.old ?? false}
     />,
     { route },
   );
@@ -154,6 +155,26 @@ describe('SkillFiles', () => {
     server.use(filesHandler('---\na: 1\n---\n## Notes heading\n'));
     renderFiles([file('SKILL.md'), file('docs/n.md')], '/skills/deploy-docker?file=docs%2Fn.md');
     expect(await screen.findByRole('heading', { name: 'Notes heading' })).toBeTruthy();
+  });
+
+  it('a relative link in a nested Markdown file opens its sibling, unpinned on the current version', async () => {
+    server.use(filesHandler('[next](b.md)\n'));
+    renderFiles([file('SKILL.md'), file('docs/n.md')], '/skills/deploy-docker?file=docs%2Fn.md');
+    expect((await screen.findByRole('link', { name: 'next' })).getAttribute('href')).toBe(
+      '/skills/deploy-docker?file=docs/b.md',
+    );
+  });
+
+  it('on an old version a relative link keeps the version', async () => {
+    server.use(filesHandler('[next](b.md)\n'));
+    renderFiles(
+      [file('SKILL.md'), file('docs/n.md')],
+      '/skills/deploy-docker?version=1&file=docs%2Fn.md',
+      { entry: null, old: true },
+    );
+    expect((await screen.findByRole('link', { name: 'next' })).getAttribute('href')).toBe(
+      '/skills/deploy-docker?file=docs/b.md&version=1',
+    );
   });
 
   it('shows a failed read as an error', async () => {

@@ -22,6 +22,9 @@ const hostile = `
 ![img](javascript:alert(1))
 `;
 
+/** The href of the link named `name`. */
+const hrefOf = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+
 /** Every element of the rendered tree, the container included. */
 function allElements(root: HTMLElement): Element[] {
   return [root, ...root.querySelectorAll('*')];
@@ -113,11 +116,45 @@ describe('<Markdown>', () => {
     expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
   });
 
-  it('a skill-relative link opens the file in the page', () => {
+  it('a relative link opens the file in the page, on the current version without pinning it', () => {
     renderWithApp(<Markdown source="[n](refs/a%20b.md)" files={skill} />);
     expect(screen.getByRole('link', { name: 'n' }).getAttribute('href')).toBe(
-      '/?file=refs/a%20b.md&version=2',
+      '/?file=refs/a%20b.md',
     );
+  });
+
+  it('on an old version a relative link keeps that version', () => {
+    renderWithApp(<Markdown source="[n](refs/a.md)" files={{ ...skill, pinVersion: true }} />);
+    expect(screen.getByRole('link', { name: 'n' }).getAttribute('href')).toBe(
+      '/?file=refs/a.md&version=2',
+    );
+  });
+
+  it("resolves relative links and images against the file's folder, never above the root", () => {
+    const { container } = renderWithApp(
+      <Markdown
+        source={[
+          '[same](b.md)',
+          '[dot](./c/d.md)',
+          '[up](../SKILL.md)',
+          '[deep](../../x.md)',
+          '![img](img/a.png)',
+          '![upimg](../logo.png)',
+          '![out](../../logo.png)',
+        ].join(' ')}
+        files={{ ...skill, dir: 'references' }}
+      />,
+    );
+    expect(hrefOf('same')).toBe('/?file=references/b.md');
+    expect(hrefOf('dot')).toBe('/?file=references/c/d.md');
+    expect(hrefOf('up')).toBe('/?file=SKILL.md');
+    expect(screen.queryByRole('link', { name: 'deep' })).toBeNull();
+    const srcs = [...container.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+    expect(srcs).toEqual([
+      fileUrl('skill', 'x', 'references/img/a.png', 2),
+      fileUrl('skill', 'x', 'logo.png', 2),
+      null,
+    ]);
   });
 
   it('resolves ./ and ../ against the skill root, drops query and fragment, encodes segments', () => {

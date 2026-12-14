@@ -76,7 +76,9 @@ describe('ArtifactPage (skill)', () => {
       http.get('/api/artifacts/skill/deploy-docker/file', ({ request }) => {
         const url = new URL(request.url);
         seen.push(`file ${url.searchParams.get('path')} v${url.searchParams.get('version')}`);
-        return new HttpResponse('# Old body\n', { headers: { 'content-type': 'text/plain' } });
+        return new HttpResponse('# Old body\n\n[ref](refs/a.md)\n', {
+          headers: { 'content-type': 'text/plain' },
+        });
       }),
     );
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
@@ -88,8 +90,25 @@ describe('ArtifactPage (skill)', () => {
       screen.getByRole('link', { name: 'View the current version' }).getAttribute('href'),
     ).toBe('/skills/deploy-docker');
     expect(await screen.findByRole('heading', { name: 'Old body' })).toBeTruthy();
+    // A relative link stays on the old version.
+    expect(screen.getByRole('link', { name: 'ref' }).getAttribute('href')).toBe(
+      '/skills/deploy-docker?file=refs/a.md&version=1',
+    );
     expect(seen).toContain('file SKILL.md v1');
     expect(seen).toContain('/api/artifacts/skill/deploy-docker/versions/1');
+  });
+
+  it('a relative link on the current version does not pin it', async () => {
+    signIn();
+    artifactHandlers(
+      'skill',
+      'deploy-docker',
+      artifactView({ entry: skillEntry('---\nname: deploy-docker\n---\n[ref](refs/a.md)\n') }),
+    );
+    renderWithApp(routes, { route: '/skills/deploy-docker' });
+    expect((await screen.findByRole('link', { name: 'ref' })).getAttribute('href')).toBe(
+      '/skills/deploy-docker?file=refs/a.md',
+    );
   });
 
   it('?version= equal to the current version is the current page', async () => {

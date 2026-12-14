@@ -65,9 +65,11 @@ interface BodyProps {
   slug: string;
   version: VersionView & { number: number };
   entry: ArtifactView['entry'];
+  /** An old version is viewed. */
+  old: boolean;
 }
 
-function Body({ kind, slug, version, entry }: BodyProps) {
+function Body({ kind, slug, version, entry, old }: BodyProps) {
   if (kind === 'skill') {
     return (
       <SkillFiles
@@ -76,6 +78,7 @@ function Body({ kind, slug, version, entry }: BodyProps) {
         version={version.number}
         files={version.files}
         entry={entry}
+        old={old}
       />
     );
   }
@@ -113,7 +116,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
     return (
       <div className="flex flex-col gap-6">
         <Header view={view} version={current} />
-        <Body kind={kind} slug={slug} version={current} entry={view.entry} />
+        <Body kind={kind} slug={slug} version={current} entry={view.entry} old={false} />
       </div>
     );
   }
@@ -135,7 +138,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
           {t.viewCurrent}
         </Link>
       </p>
-      <Body kind={kind} slug={slug} version={old.data} entry={null} />
+      <Body kind={kind} slug={slug} version={old.data} entry={null} old />
     </div>
   );
 }

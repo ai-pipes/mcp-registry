@@ -13,10 +13,12 @@ interface SkillFilesProps {
   files: ManifestFile[];
   /** The current version's entry file, already loaded; null for an old version. */
   entry: ArtifactView['entry'];
+  /** An old version is viewed (`?version=N` other than the current one). */
+  old: boolean;
 }
 
 /** The file tree of a version and the selected file (`?file=`, default `SKILL.md`). */
-export function SkillFiles({ kind, slug, version, files, entry }: SkillFilesProps) {
+export function SkillFiles({ kind, slug, version, files, entry, old }: SkillFilesProps) {
   const [params] = useSearchParams();
   const entryPath = ENTRY_FILE[kind];
   const sorted = sortFiles(files, entryPath);
@@ -41,6 +43,7 @@ export function SkillFiles({ kind, slug, version, files, entry }: SkillFilesProp
             slug={slug}
             version={version}
             file={file}
+            old={old}
             content={entry !== null && entry.path === file.path ? entry.content : undefined}
           />
         )}
