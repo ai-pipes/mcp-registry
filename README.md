@@ -92,7 +92,7 @@ Choose another gateway if your MCP servers are local stdio programs and you do n
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -110,7 +110,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -134,14 +134,14 @@ Paste this into Claude Code, Codex or another coding agent on the machine where 
 
 ```text
 Install mcp-registry (https://github.com/ai-pipes/mcp-registry) on this machine for me:
-run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/scripts/install.sh | sh -s -- --example deepwiki`,
+run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh -s -- --example deepwiki`,
 then tell me the sign-in link it prints and how to stop the gateway.
 ```
 
 Or run the same command yourself:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh
 ```
 
 [`scripts/install.sh`](scripts/install.sh) checks Docker, starts the [quick start](#quick-start) of the same release, waits until the gateway answers, creates an API token for `local-admin`, registers the gateway in Claude Code when the `claude` command is found (user scope; otherwise it prints the endpoint and the token for your client) and prints a one-time link to sign in to the web UI. `--example deepwiki` also adds the public [DeepWiki](https://deepwiki.com) server as an example; its questions leave your machine. Other options: `--port <port>`, `--token-name <name>`, `--no-claude` (see `--help`). Running it again keeps the data and creates a new token.
