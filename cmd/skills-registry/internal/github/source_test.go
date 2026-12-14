@@ -84,3 +84,25 @@ func TestParseSource(t *testing.T) {
 		t.Errorf("a 255-character ref: %v", err)
 	}
 }
+
+func TestCheckRecorded(t *testing.T) {
+	for _, c := range []struct {
+		repo string
+		ref  *string
+		want bool
+	}{
+		{"anthropics/skills", nil, true},
+		{"anthropics/skills", ptr("feature/x"), true},
+		{"skills", nil, false},
+		{"o/r/x", nil, false},
+		{"../..", nil, false},
+		{"o/r?x=1", nil, false},
+		{"o/r", ptr(""), false},
+		{"o/r", ptr("a/../b"), false},
+		{"o/r", ptr("a\nb"), false},
+	} {
+		if got := CheckRecorded(c.repo, c.ref); got != c.want {
+			t.Errorf("CheckRecorded(%q, %v) = %v, want %v", c.repo, c.ref, got, c.want)
+		}
+	}
+}

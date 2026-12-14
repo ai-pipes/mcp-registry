@@ -42,6 +42,8 @@ type updateSetup struct {
 	putAnswer    string // fixture of the PUT answer (default published)
 	folder       string // the skill's folder (default general; "reviewed" requires review)
 	putStatus    int
+	sourceRepo   string // the recorded source.repo (default anthropics/skills)
+	sourceRef    any    // the recorded source.ref (default null)
 }
 
 func intp(n int) *int { return &n }
@@ -136,7 +138,11 @@ func updateEnv(t *testing.T, p updateSetup) (env *Env, reg *clitest.Registry, g 
 			}
 			v["source"] = nil
 			if p.synced != nil {
-				v["source"] = map[string]any{"host": "github.com", "repo": "anthropics/skills", "path": "skills/pdf", "ref": nil, "syncedVersion": *p.synced}
+				repo := p.sourceRepo
+				if repo == "" {
+					repo = "anthropics/skills"
+				}
+				v["source"] = map[string]any{"host": "github.com", "repo": repo, "path": "skills/pdf", "ref": p.sourceRef, "syncedVersion": *p.synced}
 			}
 			clitest.JSON(w, 200, v)
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/artifacts/skill/pdf/versions/"):
@@ -326,6 +332,36 @@ func TestUpdateRefusals(t *testing.T) {
 	}
 	if code := run(env, "update"); code != 2 {
 		t.Errorf("no slug: exit %d", code)
+	}
+}
+
+// The registry's recorded source goes into GitHub API paths (with GITHUB_TOKEN): a hostile or
+// broken value is refused before any GitHub request.
+func TestUpdateRefusesAnInvalidRecordedSource(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		repo string
+		ref  any
+	}{
+		{"repo climbing out", "../../user", nil},
+		{"repo with a query", "o/r?per_page=1", nil},
+		{"repo without owner", "skills", nil},
+		{"ref climbing out", "anthropics/skills", "main/../../x"},
+		{"ref with a control character", "anthropics/skills", "ma\nin"},
+		{"empty ref", "anthropics/skills", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, reg, g, _, stderr := updateEnv(t, updateSetup{versions: map[int]files{1: filesA}, upstream: with(filesA, "n.md", "n"), sourceRepo: c.repo, sourceRef: c.ref})
+			if code := run(env, "update", "pdf"); code != 1 {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			if stderr.String() != "error: invalid source recorded for pdf\n" {
+				t.Errorf("stderr %q", stderr)
+			}
+			if len(g.Requests()) != 0 || len(puts(reg)) != 0 {
+				t.Errorf("github %+v, puts %+v", g.Requests(), puts(reg))
+			}
+		})
 	}
 }
 

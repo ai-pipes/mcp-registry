@@ -57,6 +57,25 @@ func checkRef(ref string) (*string, error) {
 	return &ref, nil
 }
 
+// CheckRecorded checks a source recorded in the registry (repo owner/name, ref nil = the default
+// branch) with the rules ParseSource applies to one a user names: the registry's answer goes into
+// GitHub API paths, with GITHUB_TOKEN. false when it would not pass.
+func CheckRecorded(repo string, ref *string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return false
+	}
+	if _, err := checkRepo(owner, name, repo); err != nil {
+		return false
+	}
+	if ref != nil {
+		if _, err := checkRef(*ref); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseSource reads owner/repo, https://github.com/owner/repo (the skill at the root) or
 // https://github.com/owner/repo/tree/<ref>/<path…> (the first segment after tree is the ref).
 // ref (--ref, nil when not given) cannot be combined with a URL that names a ref. Every refusal is

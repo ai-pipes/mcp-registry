@@ -133,6 +133,9 @@ func updateCmd(ctx context.Context, args []string, env *Env) (int, error) {
 		return 0, fmt.Errorf(`skill "%s" is archived`, slug)
 	}
 	src := view.Source
+	if !github.CheckRecorded(src.Repo, src.Ref) {
+		return 0, fmt.Errorf("invalid source recorded for %s", slug)
+	}
 	if len(p.positionals) == 2 {
 		if err := checkSource(src, p.positionals[1]); err != nil {
 			return 0, err
