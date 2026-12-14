@@ -25,6 +25,7 @@ func TestParseSource(t *testing.T) {
 		{"https://github.com/anthropics/skills/tree/main/skills/mcp-builder", nil, Target{Repo: "anthropics/skills", Ref: ptr("main"), Path: ptr("skills/mcp-builder")}},
 		{"https://github.com/o/r/tree/v2", nil, Target{Repo: "o/r", Ref: ptr("v2"), Path: ptr("")}},
 		{"https://github.com/o/r/tree/main/a%20b/c/", nil, Target{Repo: "o/r", Ref: ptr("main"), Path: ptr("a b/c")}},
+		{"o/r", ptr("feature/x..y"), Target{Repo: "o/r", Ref: ptr("feature/x..y")}},
 	}
 	for _, c := range good {
 		got, err := ParseSource(c.raw, c.ref)
@@ -64,6 +65,13 @@ func TestParseSource(t *testing.T) {
 		{"o/r", ptr("a b"), `invalid ref "a b"`},
 		{"o/r", ptr(""), `invalid ref ""`},
 		{"o/r", ptr(strings.Repeat("r", 256)), `invalid ref "` + strings.Repeat("r", 256) + `"`},
+		{"o/r", ptr(".."), `invalid ref ".."`},
+		{"o/r", ptr("."), `invalid ref "."`},
+		{"o/r", ptr("a/../b"), `invalid ref "a/../b"`},
+		{"o/r", ptr("feature/."), `invalid ref "feature/."`},
+		{"https://github.com/o/r/tree/../x", nil, `invalid ref ".."`},
+		{"https://github.com/o/r/tree/a%2F..%2Fb/x", nil, `invalid ref "a/../b"`},
+		{"https://github.com/o/r/tree/.%2Fa", nil, `invalid ref "./a"`},
 	}
 	for _, c := range bad {
 		_, err := ParseSource(c.raw, c.ref)

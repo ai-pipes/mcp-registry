@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -258,6 +259,70 @@ func TestFetchSkill(t *testing.T) {
 		}
 	})
 
+	t.Run("an extraction failing after the download leaves no temporary file", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		g := clitest.NewGitHub(t)
+		g.AddRepo("o/r", "main")
+		g.AddCommit("o/r", "main", sha, []byte("not a tarball"))
+		c := NewClient(g.URL, "", userAgent, g.Client())
+		if _, err := FetchSkill(ctx, c, Target{Repo: "o/r", Path: ptr("")}, "", maxLimits); err == nil || !strings.HasPrefix(err.Error(), "invalid tarball: ") {
+			t.Fatalf("err = %v", err)
+		}
+		if _, err := FetchSkills(ctx, c, Target{Repo: "o/r"}, []string{"x"}, maxLimits); err == nil || !strings.HasPrefix(err.Error(), "invalid tarball: ") {
+			t.Fatalf("err = %v", err)
+		}
+		if g.TarballRequests() != 2 {
+			t.Fatalf("%d downloads", g.TarballRequests())
+		}
+		if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
+			t.Fatalf("left behind: %q", left)
+		}
+	})
+
+	// main cancels the context on Ctrl-C (signal.NotifyContext): a download in progress stops
+	// and its temporary file is removed. The context is cancelled once the first bytes of the
+	// tarball have been read, so the cancellation lands inside the copy to the temporary file.
+	t.Run("a cancelled download stops and leaves no temporary file", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Path, "/tarball/") {
+				_, _ = w.Write([]byte(sha))
+				return
+			}
+			w.Header().Set("Content-Length", "1000000")
+			_, _ = w.Write([]byte("0123456789"))
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { close(release) }) // runs first: the handler returns before Close waits
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		hc := srv.Client()
+		base := hc.Transport
+		hc.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			res, err := base.RoundTrip(r)
+			if err == nil && strings.Contains(r.URL.Path, "/tarball/") {
+				res.Body = &cancelOnRead{ReadCloser: res.Body, cancel: cancel}
+			}
+			return res, err
+		})
+		c := NewClient(srv.URL, "", userAgent, hc)
+		_, err := FetchSkill(cctx, c, Target{Repo: "o/r", Ref: ptr("main"), Path: ptr("")}, "", maxLimits)
+		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "invalid tarball: ") {
+			t.Fatalf("err = %v", err)
+		}
+		if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
+			t.Fatalf("left behind: %q", left)
+		}
+	})
+
 	t.Run("no temporary directory", func(t *testing.T) {
 		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		_, c := fakeGitHub(t, anthropics)
@@ -346,4 +411,22 @@ func TestFetchSkillSkipsPathsTheRegistryWouldChange(t *testing.T) {
 	if !slices.Equal(skipped, want) {
 		t.Fatalf("skipped = %q", skipped)
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// cancelOnRead cancels a context once some bytes have been read.
+type cancelOnRead struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnRead) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	if n > 0 {
+		c.cancel()
+	}
+	return n, err
 }

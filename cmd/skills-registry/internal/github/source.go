@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -46,8 +47,11 @@ func checkRepo(owner, name, raw string) (string, error) {
 	return repo, nil
 }
 
+// checkRef accepts a ref of 1 to 255 code points without control characters, spaces or a
+// "/"-separated segment equal to "." or "..".
 func checkRef(ref string) (*string, error) {
-	if ref == "" || utf8.RuneCountInString(ref) > 255 || hasControl(ref) {
+	dots := slices.ContainsFunc(strings.Split(ref, "/"), func(s string) bool { return s == "." || s == ".." })
+	if ref == "" || utf8.RuneCountInString(ref) > 255 || hasControl(ref) || dots {
 		return nil, usage.Errorf(`invalid ref "%s"`, ref)
 	}
 	return &ref, nil
