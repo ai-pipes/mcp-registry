@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"net/http"
 )
@@ -13,9 +14,27 @@ type Env struct {
 	// stdin.
 	ReadSecret func(prompt string) (string, error)
 	Getenv     func(key string) string
-	Home, Cwd  string
-	GOOS       string
+	// Home and Cwd are empty when the process cannot tell them: read them through homeDir and
+	// workDir, so that only a command that needs one fails (--version and help never do).
+	Home, Cwd string
+	GOOS      string
 	// HTTP is the client for the registry and GitHub (tests: httptest fakes).
 	HTTP    *http.Client
 	Version string
+}
+
+// homeDir is Home, or an error when the process could not tell it.
+func (e *Env) homeDir() (string, error) {
+	if e.Home == "" {
+		return "", errors.New("cannot find the home directory (set HOME)")
+	}
+	return e.Home, nil
+}
+
+// workDir is Cwd, or an error when the process could not tell it.
+func (e *Env) workDir() (string, error) {
+	if e.Cwd == "" {
+		return "", errors.New("cannot find the current directory")
+	}
+	return e.Cwd, nil
 }

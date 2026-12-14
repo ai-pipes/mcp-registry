@@ -58,6 +58,20 @@ func TestRunVersion(t *testing.T) {
 	}
 }
 
+func TestVersionAndHelpNeedNoHomeOrCwd(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"--help"}, {"nope"}} {
+		env, _, _ := newTestEnv(t, nil)
+		env.Home, env.Cwd = "", ""
+		want := 0
+		if args[0] == "nope" {
+			want = 2
+		}
+		if code := Run(context.Background(), args, env); code != want {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+}
+
 // withCommand registers a command for one test.
 func withCommand(t *testing.T, name string, c command) {
 	t.Helper()

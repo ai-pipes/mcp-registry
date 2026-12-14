@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -114,19 +115,31 @@ func eeDeps(deps []string) []string {
 // the enterprise edition, whatever its imports go through (cli-no-server is the lint's view of the
 // same rule; the lint cannot forbid internal/kernel, a common component, so this test is what
 // catches it).
+// It is judged for the host and for Windows and macOS, which the CLI is shipped for too (a file
+// with a build constraint could import something only there).
 func TestCLIBinaryLinksNoServer(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "./cmd/skills-registry")
-	cmd.Dir = repoRoot
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list -deps ./cmd/skills-registry: %v", err)
-	}
-	deps := strings.Fields(string(out))
-	if !slices.Contains(deps, "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli") {
-		t.Fatal("go list did not report cmd/skills-registry/internal/cli: the check would pass vacuously")
-	}
-	if bad := serverDeps(deps); len(bad) != 0 {
-		t.Fatalf("the client CLI links the server: %v", bad)
+	for _, goos := range []string{"", "windows", "darwin"} {
+		t.Run("GOOS="+goos, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-deps", "./cmd/skills-registry")
+			cmd.Dir = repoRoot
+			if goos != "" {
+				cmd.Env = append(os.Environ(), "GOOS="+goos)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("go list -deps ./cmd/skills-registry: %v", err)
+			}
+			deps := strings.Fields(string(out))
+			if !slices.Contains(deps, "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli") {
+				t.Fatal("go list did not report cmd/skills-registry/internal/cli: the check would pass vacuously")
+			}
+			if goos == "windows" && !slices.Contains(deps, "golang.org/x/sys/windows") {
+				t.Fatal("go list did not report golang.org/x/sys/windows: GOOS was not applied")
+			}
+			if bad := serverDeps(deps); len(bad) != 0 {
+				t.Fatalf("the client CLI links the server: %v", bad)
+			}
+		})
 	}
 }
 

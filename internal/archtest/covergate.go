@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,8 +125,10 @@ func moduleGateProblems(modulesDir, listName string, gated []string, exempt map[
 
 // CLIGateProblems compares the directories under dir (cmd/skills-registry/internal) with the
 // gated list: a directory neither in gated nor in exempt (with a reason) is a package the gate
-// would silently skip, and a gated package without a directory dropped out. One line per problem,
-// sorted.
+// would silently skip, and a gated package without a directory dropped out. A gated package must
+// be flat: a package nested in it (a subdirectory with Go files, testdata aside) would be summed
+// into its parent's key cli/<pkg> by packageKey and never judged on its own, so it is a problem
+// too (move it up to cmd/skills-registry/internal/<name>). One line per problem, sorted.
 func CLIGateProblems(dir string, gated []string, exempt map[string]string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -149,10 +152,45 @@ func CLIGateProblems(dir string, gated []string, exempt map[string]string) []str
 	for _, p := range gated {
 		if st, err := os.Stat(filepath.Join(dir, p)); err != nil || !st.IsDir() {
 			out = append(out, fmt.Sprintf("gated package directory %s is missing", filepath.Join(dir, p)))
+			continue
 		}
+		out = append(out, nestedPackages(dir, p)...)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nestedPackages names every directory below dir/pkg (testdata trees aside) that holds Go files.
+func nestedPackages(dir, pkg string) []string {
+	var out []string
+	root := filepath.Join(dir, pkg)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == "testdata" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || filepath.Dir(path) == root || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, filepath.Dir(path))
+		out = append(out, fmt.Sprintf("package cli/%s is nested in a gated package of the client CLI: its coverage would count as cli/%s's (move it up to %s)", filepath.ToSlash(rel), pkg, filepath.Join(dir, filepath.Base(rel))))
+		return filepath.SkipDir
+	})
+	if err != nil {
+		out = append(out, fmt.Sprintf("cannot read %s: %v", root, err))
+	}
+	return out
+}
+
+// cliKeyCollisions refuses a server module named cli: its keys cli/<layer> would be the client
+// CLI's cli/<pkg>.
+func cliKeyCollisions(gatedModules []string) []string {
+	if slices.Contains(gatedModules, "cli") {
+		return []string{`module "cli" in GatedModules collides with the client CLI's coverage keys cli/<pkg>: rename the module`}
+	}
+	return nil
 }
 
 // ExpectedPackages lists "<module>/<layer>" for every gated package of the core and
@@ -164,6 +202,7 @@ func ExpectedPackages(root string) ([]string, error) {
 	p := ModuleGateProblems(filepath.Join(root, "internal", "modules"), GatedModules, GateExemptions)
 	p = append(p, EEModuleGateProblems(filepath.Join(root, "ee", "modules"), GatedEEModules, eeExemptions())...)
 	p = append(p, CLIGateProblems(filepath.Join(root, cliDir), GatedCLIPackages, CLIGateExemptions)...)
+	p = append(p, cliKeyCollisions(GatedModules)...)
 	if len(p) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(p, "; "))
 	}

@@ -56,3 +56,22 @@ func TestNewTestEnvTouchesNothingReal(t *testing.T) {
 		t.Fatal("ReadSecret must fail")
 	}
 }
+
+// main leaves Home or Cwd empty when the process cannot tell them; only a command that needs one
+// fails, through homeDir or workDir.
+func TestHomeAndWorkDirFailOnlyWhenAsked(t *testing.T) {
+	env, _, _ := newTestEnv(t, nil)
+	if h, err := env.homeDir(); err != nil || h != env.Home {
+		t.Fatalf("homeDir = %q, %v", h, err)
+	}
+	if c, err := env.workDir(); err != nil || c != env.Cwd {
+		t.Fatalf("workDir = %q, %v", c, err)
+	}
+	env.Home, env.Cwd = "", ""
+	if _, err := env.homeDir(); err == nil || err.Error() != "cannot find the home directory (set HOME)" {
+		t.Fatalf("homeDir err = %v", err)
+	}
+	if _, err := env.workDir(); err == nil || err.Error() != "cannot find the current directory" {
+		t.Fatalf("workDir err = %v", err)
+	}
+}

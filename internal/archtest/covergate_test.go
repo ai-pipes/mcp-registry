@@ -319,3 +319,22 @@ func TestPackageKeyMapsTheCLI(t *testing.T) {
 		}
 	}
 }
+
+// A package nested under a gated CLI package would be summed into its parent's key (cli/<pkg>)
+// and never judged on its own.
+func TestCLINestedPackagesAreProblems(t *testing.T) {
+	p := CLIGateProblems("testdata/gate-cli-nested/cmd/skills-registry/internal", []string{"cli", "usage"}, nil)
+	if len(p) != 1 || !strings.Contains(p[0], "cli/sub") {
+		t.Fatalf("problems = %v, want one naming cli/sub", p)
+	}
+}
+
+// A server module named cli would share the client CLI's keys (cli/<layer> against cli/<pkg>).
+func TestAModuleNamedCLIIsAProblem(t *testing.T) {
+	if p := cliKeyCollisions([]string{"catalog", "cli"}); len(p) != 1 || !strings.Contains(p[0], `module "cli"`) {
+		t.Fatalf("problems = %v", p)
+	}
+	if p := cliKeyCollisions(GatedModules); len(p) != 0 {
+		t.Fatalf("problems of the real list: %v", p)
+	}
+}

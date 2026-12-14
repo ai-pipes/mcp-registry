@@ -37,6 +37,30 @@ func TestParseArgs(t *testing.T) {
 		{name: "a short bool", args: []string{"-g"}, max: 0, want: parsed{bools: map[string]bool{"global": true}}},
 		{name: "-- ends options", args: []string{"--", "-g"}, min: 1, max: 1, want: parsed{positionals: []string{"-g"}}},
 		{name: "a lone dash is a positional", args: []string{"-"}, max: 1, want: parsed{positionals: []string{"-"}}},
+		// Short options as node:util parseArgs reads them: booleans group, the first string or
+		// multi option takes the rest of the argument as its value, else the next argument.
+		{
+			name: "a grouped bool and a short with the next value", args: []string{"-ga", "x"}, max: 0,
+			want: parsed{bools: map[string]bool{"global": true}, multi: map[string][]string{"agent": {"x"}}},
+		},
+		{name: "an inline short value", args: []string{"-ax"}, max: 0, want: parsed{multi: map[string][]string{"agent": {"x"}}}},
+		{name: "a short value takes the rest of the group", args: []string{"-agx"}, max: 0, want: parsed{multi: map[string][]string{"agent": {"gx"}}}},
+		{name: "an inline short value may start with a dash", args: []string{"-a-x"}, max: 0, want: parsed{multi: map[string][]string{"agent": {"-x"}}}},
+		{name: "an unknown short in a group", args: []string{"-gx"}, max: -1, err: `unknown option "-x"`},
+		{name: "= in a short group is an unknown short", args: []string{"-g=1"}, max: -1, err: `unknown option "-="`},
+		{name: "an unknown multibyte short", args: []string{"-é"}, max: -1, err: `unknown option "-é"`},
+		{name: "a grouped short needing a value at the end", args: []string{"-ga"}, max: -1, err: `option "-a" needs a value`},
+		// A separate value that looks like an option is refused (node:util's text); inline it.
+		{name: "an inline long value may start with a dash", args: []string{"--dir=-x"}, max: 0, want: parsed{strings: map[string]string{"dir": "-x"}}},
+		{name: "a lone dash is a value", args: []string{"--dir", "-"}, max: 0, want: parsed{strings: map[string]string{"dir": "-"}}},
+		{
+			name: "an ambiguous long value", args: []string{"--dir", "-x"}, max: -1,
+			err: "Option '--dir' argument is ambiguous.\nDid you forget to specify the option argument for '--dir'?\nTo specify an option argument starting with a dash use '--dir=-XYZ'.",
+		},
+		{
+			name: "an ambiguous short value", args: []string{"-a", "-g"}, max: -1,
+			err: "Option '-a' argument is ambiguous.\nDid you forget to specify the option argument for '-a'?\nTo specify an option argument starting with a dash use '--agent=-XYZ' or '-a-XYZ'.",
+		},
 		{name: "unknown long option", args: []string{"--x"}, max: -1, err: `unknown option "--x"`},
 		{name: "unknown short option", args: []string{"-x"}, max: -1, err: `unknown option "-x"`},
 		{name: "unknown inline option", args: []string{"--x=1"}, max: -1, err: `unknown option "--x"`},
