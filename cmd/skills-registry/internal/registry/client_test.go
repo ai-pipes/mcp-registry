@@ -218,6 +218,23 @@ func TestClientErrors(t *testing.T) {
 			t.Fatalf("err = %+v", e)
 		}
 	})
+	t.Run("an answer over 16 MiB", func(t *testing.T) {
+		// valid JSON, but bigger than the client reads
+		_, err := answer(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("[" + strings.Repeat(" ", 16<<20) + "]"))
+		})
+		if e := asError(t, err); e.Status != 200 || e.Code != "bad_response" || e.Message != "the registry's answer exceeds 16777216 bytes" {
+			t.Fatalf("err = %+v", e)
+		}
+	})
+	t.Run("an answer of exactly 16 MiB", func(t *testing.T) {
+		_, err := answer(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("[" + strings.Repeat(" ", 16<<20-2) + "]"))
+		})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	t.Run("wrong shape", func(t *testing.T) {
 		_, err := answer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"slug":"x"}`)) })
 		if e := asError(t, err); e.Code != "bad_response" {

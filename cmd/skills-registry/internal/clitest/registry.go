@@ -136,8 +136,8 @@ func FixtureList(t *testing.T, name string) []map[string]any {
 	return v
 }
 
-// Dir is the directory of the fixtures.
-func Dir() string {
+// dir is the directory of the fixtures.
+func dir() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "testdata")
 }
@@ -147,7 +147,7 @@ func readFixture(t *testing.T, name string, v any) {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		t.Fatalf("clitest: invalid fixture name %q", name)
 	}
-	b, err := os.ReadFile(filepath.Join(Dir(), name+".json")) //nolint:gosec // G304: the name is checked above and the directory is fixed
+	b, err := os.ReadFile(filepath.Join(dir(), name+".json")) //nolint:gosec // G304: the name is checked above and the directory is fixed
 	if err != nil {
 		t.Fatalf("clitest: fixture %s: %v", name, err)
 	}

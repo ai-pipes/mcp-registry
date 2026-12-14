@@ -123,7 +123,7 @@ func TestLoadConnection(t *testing.T) {
 	})
 
 	t.Run("invalid files", func(t *testing.T) {
-		for _, text := range []string{"{", `{"url":1,"token":"sk_t"}`, `{"url":"https://r.example"}`, `{"token":"sk_t"}`, `[]`, `null`} {
+		for _, text := range []string{"{", `{"url":1,"token":"sk_t"}`, `{"url":"https://r.example"}`, `{"token":"sk_t"}`, `[]`, `null`, `{"URL":"https://r.example","Token":"sk_t"}`, `{"Url":"https://r.example","token":"sk_t"}`, `{"url":null,"token":"sk_t"}`} {
 			env, _, _ := newTestEnv(t, nil)
 			dir := filepath.Join(env.Home, ".config", "skills-registry")
 			if err := os.MkdirAll(dir, 0o700); err != nil {

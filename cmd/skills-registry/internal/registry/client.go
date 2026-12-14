@@ -90,7 +90,11 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 		return err
 	}
 	defer func() { _ = res.Body.Close() }() // read to the end or abandoned: nothing to report
-	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	if len(raw) > maxBody {
+		return &Error{Status: res.StatusCode, Code: "bad_response", Message: fmt.Sprintf("the registry's answer exceeds %d bytes", maxBody), URL: c.base}
+	}
+	if err != nil || json.Unmarshal(raw, out) != nil {
 		return c.badResponse(res.StatusCode)
 	}
 	return nil
@@ -127,6 +131,10 @@ func (c *Client) unreachable(err error) *Error {
 func (c *Client) badResponse(status int) *Error {
 	return &Error{Status: status, Code: "bad_response", Message: "unexpected response from the registry", URL: c.base}
 }
+
+// maxBody bounds what is read of a successful answer: far above any list or manifest the
+// registry sends, it keeps a broken or hostile server from filling memory.
+const maxBody = 16 << 20
 
 // maxErrorBody bounds what is read of an error answer.
 const maxErrorBody = 1 << 20

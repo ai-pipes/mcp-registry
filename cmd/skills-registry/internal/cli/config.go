@@ -57,11 +57,30 @@ func loadConnection(env *Env) (*Connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	var file struct{ URL, Token *string }
-	if json.Unmarshal(b, &file) != nil || file.URL == nil || file.Token == nil {
+	c, ok := parseConfig(b)
+	if !ok {
 		return nil, fmt.Errorf("invalid config file %s; run login again", path)
 	}
-	return &Connection{URL: *file.URL, Token: *file.Token}, nil
+	return c, nil
+}
+
+// parseConfig reads the keys url and token, both strings, as the TypeScript CLI's schema does.
+// encoding/json matches field names (tags included) ignoring case, so the object is read as a map
+// and only the exact keys count: {"URL": …} is not a config file.
+func parseConfig(b []byte) (*Connection, bool) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return nil, false
+	}
+	var file struct {
+		URL   *string `json:"url"`
+		Token *string `json:"token"`
+	}
+	if json.Unmarshal(raw["url"], &file.URL) != nil || json.Unmarshal(raw["token"], &file.Token) != nil ||
+		file.URL == nil || file.Token == nil {
+		return nil, false
+	}
+	return &Connection{URL: *file.URL, Token: *file.Token}, true
 }
 
 // saveConnection writes the config as the TypeScript CLI did (2-space JSON and a newline):
