@@ -16,6 +16,7 @@ import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
+import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
@@ -49,7 +50,9 @@ export const routes: RouteObject[] = [
               { index: true, element: <Navigate to="/catalog" replace /> },
               { path: 'catalog', element: <CatalogPage /> },
               { path: 'skills', element: <ArtifactListPage kind="skill" /> },
+              { path: 'skills/new', element: <EditorPage /> },
               { path: 'skills/:slug', element: <ArtifactPage kind="skill" /> },
+              { path: 'skills/:slug/edit', element: <EditorPage /> },
               { path: 'skills/:slug/history', element: <HistoryPage kind="skill" /> },
               { path: 'skills/:slug/diff', element: <DiffPage kind="skill" /> },
               { path: 'subagents', element: <ArtifactListPage kind="subagent" /> },
