@@ -9,6 +9,6 @@ const Built = false
 
 // NewLocal returns an embedder that is never ready: every call answers ErrNotBuilt. The binary
 // works without native libraries, with text search only.
-func NewLocal(Options) *Embedder {
-	return newEmbedder(func(context.Context) (Backend, error) { return Backend{}, ErrNotBuilt })
+func NewLocal(opts Options) *Embedder {
+	return newEmbedderWith(func(context.Context) (Backend, error) { return Backend{}, ErrNotBuilt }, opts)
 }

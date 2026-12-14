@@ -1,5 +1,7 @@
 package onnx
 
+import "time"
+
 // DefaultLibraryPath is where the image puts the ONNX Runtime library (the file from the npm package
 // onnxruntime-node@1.30.0). The image task owns the real location; this is the agreed default.
 // It is a variable only so that a development build can point it elsewhere without a new setting:
@@ -15,6 +17,12 @@ type Options struct {
 	ModelDir string
 	// LibraryPath is the ONNX Runtime shared library; empty means DefaultLibraryPath.
 	LibraryPath string
+	// Concurrency is the most texts embedded at once on the one session (EMBED_CONCURRENCY); below
+	// 1 means 1. Above 1, one slot is kept for search queries (see slots).
+	Concurrency int
+	// OnWait, when set, is told how long each run waited for its slot, by lane (LaneQuery,
+	// LanePassage). It must not block.
+	OnWait func(lane string, d time.Duration)
 }
 
 func (o Options) withDefaults() Options {

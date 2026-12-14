@@ -21,7 +21,16 @@ type Metrics interface {
 	// LeaseHeld reports whether this process holds the lease name (a fixed name such as "leader",
 	// never a value a person or an agent chose).
 	LeaseHeld(name string, held bool)
+	// EmbedWait observes how long one text waited for a run slot of the local embedder before its
+	// run started; lane is EmbedLaneQuery or EmbedLanePassage.
+	EmbedWait(lane string, d time.Duration)
 }
+
+// The values of EmbedWait's label: a search query, or a document being indexed.
+const (
+	EmbedLaneQuery   = "query"
+	EmbedLanePassage = "passage"
+)
 
 // The values of LimiterHit's label. They are stable within 2.x (the metric names and labels are
 // part of the stable surface): add new ones, never rename.
@@ -62,3 +71,4 @@ func (noMetrics) UpstreamError(string, string)               {}
 func (noMetrics) LimiterHit(string)                          {}
 func (noMetrics) CallLogWriteFailed()                        {}
 func (noMetrics) LeaseHeld(string, bool)                     {}
+func (noMetrics) EmbedWait(string, time.Duration)            {}
