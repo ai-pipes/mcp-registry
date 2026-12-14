@@ -222,5 +222,7 @@ func compactJSON(t *testing.T, raw json.RawMessage) string {
 // them as newWirings does.
 func gatewayOver(rt Runtime, id identityWiring, cat catalogWiring, con connectionsWiring) gatewayWiring {
 	art := newArtifactsWiring(rt, id)
-	return newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, art), art)
+	srch := newSearchWiring(rt, cat, art)
+	art.bindSearch(srch)
+	return newGatewayWiring(rt, id, cat, con, srch, art)
 }
