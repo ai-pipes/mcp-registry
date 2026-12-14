@@ -64,7 +64,10 @@ function Review({ artifact, pending, onError }: BodyProps) {
   const { canReview, isAdmin, folderActive } = useFolderRights(artifact.folder.slug);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
-  const diff = useDiff(artifact.kind, artifact.slug, artifact.version ?? 0, 'pending');
+  // Keyed by the pending version: the diff shown is the one of the versionId sent.
+  const diff = useDiff(artifact.kind, artifact.slug, artifact.version ?? 0, 'pending', {
+    pendingId: pending.id,
+  });
   // Approve decides on the diff on screen: while it loads, refetches or failed there is none.
   // Reject needs no diff: rejecting what one could not see is safe, approving it is not.
   const diffShown = diff.data !== undefined && !diff.isFetching;

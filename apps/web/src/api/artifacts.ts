@@ -65,8 +65,17 @@ export const artifactKeys = {
   file: (kind: ArtifactKind, slug: string, path: string, version: number | undefined) =>
     ['artifacts', kind, slug, 'file', path, version ?? null] as const,
   history: (kind: ArtifactKind, slug: string) => ['artifacts', kind, slug, 'history'] as const,
-  diff: (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
-    ['artifacts', kind, slug, 'diff', from, to] as const,
+  /**
+   * `pendingId` names the pending version a `to=pending` diff is read for: a replaced pending
+   * version then never answers from the cache for its successor.
+   */
+  diff: (
+    kind: ArtifactKind,
+    slug: string,
+    from: number,
+    to: number | 'pending',
+    pendingId?: string,
+  ) => ['artifacts', kind, slug, 'diff', from, to, pendingId ?? null] as const,
   folders: ['folders'] as const,
   folderList: (status: ListStatus) => ['folders', status] as const,
   reviews: ['reviews'] as const,
@@ -128,10 +137,10 @@ export const useDiff = (
   slug: string,
   from: number,
   to: number | 'pending',
-  { enabled = true }: Enabled = {},
+  { enabled = true, pendingId }: Enabled & { pendingId?: string | undefined } = {},
 ) =>
   useQuery({
-    queryKey: artifactKeys.diff(kind, slug, from, to),
+    queryKey: artifactKeys.diff(kind, slug, from, to, pendingId),
     enabled,
     queryFn: () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
   });

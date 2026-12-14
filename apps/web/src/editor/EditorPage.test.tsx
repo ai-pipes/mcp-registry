@@ -1,6 +1,6 @@
 import type { ArtifactView, FileDiff, FolderView, VersionView } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { HttpResponse, http } from 'msw';
+import { HttpResponse, delay, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { strings } from '@/strings.ts';
@@ -52,6 +52,15 @@ function common(view: () => ArtifactView) {
     http.get(VIEW_URL, () => HttpResponse.json(view())),
   );
 }
+
+/** The diff from 0 of a pending `SKILL.md` holding one line. */
+const addedSkill = (text: string): FileDiff[] => [
+  {
+    path: 'SKILL.md',
+    status: 'added',
+    patch: `--- SKILL.md\n+++ SKILL.md\n@@ -0,0 +1,1 @@\n+${text}\n`,
+  },
+];
 
 const save = () => screen.getByRole('button', { name: 'Save' });
 
@@ -375,6 +384,48 @@ describe('EditorPage: editing', () => {
     expect(await screen.findByText('Submitted for review')).toBeTruthy();
     expect(sent[0]!.fields).toEqual({ baseVersion: '0', keep: '[]' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': '# Pending\nmore\n' });
+  });
+
+  it('a cached diff of an older pending version is not where a never-published skill starts', async () => {
+    signIn();
+    const p1 = versionView({
+      id: '00000000-0000-4000-8000-000000000301',
+      number: null,
+      state: 'pending',
+      publishedAt: null,
+    });
+    const p2 = versionView({
+      id: '00000000-0000-4000-8000-000000000302',
+      number: null,
+      state: 'pending',
+      publishedAt: null,
+    });
+    let current = p1;
+    let diffDelay = 0;
+    setupEdit(() =>
+      artifactView({
+        version: null,
+        current: null,
+        entry: null,
+        hasPending: true,
+        pending: current,
+      }),
+    );
+    server.use(
+      http.get(`${VIEW_URL}/diff`, async () => {
+        const body = addedSkill(current === p1 ? '# One' : '# Two');
+        await delay(diffDelay);
+        return HttpResponse.json(body);
+      }),
+    );
+    // "View changes" caches the diff of P1; then P2 replaces it and its diff is slow to arrive.
+    const { router } = renderWithApp(routes, { route: `/skills/${SLUG}/diff?from=0&to=pending` });
+    expect(await screen.findByText('# One')).toBeTruthy();
+    current = p2;
+    diffDelay = 200;
+    await act(() => router.navigate(EDIT));
+    const view = await findEditor();
+    expect(view.state.doc.toString()).toBe('# Two\n');
   });
 
   it('the re-upload notice can be dismissed', async () => {

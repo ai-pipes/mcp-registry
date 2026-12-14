@@ -31,7 +31,11 @@ export function useEditableArtifact(
     view?.status === 'archived' || (rights.folder !== undefined && !rights.folderActive);
   const editable = view !== undefined && !archived && rights.canPublish;
   const fromPending = !hasDraft && view?.version === null && view.pending !== null;
-  const pendingDiff = useDiff(kind, slug, 0, 'pending', { enabled: editable && fromPending });
+  // Keyed by the pending version: the diff of one it replaced never stands in from the cache.
+  const pendingDiff = useDiff(kind, slug, 0, 'pending', {
+    enabled: editable && fromPending,
+    pendingId: view?.pending?.id,
+  });
 
   let blocked: ReactNode = null;
   if (artifact.isError) {
