@@ -1,0 +1,28 @@
+[
+  {
+    "slug": "general",
+    "name": "General",
+    "description": "Everything without a team",
+    "status": "active",
+    "review": "none",
+    "canPublish": true,
+    "canReview": false,
+    "counts": {
+      "skill": { "active": 3, "archived": 0 },
+      "subagent": { "active": 1, "archived": 0 }
+    }
+  },
+  {
+    "slug": "reviewed",
+    "name": "Reviewed",
+    "description": "Changes wait for a reviewer",
+    "status": "active",
+    "review": "required",
+    "canPublish": true,
+    "canReview": false,
+    "counts": {
+      "skill": { "active": 0, "archived": 0 },
+      "subagent": { "active": 0, "archived": 0 }
+    }
+  }
+]

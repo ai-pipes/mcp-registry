@@ -8,19 +8,30 @@ import (
 	"testing"
 )
 
-// TestNoBinaryLinksTestSupport pins that the server binaries never depend on test-support
-// packages (the test identity provider, the Postgres test helper, the contract checker): once the identity module is
-// wired into cmd/..., an import of one from non-test code would ship it.
+// TestNoBinaryLinksTestSupport pins that the binaries never depend on test-support packages (the
+// test identity provider, the Postgres test helper, the contract checker, the client CLI's fakes):
+// an import of one from non-test code would ship it. It judges the main packages under cmd/ (a
+// new binary is covered by itself), not every package there: the CLI's test support lives under
+// cmd/ too.
 func TestNoBinaryLinksTestSupport(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "./cmd/...")
-	cmd.Dir = repoRoot
-	out, err := cmd.Output()
+	list := exec.Command("go", "list", "-f", "{{if eq .Name \"main\"}}{{.ImportPath}}{{end}}", "./cmd/...")
+	list.Dir = repoRoot
+	out, err := list.Output()
 	if err != nil {
-		t.Fatalf("go list -deps ./cmd/...: %v", err)
+		t.Fatalf("go list ./cmd/...: %v", err)
+	}
+	mains := strings.Fields(string(out))
+	cmd := exec.Command("go", append([]string{"list", "-deps"}, mains...)...)
+	cmd.Dir = repoRoot
+	out, err = cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps %v: %v", mains, err)
 	}
 	deps := strings.Fields(string(out))
-	if !slices.ContainsFunc(deps, func(d string) bool { return strings.HasSuffix(d, "/cmd/mcp-registry") }) {
-		t.Fatal("go list did not report cmd/mcp-registry: the check would pass vacuously")
+	for _, want := range []string{"/cmd/mcp-registry", "/cmd/skills-registry/internal/cli"} {
+		if !slices.ContainsFunc(deps, func(d string) bool { return strings.HasSuffix(d, want) }) {
+			t.Fatalf("go list did not report %s: the check would pass vacuously", want)
+		}
 	}
 	if bad := testSupportDeps(deps); len(bad) != 0 {
 		t.Fatalf("a binary under cmd/ depends on test-support packages: %v", bad)
@@ -34,9 +45,10 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 		"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra/oidctest",
 		"github.com/ai-pipes/mcp-registry/internal/platform/pgtest",
 		"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest",
+		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest",
 	}
-	if bad := testSupportDeps(deps); len(bad) != 3 {
-		t.Fatalf("found %v, want the three test-support packages", bad)
+	if bad := testSupportDeps(deps); len(bad) != 4 {
+		t.Fatalf("found %v, want the four test-support packages", bad)
 	}
 	if bad := testSupportDeps(deps[:2]); len(bad) != 0 {
 		t.Fatalf("found %v in a clean list", bad)
@@ -46,8 +58,10 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 func testSupportDeps(deps []string) []string {
 	var bad []string
 	for _, d := range deps {
-		if strings.HasSuffix(d, "/oidctest") || strings.HasSuffix(d, "/pgtest") || strings.HasSuffix(d, "/schematest") {
-			bad = append(bad, d)
+		for _, suffix := range []string{"/oidctest", "/pgtest", "/schematest", "/clitest"} {
+			if strings.HasSuffix(d, suffix) {
+				bad = append(bad, d)
+			}
 		}
 	}
 	return bad

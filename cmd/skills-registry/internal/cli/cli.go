@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
@@ -51,7 +53,12 @@ environment:
 type command func(ctx context.Context, args []string, env *Env) (int, error)
 
 // commands are the subcommands by name.
-var commands = map[string]command{}
+var commands = map[string]command{
+	"login":  loginCmd,
+	"logout": logoutCmd,
+	"list":   listCmd,
+	"search": searchCmd,
+}
 
 // Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation.
 func Run(ctx context.Context, args []string, env *Env) int {
@@ -75,7 +82,8 @@ func Run(ctx context.Context, args []string, env *Env) int {
 }
 
 // report prints a command's error and gives its exit code: a usage error with the usage (2), any
-// other error made terminal-safe, since it may carry server or GitHub text (1).
+// other error made terminal-safe, since it may carry server or GitHub text (1). A registry's 401
+// (an old or revoked token, e.g. after the cutover) adds a hint to log in again to that server.
 func report(env *Env, err error) int {
 	var u *usage.Error
 	if errors.As(err, &u) {
@@ -83,5 +91,9 @@ func report(env *Env, err error) int {
 		return 2
 	}
 	_, _ = fmt.Fprintf(env.Stderr, "error: %s\n", safe(err.Error()))
+	var re *registry.Error
+	if errors.As(err, &re) && re.Status == http.StatusUnauthorized {
+		_, _ = fmt.Fprintf(env.Stderr, "hint: run skills-registry login %s again with a token from this server\n", safe(re.URL))
+	}
 	return 1
 }
