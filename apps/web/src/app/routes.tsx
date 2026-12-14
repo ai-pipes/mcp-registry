@@ -19,6 +19,7 @@ import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
+import { SubagentEditorPage } from '@/subagents/SubagentEditorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { strings } from '@/strings.ts';
 import { Layout } from './Layout.tsx';
@@ -56,7 +57,9 @@ export const routes: RouteObject[] = [
               { path: 'skills/:slug/history', element: <HistoryPage kind="skill" /> },
               { path: 'skills/:slug/diff', element: <DiffPage kind="skill" /> },
               { path: 'subagents', element: <ArtifactListPage kind="subagent" /> },
+              { path: 'subagents/new', element: <SubagentEditorPage /> },
               { path: 'subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+              { path: 'subagents/:slug/edit', element: <SubagentEditorPage /> },
               { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
               { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
               { path: 'connections', element: <ConnectionsPage /> },

@@ -1,31 +1,20 @@
 import type { ArtifactView, FolderView, ManifestFile } from '@mcp/contracts';
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { fileUrl, useArtifactText, useFolders, useVersion } from '@/api/artifacts.ts';
+import { useParams } from 'react-router';
+import { fileUrl, useArtifactText, useVersion } from '@/api/artifacts.ts';
 import { api } from '@/api/client.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { artifactUrl, ENTRY_FILE } from '@/artifacts/kinds.ts';
-import { usePublishableFolders } from '@/artifacts/rights.ts';
+import { ENTRY_FILE } from '@/artifacts/kinds.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
 import { strings } from '@/strings.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { ConflictCard } from './ConflictCard.tsx';
+import { NewArtifactFields, Notice, SaveForm } from './EditorParts.tsx';
 import { draftKey, loadDraft, type Draft, type DraftFile } from './draft.ts';
-import { useEditableArtifact } from './editableArtifact.tsx';
+import { useEditableArtifact, useNewArtifact } from './editableArtifact.tsx';
 import { FilesPanel } from './FilesPanel.tsx';
 import { filesFromPendingDiff } from './pendingFiles.ts';
 import { useArtifactSave, type Conflict } from './saveOutcome.ts';
@@ -33,7 +22,6 @@ import { useEditorDraft } from './useEditorDraft.ts';
 
 const KIND = 'skill';
 const ENTRY = ENTRY_FILE[KIND];
-const MAX_MESSAGE = 2000;
 const t = strings.editor;
 
 const encoder = new TextEncoder();
@@ -242,7 +230,6 @@ function SkillEditor({
   }
 
   const current = files.find((f) => f.path === selected) ?? files.find((f) => f.path === ENTRY);
-  const folderItems = folders.map((f) => ({ value: f.slug, label: f.name }));
 
   function fileBody(f: DraftFile | undefined) {
     if (!f) return null;
@@ -281,9 +268,7 @@ function SkillEditor({
         />
       )}
 
-      {replacesPending && (
-        <p className="rounded-md border bg-muted px-3 py-2 text-sm">{t.replacesPending}</p>
-      )}
+      {replacesPending && <Notice>{t.replacesPending}</Notice>}
       {reupload.length > 0 && (
         <p className="rounded-md border bg-muted px-3 py-2 text-sm">
           {t.reupload(reupload.join(', '))}
@@ -296,59 +281,21 @@ function SkillEditor({
       )}
 
       {isNew && (
-        <div className="flex max-w-md flex-col gap-2">
-          <Label id="skill-folder-label">{t.folder}</Label>
-          <Select
-            items={folderItems}
-            value={folderInput}
-            onValueChange={(v) => {
-              if (typeof v !== 'string') return;
-              setFolderInput(v);
-              setFolderError(null);
-              changed();
-            }}
-          >
-            <SelectTrigger
-              aria-labelledby="skill-folder-label"
-              aria-invalid={folderError !== null || undefined}
-              aria-describedby={folderError ? 'skill-folder-error' : undefined}
-              className="w-full"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {folderItems.map((f) => (
-                <SelectItem key={f.value} value={f.value}>
-                  {f.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {folderError && (
-            <p id="skill-folder-error" role="alert" className="text-sm text-destructive">
-              {folderError}
-            </p>
-          )}
-          <Label htmlFor="skill-slug">{t.slug}</Label>
-          <Input
-            id="skill-slug"
-            value={slugInput}
-            maxLength={200}
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={slugError !== null || undefined}
-            aria-describedby={slugError ? 'skill-slug-error skill-slug-hint' : 'skill-slug-hint'}
-            onChange={(e) => onSlugChange(e.target.value)}
-          />
-          <p id="skill-slug-hint" className="text-sm text-muted-foreground">
-            {t.slugHint}
-          </p>
-          {slugError && (
-            <p id="skill-slug-error" role="alert" className="text-sm text-destructive">
-              {slugError}
-            </p>
-          )}
-        </div>
+        <NewArtifactFields
+          kind={KIND}
+          folders={folders}
+          folder={folderInput}
+          onFolderChange={(v) => {
+            setFolderInput(v);
+            setFolderError(null);
+            changed();
+          }}
+          folderError={folderError}
+          slug={slugInput}
+          onSlugChange={onSlugChange}
+          slugError={slugError}
+          slugHint={t.slugHint}
+        />
       )}
 
       <div className="grid gap-6 md:grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)]">
@@ -367,40 +314,18 @@ function SkillEditor({
         </div>
       </div>
 
-      <form
-        className="flex flex-col gap-3"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save(files, baseVersion);
+      <SaveForm
+        kind={KIND}
+        slug={slug}
+        message={message}
+        onMessageChange={(v) => {
+          setMessage(v);
+          changed();
         }}
-      >
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="change-message">{t.message}</Label>
-          <Textarea
-            id="change-message"
-            value={message}
-            maxLength={MAX_MESSAGE}
-            placeholder={t.messagePlaceholder}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              changed();
-            }}
-          />
-        </div>
-        {formError !== null && <ErrorAlert message={formError} />}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saving}>
-            {saving ? t.saving : t.save}
-          </Button>
-          <Link
-            to={isNew ? artifactUrl(KIND) : artifactUrl(KIND, slug)}
-            className={buttonVariants({ variant: 'outline' })}
-          >
-            {t.cancel}
-          </Link>
-        </div>
-      </form>
+        formError={formError}
+        saving={saving}
+        onSave={() => void save(files, baseVersion)}
+      />
 
       {drafts.leaveDialog}
     </div>
@@ -482,37 +407,15 @@ function EditSkill({ slug, user }: { slug: string; user: string }) {
 
 /** `/skills/new`: the stored draft, or the `SKILL.md` template in `general` (else the first folder). */
 function NewSkill({ user }: { user: string }) {
-  const key = draftKey(KIND, 'new');
-  const [draft] = useState(() => {
-    const d = loadDraft(key, user);
-    return d?.baseVersion === undefined ? d : null;
-  });
-  const folders = useFolders('all');
-  const publishable = usePublishableFolders();
-  if (folders.isError) return <ErrorAlert message={artifactErrorText(folders.error)} />;
-  if (folders.data === undefined) return <Skeleton className="h-64 w-full" />;
-  const fallback = publishable.find((f) => f.slug === 'general') ?? publishable[0];
-  if (fallback === undefined) {
-    return <EmptyState title={t.noFolders} description={t.noFoldersHint} />;
-  }
-  const folder = publishable.some((f) => f.slug === draft?.folder) ? draft?.folder : undefined;
-  const initial: Draft = draft
-    ? { ...draft, folder: folder ?? fallback.slug }
-    : {
-        user,
-        slug: '',
-        folder: fallback.slug,
-        message: '',
-        files: [textFile(ENTRY, t.template(''))],
-        reupload: [],
-      };
+  const start = useNewArtifact(KIND, user, () => [textFile(ENTRY, t.template(''))]);
+  if (start.blocked !== null) return start.blocked;
   return (
     <SkillEditor
       slug={undefined}
-      initial={initial}
+      initial={start.initial}
       baseFiles={[]}
-      restored={draft !== null}
-      folders={publishable}
+      restored={start.restored}
+      folders={start.folders}
     />
   );
 }

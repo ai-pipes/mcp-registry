@@ -1,14 +1,15 @@
-import type { ArtifactKind, ArtifactView } from '@mcp/contracts';
-import type { ReactNode } from 'react';
+import type { ArtifactKind, ArtifactView, FolderView } from '@mcp/contracts';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { useArtifact, useDiff, useFolders } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { kindText } from '@/artifacts/kinds.ts';
-import { useFolderRights } from '@/artifacts/rights.ts';
+import { useFolderRights, usePublishableFolders } from '@/artifacts/rights.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
+import { draftKey, loadDraft, type Draft, type DraftFile } from './draft.ts';
 
 /**
  * The artifact an edit page works on, and what stands in for the editor until it can open:
@@ -67,4 +68,41 @@ export function useEditableArtifact(
     blocked,
     reload,
   };
+}
+
+/**
+ * The start of a "new" page: the stored draft (in a folder the caller may still publish into),
+ * else `files` in `general` (else the first folder the caller can publish into). `blocked` stands
+ * in for the editor while folders load, fail, or none can be published into.
+ */
+export function useNewArtifact(
+  kind: ArtifactKind,
+  user: string,
+  files: () => DraftFile[],
+):
+  | { blocked: ReactElement }
+  | { blocked: null; initial: Draft; restored: boolean; folders: FolderView[] } {
+  const [draft] = useState(() => {
+    const d = loadDraft(draftKey(kind, 'new'), user);
+    return d?.baseVersion === undefined ? d : null;
+  });
+  const folders = useFolders('all');
+  const publishable = usePublishableFolders();
+  const fallback = publishable.find((f) => f.slug === 'general') ?? publishable[0];
+
+  if (folders.isError)
+    return { blocked: <ErrorAlert message={artifactErrorText(folders.error)} /> };
+  if (folders.data === undefined) return { blocked: <Skeleton className="h-64 w-full" /> };
+  if (fallback === undefined) {
+    return {
+      blocked: (
+        <EmptyState title={strings.editor.noFolders} description={strings.editor.noFoldersHint} />
+      ),
+    };
+  }
+  const folder = publishable.some((f) => f.slug === draft?.folder) ? draft?.folder : undefined;
+  const initial: Draft = draft
+    ? { ...draft, folder: folder ?? fallback.slug }
+    : { user, slug: '', folder: fallback.slug, message: '', files: files(), reupload: [] };
+  return { blocked: null, initial, restored: draft !== null, folders: publishable };
 }
