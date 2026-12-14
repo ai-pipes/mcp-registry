@@ -35,7 +35,7 @@ interface HeaderProps {
 }
 
 function Header({ view, version }: HeaderProps) {
-  const source = sourceText(view, view.current?.sourceCommit ?? null);
+  const source = sourceText(view, version?.sourceCommit ?? null);
   return (
     <header className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">

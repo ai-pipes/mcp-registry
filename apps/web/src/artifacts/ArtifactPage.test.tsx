@@ -180,6 +180,36 @@ describe('ArtifactPage (skill)', () => {
     ).toBeTruthy();
   });
 
+  it('an old version shows its own commit, not the current one', async () => {
+    signIn();
+    artifactHandlers(
+      'skill',
+      'deploy-docker',
+      artifactView({
+        version: 2,
+        current: versionView({ number: 2, sourceCommit: COMMIT }),
+        source: { host: 'github.com', repo: 'acme/skills', path: '', ref: null, syncedVersion: 2 },
+      }),
+    );
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/versions/1', () =>
+        HttpResponse.json(
+          versionView({
+            number: 1,
+            sourceCommit: '1234567' + '0'.repeat(33),
+            files: [{ path: 'SKILL.md', size: 12, binary: false, sha256: SHA }],
+          }),
+        ),
+      ),
+      http.get(
+        '/api/artifacts/skill/deploy-docker/file',
+        () => new HttpResponse('# Old\n', { headers: { 'content-type': 'text/plain' } }),
+      ),
+    );
+    renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
+    expect(await screen.findByText('Imported from acme/skills @ 1234567')).toBeTruthy();
+  });
+
   it('an import without a commit or a path shows only the repository', async () => {
     signIn();
     artifactHandlers(
