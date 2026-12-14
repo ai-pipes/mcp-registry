@@ -20,7 +20,9 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { api } from '@/api/client.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { useHasUnsavedChanges } from '@/lib/unsavedChanges.ts';
 import { cn } from '@/lib/utils.ts';
 import { useSystemTheme } from '@/lib/useSystemTheme.ts';
 import { Button } from '@/components/ui/button';
@@ -80,6 +82,9 @@ function VersionLine() {
 function Sidebar() {
   const { me, logout } = useAuth();
   const [logoutError, setLogoutError] = useState<unknown>(null);
+  // An editor with unsaved changes: "Sign out" asks first, like leaving the page would.
+  const unsaved = useHasUnsavedChanges();
+  const [confirmLogout, setConfirmLogout] = useState(false);
   return (
     <div className="flex h-full flex-col gap-4 p-3">
       <div className="px-2.5 pt-1 text-lg font-semibold">{strings.app.title}</div>
@@ -115,12 +120,22 @@ function Sidebar() {
           className="justify-start"
           onClick={() => {
             setLogoutError(null);
-            logout().catch(setLogoutError);
+            if (unsaved) setConfirmLogout(true);
+            else logout().catch(setLogoutError);
           }}
         >
           <LogOutIcon aria-hidden />
           {strings.nav.logout}
         </Button>
+        <ConfirmDialog
+          open={confirmLogout}
+          onOpenChange={setConfirmLogout}
+          title={strings.editor.leaveTitle}
+          description={strings.editor.leaveDescription}
+          confirmLabel={strings.nav.logout}
+          destructive
+          onConfirm={logout}
+        />
       </div>
     </div>
   );

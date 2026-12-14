@@ -689,4 +689,22 @@ export const strings = {
     unchangedFiles: (n: number) => `${n} unchanged ${plural(n, { one: 'file', other: 'files' })}`,
     noChanges: 'No changes',
   },
+  editor: {
+    leaveTitle: 'Leave without saving?',
+    leaveDescription: 'Unsaved changes will be lost.',
+    leaveConfirm: 'Leave',
+    limits: {
+      file: (path: string) => `${path} is larger than 1 MiB.`,
+      total: 'The files together are larger than 10 MiB.',
+      count: 'An artifact can hold at most 500 files.',
+      subagent: 'SUBAGENT.md is larger than 64 KiB.',
+    },
+    paths: {
+      empty: 'Enter a file path.',
+      dotSegment: 'A path cannot contain "." or ".." folders.',
+      badCharacter: 'A path cannot contain a double quote, a line break or a NUL character.',
+      segmentTooLong: 'A folder or file name can be at most 100 characters long.',
+      tooLong: 'A path can be at most 255 characters long.',
+    },
+  },
 } as const;

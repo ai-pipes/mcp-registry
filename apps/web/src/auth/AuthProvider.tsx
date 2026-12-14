@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { createContext, use, useEffect, useMemo, type ReactNode } from 'react';
 import { api, onUnauthorized } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
+import { clearAllDrafts, freezeDrafts, unfreezeDrafts } from '@/editor/draft.ts';
 
 export interface Auth {
   me: MeResponse | null;
@@ -26,26 +27,36 @@ function resetSession(queryClient: QueryClient, me: MeResponse | null) {
 
 /**
  * Ends the session(s) on the server (`path` is a POST route that answers 204), then drops everything
- * cached, which shows the sign-in page. A 401 means the session was already gone.
+ * cached, which shows the sign-in page. A 401 means the session was already gone. Editor drafts
+ * are frozen from the start and removed on success: the next person on the tab must not see them.
+ * (A 401 elsewhere only shows the sign-in page and keeps them: an expired session loses no work.)
  */
 export async function endSession(queryClient: QueryClient, path: string): Promise<void> {
+  freezeDrafts();
   await queryClient.cancelQueries();
   try {
     await api.post(path);
   } catch (e) {
     if (!isApiError(e) || e.status !== 401) {
       // The session may still be alive: show the real state and let the caller report.
+      unfreezeDrafts();
       await queryClient.refetchQueries({ queryKey: ME_KEY });
       throw e;
     }
   }
+  clearAllDrafts();
   resetSession(queryClient, null);
 }
 
-/** The signed-in user, or null: a 401 from `/me` means "signed out", not an error. */
+/**
+ * The signed-in user, or null: a 401 from `/me` means "signed out", not an error. A signed-in
+ * answer lets editor drafts be written again (after a sign-out froze them).
+ */
 async function fetchMe(): Promise<MeResponse | null> {
   try {
-    return await api.get('/api/auth/me', MeResponse);
+    const me = await api.get('/api/auth/me', MeResponse);
+    unfreezeDrafts();
+    return me;
   } catch (e) {
     if (isApiError(e) && e.status === 401) return null;
     throw e;
