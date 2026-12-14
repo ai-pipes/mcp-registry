@@ -182,7 +182,7 @@ export const strings = {
     unarchiveTitle: (name: string) => `Unarchive "${name}"?`,
     archived: 'Folder archived',
     unarchived: 'Folder unarchived',
-    back: 'Folders',
+    back: '← Folders',
     createTitle: 'New folder',
     notFound: 'Folder not found',
     fields: { slug: 'Slug', name: 'Name', description: 'Description' },
@@ -234,7 +234,7 @@ export const strings = {
     cleared: 'Default policy restored',
   },
   history: {
-    title: 'History',
+    title: (name: string) => `History: ${name}`,
     empty: 'Nothing has been published yet.',
     current: 'current',
     unknownAuthor: 'unknown user',
@@ -944,6 +944,26 @@ export const strings = {
     raw: 'Raw',
     rawLabel: 'Contents of SUBAGENT.md',
     cannotSwitch: (error: string) => `Cannot switch to the form: ${error}`,
+    // Why SUBAGENT.md cannot be read into the form: word for word the server's refusals
+    // (`internal/modules/artifacts/domain/kind_subagent.go`, `frontmatter.go`), so the form and a
+    // save say the same thing. Keep them identical when the server's change.
+    refusals: {
+      tooLarge: (max: number) => `SUBAGENT.md exceeds ${max} bytes`,
+      noFrontMatter: 'SUBAGENT.md must start with a frontmatter block delimited by ---',
+      badYaml: (line: number | undefined) =>
+        `SUBAGENT.md frontmatter is not valid YAML${line === undefined ? '' : ` (line ${line})`}`,
+      notMapping: 'frontmatter must be a YAML mapping',
+      unknownKey: (key: string) => `unknown frontmatter key "${key}"`,
+      notStringList: (field: string) => `frontmatter "${field}" must be a list of strings`,
+      duplicates: (field: string) => `frontmatter "${field}" has duplicates`,
+      blank: (field: string) => `frontmatter "${field}" must be a non-empty string`,
+      descriptionTooLong: (max: number) => `frontmatter "description" exceeds ${max} characters`,
+      noTools: 'frontmatter "tools" must not be empty',
+      badTool: (tool: string) => `frontmatter "tools" has an invalid tool name "${tool}"`,
+      badModel: (models: string) => `frontmatter "model" must be one of ${models}`,
+      tooManySkills: (max: number) => `frontmatter "skills" has more than ${max} entries`,
+      badSkill: (slug: string) => `frontmatter "skills" has an invalid slug "${slug}"`,
+    },
     slugHint:
       'Lowercase Latin letters, digits and hyphens, for example code-reviewer. It is also the name of the subagent.',
     slugTaken: 'A subagent with this slug already exists',

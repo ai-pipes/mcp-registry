@@ -142,9 +142,7 @@ function Loaded({ kind, slug }: { kind: ArtifactKind; slug: string }) {
   return (
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">
-          {t.title}: {view.name || view.slug}
-        </h1>
+        <h1 className="text-2xl font-semibold">{t.title(view.name || view.slug)}</h1>
         <Link to={artifactUrl(kind, slug)} className="text-primary underline underline-offset-4">
           {t.backToArtifact}
         </Link>

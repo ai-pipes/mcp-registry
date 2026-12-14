@@ -60,6 +60,15 @@ describe('HistoryPage', () => {
     expect(within(rows[1]!).queryByText('current')).toBeNull();
   });
 
+  it('is titled with the artifact name', async () => {
+    signIn();
+    setup();
+    open();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'History: deploy-docker' }),
+    ).toBeTruthy();
+  });
+
   it('an unknown author reads "unknown user"', async () => {
     signIn();
     setup();

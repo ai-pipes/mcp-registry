@@ -40,6 +40,15 @@ describe('FolderPage', () => {
     expect(await screen.findByText('Folder created')).toBeTruthy();
   });
 
+  it('links back to the folder list', async () => {
+    signIn('admin');
+    server.use(foldersHandler());
+    renderWithApp(routes, { route: '/admin/folders/new' });
+    expect((await screen.findByRole('link', { name: '← Folders' })).getAttribute('href')).toBe(
+      '/folders',
+    );
+  });
+
   it('"exists" shows under the slug field', async () => {
     signIn('admin');
     server.use(

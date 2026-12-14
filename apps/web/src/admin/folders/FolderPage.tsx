@@ -12,7 +12,7 @@ const t = strings.folders;
 function BackLink() {
   return (
     <Link to="/folders" className="text-sm text-muted-foreground hover:underline">
-      ← {t.back}
+      {t.back}
     </Link>
   );
 }
