@@ -89,7 +89,7 @@ type Module struct {
 	// start-up error; the worker starts only when the merged table is not empty.
 	Handlers map[string]outbox.Handler
 	// EventKey names the aggregate an event of one of Handlers' types belongs to: the worker
-	// delivers the events of one key one after another in id order and up to EMBED_CONCURRENCY
+	// delivers the events of one key one after another in id order and up to EMBED_INDEX_CONCURRENCY
 	// keys at once. Nil (or "") puts the module's events in the shared empty key, delivered one
 	// after another.
 	EventKey func(typ string, payload map[string]any) string

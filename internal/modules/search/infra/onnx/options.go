@@ -18,8 +18,12 @@ type Options struct {
 	// LibraryPath is the ONNX Runtime shared library; empty means DefaultLibraryPath.
 	LibraryPath string
 	// Concurrency is the most texts embedded at once on the one session (EMBED_CONCURRENCY); below
-	// 1 means 1. Above 1, one slot is kept for search queries (see slots).
+	// 1 means 1. A search query may take any of them.
 	Concurrency int
+	// IndexConcurrency is the most passages (documents being indexed) among them at once
+	// (EMBED_INDEX_CONCURRENCY), clamped to 1..max(1, Concurrency-1): at least one slot always
+	// stays free for queries; with one slot it is shared, queries first.
+	IndexConcurrency int
 	// OnWait, when set, is told how long each run waited for its slot, by lane (LaneQuery,
 	// LanePassage). It must not block.
 	OnWait func(lane string, d time.Duration)

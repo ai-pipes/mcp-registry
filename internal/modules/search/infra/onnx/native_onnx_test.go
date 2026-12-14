@@ -204,7 +204,7 @@ func sample(t testing.TB, n int) []string {
 // queries mixed.
 func TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes(t *testing.T) {
 	opts := nativeOptions(t)
-	opts.Concurrency = 4
+	opts.Concurrency, opts.IndexConcurrency = 4, 3
 	e := NewLocal(opts)
 	t.Cleanup(func() { _ = e.Close() })
 	if err := e.Load(t.Context()); err != nil {

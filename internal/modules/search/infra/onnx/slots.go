@@ -20,8 +20,10 @@ const (
 // behind documents being indexed:
 //
 //   - at most size runs at once;
-//   - passages take at most passageCap of them: size-1 when size > 1, so one slot is always left
-//     for a query, and the only one when size is 1;
+//   - passages take at most passageCap of them (EMBED_INDEX_CONCURRENCY, default 1), never more
+//     than size-1 when size > 1, so at least one slot is always left for queries; with one slot
+//     the slot is shared;
+//   - a query may take any free slot;
 //   - a waiting query is granted before any waiting passage (with one slot it waits for the run in
 //     flight to end, never for the passages queued before it);
 //   - within a lane the waiters are served in arrival order.
@@ -45,9 +47,11 @@ type slotWaiter struct {
 	granted bool
 }
 
-func newSlots(n int) *slots {
+// newSlots makes n slots (below 1 means 1) of which passages may hold index, clamped to
+// 1..max(1, n-1).
+func newSlots(n, index int) *slots {
 	n = max(n, 1)
-	return &slots{size: n, passageCap: max(n-1, 1)}
+	return &slots{size: n, passageCap: min(max(index, 1), max(n-1, 1))}
 }
 
 // acquire takes a slot of the lane, waiting while none is free to it. It returns ErrClosed after
