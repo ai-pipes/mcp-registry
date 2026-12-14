@@ -29,6 +29,8 @@ type skillRegistry struct {
 	status   string
 	onFile   func()
 	served   map[string]string
+	// unnumbered are versions served with a null number (not published).
+	unnumbered map[int]bool
 }
 
 func versionView(t *testing.T, n int, content files) map[string]any {
@@ -75,7 +77,11 @@ func (s skillRegistry) handler(t *testing.T) http.HandlerFunc {
 				clitest.Fail(w, 404, "not_found", "no such version")
 				return
 			}
-			clitest.JSON(w, 200, versionView(t, n, content))
+			v := versionView(t, n, content)
+			if s.unnumbered[n] {
+				v["number"] = nil
+			}
+			clitest.JSON(w, 200, v)
 		case r.URL.Path == base+"/file":
 			if s.onFile != nil {
 				s.onFile()
@@ -400,6 +406,16 @@ func TestInstallRefusesArchivedAndUnpublished(t *testing.T) {
 		if present(filepath.Join(env.Cwd, ".agents")) || len(fileRequests(reg)) != 0 {
 			t.Fatal("nothing may be downloaded or written")
 		}
+	}
+}
+
+func TestPinnedInstallOfAnUnnumberedVersion(t *testing.T) {
+	env, reg, _, stderr := installEnv(t, skillRegistry{versions: map[int]files{1: skillV1, 2: skillV2}, unnumbered: map[int]bool{2: true}})
+	if code := run(env, "install", "x@2"); code != 1 || stderr.String() != "error: skill x has no published version\n" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if present(filepath.Join(env.Cwd, ".agents")) || len(fileRequests(reg)) != 0 {
+		t.Fatal("nothing may be downloaded or written")
 	}
 }
 
