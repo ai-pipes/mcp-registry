@@ -25,9 +25,12 @@ const who = "X-Test-User"
 type principalKey struct{}
 
 var (
-	member = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleMember}
-	admin  = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a2", Role: identity.RoleAdmin}
+	member = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleMember, Via: identity.ViaSession}
+	admin  = identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a2", Role: identity.RoleAdmin, Via: identity.ViaSession}
 )
+
+// via names how the test person came in: "token" makes the principal an sk_ token's.
+const via = "X-Test-Via"
 
 // testGuards stand in for identity's: Auth demands the X-Test-User header and stores the member
 // (the admin when the header says "admin"); Admin lets only the admin through, as
@@ -44,6 +47,9 @@ func testGuards() arthttp.Guards {
 				case "admin":
 					p = admin
 				}
+				if r.Header.Get(via) == "token" {
+					p.Via, p.TokenID = identity.ViaToken, "tok-1"
+				}
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 			})
 		},
@@ -56,11 +62,14 @@ func testGuards() arthttp.Guards {
 				next.ServeHTTP(w, r)
 			})
 		},
-		Principal: func(r *http.Request) (identity.Principal, bool) {
-			p, ok := r.Context().Value(principalKey{}).(identity.Principal)
-			return p, ok
-		},
+		Principal: testPrincipal,
+		Session:   arthttp.SessionOnly(testPrincipal),
 	}
+}
+
+func testPrincipal(r *http.Request) (identity.Principal, bool) {
+	p, ok := r.Context().Value(principalKey{}).(identity.Principal)
+	return p, ok
 }
 
 // fakeService records what the handlers asked and answers with what the test set.

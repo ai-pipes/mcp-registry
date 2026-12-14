@@ -3,12 +3,16 @@ package http_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 func (f *fakeService) CreateFolder(ctx context.Context, cmd artifacts.CreateFolderCommand) (artifacts.FolderListing, error) {
@@ -168,6 +172,53 @@ func TestFolderAdminRoutesRefuseMembersFirst(t *testing.T) {
 	}
 }
 
+// Least privilege: an sk_ token never reaches the administration or review routes, even an
+// admin's; they need a signed-in session. The token is refused before the body or slug is read.
+func TestTokensCannotReachAdministrationOrReview(t *testing.T) {
+	e := newEnv(t)
+	routes := []struct{ method, path string }{
+		{"POST", "/api/folders"},
+		{"PUT", "/api/folders/team-a"},
+		{"PUT", "/api/folders/team-a/policy"},
+		{"DELETE", "/api/folders/team-a/policy"},
+		{"POST", "/api/folders/team-a/archive"},
+		{"POST", "/api/folders/team-a/unarchive"},
+		{"GET", "/api/baselines"},
+		{"PUT", "/api/baselines/deploy"},
+		{"DELETE", "/api/baselines/deploy"},
+		{"POST", "/api/artifacts/skill/deploy/approve"},
+		{"POST", "/api/artifacts/skill/deploy/reject"},
+	}
+	for _, r := range routes {
+		for _, person := range []string{"admin", "member"} {
+			got := e.do(r.method, r.path, `{"slug":1}`, who, person, via, "token")
+			if got.Status != 403 || got.Body != errBody("forbidden", "this action needs a signed-in session") {
+				t.Errorf("%s %s with a token of the %s: %d %s", r.method, r.path, person, got.Status, got.Body)
+			}
+		}
+	}
+	if len(e.svc.calls) != 0 {
+		t.Fatalf("the service was reached: %v", e.svc.calls)
+	}
+	// A session admin still gets past the guards (to the body checks).
+	for _, r := range routes {
+		if got := e.do(r.method, r.path, `{bad`, who, "admin"); got.Status == 403 || got.Status == 401 {
+			t.Errorf("%s %s as a session admin: %d %s", r.method, r.path, got.Status, got.Body)
+		}
+	}
+	// Tokens keep the rest: reads, the skill set, publishing.
+	for _, r := range []struct{ method, path string }{
+		{"GET", "/api/folders"},
+		{"GET", "/api/reviews"},
+		{"GET", "/api/skill-set"},
+		{"POST", "/api/artifacts/skill/deploy/archive"},
+	} {
+		if got := e.do(r.method, r.path, nil, who, "member", via, "token"); got.Status == 403 || got.Status == 401 {
+			t.Errorf("%s %s with a token: %d %s", r.method, r.path, got.Status, got.Body)
+		}
+	}
+}
+
 func TestFolderAdminRoutes(t *testing.T) {
 	e := newEnv(t)
 	e.svc.folder = reviewedFolder()
@@ -306,4 +357,15 @@ func TestSetPolicyAccessShape(t *testing.T) {
 			t.Fatalf("command %+v", e.svc.policy)
 		}
 	})
+}
+
+// SessionOnly leaves a request without a principal to the route (which answers unauthenticated).
+func TestSessionOnlyPassesARequestWithoutAPrincipal(t *testing.T) {
+	reached := false
+	h := arthttp.SessionOnly(func(*http.Request) (identity.Principal, bool) { return identity.Principal{}, false })(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/folders", nil))
+	if !reached {
+		t.Fatal("refused without a principal")
+	}
 }

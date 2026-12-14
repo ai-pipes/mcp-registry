@@ -23,11 +23,28 @@ const UploadPrefix = "/api/artifacts"
 const searchLimit = 50
 
 // Guards are what the routes take from the identity module: the middleware that demands a session
-// or an `sk_` token, the one that demands an admin (run after Auth) and the way to read the
-// principal Auth stored.
+// or an `sk_` token, the one that demands an admin (run after Auth), the one that demands that
+// the principal came with a signed-in session rather than a token (run after Auth; SessionOnly)
+// and the way to read the principal Auth stored.
 type Guards struct {
-	Auth, Admin httpx.Middleware
-	Principal   func(*http.Request) (identity.Principal, bool)
+	Auth, Admin, Session httpx.Middleware
+	Principal            func(*http.Request) (identity.Principal, bool)
+}
+
+// SessionOnly refuses, with 403 forbidden "this action needs a signed-in session", a principal
+// that did not come with a signed-in session (an `sk_` token's): administration and review are
+// never open to tokens, an admin's included (least privilege; 2.x tokens never reach an admin
+// route). A request without a principal is left to the route, which answers unauthenticated.
+func SessionOnly(principal func(*http.Request) (identity.Principal, bool)) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p, ok := principal(r); ok && p.Via != identity.ViaSession {
+				httpx.WriteError(w, "forbidden", "this action needs a signed-in session")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // Service is what the handlers call of the artifacts root (*artifacts.Service), so that tests can
@@ -71,17 +88,24 @@ type Service interface {
 // Routes is everything the artifacts module serves under /api, guarded by identity's
 // RequireSessionOrToken.
 func Routes(svc *identity.Service, art *artifacts.Service) ([]httpx.Route, []httpx.Prefix) {
-	return RoutesWith(Guards{Auth: svc.RequireSessionOrToken(), Admin: identity.RequireAdmin(), Principal: identity.PrincipalOf}, art)
+	return RoutesWith(Guards{
+		Auth: svc.RequireSessionOrToken(), Admin: identity.RequireAdmin(), Session: SessionOnly(identity.PrincipalOf),
+		Principal: identity.PrincipalOf,
+	}, art)
 }
 
 // RoutesWith is Routes over the given guards and service. Every token prefix carries g.Auth, so
 // an unknown path under one gets the guard's answer before the 404. The administration routes
 // (folder changes, baselines) carry g.Admin too, so a member is refused before the body or the
 // slug is read; reviewing is the folder's right, not an admin's, and is decided by the use case.
+// Both kinds also carry g.Session (before g.Admin): a token never administers or reviews.
 func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 	h := &handlers{g: g, art: art}
 	fn := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return http.HandlerFunc(f) }
-	admin := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return httpx.Chain(fn(f), g.Admin) }
+	session := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return httpx.Chain(fn(f), g.Session) }
+	admin := func(f func(http.ResponseWriter, *http.Request)) http.Handler {
+		return httpx.Chain(fn(f), g.Session, g.Admin)
+	}
 	routes := []httpx.Route{
 		{Method: "GET", Path: "/api/artifacts/{kind}", Handler: fn(h.list)},
 		{Method: "POST", Path: "/api/artifacts/{kind}", Handler: fn(h.create)},
@@ -95,8 +119,8 @@ func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/archive", Handler: fn(h.archive)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/unarchive", Handler: fn(h.unarchive)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/move", Handler: fn(h.move)},
-		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/approve", Handler: fn(h.approve)},
-		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/reject", Handler: fn(h.reject)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/approve", Handler: session(h.approve)},
+		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/reject", Handler: session(h.reject)},
 		{Method: "GET", Path: "/api/reviews", Handler: fn(h.pendingReviews)},
 
 		{Method: "GET", Path: "/api/folders", Handler: fn(h.listFolders)},

@@ -229,6 +229,13 @@ func TestArtifactsAreDeliveredOverRESTAndMCP(t *testing.T) {
 		return created.Token.Reveal()
 	}
 	ann, bob := token("ann"), token("bob")
+	admToken := func() string {
+		created, err := idapp.CreateToken(ctx, rs.deps, domain.Principal{UserID: adminID(t, rs, "adm"), Role: domain.RoleAdmin, Groups: []string{}, Via: domain.ViaSession}, idapp.CreateTokenInput{Name: "cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.Token.Reveal()
+	}()
 
 	// 1. Ann's sk_ token, no Origin, no cookie: the upload is created and published (general has
 	// no review).
@@ -258,6 +265,11 @@ func TestArtifactsAreDeliveredOverRESTAndMCP(t *testing.T) {
 		}
 	}
 	dev := map[string]any{"kind": "groups", "groups": []string{devGroup}}
+	// Administration needs a signed-in session: even an admin's sk_ token is refused.
+	folderBody := `{"slug":"team","name":"team","description":"d"}`
+	if status, raw := e.send("POST", "/api/folders", strings.NewReader(folderBody), "Authorization", "Bearer "+admToken, "Content-Type", "application/json"); status != http.StatusForbidden || !strings.Contains(raw, "this action needs a signed-in session") {
+		t.Fatalf("admin token POST /api/folders: %d %s", status, raw)
+	}
 	for _, folder := range []struct {
 		slug       string
 		visibility map[string]any
