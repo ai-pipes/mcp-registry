@@ -10,6 +10,7 @@ import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
+import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
@@ -44,6 +45,8 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <Navigate to="/catalog" replace /> },
               { path: 'catalog', element: <CatalogPage /> },
+              { path: 'skills', element: <ArtifactListPage kind="skill" /> },
+              { path: 'subagents', element: <ArtifactListPage kind="subagent" /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'tokens', element: <TokensPage /> },
               {
