@@ -164,6 +164,25 @@ func (c *Client) Version(ctx context.Context, kind Kind, slug string, n int) (*V
 	return out, err
 }
 
+// File is GET /api/artifacts/{kind}/{slug}/file?path=<path>&version=<version>: the file's bytes
+// (at most maxBody). A missing file is an *Error like any other refusal.
+func (c *Client) File(ctx context.Context, kind Kind, slug, path string, version int) ([]byte, error) {
+	q := url.Values{"path": {path}, "version": {strconv.Itoa(version)}}
+	res, err := c.send(ctx, http.MethodGet, artifactPath(kind, slug)+"/file?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }() // read to the end or abandoned: nothing to report
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	if len(raw) > maxBody {
+		return nil, &Error{Status: res.StatusCode, Code: "bad_response", Message: fmt.Sprintf("the registry's answer exceeds %d bytes", maxBody), URL: c.base}
+	}
+	if err != nil {
+		return nil, c.unreachable(err)
+	}
+	return raw, nil
+}
+
 // History is GET /api/artifacts/{kind}/{slug}/history: the versions the caller may see, newest
 // first (a pending one without a number).
 func (c *Client) History(ctx context.Context, kind Kind, slug string) ([]Version, error) {

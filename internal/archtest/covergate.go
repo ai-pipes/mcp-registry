@@ -38,7 +38,7 @@ const CLICoverageThreshold = 85.0
 
 // GatedCLIPackages are the packages under cmd/skills-registry/internal that the gate covers, keyed
 // "cli/<pkg>". A directory there that is neither listed nor in CLIGateExemptions fails the gate.
-var GatedCLIPackages = []string{"cli", "usage", "registry", "github"}
+var GatedCLIPackages = []string{"cli", "usage", "registry", "github", "install"}
 
 // CLIGateExemptions are the client CLI's packages deliberately not gated, each with the reason.
 var CLIGateExemptions = map[string]string{

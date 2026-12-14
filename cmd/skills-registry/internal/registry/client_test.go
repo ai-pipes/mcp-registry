@@ -437,3 +437,33 @@ func TestVersionAndHistory(t *testing.T) {
 		t.Fatalf("History = %+v, %v", h, err)
 	}
 }
+
+func TestFile(t *testing.T) {
+	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/api/artifacts/skill/pdf/file" && q.Get("path") == "ref/a b.md" && q.Get("version") == "3":
+			_, _ = w.Write([]byte("\x00bytes"))
+		case r.URL.Path == "/api/artifacts/skill/pdf/file" && q.Get("path") == "big":
+			_, _ = w.Write(make([]byte, 16<<20+1))
+		default:
+			clitest.Fail(w, 404, "not_found", "no such file")
+		}
+	})
+	c := newClient(reg)
+	ctx := context.Background()
+	b, err := c.File(ctx, registry.KindSkill, "pdf", "ref/a b.md", 3)
+	if err != nil || string(b) != "\x00bytes" {
+		t.Fatalf("File = %q, %v", b, err)
+	}
+	if got := reg.Requests()[0]; got.RawQuery != "path=ref%2Fa+b.md&version=3" || got.Header.Get("Authorization") != "Bearer sk_t" {
+		t.Fatalf("request %+v", got)
+	}
+	var e *registry.Error
+	if _, err := c.File(ctx, registry.KindSkill, "pdf", "gone", 3); !errors.As(err, &e) || e.Status != 404 || e.Message != "no such file" {
+		t.Fatalf("missing file err = %v", err)
+	}
+	if _, err := c.File(ctx, registry.KindSkill, "pdf", "big", 3); !errors.As(err, &e) || e.Code != "bad_response" {
+		t.Fatalf("oversized file err = %v", err)
+	}
+}

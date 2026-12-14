@@ -60,6 +60,9 @@ var commands = map[string]command{
 	"search": searchCmd,
 	"import": importCmd,
 	"update": updateCmd,
+
+	"install":   installCmd,
+	"uninstall": uninstallCmd,
 }
 
 // Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation.
