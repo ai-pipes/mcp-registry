@@ -18,6 +18,19 @@ var TokenPrefixes = []string{"/api/artifacts", "/api/folders", "/api/reviews", "
 // UploadPrefix is where artifact uploads arrive: the composition gives it the large body limit.
 const UploadPrefix = "/api/artifacts"
 
+// jsonBodyLimit caps a JSON request body under /api/artifacts (restore, move, approve, reject):
+// the upload prefix's 11 MiB cap covers every route there, so these handlers cut their own bodies
+// at the REST default of 1 MiB (413 limit_exceeded beyond). The other prefixes have that default.
+const jsonBodyLimit = 1 << 20
+
+// decodeJSON is httpx.DecodeJSON over the body cut at jsonBodyLimit.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, jsonBodyLimit)
+	}
+	return httpx.DecodeJSON(r, dst)
+}
+
 // searchLimit is how many hits a REST search answers with: the most the artifacts search allows
 // (its candidate count), so a caller never asks for more than the re-check can fill.
 const searchLimit = 50

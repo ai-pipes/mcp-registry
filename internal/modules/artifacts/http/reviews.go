@@ -54,7 +54,7 @@ func (h *handlers) decide(w http.ResponseWriter, r *http.Request, use func(ctx c
 		return
 	}
 	var body reviewBody
-	if err := httpx.DecodeJSON(r, &body); err != nil {
+	if err := decodeJSON(w, r, &body); err != nil {
 		fail(w, r, err)
 		return
 	}

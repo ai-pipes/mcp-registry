@@ -487,6 +487,13 @@ func TestArchiveMoveRestore(t *testing.T) {
 		wantCode(t, e.do("POST", "/api/artifacts/skill/deploy/restore", map[string]any{"version": 1.5, "baseVersion": 1}), 422, "invalid_request")
 		wantCode(t, e.do("POST", "/api/artifacts/skill/deploy/restore", `{bad`), 422, "invalid_request")
 	})
+	t.Run("a JSON body over 1 MiB", func(t *testing.T) {
+		// The upload prefix's 11 MiB cap covers these routes too; their own JSON cap is 1 MiB.
+		big := `{"folder":"x","version":1,"baseVersion":1,"versionId":"v","pad":"` + strings.Repeat("a", 1<<20) + `"}`
+		for _, path := range []string{"move", "restore", "approve", "reject"} {
+			wantReply(t, e.do("POST", "/api/artifacts/skill/deploy/"+path, big), 413, errBody("limit_exceeded", "request body is too large"))
+		}
+	})
 	if len(e.svc.calls) != 0 {
 		t.Fatalf("the service was reached: %v", e.svc.calls)
 	}

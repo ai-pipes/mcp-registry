@@ -454,7 +454,7 @@ func (h *handlers) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body restoreBody
-	if err := httpx.DecodeJSON(r, &body); err != nil {
+	if err := decodeJSON(w, r, &body); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -509,7 +509,7 @@ func (h *handlers) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body moveBody
-	if err := httpx.DecodeJSON(r, &body); err != nil {
+	if err := decodeJSON(w, r, &body); err != nil {
 		fail(w, r, err)
 		return
 	}
