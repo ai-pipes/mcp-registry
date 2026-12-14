@@ -89,6 +89,7 @@ type Config struct {
 	EmbedderModel            string
 	ModelDir                 string
 	EmbedConcurrency         int // EMBED_CONCURRENCY: texts embedded at once (1-16); default min(GOMAXPROCS, 4)
+	EmbedIndexConcurrency    int // EMBED_INDEX_CONCURRENCY: of them, documents being indexed (1..max(1, EMBED_CONCURRENCY-1)); default 1
 	SearchMinSimilarity      float64
 	LogLevel                 string
 }
@@ -164,6 +165,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	}
 	cfg.ModelDir = stringVar(set, "MODEL_DIR", "/app/models")
 	cfg.EmbedConcurrency = intVar(set, "EMBED_CONCURRENCY", min(runtime.GOMAXPROCS(0), defaultEmbedConcurrencyCap), 1, maxEmbedConcurrency, &c)
+	// Indexing may take all slots but one, so a search always finds one free; one slot is shared.
+	cfg.EmbedIndexConcurrency = intVar(set, "EMBED_INDEX_CONCURRENCY", 1, 1, max(1, cfg.EmbedConcurrency-1), &c)
 	cfg.SearchMinSimilarity = floatVar(set, "SEARCH_MIN_SIMILARITY", defaultSearchMinSimilarity, 0, 1, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
 

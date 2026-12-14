@@ -151,7 +151,7 @@ func Run(ctx context.Context, o Options) int {
 		// The election stops and the lease is given up as in a shutdown.
 		return stopBeforeServing(ctx, logger, pool, []func(context.Context) error{releasingAfter(release, stopElection)}, asm.closers)
 	}
-	stopWorker := startOutbox(logger, pool, asm, cfg.EmbedConcurrency, elector.IsLeader)
+	stopWorker := startOutbox(logger, pool, asm, cfg.EmbedIndexConcurrency, elector.IsLeader)
 	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 
 	ln := o.listener
@@ -258,8 +258,9 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 // sweep (nil when no module has one) runs from the worker's loop, so without handlers it does not
 // run either. assemble has already checked that the table covers every emitted event type.
 // Events of one aggregate (the handling module's EventKey) are delivered in order; up to
-// concurrency aggregates at once (EMBED_CONCURRENCY: indexing is what the handlers spend their
-// time on, and the embedder bounds it again).
+// concurrency aggregates at once (EMBED_INDEX_CONCURRENCY: indexing is what the handlers spend
+// their time on, and more workers than passage slots would only wait for the embedder while
+// holding database connections).
 func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
 	handlers, sweep := asm.handlers, asm.sweep
 	if len(handlers) == 0 {

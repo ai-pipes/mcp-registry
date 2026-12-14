@@ -94,18 +94,19 @@ type loadCall struct {
 	err  error
 }
 
-// newEmbedder builds an embedder running at most concurrency texts at once (below 1 means 1).
-func newEmbedder(loader Loader, concurrency int) *Embedder {
+// newEmbedder builds an embedder running at most concurrency texts at once (below 1 means 1), of
+// which at most index passages (see newSlots).
+func newEmbedder(loader Loader, concurrency, index int) *Embedder {
 	return &Embedder{
 		loader: loader,
 		now:    time.Now,
-		slots:  newSlots(concurrency),
+		slots:  newSlots(concurrency, index),
 	}
 }
 
 // newEmbedderWith is newEmbedder with the concurrency and the wait report of opts.
 func newEmbedderWith(loader Loader, opts Options) *Embedder {
-	e := newEmbedder(loader, opts.Concurrency)
+	e := newEmbedder(loader, opts.Concurrency, opts.IndexConcurrency)
 	e.onWait = opts.OnWait
 	return e
 }
@@ -267,6 +268,9 @@ func embedOne(b *Backend, text string) (Result, error) {
 
 // Concurrency is the most texts the embedder runs at once (EMBED_CONCURRENCY).
 func (e *Embedder) Concurrency() int { return e.slots.size }
+
+// IndexConcurrency is the most passages it runs at once (EMBED_INDEX_CONCURRENCY, as clamped).
+func (e *Embedder) IndexConcurrency() int { return e.slots.passageCap }
 
 // Close releases the tokenizer and the session. It waits for a load and for every run in flight;
 // a call waiting for a slot and every call after it return ErrClosed. Safe to call twice.

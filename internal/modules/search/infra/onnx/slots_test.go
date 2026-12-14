@@ -37,12 +37,12 @@ func (s *gatedSession) Run(ids []int64) ([]float32, error) {
 	return s.fakeSession.Run(ids)
 }
 
-func gatedEmbedder(t *testing.T, n int) (*Embedder, *fakeTokenizer, *gatedSession) {
+func gatedEmbedder(t *testing.T, n, indexCap int) (*Embedder, *fakeTokenizer, *gatedSession) {
 	t.Helper()
 	tk, sess := &fakeTokenizer{n: 3}, newGatedSession()
 	e := newEmbedder(func(context.Context) (Backend, error) {
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, n)
+	}, n, indexCap)
 	if err := e.Load(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func waiting(e *Embedder) (queries, passages int) {
 }
 
 func TestRunsGoConcurrentlyUpToTheConfiguredNumber(t *testing.T) {
-	e, _, sess := gatedEmbedder(t, 4)
+	e, _, sess := gatedEmbedder(t, 4, 3)
 	errs := make(chan error, 8)
 	for range 4 {
 		go func() { _, err := e.EmbedQuery(context.Background(), "q"); errs <- err }()
@@ -102,7 +102,7 @@ func TestRunsGoConcurrentlyUpToTheConfiguredNumber(t *testing.T) {
 }
 
 func TestPassagesLeaveOneSlotForQueries(t *testing.T) {
-	e, _, sess := gatedEmbedder(t, 3)
+	e, _, sess := gatedEmbedder(t, 3, 2)
 	errs := make(chan error, 16)
 	for range 6 {
 		go func() { _, err := e.EmbedPassage(context.Background(), "p"); errs <- err }()
@@ -130,7 +130,7 @@ func TestPassagesLeaveOneSlotForQueries(t *testing.T) {
 }
 
 func TestWithOneSlotAWaitingQueryGoesBeforeWaitingPassages(t *testing.T) {
-	e, tk, sess := gatedEmbedder(t, 1)
+	e, tk, sess := gatedEmbedder(t, 1, 1)
 	errs := make(chan error, 8)
 	go func() { _, err := e.EmbedPassage(context.Background(), "p0"); errs <- err }()
 	waitEntered(t, sess, 1)
@@ -164,7 +164,7 @@ func TestWithOneSlotAWaitingQueryGoesBeforeWaitingPassages(t *testing.T) {
 }
 
 func TestWaitingQueriesAndPassagesKeepTheirOrderWithinALane(t *testing.T) {
-	e, tk, sess := gatedEmbedder(t, 1)
+	e, tk, sess := gatedEmbedder(t, 1, 1)
 	errs := make(chan error, 8)
 	go func() { _, err := e.EmbedPassage(context.Background(), "p0"); errs <- err }()
 	waitEntered(t, sess, 1)
@@ -195,7 +195,7 @@ func TestWaitingQueriesAndPassagesKeepTheirOrderWithinALane(t *testing.T) {
 }
 
 func TestACancelledWaiterGivesUpItsPlaceWithoutLeakingASlot(t *testing.T) {
-	e, _, sess := gatedEmbedder(t, 2)
+	e, _, sess := gatedEmbedder(t, 2, 1)
 	errs := make(chan error, 8)
 	go func() { _, err := e.EmbedPassage(context.Background(), "p0"); errs <- err }()
 	waitEntered(t, sess, 1)
@@ -231,7 +231,7 @@ func TestCloseWaitsForEveryRunInFlightAndWakesTheWaiters(t *testing.T) {
 	tk, sess := &fakeTokenizer{n: 3}, newGatedSession()
 	e := newEmbedder(func(context.Context) (Backend, error) {
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 3)
+	}, 3, 2)
 	if err := e.Load(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestCloseWaitsForEveryRunInFlightAndWakesTheWaiters(t *testing.T) {
 }
 
 func TestTheWaitIsReportedPerLane(t *testing.T) {
-	e, _, sess := gatedEmbedder(t, 1)
+	e, _, sess := gatedEmbedder(t, 1, 1)
 	var mu sync.Mutex
 	got := map[string]int{}
 	e.onWait = func(lane string, d time.Duration) {
@@ -303,14 +303,48 @@ func TestTheWaitIsReportedPerLane(t *testing.T) {
 	}
 }
 
-func TestConcurrencyBelowOneMeansOne(t *testing.T) {
-	for _, n := range []int{0, -3} {
-		s := newSlots(n)
-		if s.size != 1 || s.passageCap != 1 {
-			t.Fatalf("newSlots(%d): size %d, passage cap %d, want 1 and 1", n, s.size, s.passageCap)
+func TestTheSlotSizesAreClampedToTheirRanges(t *testing.T) {
+	for _, c := range []struct{ n, index, size, passageCap int }{
+		{0, 0, 1, 1},
+		{-3, 2, 1, 1}, // below one means one; one slot is shared
+		{1, 1, 1, 1},
+		{1, 5, 1, 1},
+		{4, 0, 4, 1},
+		{4, 1, 4, 1},
+		{4, 3, 4, 3},
+		{4, 9, 4, 3}, // the index lane never takes the last slot
+	} {
+		s := newSlots(c.n, c.index)
+		if s.size != c.size || s.passageCap != c.passageCap {
+			t.Errorf("newSlots(%d, %d): size %d, passage cap %d, want %d and %d", c.n, c.index, s.size, s.passageCap, c.size, c.passageCap)
 		}
 	}
-	if s := newSlots(4); s.size != 4 || s.passageCap != 3 {
-		t.Fatalf("newSlots(4): size %d, passage cap %d, want 4 and 3", s.size, s.passageCap)
+}
+
+// EMBED_INDEX_CONCURRENCY (default 1) caps the passage lane on its own: with four slots and an
+// index cap of one, a backlog of passages runs one at a time and three queries start at once beside it.
+func TestTheIndexLaneRunsOnlyItsCapAndQueriesTakeTheRest(t *testing.T) {
+	e, _, sess := gatedEmbedder(t, 4, 1)
+	errs := make(chan error, 16)
+	for range 5 {
+		go func() { _, err := e.EmbedPassage(context.Background(), "p"); errs <- err }()
+	}
+	waitEntered(t, sess, 1)
+	noneEntered(t, sess)
+	eventually(t, "four passages queued", func() bool { _, p := waiting(e); return p == 4 })
+	for range 3 {
+		go func() { _, err := e.EmbedQuery(context.Background(), "q"); errs <- err }()
+	}
+	waitEntered(t, sess, 3)
+	if p := sess.peak.Load(); p != 4 {
+		t.Fatalf("peak runs at once = %d, want 4 (1 passage + 3 queries)", p)
+	}
+	for range 8 {
+		sess.gate <- struct{}{}
+	}
+	for range 8 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
 	}
 }

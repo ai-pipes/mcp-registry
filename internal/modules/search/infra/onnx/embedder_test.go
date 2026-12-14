@@ -114,7 +114,7 @@ func TestReadyStartsTheLoadAndNeverBlocksOnIt(t *testing.T) {
 		calls.Add(1)
 		<-release
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 1)
+	}, 1, 1)
 	defer func() { _ = e.Close() }()
 	if e.Ready(t.Context()) {
 		t.Fatal("ready before the model loaded")
@@ -132,7 +132,7 @@ func TestReadyStartsTheLoadAndNeverBlocksOnIt(t *testing.T) {
 func TestEmbedWaitsForTheLoadAndLoadsOnce(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 5}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	var wg sync.WaitGroup
 	for range 8 {
@@ -154,7 +154,7 @@ func TestEmbedWaitsForTheLoadAndLoadsOnce(t *testing.T) {
 func TestPrefixesBelongToTheEmbedder(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	if _, err := e.EmbedPassage(t.Context(), "alpha"); err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestPrefixesBelongToTheEmbedder(t *testing.T) {
 func TestTheTokenizerSeesTheNormalisedTextWithoutNUL(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	if _, err := e.EmbedQuery(t.Context(), "a\x00b"+string(rune(0xa0))+"c\x01"); err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestTheTokenizerSeesTheNormalisedTextWithoutNUL(t *testing.T) {
 func TestALongTextIsCutAt512TokensAndLosesItsClosingToken(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 700}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	res, err := e.EmbedDetailed(t.Context(), "x")
 	if err != nil {
@@ -207,7 +207,7 @@ func TestALongTextIsCutAt512TokensAndLosesItsClosingToken(t *testing.T) {
 func TestTheVectorIsPooledAndNormalised(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	v, err := e.Embed(t.Context(), "x")
 	if err != nil {
@@ -229,7 +229,7 @@ func TestTheVectorIsPooledAndNormalised(t *testing.T) {
 func TestAWrongOutputWidthIsAnError(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{dim: 128}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	if _, err := e.Embed(t.Context(), "x"); err == nil {
 		t.Fatal("a 128-wide output was accepted")
@@ -239,7 +239,7 @@ func TestAWrongOutputWidthIsAnError(t *testing.T) {
 func TestTokenizerAndSessionFailuresAreErrorsNotPanics(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3, err: errors.New("boom")}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	if _, err := e.Embed(t.Context(), "secret text"); err == nil || strings.Contains(err.Error(), "secret text") {
 		t.Fatalf("tokenizer failure: %v", err)
@@ -263,7 +263,7 @@ func TestTokenizerAndSessionFailuresAreErrorsNotPanics(t *testing.T) {
 func TestAFailedLoadKeepsReadyFalseAndEmbedReturnsTheError(t *testing.T) {
 	var calls atomic.Int32
 	boom := errors.New("model directory is missing")
-	e := newEmbedder(func(context.Context) (Backend, error) { calls.Add(1); return Backend{}, boom }, 1)
+	e := newEmbedder(func(context.Context) (Backend, error) { calls.Add(1); return Backend{}, boom }, 1, 1)
 	defer func() { _ = e.Close() }()
 	if e.Ready(t.Context()) {
 		t.Fatal("ready after a failed load")
@@ -291,7 +291,7 @@ func TestAFailedLoadIsRetriedOnlyAfterTheCooldown(t *testing.T) {
 			return Backend{}, errors.New("not yet")
 		}
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 1)
+	}, 1, 1)
 	defer func() { _ = e.Close() }()
 	var mu sync.Mutex
 	now := time.Unix(1000, 0)
@@ -323,7 +323,7 @@ func TestAFailedLoadIsRetriedOnlyAfterTheCooldown(t *testing.T) {
 
 func TestNotBuiltIsPermanentAndNeverReady(t *testing.T) {
 	var calls atomic.Int32
-	e := newEmbedder(func(context.Context) (Backend, error) { calls.Add(1); return Backend{}, ErrNotBuilt }, 1)
+	e := newEmbedder(func(context.Context) (Backend, error) { calls.Add(1); return Backend{}, ErrNotBuilt }, 1, 1)
 	defer func() { _ = e.Close() }()
 	e.now = func() time.Time { return time.Unix(1<<40, 0) } // far past any cooldown
 	for range 5 {
@@ -343,7 +343,7 @@ func TestNotBuiltIsPermanentAndNeverReady(t *testing.T) {
 }
 
 func TestALoaderPanicIsAFailedLoad(t *testing.T) {
-	e := newEmbedder(func(context.Context) (Backend, error) { panic("native code blew up") }, 1)
+	e := newEmbedder(func(context.Context) (Backend, error) { panic("native code blew up") }, 1, 1)
 	defer func() { _ = e.Close() }()
 	if err := e.Load(t.Context()); err == nil {
 		t.Fatal("a panicking loader was not reported")
@@ -361,7 +361,7 @@ func TestACancelledCallerStopsWaitingButNotTheLoad(t *testing.T) {
 		calls.Add(1)
 		<-release
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 1)
+	}, 1, 1)
 	defer func() { _ = e.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -378,7 +378,7 @@ func TestACancelledCallerStopsWaitingButNotTheLoad(t *testing.T) {
 func TestCallsAreSerialised(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	var wg sync.WaitGroup
 	for range 16 {
@@ -402,7 +402,7 @@ func TestCallsAreSerialised(t *testing.T) {
 func TestAWaitingCallerHonoursItsContext(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{gate: make(chan struct{}), entered: make(chan struct{}, 1)}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	defer func() { _ = e.Close() }()
 	first := make(chan error, 1)
 	go func() { _, err := e.EmbedPassage(t.Context(), "x"); first <- err }()
@@ -421,7 +421,7 @@ func TestAWaitingCallerHonoursItsContext(t *testing.T) {
 func TestCloseReleasesBothHandlesOnceAndIsIdempotent(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	if _, err := e.EmbedPassage(t.Context(), "x"); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestCloseReleasesBothHandlesOnceAndIsIdempotent(t *testing.T) {
 func TestCloseWaitsForARunInFlight(t *testing.T) {
 	var calls atomic.Int32
 	tk, sess := &fakeTokenizer{n: 3}, &fakeSession{gate: make(chan struct{}), entered: make(chan struct{}, 1)}
-	e := newEmbedder(okLoader(tk, sess, &calls), 1)
+	e := newEmbedder(okLoader(tk, sess, &calls), 1, 1)
 	run := make(chan error, 1)
 	go func() { _, err := e.EmbedPassage(t.Context(), "x"); run <- err }()
 	<-sess.entered
@@ -480,7 +480,7 @@ func TestCloseDuringALoadReleasesWhatTheLoadBuilt(t *testing.T) {
 		close(started)
 		<-release
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 1)
+	}, 1, 1)
 	e.Ready(t.Context())
 	<-started
 	closed := make(chan struct{})
@@ -496,7 +496,7 @@ func TestCloseDuringALoadReleasesWhatTheLoadBuilt(t *testing.T) {
 }
 
 func TestCloseWithoutALoadIsFine(t *testing.T) {
-	e := newEmbedder(func(context.Context) (Backend, error) { return Backend{}, errors.New("never called") }, 1)
+	e := newEmbedder(func(context.Context) (Backend, error) { return Backend{}, errors.New("never called") }, 1, 1)
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestTheRetryPauseDoublesUpToACapAndResetsOnSuccess(t *testing.T) {
 			return Backend{}, errors.New("corrupt model")
 		}
 		return Backend{Tokenizer: tk, Session: sess}, nil
-	}, 1)
+	}, 1, 1)
 	defer func() { _ = e.Close() }()
 	var mu sync.Mutex
 	now := time.Unix(1000, 0)
@@ -565,7 +565,7 @@ func TestTheRetryPauseDoublesUpToACapAndResetsOnSuccess(t *testing.T) {
 }
 
 func TestTheFirstPauseIsFiveSeconds(t *testing.T) {
-	e := newEmbedder(func(context.Context) (Backend, error) { return Backend{}, errors.New("no") }, 1)
+	e := newEmbedder(func(context.Context) (Backend, error) { return Backend{}, errors.New("no") }, 1, 1)
 	defer func() { _ = e.Close() }()
 	if err := e.Load(t.Context()); err == nil {
 		t.Fatal("expected a failure")

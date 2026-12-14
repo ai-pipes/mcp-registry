@@ -696,7 +696,7 @@ func TestTheSearchModuleKeysItsEventsByServerAndArtifact(t *testing.T) {
 // EMBED_CONCURRENCY reaches the local embedder's run slots, and its slot waits reach the metrics.
 func TestTheLocalEmbedderTakesTheConcurrencyAndReportsItsWaits(t *testing.T) {
 	cfg := testConfig()
-	cfg.EmbedConcurrency = 3
+	cfg.EmbedConcurrency, cfg.EmbedIndexConcurrency = 3, 2
 	m := &embedWaits{}
 	local, ok := embedderFor(cfg, m).Embedder.(*onnx.Embedder)
 	if !ok {
@@ -705,6 +705,9 @@ func TestTheLocalEmbedderTakesTheConcurrencyAndReportsItsWaits(t *testing.T) {
 	defer func() { _ = local.Close() }()
 	if got := local.Concurrency(); got != 3 {
 		t.Fatalf("concurrency %d, want 3", got)
+	}
+	if got := local.IndexConcurrency(); got != 2 {
+		t.Fatalf("index concurrency %d, want 2 (EMBED_INDEX_CONCURRENCY)", got)
 	}
 	embedWaitReporter(m)(onnx.LaneQuery, time.Millisecond)
 	if !slices.Equal(m.lanes, []string{"query"}) {

@@ -49,13 +49,13 @@ type embedderHandle struct {
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
 // from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
-// once and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
 // Building one loads nothing (the CLI builds every module for every command).
 func embedderFor(cfg config.Config, m kernel.Metrics) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
 		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
 	}
-	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, OnWait: embedWaitReporter(m)})
+	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m)})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
 }
 
@@ -87,7 +87,8 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 		service: search.New(search.Deps{
 			Index: index, Embedder: emb.Embedder, Tools: tools, Artifacts: arts,
 			Clock: rt.Clock, Logger: rt.Logger, MinSimilarity: rt.Config.SearchMinSimilarity,
-			Parallelism: rt.Config.EmbedConcurrency,
+			// No more documents at once than the embedder lets passages run.
+			Parallelism: rt.Config.EmbedIndexConcurrency,
 		}),
 	}
 }
