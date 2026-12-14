@@ -55,6 +55,14 @@ const rows = [
 ];
 
 describe('BaselinesPage', () => {
+  it('a refusal of the list shows the server text', async () => {
+    signIn('admin');
+    setup([]);
+    server.use(http.get('/api/baselines', () => errorResponse(403, 'forbidden', 'admins only')));
+    renderWithApp(routes, { route: '/admin/baselines' });
+    expect(await screen.findByText('admins only')).toBeTruthy();
+  });
+
   it('lists skill, folder, access summary and mode', async () => {
     signIn('admin');
     setup(rows);

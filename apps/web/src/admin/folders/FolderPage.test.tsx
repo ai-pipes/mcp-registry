@@ -20,6 +20,17 @@ async function fillCreate(
 }
 
 describe('FolderPage', () => {
+  it('a refusal of the folders shows the server text', async () => {
+    signIn('admin');
+    server.use(
+      http.get('/api/folders', () =>
+        errorResponse(422, 'invalid_request', 'status: must be active, archived or all'),
+      ),
+    );
+    renderWithApp(routes, { route: '/admin/folders/ops' });
+    expect(await screen.findByText('status: must be active, archived or all')).toBeTruthy();
+  });
+
   it('an admin creates a folder and lands on its page', async () => {
     signIn('admin');
     let body: unknown;

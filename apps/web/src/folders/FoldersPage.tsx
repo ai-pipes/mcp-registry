@@ -109,7 +109,7 @@ export function FoldersPage() {
   const folders = useFolders(status);
 
   let body;
-  if (folders.isError) body = <ErrorAlert error={folders.error} />;
+  if (folders.isError) body = <ErrorAlert message={artifactErrorText(folders.error)} />;
   else if (folders.data === undefined) body = <Skeleton className="h-32 w-full" />;
   else if (folders.data.length === 0) {
     body = (

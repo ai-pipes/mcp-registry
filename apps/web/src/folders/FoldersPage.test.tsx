@@ -36,6 +36,20 @@ function listFolders(folders = [folderView(), ops], subscribed: string[] = []) {
 }
 
 describe('FoldersPage', () => {
+  it('a refusal of the list shows the server text', async () => {
+    signIn();
+    server.use(
+      http.get('/api/skill-set/choices', () =>
+        HttpResponse.json({ skills: [], folders: [], hidden: [] }),
+      ),
+      http.get('/api/folders', () =>
+        errorResponse(422, 'invalid_request', 'status: must be active, archived or all'),
+      ),
+    );
+    renderWithApp(routes, { route: '/folders' });
+    expect(await screen.findByText('status: must be active, archived or all')).toBeTruthy();
+  });
+
   it('a member sees folders with review badge and counts, and no admin actions', async () => {
     signIn('member');
     const seen = listFolders();

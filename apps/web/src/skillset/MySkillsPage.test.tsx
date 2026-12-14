@@ -4,7 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { folderView, skillSetEntry } from '../../test/fixtures.ts';
-import { foldersHandler, server, signIn } from '../../test/msw/handlers.ts';
+import { errorResponse, foldersHandler, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
 const ops = { slug: 'ops', name: 'Ops' };
@@ -43,6 +43,17 @@ const entries = [
 const choices: SkillSetChoices = { skills: ['mine'], folders: ['ops'], hidden: ['old'] };
 
 describe('MySkillsPage', () => {
+  it.each(['/api/skill-set', '/api/skill-set/choices'])(
+    'a refusal of %s shows the server text',
+    async (path) => {
+      signIn();
+      setup(entries, choices);
+      server.use(http.get(path, () => errorResponse(403, 'forbidden', 'not for you')));
+      renderWithApp(routes, { route: '/my-skills' });
+      expect(await screen.findByText('not for you')).toBeTruthy();
+    },
+  );
+
   it('shows the set with required, subscribed, folder and default reasons', async () => {
     signIn();
     setup(entries, choices);

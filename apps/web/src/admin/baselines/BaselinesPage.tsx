@@ -73,7 +73,7 @@ export function BaselinesPage() {
   const baselines = useBaselines();
 
   let body;
-  if (baselines.isError) body = <ErrorAlert error={baselines.error} />;
+  if (baselines.isError) body = <ErrorAlert message={artifactErrorText(baselines.error)} />;
   else if (baselines.data === undefined) body = <Skeleton className="h-32 w-full" />;
   else if (baselines.data.length === 0) body = <EmptyState icon={LayersIcon} title={t.empty} />;
   else {

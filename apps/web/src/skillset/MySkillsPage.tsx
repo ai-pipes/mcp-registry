@@ -151,10 +151,10 @@ export function MySkillsPage() {
   const names = new Map((set.data ?? []).map((e) => [e.folder.slug, e.folder.name]));
 
   let setBody;
-  if (set.isError) setBody = <ErrorAlert error={set.error} />;
+  if (set.isError) setBody = <ErrorAlert message={artifactErrorText(set.error)} />;
   else if (set.data === undefined || choices.data === undefined) {
     setBody = choices.isError ? (
-      <ErrorAlert error={choices.error} />
+      <ErrorAlert message={artifactErrorText(choices.error)} />
     ) : (
       <Skeleton className="h-32 w-full" />
     );
