@@ -381,3 +381,61 @@ func TestToolErrorsAreReturned(t *testing.T) {
 		}
 	}
 }
+
+// A served view whose Current is nil (nothing published) is answered as a missing skill, with the
+// same literal and without reading a file.
+func TestGetSkillWithoutCurrentLooksMissing(t *testing.T) {
+	unpublished := publishedSkill("draft", 1)
+	unpublished.Current = nil
+	unpublished.Pending = &artifacts.VersionView{Number: 1, State: artifacts.StatePending, Name: "draft"}
+	svc := &fakeMCP{served: map[string]*artifacts.ArtifactView{"draft": unpublished}}
+	m := arthttp.NewMCP(svc, slog.Default())
+	const want = `{"content":[{"type":"text","text":"Skill \"draft\" not found."}],"isError":true}`
+	for _, args := range []string{`{"slug":"draft"}`, `{"slug":"draft","path":"SKILL.md"}`} {
+		if got := call(t, m, "get_skill", args); got != want {
+			t.Errorf("%s: %s", args, got)
+		}
+	}
+	if len(svc.gets) != 0 {
+		t.Fatalf("files read: %q", svc.gets)
+	}
+}
+
+// search_skills keeps only published skills, even when the module answers another kind or an
+// artifact without a current version.
+func TestSearchSkillsDropsWhatIsNotAPublishedSkill(t *testing.T) {
+	subagent := *publishedSkill("reviewer", 1)
+	subagent.Kind = artifacts.KindSubagent
+	unpublished := *publishedSkill("draft", 1)
+	unpublished.Current = nil
+	svc := &fakeMCP{result: artifacts.SearchResult{Hits: []artifacts.ArtifactHit{
+		{Artifact: subagent, Score: 0.9},
+		{Artifact: unpublished, Score: 0.8},
+		{Artifact: *publishedSkill("pdf", 2), Score: 0.5},
+	}}}
+	m := arthttp.NewMCP(svc, slog.Default())
+	got := structured(t, call(t, m, "search_skills", `{"query":"x"}`))
+	if want := `{"results":[{"slug":"pdf","name":"pdf","description":"Does pdf.","folder":"team","score":0.5}]}`; got != want {
+		t.Fatalf("results %s\nwant %s", got, want)
+	}
+}
+
+// get_skill checks its input with the reference's zod wording before asking for anything.
+func TestGetSkillValidatesItsInput(t *testing.T) {
+	const head = "Input validation error: Invalid arguments for tool get_skill: "
+	svc := &fakeMCP{served: map[string]*artifacts.ArtifactView{"pdf": publishedSkill("pdf", 1)}}
+	m := arthttp.NewMCP(svc, slog.Default())
+	for _, c := range []struct{ args, want string }{
+		{`{}`, head + "slug: Invalid input: expected string, received undefined"},
+		{`{"slug":5}`, head + "slug: Invalid input: expected string, received number"},
+		{`{"slug":"pdf","path":null}`, head + "path: Invalid input: expected string, received null"},
+		{`{"slug":5,"path":null}`, head + "slug: Invalid input: expected string, received number, path: Invalid input: expected string, received null"},
+	} {
+		if got := failureText(t, call(t, m, "get_skill", c.args)); got != c.want {
+			t.Errorf("%s: %q\nwant %q", c.args, got, c.want)
+		}
+	}
+	if len(svc.gets) != 0 {
+		t.Fatalf("files read: %q", svc.gets)
+	}
+}
