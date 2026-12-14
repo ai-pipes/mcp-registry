@@ -145,6 +145,10 @@ func TestTheSkillsExtensionIsServedOnMCP(t *testing.T) {
 	if ok.status != http.StatusOK || ok.Error != nil || !strings.Contains(string(ok.Result["contents"]), `"text":"# deploy\n"`) || string(ok.Result["resultType"]) != `"complete"` {
 		t.Fatalf("resources/read %+v", ok)
 	}
+	// MCP 2026-07-28: a complete resources/read result carries the cache hints.
+	if string(ok.Result["ttlMs"]) != `0` || string(ok.Result["cacheScope"]) != `"private"` {
+		t.Fatalf("resources/read cache hints %+v", ok)
+	}
 	for _, c := range []struct {
 		name string
 		hdr  []string
@@ -163,7 +167,7 @@ func TestTheSkillsExtensionIsServedOnMCP(t *testing.T) {
 		t.Fatalf("hidden resource %+v", missing)
 	}
 	// Classic clients send no Mcp-Name.
-	if got := postMCP(t, h, "resources/read", map[string]any{"uri": uri}, false); got.Error != nil || !strings.Contains(string(got.Result["contents"]), uri) {
+	if got := postMCP(t, h, "resources/read", map[string]any{"uri": uri}, false); got.Error != nil || !strings.Contains(string(got.Result["contents"]), uri) || got.Result["ttlMs"] != nil {
 		t.Fatalf("classic resources/read %+v", got)
 	}
 

@@ -262,8 +262,8 @@ func (x *exchange) extensionTool(ctx context.Context, name string, args map[stri
 	return outcome{result: res}, true
 }
 
-// cacheHints reports a modern result that carries ttlMs and cacheScope: server/discover and every
-// list method.
+// cacheHints reports a modern result that carries ttlMs and cacheScope: server/discover, every
+// list method and resources/read (MCP 2026-07-28: a complete resources/read result MUST carry them).
 func cacheHints(method string) bool {
-	return method == "server/discover" || strings.HasSuffix(method, "/list")
+	return method == "server/discover" || method == "resources/read" || strings.HasSuffix(method, "/list")
 }

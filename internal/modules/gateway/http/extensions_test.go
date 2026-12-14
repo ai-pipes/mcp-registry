@@ -391,6 +391,10 @@ func TestMCPResourcesReadNamesTheURIInMcpName(t *testing.T) {
 		if r.status != c.status || (c.code == 0) != (r.msg.Error == nil) || (c.code != 0 && r.msg.Error.Code != c.code) {
 			t.Errorf("%s: %d %.300s", c.name, r.status, r.body)
 		}
+		// A complete resources/read result carries the cache hints (MCP 2026-07-28 MUST).
+		if c.code == 0 && (r.msg.Result["ttlMs"] != float64(0) || r.msg.Result["cacheScope"] != "private") {
+			t.Errorf("%s: no cache hints %.300s", c.name, r.body)
+		}
 	}
 	// Without an extension serving it, resources/read is the unknown method it was, whatever the header.
 	plain := newEnv(t)

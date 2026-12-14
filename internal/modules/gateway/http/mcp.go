@@ -657,8 +657,8 @@ func (h *endpoint) discoverResult() []byte {
 	return b
 }
 
-// withModernFields appends resultType (and, for server/discover and the list methods, the cache
-// hints) and the server info to a result object.
+// withModernFields appends resultType (and, for server/discover, the list methods and
+// resources/read, the cache hints) and the server info to a result object.
 func (h *endpoint) withModernFields(result []byte, resultType string, cache bool) []byte {
 	if resultType == "" {
 		resultType = "complete"
