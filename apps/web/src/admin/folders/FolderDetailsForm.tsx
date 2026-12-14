@@ -31,8 +31,10 @@ function check(slug: string | undefined, name: string, description: string): Err
   }
   if (name === '') errors.name = t.nameRequired;
   else if (length(name) > 100) errors.name = t.nameTooLong;
+  else if (name.includes('\0')) errors.name = t.noNul;
   if (description === '') errors.description = t.descriptionRequired;
   else if (length(description) > 1000) errors.description = t.descriptionTooLong;
+  else if (description.includes('\0')) errors.description = t.noNul;
   return errors;
 }
 
@@ -41,6 +43,14 @@ function fieldOf(error: unknown): { field: Field; text: string } | null {
   if (!isApiError(error)) return null;
   if (error.code === 'exists') return { field: 'slug', text: t.slugTaken };
   if (error.code === 'invalid_slug') return { field: 'slug', text: artifactErrorText(error) };
+  if (error.code === 'invalid_folder') {
+    // `folder name must be …`, `folder description must be …`; the NUL one names both: an alert.
+    if (error.message.startsWith('folder name must '))
+      return { field: 'name', text: error.message };
+    if (error.message.startsWith('folder description must ')) {
+      return { field: 'description', text: error.message };
+    }
+  }
   if (error.code === 'invalid_request') {
     for (const field of ['slug', 'name', 'description'] as const) {
       if (error.message.startsWith(`${field}: `)) return { field, text: error.message };

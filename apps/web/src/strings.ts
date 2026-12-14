@@ -154,6 +154,7 @@ export const strings = {
     nameTooLong: 'At most 100 characters',
     descriptionRequired: 'Enter a description',
     descriptionTooLong: 'At most 1000 characters',
+    noNul: 'Must not contain a NUL character',
     create: 'Create folder',
     creating: 'Creating…',
     save: 'Save',

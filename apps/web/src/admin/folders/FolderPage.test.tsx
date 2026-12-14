@@ -71,6 +71,48 @@ describe('FolderPage', () => {
     expect(screen.getByLabelText('Slug').getAttribute('aria-invalid')).toBeNull();
   });
 
+  it('an invalid_folder about the description shows under the description field', async () => {
+    signIn('admin');
+    server.use(
+      foldersHandler(),
+      http.post('/api/folders', () =>
+        errorResponse(422, 'invalid_folder', 'folder description must be 1-1000 characters'),
+      ),
+    );
+    const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
+    await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
+    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    const description = await screen.findByLabelText('Description');
+    await waitFor(() => expect(description.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByText('folder description must be 1-1000 characters')).toBeTruthy();
+    expect(screen.getByLabelText('Name').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('an invalid_folder about the name shows under the name field', async () => {
+    signIn('admin');
+    server.use(
+      foldersHandler(),
+      http.post('/api/folders', () =>
+        errorResponse(422, 'invalid_folder', 'folder name must be 1-100 characters'),
+      ),
+    );
+    const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
+    await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
+    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    const name = await screen.findByLabelText('Name');
+    await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByText('folder name must be 1-100 characters')).toBeTruthy();
+  });
+
+  it('refuses a NUL character in the name or description before any request', async () => {
+    signIn('admin');
+    server.use(foldersHandler()); // no POST handler: a request would fail the test
+    const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
+    await fillCreate(user, { slug: 'ops', name: 'O\u0000ps', description: 'd\u0000' });
+    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    expect(await screen.findAllByText('Must not contain a NUL character')).toHaveLength(2);
+  });
+
   it('checks the bounds before any request', async () => {
     signIn('admin');
     server.use(foldersHandler()); // no POST handler: a request would fail the test
