@@ -39,8 +39,12 @@ func ViewFrom(a *registry.Artifact) (View, error) {
 		return View{}, invalid("no SUBAGENT.md")
 	}
 	f := a.Current.Fields
+	raw, ok := f["tools"]
+	if !ok {
+		return View{}, invalid("no tools")
+	}
 	var tools []string
-	if raw := f["tools"]; raw != nil {
+	if raw != nil {
 		list, err := stringList(raw, "tools")
 		if err != nil {
 			return View{}, err

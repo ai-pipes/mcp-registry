@@ -2,6 +2,7 @@ package subagent
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -155,7 +156,7 @@ func writeAtomic(dir, name string, b []byte) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the agents directory, readable like the project around it (the umask applies)
 		return err
 	}
-	f, err := os.CreateTemp(dir, "."+name+".*.tmp")
+	f, err := createTemp(dir, name)
 	if err != nil {
 		return err
 	}
@@ -172,11 +173,22 @@ func writeAtomic(dir, name string, b []byte) (err error) {
 	if err != nil {
 		return err
 	}
-	// CreateTemp makes 0600; the file is read by Claude Code like any other file of the project.
-	if err := os.Chmod(tmp, 0o644); err != nil { //nolint:gosec // G302: a subagent file or the manifest, no secret in either, as the TypeScript CLI wrote them
-		return err
-	}
 	return os.Rename(tmp, filepath.Join(dir, name))
+}
+
+// createTemp creates a new file .<name>.<random>.tmp in dir with mode 0666 less the umask, as the
+// TypeScript CLI's writeFile made the subagent file and the manifest (os.CreateTemp makes 0600).
+func createTemp(dir, name string) (*os.File, error) {
+	for range 100 {
+		var r [8]byte
+		_, _ = rand.Read(r[:]) // never fails (crypto/rand)
+		p := filepath.Join(dir, "."+name+"."+hex.EncodeToString(r[:])+".tmp")
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302/G304: a subagent file or the manifest, no secret in either, in the checked agents directory (the umask applies)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, fmt.Errorf("cannot create a temporary file in %s", dir)
 }
 
 // State is what is at a subagent's path.

@@ -94,6 +94,11 @@ func TestViewFromRejectsBadFields(t *testing.T) {
 		}
 	}
 	a := artifact(t, nil)
+	delete(a.Current.Fields, "tools")
+	if _, err := ViewFrom(a); err == nil || err.Error() != "invalid subagent from the registry: no tools" {
+		t.Errorf("no tools key: err = %v", err)
+	}
+	a = artifact(t, nil)
 	a.Entry = nil
 	if _, err := ViewFrom(a); err == nil || !strings.HasPrefix(err.Error(), "invalid subagent from the registry: ") {
 		t.Errorf("no entry: err = %v", err)

@@ -207,7 +207,7 @@ func TestWriteFile(t *testing.T) {
 	if b := readFile(t, filepath.Join(dir, "devops.md")); b != "hello" {
 		t.Fatalf("content %q", b)
 	}
-	if st, _ := os.Stat(filepath.Join(dir, "devops.md")); st.Mode().Perm() != 0o644 {
+	if st, _ := os.Stat(filepath.Join(dir, "devops.md")); st.Mode().Perm()&0o600 != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
 	if err := WriteFile(dir, "devops", "again"); err != nil {

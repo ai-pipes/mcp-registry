@@ -217,6 +217,15 @@ func TestRenderIsYAMLInjectionSafe(t *testing.T) {
 		"!!binary x",
 		"a\n\n\nb\n\n",
 		"tab\there \x01 control",
+		"carriage\rreturn",
+		"nul\x00byte",
+		"mid\ufeffbom",
+		"line\u2028separator",
+		"yes",
+		"null",
+		"0b101",
+		"1_000",
+		strings.Repeat("x", 64<<10),
 	}
 	if len(descriptions[5]) != 300 {
 		t.Fatalf("long description is %d characters", len(descriptions[5]))

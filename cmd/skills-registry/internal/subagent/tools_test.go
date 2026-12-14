@@ -1,7 +1,9 @@
 package subagent
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -63,6 +65,32 @@ func TestChangedFields(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// TestChangedFieldsReadsScalarsAsWritten: the TypeScript CLI's yaml wrote some values plain that
+// yaml.v3 decodes as numbers and the renderer quotes; the same value written either way is no change.
+func TestChangedFieldsReadsScalarsAsWritten(t *testing.T) {
+	descLine := regexp.MustCompile(`(?m)^description: .*\n`)
+	for _, d := range []string{"0b101", "1_000", "0o17", "+12", "1e3", "yes"} {
+		v := testView()
+		v.Description = d
+		newText := render(t, v, "skills")
+		oldText := descLine.ReplaceAllLiteralString(newText, "description: "+d+"\n")
+		if got := ChangedFields(oldText, newText, false); len(got) != 0 {
+			t.Errorf("%q: %v between %q and %q", d, got, descLine.FindString(oldText), descLine.FindString(newText))
+		}
+	}
+	v := testView()
+	old := render(t, v, "skills")
+	v.Model = "inherit"
+	if got := ChangedFields(strings.Replace(old, "model: sonnet\n", "model: null\n", 1), render(t, v, "skills"), false); len(got) != 0 {
+		t.Errorf("model null vs inherit: %v", got)
+	}
+	empty := descLine.ReplaceAllLiteralString(old, "description: \"\"\n")
+	null := descLine.ReplaceAllLiteralString(old, "description:\n")
+	if got := ChangedFields(empty, null, false); !slices.Equal(got, []string{"description"}) {
+		t.Errorf("empty vs null description: %v", got)
 	}
 }
 

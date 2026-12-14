@@ -1,7 +1,6 @@
 package subagent
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,26 +44,27 @@ var (
 	skillsBlock  = regexp.MustCompile(`(?s)^(Before starting, [^\n]*\nIf a skill cannot be loaded[^\n]*\n\n)(.*)$`)
 )
 
-// fileParts are the parts of a rendered file that update reports changes in; hasDescription tells
-// an empty description from none.
+// fileParts are the parts of a rendered file that update reports changes in. Scalars are kept as
+// written (yaml.Node Value), so that the same value quoted differently by the TypeScript CLI's
+// yaml is no change; descriptionSet tells a description from none or null.
 type fileParts struct {
 	description, model, skills, prompt string
-	hasDescription                     bool
+	descriptionSet                     bool
 }
 
 func partsOf(text string) fileParts {
-	var fm map[string]any
 	rest := ""
+	var front map[string]*yaml.Node
 	if m := renderedFile.FindStringSubmatch(text); m != nil {
-		_ = yaml.Unmarshal([]byte(m[1]), &fm) // a file that does not parse has no fields
+		front = frontmatterNodes(m[1])
 		rest = m[2]
 	}
 	p := fileParts{model: "inherit", prompt: rest}
-	if d, ok := fm["description"]; ok {
-		p.description, p.hasDescription = fmt.Sprint(d), true
+	if d, ok := front["description"]; ok && d.Tag != "!!null" {
+		p.description, p.descriptionSet = valueOf(d), true
 	}
-	if m, ok := fm["model"]; ok && m != nil {
-		p.model = fmt.Sprint(m)
+	if m, ok := front["model"]; ok && m.Tag != "!!null" {
+		p.model = valueOf(m)
 	}
 	if b := skillsBlock.FindStringSubmatch(rest); b != nil {
 		p.skills, p.prompt = b[1], b[2]
@@ -72,12 +72,41 @@ func partsOf(text string) fileParts {
 	return p
 }
 
+// frontmatterNodes are the top-level values of a frontmatter by key (aliases resolved); none when
+// it does not parse or is not a mapping.
+func frontmatterNodes(src string) map[string]*yaml.Node {
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(src), &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	top := doc.Content[0].Content
+	out := make(map[string]*yaml.Node, len(top)/2)
+	for i := 0; i+1 < len(top); i += 2 {
+		v := top[i+1]
+		for v.Kind == yaml.AliasNode && v.Alias != nil {
+			v = v.Alias
+		}
+		out[top[i].Value] = v
+	}
+	return out
+}
+
+// valueOf is a scalar as written; anything else is its YAML text after a NUL, so that it never
+// equals a scalar.
+func valueOf(n *yaml.Node) string {
+	if n.Kind == yaml.ScalarNode {
+		return n.Value
+	}
+	b, _ := yaml.Marshal(n) // a decoded node encodes
+	return "\x00" + string(b)
+}
+
 // ChangedFields is which of description, model, tools, skills and prompt differ between two
 // rendered files; tools is listed when toolsMoved.
 func ChangedFields(oldText, newText string, toolsMoved bool) []string {
 	a, b := partsOf(oldText), partsOf(newText)
 	var fields []string
-	if a.description != b.description || a.hasDescription != b.hasDescription {
+	if a.description != b.description || a.descriptionSet != b.descriptionSet {
 		fields = append(fields, "description")
 	}
 	if a.model != b.model {
