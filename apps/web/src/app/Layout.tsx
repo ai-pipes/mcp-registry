@@ -21,7 +21,7 @@ import { useQuery } from '@tanstack/react-query';
 import { VersionResponse } from '@mcp/contracts';
 import { SidebarFooter } from '@edition';
 import { useState } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, ScrollRestoration } from 'react-router';
 import { api } from '@/api/client.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
@@ -181,6 +181,8 @@ export function Layout() {
         <main className="min-w-0 flex-1 p-4 md:p-6">
           <Outlet />
         </main>
+        {/* The window scrolls (no inner container): a new route starts at the top, back/forward restores. */}
+        <ScrollRestoration />
       </div>
     </div>
   );

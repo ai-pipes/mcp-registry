@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { RouteObject } from 'react-router';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
@@ -100,5 +100,17 @@ describe('sign out', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
     expect(calls).toBe(1);
+  });
+});
+
+describe('scroll position', () => {
+  it('a navigation to a new route starts at the top of the window', async () => {
+    signedIn();
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as typeof window.scrollTo;
+    const { user, router } = renderWithApp(routes, { route: '/catalog' });
+    await user.click(await screen.findByRole('link', { name: 'Folders' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/folders'));
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 0));
   });
 });
