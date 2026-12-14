@@ -320,7 +320,7 @@ func TestSaveIsCompareAndSet(t *testing.T) {
 	firstEvents := first.PullEvents()
 	mustOK(t, r.Artifacts.Save(ctx, first, blobs, kernel.Effects{Events: firstEvents}))
 	got := loadArtifact(t, r, artifactID1)
-	if got.LoadedRevision() != 2 || got.CurrentNumber() != 2 || got.State().UpdatedAt != t1 {
+	if got.LoadedRevision() != 2 || got.CurrentNumber() != 2 || got.State().UpdatedAt != t1 || got.State().CreatedAt != t0 {
 		t.Fatalf("after save: %+v", got.State())
 	}
 

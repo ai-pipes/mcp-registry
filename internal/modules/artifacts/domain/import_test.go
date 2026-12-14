@@ -25,7 +25,7 @@ func importParams(t *testing.T) ImportParams {
 	t.Helper()
 	return ImportParams{
 		ID: "a1", Kind: KindSkill, Slug: "deploy", FolderID: "f1", Status: StatusActive,
-		Versions: importedVersions(t, "deploy", 3), UpdatedAt: t0.Add(5 * time.Hour),
+		Versions: importedVersions(t, "deploy", 3), CreatedAt: t0, UpdatedAt: t0.Add(5 * time.Hour),
 	}
 }
 
@@ -46,7 +46,7 @@ func TestImportArtifactKeepsTheWholeHistory(t *testing.T) {
 	if a.Current().Number != 3 || a.Status() != StatusArchived || a.Source().SyncedVersion != 2 || a.Pending() != nil {
 		t.Fatalf("state: %+v", a.State())
 	}
-	if a.LoadedRevision() != 0 || a.State().UpdatedAt != p.UpdatedAt || a.FolderID() != "f1" {
+	if a.LoadedRevision() != 0 || a.State().UpdatedAt != p.UpdatedAt || a.State().CreatedAt != t0 || a.FolderID() != "f1" {
 		t.Fatalf("state: %+v", a.State())
 	}
 	var numbers, bases []int
@@ -135,6 +135,9 @@ func TestImportArtifactRefuses(t *testing.T) {
 			p.Versions[1].SourceCommit = ptr(strings.Repeat("a", 40))
 		}},
 		{"status", CodeInvalidImport, `status "gone" is not active or archived`, func(p *ImportParams) { p.Status = "gone" }},
+		{"no creation time", CodeInvalidImport, "an imported artifact needs its creation time", func(p *ImportParams) {
+			p.CreatedAt = time.Time{}
+		}},
 		{"empty version id", CodeInvalidImport, "version 2 has no id", func(p *ImportParams) { p.Versions[1].ID = "" }},
 		{"duplicate version id", CodeInvalidImport, `version 3 has the id "v1" of another version`, func(p *ImportParams) {
 			p.Versions[2].ID = "v1"

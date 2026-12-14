@@ -44,6 +44,10 @@ func TestNewArtifactPublishesWithoutReview(t *testing.T) {
 	if a.CurrentNumber() != 1 || a.Pending() != nil || a.Current().State != StatePublished || a.Current().PublishedAt == nil {
 		t.Fatalf("state: %+v", a.State())
 	}
+	if !a.State().CreatedAt.Equal(a.State().UpdatedAt) || a.State().CreatedAt.IsZero() ||
+		!RehydrateArtifact(a.State()).State().CreatedAt.Equal(a.State().CreatedAt) {
+		t.Fatalf("times: %+v", a.State())
+	}
 	if a.LoadedRevision() != 0 || a.State().Revision != 0 || a.ID() != "a1" || a.Kind() != KindSkill || a.Status() != StatusActive || a.FolderID() != "f1" {
 		t.Fatal("accessors")
 	}

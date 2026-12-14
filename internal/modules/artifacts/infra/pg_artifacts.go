@@ -27,21 +27,21 @@ type pgArtifacts struct {
 
 var _ app.ArtifactRepository = (*pgArtifacts)(nil)
 
-const artifactColumns = `a.id::text, a.kind, a.slug, a.folder_id::text, a.status, a.revision, a.updated_at,
+const artifactColumns = `a.id::text, a.kind, a.slug, a.folder_id::text, a.status, a.revision, a.created_at, a.updated_at,
   s.host, s.repo, s.path, s.ref, s.synced_version`
 
 func scanArtifact(row pgx.Row) (domain.ArtifactState, error) {
 	var st domain.ArtifactState
 	var kind, status string
-	var updated time.Time
+	var created, updated time.Time
 	var host, repo, path *string
 	var ref *string
 	var synced *int
-	if err := row.Scan(&st.ID, &kind, &st.Slug, &st.FolderID, &status, &st.Revision, &updated,
+	if err := row.Scan(&st.ID, &kind, &st.Slug, &st.FolderID, &status, &st.Revision, &created, &updated,
 		&host, &repo, &path, &ref, &synced); err != nil {
 		return st, err
 	}
-	st.Kind, st.Status, st.UpdatedAt = domain.Kind(kind), domain.Status(status), updated.UTC()
+	st.Kind, st.Status, st.CreatedAt, st.UpdatedAt = domain.Kind(kind), domain.Status(status), created.UTC(), updated.UTC()
 	if host != nil {
 		st.Source = &domain.Source{SourceRef: domain.SourceRef{Host: *host, Repo: *repo, Path: *path, Ref: ref}, SyncedVersion: *synced}
 	}
@@ -228,10 +228,10 @@ func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[
 		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
 			return err
 		}
-		updated := us(a.State().UpdatedAt)
+		st := a.State()
 		if _, err := tx.Exec(ctx, `insert into artifacts.artifacts (id, kind, slug, folder_id, status, current_version, revision, created_at, updated_at)
-          values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $7)`,
-			a.ID(), string(a.Kind()), a.Slug(), a.FolderID(), string(a.Status()), currentParam(a), updated); err != nil {
+          values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $8)`,
+			a.ID(), string(a.Kind()), a.Slug(), a.FolderID(), string(a.Status()), currentParam(a), us(st.CreatedAt), us(st.UpdatedAt)); err != nil {
 			return err
 		}
 		return r.writeContent(ctx, tx, a, blobs, eff)

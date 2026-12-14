@@ -295,6 +295,141 @@ func TestImportArtifactReportsALateExists(t *testing.T) {
 	}
 }
 
+func TestImportArtifactComparesTimesAndSources(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	withSource := func(cmd *app.ImportArtifactCommand) {
+		cmd.Source = &domain.Source{SourceRef: domain.SourceRef{Host: "github.com", Repo: "acme/skills", Path: "deploy"}, SyncedVersion: 2}
+		cmd.Versions[1].SourceCommit = strPtr(commit)
+	}
+	cases := []struct {
+		name string
+		edit func(cmd *app.ImportArtifactCommand)
+		want []string
+	}{
+		{"same to the microsecond", func(cmd *app.ImportArtifactCommand) {
+			cmd.Versions[0].CreatedAt = cmd.Versions[0].CreatedAt.Add(999 * time.Nanosecond).In(time.FixedZone("x", 3600))
+			cmd.CreatedAt = cmd.CreatedAt.Add(500 * time.Nanosecond)
+		}, nil},
+		{"version created at", func(cmd *app.ImportArtifactCommand) {
+			cmd.Versions[1].CreatedAt = cmd.Versions[1].CreatedAt.Add(time.Microsecond)
+		}, []string{"version 2: created-at differs"}},
+		{"source commit", func(cmd *app.ImportArtifactCommand) {
+			cmd.Versions[1].SourceCommit = strPtr(strings.Repeat("b", 40))
+		}, []string{"version 2: source commit differs"}},
+		{"source ref", func(cmd *app.ImportArtifactCommand) {
+			cmd.Source.Ref = strPtr("main")
+		}, []string{"source differs"}},
+		{"synced version", func(cmd *app.ImportArtifactCommand) {
+			cmd.Source.SyncedVersion = 1
+		}, []string{"source differs"}},
+		{"no source", func(cmd *app.ImportArtifactCommand) {
+			cmd.Source, cmd.Versions[1].SourceCommit = nil, nil
+		}, []string{"version 2: source commit differs", "source differs"}},
+		{"created at", func(cmd *app.ImportArtifactCommand) {
+			cmd.CreatedAt = cmd.CreatedAt.Add(-time.Second)
+		}, []string{"times differ"}},
+		{"updated at", func(cmd *app.ImportArtifactCommand) {
+			cmd.UpdatedAt = cmd.UpdatedAt.Add(time.Second)
+		}, []string{"times differ"}},
+		{"in order", func(cmd *app.ImportArtifactCommand) {
+			cmd.UpdatedAt = cmd.UpdatedAt.Add(time.Second)
+			cmd.Source.Path = "other"
+			cmd.Versions[0].CreatedAt = cmd.Versions[0].CreatedAt.Add(time.Second)
+			cmd.Versions[1].SourceCommit = strPtr(strings.Repeat("b", 40))
+			cmd.Versions[1].Message = strPtr("changed")
+			cmd.Status = domain.StatusArchived
+		}, []string{
+			"status: registry active, skills-registry archived", "version 1: created-at differs",
+			"version 2: message differs", "version 2: source commit differs", "source differs", "times differ",
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv()
+			f := e.addFolder(t, "ops", nil)
+			ctx := context.Background()
+			base := importSkill("deploy", f.ID(), 2)
+			withSource(&base)
+			if _, err := app.ImportArtifact(ctx, e.deps, base); err != nil {
+				t.Fatal(err)
+			}
+			cmd := importSkill("deploy", f.ID(), 2)
+			withSource(&cmd)
+			c.edit(&cmd)
+			res, err := app.ImportArtifact(ctx, e.deps, cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := app.ImportDiffers
+			if c.want == nil {
+				want = app.ImportUnchanged
+			}
+			if res.Outcome != want || !slices.Equal(res.Differences, c.want) {
+				t.Fatalf("result %+v, want %q", res, c.want)
+			}
+		})
+	}
+}
+
+func TestImportArtifactNeedsItsFolderAndCreationTime(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	for _, dry := range []bool{true, false} {
+		cmd := importSkill("deploy", "f-nope", 1)
+		cmd.DryRun = dry
+		_, err := app.ImportArtifact(ctx, e.deps, cmd)
+		if err == nil || code(t, err) != domain.CodeInvalidImport || err.Error() != `folder "f-nope" does not exist` {
+			t.Fatalf("dry %v: err %v", dry, err)
+		}
+	}
+	f := e.addFolder(t, "ops", nil)
+	cmd := importSkill("deploy", f.ID(), 1)
+	cmd.CreatedAt = time.Time{}
+	if _, err := app.ImportArtifact(ctx, e.deps, cmd); err == nil || code(t, err) != domain.CodeInvalidImport {
+		t.Fatalf("no creation time: %v", err)
+	}
+	if len(e.artifacts.imports) != 0 {
+		t.Fatal("stored")
+	}
+}
+
+func TestImportIntoAnArchivedFolderSaysSo(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	f := e.addFolder(t, "old", nil)
+	f.Archive(t0)
+	f.PullEvents()
+	active := e.addFolder(t, "ops", nil)
+
+	res, err := app.ImportArtifact(ctx, e.deps, importSkill("deploy", f.ID(), 1))
+	if err != nil || res.Outcome != app.ImportImported || !res.FolderArchived {
+		t.Fatalf("archived: %+v %v", res, err)
+	}
+	res, err = app.ImportArtifact(ctx, e.deps, importSkill("deploy", f.ID(), 1))
+	if err != nil || res.Outcome != app.ImportUnchanged || !res.FolderArchived {
+		t.Fatalf("again: %+v %v", res, err)
+	}
+	res, err = app.ImportArtifact(ctx, e.deps, importSkill("other", active.ID(), 1))
+	if err != nil || res.FolderArchived {
+		t.Fatalf("active: %+v %v", res, err)
+	}
+
+	merged, err := app.ImportFolder(ctx, e.deps, importFolder("src-old", "old", "Old"))
+	if err != nil || merged.Outcome != app.FolderMerged || merged.Status != domain.FolderArchived {
+		t.Fatalf("merged: %+v %v", merged, err)
+	}
+	exists, err := app.ImportFolder(ctx, e.deps, importFolder(active.ID(), "ops", "ops"))
+	if err != nil || exists.Outcome != app.FolderExists || exists.Status != domain.FolderActive {
+		t.Fatalf("exists: %+v %v", exists, err)
+	}
+	cmd := importFolder("src-gone", "gone", "Gone")
+	cmd.Status = domain.FolderArchived
+	imported, err := app.ImportFolder(ctx, e.deps, cmd)
+	if err != nil || imported.Outcome != app.FolderImported || imported.Status != domain.FolderArchived {
+		t.Fatalf("imported: %+v %v", imported, err)
+	}
+}
+
 func TestImportArtifactPassesStoreFailures(t *testing.T) {
 	e := newEnv()
 	f := e.addFolder(t, "ops", nil)

@@ -42,6 +42,7 @@ type ArtifactState struct {
 	Pending   *Version
 	Source    *Source
 	Revision  int
+	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
@@ -84,6 +85,7 @@ type Artifact struct {
 	pending   *Version
 	rejected  *Version // set by Reject on this value; never stored in ArtifactState
 	source    *Source
+	createdAt time.Time
 	updatedAt time.Time
 	loadedRev int
 	events    []kernel.Event
@@ -105,7 +107,7 @@ func NewArtifact(p NewArtifactParams) (*Artifact, error) {
 	}
 	a := &Artifact{
 		id: p.ID, kind: p.Kind, slug: p.Slug, folderID: p.FolderID,
-		status: StatusActive, updatedAt: p.Now,
+		status: StatusActive, createdAt: p.Now, updatedAt: p.Now,
 	}
 	if p.Source != nil {
 		a.source = &Source{SourceRef: cloneSourceRef(*p.Source)}
@@ -119,7 +121,7 @@ func RehydrateArtifact(s ArtifactState) *Artifact {
 	a := &Artifact{
 		id: s.ID, kind: s.Kind, slug: s.Slug, folderID: s.FolderID, status: s.Status,
 		current: cloneVersionPtr(s.Current), pending: cloneVersionPtr(s.Pending),
-		updatedAt: s.UpdatedAt, loadedRev: s.Revision,
+		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, loadedRev: s.Revision,
 	}
 	if s.Source != nil {
 		a.source = &Source{SourceRef: cloneSourceRef(s.Source.SourceRef), SyncedVersion: s.Source.SyncedVersion}
@@ -202,7 +204,7 @@ func (a *Artifact) LoadedRevision() int { return a.loadedRev }
 func (a *Artifact) State() ArtifactState {
 	return ArtifactState{
 		ID: a.id, Kind: a.kind, Slug: a.slug, FolderID: a.folderID, Status: a.status,
-		Current: a.Current(), Pending: a.Pending(), Source: a.Source(), Revision: a.loadedRev, UpdatedAt: a.updatedAt,
+		Current: a.Current(), Pending: a.Pending(), Source: a.Source(), Revision: a.loadedRev, CreatedAt: a.createdAt, UpdatedAt: a.updatedAt,
 	}
 }
 

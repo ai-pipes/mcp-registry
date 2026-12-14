@@ -18,7 +18,7 @@ type ImportedVersion struct {
 }
 
 // ImportParams is a whole artifact taken from another registry: its versions in ascending order
-// and its current status and source (nil when it was not imported from GitHub).
+// and its current status and source (nil when it was not imported from GitHub), and its times.
 type ImportParams struct {
 	ID        string
 	Kind      Kind
@@ -27,6 +27,7 @@ type ImportParams struct {
 	Status    Status
 	Source    *Source
 	Versions  []ImportedVersion
+	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
@@ -47,6 +48,9 @@ func ImportArtifact(p ImportParams) (*Artifact, []Version, error) {
 	}
 	if p.Status != StatusActive && p.Status != StatusArchived {
 		return nil, nil, invalidImport("status %q is not active or archived", p.Status)
+	}
+	if p.CreatedAt.IsZero() {
+		return nil, nil, invalidImport("an imported artifact needs its creation time")
 	}
 	if len(p.Versions) == 0 {
 		return nil, nil, invalidImport("an imported artifact needs at least one version")
@@ -77,7 +81,7 @@ func ImportArtifact(p ImportParams) (*Artifact, []Version, error) {
 	current := history[len(history)-1].clone()
 	a := &Artifact{
 		id: p.ID, kind: p.Kind, slug: p.Slug, folderID: p.FolderID, status: p.Status,
-		current: &current, source: source, updatedAt: p.UpdatedAt,
+		current: &current, source: source, createdAt: p.CreatedAt, updatedAt: p.UpdatedAt,
 	}
 	a.events = append(a.events, artifactEvent(EventVersionPublished, a.id, a.kind, a.slug,
 		map[string]any{"version": current.Number}))

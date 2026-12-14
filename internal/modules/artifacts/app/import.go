@@ -61,18 +61,21 @@ const (
 	ImportDiffers   ImportOutcome = "differs"
 )
 
-// ImportResult is the outcome of an artifact import, the number of versions of the command and,
-// for differs, what differs.
+// ImportResult is the outcome of an artifact import, the number of versions of the command,
+// whether the target folder is archived (allowed, but worth telling the operator) and, for
+// differs, what differs.
 type ImportResult struct {
-	Outcome     ImportOutcome
-	Versions    int
-	Differences []string
+	Outcome        ImportOutcome
+	Versions       int
+	FolderArchived bool
+	Differences    []string
 }
 
 // ImportArtifact imports an artifact with every version. Each version goes through the kind's
-// rules (BuildContent) and its files must hash to the sha256 the source recorded. An artifact
-// whose id is already stored is compared and never written (unchanged or differs); one whose
-// (kind, slug) is taken under another id is refused with exists. The rest is stored with its
+// rules (BuildContent) and its files must hash to the sha256 the source recorded; the target
+// folder must exist (invalid_import otherwise, in a dry run too). An artifact whose id is already
+// stored is compared and never written (unchanged or differs); one whose (kind, slug) is taken
+// under another id is refused with exists. The rest is stored with its
 // whole history, one version_published event and one audit record without an actor.
 func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (ImportResult, error) {
 	spec, err := domain.SpecFor(cmd.Kind)
@@ -94,18 +97,34 @@ func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (
 	}
 	a, history, err := domain.ImportArtifact(domain.ImportParams{
 		ID: cmd.ID, Kind: cmd.Kind, Slug: cmd.Slug, FolderID: cmd.FolderID, Status: cmd.Status,
-		Source: cmd.Source, Versions: versions, UpdatedAt: cmd.UpdatedAt,
+		Source: cmd.Source, Versions: versions, CreatedAt: cmd.CreatedAt, UpdatedAt: cmd.UpdatedAt,
 	})
 	if err != nil {
 		return ImportResult{}, err
 	}
+	folder, err := deps.Folders.FindByID(ctx, cmd.FolderID)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	if folder == nil {
+		return ImportResult{}, kernel.NewDomainError(domain.CodeInvalidImport, fmt.Sprintf("folder %q does not exist", cmd.FolderID))
+	}
 	n := len(history)
+	result := ImportResult{Outcome: ImportImported, Versions: n, FolderArchived: folder.Status() == domain.FolderArchived}
 	stored, err := deps.Artifacts.FindByID(ctx, cmd.ID)
 	if err != nil {
 		return ImportResult{}, err
 	}
 	if stored != nil {
-		return compareImport(ctx, deps, stored, cmd, history)
+		diffs, err := compareImport(ctx, deps, stored, a, history, cmd.Versions)
+		if err != nil {
+			return ImportResult{}, err
+		}
+		result.Outcome = ImportUnchanged
+		if len(diffs) > 0 {
+			result.Outcome, result.Differences = ImportDiffers, diffs
+		}
+		return result, nil
 	}
 	taken, err := deps.Artifacts.FindBySlug(ctx, cmd.Kind, cmd.Slug)
 	if err != nil {
@@ -115,19 +134,19 @@ func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (
 		return ImportResult{}, takenElsewhere(cmd)
 	}
 	if cmd.DryRun {
-		return ImportResult{Outcome: ImportImported, Versions: n}, nil
+		return result, nil
 	}
 	target := targetOf(a)
 	eff := kernel.Effects{Events: a.PullEvents(), Audit: []kernel.AuditEntry{{
 		Action: "artifact.import", Target: &target, Meta: map[string]any{"versions": n, "from": importedFrom},
 	}}}
-	if err := deps.Imports.Import(ctx, a, history, cmd.CreatedAt, blobs, eff); err != nil {
+	if err := deps.Imports.Import(ctx, a, history, a.State().CreatedAt, blobs, eff); err != nil {
 		if de, ok := kernel.AsDomainError(err); ok && de.Code == domain.CodeExists {
 			return ImportResult{}, takenElsewhere(cmd)
 		}
 		return ImportResult{}, err
 	}
-	return ImportResult{Outcome: ImportImported, Versions: n}, nil
+	return result, nil
 }
 
 func takenElsewhere(cmd ImportArtifactCommand) error {
@@ -163,22 +182,23 @@ func buildImportedVersion(deps Deps, spec domain.KindSpec, iv ImportVersion) (do
 	return v, blobs, nil
 }
 
-// compareImport compares a stored artifact with the import of the same id: unchanged, or differs
-// with one line per difference. It never writes.
-func compareImport(ctx context.Context, deps Deps, stored *domain.Artifact, cmd ImportArtifactCommand, history []domain.Version) (ImportResult, error) {
+// compareImport compares a stored artifact with the import of the same id (as the domain built it)
+// and its versions (cmds: the command's, for the authors): one line per difference, none when they match. Times count to the microsecond
+// in UTC, as stored. It never writes.
+func compareImport(ctx context.Context, deps Deps, stored, imported *domain.Artifact, history []domain.Version, cmds []ImportVersion) ([]string, error) {
 	var diffs []string
-	if stored.Kind() != cmd.Kind || stored.Slug() != cmd.Slug {
+	if stored.Kind() != imported.Kind() || stored.Slug() != imported.Slug() {
 		diffs = append(diffs, fmt.Sprintf("kind or slug: registry %s", targetOf(stored)))
 	}
-	if stored.Status() != cmd.Status {
-		diffs = append(diffs, fmt.Sprintf("status: registry %s, skills-registry %s", stored.Status(), cmd.Status))
+	if stored.Status() != imported.Status() {
+		diffs = append(diffs, fmt.Sprintf("status: registry %s, skills-registry %s", stored.Status(), imported.Status()))
 	}
-	if stored.FolderID() != cmd.FolderID {
-		diffs = append(diffs, fmt.Sprintf("folder: registry %s, skills-registry %s", stored.FolderID(), cmd.FolderID))
+	if stored.FolderID() != imported.FolderID() {
+		diffs = append(diffs, fmt.Sprintf("folder: registry %s, skills-registry %s", stored.FolderID(), imported.FolderID()))
 	}
 	all, err := deps.Artifacts.History(ctx, stored.ID())
 	if err != nil {
-		return ImportResult{}, err
+		return nil, err
 	}
 	published := map[int]domain.Version{}
 	for _, v := range all {
@@ -186,16 +206,20 @@ func compareImport(ctx context.Context, deps Deps, stored *domain.Artifact, cmd 
 			published[v.Number] = v
 		}
 	}
-	diffs = append(diffs, compareVersions(published, history, cmd.Versions)...)
-	res := ImportResult{Outcome: ImportUnchanged, Versions: len(history)}
-	if len(diffs) > 0 {
-		res.Outcome, res.Differences = ImportDiffers, diffs
+	diffs = append(diffs, compareVersions(published, history, cmds)...)
+	if !sameSource(stored.Source(), imported.Source()) {
+		diffs = append(diffs, "source differs")
 	}
-	return res, nil
+	s, i := stored.State(), imported.State()
+	if !sameTime(s.CreatedAt, i.CreatedAt) || !sameTime(s.UpdatedAt, i.UpdatedAt) {
+		diffs = append(diffs, "times differ")
+	}
+	return diffs, nil
 }
 
 // compareVersions compares the stored published versions (by number) with the imported history
-// (numbered 1..len) and the command's versions (the same order).
+// (numbered 1..len, as the domain built it from the command) and the command's versions (the same
+// order; they carry the source's name of a matched author).
 func compareVersions(published map[int]domain.Version, history []domain.Version, cmds []ImportVersion) []string {
 	same := len(published) == len(history)
 	for _, v := range history {
@@ -209,20 +233,36 @@ func compareVersions(published map[int]domain.Version, history []domain.Version,
 	var diffs []string
 	for i, v := range history {
 		s := published[v.Number]
-		if !sameFiles(s.Manifest, v.Manifest) {
-			diffs = append(diffs, fmt.Sprintf("version %d: files differ", v.Number))
-		}
-		if !equalPtr(s.Message, v.Message) {
-			diffs = append(diffs, fmt.Sprintf("version %d: message differs", v.Number))
-		}
-		if !equalPtr(s.RestoredFrom, v.RestoredFrom) {
-			diffs = append(diffs, fmt.Sprintf("version %d: restored-from differs", v.Number))
-		}
-		if !sameAuthor(s, cmds[i]) {
-			diffs = append(diffs, fmt.Sprintf("version %d: author differs", v.Number))
+		for _, d := range []struct {
+			what string
+			same bool
+		}{
+			{"files differ", sameFiles(s.Manifest, v.Manifest)},
+			{"message differs", equalPtr(s.Message, v.Message)},
+			{"restored-from differs", equalPtr(s.RestoredFrom, v.RestoredFrom)},
+			{"author differs", sameAuthor(s, cmds[i])},
+			{"created-at differs", sameTime(s.CreatedAt, v.CreatedAt)},
+			{"source commit differs", equalPtr(s.SourceCommit, v.SourceCommit)},
+		} {
+			if !d.same {
+				diffs = append(diffs, fmt.Sprintf("version %d: %s", v.Number, d.what))
+			}
 		}
 	}
 	return diffs
+}
+
+// sameTime compares two times as stored: UTC, to the microsecond.
+func sameTime(a, b time.Time) bool {
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
+}
+
+// sameSource compares two sources: the upstream reference and the version last taken from it.
+func sameSource(a, b *domain.Source) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Host == b.Host && a.Repo == b.Repo && a.Path == b.Path && equalPtr(a.Ref, b.Ref) && a.SyncedVersion == b.SyncedVersion
 }
 
 func maxNumber(published map[int]domain.Version) int {
@@ -285,11 +325,13 @@ const (
 	FolderMerged   FolderOutcome = "merged"
 )
 
-// FolderImportResult is the outcome of a folder import, the id of this registry's folder the
-// source folder's artifacts go into and, for exists, the fields that differ (information only).
+// FolderImportResult is the outcome of a folder import, the id and status of this registry's
+// folder the source folder's artifacts go into (a merge may go into an archived one) and, for
+// exists, the fields that differ (information only).
 type FolderImportResult struct {
 	Outcome     FolderOutcome
 	FolderID    string
+	Status      domain.FolderStatus
 	Differences []string
 }
 
@@ -303,14 +345,16 @@ func ImportFolder(ctx context.Context, deps Deps, cmd ImportFolderCommand) (Fold
 		return FolderImportResult{}, err
 	}
 	if stored != nil {
-		return FolderImportResult{Outcome: FolderExists, FolderID: cmd.ID, Differences: folderDifferences(stored, cmd)}, nil
+		return FolderImportResult{
+			Outcome: FolderExists, FolderID: cmd.ID, Status: stored.Status(), Differences: folderDifferences(stored, cmd),
+		}, nil
 	}
 	same, err := deps.Folders.FindBySlug(ctx, cmd.Slug)
 	if err != nil {
 		return FolderImportResult{}, err
 	}
 	if same != nil {
-		return FolderImportResult{Outcome: FolderMerged, FolderID: same.ID()}, nil
+		return FolderImportResult{Outcome: FolderMerged, FolderID: same.ID(), Status: same.Status()}, nil
 	}
 	f, err := domain.ImportFolder(domain.FolderState{
 		ID: cmd.ID, Slug: cmd.Slug, Name: cmd.Name, Description: cmd.Description, Status: cmd.Status,
@@ -328,7 +372,7 @@ func ImportFolder(ctx context.Context, deps Deps, cmd ImportFolderCommand) (Fold
 			return FolderImportResult{}, err
 		}
 	}
-	return FolderImportResult{Outcome: FolderImported, FolderID: cmd.ID}, nil
+	return FolderImportResult{Outcome: FolderImported, FolderID: cmd.ID, Status: f.Status()}, nil
 }
 
 // folderDifferences names the fields of the stored folder that differ from the import.

@@ -278,7 +278,7 @@ func TestServiceImportMethodsDelegate(t *testing.T) {
 	}
 	md := []byte("---\nname: alpha\ndescription: d\n---\nbody")
 	a, err := s.ImportArtifact(ctx, artifacts.ImportArtifactCommand{
-		ID: "src-alpha", Kind: artifacts.KindSkill, Slug: "alpha", FolderID: "f", Status: artifacts.StatusActive, DryRun: true,
+		ID: "src-alpha", Kind: artifacts.KindSkill, Slug: "alpha", FolderID: "f", Status: artifacts.StatusActive, DryRun: true, CreatedAt: t0,
 		Versions: []artifacts.ImportVersion{{Number: 1, AuthorID: "u", Files: []artifacts.ImportFile{
 			{Path: "SKILL.md", Bytes: md, SHA256: hasher{}.SHA256(md)},
 		}}},
