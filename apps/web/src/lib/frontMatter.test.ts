@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   frontMatterName,
   goReadsAsString,
+  parseFrontMatterYaml,
   splitFrontMatter,
   withoutFrontMatter,
   yamlString,
@@ -76,6 +77,12 @@ describe('goReadsAsString (yaml.v3 plain scalar resolution)', () => {
     '.5_0',
     '+.5',
     '9999999999999999999999',
+    '-9999999999999999999999',
+    '0xFFFFFFFFFFFFFFFF', // uint64 max
+    '-0x8000000000000000', // int64 min
+    '0x7FFFFFFFFFFFFFFF',
+    '1e308',
+    '0777777777777777777777777', // octal-looking beyond uint64 reads as a float
     'true',
     'False',
     'NULL',
@@ -90,6 +97,16 @@ describe('goReadsAsString (yaml.v3 plain scalar resolution)', () => {
 
   it.each([
     'deploy-docker',
+    // yaml.v3: ParseInt/ParseUint fail on range and there is no float form, so a string.
+    '1e400',
+    '-1e400',
+    '.5e400',
+    '0xFFFFFFFFFFFFFFFFF',
+    '-0x8000000000000001',
+    '+0xFFFFFFFFFFFFFFFF',
+    '0b11111111111111111111111111111111111111111111111111111111111111111',
+    '0o2000000000000000000000',
+    '-0xFFFFFFFFFFFFFFFFF',
     '0b',
     '0o8',
     '0x',
@@ -105,6 +122,24 @@ describe('goReadsAsString (yaml.v3 plain scalar resolution)', () => {
     '1-0',
   ])('%j is a string', (s) => {
     expect(goReadsAsString(s)).toBe(true);
+  });
+});
+
+describe('parseFrontMatterYaml', () => {
+  it('reads a plain scalar the server resolves to a number as null', () => {
+    expect(parseFrontMatterYaml('name: 0b101')).toEqual({ ok: true, data: { name: null } });
+  });
+
+  it('leaves a scalar with an explicit tag as the string it is', () => {
+    expect(parseFrontMatterYaml('name: !!str 0b101')).toEqual({
+      ok: true,
+      data: { name: '0b101' },
+    });
+    expect(parseFrontMatterYaml('name: !!str 12')).toEqual({ ok: true, data: { name: '12' } });
+  });
+
+  it('treats the non-specific tag "!" like a plain scalar', () => {
+    expect(parseFrontMatterYaml('name: ! 0b101')).toEqual({ ok: true, data: { name: null } });
   });
 });
 

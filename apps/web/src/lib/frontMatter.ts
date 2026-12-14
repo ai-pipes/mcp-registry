@@ -50,19 +50,34 @@ const GO_SPECIAL = new Set([
 const GO_INT = /^[-+]?(0[bB][01]+|0[oO][0-7]+|0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$/;
 const GO_FLOAT = /^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$/;
 const GO_DOT_FLOAT = /^\.[0-9]+(_+[0-9]+)*([eE][-+]?[0-9]+)?$/;
+const INT64_MAX = 2n ** 63n - 1n;
+const UINT64_MAX = 2n ** 64n - 1n;
+
+/** Whether `strconv.ParseInt(plain, 0, 64)` or (unsigned) `ParseUint` accepts `plain`, a GO_INT match. */
+function fitsGoInt(plain: string): boolean {
+  const negative = plain.startsWith('-');
+  const unsigned = /^[-+]/.test(plain) ? plain.slice(1) : plain;
+  // A bare leading zero is octal in Go (`017`), decimal in BigInt; the 0b/0o/0x prefixes agree.
+  const magnitude = /^0[0-7]*$/.test(unsigned) ? BigInt(`0o${unsigned}`) : BigInt(unsigned);
+  if (negative) return magnitude <= INT64_MAX + 1n;
+  // ParseUint takes no sign; a leading "+" is only read by ParseInt.
+  return magnitude <= (plain.startsWith('+') ? INT64_MAX : UINT64_MAX);
+}
 
 /**
- * Whether the server reads `s`, written as a plain (unquoted) YAML scalar, as a string. A
- * number too large for an int is counted as not a string (the server refuses it either way, or
- * reads it as a float).
+ * Whether the server reads `s`, written as a plain (unquoted) YAML scalar, as a string.
  */
 export function goReadsAsString(s: string): boolean {
   if (GO_SPECIAL.has(s)) return false;
   const first = s.charAt(0);
-  if (first === '.') return !GO_DOT_FLOAT.test(s);
+  if (first === '.')
+    return !GO_DOT_FLOAT.test(s) || !Number.isFinite(Number(s.replaceAll('_', '')));
   if (!/[0-9+-]/.test(first)) return true;
   const plain = s.replaceAll('_', '');
-  return !GO_INT.test(plain) && !GO_FLOAT.test(plain);
+  if (GO_INT.test(plain) && fitsGoInt(plain)) return false;
+  // A decimal integer beyond uint64 is read as a float; one that overflows float64 is a string.
+  if (GO_FLOAT.test(plain)) return !Number.isFinite(Number(plain));
+  return true;
 }
 
 /** `s` as a YAML scalar the server reads as this string: double-quoted only when needed. */
@@ -84,6 +99,8 @@ export function parseFrontMatterYaml(
   visit(doc, {
     Scalar(key, node) {
       if (key === 'key') return;
+      // An explicit tag (`!!str 0b101`) decides the type; only the non-specific `!` is plain.
+      if (node.tag !== undefined && node.tag !== '!') return;
       if (node.type === 'PLAIN' && typeof node.value === 'string' && !goReadsAsString(node.value)) {
         node.value = null;
       }
