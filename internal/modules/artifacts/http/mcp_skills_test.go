@@ -276,7 +276,7 @@ func TestPublishedVersionIsServedNotThePending(t *testing.T) {
 		t.Fatalf("gets %q", svc.gets)
 	}
 	// A file only the pending version has is not a resource.
-	if got := serve(t, m, "resources/read", `{"uri":"skill://general/deploy/new.md"}`); got.code != -32002 {
+	if got := serve(t, m, "resources/read", `{"uri":"skill://general/deploy/new.md"}`); got != (served{"", -32602, "Resource not found"}) {
 		t.Fatalf("pending file %+v", got)
 	}
 }
@@ -343,7 +343,7 @@ func TestResourcesRead(t *testing.T) {
 		`{}`,
 		``,
 	} {
-		if got := serve(t, m, "resources/read", params); got != (served{"", -32002, "Resource not found"}) {
+		if got := serve(t, m, "resources/read", params); got != (served{"", -32602, "Resource not found"}) {
 			t.Errorf("%s: %+v", params, got)
 		}
 	}
@@ -351,7 +351,7 @@ func TestResourcesRead(t *testing.T) {
 		t.Fatalf("files read for unserved URIs: %q", svc.gets)
 	}
 	// Listed, yet gone by the time it is read: the same answer.
-	if got := serve(t, m, "resources/read", `{"uri":"skill://general/deploy/gone.md"}`); got != (served{"", -32002, "Resource not found"}) {
+	if got := serve(t, m, "resources/read", `{"uri":"skill://general/deploy/gone.md"}`); got != (served{"", -32602, "Resource not found"}) {
 		t.Fatalf("gone %+v", got)
 	}
 	if got := logs.String(); strings.Count(got, "mcp skill changed while read") != 1 || !strings.Contains(got, "method=resources/read") || strings.Contains(got, "gone.md") {

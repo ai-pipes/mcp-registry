@@ -159,7 +159,7 @@ func TestTheSkillsExtensionIsServedOnMCP(t *testing.T) {
 	}
 	const hidden = "skill://general/hidden/SKILL.md"
 	missing := postMCP(t, h, "resources/read", map[string]any{"uri": hidden}, true, "Mcp-Name: "+hidden)
-	if missing.Error == nil || missing.Error.Code != -32002 || missing.Error.Message != "Resource not found" {
+	if missing.Error == nil || missing.Error.Code != -32602 || missing.Error.Message != "Resource not found" {
 		t.Fatalf("hidden resource %+v", missing)
 	}
 	// Classic clients send no Mcp-Name.

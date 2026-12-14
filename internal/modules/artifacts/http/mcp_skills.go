@@ -31,12 +31,13 @@ const (
 )
 
 // The JSON-RPC errors the methods answer. skills/get answers -32602 for a URI that names no skill
-// it serves (SEP-2640 "Retrieval via skills/get"); resources/read answers -32002, the resource
-// error of MCP 2025-11-25 (server/resources "Error Handling"; 2026-07-28 moved it to -32602 and
-// asks clients to accept -32002 still). Hidden and missing are one answer.
+// it serves (SEP-2640 "Retrieval via skills/get"); resources/read answers -32602 Resource not found
+// for a resource it does not serve, in every protocol version (MCP 2026-07-28 server/resources
+// "Error Handling": servers MUST; clients SHOULD still accept 2025-11-25's -32002). Hidden and
+// missing are one answer.
 const (
 	rpcInvalidParams    = -32602
-	rpcResourceNotFound = -32002
+	rpcResourceNotFound = rpcInvalidParams
 	rpcMethodNotFound   = -32601
 	msgInvalidCursor    = "Invalid cursor"
 	msgUnknownSkill     = "Unknown skill"
@@ -241,7 +242,7 @@ type sepContents struct {
 }
 
 // readResource is resources/read of a file of a served skill's current version; anything not
-// served is -32002 Resource not found, the same for hidden and missing.
+// served is -32602 Resource not found, the same for hidden and missing.
 func (m *MCP) readResource(ctx context.Context, p identity.Principal, params map[string]json.RawMessage) ([]byte, int, string, error) {
 	folder, slug, path, ok := servedURI(params["uri"])
 	if !ok {
