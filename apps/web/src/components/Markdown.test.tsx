@@ -52,18 +52,33 @@ describe('<Markdown>', () => {
   });
 
   it.each([
-    'javascript:alert(1)',
-    'JaVaScRiPt:alert(1)',
-    ' java\nscript:x',
-    '\tjava\tscript:x',
-    'data:text/html,x',
-    'vbscript:x',
-  ])('an unsafe link %j loses its href', (url) => {
-    const { container } = renderWithApp(<Markdown source={`[n](<${url}>)`} files={skill} />);
-    expect(container.textContent).toContain('n');
-    for (const a of container.querySelectorAll('a')) {
-      expect(a.getAttribute('href') ?? '').toBe('');
-    }
+    '[n](<javascript:alert(1)>)',
+    '[n](<JaVaScRiPt:alert(1)>)',
+    '[n](java&#10;script:x)',
+    '[n](<\tjava\tscript:x>)',
+    '[n](<data:text/html,x>)',
+    '[n](<vbscript:x>)',
+    // The default sanitize schema and react-markdown allow these; only safeUrl refuses them.
+    '[n](irc://h/x)',
+    '[n](ircs://h)',
+    '[n](xmpp:a@b)',
+  ])('an unsafe link %j renders as plain text', (source) => {
+    const { container } = renderWithApp(<Markdown source={source} files={skill} />);
+    expect(container.textContent).toBe('n');
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.querySelector('span')?.textContent).toBe('n');
+  });
+
+  it('footnote references and back-references point at existing ids', () => {
+    const { container } = renderWithApp(<Markdown source={'Text[^1]\n\n[^1]: Note.'} />);
+    const ref = container.querySelector<HTMLAnchorElement>('a[data-footnote-ref]');
+    const back = container.querySelector<HTMLAnchorElement>('a[data-footnote-backref]');
+    expect(ref).not.toBeNull();
+    expect(back).not.toBeNull();
+    const target = (a: HTMLAnchorElement | null) =>
+      container.querySelector(`[id="${a?.getAttribute('href')?.slice(1) ?? ''}"]`);
+    expect(target(ref)?.textContent).toContain('Note.');
+    expect(target(back)).toBe(ref);
   });
 
   it('external links open in a new tab without opener', () => {
@@ -80,12 +95,14 @@ describe('<Markdown>', () => {
     );
   });
 
-  it('keeps mailto and in-page anchors as they are', () => {
+  it('keeps mailto; an in-page anchor targets the sanitized (prefixed) id', () => {
     renderWithApp(<Markdown source="[mail](mailto:a@example.com) [anchor](#usage)" />);
     const mail = screen.getByRole('link', { name: 'mail' });
     expect(mail.getAttribute('href')).toBe('mailto:a@example.com');
     expect(mail.getAttribute('target')).toBeNull();
-    expect(screen.getByRole('link', { name: 'anchor' }).getAttribute('href')).toBe('#usage');
+    expect(screen.getByRole('link', { name: 'anchor' }).getAttribute('href')).toBe(
+      '#user-content-usage',
+    );
   });
 
   it('renders GFM tables and task lists', () => {

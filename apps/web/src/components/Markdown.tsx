@@ -1,5 +1,5 @@
 import type { ArtifactKind } from '@mcp/contracts';
-import { useMemo, type ComponentProps } from 'react';
+import { memo, useMemo, type ComponentProps } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { Link } from 'react-router';
 import rehypeSanitize from 'rehype-sanitize';
@@ -22,6 +22,14 @@ function safeUrl(url: string): string {
   const scheme = SCHEME.exec(compact(url))?.[1];
   if (scheme === undefined) return url; // relative: path, ?query or #fragment
   return SAFE_SCHEME.test(scheme) ? url : '';
+}
+
+/** rehype-sanitize's default `clobberPrefix`: every id in the output starts with it. */
+const ID_PREFIX = 'user-content-';
+
+/** An in-page `#fragment` targets the prefixed id (footnotes, back-references). */
+function fragmentHref(href: string): string {
+  return href.startsWith(`#${ID_PREFIX}`) ? href : `#${ID_PREFIX}${href.slice(1)}`;
 }
 
 /** `http(s):` and protocol-relative `//host` links leave the registry. */
@@ -78,17 +86,26 @@ type NodeProps<T extends 'a' | 'img'> = ComponentProps<T> & { node?: unknown };
 
 function makeComponents(files: MarkdownFiles | undefined): Components {
   function Anchor({ node: _node, href, children, ...props }: NodeProps<'a'>) {
+    // An unsafe URL `safeUrl` emptied (or an empty one) links nowhere: plain text.
+    if (href === undefined || href === '') return <span>{children}</span>;
     if (isExternal(href)) {
       return (
-        <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+        <a {...props} href={href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      );
+    }
+    if (href.startsWith('#')) {
+      return (
+        <a {...props} href={fragmentHref(href)}>
           {children}
         </a>
       );
     }
     if (!isRelative(href)) {
-      // mailto:, #fragment, or an unsafe URL `safeUrl` already emptied.
+      // mailto: (absolute same-origin paths too).
       return (
-        <a href={href} {...props}>
+        <a {...props} href={href}>
           {children}
         </a>
       );
@@ -98,7 +115,7 @@ function makeComponents(files: MarkdownFiles | undefined): Components {
     const encoded = path.split('/').map(encodeURIComponent).join('/');
     const version = files.version === undefined ? '' : `&version=${files.version}`;
     return (
-      <Link to={`?file=${encoded}${version}`} {...props}>
+      <Link {...props} to={`?file=${encoded}${version}`}>
         {children}
       </Link>
     );
@@ -113,13 +130,13 @@ function makeComponents(files: MarkdownFiles | undefined): Components {
     const path = files !== undefined && isRelative(src) ? relativePath(src) : undefined;
     return (
       <img
+        {...props}
         src={
           files === undefined || path === undefined
             ? undefined
             : fileUrl(files.kind, files.slug, path, files.version)
         }
         alt={alt}
-        {...props}
       />
     );
   }
@@ -144,7 +161,7 @@ interface MarkdownProps {
  * tab with `rel="noopener noreferrer"`; a relative URL escaping the artifact root is dropped.
  * Styles: `.prose` in global.css.
  */
-export function Markdown({ source, files, className }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ source, files, className }: MarkdownProps) {
   const { kind, slug, version } = files ?? {};
   const components = useMemo(
     () =>
@@ -158,6 +175,9 @@ export function Markdown({ source, files, className }: MarkdownProps) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
+        // rehype-sanitize prefixes every id with `user-content-` (fragment hrefs follow in
+        // Anchor); a footnote prefix here as well would double it.
+        remarkRehypeOptions={{ clobberPrefix: '' }}
         urlTransform={safeUrl}
         components={components}
       >
@@ -165,4 +185,4 @@ export function Markdown({ source, files, className }: MarkdownProps) {
       </ReactMarkdown>
     </div>
   );
-}
+});
