@@ -16,6 +16,11 @@ All notable changes to this project are documented in this file. The format foll
 - **Skill tools on `/mcp`**: `search_skills`, `list_folders` and `get_skill` (see MCP.md, "Skills at `/mcp`"). An agent only ever gets published skills it may see.
 - **The MCP Skills Extension** (SEP-2640, `io.modelcontextprotocol/skills`): `skills/list`, `skills/get`, `resources/list`, `resources/templates/list` and `resources/read` with `skill://<folder>/<slug>/<path>` URIs and `sha256:` digests.
 - **Baselines and personal skill sets**: an admin gives a skill to everyone an access admits (`required` or `default`); a person subscribes to skills and folders and hides default ones. `skills/list` serves that set.
+- **The web UI for skills and subagents.** `/skills` and `/subagents` list them with semantic search and status and folder filters; an artifact's page shows its files (Markdown rendered sanitized, other text as text, binaries as downloads), any earlier version, the version history with diffs between two versions and "Restore this version", and archive, unarchive and move. The skill editor (files, uploads, CodeMirror) and the subagent editor (a form or the raw `SUBAGENT.md`) keep a draft in the browser tab, check the limits before saving, and show a conflict when someone else published meanwhile; in a folder that requires review a save is "Submitted for review".
+- **Folders in the web UI**: `/folders` for everyone (counts, "Review required", "You can publish", subscribe); admins create, edit, archive and unarchive folders and set a folder's policy (visibility, publishers, review and reviewers) or return it to the default.
+- **The review queue**: `/reviews` lists the versions the caller may review; a review page shows the diff of the pending version with Approve and Reject and an optional note.
+- **"My skills"** (`/my-skills`): the skills one's agents receive and why (required, subscribed, from a folder, default), with Remove, Hide, the subscribed folders and the hidden skills.
+- **Baselines in the web UI** (`/admin/baselines`, admins): give a skill to everyone an access admits, as `default` or `required`.
 
 ### Changed
 
