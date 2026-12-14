@@ -1,0 +1,168 @@
+import type { ArtifactKind } from '@mcp/contracts';
+import { useMemo, type ComponentProps } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import { Link } from 'react-router';
+import rehypeSanitize from 'rehype-sanitize';
+import remarkGfm from 'remark-gfm';
+import { fileUrl } from '@/api/artifacts.ts';
+import { cn } from '@/lib/utils.ts';
+
+const SAFE_SCHEME = /^(https?|mailto):$/i;
+// A scheme is letters/digits/+.- before the first ':' that comes before any '/', '?' or '#'.
+const SCHEME = /^([a-z][a-z\d+.-]*:)/i;
+
+/** Spaces and control characters go before the scheme is read, the way browsers do. */
+const compact = (url: string) => url.replace(/[\s\p{Cc}]/gu, '');
+
+/**
+ * Lets through `http:`, `https:`, `mailto:` and relative URLs; anything else (`javascript:`,
+ * `data:`, `vbscript:`…) becomes an empty string.
+ */
+function safeUrl(url: string): string {
+  const scheme = SCHEME.exec(compact(url))?.[1];
+  if (scheme === undefined) return url; // relative: path, ?query or #fragment
+  return SAFE_SCHEME.test(scheme) ? url : '';
+}
+
+/** `http(s):` and protocol-relative `//host` links leave the registry. */
+function isExternal(href: string | undefined): boolean {
+  return href !== undefined && /^(https?:)?\/\//i.test(href);
+}
+
+/** Not empty, not `/…` (absolute or protocol-relative), not `#…`, no scheme. */
+function isRelative(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    url !== '' &&
+    !url.startsWith('/') &&
+    !url.startsWith('#') &&
+    !SCHEME.test(compact(url))
+  );
+}
+
+/**
+ * A link or image URL relative to the artifact root (where SKILL.md lives), resolved to a file
+ * path: `./` and `../` are applied, `?query` and `#fragment` dropped, segments percent-decoded.
+ * `undefined` when it escapes the root or names no file.
+ */
+function relativePath(url: string): string | undefined {
+  const raw = url.split(/[?#]/, 1)[0] ?? '';
+  const out: string[] = [];
+  for (const segment of raw.split('/')) {
+    let name: string;
+    try {
+      name = decodeURIComponent(segment);
+    } catch {
+      return undefined;
+    }
+    if (name === '' || name === '.') continue;
+    if (name === '..') {
+      if (out.pop() === undefined) return undefined;
+      continue;
+    }
+    if (name.includes('/') || name.includes('\\')) return undefined;
+    out.push(name);
+  }
+  return out.length === 0 ? undefined : out.join('/');
+}
+
+/** The artifact whose files relative links open and relative images load. */
+interface MarkdownFiles {
+  kind: ArtifactKind;
+  slug: string;
+  /** The version being viewed; omitted for the current one. */
+  version?: number | undefined;
+}
+
+type NodeProps<T extends 'a' | 'img'> = ComponentProps<T> & { node?: unknown };
+
+function makeComponents(files: MarkdownFiles | undefined): Components {
+  function Anchor({ node: _node, href, children, ...props }: NodeProps<'a'>) {
+    if (isExternal(href)) {
+      return (
+        <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+          {children}
+        </a>
+      );
+    }
+    if (!isRelative(href)) {
+      // mailto:, #fragment, or an unsafe URL `safeUrl` already emptied.
+      return (
+        <a href={href} {...props}>
+          {children}
+        </a>
+      );
+    }
+    const path = files === undefined ? undefined : relativePath(href);
+    if (files === undefined || path === undefined) return <span>{children}</span>;
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    const version = files.version === undefined ? '' : `&version=${files.version}`;
+    return (
+      <Link to={`?file=${encoded}${version}`} {...props}>
+        {children}
+      </Link>
+    );
+  }
+
+  /**
+   * Only an image of the artifact itself (same origin, through the file API) gets a `src`; an
+   * external, absolute or `data:` one would be blocked by the CSP (and report a violation), so
+   * it keeps only its alt text.
+   */
+  function Image({ node: _node, src, alt, ...props }: NodeProps<'img'>) {
+    const path = files !== undefined && isRelative(src) ? relativePath(src) : undefined;
+    return (
+      <img
+        src={
+          files === undefined || path === undefined
+            ? undefined
+            : fileUrl(files.kind, files.slug, path, files.version)
+        }
+        alt={alt}
+        {...props}
+      />
+    );
+  }
+
+  return { a: Anchor, img: Image };
+}
+
+interface MarkdownProps {
+  /** Untrusted Markdown (a SKILL.md, a subagent prompt). */
+  source: string;
+  /**
+   * The artifact the Markdown belongs to: relative links open its files in the page
+   * (`?file=…`), relative images load them. Without it relative links and images are inert.
+   */
+  files?: MarkdownFiles | undefined;
+  className?: string;
+}
+
+/**
+ * Renders untrusted Markdown: GFM, sanitized with the default `rehype-sanitize` (GitHub) schema,
+ * raw HTML never parsed (no `rehype-raw`), URLs through `safeUrl`, external links open in a new
+ * tab with `rel="noopener noreferrer"`; a relative URL escaping the artifact root is dropped.
+ * Styles: `.prose` in global.css.
+ */
+export function Markdown({ source, files, className }: MarkdownProps) {
+  const { kind, slug, version } = files ?? {};
+  const components = useMemo(
+    () =>
+      makeComponents(
+        kind === undefined || slug === undefined ? undefined : { kind, slug, version },
+      ),
+    [kind, slug, version],
+  );
+  return (
+    <div className={cn('prose', className)}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeSanitize]}
+        urlTransform={safeUrl}
+        components={components}
+      >
+        {source}
+      </ReactMarkdown>
+    </div>
+  );
+}

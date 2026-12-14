@@ -1,3 +1,5 @@
+import { plural } from '@/lib/plural.ts';
+
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
@@ -545,5 +547,16 @@ export const strings = {
     filterTo: 'To',
     apply: 'Apply',
     clear: 'Clear filters',
+  },
+  diff: {
+    status: {
+      added: 'added',
+      removed: 'removed',
+      modified: 'modified',
+    },
+    tooLarge: 'Changes are too large to display',
+    binaryChanged: 'Binary file changed',
+    unchangedFiles: (n: number) => `${n} unchanged ${plural(n, { one: 'file', other: 'files' })}`,
+    noChanges: 'No changes',
   },
 } as const;
