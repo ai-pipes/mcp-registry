@@ -112,7 +112,10 @@ func newSepSkill(folder, slug string, fields map[string]any, name, description s
 }
 
 // skillSetPage is the caller's skill set ordered by folder slug then slug, cut to the page the
-// cursor names; code is non-zero for an invalid cursor.
+// cursor names; code is non-zero for an invalid cursor. The cursor is a position in the set as it
+// is when the page is read, not a key: when the caller's set changes between two pages (a skill
+// published, archived, moved, a subscription or a policy changed), the next page may skip or repeat
+// an entry, and a cursor past the new end is refused as invalid.
 func (m *MCP) skillSetPage(ctx context.Context, p identity.Principal, params map[string]json.RawMessage) (page []artifacts.SkillSetEntry, next string, code int, err error) {
 	set, err := m.svc.SkillSetFor(ctx, p)
 	if err != nil {
@@ -258,7 +261,7 @@ func (m *MCP) readResource(ctx context.Context, p identity.Principal, params map
 	data, entry, err := m.svc.GetFile(ctx, p, artifacts.KindSkill, slug, skill.Current.Number, path)
 	switch domainCode(err) {
 	case "":
-	case artifacts.CodeNotFound, domain.CodeInvalidPath:
+	case artifacts.CodeNotFound:
 		// The version lists the file, so the skill went away between the two reads.
 		m.log.Info("mcp skill changed while read", "method", methodResourcesRead)
 		return nil, rpcResourceNotFound, msgResourceNotFound, nil

@@ -203,6 +203,11 @@ func TestSkillsGet(t *testing.T) {
 			"outside": servedView("team", "outside", 1, file("SKILL.md", "# outside")),
 			"moved":   servedView("team", "moved", 1, file("SKILL.md", "# moved")),
 			"draft":   unpublished,
+			"reviewer": func() *artifacts.ArtifactView {
+				v := servedView("general", "reviewer", 1, file("SKILL.md", "# reviewer"))
+				v.Kind = artifacts.KindSubagent
+				return v
+			}(),
 		},
 	}
 	m := arthttp.NewMCP(svc, slog.Default())
@@ -228,7 +233,7 @@ func TestSkillsGet(t *testing.T) {
 	for _, params := range []string{
 		`{"uri":"skill://general/hidden/SKILL.md"}`,
 		`{"uri":"skill://general/nope/SKILL.md"}`,
-		`{"uri":"skill://general/reviewer/SKILL.md"}`, // a subagent's slug: ServedSkill knows skills only
+		`{"uri":"skill://general/reviewer/SKILL.md"}`, // a subagent's view: never served as a skill
 		`{"uri":"skill://general/moved/SKILL.md"}`,    // the old folder after a move
 		`{"uri":"skill://general/draft/SKILL.md"}`,    // nothing published
 		`{"uri":"skill://general/deploy/other.md"}`,
@@ -390,15 +395,18 @@ func TestSkillsMethodErrorsAreReturned(t *testing.T) {
 			t.Errorf("%s: %v", c.method, err)
 		}
 	}
-	// An unexpected error reading a served file is returned as well.
-	svc = &fakeMCP{
-		served: map[string]*artifacts.ArtifactView{"deploy": servedView("general", "deploy", 1, file("SKILL.md", "x"))},
-		files:  map[string]fakeFile{"SKILL.md": {err: kernel.NewDomainError("unexpected_code", "x")}},
-	}
-	m = arthttp.NewMCP(svc, slog.Default())
-	p := map[string]json.RawMessage{"uri": json.RawMessage(`"skill://general/deploy/SKILL.md"`)}
-	if _, _, _, err := m.MCPServe(context.Background(), mcpAlice, "resources/read", p); err == nil {
-		t.Fatal("no error")
+	// An unexpected error reading a served file is returned as well; invalid_path is one, since
+	// the URI's path was checked before the read.
+	for _, code := range []string{"unexpected_code", domain.CodeInvalidPath} {
+		svc = &fakeMCP{
+			served: map[string]*artifacts.ArtifactView{"deploy": servedView("general", "deploy", 1, file("SKILL.md", "x"))},
+			files:  map[string]fakeFile{"SKILL.md": {err: kernel.NewDomainError(code, "x")}},
+		}
+		m = arthttp.NewMCP(svc, slog.Default())
+		p := map[string]json.RawMessage{"uri": json.RawMessage(`"skill://general/deploy/SKILL.md"`)}
+		if _, _, _, err := m.MCPServe(context.Background(), mcpAlice, "resources/read", p); err == nil {
+			t.Fatalf("%s: no error", code)
+		}
 	}
 	// A method it does not serve is the JSON-RPC method-not-found.
 	if res, code, msg, err := m.MCPServe(context.Background(), mcpAlice, "x/y", nil); res != nil || code != -32601 || msg != "Method not found" || err != nil {

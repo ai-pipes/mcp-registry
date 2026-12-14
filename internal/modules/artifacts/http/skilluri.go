@@ -21,9 +21,11 @@ func SkillURI(folder, slug, path string) string {
 // ParseSkillURI splits a skill:// URI into its folder, slug and file path, each segment unescaped.
 // ok is false for another scheme, a query or a fragment, fewer than three segments, an empty
 // segment, an invalid escape, or a segment that unescapes to a "/" (one segment would become
-// two). The path is not cleaned here: the caller puts it through domain.ParsePath.
+// two), or a URI that is not the one SkillURI writes for what it names (an escaped letter, an
+// upper-case scheme or escape, a character left unescaped that SkillURI escapes): one file has one
+// URI. The path is not cleaned here: the caller puts it through domain.ParsePath.
 func ParseSkillURI(uri string) (folder, slug, path string, ok bool) {
-	if len(uri) < len(skillScheme) || !strings.EqualFold(uri[:len(skillScheme)], skillScheme) {
+	if !strings.HasPrefix(uri, skillScheme) {
 		return "", "", "", false
 	}
 	rest := uri[len(skillScheme):]
@@ -42,5 +44,9 @@ func ParseSkillURI(uri string) (folder, slug, path string, ok bool) {
 		}
 		segments[i] = s
 	}
-	return segments[0], segments[1], strings.Join(segments[2:], "/"), true
+	folder, slug, path = segments[0], segments[1], strings.Join(segments[2:], "/")
+	if SkillURI(folder, slug, path) != uri {
+		return "", "", "", false
+	}
+	return folder, slug, path, true
 }

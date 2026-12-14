@@ -18,9 +18,9 @@ func TestSkillURIRoundTrip(t *testing.T) {
 	if got := arthttp.SkillURI("general", "deploy", "SKILL.md"); got != "skill://general/deploy/SKILL.md" {
 		t.Fatalf("SKILL.md uri %s", got)
 	}
-	// Every segment is unescaped, also where nothing needed escaping.
-	if f, s, p, ok := arthttp.ParseSkillURI("skill://general/deploy/%53KILL.md"); !ok || f != "general" || s != "deploy" || p != "SKILL.md" {
-		t.Fatalf("escaped letter: %q %q %q %v", f, s, p, ok)
+	// Every segment is unescaped.
+	if f, s, p, ok := arthttp.ParseSkillURI("skill://general/deploy/a%3Fb%23c.md"); !ok || f != "general" || s != "deploy" || p != "a?b#c.md" {
+		t.Fatalf("escaped reserved: %q %q %q %v", f, s, p, ok)
 	}
 
 	for _, bad := range []string{
@@ -37,6 +37,15 @@ func TestSkillURIRoundTrip(t *testing.T) {
 		"skill://a/b/%zz.md",
 		"skill://a/b/scripts%2Frun.sh", // an escaped separator would make two segments of one
 		"skill://a%2Fb/c/SKILL.md",
+		// One file has one URI: only the form SkillURI writes is accepted.
+		"skill://general/deploy/%53KILL.md",
+		"SKILL://general/deploy/SKILL.md",
+		"Skill://general/deploy/SKILL.md",
+		"skill://general/deploy/my file.sh",
+		"skill://general/deploy/%7Efile",
+		"skill://gen%65ral/deploy/SKILL.md",
+		"skill://general/dep%6Coy/SKILL.md",
+		"skill://general/deploy/a%3fb.md",
 	} {
 		if f, s, p, ok := arthttp.ParseSkillURI(bad); ok {
 			t.Errorf("%q parsed as %q %q %q", bad, f, s, p)
