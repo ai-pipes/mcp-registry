@@ -48,19 +48,32 @@ func ListArtifacts(ctx context.Context, deps Deps, p Principal, kind domain.Kind
 	} else if found, err = deps.Artifacts.ListByKind(ctx, kind); err != nil {
 		return nil, err
 	}
-	out := make([]ArtifactView, 0, len(found))
+	// knowsArtifact over the whole listing: the never-published artifacts the cheap checks do not
+	// settle are asked about in one repository call.
+	var shown []*domain.Artifact
+	var ids []string
+	unsettled := map[string]bool{}
 	for _, a := range found {
 		f := folders[a.FolderID()]
 		if f == nil || a.Kind() != kind {
 			continue
 		}
-		known, err := knowsArtifact(ctx, deps, a, f, p)
-		if err != nil {
-			return nil, err
+		shown = append(shown, a)
+		if !knownWithoutLookup(a, f, p) {
+			unsettled[a.ID()] = true
+			ids = append(ids, a.ID())
 		}
-		if known {
-			out = append(out, toArtifactView(a, f, p))
+	}
+	authored, err := authoredAmong(ctx, deps, ids, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ArtifactView, 0, len(shown))
+	for _, a := range shown {
+		if unsettled[a.ID()] && !authored[a.ID()] {
+			continue
 		}
+		out = append(out, toArtifactView(a, folders[a.FolderID()], p))
 	}
 	slices.SortFunc(out, func(x, y ArtifactView) int { return strings.Compare(x.Slug, y.Slug) })
 	return out, nil

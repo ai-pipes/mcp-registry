@@ -185,16 +185,31 @@ func (r *pgArtifacts) History(ctx context.Context, artifactID string) ([]domain.
 	return out, nil
 }
 
-// VersionAuthors is the distinct authors of the artifact's versions in any state, sorted.
-func (r *pgArtifacts) VersionAuthors(ctx context.Context, artifactID string) ([]string, error) {
-	if !isUUID(artifactID) {
-		return []string{}, nil
+// AuthoredAmong is which of the artifacts have a version (any state) by the user, in one query;
+// ids and a user id that are no uuid name nothing.
+func (r *pgArtifacts) AuthoredAmong(ctx context.Context, artifactIDs []string, userID string) (map[string]bool, error) {
+	out := map[string]bool{}
+	ids := make([]string, 0, len(artifactIDs))
+	for _, id := range artifactIDs {
+		if isUUID(id) {
+			ids = append(ids, id)
+		}
 	}
-	rows, err := r.pool.Query(ctx, `select distinct author_id::text from artifacts.versions where artifact_id = $1::uuid order by 1`, artifactID)
+	if len(ids) == 0 || !isUUID(userID) {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `select distinct artifact_id::text from artifacts.versions where artifact_id = any($1::uuid[]) and author_id = $2::uuid`, ids, userID)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // currentParam is the current_version column: null while nothing is published.

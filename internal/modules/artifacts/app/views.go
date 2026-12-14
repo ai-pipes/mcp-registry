@@ -88,17 +88,26 @@ func visiblePending(a *domain.Artifact, f *domain.Folder, p Principal) *domain.V
 // (pending, or rejected: the author may resubmit). For anyone else it is absent from listings and
 // a read by slug is the not_found of a missing one. Only that last case reads the repository.
 func knowsArtifact(ctx context.Context, deps Deps, a *domain.Artifact, f *domain.Folder, p Principal) (bool, error) {
-	if a.Current() != nil || actorOf(p).Admin || visiblePending(a, f, p) != nil {
+	if knownWithoutLookup(a, f, p) {
 		return true, nil
 	}
-	if p.UserID == "" {
-		return false, nil
+	authored, err := authoredAmong(ctx, deps, []string{a.ID()}, p)
+	return authored[a.ID()], err
+}
+
+// knownWithoutLookup is knowsArtifact's answer when it needs no repository read: a published
+// version, an administrator, or a pending version the principal may see.
+func knownWithoutLookup(a *domain.Artifact, f *domain.Folder, p Principal) bool {
+	return a.Current() != nil || actorOf(p).Admin || visiblePending(a, f, p) != nil
+}
+
+// authoredAmong is which of the artifacts (by id) the principal wrote a version of, in any state:
+// one repository call for all of them, none for nobody signed in by id or no ids.
+func authoredAmong(ctx context.Context, deps Deps, ids []string, p Principal) (map[string]bool, error) {
+	if p.UserID == "" || len(ids) == 0 {
+		return map[string]bool{}, nil
 	}
-	authors, err := deps.Artifacts.VersionAuthors(ctx, a.ID())
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(authors, p.UserID), nil
+	return deps.Artifacts.AuthoredAmong(ctx, ids, p.UserID)
 }
 
 // toArtifactView shows the artifact in its folder. The pending version is part of it only for its

@@ -135,6 +135,42 @@ func TestRejectedOnlyStaysWithItsAuthor(t *testing.T) {
 	}
 }
 
+// TestListingAsksAboutAuthorsOnce: however many never-published artifacts a listing holds, the
+// authorship of those the cheap checks did not settle is one repository call, and a listing where
+// they settle everything makes none.
+func TestListingAsksAboutAuthorsOnce(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	f := e.addFolder(t, "reviewed", reviewPolicy())
+	e.addArtifact(t, domain.KindSkill, "published", f, false)
+	for _, slug := range []string{"w1", "w2", "w3"} {
+		a := e.addArtifact(t, domain.KindSkill, slug, f, true)
+		if slug != "w1" { // rejected: only the author still knows it, through the lookup
+			if _, err := a.Reject(domain.ReviewParams{VersionID: "v-" + slug, ReviewerID: "r", Now: t0}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writer := app.Principal{UserID: "u", Role: identity.RoleMember} // w1's pending settles cheaply
+	for _, p := range []app.Principal{member, writer} {
+		e.artifacts.authoredCalls = nil
+		list, err := app.ListArtifacts(ctx, e.deps, p, domain.KindSkill, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls := e.artifacts.authoredCalls; len(calls) != 1 || len(calls[0]) != map[string]int{"member": 3, "u": 2}[p.UserID] {
+			t.Fatalf("%s: author lookups %v", p.UserID, calls)
+		}
+		if want := map[string]int{"member": 1, "u": 4}[p.UserID]; len(list) != want {
+			t.Fatalf("%s: listing %d items, want %d", p.UserID, len(list), want)
+		}
+	}
+	e.artifacts.authoredCalls = nil
+	if _, err := app.ListArtifacts(ctx, e.deps, admin, domain.KindSkill, ""); err != nil || len(e.artifacts.authoredCalls) != 0 {
+		t.Fatalf("admin: %v lookups %v", err, e.artifacts.authoredCalls)
+	}
+}
+
 func TestKnowsArtifactLookupFailure(t *testing.T) {
 	e := newEnv()
 	ctx := context.Background()

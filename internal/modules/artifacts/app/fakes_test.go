@@ -75,7 +75,7 @@ type write struct {
 type memArtifacts struct {
 	byID     map[string]*domain.Artifact
 	versions map[string][]domain.Version // published versions per artifact id, by number
-	authors  map[string][]string         // authors of every version per artifact id (VersionAuthors)
+	authors  map[string][]string         // authors of every version per artifact id (AuthoredAmong)
 	blobs    *memBlobs
 	writes   []write
 	// beforeWrite, when set, runs once at the start of the next write: a competing write that
@@ -83,8 +83,10 @@ type memArtifacts struct {
 	beforeWrite func()
 	// findByIDErr, when set, is what FindByID answers (a store failure).
 	findByIDErr error
-	// authorsErr, when set, is what VersionAuthors answers.
+	// authorsErr, when set, is what AuthoredAmong answers.
 	authorsErr error
+	// authoredCalls is the ids each AuthoredAmong call asked about, in call order.
+	authoredCalls [][]string
 }
 
 // runOnce runs and clears the hook (cleared first, so the competing write does not re-enter it).
@@ -214,8 +216,18 @@ func (m *memArtifacts) History(_ context.Context, id string) ([]domain.Version, 
 	return append([]domain.Version(nil), m.versions[id]...), nil
 }
 
-func (m *memArtifacts) VersionAuthors(_ context.Context, id string) ([]string, error) {
-	return append([]string(nil), m.authors[id]...), m.authorsErr
+func (m *memArtifacts) AuthoredAmong(_ context.Context, ids []string, userID string) (map[string]bool, error) {
+	m.authoredCalls = append(m.authoredCalls, slices.Clone(ids))
+	if m.authorsErr != nil {
+		return nil, m.authorsErr
+	}
+	out := map[string]bool{}
+	for _, id := range ids {
+		if slices.Contains(m.authors[id], userID) {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {

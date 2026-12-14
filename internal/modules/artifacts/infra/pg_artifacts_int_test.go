@@ -475,14 +475,21 @@ func TestApproveAndRejectUpdateTheVersionRow(t *testing.T) {
 	if h := historyNumbers(t, r, artifactID1); !slices.Equal(h, []int{1, 2}) {
 		t.Fatalf("history = %v", h)
 	}
-	// every version's author, any state, once each; nothing for an id that names no artifact
-	authors, err := r.Artifacts.VersionAuthors(ctx, artifactID1)
+	// which of the artifacts the user wrote a version of (any state), in one query; ids that name
+	// no artifact (or are no uuid) and a user id that is no uuid answer nothing
+	authored, err := r.Artifacts.AuthoredAmong(ctx, []string{artifactID1, "not-a-uuid", "00000000-0000-0000-0000-000000000000"}, authorA)
 	mustOK(t, err)
-	if !slices.Equal(authors, []string{authorA}) {
-		t.Fatalf("authors = %v", authors)
+	if len(authored) != 1 || !authored[artifactID1] {
+		t.Fatalf("authored by the author = %v", authored)
 	}
-	if none, err := r.Artifacts.VersionAuthors(ctx, "not-a-uuid"); err != nil || len(none) != 0 {
-		t.Fatalf("authors of a bad id = %v, %v", none, err)
+	if none, err := r.Artifacts.AuthoredAmong(ctx, []string{artifactID1}, reviewerA); err != nil || len(none) != 0 {
+		t.Fatalf("authored by the reviewer = %v, %v", none, err)
+	}
+	if none, err := r.Artifacts.AuthoredAmong(ctx, []string{artifactID1}, "not-a-uuid"); err != nil || len(none) != 0 {
+		t.Fatalf("authored by a bad id = %v, %v", none, err)
+	}
+	if none, err := r.Artifacts.AuthoredAmong(ctx, nil, authorA); err != nil || len(none) != 0 {
+		t.Fatalf("authored among nothing = %v, %v", none, err)
 	}
 	pending, err := r.Artifacts.ListPending(ctx)
 	mustOK(t, err)
