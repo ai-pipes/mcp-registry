@@ -491,3 +491,57 @@ func TestWriteAndLinkFailures(t *testing.T) {
 		t.Fatal("a link under a file must fail")
 	}
 }
+
+func TestSharesDir(t *testing.T) {
+	cwd := t.TempDir()
+	canonical := filepath.Join(cwd, ".agents", "skills", "x")
+	link := filepath.Join(cwd, ".claude", "skills", "x")
+	mkdir(t, filepath.Join(cwd, ".claude"))
+	if err := os.Symlink(filepath.FromSlash("../.agents/skills"), filepath.Join(cwd, ".claude", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if SharesDir(link, canonical) {
+		t.Fatal("a dangling skills directory shares nothing yet")
+	}
+	mkdir(t, filepath.Dir(canonical))
+	if !SharesDir(link, canonical) {
+		t.Fatal("the symlinked skills directory is the canonical one")
+	}
+	if SharesDir(filepath.Join(cwd, ".roo", "skills", "x"), canonical) {
+		t.Fatal("another directory")
+	}
+}
+
+// A symlink that cannot be made for a reason other than a refusal reads plainly.
+func TestLinkOrCopyExistingPath(t *testing.T) {
+	cwd := t.TempDir()
+	canonical := filepath.Join(cwd, ".agents", "skills", "x")
+	write(t, filepath.Join(canonical, "SKILL.md"), "# x")
+	link := filepath.Join(cwd, ".claude", "skills", "x")
+	write(t, link, "a file")
+	_, err := LinkOrCopy(canonical, link, false)
+	if err == nil || err.Error() != "cannot create a symlink at "+link+": file exists" || !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// The previous copy that cannot be removed after the rename is reported as left over, the new
+// copy in place.
+func TestWriteSkillDirLeftover(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root removes read-only directories")
+	}
+	target := filepath.Join(t.TempDir(), "x")
+	ro := filepath.Join(target, "ro")
+	write(t, filepath.Join(ro, "f"), "f")
+	_ = os.Chmod(ro, 0o500) //nolint:gosec // G302: a read-only test directory
+	var left *LeftoverError
+	err := WriteSkillDir(target, skillFiles, marker(1))
+	if !errors.As(err, &left) || !strings.HasPrefix(left.Path, filepath.Join(filepath.Dir(target), ".x.tmp-")) {
+		t.Fatalf("err %v", err)
+	}
+	_ = os.Chmod(filepath.Join(left.Path, "ro"), 0o700) //nolint:gosec // G302: test cleanup
+	if ok, _ := VerifyMarker(target, marker(1)); !ok {
+		t.Fatal("the new copy must be in place")
+	}
+}

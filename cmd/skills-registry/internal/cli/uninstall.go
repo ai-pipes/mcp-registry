@@ -86,6 +86,9 @@ func uninstallCmd(_ context.Context, args []string, env *Env) (int, error) {
 func findInstalled(plan install.Plan, slug string) ([]installed, error) {
 	var found []installed
 	for _, l := range plan.Links {
+		if install.SharesDir(l.Path, plan.Canonical) {
+			continue // the canonical copy itself, removed below
+		}
 		s, err := install.InspectLink(l.Path, plan.Canonical, slug, "")
 		if err != nil {
 			return nil, err

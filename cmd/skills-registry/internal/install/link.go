@@ -1,9 +1,20 @@
 package install
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
+
+// SharesDir reports whether link's directory is, through symlinks, the canonical copy's directory
+// (an agent's skills directory linked to .agents/skills): the agent already sees the canonical
+// copy, and nothing may be linked, copied or removed at link. False while either is missing.
+func SharesDir(link, canonical string) bool {
+	a, err1 := filepath.EvalSymlinks(filepath.Dir(link))
+	b, err2 := filepath.EvalSymlinks(filepath.Dir(canonical))
+	return err1 == nil && err2 == nil && a == b
+}
 
 // symlink makes a symbolic link (replaced in tests).
 var symlink = os.Symlink
@@ -34,6 +45,10 @@ func LinkOrCopy(canonical, link string, asCopy bool) (made string, err error) {
 			return "link", nil
 		}
 		if !denied(err) {
+			var le *os.LinkError
+			if errors.As(err, &le) {
+				return "", fmt.Errorf("cannot create a symlink at %s: %w", link, le.Err)
+			}
 			return "", err
 		}
 	}

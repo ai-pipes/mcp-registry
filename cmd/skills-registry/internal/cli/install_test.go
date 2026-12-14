@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -568,5 +569,113 @@ func TestUninstallNothingInstalled(t *testing.T) {
 		if code := run(env, args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
+	}
+}
+
+// An agent whose skills directory is a symlink to .agents/skills shares the canonical copy: no
+// link is made there, and a repeat install or an uninstall never deletes the copy through it.
+func TestInstallWhenAnAgentSharesTheCanonicalDirectory(t *testing.T) {
+	for _, first := range []bool{true, false} { // .agents/skills exists before the first install or not
+		env, _, stdout, stderr := installEnv(t, skillRegistry{versions: map[int]files{1: skillV1}})
+		if first {
+			if err := os.MkdirAll(filepath.Join(env.Cwd, ".agents", "skills"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.MkdirAll(filepath.Join(env.Cwd, ".claude"), 0o700)
+		if err := os.Symlink(filepath.FromSlash("../.agents/skills"), filepath.Join(env.Cwd, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+		shared := filepath.Join(env.Cwd, ".claude", "skills", "x")
+		for range 2 {
+			stdout.Reset()
+			if code := run(env, "install", "x", "-a", "claude-code"); code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			if readFile(t, filepath.Join(canonicalOf(env.Cwd), "SKILL.md")) != "# x v1" {
+				t.Fatal("the canonical copy must stay")
+			}
+			if !strings.HasSuffix(stdout.String(), "  shared claude-code: "+shared+"\n") {
+				t.Fatalf("stdout %q", stdout)
+			}
+		}
+		stdout.Reset()
+		if code := run(env, "uninstall", "x", "-a", "claude-code"); code != 0 || stdout.String() != "removed "+canonicalOf(env.Cwd)+"\n" {
+			t.Fatalf("uninstall: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		if present(canonicalOf(env.Cwd)) {
+			t.Fatal("uninstall must remove the canonical copy")
+		}
+	}
+}
+
+// A pinned version of an archived skill installs (pins stay reproducible) with a warning; a
+// skill never published is refused whatever the pin.
+func TestInstallPinnedVersionOfAnArchivedSkill(t *testing.T) {
+	env, _, stdout, stderr := installEnv(t, skillRegistry{versions: map[int]files{1: skillV1}, status: "archived"})
+	if code := run(env, "install", "x@1"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if stderr.String() != "warning: x is archived\n" || stdout.String() != "installed x v1 → "+canonicalOf(env.Cwd)+"\n" {
+		t.Fatalf("stdout %q, stderr %q", stdout, stderr)
+	}
+	gone, _, _, gerr := installEnv(t, skillRegistry{versions: map[int]files{}})
+	if code := run(gone, "install", "x@1"); code != 1 || gerr.String() != "error: x v1 not found\n" {
+		t.Fatalf("exit %d, stderr %q", code, gerr)
+	}
+}
+
+// An edit made to our copy while the files download is a conflict, not overwritten.
+func TestInstallRechecksTheCopyBeforeWriting(t *testing.T) {
+	var armed atomic.Bool
+	var once sync.Once
+	var file string
+	s := skillRegistry{versions: map[int]files{1: skillV1, 2: skillV2}, onFile: func() {
+		if armed.Load() {
+			once.Do(func() { _ = os.WriteFile(file, []byte("mine"), 0o600) })
+		}
+	}}
+	env, _, _, stderr := installEnv(t, s)
+	file = filepath.Join(canonicalOf(env.Cwd), "SKILL.md")
+	if code := run(env, "install", "x@1"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	armed.Store(true)
+	if code := run(env, "install", "x"); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.HasSuffix(stderr.String(), "conflict: "+canonicalOf(env.Cwd)+" was not installed by skills-registry or was modified; use --force\n") || readFile(t, file) != "mine" {
+		t.Fatalf("stderr %q", stderr)
+	}
+}
+
+// The old copy that cannot be removed after the new one is in place is a warning.
+func TestInstallWarnsWhenTheOldCopyStays(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root removes read-only directories")
+	}
+	env, _, stdout, stderr := installEnv(t, skillRegistry{versions: map[int]files{1: skillV1}})
+	ro := filepath.Join(canonicalOf(env.Cwd), "ro")
+	if err := os.MkdirAll(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(ro, "f"), []byte("f"), 0o600)
+	_ = os.Chmod(ro, 0o500) //nolint:gosec // G302: a read-only test directory
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(env.Cwd, func(p string, d os.DirEntry, _ error) error {
+			if d != nil && d.IsDir() {
+				_ = os.Chmod(p, 0o700) //nolint:gosec // G302: test cleanup
+			}
+			return nil
+		})
+	})
+	if code := run(env, "install", "x", "--force"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if !strings.HasPrefix(stderr.String(), "warning: cannot remove the previous copy ") || !strings.HasPrefix(stdout.String(), "installed x v1 → ") {
+		t.Fatalf("stdout %q, stderr %q", stdout, stderr)
+	}
+	if readFile(t, filepath.Join(canonicalOf(env.Cwd), "SKILL.md")) != "# x v1" {
+		t.Fatal("the new copy must be in place")
 	}
 }

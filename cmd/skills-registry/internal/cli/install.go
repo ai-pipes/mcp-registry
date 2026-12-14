@@ -142,8 +142,8 @@ func reportFor(env *Env, slug string, err error) {
 	}
 }
 
-// version is the version to install: the current one of an active skill, or the pinned one; nil
-// (the refusal printed) when there is none.
+// version is the version to install: the current one of an active skill, or the pinned one (of
+// an archived skill too, with a warning); nil (the refusal printed) when there is none.
 func (in *skillInstaller) version(ctx context.Context, t installTarget) (*registry.Version, int, error) {
 	stderr := in.env.Stderr
 	if t.version > 0 {
@@ -153,6 +153,18 @@ func (in *skillInstaller) version(ctx context.Context, t installTarget) (*regist
 				_, _ = fmt.Fprintf(stderr, "error: %s v%d not found\n", t.slug, t.version)
 			}
 			return nil, 0, err
+		}
+		if v.Number == nil {
+			_, _ = fmt.Fprintf(stderr, "error: skill %s has no published version\n", t.slug)
+			return nil, 0, nil
+		}
+		// A pin stays reproducible: archiving hides a skill, it deletes no version.
+		view, err := in.client.Get(ctx, registry.KindSkill, t.slug)
+		if err != nil {
+			return nil, 0, err
+		}
+		if view != nil && view.Status == "archived" {
+			_, _ = fmt.Fprintf(stderr, "warning: %s is archived\n", t.slug)
 		}
 		return v, t.version, nil
 	}
@@ -170,6 +182,13 @@ func (in *skillInstaller) version(ctx context.Context, t installTarget) (*regist
 		return view.Current, *view.Current.Number, nil
 	}
 	return nil, 0, nil
+}
+
+// conflict reports paths that are not an intact install of ours.
+func conflict(env *Env, paths ...string) {
+	for _, p := range paths {
+		_, _ = fmt.Fprintf(env.Stderr, "conflict: %s was not installed by skills-registry or was modified; use --force\n", p)
+	}
 }
 
 // installOne installs one skill: false (with the reason printed) for a refusal or a conflict.
@@ -194,6 +213,9 @@ func (in *skillInstaller) installOne(ctx context.Context, t installTarget) (bool
 	}
 	links := make([]install.LinkState, len(plan.Links))
 	for i, l := range plan.Links {
+		if install.SharesDir(l.Path, plan.Canonical) {
+			continue // the canonical copy itself, seen through the agent's symlinked directory
+		}
 		if links[i], err = install.InspectLink(l.Path, plan.Canonical, t.slug, in.server); err != nil {
 			return false, err
 		}
@@ -208,10 +230,8 @@ func (in *skillInstaller) installOne(ctx context.Context, t installTarget) (bool
 				clashes = append(clashes, l.Path)
 			}
 		}
-		for _, p := range clashes {
-			_, _ = fmt.Fprintf(env.Stderr, "conflict: %s was not installed by skills-registry or was modified; use --force\n", p)
-		}
 		if len(clashes) > 0 {
+			conflict(env, clashes...)
 			return false, nil
 		}
 	}
@@ -224,15 +244,29 @@ func (in *skillInstaller) installOne(ctx context.Context, t installTarget) (bool
 		if err != nil {
 			return false, err
 		}
+		// Looked at again: an edit made while the files downloaded is not overwritten either.
+		if again, _, err := install.InspectDir(plan.Canonical, t.slug, in.server); err != nil {
+			return false, err
+		} else if again == install.Foreign && !in.force {
+			conflict(env, plan.Canonical)
+			return false, nil
+		}
 		// Every file matched its manifest hash, so the manifest is the marker's list as is.
 		m := install.Marker{Server: in.server, Slug: t.slug, Version: number, Files: manifest}
-		if err := install.WriteSkillDir(plan.Canonical, files, m); err != nil {
+		var left *install.LeftoverError
+		if err := install.WriteSkillDir(plan.Canonical, files, m); errors.As(err, &left) {
+			_, _ = fmt.Fprintf(env.Stderr, "warning: %s\n", left.Error())
+		} else if err != nil {
 			return false, err
 		}
 		_, _ = fmt.Fprintf(env.Stdout, "installed %s v%d → %s\n", t.slug, number, plan.Canonical)
 	}
 
 	for i, l := range plan.Links {
+		if install.SharesDir(l.Path, plan.Canonical) {
+			_, _ = fmt.Fprintf(env.Stdout, "  shared %s: %s\n", l.Agent, l.Path)
+			continue
+		}
 		switch {
 		case links[i] == install.LinkSymlink && !in.copy:
 			continue

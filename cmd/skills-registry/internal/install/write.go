@@ -54,7 +54,7 @@ func encodeMarker(m Marker) ([]byte, error) {
 
 // WriteSkillDir writes files and the marker into a temporary sibling of target, then renames it
 // into place; a previous target (a symlink included, never followed) is moved aside first and
-// removed after the rename, or put back if the rename fails. Every path is checked before
+// removed after the rename (a *LeftoverError when it cannot be), or put back if the rename fails. Every path is checked before
 // anything is written.
 func WriteSkillDir(target string, files map[string][]byte, m Marker) error {
 	for p := range files {
@@ -108,7 +108,22 @@ func WriteSkillDir(target string, files map[string][]byte, m Marker) error {
 		return err
 	}
 	if moved {
-		return os.RemoveAll(old)
+		if err := os.RemoveAll(old); err != nil {
+			return &LeftoverError{Path: old, Err: err}
+		}
 	}
 	return nil
 }
+
+// LeftoverError is WriteSkillDir's report that the new copy is in place but the previous one,
+// moved aside to Path, could not be removed: a warning, not a failed install.
+type LeftoverError struct {
+	Path string
+	Err  error
+}
+
+func (e *LeftoverError) Error() string {
+	return fmt.Sprintf("cannot remove the previous copy %s: %v", e.Path, e.Err)
+}
+
+func (e *LeftoverError) Unwrap() error { return e.Err }
