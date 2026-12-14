@@ -50,3 +50,38 @@ func TestParseFrontmatter(t *testing.T) {
 		}
 	}
 }
+
+// The whole document is judged as the registry decodes it (infra/yaml.go): keys of nested
+// mappings are unique strings, a value tagged !!int, !!bool or !!float must decode as one, and
+// the nodes visited (aliases followed) stay within the registry's budget.
+func TestParseFrontmatterJudgesTheWholeDocumentAsTheRegistry(t *testing.T) {
+	const head = "---\nname: x\ndescription: d\n"
+	for _, body := range []string{
+		"other: {a: 1, b: [x, {c: d}]}\n",
+		"other: !!int 12\n",
+		"other: !!float 1.5\n",
+		"other: !!bool true\n",
+		"k: &k key\nother: {*k : v}\n",
+	} {
+		if name, desc, ok := ParseFrontmatter([]byte(head + body + "---\n")); !ok || name != "x" || desc != "d" {
+			t.Errorf("%q = %q, %q, %v", body, name, desc, ok)
+		}
+	}
+	laughs := "a: &a [x, x, x, x, x, x, x, x, x, x]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n" +
+		"c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]\n"
+	for _, body := range []string{
+		"other: {1: a}\n",
+		"other: {[a]: b}\n",
+		"other: {a: 1, a: 2}\n",
+		"other: [{a: 1}, {true: 2}]\n",
+		"other: !!int abc\n",
+		"other: !!bool maybe\n",
+		"other: !!float x\n",
+		"other: [!!int 1.5]\n",
+		laughs,
+	} {
+		if _, _, ok := ParseFrontmatter([]byte(head + body + "---\n")); ok {
+			t.Errorf("%q: ok", body)
+		}
+	}
+}

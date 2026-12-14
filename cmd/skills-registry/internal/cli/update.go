@@ -91,6 +91,20 @@ func (u *skillUpdate) warnLocalChanges(ctx context.Context, synced *registry.Ver
 	return nil
 }
 
+// noteReview prints, as import's dry run does, that the skill's folder requires review: the real
+// run would make a pending version.
+func (u *skillUpdate) noteReview(ctx context.Context) error {
+	folders, err := u.client.ListFolders(ctx, "all")
+	if err != nil {
+		return err
+	}
+	slug := u.view.Folder.Slug
+	if i := slices.IndexFunc(folders, func(f registry.Folder) bool { return f.Slug == slug }); i >= 0 && folders[i].Review == "required" {
+		_, _ = fmt.Fprintf(u.env.Stdout, "  (folder %s requires review: a reviewer must approve the version)\n", safe(slug))
+	}
+	return nil
+}
+
 // updateCmd is `update <slug> [<source>] [--dry-run]`: a new version from the skill's upstream
 // commit. Checked in order (C13): the synced version already holds the commit ("up to date"), a
 // pending version already holds it ("waiting for review"), then the commit is downloaded and
@@ -196,6 +210,9 @@ func updateCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	}
 	if p.bools["dry-run"] {
 		_, _ = fmt.Fprintf(env.Stdout, "would update %s v%d → v%d from %s\n", safe(slug), u.current, u.current+1, safe(label))
+		if err := u.noteReview(ctx); err != nil {
+			return 0, err
+		}
 		printChanges()
 		return 0, nil
 	}

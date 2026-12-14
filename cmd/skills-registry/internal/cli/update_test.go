@@ -40,6 +40,7 @@ type updateSetup struct {
 	syncedCommit string // the synced version's sourceCommit (default oldCommit)
 	pending      *string
 	putAnswer    string // fixture of the PUT answer (default published)
+	folder       string // the skill's folder (default general; "reviewed" requires review)
 	putStatus    int
 }
 
@@ -126,6 +127,9 @@ func updateEnv(t *testing.T, p updateSetup) (env *Env, reg *clitest.Registry, g 
 			if cur > 0 {
 				v["current"], v["version"] = p.published(t, cur), cur
 			}
+			if p.folder != "" {
+				v["folder"] = map[string]any{"slug": p.folder, "name": p.folder}
+			}
 			v["pending"] = nil
 			if p.pending != nil {
 				v["pending"] = p.version(t, 0, filesA, p.pending)
@@ -148,6 +152,8 @@ func updateEnv(t *testing.T, p updateSetup) (env *Env, reg *clitest.Registry, g 
 				list = append(list, p.published(t, n))
 			}
 			clitest.JSON(w, 200, list)
+		case r.Method == http.MethodGet && path == "/api/folders":
+			clitest.JSON(w, 200, clitest.FixtureList(t, "FolderView.list"))
 		case r.Method == http.MethodPut && path == "/api/artifacts/skill/pdf":
 			if p.putStatus == 409 {
 				clitest.Fail(w, 409, "version_conflict", "stale")
@@ -337,6 +343,21 @@ func TestUpdateDryRun(t *testing.T) {
 	}
 	if got := stdout.String(); got != "would update pdf v2 → v3 from "+updateLabel+"\n  - reference/old.md\n  - x.md\n" {
 		t.Errorf("stdout %q", got)
+	}
+}
+
+// A dry run into a folder that requires review says so, as import's dry run does.
+func TestUpdateDryRunIntoAReviewFolder(t *testing.T) {
+	env, reg, _, stdout, stderr := updateEnv(t, updateSetup{versions: map[int]files{1: filesA}, upstream: with(filesA, "n.md", "n"), folder: "reviewed"})
+	if code := run(env, "update", "pdf", "--dry-run"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	want := "would update pdf v1 → v2 from " + updateLabel + "\n  (folder reviewed requires review: a reviewer must approve the version)\n  + n.md\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout %q", got)
+	}
+	if len(puts(reg)) != 0 {
+		t.Errorf("puts %+v", puts(reg))
 	}
 }
 
