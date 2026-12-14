@@ -3,8 +3,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
-import { artifactSummary, baseline } from '../../../test/fixtures.ts';
-import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
+import { artifactSummary, baseline, folderView } from '../../../test/fixtures.ts';
+import { errorResponse, foldersHandler, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 
 interface Calls {
@@ -19,6 +19,7 @@ function setup(
 ): Calls {
   const calls: Calls = { baselineGets: 0, puts: [], deletes: [] };
   server.use(
+    foldersHandler([folderView({ slug: 'general', name: 'General stuff' })]),
     http.get('/api/baselines', () => {
       calls.baselineGets += 1;
       return HttpResponse.json(rows);
@@ -71,7 +72,7 @@ describe('BaselinesPage', () => {
     expect(within(first).getByRole('link', { name: 'deploy-docker' }).getAttribute('href')).toBe(
       '/skills/deploy-docker',
     );
-    expect(within(first).getByText('general')).toBeTruthy();
+    expect(within(first).getByText('General stuff')).toBeTruthy();
     expect(within(first).getByText('Everyone')).toBeTruthy();
     expect(within(first).getByText('Default')).toBeTruthy();
     const second = screen.getByRole('link', { name: 'code-review' }).closest('tr')!;

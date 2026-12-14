@@ -2,7 +2,7 @@ import type { Baseline } from '@mcp/contracts';
 import { LayersIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { useRemoveBaseline } from '@/api/artifactMutations.ts';
-import { useBaselines } from '@/api/artifacts.ts';
+import { useBaselines, useFolders } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -28,7 +28,7 @@ function accessText(a: Baseline['access']): string {
   return a.kind === 'all' ? t.everyone : t.accessSummary(a.groups.length, a.users?.length ?? 0);
 }
 
-function BaselineRow({ baseline }: { baseline: Baseline }) {
+function BaselineRow({ baseline, folderName }: { baseline: Baseline; folderName: string }) {
   const remove = useRemoveBaseline();
   return (
     <TableRow>
@@ -40,7 +40,7 @@ function BaselineRow({ baseline }: { baseline: Baseline }) {
           {baseline.skill}
         </Link>
       </TableCell>
-      <TableCell>{baseline.folder}</TableCell>
+      <TableCell>{folderName}</TableCell>
       <TableCell>{accessText(baseline.access)}</TableCell>
       <TableCell>
         <Badge variant={baseline.mode === 'required' ? 'default' : 'secondary'}>
@@ -71,6 +71,9 @@ function BaselineRow({ baseline }: { baseline: Baseline }) {
 /** `/admin/baselines`: the skills given to everyone an access admits (admins only). */
 export function BaselinesPage() {
   const baselines = useBaselines();
+  // Folder names; a folder the list does not know (still loading, or failed) shows its slug.
+  const folders = useFolders('all');
+  const names = new Map((folders.data ?? []).map((f) => [f.slug, f.name]));
 
   let body;
   if (baselines.isError) body = <ErrorAlert message={artifactErrorText(baselines.error)} />;
@@ -90,7 +93,7 @@ export function BaselinesPage() {
         </TableHeader>
         <TableBody>
           {baselines.data.map((b) => (
-            <BaselineRow key={b.skill} baseline={b} />
+            <BaselineRow key={b.skill} baseline={b} folderName={names.get(b.folder) ?? b.folder} />
           ))}
         </TableBody>
       </Table>
