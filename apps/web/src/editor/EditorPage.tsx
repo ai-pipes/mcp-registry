@@ -95,7 +95,7 @@ function SkillEditor({
   reload,
 }: EditorProps) {
   const isNew = slug === undefined;
-  const key = draftKey(KIND, slug ?? 'new');
+  const key = draftKey(KIND, slug);
 
   const [slugInput, setSlugInput] = useState(initial.slug);
   const [folderInput, setFolderInput] = useState(initial.folder ?? '');

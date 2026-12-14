@@ -38,9 +38,11 @@ const draft: Draft = {
 };
 
 describe('draft', () => {
-  it('is stored in sessionStorage under draft:<kind>:<slug>, draft:<kind>:new for a new one', () => {
+  it('is stored in sessionStorage under draft:<kind>:<slug>, draft:<kind>:+new for a new one', () => {
     expect(KEY).toBe('draft:skill:demo');
-    expect(draftKey('subagent', 'new')).toBe('draft:subagent:new');
+    expect(draftKey('subagent')).toBe('draft:subagent:+new');
+    // An artifact slugged `new` (made before the slug was reserved) keeps its own draft.
+    expect(draftKey('skill', 'new')).not.toBe(draftKey('skill'));
     saveDraft(KEY, draft);
     expect(sessionStorage.getItem('draft:skill:demo')).not.toBeNull();
     expect(sessionStorage.getItem('draft:subagent:demo')).toBeNull();
@@ -68,13 +70,13 @@ describe('draft', () => {
   });
 
   it('keeps paths still waiting for an upload across saves', () => {
-    const key = draftKey('skill', 'new');
+    const key = draftKey('skill');
     saveDraft(key, { user: 'u1', slug: '', message: '', files: [], reupload: ['x.bin'] });
     expect(loadDraft(key, 'u1')?.reupload).toEqual(['x.bin']);
   });
 
   it('stores and restores the folder of a new artifact', () => {
-    const key = draftKey('skill', 'new');
+    const key = draftKey('skill');
     saveDraft(key, {
       user: 'u1',
       slug: 'x',
@@ -118,7 +120,7 @@ describe('draft', () => {
 
   it('clearAllDrafts removes every draft:* key and nothing else', () => {
     saveDraft(KEY, draft);
-    saveDraft(draftKey('subagent', 'new'), draft);
+    saveDraft(draftKey('subagent'), draft);
     sessionStorage.setItem('other', 'x');
     clearAllDrafts();
     expect(Object.keys(sessionStorage)).toEqual(['other']);
@@ -151,7 +153,7 @@ describe('draft', () => {
 
   it('clearOtherUsersDrafts removes drafts another user wrote and unreadable ones, nothing else', () => {
     saveDraft(KEY, draft);
-    saveDraft(draftKey('subagent', 'new'), { ...draft, user: 'u2' });
+    saveDraft(draftKey('subagent'), { ...draft, user: 'u2' });
     sessionStorage.setItem(draftKey('skill', 'broken'), 'not json');
     sessionStorage.setItem('other', 'x');
     clearOtherUsersDrafts('u1');

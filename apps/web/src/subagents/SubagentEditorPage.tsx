@@ -91,7 +91,7 @@ function SubagentEditor({
   onReload,
 }: EditorProps) {
   const isNew = slug === undefined;
-  const key = draftKey(KIND, slug ?? 'new');
+  const key = draftKey(KIND, slug);
 
   const [start] = useState(() =>
     parseSubagentForm(initial.files.find((f) => f.path === ENTRY)?.text ?? '', { partial: true }),

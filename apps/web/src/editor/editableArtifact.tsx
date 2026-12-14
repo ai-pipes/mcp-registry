@@ -87,7 +87,7 @@ export function useNewArtifact(
   | { blocked: ReactElement }
   | { blocked: null; initial: Draft; restored: boolean; folders: FolderView[] } {
   const [draft] = useState(() => {
-    const d = loadDraft(draftKey(kind, 'new'), user);
+    const d = loadDraft(draftKey(kind), user);
     return d?.baseVersion === undefined ? d : null;
   });
   const folders = useFolders('all');

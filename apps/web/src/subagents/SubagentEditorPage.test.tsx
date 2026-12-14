@@ -126,7 +126,7 @@ describe('SubagentEditorPage: new subagent', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.fields).toEqual({ slug: SLUG, folder: 'general' });
     expect(sent[0]!.files).toEqual({ 'SUBAGENT.md': CONTENT });
-    expect(sessionStorage.getItem(draftKey('subagent', 'new'))).toBeNull();
+    expect(sessionStorage.getItem(draftKey('subagent'))).toBeNull();
   });
 
   it('picking skills puts them in the frontmatter', async () => {

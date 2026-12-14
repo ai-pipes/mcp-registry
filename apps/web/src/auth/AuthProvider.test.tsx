@@ -24,7 +24,7 @@ describe('drafts and the session', () => {
     signIn();
     server.use(http.post('/api/auth/logout', () => new HttpResponse(null, { status: 204 })));
     saveDraft(KEY, draft);
-    saveDraft(draftKey('subagent', 'new'), draft);
+    saveDraft(draftKey('subagent'), draft);
     sessionStorage.setItem('other', 'x');
     const { user } = renderWithApp(routes, { route: QUIET });
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
@@ -109,7 +109,7 @@ describe('drafts and the session', () => {
   it('a sign-in removes the drafts another user left on this tab', async () => {
     signIn('member', 'u1');
     saveDraft(KEY, draft);
-    saveDraft(draftKey('subagent', 'new'), { ...draft, user: 'u2' });
+    saveDraft(draftKey('subagent'), { ...draft, user: 'u2' });
     renderWithApp(routes, { route: QUIET });
     expect(await screen.findByText('Anna')).toBeTruthy();
     await waitFor(() => expect(draftKeys()).toEqual([KEY]));

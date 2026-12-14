@@ -101,7 +101,7 @@ describe('EditorPage: new skill', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.fields).toEqual({ slug: SLUG, folder: 'general', message: 'first' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': strings.editor.template(SLUG) });
-    expect(sessionStorage.getItem(draftKey('skill', 'new'))).toBeNull();
+    expect(sessionStorage.getItem(draftKey('skill'))).toBeNull();
   });
 
   it('the template quotes a slug the server would read as a number', () => {

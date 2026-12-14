@@ -33,9 +33,12 @@ export interface Draft {
 
 const PREFIX = 'draft:';
 
-/** Storage key of an editor's draft: `draft:<kind>:<slug>`, `draft:<kind>:new` on the "new" page. */
-export function draftKey(kind: ArtifactKind, slug: string): string {
-  return `${PREFIX}${kind}:${slug}`;
+/**
+ * Storage key of an editor's draft: `draft:<kind>:<slug>`, `draft:<kind>:+new` on the "new" page
+ * (no slug has a `+`, so an artifact slugged `new` keeps its own draft).
+ */
+export function draftKey(kind: ArtifactKind, slug?: string): string {
+  return `${PREFIX}${kind}:${slug ?? '+new'}`;
 }
 
 /** While true (a sign-out is in progress or done), `saveDraft` writes nothing. */
