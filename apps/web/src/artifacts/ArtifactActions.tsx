@@ -35,12 +35,13 @@ function ArchiveButton({ artifact }: { artifact: ArtifactView }) {
 
 /**
  * The actions on the artifact page. Without the server's publish right in the folder only History
- * shows. Unarchive needs only that right (the server answers 409 for an archived folder); Edit and
- * Move also need an active folder and an active artifact.
+ * shows. Unarchive needs only that right (the server answers 409 for an archived folder); Archive, Edit
+ * and Move also need an active folder and an active artifact.
  */
 export function ArtifactActions({ artifact }: { artifact: ArtifactView }) {
   const { canPublish, folderActive } = useFolderRights(artifact.folder.slug);
-  const active = artifact.status === 'active';
+  const archived = artifact.status === 'archived';
+  const active = !archived;
   const writable = canPublish && folderActive && active;
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -60,7 +61,7 @@ export function ArtifactActions({ artifact }: { artifact: ArtifactView }) {
           {t.edit}
         </Button>
       )}
-      {canPublish && <ArchiveButton artifact={artifact} />}
+      {(archived || writable) && canPublish && <ArchiveButton artifact={artifact} />}
       {writable && <MoveDialog artifact={artifact} />}
     </div>
   );

@@ -105,11 +105,20 @@ describe('ArtifactActions', () => {
     expect(await within(dialog).findByText('folder "General" is archived')).toBeTruthy();
   });
 
-  it('an active artifact in an archived folder has no Edit or Move', async () => {
+  it('an active artifact in an archived folder has no Edit, Archive or Move', async () => {
     signIn();
     setup(artifactView(), [folderView({ status: 'archived' })]);
+    const folderRequested = new Promise<void>((resolve) => {
+      server.events.on('response:mocked', ({ request }) => {
+        if (new URL(request.url).pathname === '/api/folders') resolve();
+      });
+    });
     open();
-    expect(await screen.findByRole('button', { name: 'Archive' })).toBeTruthy();
+    await screen.findByRole('link', { name: 'History' });
+    // Rights load after the page: wait until the folders were answered and rendered.
+    await folderRequested;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
   });

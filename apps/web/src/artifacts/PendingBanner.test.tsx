@@ -5,7 +5,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
-import { artifactPageHandlers, server, signIn } from '../../test/msw/handlers.ts';
+import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
 const PENDING_ID = '00000000-0000-4000-8000-000000000002';
@@ -112,5 +112,25 @@ describe('PendingBanner', () => {
     );
     expect(await screen.findByText('Version withdrawn')).toBeTruthy();
     expect(bodies).toEqual([{ path: 'reject', body: { versionId: PENDING_ID } }]);
+  });
+
+  it.each([
+    [409, 'no_pending', 'there is no pending version'],
+    [403, 'forbidden', 'you may not withdraw this version'],
+  ])('a %i refusal shows the message in the dialog and no toast', async (status, code, message) => {
+    signIn('member', 'u1');
+    setup(artifactView({ hasPending: true, pending }));
+    server.use(
+      http.post('/api/artifacts/skill/deploy-docker/reject', () =>
+        errorResponse(status, code, message),
+      ),
+    );
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Withdraw' }));
+    expect(await within(dialog).findByText(message)).toBeTruthy();
+    expect(screen.queryByText('Version withdrawn')).toBeNull();
   });
 });
