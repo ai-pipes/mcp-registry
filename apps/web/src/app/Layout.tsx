@@ -3,6 +3,7 @@ import {
   KeyRoundIcon,
   LibraryIcon,
   BotIcon,
+  ClipboardCheckIcon,
   LogOutIcon,
   MenuIcon,
   PlugIcon,
@@ -35,6 +36,7 @@ const MEMBER_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/skills', label: strings.nav.skills, icon: SparklesIcon },
   { to: '/subagents', label: strings.nav.subagents, icon: BotIcon },
   { to: '/folders', label: strings.nav.folders, icon: FolderIcon },
+  { to: '/reviews', label: strings.nav.reviews, icon: ClipboardCheckIcon },
   { to: '/connections', label: strings.nav.connections, icon: PlugIcon },
   { to: '/tokens', label: strings.nav.tokens, icon: KeyRoundIcon },
 ];

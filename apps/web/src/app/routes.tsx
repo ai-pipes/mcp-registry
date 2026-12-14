@@ -15,6 +15,8 @@ import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
 import { DiffPage } from '@/artifacts/DiffPage.tsx';
 import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
+import { ReviewPage } from '@/reviews/ReviewPage.tsx';
+import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
@@ -65,6 +67,8 @@ export const routes: RouteObject[] = [
               { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
               { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
               { path: 'folders', element: <FoldersPage /> },
+              { path: 'reviews', element: <ReviewsPage /> },
+              { path: 'reviews/:kind/:slug', element: <ReviewPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'tokens', element: <TokensPage /> },
               {

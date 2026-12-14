@@ -1,0 +1,149 @@
+import { ArtifactKind, type ArtifactView, type VersionView } from '@mcp/contracts';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { invalidateArtifacts, useReview } from '@/api/artifactMutations.ts';
+import { useArtifact, useDiff } from '@/api/artifacts.ts';
+import { isApiError } from '@/api/errors.ts';
+import { artifactErrorText } from '@/artifacts/errors.ts';
+import { FileDiffList } from '@/artifacts/FileDiffList.tsx';
+import { artifactUrl, kindText } from '@/artifacts/kinds.ts';
+import { useFolderRights } from '@/artifacts/rights.ts';
+import { useAuth } from '@/auth/AuthProvider.tsx';
+import { EmptyState } from '@/components/EmptyState.tsx';
+import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { Field } from '@/components/Field.tsx';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { formatDateTime } from '@/lib/format.ts';
+import { notify } from '@/lib/notify.ts';
+import { strings } from '@/strings.ts';
+
+const t = strings.reviews;
+const MAX_NOTE = 2000;
+
+function PendingDiff({ kind, slug, from }: { kind: ArtifactKind; slug: string; from: number }) {
+  const diff = useDiff(kind, slug, from, 'pending');
+  if (diff.isError) return <ErrorAlert message={artifactErrorText(diff.error)} />;
+  if (diff.data === undefined) return <Skeleton className="h-40 w-full" />;
+  return <FileDiffList diffs={diff.data} />;
+}
+
+interface BodyProps {
+  artifact: ArtifactView;
+  pending: VersionView;
+  onError: (text: string | null) => void;
+}
+
+function Review({ artifact, pending, onError }: BodyProps) {
+  const { me } = useAuth();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const review = useReview(artifact.kind, artifact.slug);
+  const { canReview, isAdmin } = useFolderRights(artifact.folder.slug);
+  const [note, setNote] = useState('');
+  const mayReview = canReview && (isAdmin || pending.authorId !== me?.userId);
+
+  async function act(action: 'approve' | 'reject') {
+    onError(null);
+    try {
+      // The versionId on screen: a version replaced meanwhile is refused, never approved unseen.
+      const done = await review.mutateAsync({ action, versionId: pending.id, note });
+      notify.success(action === 'approve' ? t.approved(done.version.number) : t.rejected);
+      void navigate('/reviews');
+    } catch (e) {
+      onError(artifactErrorText(e));
+      // The queue and the artifact may have moved (409, 403): show their current state.
+      await invalidateArtifacts(client);
+    }
+  }
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        {t.submittedBy(pending.authorName ?? t.unknownAuthor, formatDateTime(pending.createdAt))}
+      </p>
+      <p className="text-sm">{pending.message ?? t.noMessage}</p>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-xl font-semibold">{t.changes}</h2>
+        <PendingDiff kind={artifact.kind} slug={artifact.slug} from={artifact.version ?? 0} />
+      </section>
+      {mayReview && (
+        <form className="flex flex-col gap-3" noValidate onSubmit={(e) => e.preventDefault()}>
+          <Field label={t.noteLabel} hint={t.noteLeft(MAX_NOTE - note.length)}>
+            {({ id, describedBy }) => (
+              <Textarea
+                id={id}
+                aria-describedby={describedBy}
+                value={note}
+                maxLength={MAX_NOTE}
+                placeholder={t.notePlaceholder}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            )}
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={review.isPending} onClick={() => void act('approve')}>
+              {review.isPending && review.variables.action === 'approve' ? t.approving : t.approve}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={review.isPending}
+              onClick={() => void act('reject')}
+            >
+              {review.isPending && review.variables.action === 'reject' ? t.rejecting : t.reject}
+            </Button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
+function Loaded({ kind, slug }: { kind: ArtifactKind; slug: string }) {
+  const artifact = useArtifact(kind, slug);
+  const [error, setError] = useState<string | null>(null);
+  const alert = error !== null && <ErrorAlert message={error} />;
+  if (artifact.isError) {
+    return isApiError(artifact.error) && artifact.error.status === 404 ? (
+      <EmptyState title={kindText(kind).notFound} />
+    ) : (
+      <ErrorAlert message={artifactErrorText(artifact.error)} />
+    );
+  }
+  if (artifact.data === undefined) return <Skeleton className="h-40 w-full" />;
+  const view = artifact.data;
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold">
+          {t.pageTitle(view.pending?.name ?? (view.name || view.slug))}
+        </h1>
+        <nav className="flex gap-4 text-sm">
+          <Link to="/reviews" className="text-primary underline underline-offset-4">
+            {t.backToQueue}
+          </Link>
+          <Link to={artifactUrl(kind, slug)} className="text-primary underline underline-offset-4">
+            {t.openArtifact}
+          </Link>
+        </nav>
+      </header>
+      {alert}
+      {view.pending === null ? (
+        <EmptyState title={t.nothingPending} />
+      ) : (
+        <Review artifact={view} pending={view.pending} onError={setError} />
+      )}
+    </div>
+  );
+}
+
+/** `/reviews/:kind/:slug`: the pending version's diff with Approve and Reject for a reviewer. */
+export function ReviewPage() {
+  const { kind: rawKind = '', slug = '' } = useParams();
+  const kind = ArtifactKind.safeParse(rawKind);
+  if (!kind.success) return <EmptyState title={strings.access.notFound} />;
+  return <Loaded kind={kind.data} slug={slug} />;
+}
