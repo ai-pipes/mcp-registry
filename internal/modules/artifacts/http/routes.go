@@ -34,11 +34,17 @@ type Guards struct {
 // SessionOnly refuses, with 403 forbidden "this action needs a signed-in session", a principal
 // that did not come with a signed-in session (an `sk_` token's): administration and review are
 // never open to tokens, an admin's included (least privilege; 2.x tokens never reach an admin
-// route). A request without a principal is left to the route, which answers unauthenticated.
+// route). A request without a principal is 401 unauthenticated `sign in required`, as the routes
+// answer it (the guard does not rely on running after Auth).
 func SessionOnly(principal func(*http.Request) (identity.Principal, bool)) httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if p, ok := principal(r); ok && p.Via != identity.ViaSession {
+			p, ok := principal(r)
+			if !ok {
+				httpx.WriteError(w, "unauthenticated", "sign in required")
+				return
+			}
+			if p.Via != identity.ViaSession {
 				httpx.WriteError(w, "forbidden", "this action needs a signed-in session")
 				return
 			}

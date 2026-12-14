@@ -359,13 +359,15 @@ func TestSetPolicyAccessShape(t *testing.T) {
 	})
 }
 
-// SessionOnly leaves a request without a principal to the route (which answers unauthenticated).
-func TestSessionOnlyPassesARequestWithoutAPrincipal(t *testing.T) {
+// SessionOnly refuses a request without a principal itself: 401 unauthenticated, as the routes do,
+// and the handler is not reached.
+func TestSessionOnlyRefusesARequestWithoutAPrincipal(t *testing.T) {
 	reached := false
 	h := arthttp.SessionOnly(func(*http.Request) (identity.Principal, bool) { return identity.Principal{}, false })(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/folders", nil))
-	if !reached {
-		t.Fatal("refused without a principal")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/folders", nil))
+	if reached || rec.Code != http.StatusUnauthorized || rec.Body.String() != `{"error":{"code":"unauthenticated","message":"sign in required"}}` {
+		t.Fatalf("reached %v, %d %s", reached, rec.Code, rec.Body.String())
 	}
 }
