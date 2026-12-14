@@ -36,6 +36,15 @@ func requireAdmin(p Principal) error {
 	return nil
 }
 
+// requireSession refuses, with forbidden, a principal that did not come with a signed-in session
+// (an `sk_` or OAuth token's): the same text as the REST SessionOnly guard.
+func requireSession(p Principal) error {
+	if p.Via != identity.ViaSession {
+		return kernel.NewDomainError(domain.CodeForbidden, "this action needs a signed-in session")
+	}
+	return nil
+}
+
 // auditOf is one audit record about the acting person. The use case hands it to the repository
 // with the change, which writes both in one transaction.
 func auditOf(p Principal, action, target string, meta map[string]any) kernel.AuditEntry {

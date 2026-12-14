@@ -471,7 +471,7 @@ func newEnv() *env {
 }
 
 var (
-	admin  = app.Principal{UserID: "admin", Role: identity.RoleAdmin}
+	admin  = app.Principal{UserID: "admin", Role: identity.RoleAdmin, Via: identity.ViaSession}
 	member = app.Principal{UserID: "member", Role: identity.RoleMember, Groups: []string{"dev"}}
 )
 

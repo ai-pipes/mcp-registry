@@ -13,7 +13,7 @@ import (
 
 var (
 	author   = app.Principal{UserID: "author", Role: identity.RoleMember}
-	reviewer = app.Principal{UserID: "rev", Role: identity.RoleMember, Groups: []string{"rev"}}
+	reviewer = app.Principal{UserID: "rev", Role: identity.RoleMember, Groups: []string{"rev"}, Via: identity.ViaSession}
 )
 
 func str(s string) *string { return &s }
@@ -619,6 +619,39 @@ func TestMoveIntoReviewFolder(t *testing.T) {
 	e2.addSkill(t, "alpha", e2.folders.byID["f-src"])
 	if err := app.MoveArtifact(ctx, e2.deps, app.MoveArtifactCommand{Principal: admin, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "reviewed"}); err != nil {
 		t.Fatalf("admin: %v", err)
+	}
+}
+
+// A move into a folder that requires review is a reviewer's act: it needs a signed-in session, so
+// an `sk_` token (or an OAuth one), even an admin's or a reviewer's, is refused with forbidden.
+func TestMoveIntoReviewFolderNeedsSession(t *testing.T) {
+	ctx := context.Background()
+	for name, p := range map[string]app.Principal{
+		"admin token":    {UserID: "admin", Role: identity.RoleAdmin, Via: identity.ViaToken},
+		"reviewer token": {UserID: "rev", Role: identity.RoleMember, Groups: []string{"rev"}, Via: identity.ViaToken},
+		"admin oauth":    {UserID: "admin", Role: identity.RoleAdmin, Via: identity.ViaOAuth},
+	} {
+		e := newEnv()
+		src := e.addFolder(t, "src", nil)
+		e.addFolder(t, "reviewed", reviewPolicy())
+		e.addSkill(t, "alpha", src)
+		err := app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: p, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "reviewed"})
+		if code(t, err) != domain.CodeForbidden || err.Error() != "this action needs a signed-in session" || len(e.artifacts.writes) != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+		// a token still moves into a folder without review
+		e.addFolder(t, "open", nil)
+		if err := app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: p, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "open"}); err != nil {
+			t.Errorf("%s into an open folder: %v", name, err)
+		}
+	}
+	e := newEnv()
+	src := e.addFolder(t, "src", nil)
+	e.addFolder(t, "reviewed", reviewPolicy())
+	e.addSkill(t, "alpha", src)
+	session := app.Principal{UserID: "admin", Role: identity.RoleAdmin, Via: identity.ViaSession}
+	if err := app.MoveArtifact(ctx, e.deps, app.MoveArtifactCommand{Principal: session, Kind: domain.KindSkill, Slug: "alpha", ToFolder: "reviewed"}); err != nil {
+		t.Fatalf("session admin: %v", err)
 	}
 }
 

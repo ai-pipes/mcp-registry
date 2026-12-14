@@ -333,10 +333,15 @@ func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error
 
 // checkMoveUnderReview keeps a move from putting unreviewed content under a review guarantee: only
 // a reviewer of the target may move into a folder that requires review, and (unless an admin)
-// not an artifact whose current version they wrote, which would approve their own version.
+// not an artifact whose current version they wrote, which would approve their own version. Such a
+// move is review-equivalent, so (like approve and reject) it needs a signed-in session: a token,
+// even an admin's, is refused.
 func checkMoveUnderReview(p Principal, a *domain.Artifact, to *domain.Folder) error {
 	if !to.Policy().NeedsReview() {
 		return nil
+	}
+	if err := requireSession(p); err != nil {
+		return err
 	}
 	actor := actorOf(p)
 	if !to.Policy().CanReview(actor) {

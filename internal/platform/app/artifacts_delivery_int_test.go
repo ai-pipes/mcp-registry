@@ -281,6 +281,10 @@ func TestArtifactsAreDeliveredOverRESTAndMCP(t *testing.T) {
 			t.Fatalf("policy of %s: %d %s", folder.slug, status, raw)
 		}
 	}
+	// A move into a folder that requires review is review-equivalent: an admin's token is refused.
+	if status, raw := e.send("POST", "/api/artifacts/skill/deploy-docker/move", strings.NewReader(`{"folder":"open"}`), "Authorization", "Bearer "+admToken, "Content-Type", "application/json"); status != http.StatusForbidden || !strings.Contains(raw, "this action needs a signed-in session") {
+		t.Fatalf("admin token move into a review folder: %d %s", status, raw)
+	}
 	status, pending, raw := e.tokenUpload("POST", "/api/artifacts/skill", ann, map[string]string{"slug": "secret-skill", "folder": "team"}, [2]string{"SKILL.md", teamMD})
 	if status != http.StatusCreated || pending["version"].(map[string]any)["state"] != "pending" {
 		t.Fatalf("secret-skill: %d %s", status, raw)
