@@ -242,8 +242,8 @@ func TestFetchSkill(t *testing.T) {
 
 	t.Run("the download stops at the compressed limit and leaves no temporary file", func(t *testing.T) {
 		tmp := t.TempDir()
-		t.Setenv("TMPDIR", tmp)
 		_, c := fakeGitHub(t, anthropics)
+		c = c.WithTempDir(tmp)
 		if _, err := FetchSkill(ctx, c, at("skills/pdf"), "", Limits{CompressedBytes: 100, UnpackedBytes: 1 << 30}); err == nil || err.Error() != "tarball exceeds 100 bytes" {
 			t.Fatalf("err = %v", err)
 		}
@@ -261,11 +261,10 @@ func TestFetchSkill(t *testing.T) {
 
 	t.Run("an extraction failing after the download leaves no temporary file", func(t *testing.T) {
 		tmp := t.TempDir()
-		t.Setenv("TMPDIR", tmp)
 		g := clitest.NewGitHub(t)
 		g.AddRepo("o/r", "main")
 		g.AddCommit("o/r", "main", sha, []byte("not a tarball"))
-		c := NewClient(g.URL, "", userAgent, g.Client())
+		c := NewClient(g.URL, "", userAgent, g.Client()).WithTempDir(tmp)
 		if _, err := FetchSkill(ctx, c, Target{Repo: "o/r", Path: ptr("")}, "", maxLimits); err == nil || !strings.HasPrefix(err.Error(), "invalid tarball: ") {
 			t.Fatalf("err = %v", err)
 		}
@@ -282,10 +281,12 @@ func TestFetchSkill(t *testing.T) {
 
 	// main cancels the context on Ctrl-C (signal.NotifyContext): a download in progress stops
 	// and its temporary file is removed. The context is cancelled once the first bytes of the
-	// tarball have been read, so the cancellation lands inside the copy to the temporary file.
+	// tarball have been read, so the cancellation lands inside the copy to the temporary file. The
+	// error is the cancellation itself, not an "invalid tarball". The temporary file goes to the
+	// client's directory (cli.Env.TempDir), never to the process's TMPDIR.
 	t.Run("a cancelled download stops and leaves no temporary file", func(t *testing.T) {
 		tmp := t.TempDir()
-		t.Setenv("TMPDIR", tmp)
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		release := make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.Contains(r.URL.Path, "/tarball/") {
@@ -313,9 +314,9 @@ func TestFetchSkill(t *testing.T) {
 			}
 			return res, err
 		})
-		c := NewClient(srv.URL, "", userAgent, hc)
+		c := NewClient(srv.URL, "", userAgent, hc).WithTempDir(tmp)
 		_, err := FetchSkill(cctx, c, Target{Repo: "o/r", Ref: ptr("main"), Path: ptr("")}, "", maxLimits)
-		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "invalid tarball: ") {
+		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "invalid tarball") {
 			t.Fatalf("err = %v", err)
 		}
 		if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
@@ -324,10 +325,22 @@ func TestFetchSkill(t *testing.T) {
 	})
 
 	t.Run("no temporary directory", func(t *testing.T) {
-		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		_, c := fakeGitHub(t, anthropics)
+		c = c.WithTempDir(filepath.Join(t.TempDir(), "missing"))
 		if _, err := FetchSkill(ctx, c, at("skills/pdf"), "", maxLimits); err == nil {
 			t.Fatal("no error")
+		}
+	})
+
+	t.Run("the temporary file is made in the client's directory, whatever TMPDIR says", func(t *testing.T) {
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+		tmp := t.TempDir()
+		_, c := fakeGitHub(t, anthropics)
+		if _, err := FetchSkill(ctx, c.WithTempDir(tmp), at("skills/pdf"), "", maxLimits); err != nil {
+			t.Fatal(err)
+		}
+		if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
+			t.Fatalf("left behind: %q", left)
 		}
 	})
 }

@@ -37,7 +37,7 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 		return 0, nil
 	}
 	yes := p.bools["yes"]
-	ok := eachSubagent(env, targets, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) })
+	ok := eachSubagent(ctx, env, targets, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) })
 	return exitCode(ok), nil
 }
 

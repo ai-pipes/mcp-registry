@@ -74,7 +74,7 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 			slugs = append(slugs, a.Slug)
 		}
 	}
-	ok := eachSubagent(env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) })
+	ok := eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) })
 	return exitCode(folderOK && ok), nil
 }
 

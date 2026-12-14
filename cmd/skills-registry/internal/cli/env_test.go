@@ -26,6 +26,7 @@ func newTestEnv(t *testing.T, vars map[string]string) (env *Env, stdout, stderr 
 		Home:    t.TempDir(),
 		Cwd:     t.TempDir(),
 		GOOS:    runtime.GOOS,
+		TempDir: t.TempDir(),
 		HTTP:    &http.Client{Transport: refuseNetwork{}},
 		Version: "test",
 	}

@@ -18,6 +18,8 @@ type Env struct {
 	// workDir, so that only a command that needs one fails (--version and help never do).
 	Home, Cwd string
 	GOOS      string
+	// TempDir is where temporary files go (main: os.TempDir, i.e. TMPDIR; tests: t.TempDir).
+	TempDir string
 	// HTTP is the client for the registry and GitHub (tests: httptest fakes).
 	HTTP    *http.Client
 	Version string

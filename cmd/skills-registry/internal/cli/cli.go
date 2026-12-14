@@ -66,7 +66,11 @@ var commands = map[string]command{
 	"subagent":  subagentCmd,
 }
 
-// Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation.
+// exitInterrupted is 128 + SIGINT, as a shell reports an interrupted program.
+const exitInterrupted = 130
+
+// Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation, 130
+// interrupted (ctx cancelled).
 func Run(ctx context.Context, args []string, env *Env) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, _ = fmt.Fprintln(env.Stdout, usageText)
@@ -81,6 +85,11 @@ func Run(ctx context.Context, args []string, env *Env) int {
 		return report(env, usage.Errorf("unknown command \"%s\"", args[0]))
 	}
 	code, err := run(ctx, args[1:], env)
+	if ctx.Err() != nil {
+		// Ctrl-C (main cancels ctx): stop as TS did under Node's default SIGINT, without reporting
+		// what the cancellation broke.
+		return exitInterrupted
+	}
 	if err != nil {
 		return report(env, err)
 	}

@@ -56,7 +56,7 @@ func subagentUninstallCmd(ctx context.Context, args []string, env *Env) (int, er
 			}
 		}
 	}
-	return exitCode(eachSubagent(env, unique(slugs), s.uninstallOne)), nil
+	return exitCode(eachSubagent(ctx, env, unique(slugs), s.uninstallOne)), nil
 }
 
 // uninstallOne removes our install of slug and its record; false when the file there is not ours.

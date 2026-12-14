@@ -29,7 +29,7 @@ func githubOf(env *Env) *github.Client {
 	if apiURL == "" {
 		apiURL = "https://api.github.com"
 	}
-	return github.NewClient(apiURL, env.Getenv("GITHUB_TOKEN"), "skills-registry/"+env.Version, env.HTTP)
+	return github.NewClient(apiURL, env.Getenv("GITHUB_TOKEN"), "skills-registry/"+env.Version, env.HTTP).WithTempDir(env.TempDir)
 }
 
 // reportSkipped prints the skill's skipped members (non-regular, or a path the registry would
@@ -180,12 +180,16 @@ func importCmd(ctx context.Context, args []string, env *Env) (int, error) {
 		if err == nil {
 			ok, err = im.importOne(ctx, r.Skill)
 		}
+		if ctx.Err() != nil {
+			return 0, ctx.Err() // Ctrl-C: Run exits 130
+		}
 		var u *usage.Error
 		switch {
 		case errors.As(err, &u):
 			return 0, err
 		case err != nil:
 			_, _ = fmt.Fprintf(env.Stderr, "error: %s\n", safe(err.Error()))
+			loginHint(env, err)
 			failed++
 		case ok:
 			created++

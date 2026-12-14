@@ -218,7 +218,7 @@ func download(ctx context.Context, c *Client, repo, commit string, l Limits) (*o
 		return nil, nil, err
 	}
 	defer func() { _ = body.Close() }() // read whole or abandoned
-	f, err := os.CreateTemp("", "skills-registry-*.tar.gz")
+	f, err := os.CreateTemp(c.tempDir, "skills-registry-*.tar.gz")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -228,6 +228,9 @@ func download(ctx context.Context, c *Client, repo, commit string, l Limits) (*o
 	}
 	n, err := io.Copy(f, io.LimitReader(body, l.CompressedBytes+1))
 	switch {
+	case err != nil && ctx.Err() != nil:
+		done()
+		return nil, nil, ctx.Err() // cut short (Ctrl-C), not a broken archive
 	case err != nil:
 		done()
 		return nil, nil, fmt.Errorf("invalid tarball: %w", err)

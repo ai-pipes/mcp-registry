@@ -122,6 +122,9 @@ func installCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	failed := false
 	for _, t := range targets {
 		ok, err := in.installOne(ctx, t)
+		if ctx.Err() != nil {
+			break // Ctrl-C: Run exits 130, no error for this or the remaining skills
+		}
 		if err != nil {
 			reportFor(env, t.slug, err)
 		}

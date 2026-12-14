@@ -42,10 +42,11 @@ func main() {
 			}
 			return s, err
 		},
-		Getenv: os.Getenv,
-		Home:   home,
-		Cwd:    cwd,
-		GOOS:   runtime.GOOS,
+		Getenv:  os.Getenv,
+		Home:    home,
+		Cwd:     cwd,
+		GOOS:    runtime.GOOS,
+		TempDir: os.TempDir(),
 		HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,

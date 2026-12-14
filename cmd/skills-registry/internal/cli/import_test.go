@@ -422,3 +422,19 @@ func TestImportFailures(t *testing.T) {
 		t.Errorf("not logged in: exit %d", code)
 	}
 }
+
+// A refused token inside the multi-skill loop keeps the login hint, like the other per-item loops.
+func TestImportSeveralSkillsUnauthorizedHint(t *testing.T) {
+	st := importRegistry{refuse: func(_ string, w http.ResponseWriter) bool {
+		clitest.Fail(w, 401, "unauthorized", "invalid token")
+		return true
+	}}
+	env, _, _, _, stderr := importEnv(t, st, nil)
+	if code := run(env, "import", "o/r", "--skill", "mcp-builder", "--skill", "pdf"); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	hint := "error: invalid token\nhint: run skills-registry login https://r.example again with a token from this server\n"
+	if got := strings.Count(stderr.String(), hint); got != 2 {
+		t.Errorf("stderr %q", stderr)
+	}
+}

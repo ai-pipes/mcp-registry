@@ -15,7 +15,10 @@ import (
 // Client talks to the GitHub REST API (GITHUB_API_URL), anonymous or with GITHUB_TOKEN.
 type Client struct {
 	apiURL, token, userAgent string
-	hc                       *http.Client
+	// tempDir is where a downloaded tarball is kept while it is read ("" = os.TempDir; the CLI
+	// always sets it from cli.Env.TempDir).
+	tempDir string
+	hc      *http.Client
 }
 
 // maxRedirects is net/http's own default.
@@ -40,6 +43,12 @@ func NewClient(apiURL, token, userAgent string, hc *http.Client) *Client {
 		return nil
 	}
 	return &Client{apiURL: apiURL, token: token, userAgent: userAgent, hc: &c}
+}
+
+// WithTempDir makes c keep downloaded tarballs in dir; it returns c.
+func (c *Client) WithTempDir(dir string) *Client {
+	c.tempDir = dir
+	return c
 }
 
 // get makes one GET of path; any answer outside 2xx is an error naming what (the repository, or

@@ -156,6 +156,9 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 func (s *subagentScope) warnInvisibleSkills(ctx context.Context, slug string, view subagent.View) {
 	for _, skill := range view.Skills {
 		a, err := s.client.Get(ctx, registry.KindSkill, skill)
+		if ctx.Err() != nil {
+			return // Ctrl-C
+		}
 		if err != nil {
 			// The file is written: a failed check is a warning, never a failure (planner call 9).
 			_, _ = fmt.Fprintf(s.env.Stderr, "warning: cannot check skill %s: %s\n", safe(skill), safe(err.Error()))
@@ -195,11 +198,14 @@ func (s *subagentScope) applyUpdate(ctx context.Context, slug string, entry suba
 }
 
 // eachSubagent runs one(slug) for every slug in order, printing each error with the slug (made
-// terminal-safe); false when any of them failed.
-func eachSubagent(env *Env, slugs []string, one func(slug string) (bool, error)) bool {
+// terminal-safe); false when any of them failed. It stops, silently, once ctx is cancelled.
+func eachSubagent(ctx context.Context, env *Env, slugs []string, one func(slug string) (bool, error)) bool {
 	ok := true
 	for _, slug := range slugs {
 		done, err := one(slug)
+		if ctx.Err() != nil {
+			return false // Ctrl-C: Run exits 130, no error for this or the remaining subagents
+		}
 		if err != nil {
 			reportFor(env, safe(slug), err)
 		}
