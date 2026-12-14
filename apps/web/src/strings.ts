@@ -105,6 +105,7 @@ export const strings = {
       noOtherFolders: 'There is no other folder you can move this into.',
       moveNeedsReview: 'This folder requires review; you can move here because you review it.',
       moved: (folder: string) => `Moved to ${folder}`,
+      folderArchived: 'The folder is archived',
     },
     pending: {
       waiting: (author: string, date: string) =>

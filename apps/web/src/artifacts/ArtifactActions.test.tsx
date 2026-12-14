@@ -89,38 +89,33 @@ describe('ArtifactActions', () => {
     expect(posts).toEqual([{ path: 'unarchive', body: null }]);
   });
 
-  it('unarchive in an archived folder shows the server message in the dialog', async () => {
+  it('an archived artifact in an archived folder offers no Unarchive and says the folder is archived', async () => {
     signIn();
-    setup(artifactView({ status: 'archived' }), [folderView({ status: 'archived' })]);
-    server.use(
-      http.post('/api/artifacts/skill/deploy-docker/unarchive', () =>
-        errorResponse(409, 'archived', 'folder "General" is archived'),
-      ),
-    );
-    const user = userEvent.setup();
+    const posts = setup(artifactView({ status: 'archived' }), [folderView({ status: 'archived' })]);
     open();
-    await user.click(await screen.findByRole('button', { name: 'Unarchive' }));
-    const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Unarchive' }));
-    expect(await within(dialog).findByText('folder "General" is archived')).toBeTruthy();
+    expect(await screen.findByText('The folder is archived')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unarchive' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'History' })).toBeTruthy();
+    expect(posts).toEqual([]);
   });
 
   it('an active artifact in an archived folder has no Edit, Archive or Move', async () => {
     signIn();
     setup(artifactView(), [folderView({ status: 'archived' })]);
-    const folderRequested = new Promise<void>((resolve) => {
-      server.events.on('response:mocked', ({ request }) => {
-        if (new URL(request.url).pathname === '/api/folders') resolve();
-      });
-    });
     open();
-    await screen.findByRole('link', { name: 'History' });
-    // Rights load after the page: wait until the folders were answered and rendered.
-    await folderRequested;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The hint is rendered once the folder rights have loaded.
+    expect(await screen.findByText('The folder is archived')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
+  });
+
+  it('an active folder shows no archived-folder hint', async () => {
+    signIn();
+    setup(artifactView());
+    open();
+    expect(await screen.findByRole('link', { name: 'Edit' })).toBeTruthy();
+    expect(screen.queryByText('The folder is archived')).toBeNull();
   });
 });
 
