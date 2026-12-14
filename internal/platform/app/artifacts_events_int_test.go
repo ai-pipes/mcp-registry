@@ -97,7 +97,7 @@ func TestEveryArtifactsEventFromPostgresIsHandledBySearch(t *testing.T) {
 	out := &outboxDelivery{pool: pool, handlers: srch.service.EventHandlers(), seen: map[string]bool{}}
 	d := art.deps
 
-	admin := identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleAdmin, Groups: []string{}}
+	admin := identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleAdmin, Groups: []string{}, Via: identity.ViaSession}
 	author := identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a2", Role: identity.RoleMember, Groups: []string{}}
 	reviewer := identity.Principal{UserID: "00000000-0000-4000-8000-0000000000a3", Role: identity.RoleMember, Groups: []string{"rev"}}
 	skill := func(slug, body string) []artapp.FileInput {
