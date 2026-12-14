@@ -87,6 +87,42 @@ export const strings = {
       updated: (date: string) => `Updated ${date}`,
       importedFrom: (source: string) => `Imported from ${source}`,
     },
+    actions: {
+      history: 'History',
+      edit: 'Edit',
+      archive: 'Archive',
+      unarchive: 'Unarchive',
+      archiveTitle: (kind: 'skill' | 'subagent') => `Archive this ${kind}?`,
+      archiveHint: 'An archived artifact leaves lists and search; you can unarchive it later.',
+      unarchiveTitle: (kind: 'skill' | 'subagent') => `Unarchive this ${kind}?`,
+      archived: (kind: 'skill' | 'subagent') =>
+        `${kind === 'skill' ? 'Skill' : 'Subagent'} archived`,
+      unarchived: (kind: 'skill' | 'subagent') =>
+        `${kind === 'skill' ? 'Skill' : 'Subagent'} unarchived`,
+      move: 'Move',
+      moveTitle: (kind: 'skill' | 'subagent') => `Move this ${kind} to another folder`,
+      moveFolder: 'Folder',
+      noOtherFolders: 'There is no other folder you can move this into.',
+      moveNeedsReview: 'This folder requires review; you can move here because you review it.',
+      moved: (folder: string) => `Moved to ${folder}`,
+    },
+    pending: {
+      waiting: (author: string, date: string) =>
+        `${author} submitted a version on ${date}; it is waiting for review.`,
+      unknownAuthor: 'Someone',
+      viewChanges: 'View changes',
+      review: 'Review',
+      withdraw: 'Withdraw',
+      withdrawTitle: 'Withdraw this version?',
+      withdrawHint: 'The pending version is rejected and the artifact keeps its current version.',
+      withdrawn: 'Version withdrawn',
+    },
+  },
+  skillSet: {
+    subscribe: 'Add to my skills',
+    unsubscribe: 'Remove from my skills',
+    subscribed: 'Added to your skills',
+    unsubscribed: 'Removed from your skills',
   },
   skillFiles: {
     files: 'Files',

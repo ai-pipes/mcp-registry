@@ -8,9 +8,12 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime } from '@/lib/format.ts';
+import { SubscribeButton } from '@/skills/SubscribeButton.tsx';
 import { SkillFiles } from '@/skills/SkillFiles.tsx';
 import { SubagentBody } from '@/subagents/SubagentBody.tsx';
 import { strings } from '@/strings.ts';
+import { ArtifactActions } from './ArtifactActions.tsx';
+import { PendingBanner } from './PendingBanner.tsx';
 import { artifactErrorText } from './errors.ts';
 import { artifactUrl, kindText } from './kinds.ts';
 import { parseVersionParam } from './versionParam.ts';
@@ -48,6 +51,11 @@ function Header({ view, version }: HeaderProps) {
         <time dateTime={view.updatedAt}>{t.updated(formatDateTime(view.updatedAt))}</time>
         {source !== undefined && <span>{t.importedFrom(source)}</span>}
       </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <ArtifactActions artifact={view} />
+        <SubscribeButton artifact={view} />
+      </div>
+      <PendingBanner artifact={view} />
     </header>
   );
 }

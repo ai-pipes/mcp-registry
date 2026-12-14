@@ -30,6 +30,8 @@ export interface ConfirmDialogProps {
    * it resolves, shows the error inside the dialog when it rejects.
    */
   onConfirm: () => Promise<unknown> | void;
+  /** The text of a failed confirmation; `describeError` when omitted. */
+  errorText?: (error: unknown) => string;
   /** Controlled open state (e.g. a route blocker); uncontrolled when omitted. */
   open?: boolean;
   /** Called on every open/close, including the close after a successful confirmation. */
@@ -44,6 +46,7 @@ export function ConfirmDialog({
   confirmLabel,
   destructive = false,
   onConfirm,
+  errorText,
   open: controlledOpen,
   onOpenChange: notifyOpenChange,
 }: ConfirmDialogProps) {
@@ -83,7 +86,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
-        {error !== null && <ErrorAlert error={error} />}
+        {error !== null && <ErrorAlert error={error} message={errorText?.(error)} />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{strings.confirm.cancel}</AlertDialogCancel>
           <AlertDialogAction

@@ -4,7 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { artifactView, versionView } from '../../test/fixtures.ts';
-import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
 const SHA = 'a'.repeat(64);
@@ -13,6 +13,7 @@ const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 /** Records every request under the artifact, then lets the specific handlers answer. */
 function artifactHandlers(kind: string, slug: string, view: ArtifactView, seen: string[] = []) {
   server.use(
+    ...artifactPageHandlers(),
     http.get(`/api/artifacts/${kind}/${slug}/*`, ({ request }) => {
       seen.push(new URL(request.url).pathname + new URL(request.url).search);
       return errorResponse(500, 'unexpected');

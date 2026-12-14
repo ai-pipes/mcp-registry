@@ -1,4 +1,4 @@
-import type { ErrorBody, FolderView } from '@mcp/contracts';
+import type { ErrorBody, FolderView, SkillSetChoices } from '@mcp/contracts';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { folderView } from '../fixtures.ts';
@@ -27,4 +27,18 @@ export function signIn(role: 'admin' | 'member' = 'member', userId = 'u1') {
 /** Answers `GET /api/folders` with `folders` whatever `status` is asked. */
 export function foldersHandler(folders: FolderView[] = [folderView()]) {
   return http.get('/api/folders', () => HttpResponse.json(folders));
+}
+
+/**
+ * What every artifact page reads besides the artifact itself: the caller's folder rights and
+ * skill-set choices. Spread into `server.use(...)`; a later `server.use` overrides either.
+ */
+export function artifactPageHandlers(
+  folders: FolderView[] = [folderView()],
+  choices: SkillSetChoices = { skills: [], folders: [], hidden: [] },
+) {
+  return [
+    foldersHandler(folders),
+    http.get('/api/skill-set/choices', () => HttpResponse.json(choices)),
+  ];
 }
