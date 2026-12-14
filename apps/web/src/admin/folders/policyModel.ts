@@ -62,7 +62,7 @@ export function policyBodyOf(
     const field = policyField(issue.path[0]);
     const sub = issue.path[1];
     if (field && (sub === 'groups' || sub === 'users')) errors[field] ??= { [sub]: issue.message };
-    else form ??= issue.message;
+    else form ??= strings.form.invalid;
   }
   return form === undefined ? { ok: false, errors } : { ok: false, errors, form };
 }
