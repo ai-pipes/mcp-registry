@@ -1,0 +1,168 @@
+import {
+  ArtifactSummary,
+  ArtifactView,
+  Baseline,
+  FileDiff,
+  FolderView,
+  ReviewItem,
+  SkillSetChoices,
+  SkillSetEntry,
+  VersionView,
+  type ArtifactKind,
+} from '@mcp/contracts';
+import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
+import { api } from './client.ts';
+
+export type ListStatus = 'active' | 'archived' | 'all';
+
+export interface ArtifactListQuery {
+  status?: ListStatus;
+  folder?: string;
+  q?: string;
+}
+
+type Sub = 'history' | 'restore' | 'archive' | 'unarchive' | 'move' | 'approve' | 'reject';
+
+const seg = encodeURIComponent;
+
+/** `/api/artifacts/<kind>[/<slug>[/<sub>]]`, the slug encoded. */
+export function artifactPath(kind: ArtifactKind, slug?: string, sub?: Sub): string {
+  const base = `/api/artifacts/${kind}`;
+  if (slug === undefined) return base;
+  return sub === undefined ? `${base}/${seg(slug)}` : `${base}/${seg(slug)}/${sub}`;
+}
+
+export const versionPath = (kind: ArtifactKind, slug: string, n: number) =>
+  `${artifactPath(kind, slug)}/versions/${n}`;
+
+/** The URL of one file; `path` is a query value, so every reserved character is escaped. */
+export function fileUrl(kind: ArtifactKind, slug: string, path: string, version?: number): string {
+  const v = version === undefined ? '' : `&version=${version}`;
+  return `${artifactPath(kind, slug)}/file?path=${seg(path)}${v}`;
+}
+
+export const diffPath = (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
+  `${artifactPath(kind, slug)}/diff?from=${from}&to=${to}`;
+
+/** The list URL with only the non-empty params; `q` is trimmed. */
+export function listPath(kind: ArtifactKind, q: ArtifactListQuery): string {
+  const params = new URLSearchParams();
+  if (q.status) params.set('status', q.status);
+  if (q.folder) params.set('folder', q.folder);
+  const text = q.q?.trim();
+  if (text) params.set('q', text);
+  const qs = params.toString();
+  return qs ? `${artifactPath(kind)}?${qs}` : artifactPath(kind);
+}
+
+export const artifactKeys = {
+  all: ['artifacts'] as const,
+  list: (kind: ArtifactKind, q: ArtifactListQuery) => ['artifacts', kind, 'list', q] as const,
+  view: (kind: ArtifactKind, slug: string) => ['artifacts', kind, slug] as const,
+  version: (kind: ArtifactKind, slug: string, n: number) =>
+    ['artifacts', kind, slug, 'version', n] as const,
+  file: (kind: ArtifactKind, slug: string, path: string, version: number | undefined) =>
+    ['artifacts', kind, slug, 'file', path, version ?? null] as const,
+  history: (kind: ArtifactKind, slug: string) => ['artifacts', kind, slug, 'history'] as const,
+  diff: (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
+    ['artifacts', kind, slug, 'diff', from, to] as const,
+  folders: ['folders'] as const,
+  folderList: (status: ListStatus) => ['folders', status] as const,
+  reviews: ['reviews'] as const,
+  skillSet: ['skill-set'] as const,
+  choices: ['skill-set', 'choices'] as const,
+  baselines: ['baselines'] as const,
+};
+
+interface Enabled {
+  enabled?: boolean;
+}
+
+export const useArtifacts = (kind: ArtifactKind, q: ArtifactListQuery) =>
+  useQuery({
+    queryKey: artifactKeys.list(kind, q),
+    queryFn: () => api.get(listPath(kind, q), z.array(ArtifactSummary)),
+  });
+
+export const useArtifact = (kind: ArtifactKind, slug: string) =>
+  useQuery({
+    queryKey: artifactKeys.view(kind, slug),
+    queryFn: () => api.get(artifactPath(kind, slug), ArtifactView),
+  });
+
+export const useVersion = (
+  kind: ArtifactKind,
+  slug: string,
+  n: number,
+  { enabled = true }: Enabled = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.version(kind, slug, n),
+    enabled,
+    queryFn: () => api.get(versionPath(kind, slug, n), VersionView),
+  });
+
+export const useArtifactText = (
+  kind: ArtifactKind,
+  slug: string,
+  path: string,
+  version: number | undefined,
+  { enabled = true }: Enabled = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.file(kind, slug, path, version),
+    enabled,
+    queryFn: () => api.getText(fileUrl(kind, slug, path, version)),
+  });
+
+export const useHistory = (kind: ArtifactKind, slug: string, { enabled = true }: Enabled = {}) =>
+  useQuery({
+    queryKey: artifactKeys.history(kind, slug),
+    enabled,
+    queryFn: () => api.get(artifactPath(kind, slug, 'history'), z.array(VersionView)),
+  });
+
+export const useDiff = (
+  kind: ArtifactKind,
+  slug: string,
+  from: number,
+  to: number | 'pending',
+  { enabled = true }: Enabled = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.diff(kind, slug, from, to),
+    enabled,
+    queryFn: () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
+  });
+
+export const useFolders = (status: ListStatus = 'active') =>
+  useQuery({
+    queryKey: artifactKeys.folderList(status),
+    queryFn: () => api.get(`/api/folders?status=${status}`, z.array(FolderView)),
+  });
+
+export const useReviews = () =>
+  useQuery({
+    queryKey: artifactKeys.reviews,
+    queryFn: () => api.get('/api/reviews', z.array(ReviewItem)),
+  });
+
+export const useSkillSet = () =>
+  useQuery({
+    queryKey: artifactKeys.skillSet,
+    queryFn: () => api.get('/api/skill-set', z.array(SkillSetEntry)),
+  });
+
+export const useChoices = () =>
+  useQuery({
+    queryKey: artifactKeys.choices,
+    queryFn: () => api.get('/api/skill-set/choices', SkillSetChoices),
+  });
+
+export const useBaselines = ({ enabled = true }: Enabled = {}) =>
+  useQuery({
+    queryKey: artifactKeys.baselines,
+    enabled,
+    queryFn: () => api.get('/api/baselines', z.array(Baseline)),
+  });

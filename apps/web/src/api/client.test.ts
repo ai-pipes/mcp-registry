@@ -2,6 +2,7 @@ import { ErrorBody } from '@mcp/contracts';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { z } from 'zod';
+import { readMultipart } from '../../test/multipart.ts';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { api, onUnauthorized } from './client.ts';
 import { ApiError, isApiError } from './errors.ts';
@@ -107,5 +108,45 @@ describe('api client', () => {
     server.use(http.get('/api/items', () => HttpResponse.error()));
     const error = await caught(api.get('/api/items', Item));
     expect(error).toMatchObject({ status: 0, code: 'network_error' });
+  });
+
+  it('upload sends the form as multipart, same-origin, and parses the answer', async () => {
+    let captured: Request | undefined;
+    server.use(
+      http.post('/api/items', ({ request }) => {
+        captured = request.clone();
+        return HttpResponse.json({ id: 'a' });
+      }),
+    );
+    const form = new FormData();
+    form.append('slug', 'a');
+    await expect(api.upload('POST', '/api/items', form, Item)).resolves.toEqual({ id: 'a' });
+    if (!captured) throw new Error('no request');
+    expect(captured.headers.get('content-type')).toMatch(/^multipart\/form-data; boundary=/);
+    expect(captured.credentials).toBe('same-origin');
+    expect((await readMultipart(captured)).fields).toEqual({ slug: 'a' });
+  });
+
+  it('upload errors are ApiErrors', async () => {
+    server.use(http.put('/api/items', () => errorResponse(409, 'version_conflict', 'stale')));
+    const error = await caught(api.upload('PUT', '/api/items', new FormData(), Item));
+    expect(error).toMatchObject({ status: 409, code: 'version_conflict' });
+  });
+
+  it('getText returns the body as is; a 404 is an ApiError with the server code', async () => {
+    server.use(
+      http.get('/api/t', () => new HttpResponse('line 1\n<b>x</b>', { status: 200 })),
+      http.get('/api/missing', () => errorResponse(404, 'not_found', 'gone')),
+    );
+    await expect(api.getText('/api/t')).resolves.toBe('line 1\n<b>x</b>');
+    expect(await caught(api.getText('/api/missing'))).toMatchObject({
+      status: 404,
+      code: 'not_found',
+    });
+  });
+
+  it('deleteJson parses the body of a DELETE answer', async () => {
+    server.use(http.delete('/api/items/a', () => HttpResponse.json({ id: 'a' })));
+    await expect(api.deleteJson('/api/items/a', Item)).resolves.toEqual({ id: 'a' });
   });
 });
