@@ -146,6 +146,7 @@ export const strings = {
     noteLabel: 'Note (optional)',
     notePlaceholder: 'Tell the author why',
     noteLeft: (n: number) => `${n} characters left`,
+    noteTooLong: 'The note is at most 2000 characters',
     approve: 'Approve',
     approving: 'Approving…',
     reject: 'Reject',

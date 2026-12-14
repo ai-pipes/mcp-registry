@@ -1,5 +1,5 @@
 import type { ArtifactView, FileDiff, FolderView } from '@mcp/contracts';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
@@ -75,6 +75,9 @@ function setup(
 }
 
 const open = (path = '/reviews/skill/deploy-docker') => renderWithApp(routes, { route: path });
+
+/** Resolvers of the gates a test holds a response behind. */
+const gateOpen: (() => void)[] = [];
 
 describe('ReviewPage', () => {
   it('shows the diff from the current version to the pending one', async () => {
@@ -216,5 +219,66 @@ describe('ReviewPage', () => {
     );
     open();
     expect(await screen.findByText('Skill not found')).toBeTruthy();
+  });
+
+  it('counts the note in code points, not UTF-16 units, and has no maxLength', async () => {
+    signIn('member', 'u2');
+    const calls = setup();
+    const { user } = open();
+    const note = await screen.findByLabelText<HTMLTextAreaElement>('Note (optional)');
+    expect(note.maxLength).toBe(-1);
+    fireEvent.change(note, { target: { value: '😀'.repeat(2000) } });
+    expect(screen.getByText('0 characters left')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(calls.posts).toHaveLength(1));
+  });
+
+  it('a note over 2000 code points is refused in the form before any request', async () => {
+    signIn('member', 'u2');
+    const calls = setup();
+    const { user } = open();
+    const note = await screen.findByLabelText('Note (optional)');
+    fireEvent.change(note, { target: { value: '😀'.repeat(2001) } });
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(await screen.findByText('The note is at most 2000 characters')).toBeTruthy();
+    expect(calls.posts).toEqual([]);
+  });
+
+  it('approve and reject wait for the diff they decide on', async () => {
+    signIn('member', 'u2');
+    setup();
+    gateOpen.length = 0;
+    const gate = new Promise<void>((resolve) => {
+      gateOpen.push(resolve);
+    });
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/diff', async () => {
+        await gate;
+        return HttpResponse.json(diffs);
+      }),
+    );
+    open();
+    const approve = await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve' });
+    const reject = screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' });
+    expect(approve.disabled).toBe(true);
+    expect(reject.disabled).toBe(true);
+    gateOpen[0]?.();
+    await screen.findByText('Rollback');
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    expect(reject.disabled).toBe(false);
+  });
+
+  it('a diff that failed to load leaves nothing to approve', async () => {
+    signIn('member', 'u2');
+    setup();
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/diff', () =>
+        errorResponse(500, 'internal', 'boom'),
+      ),
+    );
+    open();
+    const approve = await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve' });
+    await screen.findAllByRole('alert');
+    expect(approve.disabled).toBe(true);
   });
 });

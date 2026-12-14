@@ -1,5 +1,5 @@
-import { ArtifactKind, type ArtifactView, type VersionView } from '@mcp/contracts';
-import { useQueryClient } from '@tanstack/react-query';
+import { ArtifactKind, type ArtifactView, type FileDiff, type VersionView } from '@mcp/contracts';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { invalidateArtifacts, useReview } from '@/api/artifactMutations.ts';
@@ -23,8 +23,14 @@ import { strings } from '@/strings.ts';
 const t = strings.reviews;
 const MAX_NOTE = 2000;
 
-function PendingDiff({ kind, slug, from }: { kind: ArtifactKind; slug: string; from: number }) {
-  const diff = useDiff(kind, slug, from, 'pending');
+/** Code points, as the server counts the note. */
+function codePoints(s: string): number {
+  let n = 0;
+  for (const _ of s) n += 1;
+  return n;
+}
+
+function PendingDiff({ diff }: { diff: UseQueryResult<FileDiff[]> }) {
   if (diff.isError) return <ErrorAlert message={artifactErrorText(diff.error)} />;
   if (diff.data === undefined) return <Skeleton className="h-40 w-full" />;
   return <FileDiffList diffs={diff.data} />;
@@ -43,10 +49,19 @@ function Review({ artifact, pending, onError }: BodyProps) {
   const review = useReview(artifact.kind, artifact.slug);
   const { canReview, isAdmin } = useFolderRights(artifact.folder.slug);
   const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const diff = useDiff(artifact.kind, artifact.slug, artifact.version ?? 0, 'pending');
+  // The buttons decide on the diff on screen: while it loads, refetches or failed there is none.
+  const diffShown = diff.data !== undefined && !diff.isFetching;
+  const noteLength = codePoints(note);
   const mayReview = canReview && (isAdmin || pending.authorId !== me?.userId);
 
   async function act(action: 'approve' | 'reject') {
     onError(null);
+    if (noteLength > MAX_NOTE) {
+      setNoteError(t.noteTooLong);
+      return;
+    }
     try {
       // The versionId on screen: a version replaced meanwhile is refused, never approved unseen.
       const done = await review.mutateAsync({ action, versionId: pending.id, note });
@@ -67,30 +82,40 @@ function Review({ artifact, pending, onError }: BodyProps) {
       <p className="text-sm">{pending.message ?? t.noMessage}</p>
       <section className="flex flex-col gap-3">
         <h2 className="text-xl font-semibold">{t.changes}</h2>
-        <PendingDiff kind={artifact.kind} slug={artifact.slug} from={artifact.version ?? 0} />
+        <PendingDiff diff={diff} />
       </section>
       {mayReview && (
         <form className="flex flex-col gap-3" noValidate onSubmit={(e) => e.preventDefault()}>
-          <Field label={t.noteLabel} hint={t.noteLeft(MAX_NOTE - note.length)}>
+          <Field
+            label={t.noteLabel}
+            hint={t.noteLeft(Math.max(0, MAX_NOTE - noteLength))}
+            error={noteError ?? undefined}
+          >
             {({ id, describedBy }) => (
               <Textarea
                 id={id}
                 aria-describedby={describedBy}
                 value={note}
-                maxLength={MAX_NOTE}
                 placeholder={t.notePlaceholder}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  setNoteError(null);
+                }}
               />
             )}
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={review.isPending} onClick={() => void act('approve')}>
+            <Button
+              type="button"
+              disabled={review.isPending || !diffShown}
+              onClick={() => void act('approve')}
+            >
               {review.isPending && review.variables.action === 'approve' ? t.approving : t.approve}
             </Button>
             <Button
               type="button"
               variant="outline"
-              disabled={review.isPending}
+              disabled={review.isPending || !diffShown}
               onClick={() => void act('reject')}
             >
               {review.isPending && review.variables.action === 'reject' ? t.rejecting : t.reject}
