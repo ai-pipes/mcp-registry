@@ -1,26 +1,15 @@
 import type { ArtifactView, FolderView, ManifestFile } from '@mcp/contracts';
-import { TriangleAlertIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
-import { useCreateArtifact, usePublishVersion } from '@/api/artifactMutations.ts';
-import {
-  fileUrl,
-  useArtifact,
-  useArtifactText,
-  useDiff,
-  useFolders,
-  useVersion,
-} from '@/api/artifacts.ts';
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { fileUrl, useArtifactText, useFolders, useVersion } from '@/api/artifacts.ts';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { artifactUrl, ENTRY_FILE, kindText } from '@/artifacts/kinds.ts';
-import { useFolderRights, usePublishableFolders } from '@/artifacts/rights.ts';
+import { artifactUrl, ENTRY_FILE } from '@/artifacts/kinds.ts';
+import { usePublishableFolders } from '@/artifacts/rights.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -32,22 +21,19 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { notify } from '@/lib/notify.ts';
-import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
 import { strings } from '@/strings.ts';
-import { buildUpload } from './buildUpload.ts';
 import { CodeEditor } from './CodeEditor.tsx';
-import { clearDraft, draftKey, loadDraft, saveDraft, type Draft, type DraftFile } from './draft.ts';
+import { ConflictCard } from './ConflictCard.tsx';
+import { draftKey, loadDraft, type Draft, type DraftFile } from './draft.ts';
+import { useEditableArtifact } from './editableArtifact.tsx';
 import { FilesPanel } from './FilesPanel.tsx';
-import { checkLimits } from './limits.ts';
 import { filesFromPendingDiff } from './pendingFiles.ts';
+import { useArtifactSave, type Conflict } from './saveOutcome.ts';
+import { useEditorDraft } from './useEditorDraft.ts';
 
 const KIND = 'skill';
 const ENTRY = ENTRY_FILE[KIND];
-const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_SLUG = 64;
 const MAX_MESSAGE = 2000;
-const DRAFT_DEBOUNCE_MS = 500;
 const t = strings.editor;
 
 const encoder = new TextEncoder();
@@ -59,30 +45,6 @@ const textFile = (path: string, text: string): DraftFile => ({
   text,
   size: utf8Size(text),
 });
-
-interface Conflict {
-  /** The version the edit started from. */
-  base: number;
-  /** The artifact's current version now, and its manifest. */
-  latest: number;
-  latestFiles: ManifestFile[];
-  /** Kept paths `latest` no longer has that cannot be turned into text (binary). */
-  missing: string[];
-}
-
-/** The field a refusal of the save belongs to (new skill only), with its text. */
-function fieldOf(error: unknown): { field: 'slug' | 'folder'; text: string } | null {
-  if (!isApiError(error)) return null;
-  if (error.code === 'exists') return { field: 'slug', text: t.slugTaken };
-  if (error.code === 'invalid_slug') return { field: 'slug', text: artifactErrorText(error) };
-  if (error.code === 'invalid_request' && error.message.startsWith('slug: ')) {
-    return { field: 'slug', text: error.message };
-  }
-  if (error.code === 'invalid_request' && error.message.startsWith('folder: ')) {
-    return { field: 'folder', text: error.message };
-  }
-  return null;
-}
 
 /**
  * The editor of one text file. A kept file without a cached text is read from the base version
@@ -143,9 +105,6 @@ function SkillEditor({
 }: EditorProps) {
   const isNew = slug === undefined;
   const key = draftKey(KIND, slug ?? 'new');
-  const navigate = useNavigate();
-  const create = useCreateArtifact(KIND);
-  const publish = usePublishVersion(KIND, slug ?? '');
 
   const [slugInput, setSlugInput] = useState(initial.slug);
   const [folderInput, setFolderInput] = useState(initial.folder ?? '');
@@ -155,13 +114,6 @@ function SkillEditor({
   const [baseFiles, setBaseFiles] = useState(initialBaseFiles);
   const [reupload, setReupload] = useState(initial.reupload);
   const [selected, setSelected] = useState<string>(ENTRY);
-  const [dirty, setDirty] = useState(restored);
-  const [draftKept, setDraftKept] = useState(true);
-  const [slugError, setSlugError] = useState<string | null>(null);
-  const [folderError, setFolderError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<Conflict | null>(null);
-  const [saving, setSaving] = useState(false);
 
   const draft: Draft = {
     user: initial.user,
@@ -172,45 +124,30 @@ function SkillEditor({
     files,
     reupload,
   };
-  // Read outside render (timers, the blocker, unmount): updated after every commit.
-  const draftRef = useRef(draft);
-  const dirtyRef = useRef(dirty);
-  useEffect(() => {
-    draftRef.current = draft;
-    dirtyRef.current = dirty;
+  const drafts = useEditorDraft(key, draft, restored);
+  const {
+    save,
+    saving,
+    setSaving,
+    slugError,
+    setSlugError,
+    folderError,
+    setFolderError,
+    formError,
+    setFormError,
+    conflict,
+    setConflict,
+  } = useArtifactSave({
+    kind: KIND,
+    slug,
+    drafts,
+    created: t.created,
+    slugTaken: t.slugTaken,
+    reload,
   });
-  /** Set once the edit is saved or abandoned: leaving no longer needs a confirmation. */
-  const doneRef = useRef(false);
-
-  // Said once, on open (StrictMode runs effects twice; the ref survives that).
-  const toldRef = useRef(false);
-  useEffect(() => {
-    if (!restored || toldRef.current) return;
-    toldRef.current = true;
-    notify.success(t.draftRestored);
-  }, [restored]);
-
-  // The draft follows every change (debounced) and is flushed on unmount, e.g. when a 401 shows
-  // the sign-in page in place of the editor.
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const timer = setTimeout(
-      () => setDraftKept(saveDraft(key, draftRef.current)),
-      DRAFT_DEBOUNCE_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [dirty, key, slugInput, folderInput, message, files, baseVersion, reupload]);
-  useEffect(
-    () => () => {
-      if (dirtyRef.current && !doneRef.current) saveDraft(key, draftRef.current);
-    },
-    [key],
-  );
-
-  const leaveDialog = useLeaveGuard({ dirty, doneRef, onLeave: () => clearDraft(key) });
 
   function changed() {
-    setDirty(true);
+    drafts.changed();
     setFormError(null);
   }
 
@@ -251,86 +188,6 @@ function SkillEditor({
     setFiles((prev) => prev.filter((f) => f.path !== path));
     if (selected === path) setSelected(ENTRY);
     changed();
-  }
-
-  /** Client checks, then the request; a refusal goes under its field or into the form alert. */
-  async function save(setToSave: DraftFile[], base: number | undefined) {
-    setFormError(null);
-    if (isNew) {
-      if (slugInput === '') return setSlugError(t.slugRequired);
-      if (!SLUG_RE.test(slugInput) || slugInput.length > MAX_SLUG) {
-        return setSlugError(t.slugInvalid);
-      }
-      if (folderInput === '') return setFolderError(t.folderRequired);
-    }
-    const limit = checkLimits(setToSave, KIND);
-    if (limit !== null) return setFormError(limit);
-    setSaving(true);
-    setSlugError(null);
-    setFolderError(null);
-    // Stored before the request: a 401 shows the sign-in page, and the draft must be there after.
-    setDraftKept(
-      saveDraft(key, {
-        ...draftRef.current,
-        files: setToSave,
-        ...(base === undefined ? {} : { baseVersion: base }),
-      }),
-    );
-    try {
-      const result = isNew
-        ? await create.mutateAsync(
-            buildUpload({ slug: slugInput, folder: folderInput, message, files: setToSave }),
-          )
-        : await publish.mutateAsync(
-            buildUpload({
-              ...(base === undefined ? {} : { baseVersion: base }),
-              message,
-              files: setToSave,
-            }),
-          );
-      doneRef.current = true;
-      clearDraft(key);
-      setDirty(false);
-      const { version } = result;
-      if (version.state === 'published' && version.number !== null) {
-        notify.success(isNew ? t.created : t.saved(version.number));
-      } else {
-        notify.success(strings.artifacts.submittedForReview);
-      }
-      await navigate(artifactUrl(KIND, result.slug));
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return; // the sign-in page shows in place
-      if (
-        !isNew &&
-        base !== undefined &&
-        reload &&
-        isApiError(e) &&
-        e.code === 'version_conflict'
-      ) {
-        try {
-          const latest = await reload();
-          if (latest.version === null || latest.current === null) {
-            setFormError(artifactErrorText(e));
-          } else {
-            setConflict({
-              base,
-              latest: latest.version,
-              latestFiles: latest.current.files,
-              missing: [],
-            });
-          }
-        } catch (loadError) {
-          setFormError(artifactErrorText(loadError));
-        }
-        return;
-      }
-      const field = isNew ? fieldOf(e) : null;
-      if (field?.field === 'slug') setSlugError(field.text);
-      else if (field?.field === 'folder') setFolderError(field.text);
-      else setFormError(artifactErrorText(e));
-    } finally {
-      setSaving(false);
-    }
   }
 
   /**
@@ -414,33 +271,14 @@ function SkillEditor({
       </header>
 
       {conflict && (
-        <Card role="alert" className="border-destructive/50">
-          <CardHeader className="gap-3">
-            <CardTitle className="flex items-center gap-2">
-              <TriangleAlertIcon aria-hidden className="size-4 text-destructive" />
-              {t.conflict(conflict.latest)}
-            </CardTitle>
-            {conflict.missing.length > 0 && (
-              <CardDescription className="text-destructive">
-                {t.conflictMissing(conflict.latest, conflict.missing.join(', '))}
-              </CardDescription>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {/* A new tab: the edits on this page stay as they are. */}
-              <a
-                className={buttonVariants({ variant: 'outline' })}
-                href={`${artifactUrl(KIND, slug, 'diff')}?from=${conflict.base}&to=${conflict.latest}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t.viewChanges}
-              </a>
-              <Button disabled={saving} onClick={() => void overwrite(conflict)}>
-                {t.overwrite(conflict.latest)}
-              </Button>
-            </div>
-          </CardHeader>
-        </Card>
+        <ConflictCard
+          kind={KIND}
+          slug={slug}
+          conflict={conflict}
+          title={t.conflict(conflict.latest)}
+          saving={saving}
+          onOverwrite={() => void overwrite(conflict)}
+        />
       )}
 
       {replacesPending && (
@@ -451,7 +289,7 @@ function SkillEditor({
           {t.reupload(reupload.join(', '))}
         </p>
       )}
-      {!draftKept && (
+      {!drafts.draftKept && (
         <p role="status" className="text-sm text-destructive">
           {t.draftNotSaved}
         </p>
@@ -564,7 +402,7 @@ function SkillEditor({
         </div>
       </form>
 
-      {leaveDialog}
+      {drafts.leaveDialog}
     </div>
   );
 }
@@ -591,27 +429,22 @@ function EditSkill({ slug, user }: { slug: string; user: string }) {
     const d = loadDraft(key, user);
     return d?.baseVersion === undefined ? null : d;
   });
-  const artifact = useArtifact(KIND, slug);
-  const folders = useFolders('all');
-  const view = artifact.data;
-  const rights = useFolderRights(view?.folder.slug);
-  const archived =
-    view?.status === 'archived' || (rights.folder !== undefined && !rights.folderActive);
-  const editable = view !== undefined && !archived && rights.canPublish;
-
+  const { view, editable, fetching, pendingDiff, blocked, reload } = useEditableArtifact(
+    KIND,
+    slug,
+    { hasDraft: draft !== null, archivedText: t.archived },
+  );
   const published = view?.version ?? null;
   const base = draft?.baseVersion ?? published ?? 0;
   // A draft from an older version: that version's manifest tells which kept files are binary.
   const otherBase = base > 0 && base !== published;
   const baseQuery = useVersion(KIND, slug, base, { enabled: editable && otherBase });
-  const fromPending = draft === null && published === null && view?.pending != null;
-  const diff = useDiff(KIND, slug, 0, 'pending', { enabled: editable && fromPending });
 
   const [initial, setInitial] = useState<Draft | null>(draft);
   useEffect(() => {
     // Cached data may be stale (e.g. from the skill page): wait for the refetch, or the first save
     // would start from an old version and hit a spurious conflict.
-    if (initial || !view || artifact.isFetching) return;
+    if (initial || !view || fetching) return;
     if (view.current !== null && view.version !== null) {
       setInitial({
         user,
@@ -624,34 +457,16 @@ function EditSkill({ slug, user }: { slug: string; user: string }) {
     } else if (view.pending === null) {
       const files = [textFile(ENTRY, t.template(slug))];
       setInitial({ user, slug, baseVersion: 0, message: '', files, reupload: [] });
-    } else if (diff.data) {
-      const { files, reupload } = filesFromPendingDiff(diff.data);
+    } else if (pendingDiff) {
+      const { files, reupload } = filesFromPendingDiff(pendingDiff);
       setInitial({ user, slug, baseVersion: 0, message: '', files, reupload });
     }
-  }, [initial, view, artifact.isFetching, diff.data, slug, user]);
+  }, [initial, view, fetching, pendingDiff, slug, user]);
 
-  if (artifact.isError) {
-    // Hidden and missing are the same to the UI.
-    return isApiError(artifact.error) && artifact.error.status === 404 ? (
-      <EmptyState title={kindText(KIND).notFound} />
-    ) : (
-      <ErrorAlert message={artifactErrorText(artifact.error)} />
-    );
-  }
-  if (folders.isError) return <ErrorAlert message={artifactErrorText(folders.error)} />;
-  if (view === undefined || folders.data === undefined) return <Skeleton className="h-64 w-full" />;
-  if (archived) return <EmptyState title={t.archived} />;
-  if (!rights.canPublish) return <EmptyState title={t.cannotPublish} />;
-  if (diff.isError) return <ErrorAlert message={artifactErrorText(diff.error)} />;
+  if (blocked !== null || view === undefined) return blocked;
   if (baseQuery.isError) return <ErrorAlert message={artifactErrorText(baseQuery.error)} />;
   const baseFiles = otherBase ? baseQuery.data?.files : base > 0 ? view.current?.files : [];
   if (!initial || baseFiles === undefined) return <Skeleton className="h-64 w-full" />;
-
-  async function reload(): Promise<ArtifactView> {
-    const result = await artifact.refetch();
-    if (result.data === undefined) throw result.error;
-    return result.data;
-  }
 
   return (
     <SkillEditor
