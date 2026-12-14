@@ -954,7 +954,9 @@ export const strings = {
         `SUBAGENT.md frontmatter is not valid YAML${line === undefined ? '' : ` (line ${line})`}`,
       notMapping: 'frontmatter must be a YAML mapping',
       unknownKey: (key: string) => `unknown frontmatter key "${key}"`,
-      notStringList: (field: string) => `frontmatter "${field}" must be a list of strings`,
+      notStringList: (field: string) =>
+        `frontmatter "${field}" must be a list of strings or a comma-separated string`,
+      emptyEntry: (field: string) => `frontmatter "${field}" has an empty entry`,
       duplicates: (field: string) => `frontmatter "${field}" has duplicates`,
       blank: (field: string) => `frontmatter "${field}" must be a non-empty string`,
       descriptionTooLong: (max: number) => `frontmatter "description" exceeds ${max} characters`,
@@ -976,7 +978,8 @@ export const strings = {
     inheritTools: 'Inherit all tools',
     toolsRequired: 'Select at least one tool, or inherit all tools',
     otherTool: 'Other tool',
-    otherToolHint: 'Another built-in tool or an MCP tool: mcp__server__tool',
+    otherToolHint:
+      'Another built-in tool or an MCP tool: mcp__server__tool. Several at once: separated by commas.',
     addTool: 'Add tool',
     toolInvalid: 'A tool is a name like Read or an MCP tool like mcp__server__tool',
     toolDuplicate: 'This tool is already selected',

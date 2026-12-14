@@ -89,6 +89,10 @@ function setupEdit(
 
 const save = () => screen.getByRole('button', { name: 'Save' });
 
+/** `aria-checked` of the checkbox named `name`. */
+const checked = (name: string) =>
+  screen.getByRole('checkbox', { name }).getAttribute('aria-checked');
+
 function replaceDoc(view: Awaited<ReturnType<typeof findEditor>>, text: string) {
   act(() => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
@@ -187,6 +191,72 @@ describe('SubagentEditorPage: editing', () => {
     expect(await screen.findByText(t.cannotSwitch('unknown frontmatter key "color"'))).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Raw' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByLabelText('Description')).toBeNull();
+  });
+
+  it('Raw → Form reads comma-separated tools and skills; the raw text is saved as written', async () => {
+    signIn();
+    const sent = setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await screen.findByLabelText('Description');
+    await user.click(screen.getByRole('tab', { name: 'Raw' }));
+    const pasted = `---\nname: ${SLUG}\ndescription: d\ntools: Read, Grep, mcp__srv__do\nskills: code-review, deploy-docker\n---\nBe strict.\n`;
+    replaceDoc(await findEditor(), pasted);
+    await user.click(screen.getByRole('tab', { name: 'Form' }));
+
+    expect(await screen.findByLabelText('Description')).toBeTruthy();
+    expect(checked('Inherit all tools')).toBe('false');
+    expect(checked('Read')).toBe('true');
+    expect(checked('Grep')).toBe('true');
+    expect(checked('Bash')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Remove mcp__srv__do' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove code-review' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove deploy-docker' })).toBeTruthy();
+    await user.click(save());
+
+    await screen.findByText('Saved: version 2');
+    expect(sent[0]!.files['SUBAGENT.md']).toBe(pasted);
+  });
+
+  it('a stored SUBAGENT.md with comma-separated tools opens in the form; an edit writes a list', async () => {
+    signIn();
+    const stored = `---\nname: ${SLUG}\ndescription: d\ntools: Read, Grep\n---\nBe strict.\n`;
+    const sent = setupEdit(subagentView(1, stored));
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await screen.findByLabelText('Description');
+    expect(screen.getByRole('tab', { name: 'Form' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Grep' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    await user.click(screen.getByRole('checkbox', { name: 'Bash' }));
+    await user.click(save());
+
+    await screen.findByText('Saved: version 2');
+    expect(sent[0]!.files['SUBAGENT.md']).toBe(
+      serializeSubagentForm({ ...form, description: 'd', tools: ['Read', 'Grep', 'Bash'] }),
+    );
+  });
+
+  it('"Other tool" adds several tools separated by commas and refuses a repeated one', async () => {
+    signIn();
+    setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await user.click(await screen.findByRole('checkbox', { name: 'Inherit all tools' }));
+    const other = screen.getByLabelText('Other tool');
+    await user.type(other, 'mcp__srv__a, mcp__srv__a');
+    await user.click(screen.getByRole('button', { name: 'Add tool' }));
+    expect(await screen.findByText(t.toolDuplicate)).toBeTruthy();
+    await user.clear(other);
+    await user.type(other, 'mcp__srv__a,,Read');
+    await user.click(screen.getByRole('button', { name: 'Add tool' }));
+    expect(await screen.findByText(t.toolInvalid)).toBeTruthy();
+    await user.clear(other);
+    await user.type(other, 'mcp__srv__a, Glob');
+    await user.click(screen.getByRole('button', { name: 'Add tool' }));
+    expect(screen.getByRole('button', { name: 'Remove mcp__srv__a' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Glob' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    expect(screen.queryByText(t.toolInvalid)).toBeNull();
   });
 
   it('"Other tool" refuses a lowercase name and accepts mcp__srv__do', async () => {

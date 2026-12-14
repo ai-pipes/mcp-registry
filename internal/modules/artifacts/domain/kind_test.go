@@ -74,6 +74,43 @@ func TestSubagentParse(t *testing.T) {
 		}
 	})
 
+	t.Run("comma-separated strings", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			tools      any
+			skills     any
+			wantTools  []string
+			wantSkills []string
+		}{
+			{"one tool", "Read", nil, []string{"Read"}, []string{}},
+			{"two tools with spaces", "Read, Grep", nil, []string{"Read", "Grep"}, []string{}},
+			{"mcp and builtin", "mcp__srv__tool, Read", nil, []string{"mcp__srv__tool", "Read"}, []string{}},
+			{"no spaces", "Read,Grep,Bash", nil, []string{"Read", "Grep", "Bash"}, []string{}},
+			{"skills string", nil, "a-b, c", nil, []string{"a-b", "c"}},
+			{"one skill", nil, "a-b", nil, []string{"a-b"}},
+			{"skills blank", nil, "  ", nil, []string{}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				extra := map[string]any{}
+				if tc.tools != nil {
+					extra["tools"] = tc.tools
+				}
+				if tc.skills != nil {
+					extra["skills"] = tc.skills
+				}
+				got, err := spec.Parse(base(extra))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]any{"tools": tc.wantTools, "model": "inherit", "skills": tc.wantSkills}
+				if !reflect.DeepEqual(got.Fields, want) {
+					t.Errorf("got %#v want %#v", got.Fields, want)
+				}
+			})
+		}
+	})
+
 	bad := []struct {
 		name string
 		data map[string]any
@@ -86,8 +123,21 @@ func TestSubagentParse(t *testing.T) {
 		{"tools empty", base(map[string]any{"tools": []any{}}), `frontmatter "tools" must not be empty`},
 		{"tools lowercase", base(map[string]any{"tools": []any{"read"}}), `frontmatter "tools" has an invalid tool name "read"`},
 		{"tools duplicates", base(map[string]any{"tools": []any{"Read", "Read"}}), `frontmatter "tools" has duplicates`},
-		{"tools not list", base(map[string]any{"tools": "Read"}), `frontmatter "tools" must be a list of strings`},
-		{"tools non-string", base(map[string]any{"tools": []any{"Read", 1}}), `frontmatter "tools" must be a list of strings`},
+		{"tools number", base(map[string]any{"tools": 1}), `frontmatter "tools" must be a list of strings or a comma-separated string`},
+		{"tools null", base(map[string]any{"tools": nil}), `frontmatter "tools" must be a list of strings or a comma-separated string`},
+		{"tools non-string", base(map[string]any{"tools": []any{"Read", 1}}), `frontmatter "tools" must be a list of strings or a comma-separated string`},
+		{"tools empty string", base(map[string]any{"tools": ""}), `frontmatter "tools" must not be empty`},
+		{"tools blank string", base(map[string]any{"tools": "  "}), `frontmatter "tools" must not be empty`},
+		{"tools string empty entry", base(map[string]any{"tools": "Read,,Grep"}), `frontmatter "tools" has an empty entry`},
+		{"tools string blank entry", base(map[string]any{"tools": "Read, ,Grep"}), `frontmatter "tools" has an empty entry`},
+		{"tools string trailing comma", base(map[string]any{"tools": "Read, Grep,"}), `frontmatter "tools" has an empty entry`},
+		{"tools string leading comma", base(map[string]any{"tools": ",Read"}), `frontmatter "tools" has an empty entry`},
+		{"tools string duplicates", base(map[string]any{"tools": "Read, Read"}), `frontmatter "tools" has duplicates`},
+		{"tools string lowercase", base(map[string]any{"tools": "Read, grep"}), `frontmatter "tools" has an invalid tool name "grep"`},
+		{"skills number", base(map[string]any{"skills": 1}), `frontmatter "skills" must be a list of strings or a comma-separated string`},
+		{"skills string empty entry", base(map[string]any{"skills": "a,,b"}), `frontmatter "skills" has an empty entry`},
+		{"skills string duplicates", base(map[string]any{"skills": "a, a"}), `frontmatter "skills" has duplicates`},
+		{"skills string bad slug", base(map[string]any{"skills": "a, Bad"}), `frontmatter "skills" has an invalid slug "Bad"`},
 		{"model bad", base(map[string]any{"model": "gpt"}), `frontmatter "model" must be one of inherit, sonnet, opus, haiku`},
 		{"model not string", base(map[string]any{"model": 1}), `frontmatter "model" must be one of inherit, sonnet, opus, haiku`},
 		{"skills too many", base(map[string]any{"skills": skills21}), `frontmatter "skills" has more than 20 entries`},

@@ -30,6 +30,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - `/mcp` lists seven tools (the four meta-tools, then `search_skills`, `list_folders`, `get_skill`), declares the `resources` capability and the extension `io.modelcontextprotocol/skills` in `initialize` and `server/discover`, and appends one paragraph about skills to its instructions.
+- A subagent's `tools` and `skills` in `SUBAGENT.md` may also be one comma-separated string (`tools: Read, Grep, Bash`), as Claude Code writes them in its agent files, besides a YAML list: a pasted Claude Code agent file is no longer refused with `invalid_frontmatter`. The file is stored as written and the REST views, the web UI's form and the CLI get the lists; an empty entry (`Read,,Grep`, a trailing comma) is refused, and a value of another type says `must be a list of strings or a comma-separated string`.
 - An access list (a server's, and now a folder's or a baseline's) naming a group that contains a NUL character is refused with `invalid_access` (422 over HTTP) instead of failing when it is stored.
 
 ## [2.6.2] - 2026-12-13

@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { strings } from '@/strings.ts';
-import { isToolName } from './subagentMd.ts';
+import { isToolName, splitCommaList } from './subagentMd.ts';
 
 const t = strings.subagentEditor;
 
@@ -36,13 +36,16 @@ export function ToolsField({ value, onChange }: ToolsFieldProps) {
     onChange(on ? [...tools, tool] : tools.filter((x) => x !== tool));
   }
 
+  /** Adds the typed tool, or several separated by commas as Claude Code writes them. */
   function addOther(e: SyntheticEvent) {
     e.preventDefault();
-    const tool = entry.trim();
-    if (tool === '') return;
-    if (!isToolName(tool)) return setEntryError(t.toolInvalid);
-    if (tools.includes(tool)) return setEntryError(t.toolDuplicate);
-    onChange([...tools, tool]);
+    const added = splitCommaList(entry);
+    if (added.length === 0) return;
+    if (!added.every(isToolName)) return setEntryError(t.toolInvalid);
+    if (new Set(added).size !== added.length || added.some((tool) => tools.includes(tool))) {
+      return setEntryError(t.toolDuplicate);
+    }
+    onChange([...tools, ...added]);
     setEntry('');
     setEntryError(null);
   }

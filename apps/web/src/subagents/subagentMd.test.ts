@@ -101,8 +101,37 @@ describe('parseSubagentForm', () => {
     ],
     ['---\nname: a\ndescription: d\ntools: []\n---\n', 'frontmatter "tools" must not be empty'],
     [
-      '---\nname: a\ndescription: d\ntools: Read\n---\n',
-      'frontmatter "tools" must be a list of strings',
+      '---\nname: a\ndescription: d\ntools: 1\n---\n',
+      'frontmatter "tools" must be a list of strings or a comma-separated string',
+    ],
+    [
+      '---\nname: a\ndescription: d\ntools:\n---\n',
+      'frontmatter "tools" must be a list of strings or a comma-separated string',
+    ],
+    ['---\nname: a\ndescription: d\ntools: ""\n---\n', 'frontmatter "tools" must not be empty'],
+    [
+      '---\nname: a\ndescription: d\ntools: Read,,Grep\n---\n',
+      'frontmatter "tools" has an empty entry',
+    ],
+    [
+      '---\nname: a\ndescription: d\ntools: Read, Grep,\n---\n',
+      'frontmatter "tools" has an empty entry',
+    ],
+    [
+      '---\nname: a\ndescription: d\ntools: Read, Read\n---\n',
+      'frontmatter "tools" has duplicates',
+    ],
+    [
+      '---\nname: a\ndescription: d\ntools: Read, grep\n---\n',
+      'frontmatter "tools" has an invalid tool name "grep"',
+    ],
+    [
+      '---\nname: a\ndescription: d\nskills: a,,b\n---\n',
+      'frontmatter "skills" has an empty entry',
+    ],
+    [
+      '---\nname: a\ndescription: d\nskills: a, Bad\n---\n',
+      'frontmatter "skills" has an invalid slug "Bad"',
     ],
     [
       '---\nname: a\ndescription: d\ntools: [Read, Read]\n---\n',
@@ -134,7 +163,7 @@ describe('parseSubagentForm', () => {
     ],
     [
       '---\nname: a\ndescription: d\nskills: [0B1]\n---\n',
-      'frontmatter "skills" must be a list of strings',
+      'frontmatter "skills" must be a list of strings or a comma-separated string',
     ],
     [
       '---\nname: a\ndescription: d\nmodel: 0x_1f\n---\n',
@@ -142,6 +171,29 @@ describe('parseSubagentForm', () => {
     ],
     ['---\n- a\n---\n', 'frontmatter must be a YAML mapping'],
   ])('refuses %j', (text, error) => expect(parseSubagentForm(text)).toEqual({ ok: false, error }));
+
+  it.each([
+    ['Read', ['Read']],
+    ['Read, Grep', ['Read', 'Grep']],
+    ['mcp__srv__tool, Read', ['mcp__srv__tool', 'Read']],
+    ['Read,Grep,Bash', ['Read', 'Grep', 'Bash']],
+  ])('reads the comma-separated tools %j as Claude Code writes them', (tools, list) => {
+    expect(parseSubagentForm(`---\nname: a\ndescription: d\ntools: ${tools}\n---\n`)).toEqual({
+      ok: true,
+      value: { ...emptySubagentForm('a'), description: 'd', tools: list },
+    });
+  });
+
+  it('reads comma-separated skills, a blank string as none', () => {
+    expect(parseSubagentForm('---\nname: a\ndescription: d\nskills: deploy, lint\n---\n')).toEqual({
+      ok: true,
+      value: { ...emptySubagentForm('a'), description: 'd', skills: ['deploy', 'lint'] },
+    });
+    expect(parseSubagentForm('---\nname: a\ndescription: d\nskills: " "\n---\n')).toEqual({
+      ok: true,
+      value: { ...emptySubagentForm('a'), description: 'd' },
+    });
+  });
 
   it('with partial, a blank name or description is let through to the form', () => {
     const empty = serializeSubagentForm(emptySubagentForm(''));

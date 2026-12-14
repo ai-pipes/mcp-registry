@@ -116,3 +116,36 @@ func TestNonFiniteFrontmatterNumbersAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestAClaudeCodeAgentFileParses: Claude Code writes tools (and skills) as one comma-separated
+// string. Through the real YAML decoder such a SUBAGENT.md parses to the same lists as the YAML
+// list form, and its bytes are kept as written.
+func TestAClaudeCodeAgentFileParses(t *testing.T) {
+	spec, err := domain.SpecFor(domain.KindSubagent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := app.Deps{Hasher: infra.SHA256Hasher{}, Decoder: infra.YAMLDecoder{}}
+	build := func(md string) (domain.Content, map[string][]byte) {
+		t.Helper()
+		c, blobs, err := app.BuildContent(deps, spec, []app.FileInput{{Path: "SUBAGENT.md", Bytes: []byte(md)}}, "u", nil)
+		if err != nil {
+			t.Fatalf("%q: %v", md, err)
+		}
+		return c, blobs
+	}
+	comma := "---\nname: reviewer\ndescription: Reviews\ntools: Read, Grep, mcp__srv__tool\nskills: deploy, lint\n---\nbody"
+	list := "---\nname: reviewer\ndescription: Reviews\ntools: [Read, Grep, mcp__srv__tool]\nskills: [deploy, lint]\n---\nbody"
+	got, blobs := build(comma)
+	want, _ := build(list)
+	if !reflect.DeepEqual(got.Parsed, want.Parsed) {
+		t.Fatalf("parsed %#v, want %#v", got.Parsed, want.Parsed)
+	}
+	if !reflect.DeepEqual(got.Parsed.Fields["tools"], []string{"Read", "Grep", "mcp__srv__tool"}) {
+		t.Fatalf("tools = %#v", got.Parsed.Fields["tools"])
+	}
+	e, ok := got.Manifest.Get("SUBAGENT.md")
+	if !ok || string(blobs[e.SHA256]) != comma {
+		t.Fatalf("stored SUBAGENT.md = %q, want the file as written", blobs[e.SHA256])
+	}
+}

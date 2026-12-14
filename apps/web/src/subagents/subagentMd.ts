@@ -43,13 +43,32 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const fail = (error: string): ParsedSubagentForm => ({ ok: false, error });
 
-/** A list of unique strings, or the refusal. */
+/**
+ * The entries of a comma-separated string as the server splits them (`Read, Grep`): split on
+ * commas, spaces around each entry trimmed; a blank string has none. An empty entry (`Read,,Grep`,
+ * a trailing comma) is kept as `''` for the caller to refuse.
+ */
+export function splitCommaList(text: string): string[] {
+  if (text.trim() === '') return [];
+  return text.split(',').map((entry) => entry.trim());
+}
+
+/**
+ * A list of unique strings, or the refusal. Either form Claude Code's agent files use: a YAML
+ * list, or one comma-separated string (see `splitCommaList`).
+ */
 function stringList(v: unknown, field: string): string[] | string {
-  if (!Array.isArray(v) || !v.every((x): x is string => typeof x === 'string')) {
+  let list: string[];
+  if (typeof v === 'string') {
+    list = splitCommaList(v);
+    if (list.includes('')) return r.emptyEntry(field);
+  } else if (Array.isArray(v) && v.every((x): x is string => typeof x === 'string')) {
+    list = v;
+  } else {
     return r.notStringList(field);
   }
-  if (new Set(v).size !== v.length) return r.duplicates(field);
-  return v;
+  if (new Set(list).size !== list.length) return r.duplicates(field);
+  return list;
 }
 
 const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
