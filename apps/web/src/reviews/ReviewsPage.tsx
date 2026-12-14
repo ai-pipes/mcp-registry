@@ -3,7 +3,7 @@ import { ClipboardCheckIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { useReviews } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { kindText } from '@/artifacts/kinds.ts';
+import { kindText, reviewUrl } from '@/artifacts/kinds.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -19,8 +19,6 @@ import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.reviews;
-
-const reviewUrl = (kind: string, slug: string) => `/reviews/${kind}/${encodeURIComponent(slug)}`;
 
 function ReviewRow({ item: { artifact, pending } }: { item: ReviewItem }) {
   return (

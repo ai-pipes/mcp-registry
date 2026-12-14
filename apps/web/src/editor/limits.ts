@@ -1,4 +1,5 @@
 import type { ArtifactKind } from '@mcp/contracts';
+import { utf8Size } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
 import type { DraftFile } from './draft.ts';
 
@@ -8,11 +9,9 @@ const MAX_TOTAL = 10_485_760;
 const MAX_FILES = 500;
 export const MAX_SUBAGENT_MD_BYTES = 65_536;
 
-const encoder = new TextEncoder();
-
 /** Bytes the file will take on the server: UTF-8 bytes of an edited text, else its size. */
 function bytesOf(f: DraftFile): number {
-  if (f.kind === 'text') return encoder.encode(f.text ?? '').length;
+  if (f.kind === 'text') return utf8Size(f.text ?? '');
   if (f.kind === 'upload' && f.file) return f.file.size;
   return f.size;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { ENTRY_FILE, artifactUrl } from './kinds.ts';
+import { ENTRY_FILE, artifactUrl, reviewUrl } from './kinds.ts';
 
 describe('artifactUrl', () => {
   it('builds the pages and encodes the slug', () => {
@@ -17,5 +17,12 @@ describe('artifactUrl', () => {
 describe('ENTRY_FILE', () => {
   it('names the entry file of each kind', () => {
     expect(ENTRY_FILE).toEqual({ skill: 'SKILL.md', subagent: 'SUBAGENT.md' });
+  });
+});
+
+describe('reviewUrl', () => {
+  it('is the review page of the artifact, the slug encoded', () => {
+    expect(reviewUrl('skill', 'deploy-docker')).toBe('/reviews/skill/deploy-docker');
+    expect(reviewUrl('subagent', 'a/b')).toBe('/reviews/subagent/a%2Fb');
   });
 });

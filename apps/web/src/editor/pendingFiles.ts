@@ -1,7 +1,6 @@
 import type { FileDiff } from '@mcp/contracts';
-import type { DraftFile } from './draft.ts';
+import { textFile, type DraftFile } from './draft.ts';
 
-const encoder = new TextEncoder();
 /** A hunk header as the server writes it (counts always present). */
 const HUNK_START = /^@@ -\d+,\d+ \+\d+,\d+ @@$/;
 
@@ -46,8 +45,7 @@ export function filesFromPendingDiff(diffs: FileDiff[]): {
       reupload.push(d.path);
       continue;
     }
-    const text = addedText(d.patch);
-    files.push({ path: d.path, kind: 'text', text, size: encoder.encode(text).length });
+    files.push(textFile(d.path, addedText(d.patch)));
   }
   return { files, reupload };
 }

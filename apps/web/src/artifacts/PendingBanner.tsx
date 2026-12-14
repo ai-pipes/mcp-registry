@@ -8,7 +8,7 @@ import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
-import { artifactUrl } from './kinds.ts';
+import { artifactUrl, reviewUrl } from './kinds.ts';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.pending;
@@ -39,7 +39,7 @@ export function PendingBanner({ artifact }: { artifact: ArtifactView }) {
       </Link>
       {active && canReview && (isAdmin || !isAuthor) && (
         <Link
-          to={`/reviews/${artifact.kind}/${encodeURIComponent(artifact.slug)}`}
+          to={reviewUrl(artifact.kind, artifact.slug)}
           className="text-primary underline underline-offset-4"
         >
           {t.review}

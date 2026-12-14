@@ -9,22 +9,16 @@ import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
 import { FileDiffList } from './FileDiffList.tsx';
 import { artifactUrl, kindText } from './kinds.ts';
+import { parseDecimal } from './versionParam.ts';
 
 const t = strings.history;
-const MAX_VERSION = 2_147_483_647;
-
-const asNumber = (raw: string | null): number | undefined =>
-  raw !== null && /^(0|[1-9]\d*)$/.test(raw) && Number(raw) <= MAX_VERSION
-    ? Number(raw)
-    : undefined;
-
 /** `from` an integer >= 0, `to` an integer > from or `pending`; anything else is no range. */
 function parseRange(params: URLSearchParams): { from: number; to: number | 'pending' } | null {
-  const from = asNumber(params.get('from'));
+  const from = parseDecimal(params.get('from'));
   if (from === undefined) return null;
   const rawTo = params.get('to');
   if (rawTo === 'pending') return { from, to: 'pending' };
-  const to = asNumber(rawTo);
+  const to = parseDecimal(rawTo);
   return to !== undefined && to > from ? { from, to } : null;
 }
 

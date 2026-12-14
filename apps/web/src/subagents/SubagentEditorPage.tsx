@@ -17,12 +17,20 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { CodeEditor } from '@/editor/CodeEditor.tsx';
 import { ConflictCard } from '@/editor/ConflictCard.tsx';
-import { clearDraft, draftKey, loadDraft, type Draft, type DraftFile } from '@/editor/draft.ts';
+import {
+  clearDraft,
+  draftKey,
+  loadDraft,
+  textFile,
+  type Draft,
+  type DraftFile,
+} from '@/editor/draft.ts';
 import { useEditableArtifact, useNewArtifact } from '@/editor/editableArtifact.tsx';
 import { NewArtifactFields, Notice, SaveForm } from '@/editor/EditorParts.tsx';
 import { filesFromPendingDiff } from '@/editor/pendingFiles.ts';
 import { useArtifactSave, type Conflict } from '@/editor/saveOutcome.ts';
 import { useEditorDraft } from '@/editor/useEditorDraft.ts';
+import { codePoints } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
 import { SkillsField } from './SkillsField.tsx';
 import {
@@ -43,13 +51,7 @@ const t = strings.subagentEditor;
 
 type Mode = 'form' | 'raw';
 
-const encoder = new TextEncoder();
-const entryFile = (text: string): DraftFile => ({
-  path: ENTRY,
-  kind: 'text',
-  text,
-  size: encoder.encode(text).length,
-});
+const entryFile = (text: string): DraftFile => textFile(ENTRY, text);
 
 /** A draft holding only `SUBAGENT.md` with `text`. */
 const draftOf = (user: string, slug: string, baseVersion: number, text: string): Draft => ({
@@ -139,7 +141,7 @@ function SubagentEditor({
   });
 
   // Counted in code points like the server (a textarea's maxLength counts UTF-16 units).
-  const descriptionTooLong = Array.from(form.description).length > MAX_DESCRIPTION;
+  const descriptionTooLong = codePoints(form.description) > MAX_DESCRIPTION;
 
   function changed() {
     drafts.changed();

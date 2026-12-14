@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { parseVersionParam } from './versionParam.ts';
+import { parseDecimal, parseVersionParam } from './versionParam.ts';
 
 describe('parseVersionParam', () => {
   it('is undefined without a parameter', () => {
@@ -18,4 +18,16 @@ describe('parseVersionParam', () => {
       expect(parseVersionParam(raw)).toBe('invalid');
     },
   );
+});
+
+describe('parseDecimal', () => {
+  it('reads a decimal from 0 to 2147483647', () => {
+    expect(parseDecimal('0')).toBe(0);
+    expect(parseDecimal('7')).toBe(7);
+    expect(parseDecimal('2147483647')).toBe(2147483647);
+  });
+
+  it.each([null, '', '-1', '01', '+1', '1.5', '2147483648', 'pending'])('refuses %j', (raw) => {
+    expect(parseDecimal(raw)).toBeUndefined();
+  });
 });

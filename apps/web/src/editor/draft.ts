@@ -1,5 +1,6 @@
 import type { ArtifactKind } from '@mcp/contracts';
 import { z } from 'zod';
+import { utf8Size } from '@/lib/text.ts';
 
 /**
  * One file of the set being edited:
@@ -30,6 +31,14 @@ export interface Draft {
   /** Uploaded files a stored draft cannot hold: their paths, to be uploaded again. */
   reupload: string[];
 }
+
+/** An edited text file; its size in UTF-8 bytes. */
+export const textFile = (path: string, text: string): DraftFile => ({
+  path,
+  kind: 'text',
+  text,
+  size: utf8Size(text),
+});
 
 const PREFIX = 'draft:';
 

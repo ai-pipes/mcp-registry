@@ -16,7 +16,7 @@ import { strings } from '@/strings.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { ConflictCard } from './ConflictCard.tsx';
 import { NewArtifactFields, Notice, SaveForm } from './EditorParts.tsx';
-import { draftKey, loadDraft, type Draft, type DraftFile } from './draft.ts';
+import { draftKey, loadDraft, textFile, type Draft, type DraftFile } from './draft.ts';
 import { useEditableArtifact, useNewArtifact } from './editableArtifact.tsx';
 import { FilesPanel } from './FilesPanel.tsx';
 import { filesFromPendingDiff } from './pendingFiles.ts';
@@ -26,16 +26,6 @@ import { useEditorDraft } from './useEditorDraft.ts';
 const KIND = 'skill';
 const ENTRY = ENTRY_FILE[KIND];
 const t = strings.editor;
-
-const encoder = new TextEncoder();
-const utf8Size = (text: string) => encoder.encode(text).length;
-
-const textFile = (path: string, text: string): DraftFile => ({
-  path,
-  kind: 'text',
-  text,
-  size: utf8Size(text),
-});
 
 /**
  * The editor of one text file. A kept file without a cached text is read from the base version

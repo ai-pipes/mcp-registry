@@ -24,6 +24,10 @@ export function artifactUrl(
   return sub === undefined ? page : `${page}/${sub}`;
 }
 
+/** The review page of an artifact's pending version; the slug is encoded. */
+export const reviewUrl = (kind: ArtifactKind, slug: string): string =>
+  `/reviews/${kind}/${encodeURIComponent(slug)}`;
+
 export const kindText = (kind: ArtifactKind) => strings.artifacts.kinds[kind];
 
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;

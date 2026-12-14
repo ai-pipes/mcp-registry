@@ -2,6 +2,7 @@ import { stringify } from 'yaml';
 import { isSlug } from '@/artifacts/kinds.ts';
 import { MAX_SUBAGENT_MD_BYTES } from '@/editor/limits.ts';
 import { parseFrontMatterYaml, splitFrontMatter } from '@/lib/frontMatter.ts';
+import { codePoints, utf8Size } from '@/lib/text.ts';
 
 // The server's SUBAGENT.md rules (`internal/modules/artifacts/domain/kind_subagent.go`,
 // `frontmatter.go`), copied here rather than into `packages/contracts` (Controller call 8). The
@@ -81,7 +82,7 @@ export function parseSubagentForm(
   text: string,
   { partial = false }: { partial?: boolean } = {},
 ): ParsedSubagentForm {
-  if (new TextEncoder().encode(text).length > MAX_SUBAGENT_MD_BYTES) {
+  if (utf8Size(text) > MAX_SUBAGENT_MD_BYTES) {
     return fail(`SUBAGENT.md exceeds ${MAX_SUBAGENT_MD_BYTES} bytes`);
   }
   const split = splitFrontMatter(text);
@@ -110,7 +111,7 @@ export function parseSubagentForm(
     return fail('frontmatter "description" must be a non-empty string');
   }
   // Characters as the server counts them: code points (Go runes).
-  if (Array.from(description).length > MAX_DESCRIPTION) {
+  if (codePoints(description) > MAX_DESCRIPTION) {
     return fail(`frontmatter "description" exceeds ${MAX_DESCRIPTION} characters`);
   }
 

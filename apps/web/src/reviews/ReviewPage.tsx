@@ -18,17 +18,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
+import { codePoints } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.reviews;
 const MAX_NOTE = 2000;
-
-/** Code points, as the server counts the note. */
-function codePoints(s: string): number {
-  let n = 0;
-  for (const _ of s) n += 1;
-  return n;
-}
 
 function PendingDiff({ diff }: { diff: UseQueryResult<FileDiff[]> }) {
   if (diff.isError) {
