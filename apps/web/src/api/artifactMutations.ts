@@ -12,13 +12,17 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { artifactKeys, artifactPath } from './artifacts.ts';
 import { api } from './client.ts';
 
-/** Any artifact change can move lists, folder counts, the review queue and the skill set. */
+/**
+ * Any artifact change can move lists, folder counts, the review queue, the skill set and the
+ * baselines (whose rows name artifacts).
+ */
 export async function invalidateArtifacts(client: QueryClient): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: artifactKeys.all }),
     client.invalidateQueries({ queryKey: artifactKeys.folders }),
     client.invalidateQueries({ queryKey: artifactKeys.reviews }),
     client.invalidateQueries({ queryKey: artifactKeys.skillSet }),
+    client.invalidateQueries({ queryKey: artifactKeys.baselines }),
   ]);
 }
 

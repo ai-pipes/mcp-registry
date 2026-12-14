@@ -197,11 +197,11 @@ describe('mutations', () => {
     );
   });
 
-  it('invalidateArtifacts resolves once the four keys are invalidated', async () => {
+  it('invalidateArtifacts resolves once the five keys are invalidated', async () => {
     const { client } = setup();
     const spy = vi.spyOn(client, 'invalidateQueries');
     await invalidateArtifacts(client);
-    expect(spy).toHaveBeenCalledTimes(4);
+    expect(spy).toHaveBeenCalledTimes(5);
   });
 
   it('every mutation sends the documented request and invalidates', async () => {
@@ -244,28 +244,54 @@ describe('mutations', () => {
     );
     const h = hooks.result.current;
     const id = '00000000-0000-4000-8000-000000000002';
-    await h.create.mutateAsync(new FormData());
-    await h.restore.mutateAsync({ version: 1, baseVersion: 2 });
-    await h.archive.mutateAsync(true);
-    await h.archive.mutateAsync(false);
-    await h.move.mutateAsync('docs');
-    await h.review.mutateAsync({ action: 'approve', versionId: id, note: '  ' });
-    await h.review.mutateAsync({ action: 'reject', versionId: id, note: 'no' });
-    await h.createFolder.mutateAsync({ slug: 'docs', name: 'Docs', description: 'd' });
-    await h.updateFolder.mutateAsync({ name: 'G', description: 'd' });
-    await h.policy.mutateAsync({
-      visibility: { kind: 'all' },
-      publishers: { kind: 'all' },
-      review: 'none',
-    });
-    await h.clearPolicy.mutateAsync();
-    await h.archiveFolder.mutateAsync(true);
-    await h.archiveFolder.mutateAsync(false);
-    await h.subscription.mutateAsync({ action: 'subscribe', skill: slug });
-    await h.subscription.mutateAsync({ action: 'unsubscribe', folder: 'general' });
-    await h.hidden.mutateAsync({ slug, hidden: true });
-    await h.setBaseline.mutateAsync({ slug, body: { access: { kind: 'all' }, mode: 'default' } });
-    await h.removeBaseline.mutateAsync(slug);
+    // The query keys each mutation invalidated, by hook name; a hook run twice must agree.
+    const invalidated = new Map<string, unknown[]>();
+    async function step(name: string, run: () => Promise<unknown>) {
+      spy.mockClear();
+      await run();
+      const keys = spy.mock.calls
+        .map((c) => c[0]?.queryKey)
+        .toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const before = invalidated.get(name);
+      if (before !== undefined) expect(keys, name).toEqual(before);
+      invalidated.set(name, keys);
+    }
+    await step('create', () => h.create.mutateAsync(new FormData()));
+    await step('restore', () => h.restore.mutateAsync({ version: 1, baseVersion: 2 }));
+    await step('archive', () => h.archive.mutateAsync(true));
+    await step('archive', () => h.archive.mutateAsync(false));
+    await step('move', () => h.move.mutateAsync('docs'));
+    await step('review', () =>
+      h.review.mutateAsync({ action: 'approve', versionId: id, note: '  ' }),
+    );
+    await step('review', () =>
+      h.review.mutateAsync({ action: 'reject', versionId: id, note: 'no' }),
+    );
+    await step('createFolder', () =>
+      h.createFolder.mutateAsync({ slug: 'docs', name: 'Docs', description: 'd' }),
+    );
+    await step('updateFolder', () => h.updateFolder.mutateAsync({ name: 'G', description: 'd' }));
+    await step('policy', () =>
+      h.policy.mutateAsync({
+        visibility: { kind: 'all' },
+        publishers: { kind: 'all' },
+        review: 'none',
+      }),
+    );
+    await step('clearPolicy', () => h.clearPolicy.mutateAsync());
+    await step('archiveFolder', () => h.archiveFolder.mutateAsync(true));
+    await step('archiveFolder', () => h.archiveFolder.mutateAsync(false));
+    await step('subscription', () =>
+      h.subscription.mutateAsync({ action: 'subscribe', skill: slug }),
+    );
+    await step('subscription', () =>
+      h.subscription.mutateAsync({ action: 'unsubscribe', folder: 'general' }),
+    );
+    await step('hidden', () => h.hidden.mutateAsync({ slug, hidden: true }));
+    await step('setBaseline', () =>
+      h.setBaseline.mutateAsync({ slug, body: { access: { kind: 'all' }, mode: 'default' } }),
+    );
+    await step('removeBaseline', () => h.removeBaseline.mutateAsync(slug));
 
     const line = (c: Call) => `${c.method} ${c.path}${c.body ? ` ${c.body}` : ''}`;
     expect(calls.map((c) => (c.body.startsWith('{') ? line(c) : `${c.method} ${c.path}`))).toEqual([
@@ -288,8 +314,24 @@ describe('mutations', () => {
       `PUT /api/baselines/${slug} {"access":{"kind":"all"},"mode":"default"}`,
       `DELETE /api/baselines/${slug}`,
     ]);
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['skill-set'] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['baselines'] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['artifacts'] });
+    const artifactChange = [['artifacts'], ['baselines'], ['folders'], ['reviews'], ['skill-set']];
+    const skillSetChange = [['skill-set']];
+    const baselineChange = [['baselines'], ['skill-set']];
+    expect(Object.fromEntries(invalidated)).toEqual({
+      create: artifactChange,
+      restore: artifactChange,
+      archive: artifactChange,
+      move: artifactChange,
+      review: artifactChange,
+      createFolder: artifactChange,
+      updateFolder: artifactChange,
+      policy: artifactChange,
+      clearPolicy: artifactChange,
+      archiveFolder: artifactChange,
+      subscription: skillSetChange,
+      hidden: skillSetChange,
+      setBaseline: baselineChange,
+      removeBaseline: baselineChange,
+    });
   });
 });
