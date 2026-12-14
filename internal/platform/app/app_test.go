@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -394,6 +395,22 @@ func TestUploadPrefixGetsTheLargeLimit(t *testing.T) {
 	if artifactUploadLimit != 11534336 {
 		t.Fatalf("artifactUploadLimit = %d", artifactUploadLimit)
 	}
+}
+
+// An upload prefix that is not a clean absolute path, or is "/", would widen the large cap past
+// the routes it names: bodyLimits refuses it at construction, as httpx.CSRF refuses its prefixes.
+func TestBodyLimitsRefusesAnUncleanUploadPrefix(t *testing.T) {
+	for _, prefix := range []string{"", "/", "api/artifacts", "/api/artifacts/", "/api/../artifacts", "/api//artifacts"} {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "invalid upload prefix") {
+					t.Errorf("prefix %q: panic %v", prefix, r)
+				}
+			}()
+			bodyLimits(1<<20, []string{"/api/ok", prefix})
+		}()
+	}
+	bodyLimits(1<<20, []string{"/api/artifacts"}) // a clean one is fine
 }
 
 // The artifact prefixes reach CSRF as token prefixes: a Bearer sk_ request without Origin and

@@ -195,8 +195,14 @@ func isMCP(path string) bool { return path == "/mcp" || strings.HasPrefix(path, 
 // of /mcp answer before it is read) for /mcp and /mcp/..., artifactUploadLimit (also
 // httpx.LargeBodyLimit) at or under one of uploadPrefixes, the 1 MiB default with a read deadline
 // for everything else. The limiter runs before routing, so an upload prefix covers every route
-// under it (the router's whole-segment patterns cannot name the upload routes alone).
+// under it (the router's whole-segment patterns cannot name the upload routes alone). A prefix
+// that is not a clean absolute path, or is "/", panics at construction (as httpx.CSRF's).
 func bodyLimits(mcpMax int64, uploadPrefixes []string) httpx.Middleware {
+	for _, p := range uploadPrefixes {
+		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/" {
+			panic("bodyLimits: invalid upload prefix " + strconv.Quote(p))
+		}
+	}
 	return func(next http.Handler) http.Handler {
 		rest, mcp := httpx.BodyLimit(restBodyLimit)(next), httpx.LargeBodyLimit(mcpMax)(next)
 		upload := httpx.LargeBodyLimit(artifactUploadLimit)(next)
