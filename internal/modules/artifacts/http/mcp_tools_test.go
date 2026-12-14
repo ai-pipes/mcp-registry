@@ -27,6 +27,8 @@ type fakeMCP struct {
 	statuses []string
 	files    map[string]fakeFile // by path
 	gets     []string            // "<kind> <slug> <version> <path>" of every GetFile
+	set      []artifacts.SkillSetEntry
+	asked    []string // the slug of every ServedSkill
 	err      error
 }
 
@@ -44,7 +46,14 @@ func (f *fakeMCP) SearchArtifacts(_ context.Context, q artifacts.SearchQuery) (a
 }
 
 func (f *fakeMCP) ServedSkill(_ context.Context, _ artifacts.Principal, slug string) (*artifacts.ArtifactView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, slug)
 	return f.served[slug], f.err
+}
+
+func (f *fakeMCP) SkillSetFor(_ context.Context, _ artifacts.Principal) ([]artifacts.SkillSetEntry, error) {
+	return f.set, f.err
 }
 
 func (f *fakeMCP) ListFolders(_ context.Context, _ artifacts.Principal, status string) ([]artifacts.FolderListing, error) {
@@ -291,9 +300,6 @@ func TestMCPSurfaceShare(t *testing.T) {
 	}
 	if m.MCPInstructions() != "Skills: before a task that needs specialized knowledge, a project convention or a repeatable process, call search_skills with a short description of the task; if a result fits, call get_skill with its slug and follow its SKILL.md (load other files only when SKILL.md says so, with get_skill(slug, path)). list_folders gives folder slugs to narrow search_skills." {
 		t.Errorf("instructions %q", m.MCPInstructions())
-	}
-	if len(m.MCPMethods()) != 0 || len(m.MCPCapabilities()) != 0 || len(m.MCPExtensions()) != 0 {
-		t.Errorf("this task serves tools only")
 	}
 	// A name that is not one of its tools is not handled.
 	if _, handled, err := m.MCPCallTool(context.Background(), mcpAlice, "call_tool", nil); handled || err != nil {

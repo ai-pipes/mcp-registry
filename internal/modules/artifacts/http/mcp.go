@@ -6,7 +6,6 @@ import (
 	"log/slog"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
-	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 // MCPService is what the MCP meta-tools call of the artifacts root (*artifacts.Service), so that
@@ -16,10 +15,11 @@ type MCPService interface {
 	ServedSkill(ctx context.Context, p artifacts.Principal, slug string) (*artifacts.ArtifactView, error)
 	ListFolders(ctx context.Context, p artifacts.Principal, status string) ([]artifacts.FolderListing, error)
 	GetFile(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, version int, path string) ([]byte, artifacts.ManifestEntry, error)
+	SkillSetFor(ctx context.Context, p artifacts.Principal) ([]artifacts.SkillSetEntry, error)
 }
 
 // MCP is what the artifacts module adds to /mcp: the skill meta-tools search_skills, list_folders
-// and get_skill. It satisfies the gateway's MCPExtension structurally (standard-library and
+// and get_skill (mcp_tools.go), and the MCP Skills Extension, SEP-2640 (mcp_skills.go). It satisfies the gateway's MCPExtension structurally (standard-library and
 // identity types only), so the module never imports the gateway.
 type MCP struct {
 	svc MCPService
@@ -41,20 +41,6 @@ const mcpInstructions = "Skills: before a task that needs specialized knowledge,
 // MCPTools are the definitions of search_skills, list_folders and get_skill, in skills-registry's
 // order.
 func (m *MCP) MCPTools() []json.RawMessage { return toolDefinitions() }
-
-// MCPMethods are none yet (skills/* and resources/* come with SEP-2640).
-func (m *MCP) MCPMethods() []string { return nil }
-
-// MCPServe serves no method yet.
-func (m *MCP) MCPServe(context.Context, identity.Principal, string, map[string]json.RawMessage) ([]byte, int, string, error) {
-	return nil, 0, "", nil
-}
-
-// MCPCapabilities are none yet.
-func (m *MCP) MCPCapabilities() map[string]json.RawMessage { return nil }
-
-// MCPExtensions are none yet.
-func (m *MCP) MCPExtensions() map[string]json.RawMessage { return nil }
 
 // MCPInstructions is the skills paragraph of the instructions.
 func (m *MCP) MCPInstructions() string { return mcpInstructions }
