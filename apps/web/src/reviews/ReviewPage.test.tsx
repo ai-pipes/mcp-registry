@@ -244,7 +244,7 @@ describe('ReviewPage', () => {
     expect(calls.posts).toEqual([]);
   });
 
-  it('approve and reject wait for the diff they decide on', async () => {
+  it('approve waits for the diff it decides on, reject does not', async () => {
     signIn('member', 'u2');
     setup();
     gateOpen.length = 0;
@@ -261,7 +261,8 @@ describe('ReviewPage', () => {
     const approve = await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve' });
     const reject = screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' });
     expect(approve.disabled).toBe(true);
-    expect(reject.disabled).toBe(true);
+    // Rejecting needs no diff on screen: only approving does.
+    expect(reject.disabled).toBe(false);
     gateOpen[0]?.();
     await screen.findByText('Rollback');
     await waitFor(() => expect(approve.disabled).toBe(false));
@@ -280,5 +281,33 @@ describe('ReviewPage', () => {
     const approve = await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve' });
     await screen.findAllByRole('alert');
     expect(approve.disabled).toBe(true);
+  });
+
+  it('a diff that failed to load still lets the reviewer reject, and can be retried', async () => {
+    signIn('member', 'u2');
+    const calls = setup();
+    let failures = 1;
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/diff', () => {
+        if (failures > 0) {
+          failures -= 1;
+          return errorResponse(500, 'internal', 'boom');
+        }
+        return HttpResponse.json(diffs);
+      }),
+    );
+    const { user } = open();
+    const retry = await screen.findByRole('button', { name: 'Load the changes again' });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: 'Approve' });
+    const reject = screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' });
+    expect(approve.disabled).toBe(true);
+    expect(reject.disabled).toBe(false);
+    await user.click(retry);
+    await screen.findByText('Rollback');
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    expect(screen.queryByRole('button', { name: 'Load the changes again' })).toBeNull();
+    await user.click(reject);
+    await screen.findByText('Version rejected');
+    expect(calls.posts).toEqual([{ action: 'reject', body: { versionId: PENDING_ID } }]);
   });
 });

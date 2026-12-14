@@ -31,7 +31,21 @@ function codePoints(s: string): number {
 }
 
 function PendingDiff({ diff }: { diff: UseQueryResult<FileDiff[]> }) {
-  if (diff.isError) return <ErrorAlert message={artifactErrorText(diff.error)} />;
+  if (diff.isError) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <ErrorAlert message={artifactErrorText(diff.error)} className="w-full" />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={diff.isFetching}
+          onClick={() => void diff.refetch()}
+        >
+          {t.retryDiff}
+        </Button>
+      </div>
+    );
+  }
   if (diff.data === undefined) return <Skeleton className="h-40 w-full" />;
   return <FileDiffList diffs={diff.data} />;
 }
@@ -51,7 +65,8 @@ function Review({ artifact, pending, onError }: BodyProps) {
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const diff = useDiff(artifact.kind, artifact.slug, artifact.version ?? 0, 'pending');
-  // The buttons decide on the diff on screen: while it loads, refetches or failed there is none.
+  // Approve decides on the diff on screen: while it loads, refetches or failed there is none.
+  // Reject needs no diff: rejecting what one could not see is safe, approving it is not.
   const diffShown = diff.data !== undefined && !diff.isFetching;
   const noteLength = codePoints(note);
   const mayReview = canReview && (isAdmin || pending.authorId !== me?.userId);
@@ -115,7 +130,7 @@ function Review({ artifact, pending, onError }: BodyProps) {
             <Button
               type="button"
               variant="outline"
-              disabled={review.isPending || !diffShown}
+              disabled={review.isPending}
               onClick={() => void act('reject')}
             >
               {review.isPending && review.variables.action === 'reject' ? t.rejecting : t.reject}

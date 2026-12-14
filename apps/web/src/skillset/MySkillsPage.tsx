@@ -75,6 +75,7 @@ function Entry({ entry, choices }: { entry: SkillSetEntry; choices: SkillSetChoi
           <Reasons entry={entry} choices={choices} />
         </div>
         <p className="text-sm text-muted-foreground">{entry.description}</p>
+        {entry.required && <p className="text-xs text-muted-foreground">{t.requiredHint}</p>}
       </div>
       {subscribed && (
         <Button

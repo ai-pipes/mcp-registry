@@ -83,6 +83,16 @@ describe('MySkillsPage', () => {
     expect(req.queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 
+  it('a required entry says why it cannot be removed; other entries do not', async () => {
+    signIn();
+    setup(entries, choices);
+    renderWithApp(routes, { route: '/my-skills' });
+    await screen.findByRole('link', { name: 'Plain skill' });
+    const hint = 'Required by an administrator, so it stays in your set and cannot be removed.';
+    expect(within(row('Required skill')).getByText(hint)).toBeTruthy();
+    expect(screen.getAllByText(hint)).toHaveLength(1);
+  });
+
   it('a required entry that is also subscribed can still be removed (F12)', async () => {
     signIn();
     setup(entries, { ...choices, skills: ['mine', 'req'] });
