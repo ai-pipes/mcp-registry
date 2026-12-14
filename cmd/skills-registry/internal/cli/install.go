@@ -136,6 +136,11 @@ func installCmd(ctx context.Context, args []string, env *Env) (int, error) {
 // reportFor prints one skill's error, made terminal-safe, with the login hint on a registry 401.
 func reportFor(env *Env, slug string, err error) {
 	_, _ = fmt.Fprintf(env.Stderr, "error: %s: %s\n", slug, safe(err.Error()))
+	loginHint(env, err)
+}
+
+// loginHint prints, for a registry 401, the hint to log in again to that server.
+func loginHint(env *Env, err error) {
 	var re *registry.Error
 	if errors.As(err, &re) && re.Status == http.StatusUnauthorized {
 		_, _ = fmt.Fprintf(env.Stderr, "hint: run skills-registry login %s again with a token from this server\n", safe(re.URL))

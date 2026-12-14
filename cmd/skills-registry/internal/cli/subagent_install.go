@@ -142,13 +142,15 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 			return false, err
 		}
 		_, _ = fmt.Fprintf(stdout, "rewrote %s v%d for MCP server %s\n", safe(slug), view.Version, in.mcpServer)
-		return true, in.warnInvisibleSkills(ctx, slug, view)
+		in.warnInvisibleSkills(ctx, slug, view)
+		return true, nil
 	}
 	if _, err := in.write(slug, view, in.serverFor(subagent.Entry{MCPServer: defaultMCPServer})); err != nil {
 		return false, err
 	}
 	_, _ = fmt.Fprintf(stdout, "installed %s v%d (%s) → %s\n", safe(slug), view.Version, safe(summary(view)), safe(path))
-	return true, in.warnInvisibleSkills(ctx, slug, view)
+	in.warnInvisibleSkills(ctx, slug, view)
+	return true, nil
 }
 
 // serverFor is the MCP server name to render with: --mcp-server, else the entry's.

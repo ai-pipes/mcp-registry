@@ -52,8 +52,8 @@ type subagentFake struct {
 	agents map[string]*agentDef
 	alias  map[string]string
 	skills []string
-	// failSkills answers every skill request with a server error.
-	failSkills bool
+	// failSkills answers a request for these skills with this error status.
+	failSkills map[string]int
 }
 
 func (f *subagentFake) view(slug string, d *agentDef) map[string]any {
@@ -120,8 +120,8 @@ func (f *subagentFake) handler(w http.ResponseWriter, r *http.Request) {
 		clitest.JSON(w, 200, f.view(slug, d))
 	case strings.HasPrefix(r.URL.Path, "/api/artifacts/skill/"):
 		slug := strings.TrimPrefix(r.URL.Path, "/api/artifacts/skill/")
-		if f.failSkills {
-			clitest.Fail(w, 500, "internal", "boom")
+		if status, ok := f.failSkills[slug]; ok {
+			clitest.Fail(w, status, "failed", "boom\x1b")
 			return
 		}
 		if f.skills != nil && !slices.Contains(f.skills, slug) {
@@ -497,17 +497,24 @@ func TestSubagentWarnsAboutInvisibleSkills(t *testing.T) {
 	}
 }
 
+// TestSubagentSkillCheckFailure: a skill lookup that fails after the file was written is a
+// warning (a 401 adds the login hint); the other skills are still checked and the exit code is 0.
 func TestSubagentSkillCheckFailure(t *testing.T) {
-	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops", func(d *agentDef) { d.skills = []string{"a"} })})
-	h.fake.failSkills = true
-	if code := h.run(withA("install", "devops")...); code != 1 {
-		t.Fatalf("exit %d", code)
+	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops", func(d *agentDef) { d.skills = []string{"a", "b", "c"} })})
+	h.fake.failSkills = map[string]int{"a": 500, "b": 401}
+	h.fake.skills = []string{"a", "b"}
+	h.mustRun(withA("install", "devops")...)
+	errs := h.err()
+	if len(errs) != 4 || errs[0] != "warning: cannot check skill a: boom?" || errs[1] != "warning: cannot check skill b: boom?" ||
+		!strings.HasPrefix(errs[2], "hint: run skills-registry login https://r.example") || !strings.HasSuffix(errs[2], " again with a token from this server") ||
+		errs[3] != "warning: devops: skill c is not visible to you or does not exist" {
+		t.Fatalf("stderr %q", errs)
 	}
-	if want := []string{"error: devops: boom"}; !slices.Equal(h.err(), want) {
-		t.Fatalf("stderr %q", h.err())
+	if out := h.out(); len(out) != 1 || !strings.HasPrefix(out[0], "installed devops v1 ") {
+		t.Fatalf("stdout %q", out)
 	}
-	if !present(h.file("devops")) {
-		t.Fatal("the file is written before the skills are checked")
+	if !present(h.file("devops")) || h.manifest()["devops"].Version != 1 {
+		t.Fatal("the file and its record are written before the skills are checked")
 	}
 }
 

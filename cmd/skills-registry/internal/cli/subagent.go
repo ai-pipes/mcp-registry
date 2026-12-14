@@ -151,18 +151,21 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 }
 
 // warnInvisibleSkills prints one warning per skill of view the registry answers 404 for (spec
-// §6.1: a 404 does not tell hidden from absent); called only after the file was written (C14).
-func (s *subagentScope) warnInvisibleSkills(ctx context.Context, slug string, view subagent.View) error {
+// §6.1: a 404 does not tell hidden from absent), and one per skill it could not check; called only
+// after the file was written (C14), it never fails the command.
+func (s *subagentScope) warnInvisibleSkills(ctx context.Context, slug string, view subagent.View) {
 	for _, skill := range view.Skills {
 		a, err := s.client.Get(ctx, registry.KindSkill, skill)
 		if err != nil {
-			return err
+			// The file is written: a failed check is a warning, never a failure (planner call 9).
+			_, _ = fmt.Fprintf(s.env.Stderr, "warning: cannot check skill %s: %s\n", safe(skill), safe(err.Error()))
+			loginHint(s.env, err)
+			continue
 		}
 		if a == nil {
 			_, _ = fmt.Fprintf(s.env.Stderr, "warning: %s: skill %s is not visible to you or does not exist\n", safe(slug), safe(skill))
 		}
 	}
-	return nil
 }
 
 // applyUpdate rewrites an installed subagent of ours with another version unless the tools gate
@@ -187,7 +190,8 @@ func (s *subagentScope) applyUpdate(ctx context.Context, slug string, entry suba
 		fields = strings.Join(f, ", ")
 	}
 	_, _ = fmt.Fprintf(s.env.Stdout, "updated %s v%d → v%d (%s)\n", safe(slug), entry.Version, view.Version, fields)
-	return true, s.warnInvisibleSkills(ctx, slug, view)
+	s.warnInvisibleSkills(ctx, slug, view)
+	return true, nil
 }
 
 // eachSubagent runs one(slug) for every slug in order, printing each error with the slug (made
