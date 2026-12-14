@@ -16,15 +16,18 @@ const t = strings.artifacts.pending;
 /**
  * Shown while a version waits for review. The author may withdraw it (a reject of their own
  * version, with the on-screen versionId); a reviewer other than the author (any admin) may review.
+ * Neither is offered while the artifact or its folder is archived (the server refuses both); the
+ * page's archived badge or folder hint tells why.
  */
 export function PendingBanner({ artifact }: { artifact: ArtifactView }) {
   const { me } = useAuth();
-  const { canReview, isAdmin } = useFolderRights(artifact.folder.slug);
+  const { canReview, isAdmin, folderActive } = useFolderRights(artifact.folder.slug);
   const review = useReview(artifact.kind, artifact.slug);
   const pending = artifact.pending;
   if (pending === null) return null;
 
   const isAuthor = pending.authorId === me?.userId;
+  const active = artifact.status === 'active' && folderActive;
   const diff = `${artifactUrl(artifact.kind, artifact.slug, 'diff')}?from=${artifact.version ?? 0}&to=pending`;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted px-3 py-2 text-sm">
@@ -34,7 +37,7 @@ export function PendingBanner({ artifact }: { artifact: ArtifactView }) {
       <Link to={diff} className="text-primary underline underline-offset-4">
         {t.viewChanges}
       </Link>
-      {canReview && (isAdmin || !isAuthor) && (
+      {active && canReview && (isAdmin || !isAuthor) && (
         <Link
           to={`/reviews/${artifact.kind}/${encodeURIComponent(artifact.slug)}`}
           className="text-primary underline underline-offset-4"
@@ -42,7 +45,7 @@ export function PendingBanner({ artifact }: { artifact: ArtifactView }) {
           {t.review}
         </Link>
       )}
-      {isAuthor && (
+      {active && isAuthor && (
         <ConfirmDialog
           trigger={
             <Button variant="outline" size="sm">

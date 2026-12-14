@@ -194,6 +194,24 @@ describe('ReviewPage', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
+  it.each([
+    ['an archived artifact', { status: 'archived' as const }, folderView({ canReview: true })],
+    ['an archived folder', {}, folderView({ canReview: true, status: 'archived' })],
+  ])(
+    'in %s shows the diff and an archived notice instead of Approve and Reject',
+    async (_, extra, folder) => {
+      signIn('admin', 'u2');
+      setup(artifactView({ hasPending: true, pending, ...extra }), [folder]);
+      open();
+      await screen.findByText('Rollback');
+      expect(
+        await screen.findByText('This artifact or its folder is archived: unarchive it to review'),
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    },
+  );
+
   it('nothing pending says so and requests no diff', async () => {
     signIn('member', 'u2');
     const calls = setup(artifactView());

@@ -141,6 +141,7 @@ export const strings = {
     new: 'New',
     update: (baseVersion: number) => `Update of version ${baseVersion}`,
     nothingPending: 'Nothing is waiting for review',
+    archived: 'This artifact or its folder is archived: unarchive it to review',
     pageTitle: (name: string) => `Review: ${name}`,
     submittedBy: (author: string, date: string) => `Submitted by ${author} on ${date}`,
     noMessage: 'No message',

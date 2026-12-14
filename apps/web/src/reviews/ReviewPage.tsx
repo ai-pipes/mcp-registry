@@ -61,7 +61,7 @@ function Review({ artifact, pending, onError }: BodyProps) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const review = useReview(artifact.kind, artifact.slug);
-  const { canReview, isAdmin } = useFolderRights(artifact.folder.slug);
+  const { canReview, isAdmin, folderActive } = useFolderRights(artifact.folder.slug);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const diff = useDiff(artifact.kind, artifact.slug, artifact.version ?? 0, 'pending');
@@ -70,6 +70,8 @@ function Review({ artifact, pending, onError }: BodyProps) {
   const diffShown = diff.data !== undefined && !diff.isFetching;
   const noteLength = codePoints(note);
   const mayReview = canReview && (isAdmin || pending.authorId !== me?.userId);
+  // The server refuses both actions while the artifact or its folder is archived.
+  const archived = artifact.status === 'archived' || !folderActive;
 
   async function act(action: 'approve' | 'reject') {
     onError(null);
@@ -99,7 +101,8 @@ function Review({ artifact, pending, onError }: BodyProps) {
         <h2 className="text-xl font-semibold">{t.changes}</h2>
         <PendingDiff diff={diff} />
       </section>
-      {mayReview && (
+      {mayReview && archived && <p className="text-sm text-muted-foreground">{t.archived}</p>}
+      {mayReview && !archived && (
         <form className="flex flex-col gap-3" noValidate onSubmit={(e) => e.preventDefault()}>
           <Field
             label={t.noteLabel}

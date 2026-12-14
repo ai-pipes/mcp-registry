@@ -101,6 +101,20 @@ describe('PendingBanner', () => {
     expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
   });
 
+  it.each([
+    ['an archived artifact', { status: 'archived' as const }, folderView({ canReview: true })],
+    ['an archived folder', {}, folderView({ canReview: true, status: 'archived' })],
+  ])('in %s neither Withdraw nor Review is offered', async (_, extra, folder) => {
+    signIn('admin', 'u1');
+    setup(artifactView({ hasPending: true, pending, ...extra }), [folder]);
+    open();
+    await screen.findByText(/Anna submitted a version/);
+    expect(await screen.findByRole('link', { name: 'History' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Review' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'View changes' })).toBeTruthy();
+  });
+
   it('the author withdraws the pending version with its versionId', async () => {
     signIn('member', 'u1');
     const bodies = setup(artifactView({ hasPending: true, pending }));
