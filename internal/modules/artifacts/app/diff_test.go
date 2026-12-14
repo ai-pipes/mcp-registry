@@ -132,7 +132,11 @@ func TestDiffVersionsRefusals(t *testing.T) {
 			t.Errorf("%s: no error", name)
 			continue
 		}
-		if c := code(t, err); c != domain.CodeNotFound && (name != "invalid kind" || c != domain.CodeUnknownKind) {
+		want := domain.CodeNotFound
+		if name == "invalid kind" {
+			want = domain.CodeUnknownKind
+		}
+		if c := code(t, err); c != want {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

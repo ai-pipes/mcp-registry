@@ -232,8 +232,14 @@ func TestServiceFolderAndSkillSetMethodsDelegate(t *testing.T) {
 	if err := s.Unsubscribe(ctx, artifacts.SubscriptionCommand{Principal: user, FolderSlug: "docs"}); err != nil {
 		t.Fatal(err)
 	}
+	if c, err := s.MyChoices(ctx, user); err != nil || len(c.Folders) != 0 {
+		t.Fatalf("choices after unsubscribe = %+v, %v", c, err)
+	}
 	if err := s.RemoveBaseline(ctx, artifacts.BaselineCommand{Principal: admin, Slug: "alpha"}); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := s.ListBaselines(ctx, admin); err != nil || len(b) != 0 {
+		t.Fatalf("baselines after remove = %+v, %v", b, err)
 	}
 	if _, err := s.SubmitVersion(ctx, artifacts.SubmitVersionCommand{
 		Principal: user, Kind: artifacts.KindSkill, Slug: "alpha", BaseVersion: 1, Keep: make([]string, 501),

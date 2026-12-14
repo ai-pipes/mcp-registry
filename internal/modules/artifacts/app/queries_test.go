@@ -250,6 +250,14 @@ func TestProviderOwnedPersonIgnoresGrantsByName(t *testing.T) {
 	}
 }
 
+// nameOf is the version's author name, "" without a version or a name (no nil dereference).
+func nameOf(v *app.VersionView) string {
+	if v == nil || v.AuthorName == nil {
+		return ""
+	}
+	return *v.AuthorName
+}
+
 func TestViewsCarryAuthorNames(t *testing.T) {
 	e := newEnv()
 	e.addFolder(t, "general", nil)
@@ -280,13 +288,13 @@ func TestViewsCarryAuthorNames(t *testing.T) {
 	e.people.names["member"] = "Max"
 	e.people.namesCalls = nil
 	v, err := app.GetArtifact(ctx, e.deps, reviewer, domain.KindSkill, "alpha")
-	if err != nil || *v.Current.AuthorName != "Ann" || *v.Pending.AuthorName != "Max" || len(e.people.namesCalls) != 1 {
+	if err != nil || nameOf(v.Current) != "Ann" || nameOf(v.Pending) != "Max" || len(e.people.namesCalls) != 1 {
 		t.Fatalf("artifact: %+v, %v, calls %v", v, err, e.people.namesCalls)
 	}
 	e.people.namesCalls = nil
 	items, err := app.PendingReviews(ctx, e.deps, reviewer)
-	if err != nil || len(items) != 1 || *items[0].Pending.AuthorName != "Max" ||
-		*items[0].Artifact.Current.AuthorName != "Ann" || *items[0].Artifact.Pending.AuthorName != "Max" || len(e.people.namesCalls) != 1 {
+	if err != nil || len(items) != 1 || nameOf(&items[0].Pending) != "Max" ||
+		nameOf(items[0].Artifact.Current) != "Ann" || nameOf(items[0].Artifact.Pending) != "Max" || len(e.people.namesCalls) != 1 {
 		t.Fatalf("reviews: %+v, %v, calls %v", items, err, e.people.namesCalls)
 	}
 

@@ -261,6 +261,16 @@ func TestSetBaselineChecksNamedPeople(t *testing.T) {
 	if len(e.people.existingCalls) != 0 {
 		t.Fatalf("looked up %v", e.people.existingCalls)
 	}
+
+	// A person kept on another skill's baseline is no grant here: they are looked up and refused.
+	e.addSkill(t, "other", e.folders.byID["f-open"])
+	err := app.SetBaseline(ctx, e.deps, app.SetBaselineCommand{
+		Principal: admin, Slug: "other", Mode: domain.BaselineDefault,
+		Access: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}, Users: []string{u1}},
+	})
+	if code(t, err) != domain.CodeInvalidAccess || err.Error() != "unknown user "+u1 {
+		t.Fatalf("person from another baseline: %v", err)
+	}
 }
 
 // TestSkillSetForIsOrderedBySlug: the set is in slug order, not in the order of the artifact ids
