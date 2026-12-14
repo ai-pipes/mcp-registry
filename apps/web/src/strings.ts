@@ -63,7 +63,6 @@ export const strings = {
     search: 'Search',
     searchPlaceholder: 'Search by meaning…',
     searchSubmit: 'Search',
-    clearSearch: 'Clear search',
     status: 'Status',
     statusAll: 'All',
     statusActive: 'Active',
@@ -79,7 +78,6 @@ export const strings = {
         other: kind === 'skill' ? 'skills' : 'subagents',
       })} found`,
     version: (n: number) => `v${n}`,
-    updated: 'Updated',
   },
   access: {
     notFound: 'Page not found',

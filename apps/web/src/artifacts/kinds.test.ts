@@ -8,6 +8,10 @@ describe('artifactUrl', () => {
     expect(artifactUrl('skill', 'a b', 'history')).toBe('/skills/a%20b/history');
     expect(artifactUrl('subagent', 'x')).toBe('/subagents/x');
   });
+
+  it('gives the list page for a sub-page without a slug', () => {
+    expect(artifactUrl('skill', undefined, 'edit')).toBe('/skills');
+  });
 });
 
 describe('ENTRY_FILE', () => {

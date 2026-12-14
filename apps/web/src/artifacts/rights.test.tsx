@@ -63,6 +63,18 @@ describe('folder rights', () => {
     });
   });
 
+  it('keeps the review right of an archived folder', async () => {
+    signIn();
+    server.use(
+      foldersHandler([
+        folderView({ slug: 'old', name: 'Old', status: 'archived', canReview: true }),
+      ]),
+    );
+    renderProbe('old');
+    const text = (await screen.findByText(/"found":true/)).textContent ?? '';
+    expect(JSON.parse(text)).toMatchObject({ canReview: true, folderActive: false });
+  });
+
   it('an unknown folder grants nothing', async () => {
     signIn();
     server.use(foldersHandler());
