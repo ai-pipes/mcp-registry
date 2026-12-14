@@ -18,6 +18,7 @@ func TestAuthorMatcher(t *testing.T) {
 		"u-alice": {ID: "u-alice", Login: "alice", OIDCIss: sp("https://idp.example.test/"), OIDCSub: sp("sub-alice")},
 		"u-admin": {ID: "u-admin", Login: "Admin"},
 		"u-bob":   {ID: "u-bob", Login: "bob", OIDCIss: sp("https://other-idp.test"), OIDCSub: sp("sub-bob")},
+		"u-carol": {ID: "u-carol", Login: "carol", OIDCSub: sp("sub-alice")}, // a sub without an issuer
 	}
 	people := func(_ context.Context, sub string) (string, bool, error) {
 		switch sub {
@@ -46,6 +47,7 @@ func TestAuthorMatcher(t *testing.T) {
 		{name: "sub and issuer match but for a trailing slash", issuer: issuer, author: "u-alice", wantID: "id-alice", wantRecorded: "alice"},
 		{name: "another issuer", issuer: issuer, author: "u-bob", wantRecorded: "bob"},
 		{name: "a password user", issuer: issuer, author: "u-admin", wantRecorded: "Admin"},
+		{name: "a sub without an issuer", issuer: issuer, author: "u-carol", wantRecorded: "carol"},
 		{name: "an unknown author id", issuer: issuer, author: "u-gone", wantRecorded: "skills-registry:u-gone"},
 		{name: "--map-author ADMIN=sub-alice", issuer: issuer, maps: mapAdmin, author: "u-admin", wantID: "id-alice", wantRecorded: "Admin"},
 		{name: "a mapped unknown login", issuer: issuer, maps: map[string]string{"nobody": "sub-alice"}, wantErr: "--map-author: skills-registry has no user nobody"},
@@ -106,6 +108,7 @@ func TestImportArgs(t *testing.T) {
 		{[]string{"postgres://a", "--map-author", "=sub"}, "--map-author must be <login>=<sub>"},
 		{[]string{"postgres://a", "--map-author", "admin="}, "--map-author must be <login>=<sub>"},
 		{[]string{"postgres://a", "--force"}, ""},
+		{[]string{"postgres://a", "--map-author", "Admin=sub-a", "--map-author", "admin=sub-b"}, "--map-author: admin is given twice"},
 	} {
 		_, err := parseImportArgs(tc.args)
 		wantUsage(t, err, tc.want)

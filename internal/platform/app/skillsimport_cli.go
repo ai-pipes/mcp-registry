@@ -58,8 +58,8 @@ func parseImportArgs(args []string) (importArgs, error) {
 	return importArgs{url: url, dryRun: p.flags["dry-run"], maps: maps}, nil
 }
 
-// parseAuthorMaps reads `<login>=<sub>` values (the login is case-insensitive, the sub is
-// everything after the first '='); nil for none.
+// parseAuthorMaps reads `<login>=<sub>` values (the login is case-insensitive and given once, the
+// sub is everything after the first '='); nil for none.
 func parseAuthorMaps(values []string) (map[string]string, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -70,7 +70,11 @@ func parseAuthorMaps(values []string) (map[string]string, error) {
 		if !ok || login == "" || sub == "" {
 			return nil, UsageError(msgMapAuthorShape)
 		}
-		maps[strings.ToLower(login)] = sub
+		key := strings.ToLower(login)
+		if _, given := maps[key]; given {
+			return nil, UsageError("--map-author: " + key + " is given twice")
+		}
+		maps[key] = sub
 	}
 	return maps, nil
 }
@@ -278,7 +282,7 @@ type importRun struct {
 	w       artifactsWiring
 	cio     CLIIO
 	src     *tsSource
-	snap    tsSnapshot
+	sources map[string]tsFolder // the source's folders by id
 	matcher authorMatcher
 	tally   *importTally
 	dryRun  bool
@@ -312,8 +316,11 @@ func (w artifactsWiring) importSkillsRegistry(ctx context.Context, cio CLIIO, ar
 		return interrupted(ctx, err)
 	}
 	run := &importRun{
-		w: w, cio: cio, src: src, snap: snap, matcher: matcher, dryRun: a.dryRun,
+		w: w, cio: cio, src: src, sources: make(map[string]tsFolder, len(snap.Folders)), matcher: matcher, dryRun: a.dryRun,
 		tally: &importTally{dryRun: a.dryRun}, folders: map[string]importedFolder{},
+	}
+	for _, f := range snap.Folders {
+		run.sources[f.ID] = f
 	}
 	for _, f := range snap.Folders {
 		if ctx.Err() != nil {
@@ -431,19 +438,12 @@ func (r *importRun) artifact(ctx context.Context, kind artifacts.Kind, a tsArtif
 }
 
 func (r *importRun) folderSlug(id string) string {
-	for _, f := range r.snap.Folders {
-		if f.ID == id {
-			return f.Slug
-		}
+	if f, ok := r.sources[id]; ok {
+		return f.Slug
 	}
 	return id
 }
 
 func (r *importRun) sourceFolderArchived(id string) bool {
-	for _, f := range r.snap.Folders {
-		if f.ID == id {
-			return f.Status == string(artifacts.FolderArchived)
-		}
-	}
-	return false
+	return r.sources[id].Status == string(artifacts.FolderArchived)
 }

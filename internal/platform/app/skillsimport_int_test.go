@@ -486,3 +486,38 @@ func TestImportedSkillsAreSearchable(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, rs.logs.String())
 	}
 }
+
+// A folder the import refuses takes its artifacts with it; a blob the source lacks refuses the
+// artifact that needs it (skills-registry's foreign key prevents it, a damaged copy need not).
+func TestImportSkillsRegistryRefusesWhatIsMissing(t *testing.T) {
+	e := newImportEnv(t)
+	ctx := context.Background()
+	const newFolderID = "7a000000-0000-4000-8000-000000000009"
+	if _, err := e.src.Exec(ctx, `insert into catalog.folders (id, slug, name, description, status) values ($1, 'new', 'New', 'reserved here', 'active')`, newFolderID); err != nil {
+		t.Fatal(err)
+	}
+	insertTSSkill(t, e.src, "7c000000-0000-4000-8000-000000000008", "x", newFolderID, "---\nname: x\ndescription: d\n---\nbody\n")
+	run := tsHash([]byte(tsDeployRun))
+	if _, err := e.src.Exec(ctx, `alter table catalog.version_files drop constraint version_files_hash_fkey;
+      delete from catalog.blobs where hash = '`+run+`'`); err != nil {
+		t.Fatal(err)
+	}
+
+	r := e.importRun()
+	if r.code != 1 || r.stderr != "error: 3 item(s) refused or differ\n" {
+		t.Fatalf("import: %+v", r)
+	}
+	for _, want := range []string{
+		"folder new: refused: invalid_slug: ",
+		"skill deploy: refused: invalid_import: blob " + run + " is missing from skills-registry\n",
+		"skill x: refused: invalid_import: folder new was not imported\n",
+		"skill legacy: imported (1 version(s))\n",
+	} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if n := e.count(`select count(*)::int from artifacts.artifacts where slug in ('x', 'deploy')`); n != 0 {
+		t.Fatalf("%d refused artifact(s) stored", n)
+	}
+}
