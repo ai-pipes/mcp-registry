@@ -117,6 +117,74 @@ From 3.0.0 the client CLI is `skills-registry`, a single static binary attached 
 - **The default `--mcp-server` of `subagent install` is now `mcp-registry`** (the name the gateway's `claude mcp add` command uses; it was `skills`). A subagent installed earlier keeps the name it was installed with; for a new one whose Claude Code connection is named otherwise, pass `--mcp-server <name>` once.
 - In a folder that requires review, `import` and `update` submit the version for review and print so (exit 0); `install` refuses a skill that was never published, and an archived one unless a version is pinned with `<slug>@<n>` (the npm CLI installed archived skills).
 
+## From the skills-registry server
+
+From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-registry server can be retired. The operator command `import-skills-registry` copies its database into mcp-registry; this section is the cutover, with Coolify as the worked example. `skills.example.com` stands for skills-registry's host name and `registry.example.com` for mcp-registry's `PUBLIC_URL`. The commands use the source layout (`docker compose exec app ...`); on Coolify run the same `mcp-registry ...` command in the mcp-registry application's terminal.
+
+1. **What moves and what does not.** Folders, skills, subagents, every version with its number, author, message, time and `restoredFrom`, GitHub sources (with each version's source commit) and the artifacts' and folders' timestamps move, with their ids. People, sessions, API tokens, the audit log and skills-registry's search index do not: people sign in again through SSO, tokens are re-issued, the audit log stays in the dump of step 4 (the archive), and search is rebuilt from the import's events. Imported versions are published, and imported folders get the default open policy (everyone sees them and publishes, no review). A folder whose slug already exists here with another id is merged into the existing one, which keeps its own policy: in a merged folder that requires review, the imported versions are published without review. `general` exists on both sides and is kept as it is here, so a renamed `general` in skills-registry is not carried. The import writes the audit records `folder.import` and `artifact.import` (no actor, `via` `cli`).
+
+2. **Before the window.**
+   - Upgrade mcp-registry to this release (see "Upgrading"). The source must be a skills-registry with all twelve of its migrations (`0001_platform.sql` to `0012_search_kinds.sql`); an older one is refused with `lacks migration ...: upgrade skills-registry first`, so upgrade it first.
+   - Configure the same identity provider: the same `OIDC_ISSUER` as skills-registry, and `OIDC_SUBJECT_CLAIM=sub` (skills-registry always stored the `sub` claim; with another claim here, no author is matched through the provider link and every author needs a `--map-author`).
+   - Ask every author to sign in to mcp-registry once, or create them with `create-user --sub <sub> --name <name>`. Do this first: an author of skills-registry with no person here when the import runs keeps their skills-registry login as a recorded name, permanently. A later sign-in or re-run does not re-attribute their versions, and there is no command that does.
+
+3. **Freeze.** Stop the skills-registry application, but not its database (Coolify: Stop on the app resource). From here on nothing can change in the source.
+
+4. **Back up both databases.** A custom-format dump of each; the skills-registry dump is also its archive, audit log included. With skills-registry's own compose file (user and database `skills`):
+
+   ```sh
+   docker compose exec -T db pg_dump -Fc -U skills -d skills > skills-registry-$(date +%F).dump
+   ```
+
+   and for mcp-registry as in "Upgrading", step 1.
+
+5. **Make the source reachable.** The simplest way is to restore the skills-registry dump into a new database on mcp-registry's Postgres server. The dump needs the extensions `vector` (pgvector, which mcp-registry's server already has installed) and `citext`; create both in the new database before `pg_restore`, as a superuser (the role `mcp` that mcp-registry's compose creates is one; with a managed Postgres, ask for a superuser or have both extensions created):
+
+   ```sh
+   docker compose exec -T db psql -U mcp -d postgres -c 'create database skills_registry_import'
+   docker compose exec -T db psql -U mcp -d skills_registry_import \
+     -c 'create extension if not exists vector' -c 'create extension if not exists citext'
+   docker compose exec -T db pg_restore -U mcp -d skills_registry_import --no-owner --no-acl < skills-registry-<date>.dump
+   ```
+
+   On Coolify, run the `psql` and `pg_restore` commands in the terminal of mcp-registry's database resource, with the dump copied there.
+
+   Alternatively, give the mcp-registry container network access to the skills-registry database (Coolify: put both on one network, or expose the database). Either way, a role with only `SELECT` is enough and is the better choice; the command opens the source read-only in any case (`default_transaction_read_only=on` and one read-only `REPEATABLE READ` transaction, so it reads one consistent snapshot and never writes).
+
+6. **Dry run.**
+
+   ```sh
+   docker compose exec app mcp-registry import-skills-registry "postgres://mcp@db:5432/skills_registry_import" --dry-run
+   ```
+
+   The URL is the source database's (`SOURCE_URL` below). A password in it is kept in your shell history and is visible in the process list while the command runs: the bundled `docker-compose.yml` sets `PGPASSWORD` in the app container, so for a database on the same server leave the password out, as above (`quickstart.compose.yml` reads the password from a file, which the command does not use: put it in the URL there, and clear it from the history afterwards, or use a temporary `SELECT`-only role). The command never prints the URL or any part of it.
+
+   It prints one line per folder (`folder <slug>: would import`, `exists`, or `merged into the existing folder`), one per skill and subagent (`skill <slug>: would import (<n> version(s))`), then `authors: <m> matched, <r> recorded by name: <logins>` and the summary `would import <f> folder(s), <s> skill(s), <a> subagent(s); <u> unchanged; <d> differ; <x> refused`.
+   - **Read every `refused` line.** A refused artifact is not imported at all (one transaction per artifact): each of its versions must pass the same frontmatter, file and limit checks as an upload here, and every file must match its sha256. A blob over 1 MiB in the source is refused with its hash named, never truncated. A refusal does not stop the run: one dry run shows every problem. Fix what is refused in the source before going on (in skills-registry, before step 3, then dump again).
+   - **Read the `authors:` line.** An author is matched through the provider link skills-registry stored, when its issuer is this `OIDC_ISSUER` and a person with that `sub` exists here. Logins listed after `recorded by name` will stay names. Password accounts (such as the first admin) have no provider link: map them to a person with `--map-author <login>=<sub>` (repeatable; an unknown login or sub is an error before anything is written). Run the dry run again until the line is what you want.
+
+7. **Import.** The same command without `--dry-run`, with the same `--map-author` flags. Exit code 0 means everything was imported. Exit code 1 (`error: <n> item(s) refused or differ`) means some items were not: fix the cause and run it again. What was already imported is compared, not written again, and reported `unchanged`; the rest is imported. A failed connection or read also exits 1, with a message that names no part of the URL.
+
+8. **Verify.**
+   - Run the command once more with `--dry-run` and the same `--map-author` flags (without them, mapped versions are reported `author differs`). Every artifact must be `unchanged`, every folder `exists` (or `merged into the existing folder`), the summary `would import 0 folder(s), 0 skill(s), 0 subagent(s); <n> unchanged; 0 differ; 0 refused`, and the exit code 0. Do this before anyone edits: after a change in mcp-registry, a re-run reports that artifact as `differs` (for example `differs: versions: registry 1-4, skills-registry 1-3; times differ`) and exits 1, which is expected after the cutover.
+   - Compare counts with the source: `select count(*) from catalog.skills` and `select count(*) from catalog.subagents` in `skills_registry_import`, against the skill and subagent lists of mcp-registry's web UI (with archived ones shown).
+   - Search for a known skill in the web UI once the outbox has delivered the import's events (the import writes one per artifact, and the running server indexes them). If search misses it, `docker compose exec app mcp-registry reindex` rebuilds the index.
+
+9. **Hostname.** Add the old host name to the mcp-registry application's domains (Coolify: Domains, comma-separated, for example `https://registry.example.com,https://skills.example.com`; the proxy issues the certificate) and remove it from the stopped skills-registry application. If the two run on different servers, point the old name's DNS at mcp-registry's. Add it to `ALLOWED_HOSTS` (`ALLOWED_HOSTS=skills.example.com`) so that `/mcp` answers there, and redeploy. `PUBLIC_URL` stays mcp-registry's: sign-in, OAuth redirects and the browser `Origin` check use `PUBLIC_URL`, so people use the web UI and MCP OAuth at `https://registry.example.com`, and the old host serves the client CLI and token-authenticated `/mcp`. A browser on the old host can read, but its changes are refused by the `Origin` check. Check with a token (step 10):
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $TOKEN" https://skills.example.com/api/folders
+   ```
+
+10. **Clients.**
+    - Each person signs in at `PUBLIC_URL` and creates a token (Tokens page, or an admin runs `create-token <sub> --name <name>`).
+    - CLI users install the Go `skills-registry` binary (see "From the npm `@isqanderm/skills-registry` CLI") and run `skills-registry login https://skills.example.com` with **the same URL as before**: the install markers record the URL, and with another one, existing installs show as modified until reinstalled with `--force`. Windows installs the npm CLI linked with a junction need `--force` once as well.
+    - MCP clients are added again with the `claude mcp add` command that `create-token` prints (`https://registry.example.com/mcp`); the skill tools are on mcp-registry's `/mcp`.
+
+11. **Rollback.** The source was only read: remove the old host name from mcp-registry (domains and `ALLOWED_HOSTS`), give it back to the skills-registry application and start it. Anything written in mcp-registry after the cutover is not carried back. To also undo the import, restore the mcp-registry dump of step 4 (see "Going back", "After a migration").
+
+12. **Clean up.** After a period without rollback: drop the database `skills_registry_import` (`drop database skills_registry_import`), delete the skills-registry resources (Coolify: the application and its database), keep the skills-registry dump of step 4 as the archive, and archive the skills-registry repository.
+
 ## Going back
 
 **From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.

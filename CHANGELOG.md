@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format foll
 - **The review queue**: `/reviews` lists the versions the caller may review; a review page shows the diff of the pending version with Approve and Reject and an optional note.
 - **"My skills"** (`/my-skills`): the skills one's agents receive and why (required, subscribed, from a folder, default), with Remove, Hide, the subscribed folders and the hidden skills.
 - **Baselines in the web UI** (`/admin/baselines`, admins): give a skill to everyone an access admits, as `default` or `required`.
+- **`import-skills-registry`**: an operator command that copies a skills-registry database (folders, skills, subagents, every version with its author, message and time, GitHub sources) into the artifacts; read-only on the source, idempotent, `--dry-run`, `--map-author`. Authors without a person here keep their recorded name. See UPGRADING.md, "From the skills-registry server".
 
 ### Changed
 
