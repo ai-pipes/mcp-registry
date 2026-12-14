@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -62,12 +63,14 @@ func cliRepoTarball(t *testing.T, root string, files map[string]string) []byte {
 
 // fakeGitHub serves one repository, o/r, whose default branch main points at the last commit
 // pushed: GET /repos/o/r, /repos/o/r/commits/{ref} (the SHA as text) and /repos/o/r/tarball/{sha}
-// (the tarball itself; GitHub redirects to codeload, which the CLI's unit tests cover).
+// (the tarball itself; GitHub redirects to codeload, which the CLI's unit tests cover). It records
+// the Authorization headers of every request.
 type fakeGitHub struct {
 	*httptest.Server
 	mu       sync.Mutex
 	main     string
 	tarballs map[string][]byte
+	auths    [][]string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -87,9 +90,17 @@ func (g *fakeGitHub) push(t *testing.T, sha string, files map[string]string) {
 	g.main, g.tarballs[sha] = sha, tarball
 }
 
+// authorizations are the Authorization headers of every request so far, one slice per request.
+func (g *fakeGitHub) authorizations() [][]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.auths)
+}
+
 func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.auths = append(g.auths, r.Header.Values("Authorization"))
 	switch rest := r.URL.Path; {
 	case rest == "/repos/o/r":
 		w.Header().Set("Content-Type", "application/json")
@@ -194,9 +205,15 @@ func newCLIProject(t *testing.T, bin string, vars map[string]string) *cliProject
 	return &cliProject{t: t, bin: bin, home: realDir(t), cfg: realDir(t), dir: realDir(t), vars: vars}
 }
 
+// cliRunTimeout bounds one run of the binary, so a hung command fails the test instead of the
+// whole package's timeout.
+const cliRunTimeout = 60 * time.Second
+
 func (p *cliProject) runIn(stdin string, args ...string) clientRun {
 	p.t.Helper()
-	cmd := osexec.Command(p.bin, args...) //nolint:gosec // G204: the binary this test built, with the test's arguments
+	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout)
+	defer cancel()
+	cmd := osexec.CommandContext(ctx, p.bin, args...) //nolint:gosec // G204: the binary this test built, with the test's arguments
 	cmd.Dir = p.dir
 	cmd.Env = []string{"HOME=" + p.home, "XDG_CONFIG_HOME=" + p.cfg, "TMPDIR=" + p.home, "PWD=" + p.dir}
 	for k, v := range p.vars {
@@ -206,6 +223,9 @@ func (p *cliProject) runIn(stdin string, args ...string) clientRun {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		p.t.Fatalf("run %v: no exit within %s (stdout %q, stderr %q)", args, cliRunTimeout, stdout.String(), stderr.String())
+	}
 	var exitErr *osexec.ExitError
 	code := 0
 	switch {
@@ -258,21 +278,54 @@ func snapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
-func buildClientCLI(t *testing.T) string {
+// buildClientCLI builds the client CLI as make go-build-cli does, stamped with the repository's
+// VERSION, and returns the binary and that version.
+func buildClientCLI(t *testing.T) (bin, version string) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "skills-registry")
-	cmd := osexec.Command("go", "build", "-o", bin, "github.com/ai-pipes/mcp-registry/cmd/skills-registry") //nolint:gosec // G204: the output path is the test's own temporary directory
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version = strings.TrimSpace(string(raw))
+	if version == "" {
+		t.Fatal("VERSION is empty")
+	}
+	bin = filepath.Join(t.TempDir(), "skills-registry")
+	cmd := osexec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version="+version, "-o", bin, "github.com/ai-pipes/mcp-registry/cmd/skills-registry") //nolint:gosec // G204: the output path is the test's own temporary directory, the version the repository's VERSION
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	return bin
+	return bin, version
+}
+
+// wantWire fails unless every request the tap recorded from index from on carried exactly one
+// Bearer with token, the CLI's Accept and User-Agent (skills-registry/<version>), and no cookie or
+// Origin; it returns the number of records, the start of the next phase.
+func wantWire(t *testing.T, tap *wireTap, from int, token, version string) int {
+	t.Helper()
+	records := tap.records()
+	if len(records) <= from {
+		t.Fatalf("the CLI sent nothing through the proxy since request %d", from)
+	}
+	for _, rec := range records[from:] {
+		if !slices.Equal(rec.auth, []string{"Bearer " + token}) || len(rec.cookie) != 0 || len(rec.origin) != 0 ||
+			rec.accept != "application/json" || rec.userAgent != "skills-registry/"+version {
+			t.Fatalf("%s %s carried %+v", rec.method, rec.path, rec)
+		}
+	}
+	return len(records)
 }
 
 const (
 	cliSHA1 = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	cliSHA2 = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	cliSHA3 = "3333333ccccccccccccccccccccccccccccccccc"
+	cliSHA4 = "4444444ddddddddddddddddddddddddddddddddd"
+
+	// ghAccess is the GITHUB_TOKEN value of the first project; the fake GitHub must see it and never
+	// a registry token.
+	ghAccess = "gh-access-of-the-integration-test"
 
 	pdfMD   = "---\nname: pdf\ndescription: Read and fill PDF forms\n---\n# PDF\n\nUse ref/forms.md.\n"
 	pdfMD2  = "---\nname: pdf\ndescription: Read and fill PDF forms\n---\n# PDF\n\nUse ref/forms.md, then check the result.\n"
@@ -287,7 +340,7 @@ const (
 // what lets the uploads through.
 func TestClientCLIAgainstTheServer(t *testing.T) {
 	ctx := context.Background()
-	bin := buildClientCLI(t)
+	bin, version := buildClientCLI(t)
 	f := newFakeEmbeddingServer(t)
 	dbURL := pgtest.StartURL(t)
 	rs := startRealWith(t, dbURL, newKey(t), remoteEmbedder(f), func(rt Runtime) []Module { return modules(rt) })
@@ -308,7 +361,8 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 	}
 	ann := newToken().Token.Reveal()
 
-	p := newCLIProject(t, bin, map[string]string{"SKILLS_REGISTRY_URL": tap.URL, "SKILLS_REGISTRY_TOKEN": ann, "GITHUB_API_URL": gh.URL})
+	p := newCLIProject(t, bin, map[string]string{"SKILLS_REGISTRY_URL": tap.URL, "SKILLS_REGISTRY_TOKEN": ann, "GITHUB_API_URL": gh.URL, "GITHUB_TOKEN": ghAccess})
+	p.run("--version").want(t, "--version", 0, "skills-registry "+version+"\n", "")
 	gh.push(t, cliSHA1, map[string]string{"skills/pdf/SKILL.md": pdfMD, "skills/pdf/ref/forms.md": pdfRef})
 
 	// 1–2. Import into general (no review), then list.
@@ -375,14 +429,14 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 	if status, _, raw := e.session(adm, "PUT", "/api/folders/docs/policy", policy); status != http.StatusOK {
 		t.Fatalf("policy of docs: %d %s", status, raw)
 	}
-	gh.push(t, cliSHA2, map[string]string{"skills/pdf/SKILL.md": pdfMD2, "skills/pdf/ref/forms.md": pdfRef, "skills/pdf2/SKILL.md": pdf2MD})
-	p.run("import", "o/r", "--skill", "pdf2", "--folder", "docs").want(t, "import pdf2", 0, "submitted pdf2 for review in folder docs from o/r/skills/pdf2@2222222 (1 files)\n", "")
+	gh.push(t, cliSHA4, map[string]string{"skills/pdf/SKILL.md": pdfMD2, "skills/pdf/ref/forms.md": pdfRef, "skills/pdf2/SKILL.md": pdf2MD})
+	p.run("import", "o/r", "--skill", "pdf2", "--folder", "docs").want(t, "import pdf2", 0, "submitted pdf2 for review in folder docs from o/r/skills/pdf2@4444444 (1 files)\n", "")
 	p.run("install", "pdf2", "-a", "claude-code").want(t, "install pdf2", 1, "", "error: skill pdf2 has no published version\n")
 	if _, err := os.Lstat(filepath.Join(p.dir, ".agents", "skills", "pdf2")); !os.IsNotExist(err) {
 		t.Fatalf("pdf2 was written: %v", err)
 	}
 	puts := tap.count("PUT", "/api/artifacts/skill/pdf2")
-	p.run("update", "pdf2").want(t, "update pdf2, same commit", 0, "pdf2: update from o/r/skills/pdf2@2222222 is waiting for review\n", "")
+	p.run("update", "pdf2").want(t, "update pdf2, same commit", 0, "pdf2: update from o/r/skills/pdf2@4444444 is waiting for review\n", "")
 	gh.push(t, cliSHA3, map[string]string{"skills/pdf/SKILL.md": pdfMD2, "skills/pdf/ref/forms.md": pdfRef, "skills/pdf2/SKILL.md": pdf2MD2})
 	p.run("update", "pdf2").want(t, "update pdf2, new commit", 0, "submitted pdf2 v0 → pending review from o/r/skills/pdf2@3333333\n  + SKILL.md\n", "")
 	p.run("update", "pdf2").want(t, "update pdf2 again", 0, "pdf2: update from o/r/skills/pdf2@3333333 is waiting for review\n", "")
@@ -391,15 +445,24 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 	}
 	// Approved by the admin's session, the version installs and the next update has nothing to do.
 	status, reviews, raw := e.session(adm, "GET", "/api/reviews", nil)
+	if status != http.StatusOK {
+		t.Fatalf("reviews: %d %s", status, raw)
+	}
+	items, ok := reviews.([]any)
+	if !ok {
+		t.Fatalf("reviews is not a list: %s", raw)
+	}
 	var versionID string
-	for _, item := range reviews.([]any) {
-		m := item.(map[string]any)
-		if m["artifact"].(map[string]any)["slug"] == "pdf2" {
-			versionID, _ = m["pending"].(map[string]any)["id"].(string)
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		artifact, _ := m["artifact"].(map[string]any)
+		pending, _ := m["pending"].(map[string]any)
+		if artifact["slug"] == "pdf2" {
+			versionID, _ = pending["id"].(string)
 		}
 	}
-	if status != http.StatusOK || versionID == "" {
-		t.Fatalf("reviews: %d %s", status, raw)
+	if versionID == "" {
+		t.Fatalf("no pending version of pdf2 in the reviews: %s", raw)
 	}
 	if status, _, raw := e.session(adm, "POST", "/api/artifacts/skill/pdf2/approve", map[string]any{"versionId": versionID}); status != http.StatusOK {
 		t.Fatalf("approve pdf2: %d %s", status, raw)
@@ -412,16 +475,7 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 
 	// The wire: every registry request carried exactly one Bearer with Ann's token, the CLI's
 	// Accept and User-Agent, and no cookie or Origin.
-	records := tap.records()
-	if len(records) == 0 {
-		t.Fatal("the CLI sent nothing through the proxy")
-	}
-	for _, rec := range records {
-		if !slices.Equal(rec.auth, []string{"Bearer " + ann}) || len(rec.cookie) != 0 || len(rec.origin) != 0 ||
-			rec.accept != "application/json" || rec.userAgent != "skills-registry/dev" {
-			t.Fatalf("%s %s carried %+v", rec.method, rec.path, rec)
-		}
-	}
+	next := wantWire(t, tap, 0, ann, version)
 	if tap.count("POST", "/api/artifacts/skill") != 2 {
 		t.Fatalf("uploads: %d", tap.count("POST", "/api/artifacts/skill"))
 	}
@@ -431,6 +485,7 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 	revocable := newToken()
 	q := newCLIProject(t, bin, map[string]string{"GITHUB_API_URL": gh.URL})
 	q.runIn(revocable.Token.Reveal()+"\n", "login", tap.URL).want(t, "login", 0, "logged in to "+tap.URL+"\n", "")
+	next = wantWire(t, tap, next, revocable.Token.Reveal(), version)
 	if r := q.run("install", "pdf", "-a", "claude-code"); r.code != 0 {
 		t.Fatalf("install pdf with the saved login: %+v", r)
 	}
@@ -448,10 +503,29 @@ func TestClientCLIAgainstTheServer(t *testing.T) {
 	if afterCfg, afterDir := snapshot(t, q.cfg), snapshot(t, q.dir); !maps.Equal(beforeCfg, afterCfg) || !maps.Equal(beforeDir, afterDir) {
 		t.Fatalf("a refused command changed local state:\nconfig %v → %v\nproject %v → %v", beforeCfg, afterCfg, beforeDir, afterDir)
 	}
+	next = wantWire(t, tap, next, revocable.Token.Reveal(), version)
 	// An unknown token in the environment gets the same answer.
-	u := newCLIProject(t, bin, map[string]string{"SKILLS_REGISTRY_URL": tap.URL, "SKILLS_REGISTRY_TOKEN": "sk_" + strings.Repeat("0", 43)})
+	unknown := "sk_" + strings.Repeat("0", 43)
+	u := newCLIProject(t, bin, map[string]string{"SKILLS_REGISTRY_URL": tap.URL, "SKILLS_REGISTRY_TOKEN": unknown})
 	u.run("list").want(t, "list with an unknown token", 1, "", "error: invalid token\n"+hint)
 	if left := snapshot(t, u.cfg); len(left) != 0 {
 		t.Fatalf("config written: %v", left)
+	}
+	wantWire(t, tap, next, unknown, version)
+
+	// GitHub saw the first project's GitHub token on every request and never a registry token.
+	auths := gh.authorizations()
+	if len(auths) == 0 {
+		t.Fatal("the CLI sent nothing to the fake GitHub")
+	}
+	for i, a := range auths {
+		if !slices.Equal(a, []string{"Bearer " + ghAccess}) {
+			t.Fatalf("GitHub request %d carried Authorization %q, want only the GitHub token", i, a)
+		}
+		for _, registryToken := range []string{ann, revocable.Token.Reveal(), unknown} {
+			if strings.Contains(strings.Join(a, " "), registryToken) {
+				t.Fatalf("GitHub request %d carried a registry token", i)
+			}
+		}
 	}
 }
