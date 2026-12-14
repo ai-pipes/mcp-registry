@@ -6,7 +6,7 @@ import type { DraftFile } from './draft.ts';
 const MAX_FILE = 1_048_576;
 const MAX_TOTAL = 10_485_760;
 const MAX_FILES = 500;
-const MAX_SUBAGENT_MD = 65_536;
+export const MAX_SUBAGENT_MD_BYTES = 65_536;
 
 const encoder = new TextEncoder();
 
@@ -24,7 +24,7 @@ export function checkLimits(files: DraftFile[], kind: ArtifactKind): string | nu
   for (const f of files) {
     const bytes = bytesOf(f);
     if (bytes > MAX_FILE) return t.file(f.path);
-    if (kind === 'subagent' && f.path === 'SUBAGENT.md' && bytes > MAX_SUBAGENT_MD) {
+    if (kind === 'subagent' && f.path === 'SUBAGENT.md' && bytes > MAX_SUBAGENT_MD_BYTES) {
       return t.subagent;
     }
     total += bytes;

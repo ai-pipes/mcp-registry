@@ -1,4 +1,7 @@
-import { parse, stringify, YAMLError } from 'yaml';
+import { stringify } from 'yaml';
+import { isSlug } from '@/artifacts/kinds.ts';
+import { MAX_SUBAGENT_MD_BYTES } from '@/editor/limits.ts';
+import { parseFrontMatterYaml, splitFrontMatter } from '@/lib/frontMatter.ts';
 
 // The server's SUBAGENT.md rules (`internal/modules/artifacts/domain/kind_subagent.go`,
 // `frontmatter.go`), copied here rather than into `packages/contracts` (Controller call 8). The
@@ -6,13 +9,11 @@ import { parse, stringify, YAMLError } from 'yaml';
 export const SUBAGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku'] as const;
 export const BUILTIN_TOOL = /^[A-Z][A-Za-z0-9]*$/;
 export const MCP_TOOL = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/;
-export const MAX_SUBAGENT_MD_BYTES = 65536;
+export { MAX_SUBAGENT_MD_BYTES };
 export const MAX_SUBAGENT_SKILLS = 20;
-const MAX_DESCRIPTION = 1024;
+/** In characters as the server counts them: code points (Go runes). */
+export const MAX_DESCRIPTION = 1024;
 const KNOWN_KEYS = new Set(['name', 'description', 'tools', 'model', 'skills']);
-const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-// The server's split (`SplitFrontmatter`): the YAML block may be empty, the body may be missing.
-const FRONTMATTER_RE = /^---\n(?:([\s\S]*?)\n)?---(?:\n([\s\S]*))?$/;
 
 export type SubagentModel = (typeof SUBAGENT_MODELS)[number];
 
@@ -55,13 +56,20 @@ export function emptySubagentForm(name: string): SubagentForm {
   return { name, description: '', model: 'inherit', tools: null, skills: [], body: '' };
 }
 
-/** `SUBAGENT.md` text of a form: the frontmatter YAML-quoted as needed, the body verbatim. */
+/** `SUBAGENT.md` text of a form: the frontmatter values double-quoted, the body verbatim. */
 export function serializeSubagentForm(form: SubagentForm): string {
   const meta: Record<string, unknown> = { name: form.name, description: form.description };
   if (form.tools !== null) meta['tools'] = form.tools;
   if (form.model !== 'inherit') meta['model'] = form.model;
   if (form.skills.length > 0) meta['skills'] = form.skills;
-  return `---\n${stringify(meta, { lineWidth: 0 })}---\n${form.body}`;
+  // Every string double-quoted: the server's yaml.v3 reads more plain scalars as numbers than
+  // this package does (`0b101`, `0B1`, `1_000`, see `goReadsAsString`).
+  const yaml = stringify(meta, {
+    lineWidth: 0,
+    defaultStringType: 'QUOTE_DOUBLE',
+    defaultKeyType: 'PLAIN',
+  });
+  return `---\n${yaml}---\n${form.body}`;
 }
 
 /**
@@ -76,17 +84,14 @@ export function parseSubagentForm(
   if (new TextEncoder().encode(text).length > MAX_SUBAGENT_MD_BYTES) {
     return fail(`SUBAGENT.md exceeds ${MAX_SUBAGENT_MD_BYTES} bytes`);
   }
-  const normalized = text.replace(/^﻿/, '').replaceAll('\r\n', '\n');
-  const match = FRONTMATTER_RE.exec(normalized);
-  if (!match) return fail('SUBAGENT.md must start with a frontmatter block delimited by ---');
-
-  let data: unknown;
-  try {
-    data = parse(match[1] ?? '');
-  } catch (cause) {
-    const at = cause instanceof YAMLError ? cause.linePos?.[0] : undefined;
-    return fail(`SUBAGENT.md frontmatter is not valid YAML${at ? ` (line ${at.line + 1})` : ''}`);
+  const split = splitFrontMatter(text);
+  if (!split) return fail('SUBAGENT.md must start with a frontmatter block delimited by ---');
+  const parsed = parseFrontMatterYaml(split.yaml);
+  if (!parsed.ok) {
+    const at = parsed.line === undefined ? '' : ` (line ${parsed.line})`;
+    return fail(`SUBAGENT.md frontmatter is not valid YAML${at}`);
   }
+  let { data } = parsed;
   data ??= {};
   if (!isRecord(data)) return fail('frontmatter must be a YAML mapping');
   const meta = data;
@@ -134,10 +139,10 @@ export function parseSubagentForm(
     if (list.length > MAX_SUBAGENT_SKILLS) {
       return fail(`frontmatter "skills" has more than ${MAX_SUBAGENT_SKILLS} entries`);
     }
-    const bad = list.find((s) => !SLUG_RE.test(s) || s.length > 64);
+    const bad = list.find((s) => !isSlug(s));
     if (bad !== undefined) return fail(`frontmatter "skills" has an invalid slug "${bad}"`);
     skills = list;
   }
 
-  return { ok: true, value: { name, description, model, tools, skills, body: match[2] ?? '' } };
+  return { ok: true, value: { name, description, model, tools, skills, body: split.body } };
 }

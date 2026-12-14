@@ -22,7 +22,7 @@ const base: SubagentForm = {
 describe('serializeSubagentForm', () => {
   it('serializes only the fields that differ from the defaults and parses back to the same form', () => {
     expect(serializeSubagentForm(base)).toBe(
-      '---\nname: devops\ndescription: Use for Dockerfiles.\n---\nYou are the DevOps engineer.\n',
+      '---\nname: "devops"\ndescription: "Use for Dockerfiles."\n---\nYou are the DevOps engineer.\n',
     );
     expect(parseSubagentForm(serializeSubagentForm(base))).toEqual({ ok: true, value: base });
 
@@ -35,14 +35,14 @@ describe('serializeSubagentForm', () => {
     expect(serializeSubagentForm(full)).toBe(
       [
         '---',
-        'name: devops',
-        'description: Use for Dockerfiles.',
+        'name: "devops"',
+        'description: "Use for Dockerfiles."',
         'tools:',
-        '  - Read',
-        '  - mcp__github__create_pull_request',
-        'model: sonnet',
+        '  - "Read"',
+        '  - "mcp__github__create_pull_request"',
+        'model: "sonnet"',
         'skills:',
-        '  - release-runbook',
+        '  - "release-runbook"',
         '---',
         'You are the DevOps engineer.\n',
       ].join('\n'),
@@ -56,6 +56,17 @@ describe('serializeSubagentForm', () => {
     expect(text.split('\n')).toHaveLength(6); // ---, name, description, ---, body line, ''
     expect(parseSubagentForm(text)).toEqual({ ok: true, value: tricky });
   });
+
+  it.each(['0b101', '0B1', '1_000'])(
+    'quotes %j wherever it goes, so the server reads a string',
+    (value) => {
+      const form = { ...base, name: value, description: value, skills: [value] };
+      const text = serializeSubagentForm(form);
+      expect(text).toContain(`name: "${value}"`);
+      expect(text).toContain(`description: "${value}"`);
+      expect(text).toContain(`  - "${value}"`);
+    },
+  );
 
   it('emptySubagentForm names the subagent and inherits everything', () => {
     expect(emptySubagentForm('a')).toEqual({
@@ -115,6 +126,20 @@ describe('parseSubagentForm', () => {
       'frontmatter "description" exceeds 1024 characters',
     ],
     ['no frontmatter\n', 'SUBAGENT.md must start with a frontmatter block delimited by ---'],
+    // Plain scalars the server's yaml.v3 decodes as numbers, not strings.
+    ['---\nname: 0b101\ndescription: d\n---\n', 'frontmatter "name" must be a non-empty string'],
+    [
+      '---\nname: a\ndescription: 1_000\n---\n',
+      'frontmatter "description" must be a non-empty string',
+    ],
+    [
+      '---\nname: a\ndescription: d\nskills: [0B1]\n---\n',
+      'frontmatter "skills" must be a list of strings',
+    ],
+    [
+      '---\nname: a\ndescription: d\nmodel: 0x_1f\n---\n',
+      'frontmatter "model" must be one of inherit, sonnet, opus, haiku',
+    ],
     ['---\n- a\n---\n', 'frontmatter must be a YAML mapping'],
   ])('refuses %j', (text, error) => expect(parseSubagentForm(text)).toEqual({ ok: false, error }));
 
@@ -138,6 +163,24 @@ describe('parseSubagentForm', () => {
   it('counts the description in characters, not bytes', () => {
     const text = `---\nname: a\ndescription: ${'é'.repeat(1024)}\n---\n`;
     expect(parseSubagentForm(text).ok).toBe(true);
+  });
+
+  it('reads a quoted number-like value as the string it is', () => {
+    const text = '---\nname: "0b101"\ndescription: \'1_000\'\n---\n';
+    expect(parseSubagentForm(text)).toEqual({
+      ok: true,
+      value: { ...emptySubagentForm('0b101'), description: '1_000' },
+    });
+  });
+
+  it('accepts exactly 65 536 bytes and refuses 65 537', () => {
+    const head = '---\nname: a\ndescription: d\n---\n';
+    const fill = (n: number) => head + 'x'.repeat(n - head.length);
+    expect(parseSubagentForm(fill(65_536)).ok).toBe(true);
+    expect(parseSubagentForm(fill(65_537))).toEqual({
+      ok: false,
+      error: 'SUBAGENT.md exceeds 65536 bytes',
+    });
   });
 
   it('refuses invalid YAML and a SUBAGENT.md over 64 KiB', () => {

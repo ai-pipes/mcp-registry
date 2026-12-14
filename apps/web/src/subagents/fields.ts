@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-const SubagentModel = z.enum(['inherit', 'sonnet', 'opus', 'haiku']);
-export type SubagentModel = z.infer<typeof SubagentModel>;
+import { SUBAGENT_MODELS, type SubagentModel } from './subagentMd.ts';
+
+const SubagentModel = z.enum(SUBAGENT_MODELS);
 
 const Fields = z.object({
   tools: z.array(z.string()).nullable().catch(null),

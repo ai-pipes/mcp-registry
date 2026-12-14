@@ -25,3 +25,8 @@ export function artifactUrl(
 }
 
 export const kindText = (kind: ArtifactKind) => strings.artifacts.kinds[kind];
+
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** A valid slug (the domain's `ParseSlug`): kebab-case, 1–64 characters. */
+export const isSlug = (s: string): boolean => s.length <= 64 && SLUG_RE.test(s);

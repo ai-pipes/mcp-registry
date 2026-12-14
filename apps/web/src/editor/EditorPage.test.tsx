@@ -9,6 +9,7 @@ import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { readMultipart } from '../../test/multipart.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { frontMatterName } from '@/lib/frontMatter.ts';
 import { draftKey, unfreezeDrafts } from './draft.ts';
 
 const SLUG = 'deploy-docker';
@@ -92,6 +93,12 @@ describe('EditorPage: new skill', () => {
     expect(sent[0]!.fields).toEqual({ slug: SLUG, folder: 'general', message: 'first' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': strings.editor.template(SLUG) });
     expect(sessionStorage.getItem(draftKey('skill', 'new'))).toBeNull();
+  });
+
+  it('the template quotes a slug the server would read as a number', () => {
+    expect(strings.editor.template('0b101')).toContain('name: "0b101"\n');
+    expect(frontMatterName(strings.editor.template('1e3'))).toBe('1e3');
+    expect(strings.editor.template(SLUG)).toContain(`name: ${SLUG}\n`);
   });
 
   it('a slug that is not kebab-case is refused under the field without a request', async () => {

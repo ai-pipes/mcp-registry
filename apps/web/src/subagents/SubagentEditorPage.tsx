@@ -28,6 +28,7 @@ import { SkillsField } from './SkillsField.tsx';
 import {
   emptySubagentForm,
   isSubagentModel,
+  MAX_DESCRIPTION,
   parseSubagentForm,
   serializeSubagentForm,
   SUBAGENT_MODELS,
@@ -37,7 +38,6 @@ import { ToolsField, toolsMissing } from './ToolsField.tsx';
 
 const KIND = 'subagent';
 const ENTRY = ENTRY_FILE[KIND];
-const MAX_DESCRIPTION = 1024;
 const MODEL_ITEMS = SUBAGENT_MODELS.map((m) => ({ value: m, label: m }));
 const t = strings.subagentEditor;
 
@@ -137,6 +137,9 @@ function SubagentEditor({
     slugTaken: t.slugTaken,
     reload,
   });
+
+  // Counted in code points like the server (a textarea's maxLength counts UTF-16 units).
+  const descriptionTooLong = Array.from(form.description).length > MAX_DESCRIPTION;
 
   function changed() {
     drafts.changed();
@@ -262,13 +265,22 @@ function SubagentEditor({
             <Textarea
               id="subagent-description"
               value={form.description}
-              maxLength={MAX_DESCRIPTION}
-              aria-describedby="subagent-description-hint"
+              aria-invalid={descriptionTooLong || undefined}
+              aria-describedby={
+                descriptionTooLong
+                  ? 'subagent-description-error subagent-description-hint'
+                  : 'subagent-description-hint'
+              }
               onChange={(e) => editForm({ description: e.target.value })}
             />
             <p id="subagent-description-hint" className="text-sm text-muted-foreground">
               {t.descriptionHint}
             </p>
+            {descriptionTooLong && (
+              <p id="subagent-description-error" role="alert" className="text-sm text-destructive">
+                {t.descriptionTooLong(MAX_DESCRIPTION)}
+              </p>
+            )}
           </div>
           <div className="flex max-w-xs flex-col gap-2">
             <Label id="subagent-model-label">{t.model}</Label>
@@ -315,7 +327,7 @@ function SubagentEditor({
         }}
         formError={formError}
         saving={saving}
-        disabled={mode === 'form' && toolsMissing(form.tools)}
+        disabled={mode === 'form' && (toolsMissing(form.tools) || descriptionTooLong)}
         onSave={() => void save(files, baseVersion)}
       />
 

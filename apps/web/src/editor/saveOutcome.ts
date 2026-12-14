@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router';
 import { useCreateArtifact, usePublishVersion } from '@/api/artifactMutations.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { artifactUrl } from '@/artifacts/kinds.ts';
+import { artifactUrl, isSlug } from '@/artifacts/kinds.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { buildUpload } from './buildUpload.ts';
@@ -12,8 +12,6 @@ import type { DraftFile } from './draft.ts';
 import { checkLimits } from './limits.ts';
 import type { EditorDraft } from './useEditorDraft.ts';
 
-const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_SLUG = 64;
 const t = strings.editor;
 
 /** Someone else published while the edit was open (`version_conflict`). */
@@ -97,7 +95,7 @@ export function useArtifactSave({
     setFormError(null);
     if (isNew) {
       if (draft.slug === '') return setSlugError(t.slugRequired);
-      if (!SLUG_RE.test(draft.slug) || draft.slug.length > MAX_SLUG) {
+      if (!isSlug(draft.slug)) {
         return setSlugError(t.slugInvalid);
       }
       if (folder === '') return setFolderError(t.folderRequired);

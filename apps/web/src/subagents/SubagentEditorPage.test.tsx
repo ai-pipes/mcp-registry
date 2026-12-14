@@ -337,6 +337,22 @@ describe('SubagentEditorPage: editing', () => {
     );
   });
 
+  it('counts the description in characters (code points), not UTF-16 units', async () => {
+    signIn();
+    setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    const description = await screen.findByLabelText<HTMLTextAreaElement>('Description');
+    await user.clear(description);
+    await user.click(description);
+    await user.paste('😀'.repeat(1024)); // 2048 UTF-16 units
+    expect(Array.from(description.value)).toHaveLength(1024);
+    expect(screen.queryByText(t.descriptionTooLong(1024))).toBeNull();
+    expect(save().hasAttribute('disabled')).toBe(false);
+    await user.paste('😀');
+    expect(await screen.findByText(t.descriptionTooLong(1024))).toBeTruthy();
+    expect(save().hasAttribute('disabled')).toBe(true);
+  });
+
   it('a member without canPublish sees "You cannot publish into this folder"', async () => {
     signIn();
     setupEdit();

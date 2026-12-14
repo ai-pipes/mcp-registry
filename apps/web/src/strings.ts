@@ -1,3 +1,4 @@
+import { yamlString } from '@/lib/frontMatter.ts';
 import { plural } from '@/lib/plural.ts';
 
 /** Every user-facing string of the web UI (the UI is English-only). */
@@ -744,7 +745,7 @@ export const strings = {
     conflictMissing: (version: number, paths: string) =>
       `Version ${version} has no files: ${paths}. Upload them again or remove them from the set.`,
     template: (slug: string) =>
-      `---\nname: ${slug}\ndescription: What this skill does and when to use it\n---\n\n# ${slug}\n`,
+      `---\nname: ${yamlString(slug)}\ndescription: What this skill does and when to use it\n---\n\n# ${slug}\n`,
     leaveTitle: 'Leave without saving?',
     leaveDescription: 'Unsaved changes will be lost.',
     leaveConfirm: 'Leave',
@@ -776,6 +777,7 @@ export const strings = {
     archived: 'This subagent or its folder is archived: unarchive it to edit',
     description: 'Description',
     descriptionHint: 'When to call it, not who it is.',
+    descriptionTooLong: (max: number) => `A description can be at most ${max} characters long.`,
     model: 'Model',
     tools: 'Tools',
     inheritTools: 'Inherit all tools',
