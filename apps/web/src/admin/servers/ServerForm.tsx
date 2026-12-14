@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
-import { AccessFieldset, Field } from '@/admin/access/AccessFieldset.tsx';
+import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
+import { Field } from '@/components/Field.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import {

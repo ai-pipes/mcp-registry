@@ -1,5 +1,5 @@
-import { useId, useRef, type ReactNode } from 'react';
-import { Label } from '@/components/ui/label';
+import { useRef } from 'react';
+import { Field } from '@/components/Field.tsx';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { GroupsInput } from '@/admin/servers/GroupsInput.tsx';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
@@ -7,48 +7,6 @@ import { strings } from '@/strings.ts';
 import type { AccessValue } from './accessModel.ts';
 
 const t = strings.accessField;
-
-interface FieldProps {
-  label: string;
-  /** The control's id; a generated one when omitted. */
-  id?: string | undefined;
-  hint?: string | undefined;
-  error?: string | undefined;
-  children: (a: {
-    id: string;
-    invalid: true | undefined;
-    describedBy: string | undefined;
-  }) => ReactNode;
-}
-
-/** Label, control, hint and the error under it (wired with aria-invalid / aria-describedby). */
-export function Field({ label, id: givenId, hint, error, children }: FieldProps) {
-  const generated = useId();
-  const id = givenId ?? generated;
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ');
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children({
-        id,
-        invalid: error ? true : undefined,
-        describedBy: describedBy || undefined,
-      })}
-      {error && (
-        <p id={errorId} className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {hint && (
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
 
 export interface AccessFieldsetProps {
   legend: string;

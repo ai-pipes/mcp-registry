@@ -47,7 +47,7 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
   const clearPolicy = useClearFolderPolicy(folder.slug);
   const [form, setForm] = useState<PolicyForm>(() => policyFormOf(folder.policy));
   const [errors, setErrors] = useState<PolicyErrors>({});
-  const [formError, setFormError] = useState<unknown>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   function reset(saved: FolderView) {
     setForm(policyFormOf(saved.policy));
@@ -61,6 +61,7 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
     const built = policyBodyOf(form);
     if (!built.ok) {
       setErrors(built.errors);
+      if (built.form !== undefined) setFormError(built.form);
       return;
     }
     setErrors({});
@@ -72,7 +73,7 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
     } catch (error) {
       const mapped = errorsOf(error, sent);
       if (mapped) setErrors(mapped);
-      else setFormError(error);
+      else setFormError(artifactErrorText(error));
     }
   }
 
@@ -93,7 +94,7 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
         <p className="text-sm text-muted-foreground">{t.defaultPolicy}</p>
       )}
       <form className="flex flex-col gap-5" noValidate onSubmit={(e) => void submit(e)}>
-        {formError !== null && <ErrorAlert message={artifactErrorText(formError)} />}
+        {formError !== null && <ErrorAlert message={formError} />}
         {access('visibility', t.visibility)}
         {access('publishers', t.publishers)}
         <fieldset className="flex flex-col gap-3">

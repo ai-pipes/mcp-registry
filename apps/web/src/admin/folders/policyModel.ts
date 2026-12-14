@@ -39,7 +39,9 @@ export function sentFields(f: PolicyForm): PolicyField[] {
 /** The request body for the form, or the errors under the access fields. */
 export function policyBodyOf(
   f: PolicyForm,
-): { ok: true; body: FolderPolicy } | { ok: false; errors: PolicyErrors } {
+):
+  | { ok: true; body: FolderPolicy }
+  | { ok: false; errors: PolicyErrors; /** An issue that names no access field. */ form?: string } {
   const errors: PolicyErrors = {};
   const body: Record<string, unknown> = { review: f.review };
   for (const field of sentFields(f)) {
@@ -55,13 +57,14 @@ export function policyBodyOf(
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   const parsed = FolderPolicy.safeParse(body);
   if (parsed.success) return { ok: true, body: parsed.data };
+  let form: string | undefined;
   for (const issue of parsed.error.issues) {
     const field = policyField(issue.path[0]);
     const sub = issue.path[1];
     if (field && (sub === 'groups' || sub === 'users')) errors[field] ??= { [sub]: issue.message };
+    else form ??= issue.message;
   }
-  if (Object.keys(errors).length === 0) errors.visibility = { groups: strings.form.invalid };
-  return { ok: false, errors };
+  return form === undefined ? { ok: false, errors } : { ok: false, errors, form };
 }
 
 /**

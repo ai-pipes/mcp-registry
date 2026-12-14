@@ -66,6 +66,28 @@ describe('policyBodyOf', () => {
     });
   });
 
+  it('accepts a groups access that lists only people', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(policyBodyOf({ ...open, publishers: groups([], [id]) })).toEqual({
+      ok: true,
+      body: {
+        visibility: { kind: 'all' },
+        publishers: { kind: 'groups', groups: [], users: [id] },
+        review: 'none',
+      },
+    });
+  });
+
+  it('an issue naming no access field is a form-level error, not a visibility one', () => {
+    const bad: PolicyForm = { ...open };
+    Reflect.set(bad, 'review', 'sometimes');
+    expect(policyBodyOf(bad)).toEqual({
+      ok: false,
+      errors: {},
+      form: strings.form.invalid,
+    });
+  });
+
   it('refuses a group name with a NUL character', () => {
     expect(policyBodyOf({ ...open, visibility: groups(['a\u0000b']) })).toEqual({
       ok: false,
