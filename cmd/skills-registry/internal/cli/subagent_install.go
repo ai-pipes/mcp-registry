@@ -27,8 +27,9 @@ type subagentInstaller struct {
 	mcpServer  string
 }
 
-// subagentInstallCmd is `subagent install <slug>... [--folder <slug>] [-g] [-a claude-code]
-// [--mcp-server <name>] [--force] [--yes]`: each one after another; exit 1 when any failed.
+// subagentInstallCmd is `subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]...
+// [--mcp-server <name>] [--force] [--yes]`: each one after another for each target (claude-code,
+// opencode); exit 1 when any failed.
 func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	p, err := parseArgs(args, subagentInstallOpts, 0, -1)
 	if err != nil {
@@ -51,18 +52,18 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	if err := selectSubagentTarget(p.multi["agent"], home); err != nil {
-		return 0, err
-	}
-	s, err := openSubagentScope(env, p.bools["global"])
+	targets, err := selectSubagentTargets(p.multi["agent"], home, true)
 	if err != nil {
 		return 0, err
 	}
-	in := &subagentInstaller{subagentScope: s, force: p.bools["force"], yes: p.bools["yes"], mcpServer: mcpServer}
+	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	if err != nil {
+		return 0, err
+	}
 
 	slugs, folderOK := p.positionals, true
 	if byFolder {
-		list, err := s.client.List(ctx, registry.KindSubagent, registry.ListQuery{Folder: folder})
+		list, err := scopes[0].client.List(ctx, registry.KindSubagent, registry.ListQuery{Folder: folder})
 		if err != nil {
 			return 0, err
 		}
@@ -74,8 +75,15 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 			slugs = append(slugs, a.Slug)
 		}
 	}
-	ok := eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) })
-	return exitCode(folderOK && ok), nil
+	ok := folderOK
+	for _, s := range scopes {
+		in := &subagentInstaller{subagentScope: s, force: p.bools["force"], yes: p.bools["yes"], mcpServer: mcpServer}
+		ok = eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) }) && ok
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return exitCode(ok), nil
 }
 
 // unique is list without repeats, in first-seen order.
@@ -149,6 +157,9 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 		return false, err
 	}
 	_, _ = fmt.Fprintf(stdout, "installed %s v%d (%s) → %s\n", safe(slug), view.Version, safe(summary(view)), safe(path))
+	if in.target.ID == "opencode" && view.Model != "inherit" {
+		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for OpenCode, which uses its configured model\n", safe(slug), view.Model)
+	}
 	in.warnInvisibleSkills(ctx, slug, view)
 	return true, nil
 }

@@ -31,13 +31,26 @@ type Manifest struct {
 	Subagents map[string]Entry `json:"subagents"`
 }
 
-// AgentsDir is <cwd or home>/.claude/agents.
-func AgentsDir(cwd, home string, global bool) string {
-	base := cwd
+// Target is a coding agent subagents are installed for: its agents directory in a project
+// (relative to the working directory) and globally (relative to home), with '/', and the renderer
+// of its file format. Each agents directory has its own manifest.
+type Target struct {
+	ID, Project, Global string
+	Render              func(v View, mcpServer string) (string, error)
+}
+
+// Targets are the coding agents subagents are installed for; the first is the default.
+var Targets = []Target{
+	{ID: "claude-code", Project: ".claude/agents", Global: ".claude/agents", Render: Render},
+	{ID: "opencode", Project: ".opencode/agents", Global: ".config/opencode/agents", Render: RenderOpenCode},
+}
+
+// Dir is the target's agents directory under cwd, or home when global.
+func (t Target) Dir(cwd, home string, global bool) string {
 	if global {
-		base = home
+		return filepath.Join(home, filepath.FromSlash(t.Global))
 	}
-	return filepath.Join(base, ".claude", "agents")
+	return filepath.Join(cwd, filepath.FromSlash(t.Project))
 }
 
 // CheckMCPServer refuses a --mcp-server name Claude Code would not accept: a usage error.

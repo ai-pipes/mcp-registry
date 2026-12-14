@@ -25,6 +25,32 @@ const bom = "\xef\xbb\xbf"
 // search_skills appended when there are skills) and model (left out for inherit), encoded by the
 // YAML library, never concatenated; then the skills block and the stored body.
 func Render(v View, mcpServer string) (string, error) {
+	body, err := prepare(v, mcpServer)
+	if err != nil {
+		return "", err
+	}
+	front := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	addScalar(front, "name", v.Slug)
+	addScalar(front, "description", v.Description)
+	if v.Tools != nil {
+		tools := slices.Clone(v.Tools)
+		if len(v.Skills) > 0 {
+			for _, extra := range []string{"mcp__" + mcpServer + "__get_skill", "mcp__" + mcpServer + "__search_skills"} {
+				if !slices.Contains(tools, extra) {
+					tools = append(tools, extra)
+				}
+			}
+		}
+		addScalar(front, "tools", strings.Join(tools, ", "))
+	}
+	if v.Model != "inherit" {
+		addScalar(front, "model", v.Model)
+	}
+	return assemble(front, v, mcpServer, body)
+}
+
+// prepare checks v and mcpServer and returns the stored body (after the frontmatter).
+func prepare(v View, mcpServer string) (string, error) {
 	if err := v.check(); err != nil {
 		return "", err
 	}
@@ -36,30 +62,18 @@ func Render(v View, mcpServer string) (string, error) {
 	if m == nil {
 		return "", invalid("SUBAGENT.md has no frontmatter")
 	}
-	body := m[1]
+	return m[1], nil
+}
 
-	front := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	add := func(key, value string) {
-		front.Content = append(front.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
-	}
-	add("name", v.Slug)
-	add("description", v.Description)
-	if v.Tools != nil {
-		tools := slices.Clone(v.Tools)
-		if len(v.Skills) > 0 {
-			for _, extra := range []string{"mcp__" + mcpServer + "__get_skill", "mcp__" + mcpServer + "__search_skills"} {
-				if !slices.Contains(tools, extra) {
-					tools = append(tools, extra)
-				}
-			}
-		}
-		add("tools", strings.Join(tools, ", "))
-	}
-	if v.Model != "inherit" {
-		add("model", v.Model)
-	}
+// addScalar appends key: value (a string) to a mapping node.
+func addScalar(n *yaml.Node, key, value string) {
+	n.Content = append(n.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+}
+
+// assemble is the file: the encoded frontmatter, the skills block naming mcpServer, the body.
+func assemble(front *yaml.Node, v View, mcpServer, body string) (string, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)

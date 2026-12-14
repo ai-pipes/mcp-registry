@@ -47,12 +47,24 @@ func names(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestAgentsDir(t *testing.T) {
-	if got := AgentsDir("/w", "/h", false); got != filepath.Join("/w", ".claude", "agents") {
-		t.Fatalf("project: %s", got)
+func TestTargetDir(t *testing.T) {
+	claude, opencode := Targets[0], Targets[1]
+	if claude.ID != "claude-code" || opencode.ID != "opencode" || len(Targets) != 2 {
+		t.Fatalf("targets %+v", Targets)
 	}
-	if got := AgentsDir("/w", "/h", true); got != filepath.Join("/h", ".claude", "agents") {
-		t.Fatalf("global: %s", got)
+	for _, c := range []struct {
+		t      Target
+		global bool
+		want   string
+	}{
+		{claude, false, filepath.Join("/w", ".claude", "agents")},
+		{claude, true, filepath.Join("/h", ".claude", "agents")},
+		{opencode, false, filepath.Join("/w", ".opencode", "agents")},
+		{opencode, true, filepath.Join("/h", ".config", "opencode", "agents")},
+	} {
+		if got := c.t.Dir("/w", "/h", c.global); got != c.want {
+			t.Errorf("%s global=%v: %s", c.t.ID, c.global, got)
+		}
 	}
 }
 

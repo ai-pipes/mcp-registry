@@ -11,11 +11,13 @@ import (
 
 var subagentUpdateOpts = []opt{
 	{name: "global", short: 'g', kind: boolOpt},
+	{name: "agent", short: 'a', kind: multiOpt},
 	{name: "yes", kind: boolOpt},
 }
 
-// subagentUpdateCmd is `subagent update [<slug>...] [-g] [--yes]`: every installed subagent when
-// no slug is given; exit 1 when any failed or was held back.
+// subagentUpdateCmd is `subagent update [<slug>...] [-g] [-a <agent>]... [--yes]`: every installed
+// subagent of each target (Claude Code when no -a) when no slug is given; exit 1 when any failed or
+// was held back.
 func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	p, err := parseArgs(args, subagentUpdateOpts, 0, -1)
 	if err != nil {
@@ -24,20 +26,29 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 	if err := checkSubagentSlugs(p.positionals); err != nil {
 		return 0, err
 	}
-	s, err := openSubagentScope(env, p.bools["global"])
+	targets, err := selectSubagentTargets(p.multi["agent"], "", false)
 	if err != nil {
 		return 0, err
 	}
-	targets := p.positionals
-	if len(targets) == 0 {
-		targets = slices.Sorted(maps.Keys(s.manifest.Subagents))
+	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	if err != nil {
+		return 0, err
 	}
-	if len(targets) == 0 {
-		_, _ = fmt.Fprintln(env.Stdout, "no subagents installed")
-		return 0, nil
+	yes, ok := p.bools["yes"], true
+	for _, s := range scopes {
+		slugs := p.positionals
+		if len(slugs) == 0 {
+			slugs = slices.Sorted(maps.Keys(s.manifest.Subagents))
+		}
+		if len(slugs) == 0 {
+			_, _ = fmt.Fprintln(env.Stdout, "no subagents installed")
+			continue
+		}
+		ok = eachSubagent(ctx, env, slugs, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) }) && ok
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	yes := p.bools["yes"]
-	ok := eachSubagent(ctx, env, targets, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) })
 	return exitCode(ok), nil
 }
 

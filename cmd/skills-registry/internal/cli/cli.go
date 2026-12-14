@@ -11,14 +11,16 @@ import (
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
-const subagentUsage = `  subagent list [--folder <slug>] [--installed] [-g]
+const subagentUsage = `  subagent list [--folder <slug>] [--installed] [-g] [-a <agent>]
                                   list active subagents, or the installed ones with their state
-  subagent install <slug>... [--folder <slug>] [-g] [-a claude-code] [--mcp-server <name>] [--force] [--yes]
-                                  install subagents for Claude Code (.claude/agents)
-  subagent update [<slug>...] [-g] [--yes]
+  subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]... [--mcp-server <name>] [--force] [--yes]
+                                  install subagents for Claude Code (.claude/agents) or OpenCode (.opencode/agents)
+  subagent update [<slug>...] [-g] [-a <agent>]... [--yes]
                                   update installed subagents; --yes accepts changed tools
-  subagent uninstall <slug>... [--folder <slug>] [-g] [-a claude-code]
-                                  remove installed subagents`
+  subagent uninstall <slug>... [--folder <slug>] [-g] [-a <agent>]...
+                                  remove installed subagents
+
+  subagent <agent>: claude-code (the default) or opencode; '*' is both`
 
 const usageText = `usage: skills-registry <command> [options]
 

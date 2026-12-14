@@ -217,27 +217,43 @@ var claudeCode = []string{"-a", "claude-code"}
 
 func withA(args ...string) []string { return append(args, claudeCode...) }
 
-func TestSelectSubagentTarget(t *testing.T) {
+func TestSelectSubagentTargets(t *testing.T) {
 	home := t.TempDir()
+	ids := func(ts []subagent.Target) []string {
+		out := make([]string, len(ts))
+		for i, t := range ts {
+			out[i] = t.ID
+		}
+		return out
+	}
 	var ue *usage.Error
-	if err := selectSubagentTarget(nil, home); !errors.As(err, &ue) || ue.Msg != "no supported coding agent found; pass -a claude-code" {
+	if _, err := selectSubagentTargets(nil, home, true); !errors.As(err, &ue) || ue.Msg != "no supported coding agent found; pass -a claude-code or -a opencode" {
 		t.Fatalf("nothing detected: %v", err)
+	}
+	if got, err := selectSubagentTargets(nil, home, false); err != nil || !slices.Equal(ids(got), []string{"claude-code"}) {
+		t.Fatalf("no detection: %v %v", got, err)
 	}
 	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := selectSubagentTarget(nil, home); err != nil {
-		t.Fatalf("detected: %v", err)
+	if got, err := selectSubagentTargets(nil, home, true); err != nil || !slices.Equal(ids(got), []string{"claude-code"}) {
+		t.Fatalf("detected: %v %v", got, err)
 	}
-	for _, ids := range [][]string{{"claude-code"}, {"*"}, {"claude-code", "*"}} {
-		if err := selectSubagentTarget(ids, t.TempDir()); err != nil {
-			t.Fatalf("%v: %v", ids, err)
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"claude-code"}, []string{"claude-code"}},
+		{[]string{"opencode"}, []string{"opencode"}},
+		{[]string{"opencode", "claude-code", "opencode"}, []string{"opencode", "claude-code"}},
+		{[]string{"*"}, []string{"claude-code", "opencode"}},
+		{[]string{"claude-code", "*"}, []string{"claude-code", "opencode"}},
+	} {
+		if got, err := selectSubagentTargets(c.in, t.TempDir(), true); err != nil || !slices.Equal(ids(got), c.want) {
+			t.Fatalf("%v: %v %v", c.in, ids(got), err)
 		}
 	}
-	if err := selectSubagentTarget([]string{"cursor"}, home); !errors.As(err, &ue) || ue.Msg != "cursor does not support subagents (supported: claude-code)" {
+	if _, err := selectSubagentTargets([]string{"cursor"}, home, true); !errors.As(err, &ue) || ue.Msg != "cursor does not support subagents (supported: claude-code, opencode)" {
 		t.Fatalf("cursor: %v", err)
 	}
-	err := selectSubagentTarget([]string{"nope"}, home)
+	_, err := selectSubagentTargets([]string{"nope"}, home, true)
 	if !errors.As(err, &ue) || !strings.HasPrefix(ue.Msg, `unknown agent "nope"; known: claude-code, codex, cursor,`) {
 		t.Fatalf("nope: %v", err)
 	}
@@ -602,7 +618,7 @@ func TestSubagentInstallUsageErrorsBeforeAnyRequest(t *testing.T) {
 	if code := h.run("install"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: missing argument\n") {
 		t.Fatalf("missing: exit %d, %q", code, h.stderr)
 	}
-	if code := h.run("install", "devops", "-a", "cursor"); code != 2 || !strings.Contains(h.stderr.String(), "cursor does not support subagents (supported: claude-code)") {
+	if code := h.run("install", "devops", "-a", "cursor"); code != 2 || !strings.Contains(h.stderr.String(), "cursor does not support subagents (supported: claude-code, opencode)") {
 		t.Fatalf("cursor: exit %d, %q", code, h.stderr)
 	}
 	if len(h.reg.Requests()) != 0 {
@@ -612,7 +628,7 @@ func TestSubagentInstallUsageErrorsBeforeAnyRequest(t *testing.T) {
 
 func TestSubagentInstallDetectsClaudeCode(t *testing.T) {
 	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops")})
-	if code := h.run("install", "devops"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: no supported coding agent found; pass -a claude-code\n") {
+	if code := h.run("install", "devops"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: no supported coding agent found; pass -a claude-code or -a opencode\n") {
 		t.Fatalf("exit %d, %q", code, h.stderr)
 	}
 	if err := os.Mkdir(filepath.Join(h.env.Home, ".claude"), 0o750); err != nil {

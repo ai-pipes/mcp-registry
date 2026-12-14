@@ -14,13 +14,14 @@ import (
 
 var subagentListOpts = []opt{
 	{name: "global", short: 'g', kind: boolOpt},
+	{name: "agent", short: 'a', kind: multiOpt},
 	{name: "folder", kind: stringOpt},
 	{name: "installed", kind: boolOpt},
 }
 
 // subagentListCmd is `subagent list [--folder <slug>]`: the active subagents,
 // <slug>\tv<version>\t<folder>\t<description> ("-" while nothing is published, C12). With
-// `--installed [-g]`: <slug>\tv<installed>\t<latest>\t<state> for what is installed here, the state
+// `--installed [-g] [-a <agent>]` (one agent, Claude Code by default): <slug>\tv<installed>\t<latest>\t<state> for what is installed here, the state
 // ok, modified (the file is not ours), deleted (no file), archived or missing (gone from the
 // registry); latest is "-" when the registry has no published version of it, "↑" marks a newer one.
 func subagentListCmd(ctx context.Context, args []string, env *Env) (int, error) {
@@ -29,6 +30,10 @@ func subagentListCmd(ctx context.Context, args []string, env *Env) (int, error) 
 		return 0, err
 	}
 	folder, byFolder := p.strings["folder"]
+	ids := p.multi["agent"]
+	if len(ids) > 0 && !p.bools["installed"] {
+		return 0, usage.Errorf("-a needs --installed")
+	}
 	if !p.bools["installed"] {
 		c, err := requireConnection(env)
 		if err != nil {
@@ -44,10 +49,18 @@ func subagentListCmd(ctx context.Context, args []string, env *Env) (int, error) 
 	if byFolder {
 		return 0, usage.Errorf("--folder cannot be combined with --installed")
 	}
-	s, err := openSubagentScope(env, p.bools["global"])
+	targets, err := selectSubagentTargets(ids, "", false)
 	if err != nil {
 		return 0, err
 	}
+	if len(targets) > 1 {
+		return 0, usage.Errorf("list --installed takes one agent")
+	}
+	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	if err != nil {
+		return 0, err
+	}
+	s := scopes[0]
 	list, err := s.client.List(ctx, registry.KindSubagent, registry.ListQuery{Status: "all"})
 	if err != nil {
 		return 0, err

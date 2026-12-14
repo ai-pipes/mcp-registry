@@ -1,5 +1,6 @@
-// Package subagent renders a registry subagent as Claude Code's .claude/agents/<slug>.md and keeps
-// the ownership manifest of an agents directory (spec 2026-10-31-subagents-design.md §11).
+// Package subagent renders a registry subagent as Claude Code's .claude/agents/<slug>.md or
+// OpenCode's .opencode/agents/<slug>.md and keeps the ownership manifest of an agents directory
+// (spec 2026-10-31-subagents-design.md §11).
 package subagent
 
 import (

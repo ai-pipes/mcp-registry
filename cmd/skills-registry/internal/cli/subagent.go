@@ -19,9 +19,6 @@ import (
 // registry's MCP server under; used when neither --mcp-server nor a recorded name gives one.
 const defaultMCPServer = "mcp-registry"
 
-// subagentTarget is the only coding agent subagents are installed for.
-const subagentTarget = "claude-code"
-
 // subagentCommands are the subagent subcommands by name.
 var subagentCommands = map[string]command{
 	"list":      subagentListCmd,
@@ -47,29 +44,44 @@ func subagentCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	return run(ctx, args[1:], env)
 }
 
-// selectSubagentTarget checks -a for the subagent commands: only Claude Code (or "*") supports
-// subagents; none given needs Claude Code detected (~/.claude). Anything else is a usage error.
-func selectSubagentTarget(ids []string, home string) error {
-	if len(ids) == 0 {
-		if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
-			return nil
-		}
-		return usage.Errorf("no supported coding agent found; pass -a %s", subagentTarget)
+// selectSubagentTargets resolves -a for the subagent commands: the targets in order without
+// repeats, "*" all of them. None given is Claude Code, which detect requires to be installed
+// (~/.claude). An agent without subagent support, or an unknown one, is a usage error.
+func selectSubagentTargets(ids []string, home string, detect bool) ([]subagent.Target, error) {
+	supported := make([]string, len(subagent.Targets))
+	for i, t := range subagent.Targets {
+		supported[i] = t.ID
 	}
+	if len(ids) == 0 {
+		if detect {
+			if _, err := os.Stat(filepath.Join(home, ".claude")); err != nil {
+				return nil, usage.Errorf("no supported coding agent found; pass -a %s", strings.Join(supported, " or -a "))
+			}
+		}
+		return subagent.Targets[:1], nil
+	}
+	if slices.Contains(ids, "*") {
+		return slices.Clone(subagent.Targets), nil
+	}
+	var picked []subagent.Target
 	for _, id := range ids {
-		if id == subagentTarget || id == "*" {
+		i := slices.IndexFunc(subagent.Targets, func(t subagent.Target) bool { return t.ID == id })
+		if i >= 0 {
+			if !slices.ContainsFunc(picked, func(t subagent.Target) bool { return t.ID == id }) {
+				picked = append(picked, subagent.Targets[i])
+			}
 			continue
 		}
 		if !slices.ContainsFunc(install.Agents, func(a install.Agent) bool { return a.ID == id }) {
 			known := make([]string, len(install.Agents))
-			for i, a := range install.Agents {
-				known[i] = a.ID
+			for j, a := range install.Agents {
+				known[j] = a.ID
 			}
-			return usage.Errorf("unknown agent %q; known: %s", id, strings.Join(known, ", "))
+			return nil, usage.Errorf("unknown agent %q; known: %s", id, strings.Join(known, ", "))
 		}
-		return usage.Errorf("%s does not support subagents (supported: %s)", id, subagentTarget)
+		return nil, usage.Errorf("%s does not support subagents (supported: %s)", id, strings.Join(supported, ", "))
 	}
-	return nil
+	return picked, nil
 }
 
 // checkSubagentSlugs refuses a positional that is not a subagent slug: a usage error.
@@ -82,19 +94,20 @@ func checkSubagentSlugs(slugs []string) error {
 	return nil
 }
 
-// subagentScope is what every subagent command works on: one agents directory, its ownership
-// manifest (kept in step with the files) and the registry.
+// subagentScope is what every subagent command works on: one target's agents directory, its
+// ownership manifest (kept in step with the files) and the registry.
 type subagentScope struct {
 	env      *Env
 	client   *registry.Client
 	server   string // the connection URL without trailing slashes (C8)
+	target   subagent.Target
 	dir      string
 	manifest subagent.Manifest
 }
 
-// openSubagentScope connects and reads the manifest of the project's (or, global, home's) agents
-// directory; an invalid manifest fails before any request.
-func openSubagentScope(env *Env, global bool) (*subagentScope, error) {
+// openSubagentScopes connects and reads the manifest of each target's agents directory in the
+// project (or, global, home); an invalid manifest fails before any request.
+func openSubagentScopes(env *Env, global bool, targets []subagent.Target) ([]*subagentScope, error) {
 	home, err := env.homeDir()
 	if err != nil {
 		return nil, err
@@ -109,12 +122,17 @@ func openSubagentScope(env *Env, global bool) (*subagentScope, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := subagent.AgentsDir(cwd, home, global)
-	m, err := subagent.ReadManifest(dir)
-	if err != nil {
-		return nil, err
+	client, server := env.client(c), strings.TrimRight(c.URL, "/")
+	scopes := make([]*subagentScope, 0, len(targets))
+	for _, t := range targets {
+		dir := t.Dir(cwd, home, global)
+		m, err := subagent.ReadManifest(dir)
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, &subagentScope{env: env, client: client, server: server, target: t, dir: dir, manifest: m})
 	}
-	return &subagentScope{env: env, client: env.client(c), server: strings.TrimRight(c.URL, "/"), dir: dir, manifest: m}, nil
+	return scopes, nil
 }
 
 // path is <dir>/<slug>.md.
@@ -135,7 +153,7 @@ func (s *subagentScope) get(ctx context.Context, slug string) (*registry.Artifac
 
 // write renders view for mcpServer, writes it and records it in the manifest: the rendered text.
 func (s *subagentScope) write(slug string, view subagent.View, mcpServer string) (string, error) {
-	text, err := subagent.Render(view, mcpServer)
+	text, err := s.target.Render(view, mcpServer)
 	if err != nil {
 		return "", err
 	}
