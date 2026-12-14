@@ -53,8 +53,8 @@ func TestRenderOpenCodeRestrictedTools(t *testing.T) {
 		"  question: deny",
 		"  '*_*': deny",
 		"  github_create_pull_request: ask",
-		"  mcp-registry_get_skill: ask",
-		"  mcp-registry_search_skills: ask",
+		"  mcp-registry_get_skill: allow",
+		"  mcp-registry_search_skills: allow",
 		"---",
 		"Before starting, load each of these skills with the `get_skill` tool of the `mcp-registry` MCP server and follow them: `release-runbook`, `docker-conventions`.",
 		"If a skill cannot be loaded, stop and report it instead of improvising.",
@@ -117,17 +117,14 @@ func TestRenderOpenCodeKeepsAHostileDescriptionOneScalar(t *testing.T) {
 	}
 }
 
-// TestRenderOpenCodeNeverAllows: a restricted subagent only narrows what OpenCode's own rules
-// give (a listed tool is left to the user's rules or asked for), never approves without asking.
-func TestRenderOpenCodeNeverAllows(t *testing.T) {
+// TestRenderOpenCodeAllowsOnlyTheSkillTools: a restricted subagent only narrows what OpenCode's
+// own rules give (a listed tool is left to the user's rules or asked for); only the skill tools
+// are allowed, and only when the subagent has skills.
+func TestRenderOpenCodeAllowsOnlyTheSkillTools(t *testing.T) {
 	v := testView()
 	v.Tools = []string{"Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "TodoWrite", "Skill", "mcp__a__b"}
-	out := renderOpenCode(t, v, "skills")
-	if strings.Contains(out, "allow") {
-		t.Fatalf("allow rendered: %q", out)
-	}
-	perm, _ := frontmatterOf(t, out)["permission"].(map[string]any)
-	want := map[string]any{"lsp": "deny", "question": "deny", "*_*": "deny", "a_b": "ask", "skills_get_skill": "ask", "skills_search_skills": "ask"}
+	perm, _ := frontmatterOf(t, renderOpenCode(t, v, "skills"))["permission"].(map[string]any)
+	want := map[string]any{"lsp": "deny", "question": "deny", "*_*": "deny", "a_b": "ask", "skills_get_skill": "allow", "skills_search_skills": "allow"}
 	if len(perm) != len(want) {
 		t.Fatalf("permission %v", perm)
 	}
@@ -135,6 +132,12 @@ func TestRenderOpenCodeNeverAllows(t *testing.T) {
 		if perm[k] != a {
 			t.Fatalf("permission %v", perm)
 		}
+	}
+	// Without skills, a listed get_skill is a user-listed MCP tool: ask.
+	v.Skills, v.Tools = nil, []string{"Read", "mcp__skills__get_skill"}
+	perm, _ = frontmatterOf(t, renderOpenCode(t, v, "skills"))["permission"].(map[string]any)
+	if perm["skills_get_skill"] != "ask" || perm["skills_search_skills"] != nil {
+		t.Fatalf("no skills: permission %v", perm)
 	}
 }
 

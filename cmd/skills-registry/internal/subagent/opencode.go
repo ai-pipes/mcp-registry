@@ -81,8 +81,10 @@ func OpenCodeTools(v View, mcpServer string) ([]string, error) {
 // permission prompts still apply, while an OpenCode agent's "allow" would approve without asking
 // (an agent's rules come after the user's, the last matching one wins). So the built-in keys the
 // subagent does not list are denied by name and the listed ones are left out (the user's rules
-// decide); every MCP tool is denied with openCodeMCPTools and the listed ones (and, with skills,
-// the MCP server's get_skill and search_skills) are put back as "ask", never "allow".
+// decide); every MCP tool is denied with openCodeMCPTools and the listed ones are put back as
+// "ask". The one exception, with skills: the MCP server's get_skill and search_skills are "allow",
+// so that loading the subagent's skills never prompts (or blocks a headless run); they only read
+// skills the token may already see.
 func RenderOpenCode(v View, mcpServer string) (string, error) {
 	body, err := prepare(v, mcpServer)
 	if err != nil {
@@ -103,8 +105,13 @@ func RenderOpenCode(v View, mcpServer string) (string, error) {
 			}
 		}
 		addScalar(perm, openCodeMCPTools, "deny")
+		skillTools := []string{mcpServer + "_get_skill", mcpServer + "_search_skills"}
 		for _, k := range keys {
-			if !slices.Contains(openCodeBuiltins, k) {
+			switch {
+			case slices.Contains(openCodeBuiltins, k):
+			case len(v.Skills) > 0 && slices.Contains(skillTools, k):
+				addScalar(perm, k, "allow")
+			default:
 				addScalar(perm, k, "ask")
 			}
 		}
