@@ -154,6 +154,10 @@ type Deps struct {
 	Clock kernel.Clock
 	// MinSimilarity is the cosine floor of vector candidates (SEARCH_MIN_SIMILARITY).
 	MinSimilarity float64
+	// Parallelism is how many passages one indexing run embeds at once: the tools of one server
+	// (IndexTools, IndexToolRefs, ReindexAll per server) and the artifacts of ReindexArtifacts.
+	// Below 1 means 1, one after another. The composition passes EMBED_CONCURRENCY.
+	Parallelism int
 }
 
 func (d Deps) clock() kernel.Clock {

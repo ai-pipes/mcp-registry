@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	searchinfra "github.com/ai-pipes/mcp-registry/internal/modules/search/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/infra/onnx"
@@ -47,14 +48,21 @@ type embedderHandle struct {
 }
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
-// from MODEL_DIR, the library at the image's fixed path; `openai-compatible` is the HTTP adapter at
-// EMBEDDER_URL. Building one loads nothing (the CLI builds every module for every command).
-func embedderFor(cfg config.Config) embedderHandle {
+// from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
+// once and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// Building one loads nothing (the CLI builds every module for every command).
+func embedderFor(cfg config.Config, m kernel.Metrics) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
 		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
 	}
-	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir})
+	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, OnWait: embedWaitReporter(m)})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
+}
+
+// embedWaitReporter is the local embedder's OnWait: mcp_registry_embed_wait_seconds by lane.
+func embedWaitReporter(m kernel.Metrics) func(lane string, d time.Duration) {
+	m = kernel.MetricsOr(m)
+	return func(lane string, d time.Duration) { m.EmbedWait(lane, d) }
 }
 
 // searchWiring is the search module built from the runtime. Building it makes no request and
@@ -68,7 +76,7 @@ type searchWiring struct {
 }
 
 func newSearchWiring(rt Runtime, cat catalogWiring, art artifactsWiring) searchWiring {
-	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config), cat.service, art.service)
+	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics), cat.service, art.service)
 }
 
 // searchWiringOver builds the module over the given index, embedder, catalog and artifacts (tests
@@ -79,6 +87,7 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 		service: search.New(search.Deps{
 			Index: index, Embedder: emb.Embedder, Tools: tools, Artifacts: arts,
 			Clock: rt.Clock, Logger: rt.Logger, MinSimilarity: rt.Config.SearchMinSimilarity,
+			Parallelism: rt.Config.EmbedConcurrency,
 		}),
 	}
 }
@@ -90,6 +99,7 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 func (w searchWiring) module() Module {
 	m := Module{
 		Handlers: map[string]outbox.Handler{},
+		EventKey: search.EventKey,
 		Sweeps:   []outbox.Sweep{{Every: embedSweepEvery, Run: w.sweep}},
 		Commands: []CLICommand{w.reindexCommand()},
 	}

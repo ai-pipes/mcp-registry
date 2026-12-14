@@ -47,6 +47,13 @@ type WorkerOptions struct {
 	// Leading reports whether this replica leads (internal/platform/leader): the Sweep runs only
 	// while it does, deliveries always. Nil means always leading.
 	Leading func() bool
+	// Concurrency is the most events of one batch delivered at once; below 1 means 1 (one after
+	// another, as before). Events of one Key are always delivered one after another in id order.
+	Concurrency int
+	// Key names the aggregate an event belongs to (for example a server or an artifact): events of
+	// different keys may be delivered at once, events of one key never are. Events whose key is ""
+	// share one key. Nil gives every event the same key, so a batch is delivered in id order.
+	Key func(typ string, payload map[string]any) string
 }
 
 // clock holds the time seams of the worker; tests replace them. A zero outcomeTimeout means
@@ -73,8 +80,9 @@ type handlerPanic struct{ frames []string }
 
 func (handlerPanic) Error() string { return "handler panicked" }
 
-// StartWorker polls the outbox every Interval (first pass at once) and delivers events to
-// handlers one at a time, in id order. A failing handler leaves the row for retry with backoff
+// StartWorker polls the outbox every Interval (first pass at once; a pass that claimed a full batch
+// is followed by the next at once) and delivers events to handlers, in id order within each Key and
+// up to Concurrency keys at once (one at a time, in id order, by default). A failing handler leaves the row for retry with backoff
 // (the last attempt logs an error); an event without a handler is marked processed. stop cancels
 // the context handed to handlers, waits for the delivery in flight and returns; nothing is
 // delivered after it returns nil. If ctx ends first stop returns ctx.Err(). Safe to call twice.
@@ -121,8 +129,11 @@ type worker struct {
 
 func (w *worker) loop(ctx context.Context) {
 	for {
-		w.tick(ctx)
+		full := w.tick(ctx)
 		w.maybeSweep(ctx)
+		if full && ctx.Err() == nil {
+			continue // a backlog: claim the next batch without waiting
+		}
 		ch, stopTimer := w.clk.newTimer(w.o.Interval)
 		select {
 		case <-ch:
@@ -136,25 +147,82 @@ func (w *worker) loop(ctx context.Context) {
 	}
 }
 
-func (w *worker) tick(ctx context.Context) {
+// tick claims one batch and delivers it; it reports whether the batch was full (more may wait).
+func (w *worker) tick(ctx context.Context) bool {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	rows, err := claim(ctx, w.o.Pool, batchSize)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
 		}
+		return false
+	}
+	// Events of one aggregate (Key) are applied in order, one after another; different aggregates
+	// may run at once, up to Concurrency.
+	eachGroup(ctx, partition(rows, w.o.Key), w.o.Concurrency, func(ctx context.Context, group []row) {
+		for i, r := range group {
+			if ctx.Err() != nil {
+				w.release(ctx, group[i:]...)
+				return
+			}
+			w.deliver(ctx, r)
+		}
+	})
+	return len(rows) == batchSize
+}
+
+// partition splits rows (in id order) into groups of one key each, every group in id order and
+// the groups ordered by their first row. Rows whose key is "" share a group; a nil key puts every
+// row in one group.
+func partition(rows []row, key func(typ string, payload map[string]any) string) [][]row {
+	if len(rows) == 0 {
+		return nil
+	}
+	if key == nil {
+		return [][]row{rows}
+	}
+	var groups [][]row
+	index := map[string]int{}
+	for _, r := range rows {
+		k := key(r.typ, r.payload)
+		i, ok := index[k]
+		if !ok {
+			i = len(groups)
+			index[k] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], r)
+	}
+	return groups
+}
+
+// eachGroup runs fn for every group, at most n at once (below 1 means 1), the groups started in
+// their order, and returns when every fn returned. fn is called for every group even after ctx
+// ended, so it can give back the rows it will not deliver.
+func eachGroup(ctx context.Context, groups [][]row, n int, fn func(ctx context.Context, group []row)) {
+	n = max(n, 1)
+	if n == 1 || len(groups) <= 1 {
+		for _, g := range groups {
+			fn(ctx, g)
+		}
 		return
 	}
-	// Sequential: events of one aggregate are applied in order, and each handler is short.
-	for i, r := range rows {
-		if ctx.Err() != nil {
-			w.release(ctx, rows[i:]...)
-			return
-		}
-		w.deliver(ctx, r)
+	next := make(chan []row)
+	var wg sync.WaitGroup
+	for range min(n, len(groups)) {
+		wg.Go(func() {
+			for g := range next {
+				fn(ctx, g)
+			}
+		})
 	}
+	for _, g := range groups {
+		next <- g
+	}
+	close(next)
+	wg.Wait()
 }
 
 // release gives back rows this worker claimed but did not deliver; see release in outbox.go.

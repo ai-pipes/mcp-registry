@@ -151,7 +151,7 @@ func Run(ctx context.Context, o Options) int {
 		// The election stops and the lease is given up as in a shutdown.
 		return stopBeforeServing(ctx, logger, pool, []func(context.Context) error{releasingAfter(release, stopElection)}, asm.closers)
 	}
-	stopWorker := startOutbox(logger, pool, asm.handlers, asm.sweep, elector.IsLeader)
+	stopWorker := startOutbox(logger, pool, asm, cfg.EmbedConcurrency, elector.IsLeader)
 	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 
 	ln := o.listener
@@ -257,18 +257,24 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 // before the handlers exist, or it would consume the pending catalog events for good. The merged
 // sweep (nil when no module has one) runs from the worker's loop, so without handlers it does not
 // run either. assemble has already checked that the table covers every emitted event type.
-func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, handlers map[string]outbox.Handler, sweep *outbox.Sweep, leading func() bool) func(context.Context) error {
+// Events of one aggregate (the handling module's EventKey) are delivered in order; up to
+// concurrency aggregates at once (EMBED_CONCURRENCY: indexing is what the handlers spend their
+// time on, and the embedder bounds it again).
+func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
+	handlers, sweep := asm.handlers, asm.sweep
 	if len(handlers) == 0 {
 		logger.Info(msgNoOutboxWorker)
 		return func(context.Context) error { return nil }
 	}
 	return outbox.StartWorker(outbox.WorkerOptions{
-		Pool:     pool,
-		Handlers: handlers,
-		Interval: outboxInterval,
-		Logger:   logger,
-		Sweep:    sweep,
-		Leading:  leading,
+		Pool:        pool,
+		Handlers:    handlers,
+		Interval:    outboxInterval,
+		Logger:      logger,
+		Sweep:       sweep,
+		Leading:     leading,
+		Concurrency: concurrency,
+		Key:         asm.eventKey,
 	})
 }
 

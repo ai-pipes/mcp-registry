@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
@@ -76,38 +77,46 @@ func indexTools(ctx context.Context, d Deps, server string, refs []string, only 
 		}
 	}
 
-	// One passage per embedder call, sequentially (the q8 model's activation scale is per run, so
-	// a vector would shift with its batch mates). After the first failure the remaining tools are
-	// written through UpsertEmbedFailed and the embedder is not called again.
-	var failure error
 	docs := make([]Document, 0, len(wanted))
 	for _, t := range wanted {
 		body, err := domain.SchemaText(t.InputSchema)
 		if err != nil {
 			return fmt.Errorf("search: input schema of %q is not JSON: %w", t.Ref, err)
 		}
-		doc := Document{Ref: t.Ref, Server: server, Title: t.Title, Description: t.Description, Body: body}
-		if failure == nil {
-			passage := domain.BuildPassage(domain.PassageSource{
-				ServerName: serverName, ServerDescription: serverDescription,
-				ToolName: t.Name, Title: deref(t.Title), Description: t.Description,
-			})
-			vec, err := d.Embedder.EmbedPassage(ctx, passage)
-			if err == nil && len(vec) != Dimensions {
-				err = ErrBadDimensions
-			}
-			if err != nil {
-				// A cancelled run writes nothing: stop.
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				failure = err
-			} else {
-				doc.Embedding = vec
-			}
-		}
-		docs = append(docs, doc)
+		docs = append(docs, Document{Ref: t.Ref, Server: server, Title: t.Title, Description: t.Description, Body: body})
 	}
+	// One passage per embedder call (the q8 model's activation scale is per run, so a vector would
+	// shift with its batch mates), up to Deps.Parallelism calls at once, started in tool order.
+	// After the first failure no further call starts and the tools without a vector are written
+	// through UpsertEmbedFailed; the error returned is the first failing tool's in order (every
+	// tool before it was embedded), as in a sequential run.
+	errs := make([]error, len(wanted))
+	var failed, cancelled atomic.Bool
+	forEach(len(wanted), d.workers(), func() bool { return failed.Load() }, func(i int) {
+		t := wanted[i]
+		passage := domain.BuildPassage(domain.PassageSource{
+			ServerName: serverName, ServerDescription: serverDescription,
+			ToolName: t.Name, Title: deref(t.Title), Description: t.Description,
+		})
+		vec, err := d.Embedder.EmbedPassage(ctx, passage)
+		if err == nil && len(vec) != Dimensions {
+			err = ErrBadDimensions
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				cancelled.Store(true)
+			}
+			errs[i] = err
+			failed.Store(true)
+			return
+		}
+		docs[i].Embedding = vec
+	})
+	// A cancelled run writes nothing.
+	if cancelled.Load() {
+		return ctx.Err()
+	}
+	failure := firstError(errs)
 	// Nothing is written while embedding: every upsert follows the last embedder call.
 	for _, doc := range docs {
 		var err error

@@ -89,3 +89,26 @@ func EventHandlers(d Deps) map[string]EventHandler {
 		},
 	}
 }
+
+// EventKey names the aggregate an event of EventHandlers belongs to, for the outbox worker, which
+// delivers the events of one key one after another in id order and those of different keys at
+// once: "server:<slug>" for the catalog events (every handler of a server's events reads and
+// writes that server's documents only), "artifact:<id>" for the artifact events that index (each
+// touches that artifact's document only). Any other event (a malformed payload, the artifact
+// events that change no row, an unknown type) has the empty key: those share one ordered lane.
+//
+// Ordering one key matters because a handler reads the source's current state and then writes:
+// two handlers of one artifact running at once could write the older read last.
+func EventKey(typ string, payload map[string]any) string {
+	switch typ {
+	case catalog.EventToolsChanged, catalog.EventToolsRemoved, catalog.EventServerChanged:
+		if server, ok := payload["server"].(string); ok {
+			return "server:" + server
+		}
+	case artifacts.EventVersionPublished, artifacts.EventArchived, artifacts.EventUnarchived, artifacts.EventMoved:
+		if id, ok := payload["artifactId"].(string); ok && id != "" {
+			return "artifact:" + id
+		}
+	}
+	return ""
+}
