@@ -521,3 +521,69 @@ func TestImportSkillsRegistryRefusesWhatIsMissing(t *testing.T) {
 		t.Fatalf("%d refused artifact(s) stored", n)
 	}
 }
+
+// A source folder merged into a folder archived here cannot take an active artifact: the dry run
+// says so as the real run does.
+func TestImportSkillsRegistryRefusesAnActiveArtifactInAnArchivedFolder(t *testing.T) {
+	e := newImportEnv(t)
+	ctx := context.Background()
+	art := e.artifacts()
+	if _, err := artapp.CreateFolder(ctx, art.deps, artapp.CreateFolderCommand{Principal: e.importAdmin, Slug: "devops", Name: "Ops here", Description: "ours"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := artapp.ArchiveFolder(ctx, art.deps, artapp.FolderCommand{Principal: e.importAdmin, Slug: "devops"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--dry-run"}, {}} {
+		r := e.importRun(args...)
+		if r.code != 1 || r.stderr != "error: 1 item(s) refused or differ\n" {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		for _, want := range []string{
+			"folder devops: merged into the existing folder, which is archived\n",
+			`skill deploy: refused: archived: folder "devops" is archived` + "\n",
+			"; 1 refused\n",
+		} {
+			if !strings.Contains(r.stdout, want) {
+				t.Errorf("%v: stdout lacks %q:\n%s", args, want, r.stdout)
+			}
+		}
+	}
+	if n := e.count(`select count(*)::int from artifacts.artifacts where id = $1`, tsDeployID); n != 0 {
+		t.Fatal("deploy was stored")
+	}
+}
+
+// What the source stored next to a version must agree with it: the current version is the last
+// one, and the columns it derived from the entry file are what its rules derive here.
+func TestImportSkillsRegistryRefusesAnInconsistentSource(t *testing.T) {
+	e := newImportEnv(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`update catalog.skills set current_version = 2 where id = '` + tsDeployID + `'`,
+		`update catalog.skill_versions set description = 'tampered' where skill_id = '` + tsLegacyID + `' and number = 1`,
+		`update catalog.subagent_versions set tools = '{Read}' where subagent_id = '` + tsReviewerID + `' and number = 2`,
+	} {
+		if _, err := e.src.Exec(ctx, q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	for _, args := range [][]string{{"--dry-run"}, {}} {
+		r := e.importRun(args...)
+		if r.code != 1 || r.stderr != "error: 3 item(s) refused or differ\n" {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		for _, want := range []string{
+			"skill deploy: refused: invalid_import: current version 2 is not the last version 3\n",
+			"skill legacy: refused: invalid_import: version 1: the stored description does not match SKILL.md\n",
+			"subagent reviewer: refused: invalid_import: version 2: the stored tools do not match SUBAGENT.md\n",
+		} {
+			if !strings.Contains(r.stdout, want) {
+				t.Errorf("%v: stdout lacks %q:\n%s", args, want, r.stdout)
+			}
+		}
+	}
+	if n := e.count(`select count(*)::int from artifacts.artifacts`); n != 0 {
+		t.Fatalf("%d artifact(s) stored", n)
+	}
+}

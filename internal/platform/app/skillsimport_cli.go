@@ -170,7 +170,8 @@ func (r *importTally) verb() string {
 }
 
 // folderLine is the line of a folder import. sourceArchived is the source folder's status: a merge
-// into a folder archived here says so unless the source folder is archived too.
+// into a folder archived here says so unless the source folder is archived too. A stored folder
+// whose fields differ names them (information only: not counted, the exit code is unchanged).
 func (r *importTally) folderLine(slug string, res artifacts.FolderImportResult, sourceArchived bool) string {
 	text := ""
 	switch res.Outcome {
@@ -179,6 +180,9 @@ func (r *importTally) folderLine(slug string, res artifacts.FolderImportResult, 
 		text = r.verb()
 	case artifacts.FolderExists:
 		text = "exists"
+		if len(res.Differences) > 0 {
+			text += " (differs: " + strings.Join(res.Differences, ", ") + ")"
+		}
 	case artifacts.FolderMerged:
 		text = "merged into the existing folder"
 		if res.Status == artifacts.FolderArchived && !sourceArchived {
@@ -379,6 +383,9 @@ func (r *importRun) artifact(ctx context.Context, kind artifacts.Kind, a tsArtif
 		out(r.cio, r.tally.refusedLine(label, err))
 		return nil
 	}
+	if err := checkCurrentVersion(a); err != nil {
+		return refuse(err)
+	}
 	folder, ok := r.folders[a.FolderID]
 	if !ok {
 		return refuse(kernel.NewDomainError(artifacts.CodeInvalidImport, fmt.Sprintf("folder %s was not imported", r.folderSlug(a.FolderID))))
@@ -407,8 +414,7 @@ func (r *importRun) artifact(ctx context.Context, kind artifacts.Kind, a tsArtif
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, DryRun: r.dryRun,
 	}
 	if folder.pending {
-		status := folder.status
-		cmd.PendingFolder = &status
+		cmd.PendingFolder = &artifacts.PendingFolder{Slug: r.folderSlug(a.FolderID), Status: folder.status}
 	}
 	if s := a.Source; s != nil {
 		cmd.Source = &artifacts.Source{SourceRef: artifacts.SourceRef{Host: s.Host, Repo: s.Repo, Path: s.Path, Ref: s.Ref}, SyncedVersion: s.SyncedVersion}
@@ -417,7 +423,7 @@ func (r *importRun) artifact(ctx context.Context, kind artifacts.Kind, a tsArtif
 		authorID, recorded := r.matcher.Author(v.AuthorID)
 		iv := artifacts.ImportVersion{
 			Number: v.Number, AuthorID: authorID, RecordedAuthor: recorded, Message: v.Message,
-			RestoredFrom: v.RestoredFrom, SourceCommit: v.SourceCommit, CreatedAt: v.CreatedAt,
+			RestoredFrom: v.RestoredFrom, SourceCommit: v.SourceCommit, CreatedAt: v.CreatedAt, Derived: &v.Derived,
 		}
 		for _, f := range v.Files {
 			iv.Files = append(iv.Files, artifacts.ImportFile{Path: f.Path, Bytes: blobs[f.SHA256], SHA256: f.SHA256})
@@ -446,4 +452,14 @@ func (r *importRun) folderSlug(id string) string {
 
 func (r *importRun) sourceFolderArchived(id string) bool {
 	return r.sources[id].Status == string(artifacts.FolderArchived)
+}
+
+// checkCurrentVersion refuses an artifact whose current version is not its last version (the
+// number of its versions: the import numbers them 1..n and makes the last one current).
+func checkCurrentVersion(a tsArtifact) error {
+	if a.CurrentVersion != len(a.Versions) {
+		return kernel.NewDomainError(artifacts.CodeInvalidImport,
+			fmt.Sprintf("current version %d is not the last version %d", a.CurrentVersion, len(a.Versions)))
+	}
+	return nil
 }

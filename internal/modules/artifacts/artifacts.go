@@ -115,6 +115,10 @@ type (
 	ImportFile = app.ImportFile
 	// ImportVersion is one published version as the source stored it.
 	ImportVersion = app.ImportVersion
+	// ImportDerived is what the source stored as derived from a version's entry file.
+	ImportDerived = app.ImportDerived
+	// PendingFolder is a folder a dry-run folder import reported imported (not stored).
+	PendingFolder = app.PendingFolder
 	// ImportArtifactCommand imports an artifact with its whole history.
 	ImportArtifactCommand = app.ImportArtifactCommand
 	// ImportOutcome is what an artifact import did.

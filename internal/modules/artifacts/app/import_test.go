@@ -401,13 +401,37 @@ func TestImportIntoAnArchivedFolderSaysSo(t *testing.T) {
 	f.PullEvents()
 	active := e.addFolder(t, "ops", nil)
 
-	res, err := app.ImportArtifact(ctx, e.deps, importSkill("deploy", f.ID(), 1))
+	// An active artifact is refused in an archived folder, as the store refuses it: a dry run too.
+	for _, dry := range []bool{true, false} {
+		cmd := importSkill("deploy", f.ID(), 1)
+		cmd.DryRun = dry
+		_, err := app.ImportArtifact(ctx, e.deps, cmd)
+		if err == nil || code(t, err) != domain.CodeArchived || err.Error() != `folder "old" is archived` {
+			t.Fatalf("active, dry %v: err %v", dry, err)
+		}
+	}
+	if len(e.artifacts.imports) != 0 {
+		t.Fatal("stored")
+	}
+	archived := func() app.ImportArtifactCommand {
+		cmd := importSkill("deploy", f.ID(), 1)
+		cmd.Status = domain.StatusArchived
+		return cmd
+	}
+	res, err := app.ImportArtifact(ctx, e.deps, archived())
 	if err != nil || res.Outcome != app.ImportImported || !res.FolderArchived {
 		t.Fatalf("archived: %+v %v", res, err)
 	}
-	res, err = app.ImportArtifact(ctx, e.deps, importSkill("deploy", f.ID(), 1))
+	res, err = app.ImportArtifact(ctx, e.deps, archived())
 	if err != nil || res.Outcome != app.ImportUnchanged || !res.FolderArchived {
 		t.Fatalf("again: %+v %v", res, err)
+	}
+	// A pending (dry-run) archived folder refuses an active artifact too.
+	fresh := importSkill("fresh", "f-pending", 1)
+	fresh.DryRun, fresh.PendingFolder = true, &app.PendingFolder{Slug: "gone", Status: domain.FolderArchived}
+	if _, err := app.ImportArtifact(ctx, e.deps, fresh); err == nil || code(t, err) != domain.CodeArchived ||
+		err.Error() != `folder "gone" is archived` {
+		t.Fatalf("pending: %v", err)
 	}
 	res, err = app.ImportArtifact(ctx, e.deps, importSkill("other", active.ID(), 1))
 	if err != nil || res.FolderArchived {
@@ -596,9 +620,9 @@ func TestRecordedAuthorIsTheViewsAuthorName(t *testing.T) {
 func TestImportArtifactDryRunIntoAPendingFolder(t *testing.T) {
 	e := newEnv()
 	ctx := context.Background()
-	archived := domain.FolderArchived
 	cmd := importSkill("deploy", "f-pending", 2)
-	cmd.DryRun, cmd.PendingFolder = true, &archived
+	cmd.Status = domain.StatusArchived
+	cmd.DryRun, cmd.PendingFolder = true, &app.PendingFolder{Slug: "gone", Status: domain.FolderArchived}
 	res, err := app.ImportArtifact(ctx, e.deps, cmd)
 	if err != nil || res.Outcome != app.ImportImported || res.Versions != 2 || !res.FolderArchived {
 		t.Fatalf("dry run: %+v %v", res, err)
@@ -609,5 +633,72 @@ func TestImportArtifactDryRunIntoAPendingFolder(t *testing.T) {
 	}
 	if len(e.artifacts.imports) != 0 {
 		t.Fatal("stored")
+	}
+}
+
+// The columns the source derived from a version's entry file must be what the kind's rules derive
+// here: a mismatch names the version and the field.
+func TestImportArtifactCrossChecksTheStoredDerivedColumns(t *testing.T) {
+	ctx := context.Background()
+	skill := func(d app.ImportDerived) app.ImportArtifactCommand {
+		cmd := importSkill("deploy", "", 2)
+		cmd.Versions[1].Derived = &d
+		return cmd
+	}
+	subagent := func(d app.ImportDerived) app.ImportArtifactCommand {
+		return app.ImportArtifactCommand{
+			ID: "src-rev", Kind: domain.KindSubagent, Slug: "reviewer", Status: domain.StatusActive, CreatedAt: t0, UpdatedAt: t0,
+			Versions: []app.ImportVersion{{
+				Number: 1, AuthorID: "u1", CreatedAt: t0, Derived: &d,
+				Files: []app.ImportFile{importFile("SUBAGENT.md", "---\nname: reviewer\ndescription: Reviews\ntools: [Read, Grep]\nmodel: sonnet\nskills: [deploy]\n---\nbody")},
+			}},
+		}
+	}
+	inherit := func(d app.ImportDerived) app.ImportArtifactCommand {
+		cmd := subagent(d)
+		cmd.Versions[0].Files = []app.ImportFile{importFile("SUBAGENT.md", "---\nname: reviewer\ndescription: Reviews\n---\nbody")}
+		return cmd
+	}
+	good := app.ImportDerived{Name: "reviewer", Description: "Reviews", Tools: []string{"Read", "Grep"}, Model: "sonnet", Skills: []string{"deploy"}}
+	with := func(f func(*app.ImportDerived)) app.ImportDerived {
+		d := good
+		f(&d)
+		return d
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  app.ImportArtifactCommand
+		want string // "" = imported
+	}{
+		{"skill matches", skill(app.ImportDerived{Name: "deploy", Description: "d"}), ""},
+		{"skill name", skill(app.ImportDerived{Name: "deploy2", Description: "d"}), `version 2: the stored name does not match SKILL.md`},
+		{"skill description", skill(app.ImportDerived{Name: "deploy", Description: "e"}), `version 2: the stored description does not match SKILL.md`},
+		{"subagent matches", subagent(good), ""},
+		{"subagent tools", subagent(with(func(d *app.ImportDerived) { d.Tools = []string{"Read"} })), `version 1: the stored tools do not match SUBAGENT.md`},
+		{"subagent tools inherit", subagent(with(func(d *app.ImportDerived) { d.Tools = nil })), `version 1: the stored tools do not match SUBAGENT.md`},
+		{"subagent model", subagent(with(func(d *app.ImportDerived) { d.Model = "opus" })), `version 1: the stored model does not match SUBAGENT.md`},
+		{"subagent skills", subagent(with(func(d *app.ImportDerived) { d.Skills = []string{} })), `version 1: the stored skills do not match SUBAGENT.md`},
+		{"subagent description", subagent(with(func(d *app.ImportDerived) { d.Description = "x" })), `version 1: the stored description does not match SUBAGENT.md`},
+		{"subagent inherits", inherit(app.ImportDerived{Name: "reviewer", Description: "Reviews", Model: "inherit", Skills: []string{}}), ""},
+		{"subagent inherits, stored tools", inherit(app.ImportDerived{Name: "reviewer", Description: "Reviews", Tools: []string{}, Model: "inherit"}), `version 1: the stored tools do not match SUBAGENT.md`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv()
+			f := e.addFolder(t, "ops", nil)
+			tc.cmd.FolderID = f.ID()
+			res, err := app.ImportArtifact(ctx, e.deps, tc.cmd)
+			if tc.want == "" {
+				if err != nil || res.Outcome != app.ImportImported {
+					t.Fatalf("%+v %v", res, err)
+				}
+				return
+			}
+			if err == nil || code(t, err) != domain.CodeInvalidImport || err.Error() != tc.want {
+				t.Fatalf("err %v, want %q", err, tc.want)
+			}
+			if len(e.artifacts.imports) != 0 {
+				t.Fatal("stored")
+			}
+		})
 	}
 }

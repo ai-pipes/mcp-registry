@@ -93,6 +93,8 @@ type tsSourceRef struct {
 }
 
 // tsVersion is one version. A subagent's version has one file, SUBAGENT.md, and no SourceCommit.
+// Derived is what the source stored as derived from the entry file (a skill's name and
+// description; a subagent's also tools, null = nil, model and skills).
 type tsVersion struct {
 	Number       int
 	AuthorID     string
@@ -101,6 +103,7 @@ type tsVersion struct {
 	SourceCommit *string
 	CreatedAt    time.Time
 	Files        []tsFile // by path (collate "C")
+	Derived      artifacts.ImportDerived
 }
 
 type tsFile struct {
@@ -295,7 +298,8 @@ func (s *tsSource) skills(ctx context.Context) ([]tsArtifact, error) {
 		return nil, tsReadError(err)
 	}
 
-	rows, err = s.tx.Query(ctx, `select skill_id::text, number, author_id::text, message, restored_from, source_commit, created_at
+	rows, err = s.tx.Query(ctx, `select skill_id::text, number, author_id::text, message, restored_from, source_commit, created_at,
+        name, description
       from catalog.skill_versions order by skill_id, number`)
 	if err != nil {
 		return nil, tsReadError(err)
@@ -306,7 +310,8 @@ func (s *tsSource) skills(ctx context.Context) ([]tsArtifact, error) {
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (keyed, error) {
 		var k keyed
-		err := r.Scan(&k.id, &k.v.Number, &k.v.AuthorID, &k.v.Message, &k.v.RestoredFrom, &k.v.SourceCommit, &k.v.CreatedAt)
+		err := r.Scan(&k.id, &k.v.Number, &k.v.AuthorID, &k.v.Message, &k.v.RestoredFrom, &k.v.SourceCommit, &k.v.CreatedAt,
+			&k.v.Derived.Name, &k.v.Derived.Description)
 		k.v.CreatedAt = k.v.CreatedAt.UTC()
 		return k, err
 	})
@@ -349,7 +354,8 @@ func (s *tsSource) subagents(ctx context.Context) ([]tsArtifact, error) {
 		return nil, tsReadError(err)
 	}
 
-	rows, err = s.tx.Query(ctx, `select subagent_id::text, number, author_id::text, message, restored_from, created_at, content_hash, size
+	rows, err = s.tx.Query(ctx, `select subagent_id::text, number, author_id::text, message, restored_from, created_at, content_hash, size,
+        name, description, tools, model, skills
       from catalog.subagent_versions order by subagent_id, number`)
 	if err != nil {
 		return nil, tsReadError(err)
@@ -361,7 +367,9 @@ func (s *tsSource) subagents(ctx context.Context) ([]tsArtifact, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (keyed, error) {
 		var k keyed
 		var f tsFile
-		err := r.Scan(&k.id, &k.v.Number, &k.v.AuthorID, &k.v.Message, &k.v.RestoredFrom, &k.v.CreatedAt, &f.SHA256, &f.Size)
+		d := &k.v.Derived
+		err := r.Scan(&k.id, &k.v.Number, &k.v.AuthorID, &k.v.Message, &k.v.RestoredFrom, &k.v.CreatedAt, &f.SHA256, &f.Size,
+			&d.Name, &d.Description, &d.Tools, &d.Model, &d.Skills)
 		k.v.CreatedAt = k.v.CreatedAt.UTC()
 		f.Path = tsSubagentFile
 		k.v.Files = []tsFile{f}

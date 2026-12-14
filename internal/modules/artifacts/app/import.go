@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -34,12 +35,30 @@ type ImportVersion struct {
 	RestoredFrom   *int
 	SourceCommit   *string
 	CreatedAt      time.Time
+	Derived        *ImportDerived
+}
+
+// ImportDerived is what the source stored as derived from a version's entry file: its name and
+// description and, for a subagent, tools (nil = inherit every tool), model and skills. The import
+// refuses a version whose entry file derives anything else here.
+type ImportDerived struct {
+	Name, Description string
+	Tools             []string
+	Model             string
+	Skills            []string
+}
+
+// PendingFolder is a folder a dry run of ImportFolder reported imported (so it is not stored):
+// its slug and status.
+type PendingFolder struct {
+	Slug   string
+	Status domain.FolderStatus
 }
 
 // ImportArtifactCommand imports an artifact with its whole history. ID is the source's id, kept
 // as this registry's; FolderID is the folder of this registry it goes into. With DryRun nothing
 // is written. PendingFolder counts only with DryRun: FolderID is a folder that a dry run of
-// ImportFolder reported imported (so it is not stored), with this status.
+// ImportFolder reported imported (so it is not stored), with this slug and status.
 type ImportArtifactCommand struct {
 	ID                   string
 	Kind                 domain.Kind
@@ -49,7 +68,7 @@ type ImportArtifactCommand struct {
 	Versions             []ImportVersion
 	CreatedAt, UpdatedAt time.Time
 	DryRun               bool
-	PendingFolder        *domain.FolderStatus
+	PendingFolder        *PendingFolder
 }
 
 // ImportOutcome is what ImportArtifact did, or (dry run) would do.
@@ -64,8 +83,8 @@ const (
 )
 
 // ImportResult is the outcome of an artifact import, the number of versions of the command,
-// whether the target folder is archived (allowed, but worth telling the operator) and, for
-// differs, what differs.
+// whether the target folder is archived (allowed for an archived artifact, and for one already
+// stored; worth telling the operator) and, for differs, what differs.
 type ImportResult struct {
 	Outcome        ImportOutcome
 	Versions       int
@@ -74,12 +93,14 @@ type ImportResult struct {
 }
 
 // ImportArtifact imports an artifact with every version. Each version goes through the kind's
-// rules (BuildContent) and its files must hash to the sha256 the source recorded; the target
-// folder must exist (invalid_import otherwise, in a dry run too, unless the dry run names it as
-// PendingFolder). An artifact whose id is already
-// stored is compared and never written (unchanged or differs); one whose (kind, slug) is taken
-// under another id is refused with exists. The rest is stored with its
-// whole history, one version_published event and one audit record without an actor.
+// rules (BuildContent), its files must hash to the sha256 the source recorded, and what the source
+// stored as derived from the entry file (Derived, when given) must be what the rules derive here;
+// the target folder must exist (invalid_import otherwise, in a dry run too, unless the dry run
+// names it as PendingFolder). An artifact whose id is already stored is compared and never written
+// (unchanged or differs); one whose (kind, slug) is taken under another id is refused with exists;
+// an active one whose target folder is archived is refused with archived (`folder "<slug>" is
+// archived`, as the store refuses it), in a dry run too. The rest is stored with its whole
+// history, one version_published event and one audit record without an actor.
 func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (ImportResult, error) {
 	spec, err := domain.SpecFor(cmd.Kind)
 	if err != nil {
@@ -114,7 +135,7 @@ func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (
 	case folder != nil:
 		folderStatus = folder.Status()
 	case cmd.DryRun && cmd.PendingFolder != nil:
-		folderStatus = *cmd.PendingFolder
+		folderStatus = cmd.PendingFolder.Status
 	default:
 		return ImportResult{}, kernel.NewDomainError(domain.CodeInvalidImport, fmt.Sprintf("folder %q does not exist", cmd.FolderID))
 	}
@@ -141,6 +162,16 @@ func ImportArtifact(ctx context.Context, deps Deps, cmd ImportArtifactCommand) (
 	}
 	if taken != nil {
 		return ImportResult{}, takenElsewhere(cmd)
+	}
+	if result.FolderArchived && cmd.Status == domain.StatusActive {
+		// The store refuses it so (as any write of an active artifact there): a dry run says the same.
+		slug := cmd.FolderID
+		if folder != nil {
+			slug = folder.Slug()
+		} else if cmd.PendingFolder != nil {
+			slug = cmd.PendingFolder.Slug
+		}
+		return ImportResult{}, kernel.NewDomainError(domain.CodeArchived, fmt.Sprintf("folder %q is archived", slug))
 	}
 	if cmd.DryRun {
 		return result, nil
@@ -174,6 +205,16 @@ func buildImportedVersion(deps Deps, spec domain.KindSpec, iv ImportVersion) (do
 	if err != nil {
 		return domain.ImportedVersion{}, nil, err
 	}
+	if iv.Derived != nil {
+		if field, plural := derivedMismatch(content.Parsed, *iv.Derived, spec.Kind == domain.KindSubagent); field != "" {
+			verb := "does"
+			if plural {
+				verb = "do"
+			}
+			return domain.ImportedVersion{}, nil, kernel.NewDomainError(domain.CodeInvalidImport,
+				fmt.Sprintf("version %d: the stored %s %s not match %s", iv.Number, field, verb, spec.EntryFile))
+		}
+	}
 	for _, f := range iv.Files {
 		path, _ := domain.ParsePath(f.Path) // BuildContent accepted it
 		if e, ok := content.Manifest.Get(path); !ok || e.SHA256 != f.SHA256 {
@@ -189,6 +230,32 @@ func buildImportedVersion(deps Deps, spec domain.KindSpec, iv ImportVersion) (do
 		v.RecordedAuthor = iv.RecordedAuthor
 	}
 	return v, blobs, nil
+}
+
+// derivedMismatch names the first field the source stored that differs from what the entry file
+// derives here (and whether the name is plural), "" when they match. Tools, model and skills are
+// compared only for a subagent; tools nil (inherit) differs from any list.
+func derivedMismatch(p domain.Parsed, d ImportDerived, subagent bool) (field string, plural bool) {
+	switch {
+	case p.Name != d.Name:
+		return "name", false
+	case p.Description != d.Description:
+		return "description", false
+	case !subagent:
+		return "", false
+	}
+	tools, _ := p.Fields["tools"].([]string)
+	model, _ := p.Fields["model"].(string)
+	skills, _ := p.Fields["skills"].([]string)
+	switch {
+	case (tools == nil) != (d.Tools == nil) || !slices.Equal(tools, d.Tools):
+		return "tools", true
+	case model != d.Model:
+		return "model", false
+	case !slices.Equal(skills, d.Skills):
+		return "skills", true
+	}
+	return "", false
 }
 
 // compareImport compares a stored artifact with the import of the same id (as the domain built it)

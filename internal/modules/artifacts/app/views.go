@@ -11,7 +11,8 @@ import (
 // VersionView is a version as the interfaces show it. Number is 0 until the version is published.
 // AuthorName is the author's name as identity knows it (nil when it does not); only the queries
 // that say so fill it. A version imported from another registry whose author matched no user has
-// no AuthorID: its AuthorName is the name that registry recorded, whatever the query.
+// no AuthorID (""; REST and JSON show `authorId: ""`): its AuthorName is the name that registry
+// recorded, whatever the query.
 type VersionView struct {
 	ID           string
 	Number       int

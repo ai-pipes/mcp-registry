@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -180,6 +181,7 @@ func seedStandard(t *testing.T, pool *pgxpool.Pool) tsFixture {
 		exec(`insert into catalog.skill_versions (skill_id, number, name, description, author_id, message, created_at, restored_from, source_commit)
           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			a.ID, v.Number, name, description, v.AuthorID, v.Message, v.CreatedAt, v.RestoredFrom, v.SourceCommit)
+		v.Derived = artifacts.ImportDerived{Name: name, Description: description}
 		for _, f := range files {
 			h := blob(f.bytes)
 			exec(`insert into catalog.version_files (skill_id, number, path, hash, size, "binary") values ($1, $2, $3, $4, $5, $6)`,
@@ -225,6 +227,7 @@ func seedStandard(t *testing.T, pool *pgxpool.Pool) tsFixture {
           values ($1, $2, 'reviewer', 'Reviews changes', $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			reviewer.ID, v.Number, tools, model, []string{"deploy"}, h, len(content), v.AuthorID, v.Message, v.CreatedAt, v.RestoredFrom)
 		v.Files = []tsFile{{Path: "SUBAGENT.md", SHA256: h, Size: int64(len(content))}}
+		v.Derived = artifacts.ImportDerived{Name: "reviewer", Description: "Reviews changes", Tools: tools, Model: model, Skills: []string{"deploy"}}
 		reviewer.Versions = append(reviewer.Versions, v)
 	}
 	addSubagentVersion(tsVersion{Number: 1, AuthorID: tsAliceID, CreatedAt: at()}, tsReviewerV1, nil, "inherit")

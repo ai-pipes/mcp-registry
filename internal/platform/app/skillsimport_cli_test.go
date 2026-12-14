@@ -131,6 +131,7 @@ func TestImportReportLines(t *testing.T) {
 		lines := []struct{ got, want string }{
 			{r.folderLine("devops", artifacts.FolderImportResult{Outcome: artifacts.FolderImported}, false), "folder devops: " + verb},
 			{r.folderLine("general", artifacts.FolderImportResult{Outcome: artifacts.FolderExists}, false), "folder general: exists"},
+			{r.folderLine("general", artifacts.FolderImportResult{Outcome: artifacts.FolderExists, Differences: []string{"name", "status"}}, false), "folder general: exists (differs: name, status)"},
 			{r.folderLine("ops", artifacts.FolderImportResult{Outcome: artifacts.FolderMerged, Status: artifacts.FolderActive}, false), "folder ops: merged into the existing folder"},
 			{r.folderLine("ops", artifacts.FolderImportResult{Outcome: artifacts.FolderMerged, Status: artifacts.FolderArchived}, false), "folder ops: merged into the existing folder, which is archived"},
 			{r.folderLine("old", artifacts.FolderImportResult{Outcome: artifacts.FolderMerged, Status: artifacts.FolderArchived}, true), "folder old: merged into the existing folder"},
@@ -180,5 +181,26 @@ func TestImportRefusal(t *testing.T) {
 	}
 	if !strings.Contains(importUsage, "import-skills-registry <source-database-url> [--dry-run] [--map-author <login>=<sub> ...]") {
 		t.Fatalf("usage %q", importUsage)
+	}
+}
+
+// An artifact whose current version is not its last one is refused before anything is read.
+func TestImportChecksTheCurrentVersion(t *testing.T) {
+	versions := []tsVersion{{Number: 1}, {Number: 2}}
+	if err := checkCurrentVersion(tsArtifact{CurrentVersion: 2, Versions: versions}); err != nil {
+		t.Fatalf("current is last: %v", err)
+	}
+	for _, tc := range []struct {
+		a    tsArtifact
+		want string
+	}{
+		{tsArtifact{CurrentVersion: 1, Versions: versions}, "invalid_import: current version 1 is not the last version 2"},
+		{tsArtifact{CurrentVersion: 3, Versions: versions}, "invalid_import: current version 3 is not the last version 2"},
+		{tsArtifact{CurrentVersion: 1}, "invalid_import: current version 1 is not the last version 0"},
+	} {
+		err := checkCurrentVersion(tc.a)
+		if text, ok := refusal(err); !ok || text != tc.want {
+			t.Errorf("%+v: %q %v, want %q", tc.a, text, err, tc.want)
+		}
 	}
 }

@@ -57,6 +57,7 @@ export const VersionView = z.object({
   /** The kind's own frontmatter fields (a subagent's `tools`, `model`, `skills`). */
   fields: z.record(z.string(), z.unknown()),
   files: z.array(ManifestFile),
+  /** "" for a version imported from skills-registry whose author matched no user here (only `authorName` is recorded). */
   authorId: z.string(),
   /** Null when the author is unknown (e.g. the user no longer exists). */
   authorName: z.string().nullable(),
