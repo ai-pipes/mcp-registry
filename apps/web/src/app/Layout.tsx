@@ -1,5 +1,7 @@
 import {
+  BookmarkIcon,
   FolderIcon,
+  LayersIcon,
   KeyRoundIcon,
   LibraryIcon,
   BotIcon,
@@ -36,6 +38,7 @@ const MEMBER_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/skills', label: strings.nav.skills, icon: SparklesIcon },
   { to: '/subagents', label: strings.nav.subagents, icon: BotIcon },
   { to: '/folders', label: strings.nav.folders, icon: FolderIcon },
+  { to: '/my-skills', label: strings.nav.mySkills, icon: BookmarkIcon },
   { to: '/reviews', label: strings.nav.reviews, icon: ClipboardCheckIcon },
   { to: '/connections', label: strings.nav.connections, icon: PlugIcon },
   { to: '/tokens', label: strings.nav.tokens, icon: KeyRoundIcon },
@@ -45,6 +48,7 @@ const ADMIN_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/admin/servers', label: strings.nav.servers, icon: ServerIcon },
   { to: '/admin/users', label: strings.nav.users, icon: UsersIcon },
   { to: '/admin/groups', label: strings.nav.groups, icon: UsersRoundIcon },
+  { to: '/admin/baselines', label: strings.nav.baselines, icon: LayersIcon },
   { to: '/admin/calls', label: strings.nav.calls, icon: ScrollTextIcon },
   { to: '/admin/audit', label: strings.nav.audit, icon: ShieldIcon },
 ];

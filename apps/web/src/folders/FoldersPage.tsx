@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { FolderSubscribeButton } from '@/skillset/FolderSubscribeButton.tsx';
 import { notify } from '@/lib/notify.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -79,7 +80,7 @@ function FolderRow({ folder, isAdmin }: { folder: FolderView; isAdmin: boolean }
       </TableCell>
       <TableCell>
         <div className="flex flex-wrap justify-end gap-2">
-          {/* The slot for the subscribe button of the skill set lives here. */}
+          {folder.status === 'active' && <FolderSubscribeButton folder={folder.slug} />}
           {isAdmin && (
             <>
               <Link

@@ -21,9 +21,12 @@ const ops = folderView({
 });
 
 /** Answers `GET /api/folders` and records every request's URL. */
-function listFolders(folders = [folderView(), ops]) {
+function listFolders(folders = [folderView(), ops], subscribed: string[] = []) {
   const seen: string[] = [];
   server.use(
+    http.get('/api/skill-set/choices', () =>
+      HttpResponse.json({ skills: [], folders: subscribed, hidden: [] }),
+    ),
     http.get('/api/folders', ({ request }) => {
       seen.push(new URL(request.url).search);
       return HttpResponse.json(folders);
@@ -157,5 +160,47 @@ describe('FoldersPage', () => {
       .getAllByRole('link')
       .map((l) => l.textContent);
     expect(names.slice(0, 4)).toEqual(['Catalog', 'Skills', 'Subagents', 'Folders']);
+  });
+
+  it('the folders page subscribes a folder', async () => {
+    signIn('member');
+    listFolders();
+    const posts: unknown[] = [];
+    server.use(
+      http.post('/api/skill-set/subscribe', async ({ request }) => {
+        posts.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(routes, { route: '/folders' });
+    const general = (await screen.findByText('Shared skills')).closest('tr')!;
+    await user.click(await within(general).findByRole('button', { name: 'Subscribe' }));
+    expect(await screen.findByText('Subscribed to the folder')).toBeTruthy();
+    expect(posts).toEqual([{ folder: 'general' }]);
+  });
+
+  it('a subscribed folder offers Unsubscribe, an archived one nothing', async () => {
+    signIn('member');
+    const posts: unknown[] = [];
+    listFolders([folderView(), ops], ['ops']);
+    server.use(
+      http.post('/api/skill-set/unsubscribe', async ({ request }) => {
+        posts.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(routes, { route: '/folders' });
+    const row = (await screen.findByText('Ops')).closest('tr')!;
+    await user.click(await within(row).findByRole('button', { name: 'Unsubscribe' }));
+    expect(await screen.findByText('Unsubscribed from the folder')).toBeTruthy();
+    expect(posts).toEqual([{ folder: 'ops' }]);
+  });
+
+  it('an archived folder has no subscribe button', async () => {
+    signIn('member');
+    listFolders([folderView({ slug: 'old', name: 'Old', status: 'archived' })]);
+    renderWithApp(routes, { route: '/folders?status=archived' });
+    await screen.findByText('Old');
+    expect(screen.queryByRole('button', { name: /subscribe/i })).toBeNull();
   });
 });

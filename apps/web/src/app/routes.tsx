@@ -6,6 +6,7 @@ import { CatalogPage } from '@/catalog/CatalogPage.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
+import { BaselinesPage } from '@/admin/baselines/BaselinesPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
@@ -19,6 +20,7 @@ import { ReviewPage } from '@/reviews/ReviewPage.tsx';
 import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
+import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
@@ -67,6 +69,7 @@ export const routes: RouteObject[] = [
               { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
               { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
               { path: 'folders', element: <FoldersPage /> },
+              { path: 'my-skills', element: <MySkillsPage /> },
               { path: 'reviews', element: <ReviewsPage /> },
               { path: 'reviews/:kind/:slug', element: <ReviewPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
@@ -88,6 +91,7 @@ export const routes: RouteObject[] = [
                   { path: 'users', element: <UsersPage /> },
                   { path: 'service-accounts/:id', element: <ServiceAccountPage /> },
                   { path: 'groups', element: <GroupsPage /> },
+                  { path: 'baselines', element: <BaselinesPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
                 ],
