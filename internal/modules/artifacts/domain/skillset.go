@@ -58,27 +58,7 @@ type SkillSetItem struct {
 // true when a required baseline matches (hiding does not affect it). A subscription that does not
 // have exactly one target is ignored.
 func ResolveSkillSet(actor kernel.Actor, candidates []Candidate, baselines []Baseline, subs []Subscription, hidden map[string]bool) []SkillSetItem {
-	selected := map[string]bool{} // artifact id -> required
-	for _, b := range baselines {
-		if !b.Access.Allows(actor) {
-			continue
-		}
-		switch {
-		case b.Mode == BaselineRequired:
-			selected[b.ArtifactID] = true
-		case !hidden[b.ArtifactID]:
-			addOptional(selected, b.ArtifactID)
-		}
-	}
-	folders := map[string]bool{}
-	for _, s := range subs {
-		switch {
-		case s.ArtifactID != "" && s.FolderID == "":
-			addOptional(selected, s.ArtifactID)
-		case s.FolderID != "" && s.ArtifactID == "":
-			folders[s.FolderID] = true
-		}
-	}
+	selected, folders := selectSkillSet(actor, baselines, subs, hidden)
 	var out []SkillSetItem
 	for _, c := range candidates {
 		if !c.Visible {
@@ -92,6 +72,53 @@ func ResolveSkillSet(actor kernel.Actor, candidates []Candidate, baselines []Bas
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ArtifactID < out[j].ArtifactID })
 	return out
+}
+
+// SkillSetSources is where ResolveSkillSet can take the actor's set from, by the same rules: the
+// artifacts it selects by id (a baseline that allows the actor and is required or not hidden, an
+// artifact subscription) and the folders whose candidates it takes (a folder subscription), each
+// sorted and without repeats. No candidate outside them can be in the set, so a caller loads only
+// the candidates with one of those ids or in one of those folders, not every artifact: the set
+// resolved from them is the one resolved from every candidate.
+func SkillSetSources(actor kernel.Actor, baselines []Baseline, subs []Subscription, hidden map[string]bool) (artifactIDs, folderIDs []string) {
+	selected, folders := selectSkillSet(actor, baselines, subs, hidden)
+	artifactIDs, folderIDs = make([]string, 0, len(selected)), make([]string, 0, len(folders))
+	for id := range selected {
+		artifactIDs = append(artifactIDs, id)
+	}
+	for id := range folders {
+		folderIDs = append(folderIDs, id)
+	}
+	sort.Strings(artifactIDs)
+	sort.Strings(folderIDs)
+	return artifactIDs, folderIDs
+}
+
+// selectSkillSet is the selection ResolveSkillSet and SkillSetSources share: the artifacts chosen
+// by id (true when a required baseline chose them) and the subscribed folders.
+func selectSkillSet(actor kernel.Actor, baselines []Baseline, subs []Subscription, hidden map[string]bool) (selected, folders map[string]bool) {
+	selected = map[string]bool{} // artifact id -> required
+	for _, b := range baselines {
+		if !b.Access.Allows(actor) {
+			continue
+		}
+		switch {
+		case b.Mode == BaselineRequired:
+			selected[b.ArtifactID] = true
+		case !hidden[b.ArtifactID]:
+			addOptional(selected, b.ArtifactID)
+		}
+	}
+	folders = map[string]bool{}
+	for _, s := range subs {
+		switch {
+		case s.ArtifactID != "" && s.FolderID == "":
+			addOptional(selected, s.ArtifactID)
+		case s.FolderID != "" && s.ArtifactID == "":
+			folders[s.FolderID] = true
+		}
+	}
+	return selected, folders
 }
 
 // addOptional selects id without making it required (a required mark already there stays).

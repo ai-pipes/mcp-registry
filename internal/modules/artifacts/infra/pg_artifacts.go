@@ -148,6 +148,66 @@ func (r *pgArtifacts) ListByKind(ctx context.Context, kind domain.Kind) ([]*doma
 	return r.load(ctx, `a.kind = $1`, string(kind))
 }
 
+// onlyUUIDs keeps the ids a uuid column can hold; any other id names no row.
+func onlyUUIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if isUUID(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (r *pgArtifacts) ListByIDs(ctx context.Context, ids []string) ([]*domain.Artifact, error) {
+	ids = onlyUUIDs(ids)
+	if len(ids) == 0 {
+		return []*domain.Artifact{}, nil
+	}
+	return r.load(ctx, `a.id = any($1::uuid[])`, ids)
+}
+
+// ListActivePublished reads through artifacts_folder_idx and the primary key (a BitmapOr), so its
+// cost follows the folders and ids asked for, not the size of the catalog.
+func (r *pgArtifacts) ListActivePublished(ctx context.Context, kind domain.Kind, folderIDs, ids []string) ([]*domain.Artifact, error) {
+	folderIDs, ids = onlyUUIDs(folderIDs), onlyUUIDs(ids)
+	if len(folderIDs) == 0 && len(ids) == 0 {
+		return []*domain.Artifact{}, nil
+	}
+	return r.load(ctx, `a.kind = $1 and a.status = 'active' and a.current_version is not null
+      and (a.folder_id = any($2::uuid[]) or a.id = any($3::uuid[]))`, string(kind), folderIDs, ids)
+}
+
+// CountPublished counts in the database: no version or file is read. An artifact counts when its
+// current version is a stored published one, as the loaded aggregate's Current would be.
+func (r *pgArtifacts) CountPublished(ctx context.Context) (map[string]map[domain.Kind]app.FolderCounts, error) {
+	rows, err := r.pool.Query(ctx, `select a.folder_id::text, a.kind,
+        count(*) filter (where a.status = 'active'), count(*) filter (where a.status = 'archived')
+      from artifacts.artifacts a
+      where exists (select 1 from artifacts.versions v
+        where v.artifact_id = a.id and v.number = a.current_version and v.state = 'published')
+      group by a.folder_id, a.kind`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[domain.Kind]app.FolderCounts{}
+	var folderID, kind string
+	var active, archived int
+	_, err = pgx.ForEachRow(rows, []any{&folderID, &kind, &active, &archived}, func() error {
+		byKind := out[folderID]
+		if byKind == nil {
+			byKind = map[domain.Kind]app.FolderCounts{}
+			out[folderID] = byKind
+		}
+		byKind[domain.Kind(kind)] = app.FolderCounts{Active: active, Archived: archived}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (r *pgArtifacts) ListPending(ctx context.Context) ([]*domain.Artifact, error) {
 	return r.load(ctx, `exists (select 1 from artifacts.versions p where p.artifact_id = a.id and p.state = 'pending')`)
 }
@@ -189,12 +249,7 @@ func (r *pgArtifacts) History(ctx context.Context, artifactID string) ([]domain.
 // ids and a user id that are no uuid name nothing.
 func (r *pgArtifacts) AuthoredAmong(ctx context.Context, artifactIDs []string, userID string) (map[string]bool, error) {
 	out := map[string]bool{}
-	ids := make([]string, 0, len(artifactIDs))
-	for _, id := range artifactIDs {
-		if isUUID(id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := onlyUUIDs(artifactIDs)
 	if len(ids) == 0 || !isUUID(userID) {
 		return out, nil
 	}

@@ -158,28 +158,10 @@ func SetHidden(ctx context.Context, deps Deps, cmd HideCommand) error {
 }
 
 // SkillSetFor is the user's skill set: active skills with a published version, from folders the
-// user sees, chosen by baselines, subscriptions and hidden defaults, ordered by slug.
+// user sees, chosen by baselines, subscriptions and hidden defaults, ordered by slug. Only the
+// skills the choices can reach are read (domain.SkillSetSources), never the whole catalog.
 func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, error) {
 	actor := actorOf(p)
-	skills, err := deps.Artifacts.ListByKind(ctx, domain.KindSkill)
-	if err != nil {
-		return nil, err
-	}
-	folderByID, err := foldersByID(ctx, deps)
-	if err != nil {
-		return nil, err
-	}
-	var candidates []domain.Candidate
-	byID := map[string]*domain.Artifact{}
-	for _, a := range skills {
-		if a.Kind() != domain.KindSkill || a.Status() != domain.StatusActive || a.Current() == nil {
-			continue
-		}
-		f := folderByID[a.FolderID()]
-		visible := f != nil && f.Status() == domain.FolderActive && f.Policy().CanSee(actor)
-		candidates = append(candidates, domain.Candidate{ArtifactID: a.ID(), FolderID: a.FolderID(), Visible: visible})
-		byID[a.ID()] = a
-	}
 	baselines, err := deps.SkillSets.Baselines(ctx)
 	if err != nil {
 		return nil, err
@@ -191,6 +173,31 @@ func SkillSetFor(ctx context.Context, deps Deps, p Principal) ([]SkillSetEntry, 
 	hidden, err := deps.SkillSets.Hidden(ctx, p.UserID)
 	if err != nil {
 		return nil, err
+	}
+	folderByID, err := foldersByID(ctx, deps)
+	if err != nil {
+		return nil, err
+	}
+	servable := func(f *domain.Folder) bool {
+		return f != nil && f.Status() == domain.FolderActive && f.Policy().CanSee(actor)
+	}
+	ids, subscribed := domain.SkillSetSources(actor, baselines, subs, hidden)
+	// A folder the user cannot be served from now contributes nothing: it is not read.
+	folderIDs := slices.DeleteFunc(subscribed, func(id string) bool { return !servable(folderByID[id]) })
+	var skills []*domain.Artifact
+	if len(ids) > 0 || len(folderIDs) > 0 {
+		if skills, err = deps.Artifacts.ListActivePublished(ctx, domain.KindSkill, folderIDs, ids); err != nil {
+			return nil, err
+		}
+	}
+	var candidates []domain.Candidate
+	byID := map[string]*domain.Artifact{}
+	for _, a := range skills {
+		if a.Kind() != domain.KindSkill || a.Status() != domain.StatusActive || a.Current() == nil {
+			continue
+		}
+		candidates = append(candidates, domain.Candidate{ArtifactID: a.ID(), FolderID: a.FolderID(), Visible: servable(folderByID[a.FolderID()])})
+		byID[a.ID()] = a
 	}
 	items := domain.ResolveSkillSet(actor, candidates, baselines, subs, hidden)
 	out := make([]SkillSetEntry, 0, len(items))
