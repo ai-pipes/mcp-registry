@@ -897,6 +897,8 @@ export const strings = {
     uploadedFile: 'The file will be uploaded on save.',
     message: 'Change message',
     messagePlaceholder: 'What changed and why',
+    messageLeft: (n: number) => `${n} characters left`,
+    messageTooLong: 'The change message is at most 2000 characters',
     save: 'Save',
     saving: 'Saving…',
     cancel: 'Cancel',

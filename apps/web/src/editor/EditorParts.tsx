@@ -1,8 +1,9 @@
 import type { ArtifactKind, FolderView } from '@mcp/contracts';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { artifactUrl } from '@/artifacts/kinds.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { Field } from '@/components/Field.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,8 +15,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { codePoints } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
 
+/** The server's bound on a change message, in code points. */
 const MAX_MESSAGE = 2000;
 const t = strings.editor;
 
@@ -110,7 +113,10 @@ interface SaveFormProps {
   onSave: () => void;
 }
 
-/** The change message, the form's refusal, Save, and Cancel back to the artifact (or the list). */
+/**
+ * The change message (counted in code points like the server, so no `maxLength`, which counts
+ * UTF-16 units), the form's refusal, Save, and Cancel back to the artifact (or the list).
+ */
 export function SaveForm({
   kind,
   slug,
@@ -121,25 +127,41 @@ export function SaveForm({
   disabled = false,
   onSave,
 }: SaveFormProps) {
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const length = codePoints(message);
   return (
     <form
       className="flex flex-col gap-3"
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
+        if (length > MAX_MESSAGE) {
+          setMessageError(t.messageTooLong);
+          return;
+        }
         onSave();
       }}
     >
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="change-message">{t.message}</Label>
-        <Textarea
-          id="change-message"
-          value={message}
-          maxLength={MAX_MESSAGE}
-          placeholder={t.messagePlaceholder}
-          onChange={(e) => onMessageChange(e.target.value)}
-        />
-      </div>
+      <Field
+        id="change-message"
+        label={t.message}
+        hint={t.messageLeft(Math.max(0, MAX_MESSAGE - length))}
+        error={messageError ?? undefined}
+      >
+        {({ id, invalid, describedBy }) => (
+          <Textarea
+            id={id}
+            aria-invalid={invalid}
+            aria-describedby={describedBy}
+            value={message}
+            placeholder={t.messagePlaceholder}
+            onChange={(e) => {
+              onMessageChange(e.target.value);
+              setMessageError(null);
+            }}
+          />
+        )}
+      </Field>
       {formError !== null && <ErrorAlert message={formError} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={saving || disabled}>

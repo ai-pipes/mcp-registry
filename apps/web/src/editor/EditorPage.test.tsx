@@ -1,5 +1,5 @@
 import type { ArtifactView, FileDiff, FolderView, VersionView } from '@mcp/contracts';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, delay, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
@@ -176,6 +176,33 @@ describe('EditorPage: editing', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
     expect(sent[0]!.fields).toEqual({ baseVersion: '1', keep: '["scripts/run.sh"]' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': '# Deploy\nMore.\n' });
+  });
+
+  it('counts the change message in code points, not UTF-16 units, and has no maxLength', async () => {
+    signIn();
+    const sent = setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    typeInEditor(await findEditor(), 'x');
+    const message = screen.getByLabelText<HTMLTextAreaElement>('Change message');
+    expect(message.maxLength).toBe(-1);
+    fireEvent.change(message, { target: { value: '😀'.repeat(2000) } });
+    expect(screen.getByText('0 characters left')).toBeTruthy();
+    await user.click(save());
+    await screen.findByText('Saved: version 2');
+    expect(sent[0]!.fields.message).toBe('😀'.repeat(2000));
+  });
+
+  it('a change message over 2000 code points is refused under the field before any request', async () => {
+    signIn();
+    const sent = setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    typeInEditor(await findEditor(), 'x');
+    const message = screen.getByLabelText('Change message');
+    fireEvent.change(message, { target: { value: '😀'.repeat(2001) } });
+    await user.click(save());
+    const error = await screen.findByText('The change message is at most 2000 characters');
+    expect(message.getAttribute('aria-describedby')).toContain(error.id);
+    expect(sent).toEqual([]);
   });
 
   it('a kept file is read from the base version when opened and sent once changed', async () => {
