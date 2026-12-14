@@ -31,7 +31,7 @@ func testConfig() config.Config {
 func testHandler(t *testing.T, routes []httpx.Route, prefixes ...httpx.Prefix) http.Handler {
 	t.Helper()
 	cfg := config.Config{PublicURL: "http://localhost:3000", TrustProxyHops: 1, MCPMaxBodyBytes: testMCPLimit}
-	return handler(cfg, discardLogger(), nil, t.TempDir(), routes, prefixes, nil)
+	return handler(cfg, discardLogger(), nil, t.TempDir(), routes, prefixes, nil, modulePaths{})
 }
 
 func do(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -114,7 +114,7 @@ func TestHealthzIsGetOnly(t *testing.T) {
 func TestProbesAreGetOnly(t *testing.T) {
 	var draining bool
 	cfg := testConfig()
-	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, func() bool { return draining })
+	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, func() bool { return draining }, modulePaths{})
 	for _, tc := range []struct {
 		method, path string
 		code         int
@@ -149,7 +149,7 @@ func TestProbesAreNotTheSPAShell(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<shell>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{})
 	for _, tc := range []struct {
 		path string
 		code int
@@ -262,7 +262,7 @@ func TestChainOrderAndClientAddress(t *testing.T) {
 				w.Header().Set("X-Seen-Ip", httpx.ClientIPOf(r))
 			})},
 			{Method: "POST", Path: "/api/stub/post", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })},
-		}, nil, nil)
+		}, nil, nil, modulePaths{})
 		wantIP := peer
 		if trust {
 			wantIP = forwarded
@@ -361,5 +361,68 @@ func TestTheStartingRecordNamesTheEdition(t *testing.T) {
 				t.Fatalf("first record %v, want starting with edition %q", rec, tc.want)
 			}
 		})
+	}
+}
+
+// The artifact API takes uploads of up to 10 MiB of files: /api/artifacts/** has the 11 MiB cap
+// (and the long read deadline), every other /api route keeps 1 MiB. The cap is judged on the path
+// in both its forms, so a dot segment cannot carry a large body to another route.
+func TestUploadPrefixGetsTheLargeLimit(t *testing.T) {
+	e := newWiringEnv(t)
+	for _, c := range []struct {
+		path string
+		size int
+		want int
+	}{
+		// Passing the limiter, the request meets the route guard (no credentials).
+		{"/api/artifacts/skill", artifactUploadLimit, http.StatusUnauthorized},
+		{"/api/artifacts/skill/deploy", artifactUploadLimit, http.StatusUnauthorized},
+		{"/api/artifacts/skill", artifactUploadLimit + 1, http.StatusRequestEntityTooLarge},
+		{"/api/servers", 2 << 20, http.StatusRequestEntityTooLarge},
+		{"/api/folders", restBodyLimit + 1, http.StatusRequestEntityTooLarge},
+		{"/api/artifactsx", restBodyLimit + 1, http.StatusRequestEntityTooLarge},
+		{"/api/artifacts/../servers", restBodyLimit + 1, http.StatusRequestEntityTooLarge},
+		{"/api/artifacts/%2E%2E/servers", restBodyLimit + 1, http.StatusRequestEntityTooLarge},
+	} {
+		r := httptest.NewRequest("POST", "http://gateway.example"+c.path, bytes.NewReader(make([]byte, c.size)))
+		r.Header.Set("Origin", wiringOrigin)
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		if w := do(e.h, r); w.Code != c.want {
+			t.Errorf("POST %s, %d bytes: %d %s, want %d", c.path, c.size, w.Code, w.Body, c.want)
+		}
+	}
+	if artifactUploadLimit != 11534336 {
+		t.Fatalf("artifactUploadLimit = %d", artifactUploadLimit)
+	}
+}
+
+// The artifact prefixes reach CSRF as token prefixes: a Bearer sk_ request without Origin and
+// without a cookie passes to the route guard there (which refuses the unknown token), and only
+// there; a session cookie keeps the Origin check.
+func TestTokenPrefixesReachCSRF(t *testing.T) {
+	e := newWiringEnv(t)
+	send := func(path string, header ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://gateway.example"+path, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		return do(e.h, r)
+	}
+	bearer := []string{"Authorization", "Bearer sk_unknown"}
+	for _, path := range []string{"/api/artifacts/skill", "/api/folders", "/api/reviews", "/api/skill-set/subscribe", "/api/baselines/x"} {
+		if w := send(path, bearer...); w.Code != http.StatusUnauthorized {
+			t.Errorf("token POST %s without Origin: %d %s, want the guard's 401", path, w.Code, w.Body)
+		}
+		if w := send(path, "Cookie", sessionCookie+"="+memberCookie); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"csrf"`) {
+			t.Errorf("session POST %s without Origin: %d %s, want 403 csrf", path, w.Code, w.Body)
+		}
+	}
+	if w := send("/api/servers", bearer...); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"csrf"`) {
+		t.Errorf("token POST /api/servers without Origin: %d %s, want 403 csrf", w.Code, w.Body)
+	}
+	// With Origin the guard answers: tokens do not open the rest of the web API.
+	if w := send("/api/servers", append(bearer, "Origin", wiringOrigin)...); w.Code != http.StatusUnauthorized {
+		t.Errorf("token POST /api/servers with Origin: %d %s, want 401", w.Code, w.Body)
 	}
 }

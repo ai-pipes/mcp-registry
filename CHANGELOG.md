@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in the README, section "Versioning and upgrades".
 
+## [Unreleased]
+
+### Upgrade notes
+
+1. **The migrations `0026_artifacts.sql` and `0027_search_sources.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets) and the columns `source`, `kind` and `folder_id` of `search.documents`; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
+
+### Added
+
+- **Skills and subagents.** The gateway keeps skills (`SKILL.md` and its files) and subagents (`SUBAGENT.md`) in folders, with folder policies (who sees, who publishes), review before publishing, immutable versions, diffs between versions and restoring an earlier one. See OPERATIONS.md, "Skills and subagents".
+- **The artifact REST API**: `/api/artifacts/{kind}` (multipart uploads up to 11 MiB), `/api/folders`, `/api/reviews`, `/api/skill-set` and `/api/baselines`; the shapes are in `packages/contracts/src/artifacts.ts`.
+- **`sk_` tokens on the artifact API**: an API token opens those five prefixes as a session does, without `Origin` or a cookie, so a command-line client can publish skills. The rest of the web API stays session-only.
+- **Skill tools on `/mcp`**: `search_skills`, `list_folders` and `get_skill` (see MCP.md, "Skills at `/mcp`"). An agent only ever gets published skills it may see.
+- **The MCP Skills Extension** (SEP-2640, `io.modelcontextprotocol/skills`): `skills/list`, `skills/get`, `resources/list`, `resources/templates/list` and `resources/read` with `skill://<folder>/<slug>/<path>` URIs and `sha256:` digests.
+- **Baselines and personal skill sets**: an admin gives a skill to everyone an access admits (`required` or `default`); a person subscribes to skills and folders and hides default ones. `skills/list` serves that set.
+
+### Changed
+
+- `/mcp` lists seven tools (the four meta-tools, then `search_skills`, `list_folders`, `get_skill`), declares the `resources` capability and the extension `io.modelcontextprotocol/skills` in `initialize` and `server/discover`, and appends one paragraph about skills to its instructions.
+- An access list (a server's, and now a folder's or a baseline's) naming a group that contains a NUL character is refused with `invalid_access` (422 over HTTP) instead of failing when it is stored.
+
 ## [2.6.2] - 2026-12-13
 
 ### Added

@@ -1,15 +1,24 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
+	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	gwinfra "github.com/ai-pipes/mcp-registry/internal/modules/gateway/infra"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/crypto"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
 
 type ctxKey struct{}
@@ -36,7 +45,7 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	client := &markedUpstream{id: 1}
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), client)
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt, id)))
+	gw := gatewayOver(rt, id, cat, con)
 
 	if got, ok := gw.deps.Credentials.(*connections.Service); !ok || got != con.service {
 		t.Errorf("the gateway's credentials are %T %p, want the connections wiring's one service %p", gw.deps.Credentials, got, con.service)
@@ -77,7 +86,7 @@ func TestTheGatewayCapsCallsInFlightPerPersonFromTheConfiguration(t *testing.T) 
 	id := newIdentityWiring(rt)
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 2})
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt, id)))
+	gw := gatewayOver(rt, id, cat, con)
 	l, ok := gw.deps.Concurrency.(*gwinfra.ConcurrencyLimiter)
 	if !ok || l.Limit() != 3 {
 		t.Fatalf("limiter %T, want *infra.ConcurrencyLimiter with limit 3", gw.deps.Concurrency)
@@ -99,7 +108,7 @@ func TestTheModulesCountIntoTheRuntimesMetrics(t *testing.T) {
 	id := newIdentityWiring(rt)
 	cat := catalogWiringOver(rt, id, catinfra.NewPg(nil), &markedUpstream{id: 3})
 	con := newConnectionsWiring(rt, id, cat)
-	gw := newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, newArtifactsWiring(rt, id)))
+	gw := gatewayOver(rt, id, cat, con)
 	if gw.deps.Metrics != kernel.Metrics(m) {
 		t.Errorf("the gateway's metrics are %T, not Runtime.Metrics", gw.deps.Metrics)
 	}
@@ -128,4 +137,90 @@ func TestEnvelopeOpensWithTheOldKey(t *testing.T) {
 	if _, ok := gwinfra.NewEnvelopes(other).Open(gateway.PurposeInput, env); ok {
 		t.Fatal("another key opened it")
 	}
+}
+
+// The composed /mcp carries the artifacts extension: seven tools in order, the resources
+// capability and the skills extension in both eras (server/discover adds the gateway's tasks
+// extension), and tools/list with the instructions inside the agents' budget.
+func TestMCPSurfaceWithArtifacts(t *testing.T) {
+	w := newWirings(bareRuntime(t))
+	deps := w.gw.mcpDeps()
+	if len(deps.Extensions) != 1 {
+		t.Fatalf("extensions %v", deps.Extensions)
+	}
+	if deps.Catalog != w.cat.service || deps.Connections != w.con.service || deps.Search != w.srch.service || deps.Gateway != w.gw.service {
+		t.Fatal("the /mcp deps are not the wirings' services")
+	}
+	bearer := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			p := identity.Principal{UserID: "alice", Name: "alice", Role: identity.RoleMember, Groups: []string{}, Via: identity.ViaToken}
+			next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), skillsPrincipalKey{}, p)))
+		})
+	}
+	principal := func(r *http.Request) (identity.Principal, bool) {
+		p, ok := r.Context().Value(skillsPrincipalKey{}).(identity.Principal)
+		return p, ok
+	}
+	opts := w.gw.httpOptions()
+	opts.PublicURL = "http://localhost"
+	h := gwhttp.MCPHandler(gwhttp.Guards{Bearer: httpx.Middleware(bearer), Principal: principal}, deps, opts)
+
+	list := postMCP(t, h, "tools/list", map[string]any{}, false)
+	var tools []map[string]any
+	if err := json.Unmarshal(list.Result["tools"], &tools); err != nil {
+		t.Fatalf("tools/list %+v", list)
+	}
+	var names []string
+	for _, tl := range tools {
+		names = append(names, tl["name"].(string))
+	}
+	if want := []string{"list_servers", "search_tools", "describe_tool", "call_tool", "search_skills", "list_folders", "get_skill"}; !slices.Equal(names, want) {
+		t.Fatalf("tools %v, want %v", names, want)
+	}
+
+	init := postMCP(t, h, "initialize", map[string]any{
+		"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "x", "version": "1"},
+	}, false)
+	const caps = `{"tools":{"listChanged":false},"resources":{"listChanged":false},"extensions":{"io.modelcontextprotocol/skills":{}}}`
+	if got := compactJSON(t, init.Result["capabilities"]); got != caps {
+		t.Errorf("initialize capabilities %s", got)
+	}
+	discover := postMCP(t, h, "server/discover", map[string]any{}, true)
+	const discoverCaps = `{"tools":{"listChanged":false},"resources":{"listChanged":false},"extensions":{"io.modelcontextprotocol/skills":{},"io.modelcontextprotocol/tasks":{}}}`
+	if got := compactJSON(t, discover.Result["capabilities"]); got != discoverCaps {
+		t.Errorf("server/discover capabilities %s", got)
+	}
+	var instructions string
+	_ = json.Unmarshal(init.Result["instructions"], &instructions)
+	if !strings.HasSuffix(instructions, " Skills: before a task that needs specialized knowledge, a project convention or a repeatable process, call search_skills with a short description of the task; if a result fits, call get_skill with its slug and follow its SKILL.md (load other files only when SKILL.md says so, with get_skill(slug, path)). list_folders gives folder slugs to narrow search_skills.") {
+		t.Errorf("instructions %q", instructions)
+	}
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"tools": tools}); err != nil {
+		t.Fatal(err)
+	}
+	size := len(utf16.Encode([]rune(strings.TrimSpace(buf.String())))) + len(utf16.Encode([]rune(instructions)))
+	if size >= 8000 {
+		t.Fatalf("tools/list + instructions: %d UTF-16 units, the budget is under 8000", size)
+	}
+	t.Logf("tools/list + instructions: %d of 8000", size)
+}
+
+func compactJSON(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		t.Fatalf("not JSON: %s", raw)
+	}
+	return buf.String()
+}
+
+// gatewayOver is the gateway wiring over the given modules, with search and artifacts built from
+// them as newWirings does.
+func gatewayOver(rt Runtime, id identityWiring, cat catalogWiring, con connectionsWiring) gatewayWiring {
+	art := newArtifactsWiring(rt, id)
+	return newGatewayWiring(rt, id, cat, con, newSearchWiring(rt, cat, art), art)
 }

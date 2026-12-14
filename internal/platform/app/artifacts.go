@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	artinfra "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
@@ -13,6 +14,7 @@ import (
 // artifactsWiring is the artifacts module built from the runtime. Building it does no I/O.
 type artifactsWiring struct {
 	rt      Runtime
+	id      *identity.Service
 	deps    artifacts.Deps
 	service *artifacts.Service
 	// search is the module's search port, bound to the search service by bindSearch.
@@ -36,7 +38,7 @@ func artifactsWiringOver(rt Runtime, id identityWiring, repos artinfra.Repos) ar
 		Hasher: artinfra.SHA256Hasher{}, Decoder: artinfra.YAMLDecoder{}, IDs: artinfra.NewUUIDs(), Clock: rt.Clock,
 		People: artifactsPeople{id.service}, Search: late,
 	}
-	return artifactsWiring{rt: rt, deps: deps, service: artifacts.New(deps), search: late}
+	return artifactsWiring{rt: rt, id: id.service, deps: deps, service: artifacts.New(deps), search: late}
 }
 
 // bindSearch hands the artifacts' search port the search service. Search is built from the
@@ -78,7 +80,16 @@ func (p artifactsPeople) Names(ctx context.Context, ids []string) (map[string]st
 	return p.svc.UserNames(ctx, ids)
 }
 
-// module is what artifacts adds to the server: for now only the event types it writes, which the
-// search module handles (the assembly checks that every one has a handler). Its routes, MCP tools
-// and commands come with the interfaces (plan 03).
-func (w artifactsWiring) module() Module { return Module{Emits: artifacts.EventTypes()} }
+// module is what artifacts adds to the server: its REST API under the token prefixes (a session or
+// an `sk_` token, httpx.CSRF's exemption there), the large body limit for uploads under
+// /api/artifacts, and the event types it writes, which the search module handles (the assembly
+// checks that every one has a handler). Its MCP tools reach /mcp through the gateway wiring
+// (gatewayWiring.mcpDeps).
+func (w artifactsWiring) module() Module {
+	routes, prefixes := arthttp.Routes(w.id, w.service)
+	return Module{
+		Routes: routes, Prefixes: prefixes,
+		TokenPrefixes: arthttp.TokenPrefixes, UploadPrefixes: []string{arthttp.UploadPrefix},
+		Emits: artifacts.EventTypes(),
+	}
+}

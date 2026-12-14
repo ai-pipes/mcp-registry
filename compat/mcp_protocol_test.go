@@ -82,7 +82,7 @@ func mcpChallenge(s *harness.Stack, code, description string) string {
 // starting with the reference text.
 var (
 	mcpReferenceTools = []string{"list_servers", "search_tools", "describe_tool", "call_tool"}
-	mcpArtifactTools  = []string{"search_skills", "get_skill", "list_folders"}
+	mcpArtifactTools  = []string{"search_skills", "list_folders", "get_skill"}
 	mcpArtifactsCaps  = map[string]any{
 		"tools":      map[string]any{"listChanged": false},
 		"resources":  map[string]any{"listChanged": false},
@@ -403,10 +403,16 @@ func TestMCPSurface(t *testing.T) {
 				t.Fatal(err)
 			}
 			var golden struct {
-				Tools []any `json:"tools"`
+				Tools      []any `json:"tools"`
+				ServerInfo struct {
+					Name string `json:"name"`
+				} `json:"serverInfo"`
 			}
 			if err := json.Unmarshal(raw, &golden); err != nil {
 				t.Fatal(err)
+			}
+			if info["name"] != golden.ServerInfo.Name {
+				t.Fatalf("serverInfo.name %v, the golden's %q", info["name"], golden.ServerInfo.Name)
 			}
 			if len(tools) != len(golden.Tools)+len(mcpArtifactTools) || !reflect.DeepEqual(tools[:len(golden.Tools)], golden.Tools) {
 				t.Fatalf("the first tools differ from the golden's %d or the count is not %d: %v", len(golden.Tools), len(golden.Tools)+len(mcpArtifactTools), tools)

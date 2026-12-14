@@ -317,7 +317,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	t.Run("the token works and the person sees their connections", func(t *testing.T) {
 		sess := led.session(member.token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the old token's session: %v", names)
 		}
 		listed := catalogListServers(t, sess)
@@ -431,7 +431,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		token := strings.SplitN(out.Stdout, "\n", 2)[0]
 		led.note(token)
 		sess := led.session(token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the new token: %v", names)
 		}
 		up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})

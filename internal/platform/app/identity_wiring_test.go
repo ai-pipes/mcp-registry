@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	artinfra "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/infra"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -145,11 +147,16 @@ func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *
 	w := identityWiringOver(rt, pg, rejectingOIDC{})
 	cw := catalogWiringOver(rt, w, catinfra.Repos{Servers: memServers{}, Tools: memTools{}}, noUpstream{})
 	cn := connectionsWiringOver(rt, w, cw, &memConnections{}, &memPendingConnects{})
-	asm, err := assemble([]Module{w.module(), platformModule(rt, w), cw.module(), cn.module(), catalogEventsDiscarded()})
+	// No artifacts repository: the requests of these tests are answered before the use cases.
+	art := artifactsWiringOver(rt, w, artinfra.Repos{})
+	asm, err := assemble([]Module{
+		w.module(), platformModule(rt, w), cw.module(), cn.module(), art.module(),
+		catalogEventsDiscarded(), eventsDiscarded(artifacts.EventTypes()),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(rt.Config, rt.Logger, nil, webRoot, asm.routes, asm.prefixes, nil)
+	h := handler(rt.Config, rt.Logger, nil, webRoot, asm.routes, asm.prefixes, nil, asm.paths())
 	return &wiringEnv{w: w, c: cw, con: cn, h: h, audit: au, logs: logs}
 }
 

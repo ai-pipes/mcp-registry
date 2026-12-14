@@ -445,7 +445,8 @@ func oauthToolsList(t *testing.T, s *harness.Stack, token string) harness.Respon
 	return s.Anonymous().Do(t, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, hdr...)
 }
 
-// oauthOpensMCP opens an MCP session with an oat_ token and lists the four meta-tools.
+// oauthOpensMCP opens an MCP session with an oat_ token and lists the meta-tools (the four, and
+// with artifacts-mcp the artifacts' three after them).
 func oauthOpensMCP(t *testing.T, s *harness.Stack, access string) {
 	t.Helper()
 	res, err := s.MCP(t, access).ListTools(t.Context(), nil)
@@ -456,7 +457,7 @@ func oauthOpensMCP(t *testing.T, s *harness.Stack, access string) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if !slices.Equal(names, []string{"list_servers", "search_tools", "describe_tool", "call_tool"}) {
+	if !slices.Equal(names, mcpExpectedTools(s)) {
 		t.Fatalf("tools/list with an oat_ token: %v", names)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -73,9 +74,9 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		k.Commands[0].Name != "rotate-secrets-key" || k.Commands[1].Name != "reset-key-check" {
 		t.Errorf("key module: %+v", k)
 	}
-	// Artifacts is the last core module ("append, never insert"): for now it only announces its
-	// events, which search handles.
-	if a := got[7]; len(a.Routes) != 0 || len(a.Jobs) != 0 || len(a.Handlers) != 0 || len(a.Commands) != 0 ||
+	// Artifacts is the last core module ("append, never insert"): its REST API (see
+	// TestArtifactsServesItsAPIWithTokenAndUploadPrefixes) and its events, which search handles.
+	if a := got[7]; !slices.Contains(paths(a), "POST /api/artifacts/{kind}") || len(a.Jobs) != 0 || len(a.Handlers) != 0 || len(a.Commands) != 0 ||
 		!slices.Equal(a.Emits, artifacts.EventTypes()) {
 		t.Errorf("artifacts module: %+v", a)
 	}
@@ -93,11 +94,15 @@ func TestAssembleMergesInOrder(t *testing.T) {
 		},
 		{
 			Routes: []httpx.Route{{Method: "GET", Path: "/b", Handler: say("b")}}, Handlers: map[string]outbox.Handler{"x.two": h},
-			Commands: []CLICommand{{Name: "two"}},
+			Commands: []CLICommand{{Name: "two"}}, TokenPrefixes: []string{"/api/b"}, UploadPrefixes: []string{"/api/b/up"},
 		},
+		{TokenPrefixes: []string{"/api/c"}, UploadPrefixes: []string{"/api/c/up"}, Reserved: []string{"/c"}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := a.paths(); !slices.Equal(got.tokenPrefixes, []string{"/api/b", "/api/c"}) || !slices.Equal(got.uploadPrefixes, []string{"/api/b/up", "/api/c/up"}) || !slices.Equal(got.reserved, []string{"/c"}) {
+		t.Errorf("paths %+v", got)
 	}
 	if len(a.routes) != 2 || a.routes[0].Path != "/a" || a.routes[1].Path != "/b" {
 		t.Errorf("routes %v", a.routes)
@@ -142,7 +147,7 @@ func TestModuleRoutesAndPrefixesAreServedBeforeStaticFilesAndTheShell(t *testing
 			w.Header().Set("X-Param", httpx.PathParam(r, "id"))
 		})},
 		{Method: "GET", Path: "/hello.txt", Handler: say("route")},
-	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}}, nil)
+	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}}, nil, modulePaths{})
 
 	for _, tc := range []struct {
 		method, path string
@@ -277,6 +282,25 @@ func TestArtifactsEmitsItsEventsAndSearchHandlesThem(t *testing.T) {
 	}
 	if _, err := assemble(got); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Artifacts (module 7) serves its REST API, opens its prefixes to sk_ tokens and takes uploads
+// under /api/artifacts.
+func TestArtifactsServesItsAPIWithTokenAndUploadPrefixes(t *testing.T) {
+	got := modules(bareRuntime(t))[7]
+	if !slices.Equal(got.TokenPrefixes, arthttp.TokenPrefixes) || !slices.Equal(got.UploadPrefixes, []string{"/api/artifacts"}) {
+		t.Fatalf("token prefixes %v, upload prefixes %v", got.TokenPrefixes, got.UploadPrefixes)
+	}
+	if !slices.ContainsFunc(got.Routes, func(r httpx.Route) bool { return r.Method == "POST" && r.Path == "/api/artifacts/{kind}" }) {
+		t.Errorf("routes %v", got.Routes)
+	}
+	var paths []string
+	for _, p := range got.Prefixes {
+		paths = append(paths, p.Path)
+	}
+	if !slices.Equal(paths, arthttp.TokenPrefixes) {
+		t.Errorf("prefixes %v", paths)
 	}
 }
 
@@ -425,11 +449,11 @@ func TestAModulesReservedPathIsNeverTheShell(t *testing.T) {
 		r.Header.Set("Accept", "text/html")
 		return r
 	}
-	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{})
 	if w := do(plain, nav("/scim/v2/x")); w.Body.String() != "<shell>" {
 		t.Fatalf("unreserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}
-	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, "/scim")
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{reserved: []string{"/scim"}})
 	if w := do(h, nav("/scim/v2/x")); w.Code != 404 || strings.Contains(w.Body.String(), "<shell>") {
 		t.Errorf("reserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}

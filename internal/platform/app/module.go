@@ -78,7 +78,13 @@ type Module struct {
 	// extension that registers routes under one lists it here, like /oauth with MCP_OAUTH. A path
 	// listed by two modules is a start-up error.
 	Reserved []string
-	Jobs     []scheduler.Job
+	// TokenPrefixes are paths where a request with an `sk_` token and without a cookie needs no
+	// Origin (httpx.CSRF's exemption; the module's guard there accepts the token). Merged in order.
+	TokenPrefixes []string
+	// UploadPrefixes are paths whose requests may carry an artifact upload: the chain gives them
+	// httpx.LargeBodyLimit(artifactUploadLimit) instead of the 1 MiB cap. Merged in order.
+	UploadPrefixes []string
+	Jobs           []scheduler.Job
 	// Handlers maps an outbox event type to its subscriber. Two modules registering one type is a
 	// start-up error; the worker starts only when the merged table is not empty.
 	Handlers map[string]outbox.Handler
@@ -230,7 +236,7 @@ func newWirings(rt Runtime) wirings {
 	art := newArtifactsWiring(rt, id)
 	srch := newSearchWiring(rt, cat, art)
 	art.bindSearch(srch)
-	gw := newGatewayWiring(rt, id, cat, con, srch)
+	gw := newGatewayWiring(rt, id, cat, con, srch, art)
 	keys := newKeysWiring(rt, cat, con)
 	return wirings{id: id, cat: cat, con: con, srch: srch, gw: gw, keys: keys, art: art}
 }
@@ -327,18 +333,26 @@ func modulesOf(seam func(Runtime) []Module, rt Runtime, ext []Extension) []Modul
 
 // assembled is the merge of the modules.
 type assembled struct {
-	routes     []httpx.Route
-	prefixes   []httpx.Prefix
-	reserved   []string
-	jobs       []scheduler.Job
-	handlers   map[string]outbox.Handler
-	sweep      *outbox.Sweep
-	firstStart []func(ctx context.Context)
+	routes   []httpx.Route
+	prefixes []httpx.Prefix
+	reserved []string
+	// tokenPrefixes and uploadPrefixes: see Module.
+	tokenPrefixes  []string
+	uploadPrefixes []string
+	jobs           []scheduler.Job
+	handlers       map[string]outbox.Handler
+	sweep          *outbox.Sweep
+	firstStart     []func(ctx context.Context)
 	// beforeServing and closers: see Module.
 	beforeServing []func(ctx context.Context)
 	closers       []func(ctx context.Context) error
 	commands      map[string]CLICommand
 	commandOrder  []string // the names in registration order (the usage text of extensions)
+}
+
+// paths are the merged path lists the HTTP chain needs.
+func (a assembled) paths() modulePaths {
+	return modulePaths{reserved: a.reserved, tokenPrefixes: a.tokenPrefixes, uploadPrefixes: a.uploadPrefixes}
 }
 
 // assemble merges the modules in order. A second registration of an outbox event type or of a
@@ -380,6 +394,8 @@ func assemble(mods []Module) (assembled, error) {
 		if m.auditJobs != nil {
 			auditJobs = m.auditJobs
 		}
+		a.tokenPrefixes = append(a.tokenPrefixes, m.TokenPrefixes...)
+		a.uploadPrefixes = append(a.uploadPrefixes, m.UploadPrefixes...)
 		emitted = append(emitted, m.Emits...)
 		sweeps = append(sweeps, m.Sweeps...)
 		a.routes = append(a.routes, m.Routes...)

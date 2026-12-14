@@ -70,7 +70,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevArtifactsMCP,
-		Description: "/mcp of the 3.0.0 artifacts (spec 2026-12-13 sections 5 and 7, approved by the owner): the reference lists four tools, capabilities {\"tools\":{\"listChanged\":false}} and the gateway's instructions -> the image under test lists the four tools unchanged and then search_skills, get_skill, list_folders, adds \"resources\":{\"listChanged\":false} and \"extensions\":{\"io.modelcontextprotocol/skills\":{}} to the capabilities of initialize and server/discover, appends the skills sentence to the instructions, and serves skills/list, skills/get, resources/list, resources/templates/list and resources/read",
+		Description: "/mcp of the 3.0.0 artifacts (spec 2026-12-13 sections 5 and 7, approved by the owner): the reference lists four tools, capabilities {\"tools\":{\"listChanged\":false}} and the gateway's instructions -> the image under test lists the four tools unchanged and then search_skills, list_folders, get_skill, adds \"resources\":{\"listChanged\":false} and \"extensions\":{\"io.modelcontextprotocol/skills\":{}} to the capabilities of initialize and server/discover, appends the skills sentence to the instructions, and serves skills/list, skills/get, resources/list, resources/templates/list and resources/read",
 	},
 }
 
