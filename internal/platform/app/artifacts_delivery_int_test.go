@@ -187,7 +187,7 @@ func auditActions(t *testing.T, url string) []string {
 }
 
 const (
-	deployMD   = "---\nname: deploy-docker\ndescription: Deploy a service with Docker compose\n---\n# Deploy with Docker\n\nRun run.sh.\n"
+	deployMD   = "---\nname: deploy-docker\ndescription: Deploy a service with Docker compose\nupdated: 2026-01-02\nrevision: 3\n---\n# Deploy with Docker\n\nRun run.sh.\n"
 	deployMD2  = "---\nname: deploy-docker\ndescription: Deploy a service with Docker compose\n---\n# Deploy with Docker\n\nRun run.sh, then check the logs.\n"
 	deployRun  = "#!/bin/sh\ndocker compose up -d\n"
 	teamMD     = "---\nname: secret-skill\ndescription: The team's secret recipe\n---\n# Secret\n"
@@ -344,6 +344,11 @@ func TestArtifactsAreDeliveredOverRESTAndMCP(t *testing.T) {
 	list, rpcErr := e.rpc(bob, "skills/list", map[string]any{})
 	if rpcErr != nil || !slices.Equal(skillURIs(list), []string{deployURI}) {
 		t.Fatalf("skills/list as bob: %v %v", list, rpcErr)
+	}
+	// The frontmatter is served decoded: a YAML date comes back as the text it was written as (not
+	// a JSON date, which JSON has not), a number as a number (MCP.md, "Frontmatter, for authors").
+	if fm, _ := list["skills"].([]any)[0].(map[string]any)["frontmatter"].(map[string]any); fm["updated"] != "2026-01-02" || fm["revision"] != float64(3) || fm["name"] != "deploy-docker" {
+		t.Fatalf("deploy-docker frontmatter: %v", fm)
 	}
 	files := digests(list["skills"].([]any)[0].(map[string]any))
 	if len(files) != 2 || files[deployURI] != "sha256:"+sha256Hex(deployMD) || files[runURI] != "sha256:"+sha256Hex(deployRun) {
