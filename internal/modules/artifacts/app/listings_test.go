@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -249,6 +250,48 @@ func TestMyChoicesDropsInvisibleTargets(t *testing.T) {
 	got, err = app.MyChoices(ctx, e.deps, admin)
 	if err != nil || got.Skills == nil || got.Folders == nil || got.Hidden == nil || len(got.Skills)+len(got.Folders)+len(got.Hidden) != 0 {
 		t.Fatalf("nobody = %#v, %v", got, err)
+	}
+}
+
+// TestMyChoicesDropsSkillsTheUserNoLongerKnows: a never-published skill the user knew (a reviewer
+// while it waited) and no longer knows (its version was rejected) leaves the user's choices, as
+// Unsubscribe and SetHidden now answer it with the not_found of a missing slug: no dead entry.
+func TestMyChoicesDropsSkillsTheUserNoLongerKnows(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	f := e.addFolder(t, "reviewed", reviewPolicy())
+	a := e.addArtifact(t, domain.KindSkill, "waiting", f, true)
+	rev := app.Principal{UserID: "r", Role: identity.RoleMember, Groups: []string{"rev"}}
+	if err := app.Subscribe(ctx, e.deps, app.SubscriptionCommand{Principal: rev, SkillSlug: "waiting"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetHidden(ctx, e.deps, app.HideCommand{Principal: rev, Slug: "waiting", Hidden: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.MyChoices(ctx, e.deps, rev)
+	if want := (app.Choices{Skills: []string{"waiting"}, Folders: []string{}, Hidden: []string{"waiting"}}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("while pending = %+v, %v", got, err)
+	}
+	if _, err := a.Reject(domain.ReviewParams{VersionID: "v-waiting", ReviewerID: "r", Now: t0}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = app.MyChoices(ctx, e.deps, rev)
+	if want := (app.Choices{Skills: []string{}, Folders: []string{}, Hidden: []string{}}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the rejection = %+v, %v", got, err)
+	}
+	wantNotFoundLikeMissing(t, app.Unsubscribe(ctx, e.deps, app.SubscriptionCommand{Principal: rev, SkillSlug: "waiting"}), "waiting")
+	// its author still knows it, and so do their choices
+	writer := app.Principal{UserID: "u", Role: identity.RoleMember}
+	if err := app.Subscribe(ctx, e.deps, app.SubscriptionCommand{Principal: writer, SkillSlug: "waiting"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.MyChoices(ctx, e.deps, writer); err != nil || !reflect.DeepEqual(got.Skills, []string{"waiting"}) {
+		t.Fatalf("author = %+v, %v", got, err)
+	}
+	boom := errors.New("boom")
+	e.artifacts.authorsErr = boom
+	if _, err := app.MyChoices(ctx, e.deps, writer); !errors.Is(err, boom) {
+		t.Fatalf("lookup failure: %v", err)
 	}
 }
 

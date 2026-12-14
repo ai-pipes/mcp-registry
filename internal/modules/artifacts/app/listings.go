@@ -172,7 +172,9 @@ type Choices struct {
 }
 
 // MyChoices is the user's subscriptions and hidden skills, without the targets they cannot see
-// now (a folder narrowed away from them, a skill in such a folder, a skill that is gone).
+// now (a folder narrowed away from them, a skill in such a folder, a skill that is gone, a
+// never-published skill they may no longer know: knowsArtifact), so that every entry is one
+// Unsubscribe or SetHidden accepts.
 func MyChoices(ctx context.Context, deps Deps, p Principal) (Choices, error) {
 	folders, err := visibleFolders(ctx, deps, p)
 	if err != nil {
@@ -182,12 +184,6 @@ func MyChoices(ctx context.Context, deps Deps, p Principal) (Choices, error) {
 	if err != nil {
 		return Choices{}, err
 	}
-	visibleSkills := make(map[string]string, len(skills))
-	for _, a := range skills {
-		if a.Kind() == domain.KindSkill && folders[a.FolderID()] != nil {
-			visibleSkills[a.ID()] = a.Slug()
-		}
-	}
 	subs, err := deps.SkillSets.Subscriptions(ctx, p.UserID)
 	if err != nil {
 		return Choices{}, err
@@ -195,6 +191,36 @@ func MyChoices(ctx context.Context, deps Deps, p Principal) (Choices, error) {
 	hidden, err := deps.SkillSets.Hidden(ctx, p.UserID)
 	if err != nil {
 		return Choices{}, err
+	}
+	chosen := make(map[string]bool, len(subs)+len(hidden))
+	for _, s := range subs {
+		if s.ArtifactID != "" {
+			chosen[s.ArtifactID] = true
+		}
+	}
+	for id := range hidden {
+		chosen[id] = true
+	}
+	visibleSkills := make(map[string]string, len(skills))
+	var unsettled []string
+	for _, a := range skills {
+		f := folders[a.FolderID()]
+		if a.Kind() != domain.KindSkill || f == nil || !chosen[a.ID()] {
+			continue
+		}
+		visibleSkills[a.ID()] = a.Slug()
+		if !knownWithoutLookup(a, f, p) {
+			unsettled = append(unsettled, a.ID())
+		}
+	}
+	authored, err := authoredAmong(ctx, deps, unsettled, p)
+	if err != nil {
+		return Choices{}, err
+	}
+	for _, id := range unsettled {
+		if !authored[id] {
+			delete(visibleSkills, id)
+		}
 	}
 	out := Choices{Skills: []string{}, Folders: []string{}, Hidden: []string{}}
 	for _, s := range subs {
