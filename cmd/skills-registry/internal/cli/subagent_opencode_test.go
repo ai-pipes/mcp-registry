@@ -40,9 +40,10 @@ func TestSubagentInstallForOpenCode(t *testing.T) {
 		t.Fatalf("stderr %q", h.err())
 	}
 	text := readFile(t, h.ocFile("devops"))
-	want := "---\ndescription: About devops\nmode: subagent\npermission:\n  '*': deny\n  bash: allow\n  read:\n" +
-		"    '*': allow\n    '*.env': ask\n    '*.env.*': ask\n    '*.env.example': allow\n" +
-		"  github_create_pull_request: allow\n  mcp-registry_get_skill: allow\n  mcp-registry_search_skills: allow\n---\n" +
+	want := "---\ndescription: About devops\nmode: subagent\npermission:\n" +
+		"  edit: deny\n  glob: deny\n  grep: deny\n  list: deny\n  task: deny\n  todowrite: deny\n  webfetch: deny\n" +
+		"  websearch: deny\n  lsp: deny\n  skill: deny\n  question: deny\n  '*_*': deny\n" +
+		"  github_create_pull_request: ask\n  mcp-registry_get_skill: ask\n  mcp-registry_search_skills: ask\n---\n" +
 		"Before starting, load each of these skills with the `get_skill` tool of the `mcp-registry` MCP server and follow them: `a`.\n" +
 		"If a skill cannot be loaded, stop and report it instead of improvising.\n\nYou are devops.\n"
 	if text != want {

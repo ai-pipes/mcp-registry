@@ -58,7 +58,7 @@ func selectSubagentTargets(ids []string, home string, detect bool) ([]subagent.T
 				return nil, usage.Errorf("no supported coding agent found; pass -a %s", strings.Join(supported, " or -a "))
 			}
 		}
-		return subagent.Targets[:1], nil
+		return slices.Clone(subagent.Targets[:1]), nil
 	}
 	if slices.Contains(ids, "*") {
 		return slices.Clone(subagent.Targets), nil

@@ -47,23 +47,14 @@ func TestRenderOpenCodeRestrictedTools(t *testing.T) {
 		"description: " + testDesc,
 		"mode: subagent",
 		"permission:",
-		`  '*': deny`,
-		"  read:",
-		`    '*': allow`,
-		`    '*.env': ask`,
-		`    '*.env.*': ask`,
-		`    '*.env.example': allow`,
-		"  grep: allow",
-		"  glob: allow",
-		"  edit: allow",
-		"  bash: allow",
-		"  github_create_pull_request: allow",
-		"  webfetch: allow",
-		"  task: allow",
-		"  todowrite: allow",
-		"  list: allow",
-		"  mcp-registry_get_skill: allow",
-		"  mcp-registry_search_skills: allow",
+		"  websearch: deny",
+		"  lsp: deny",
+		"  skill: deny",
+		"  question: deny",
+		"  '*_*': deny",
+		"  github_create_pull_request: ask",
+		"  mcp-registry_get_skill: ask",
+		"  mcp-registry_search_skills: ask",
 		"---",
 		"Before starting, load each of these skills with the `get_skill` tool of the `mcp-registry` MCP server and follow them: `release-runbook`, `docker-conventions`.",
 		"If a skill cannot be loaded, stop and report it instead of improvising.",
@@ -86,7 +77,9 @@ func TestRenderOpenCodeWithoutSkillsAndTools(t *testing.T) {
 	}
 	// Restricted tools without skills: no get_skill, no block.
 	v.Tools = []string{"Bash"}
-	want = "---\ndescription: " + testDesc + "\nmode: subagent\npermission:\n  '*': deny\n  bash: allow\n---\n" + testBody
+	want = "---\ndescription: " + testDesc + "\nmode: subagent\npermission:\n" +
+		"  read: deny\n  edit: deny\n  glob: deny\n  grep: deny\n  list: deny\n  task: deny\n  todowrite: deny\n" +
+		"  webfetch: deny\n  websearch: deny\n  lsp: deny\n  skill: deny\n  question: deny\n  '*_*': deny\n---\n" + testBody
 	if got := renderOpenCode(t, v, "skills"); got != want {
 		t.Fatalf("got %q", got)
 	}
@@ -121,6 +114,27 @@ func TestRenderOpenCodeKeepsAHostileDescriptionOneScalar(t *testing.T) {
 	fm := frontmatterOf(t, renderOpenCode(t, v, "skills"))
 	if !slices.Equal(keys(fm), []string{"description", "mode"}) || fm["mode"] != "subagent" || fm["description"] != v.Description {
 		t.Fatalf("frontmatter %v", fm)
+	}
+}
+
+// TestRenderOpenCodeNeverAllows: a restricted subagent only narrows what OpenCode's own rules
+// give (a listed tool is left to the user's rules or asked for), never approves without asking.
+func TestRenderOpenCodeNeverAllows(t *testing.T) {
+	v := testView()
+	v.Tools = []string{"Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "TodoWrite", "Skill", "mcp__a__b"}
+	out := renderOpenCode(t, v, "skills")
+	if strings.Contains(out, "allow") {
+		t.Fatalf("allow rendered: %q", out)
+	}
+	perm, _ := frontmatterOf(t, out)["permission"].(map[string]any)
+	want := map[string]any{"lsp": "deny", "question": "deny", "*_*": "deny", "a_b": "ask", "skills_get_skill": "ask", "skills_search_skills": "ask"}
+	if len(perm) != len(want) {
+		t.Fatalf("permission %v", perm)
+	}
+	for k, a := range want {
+		if perm[k] != a {
+			t.Fatalf("permission %v", perm)
+		}
 	}
 }
 

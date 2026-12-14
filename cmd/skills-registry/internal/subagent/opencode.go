@@ -29,13 +29,17 @@ var openCodePermission = map[string]string{
 	"Skill":     "skill",
 }
 
-// openCodeReadDefaults are OpenCode's own read rules (agent.ts, v1.19: a .env file needs
-// approval). An agent's rules come after the user's and the defaults and the last matching one
-// wins, so a plain `read: allow` would also allow .env files without asking: read is allowed with
-// these rules instead.
-var openCodeReadDefaults = [][2]string{
-	{"*", "allow"}, {"*.env", "ask"}, {"*.env.*", "ask"}, {"*.env.example", "allow"},
+// openCodeBuiltins are OpenCode's built-in permission keys (OpenCode docs, "Permissions", v1.19),
+// in the order a restricted subagent denies the ones it does not list. question has no Claude
+// Code equivalent here and is always denied.
+var openCodeBuiltins = []string{
+	"read", "edit", "glob", "grep", "list", "bash", "task", "todowrite", "webfetch", "websearch", "lsp", "skill", "question",
 }
+
+// openCodeMCPTools matches every MCP tool: OpenCode names one <server>_<tool> and matches
+// permission keys as wildcards (docs: `"mymcp_*": "deny"`). It also matches the guards
+// external_directory and doom_loop, which a restricted subagent therefore denies too.
+const openCodeMCPTools = "*_*"
 
 // OpenCodeTools is the OpenCode permission keys for a registry tools list, in order and without
 // repeats: a built-in through openCodePermission, mcp__<server>__<tool> as <server>_<tool> (the
@@ -68,11 +72,17 @@ func OpenCodeTools(v View, mcpServer string) ([]string, error) {
 }
 
 // RenderOpenCode is the .opencode/agents/<slug>.md text for a registry subagent: a frontmatter of
-// description, mode: subagent and, when the subagent restricts its tools, a permission map that
-// denies every tool ("*" first: OpenCode applies the last matching rule) and allows the mapped
-// ones (read with OpenCode's .env rules kept); then the skills block and the stored body. OpenCode
-// names the agent after the file, so there is no name, and it takes provider/model ids, so the
-// registry's model (a Claude alias) is left out and OpenCode's configured model is used.
+// description, mode: subagent and, when the subagent restricts its tools, a permission map; then
+// the skills block and the stored body. OpenCode names the agent after the file, so there is no
+// name, and it takes provider/model ids, so the registry's model (a Claude alias) is left out and
+// OpenCode's configured model is used.
+//
+// The permission map only narrows: in Claude Code a tools list removes tools and the user's own
+// permission prompts still apply, while an OpenCode agent's "allow" would approve without asking
+// (an agent's rules come after the user's, the last matching one wins). So the built-in keys the
+// subagent does not list are denied by name and the listed ones are left out (the user's rules
+// decide); every MCP tool is denied with openCodeMCPTools and the listed ones (and, with skills,
+// the MCP server's get_skill and search_skills) are put back as "ask", never "allow".
 func RenderOpenCode(v View, mcpServer string) (string, error) {
 	body, err := prepare(v, mcpServer)
 	if err != nil {
@@ -87,17 +97,16 @@ func RenderOpenCode(v View, mcpServer string) (string, error) {
 			return "", err
 		}
 		perm := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		addScalar(perm, "*", "deny")
+		for _, k := range openCodeBuiltins {
+			if !slices.Contains(keys, k) {
+				addScalar(perm, k, "deny")
+			}
+		}
+		addScalar(perm, openCodeMCPTools, "deny")
 		for _, k := range keys {
-			if k != "read" {
-				addScalar(perm, k, "allow")
-				continue
+			if !slices.Contains(openCodeBuiltins, k) {
+				addScalar(perm, k, "ask")
 			}
-			rules := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			for _, r := range openCodeReadDefaults {
-				addScalar(rules, r[0], r[1])
-			}
-			perm.Content = append(perm.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, rules)
 		}
 		front.Content = append(front.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "permission"}, perm)
 	}
