@@ -2,12 +2,15 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
 func slugs(entries []app.SkillSetEntry) map[string]bool {
@@ -201,10 +204,11 @@ func TestBaselines(t *testing.T) {
 	}
 }
 
-// allKinds is a repository whose ListByKind ignores the kind: SkillSetFor must not trust it.
+// allKinds is a repository whose ListActivePublished ignores the kind, the status and the
+// published version: SkillSetFor must not trust it.
 type allKinds struct{ *memArtifacts }
 
-func (r allKinds) ListByKind(context.Context, domain.Kind) ([]*domain.Artifact, error) {
+func (r allKinds) ListActivePublished(context.Context, domain.Kind, []string, []string) ([]*domain.Artifact, error) {
 	return copies(r.all()), nil
 }
 
@@ -300,4 +304,142 @@ func TestSkillSetForIsOrderedBySlug(t *testing.T) {
 	if len(got) != 2 || got[0].Slug != "alpha" || got[1].Slug != "beta" {
 		t.Fatalf("set = %+v", got)
 	}
+}
+
+// TestSkillSetForReadsOnlyItsSources: the set is resolved from the skills the user's choices can
+// reach (their subscribed folders the user is served from, the baselines and subscriptions by id),
+// never from the catalog, and comes out as the full resolution would: overlapping choices once,
+// hidden defaults out, archived folders, unpublished drafts and folders no longer visible
+// contribute nothing.
+func TestSkillSetForReadsOnlyItsSources(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	team := e.addFolder(t, "team", nil)
+	other := e.addFolder(t, "other", nil)
+	old := e.addFolder(t, "old", nil)
+	narrowed := e.addFolder(t, "narrowed", nil)
+	for _, slug := range []string{"t1", "t2", "t3"} {
+		e.addSkill(t, slug, team)
+	}
+	for i := range 100 {
+		e.addSkill(t, fmt.Sprintf("unrelated-%03d", i), other)
+	}
+	e.addSkill(t, "base-default", other)
+	e.addSkill(t, "base-hidden", other)
+	e.addSkill(t, "base-required-hidden", other)
+	e.addSkill(t, "picked", other)
+	e.addSkill(t, "in-old", old)
+	e.addSkill(t, "in-narrowed", narrowed)
+	draft := e.addArtifact(t, domain.KindSkill, "draft", team, true) // never published
+	if draft.Current() != nil {
+		t.Fatal("draft must be unpublished")
+	}
+
+	all := kernel.Access{Kind: kernel.AccessAll}
+	for _, c := range []app.SetBaselineCommand{
+		{Principal: admin, Slug: "t1", Access: all, Mode: domain.BaselineRequired}, // also in the subscribed folder
+		{Principal: admin, Slug: "base-default", Access: all, Mode: domain.BaselineDefault},
+		{Principal: admin, Slug: "base-hidden", Access: all, Mode: domain.BaselineDefault},
+		{Principal: admin, Slug: "base-required-hidden", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "in-old", Access: all, Mode: domain.BaselineRequired},
+		{Principal: admin, Slug: "unrelated-000", Access: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"ops"}}, Mode: domain.BaselineRequired},
+	} {
+		if err := app.SetBaseline(ctx, e.deps, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []app.SubscriptionCommand{
+		{Principal: member, FolderSlug: "team"},
+		{Principal: member, SkillSlug: "t2"},
+		{Principal: member, SkillSlug: "picked"},
+		{Principal: member, FolderSlug: "old"},
+		{Principal: member, FolderSlug: "narrowed"},
+		{Principal: member, SkillSlug: "in-narrowed"},
+	} {
+		if err := app.Subscribe(ctx, e.deps, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, slug := range []string{"base-hidden", "base-required-hidden"} {
+		if err := app.SetHidden(ctx, e.deps, app.HideCommand{Principal: member, Slug: slug, Hidden: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Archive(t0)
+	if _, err := narrowed.SetPolicy(*hiddenPolicy(), t0); err != nil {
+		t.Fatal(err)
+	}
+
+	counter := &countingArtifacts{memArtifacts: e.artifacts}
+	e.deps.Artifacts = counter
+	got, err := app.SkillSetFor(ctx, e.deps, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"t1": true, "t2": false, "t3": false, "base-default": false, "base-required-hidden": true, "picked": false}
+	if g := slugs(got); !reflect.DeepEqual(g, want) {
+		t.Fatalf("set = %v, want %v", g, want)
+	}
+	if counter.byKind != 0 || len(counter.published) != 1 {
+		t.Fatalf("ListByKind %d times, ListActivePublished %v", counter.byKind, counter.published)
+	}
+	folders, ids := counter.published[0][0], counter.published[0][1]
+	if !slices.Equal(folders, []string{team.ID()}) {
+		t.Fatalf("folders read = %v", folders)
+	}
+	wantIDs := []string{"a-base-default", "a-base-required-hidden", "a-in-narrowed", "a-in-old", "a-picked", "a-t1", "a-t2"}
+	if !slices.Equal(ids, wantIDs) {
+		t.Fatalf("ids read = %v, want %v", ids, wantIDs)
+	}
+
+	// the same set as resolving over every candidate of the catalog
+	whole := wholeCatalogSet(t, e, member)
+	if g := slugs(got); !reflect.DeepEqual(g, whole) {
+		t.Fatalf("set = %v, whole catalog = %v", g, whole)
+	}
+
+	// a user without subscriptions reads only the baselines that allow them (not the ops-only one)
+	counter.published = nil
+	nobody := app.Principal{UserID: "nobody", Groups: []string{"none"}}
+	if _, err := app.SkillSetFor(ctx, e.deps, nobody); err != nil {
+		t.Fatal(err)
+	}
+	wantIDs = []string{"a-base-default", "a-base-hidden", "a-base-required-hidden", "a-in-old", "a-t1"}
+	if len(counter.published) != 1 || len(counter.published[0][0]) != 0 || !slices.Equal(counter.published[0][1], wantIDs) {
+		t.Fatalf("nobody read %v", counter.published)
+	}
+
+	// with no baseline and no subscription nothing is read at all
+	e.sets.baselines = map[string]domain.Baseline{}
+	counter.published = nil
+	if got, err := app.SkillSetFor(ctx, e.deps, nobody); err != nil || len(got) != 0 || len(counter.published) != 0 {
+		t.Fatalf("empty = %v, %v, reads %v", got, err, counter.published)
+	}
+}
+
+// wholeCatalogSet resolves p's set over every skill of the catalog, as SkillSetFor did before it
+// read only the sources.
+func wholeCatalogSet(t *testing.T, e *env, p app.Principal) map[string]bool {
+	t.Helper()
+	ctx := context.Background()
+	actor := kernel.Actor{UserID: p.UserID, Groups: p.Groups, Admin: p.Role == identity.RoleAdmin}
+	var cands []domain.Candidate
+	bySlug := map[string]string{}
+	for _, a := range e.artifacts.all() {
+		if a.Kind() != domain.KindSkill || a.Status() != domain.StatusActive || a.Current() == nil {
+			continue
+		}
+		f := e.folders.byID[a.FolderID()]
+		visible := f != nil && f.Status() == domain.FolderActive && f.Policy().CanSee(actor)
+		cands = append(cands, domain.Candidate{ArtifactID: a.ID(), FolderID: a.FolderID(), Visible: visible})
+		bySlug[a.ID()] = a.Slug()
+	}
+	bases, _ := e.sets.Baselines(ctx)
+	subs, _ := e.sets.Subscriptions(ctx, p.UserID)
+	hidden, _ := e.sets.Hidden(ctx, p.UserID)
+	out := map[string]bool{}
+	for _, it := range domain.ResolveSkillSet(actor, cands, bases, subs, hidden) {
+		out[bySlug[it.ArtifactID]] = it.Required
+	}
+	return out
 }

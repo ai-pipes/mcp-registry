@@ -99,6 +99,48 @@ func (r *repo) ListByKind(_ context.Context, k domain.Kind) ([]*domain.Artifact,
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug() < out[j].Slug() })
 	return out, nil
 }
+
+func (r *repo) ListByIDs(_ context.Context, ids []string) ([]*domain.Artifact, error) {
+	var out []*domain.Artifact
+	for _, a := range r.byID {
+		if slices.Contains(ids, a.ID()) {
+			out = append(out, domain.RehydrateArtifact(a.State()))
+		}
+	}
+	return out, nil
+}
+
+func (r *repo) ListActivePublished(_ context.Context, k domain.Kind, folderIDs, ids []string) ([]*domain.Artifact, error) {
+	var out []*domain.Artifact
+	for _, a := range r.byID {
+		if a.Kind() == k && a.Status() == domain.StatusActive && a.Current() != nil &&
+			(slices.Contains(folderIDs, a.FolderID()) || slices.Contains(ids, a.ID())) {
+			out = append(out, domain.RehydrateArtifact(a.State()))
+		}
+	}
+	return out, nil
+}
+
+func (r *repo) CountPublished(context.Context) (map[string]map[domain.Kind]artifacts.FolderCounts, error) {
+	out := map[string]map[domain.Kind]artifacts.FolderCounts{}
+	for _, a := range r.byID {
+		if a.Current() == nil {
+			continue
+		}
+		if out[a.FolderID()] == nil {
+			out[a.FolderID()] = map[domain.Kind]artifacts.FolderCounts{}
+		}
+		c := out[a.FolderID()][a.Kind()]
+		if a.Status() == domain.StatusArchived {
+			c.Archived++
+		} else {
+			c.Active++
+		}
+		out[a.FolderID()][a.Kind()] = c
+	}
+	return out, nil
+}
+
 func (r *repo) ListPending(context.Context) ([]*domain.Artifact, error) { return nil, nil }
 
 func (r *repo) AuthoredAmong(context.Context, []string, string) (map[string]bool, error) {

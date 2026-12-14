@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -99,24 +100,33 @@ func TestListFolders(t *testing.T) {
 	}
 }
 
-func TestListFoldersReadsArtifactsOncePerKind(t *testing.T) {
+func TestListFoldersCountsWithoutLoadingArtifacts(t *testing.T) {
 	e := newEnv()
 	for _, slug := range []string{"a", "b", "c"} {
-		e.addFolder(t, slug, nil)
+		e.addSkill(t, "s-"+slug, e.addFolder(t, slug, nil))
 	}
 	counter := &countingArtifacts{memArtifacts: e.artifacts}
 	e.deps.Artifacts = counter
-	if _, err := app.ListFolders(context.Background(), e.deps, admin, "all"); err != nil {
+	got, err := app.ListFolders(context.Background(), e.deps, admin, "all")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if counter.byKind != len(domain.Kinds()) || counter.inFolder != 0 {
-		t.Fatalf("ListByKind %d times, ListInFolder %d times", counter.byKind, counter.inFolder)
+	if counter.byKind != 0 || counter.inFolder != 0 || counter.counted != 1 {
+		t.Fatalf("ListByKind %d times, ListInFolder %d times, CountPublished %d times", counter.byKind, counter.inFolder, counter.counted)
+	}
+	if len(got) != 3 || got[0].Counts[domain.KindSkill].Active != 1 {
+		t.Fatalf("listings = %+v", got)
 	}
 }
 
+// countingArtifacts counts the catalog-wide reads; a use case on a per-request path that answers
+// about one person must not make them.
 type countingArtifacts struct {
 	*memArtifacts
-	byKind, inFolder int
+	byKind, inFolder, counted int
+	// byIDs and published are the arguments of each ListByIDs and ListActivePublished call.
+	byIDs     [][]string
+	published [][2][]string
 }
 
 func (c *countingArtifacts) ListByKind(ctx context.Context, k domain.Kind) ([]*domain.Artifact, error) {
@@ -127,6 +137,21 @@ func (c *countingArtifacts) ListByKind(ctx context.Context, k domain.Kind) ([]*d
 func (c *countingArtifacts) ListInFolder(ctx context.Context, id string) ([]*domain.Artifact, error) {
 	c.inFolder++
 	return c.memArtifacts.ListInFolder(ctx, id)
+}
+
+func (c *countingArtifacts) CountPublished(ctx context.Context) (map[string]map[domain.Kind]app.FolderCounts, error) {
+	c.counted++
+	return c.memArtifacts.CountPublished(ctx)
+}
+
+func (c *countingArtifacts) ListByIDs(ctx context.Context, ids []string) ([]*domain.Artifact, error) {
+	c.byIDs = append(c.byIDs, slices.Clone(ids))
+	return c.memArtifacts.ListByIDs(ctx, ids)
+}
+
+func (c *countingArtifacts) ListActivePublished(ctx context.Context, k domain.Kind, folderIDs, ids []string) ([]*domain.Artifact, error) {
+	c.published = append(c.published, [2][]string{slices.Clone(folderIDs), slices.Clone(ids)})
+	return c.memArtifacts.ListActivePublished(ctx, k, folderIDs, ids)
 }
 
 func TestFolderMutationsReturnListings(t *testing.T) {
@@ -230,10 +255,19 @@ func TestMyChoicesDropsInvisibleTargets(t *testing.T) {
 	if err := app.SetHidden(ctx, e.deps, app.HideCommand{Principal: member, Slug: "s3", Hidden: false}); err != nil {
 		t.Fatal(err)
 	}
+	counter := &countingArtifacts{memArtifacts: e.artifacts}
+	e.deps.Artifacts = counter
 	got, err := app.MyChoices(ctx, e.deps, member)
 	want := app.Choices{Skills: []string{"in-b", "s1"}, Folders: []string{"b"}, Hidden: []string{"s2"}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("before = %+v, %v", got, err)
+	}
+	// only the chosen skills are read, never the catalog
+	if counter.byKind != 0 || len(counter.byIDs) != 1 {
+		t.Fatalf("ListByKind %d times, ListByIDs %v", counter.byKind, counter.byIDs)
+	}
+	if ids := slices.Sorted(slices.Values(counter.byIDs[0])); !slices.Equal(ids, []string{"a-in-b", "a-s1", "a-s2", "a-s3"}) {
+		t.Fatalf("ListByIDs(%v)", ids)
 	}
 
 	// b narrowed away from the user: the folder and the skill in it drop out
@@ -246,10 +280,14 @@ func TestMyChoicesDropsInvisibleTargets(t *testing.T) {
 		t.Fatalf("after = %#v, %v", got, err)
 	}
 
-	// a user with no choices gets empty, non-nil lists
+	// a user with no choices gets empty, non-nil lists, without a read of the artifacts
+	counter.byIDs = nil
 	got, err = app.MyChoices(ctx, e.deps, admin)
 	if err != nil || got.Skills == nil || got.Folders == nil || got.Hidden == nil || len(got.Skills)+len(got.Folders)+len(got.Hidden) != 0 {
 		t.Fatalf("nobody = %#v, %v", got, err)
+	}
+	if len(counter.byIDs) != 0 || counter.byKind != 0 {
+		t.Fatalf("nobody read %v", counter.byIDs)
 	}
 }
 

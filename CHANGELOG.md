@@ -35,6 +35,10 @@ All notable changes to this project are documented in this file. The format foll
 - A subagent's `tools` and `skills` in `SUBAGENT.md` may also be one comma-separated string (`tools: Read, Grep, Bash`), as Claude Code writes them in its agent files, besides a YAML list: a pasted Claude Code agent file is no longer refused with `invalid_frontmatter`. The file is stored as written and the REST views, the web UI's form and the CLI get the lists; an empty entry (`Read,,Grep`, a trailing comma) is refused, and a value of another type says `must be a list of strings or a comma-separated string`.
 - An access list (a server's, and now a folder's or a baseline's) naming a group that contains a NUL character is refused with `invalid_access` (422 over HTTP) instead of failing when it is stored.
 
+### Fixed
+
+- A person's skill set (`skills/list`, `resources/list`, `GET /api/skill-set`) and `list_folders` no longer slow down as the registry grows: they read only the skills the person's baselines and subscriptions can reach, and folders are counted in the database instead of loading every skill.
+
 ## [2.6.2] - 2026-12-13
 
 ### Added

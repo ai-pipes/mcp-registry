@@ -26,6 +26,15 @@ type ArtifactRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.Artifact, error)
 	ListInFolder(ctx context.Context, folderID string) ([]*domain.Artifact, error)
 	ListByKind(ctx context.Context, kind domain.Kind) ([]*domain.Artifact, error)
+	// ListByIDs is the artifacts with these ids, any kind and status; an unknown id is skipped.
+	ListByIDs(ctx context.Context, ids []string) ([]*domain.Artifact, error)
+	// ListActivePublished is the active artifacts of the kind with a current (published) version
+	// that are in one of the folders or have one of the ids: a skill set's candidates, read without
+	// the rest of the registry. An unknown id matches nothing.
+	ListActivePublished(ctx context.Context, kind domain.Kind, folderIDs, ids []string) ([]*domain.Artifact, error)
+	// CountPublished counts the artifacts with a current (published) version per folder id and
+	// kind, active and archived apart (countInto's rule); a folder without any is absent.
+	CountPublished(ctx context.Context) (map[string]map[domain.Kind]FolderCounts, error)
 	ListPending(ctx context.Context) ([]*domain.Artifact, error)
 	FindVersion(ctx context.Context, artifactID string, number int) (*domain.Version, error)
 	History(ctx context.Context, artifactID string) ([]domain.Version, error)

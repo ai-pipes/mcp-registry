@@ -77,7 +77,8 @@ func listingOf(ctx context.Context, deps Deps, p Principal, f *domain.Folder) (F
 }
 
 // ListFolders lists the folders the principal may see with the status (active, archived or all;
-// anything else is invalid_input), ordered by slug. The artifacts are read once per kind.
+// anything else is invalid_input), ordered by slug. The artifacts are counted by the repository in
+// one read (CountPublished), not loaded.
 func ListFolders(ctx context.Context, deps Deps, p Principal, status string) ([]FolderListing, error) {
 	if status != folderFilterActive && status != folderFilterArchived && status != folderFilterAll {
 		return nil, kernel.NewDomainError(domain.CodeInvalidInput, `status must be "active", "archived" or "all"`)
@@ -92,14 +93,16 @@ func ListFolders(ctx context.Context, deps Deps, p Principal, status string) ([]
 			counts[id] = emptyCounts()
 		}
 	}
-	for _, kind := range domain.Kinds() {
-		found, err := deps.Artifacts.ListByKind(ctx, kind)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range found {
-			if c := counts[a.FolderID()]; c != nil {
-				countInto(c, a)
+	stored, err := deps.Artifacts.CountPublished(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, byKind := range stored {
+		if c := counts[id]; c != nil {
+			for kind, n := range byKind {
+				if _, known := c[kind]; known {
+					c[kind] = n
+				}
 			}
 		}
 	}
@@ -180,10 +183,6 @@ func MyChoices(ctx context.Context, deps Deps, p Principal) (Choices, error) {
 	if err != nil {
 		return Choices{}, err
 	}
-	skills, err := deps.Artifacts.ListByKind(ctx, domain.KindSkill)
-	if err != nil {
-		return Choices{}, err
-	}
 	subs, err := deps.SkillSets.Subscriptions(ctx, p.UserID)
 	if err != nil {
 		return Choices{}, err
@@ -193,13 +192,27 @@ func MyChoices(ctx context.Context, deps Deps, p Principal) (Choices, error) {
 		return Choices{}, err
 	}
 	chosen := make(map[string]bool, len(subs)+len(hidden))
+	var chosenIDs []string
+	choose := func(id string) {
+		if !chosen[id] {
+			chosen[id] = true
+			chosenIDs = append(chosenIDs, id)
+		}
+	}
 	for _, s := range subs {
 		if s.ArtifactID != "" {
-			chosen[s.ArtifactID] = true
+			choose(s.ArtifactID)
 		}
 	}
 	for id := range hidden {
-		chosen[id] = true
+		choose(id)
+	}
+	// Only the chosen skills are read, not the catalog.
+	var skills []*domain.Artifact
+	if len(chosenIDs) > 0 {
+		if skills, err = deps.Artifacts.ListByIDs(ctx, chosenIDs); err != nil {
+			return Choices{}, err
+		}
 	}
 	visibleSkills := make(map[string]string, len(skills))
 	var unsettled []string

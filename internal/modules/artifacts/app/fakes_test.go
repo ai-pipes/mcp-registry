@@ -202,6 +202,49 @@ func (m *memArtifacts) ListByKind(_ context.Context, k domain.Kind) ([]*domain.A
 	return copies(out), nil
 }
 
+func (m *memArtifacts) ListByIDs(_ context.Context, ids []string) ([]*domain.Artifact, error) {
+	var out []*domain.Artifact
+	for _, a := range m.all() {
+		if slices.Contains(ids, a.ID()) {
+			out = append(out, a)
+		}
+	}
+	return copies(out), nil
+}
+
+func (m *memArtifacts) ListActivePublished(_ context.Context, k domain.Kind, folderIDs, ids []string) ([]*domain.Artifact, error) {
+	var out []*domain.Artifact
+	for _, a := range m.all() {
+		if a.Kind() == k && a.Status() == domain.StatusActive && a.Current() != nil &&
+			(slices.Contains(folderIDs, a.FolderID()) || slices.Contains(ids, a.ID())) {
+			out = append(out, a)
+		}
+	}
+	return copies(out), nil
+}
+
+func (m *memArtifacts) CountPublished(context.Context) (map[string]map[domain.Kind]app.FolderCounts, error) {
+	out := map[string]map[domain.Kind]app.FolderCounts{}
+	for _, a := range m.all() {
+		if a.Current() == nil {
+			continue
+		}
+		byKind := out[a.FolderID()]
+		if byKind == nil {
+			byKind = map[domain.Kind]app.FolderCounts{}
+			out[a.FolderID()] = byKind
+		}
+		c := byKind[a.Kind()]
+		if a.Status() == domain.StatusArchived {
+			c.Archived++
+		} else {
+			c.Active++
+		}
+		byKind[a.Kind()] = c
+	}
+	return out, nil
+}
+
 func (m *memArtifacts) ListPending(context.Context) ([]*domain.Artifact, error) {
 	var out []*domain.Artifact
 	for _, a := range m.all() {
