@@ -109,6 +109,25 @@ describe('PolicyEditor', () => {
     expect(screen.queryByRole('button', { name: 'Use the default policy' })).toBeNull();
   });
 
+  it('the options are chosen by their text', async () => {
+    signIn('admin');
+    server.use(...accessStubs(), foldersHandler([folderView(), ops()]));
+    const { user } = renderWithApp(routes, { route: '/admin/folders/ops' });
+    await screen.findByRole('heading', { name: 'Policy' });
+    await user.click(fieldset('Review').getByText('Review required'));
+    expect(
+      fieldset('Review')
+        .getByRole('radio', { name: 'Review required' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    await user.click(fieldset('Visibility').getByText('Groups and people only'));
+    expect(
+      fieldset('Visibility')
+        .getByRole('radio', { name: 'Groups and people only' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
   it('switching review on asks for reviewers: nobody reviews until chosen', async () => {
     signIn('admin');
     server.use(...accessStubs(), foldersHandler([folderView(), ops()])); // no PUT handler

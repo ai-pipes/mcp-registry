@@ -6,6 +6,7 @@ import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -105,14 +106,14 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
               (v === 'none' || v === 'required') && setForm((prev) => ({ ...prev, review: v }))
             }
           >
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="none" aria-label={t.reviewNone} />
-              <span className="text-sm">{t.reviewNone}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="required" aria-label={t.reviewRequired} />
-              <span className="text-sm">{t.reviewRequired}</span>
-            </div>
+            <Label className="font-normal">
+              <RadioGroupItem value="none" />
+              {t.reviewNone}
+            </Label>
+            <Label className="font-normal">
+              <RadioGroupItem value="required" />
+              {t.reviewRequired}
+            </Label>
           </RadioGroup>
           <p className="text-sm text-muted-foreground">{t.reviewHint}</p>
         </fieldset>

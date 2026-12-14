@@ -131,6 +131,38 @@ describe('BaselinesPage', () => {
     });
   });
 
+  it('the options are chosen by their text', async () => {
+    signIn('admin');
+    setup([]);
+    const { user } = renderWithApp(routes, { route: '/admin/baselines' });
+    await user.click(await screen.findByRole('button', { name: 'Add baseline' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByText('Groups and people only'));
+    expect(
+      within(dialog)
+        .getByRole('radio', { name: 'Groups and people only' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    await user.click(within(dialog).getByText('Required'));
+    expect(
+      within(dialog).getByRole('radio', { name: 'Required' }).getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it("a refusal of an edited baseline's skill describes the skill", async () => {
+    signIn('admin');
+    setup(rows, () => errorResponse(404, 'not_found', 'skill not found'));
+    const { user } = renderWithApp(routes, { route: '/admin/baselines' });
+    const row = (await screen.findByRole('link', { name: 'code-review' })).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const error = await within(dialog).findByText('skill not found');
+    const skill = within(dialog).getByRole('group', { name: 'Skill' });
+    expect(skill.getAttribute('aria-describedby')).toBe(error.id);
+    expect(error.id).not.toBe('');
+  });
+
   it('shows invalid_access under the access fieldset and not_found under the skill', async () => {
     signIn('admin');
     // One refusal per save, in order.

@@ -23,6 +23,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -85,10 +86,21 @@ function BaselineForm({
     <form className="flex flex-col gap-5" noValidate onSubmit={(e) => void submit(e)}>
       {errors.form !== undefined && <ErrorAlert message={errors.form} />}
       {baseline ? (
-        <div className="flex flex-col gap-1">
-          <span className="text-sm font-medium">{t.skill}</span>
+        <div
+          role="group"
+          aria-labelledby="baseline-skill-label"
+          aria-describedby={errors.skill === undefined ? undefined : 'baseline-skill-error'}
+          className="flex flex-col gap-1"
+        >
+          <span id="baseline-skill-label" className="text-sm font-medium">
+            {t.skill}
+          </span>
           <span className="font-mono text-sm">{baseline.skill}</span>
-          {errors.skill !== undefined && <p className="text-sm text-destructive">{errors.skill}</p>}
+          {errors.skill !== undefined && (
+            <p id="baseline-skill-error" className="text-sm text-destructive">
+              {errors.skill}
+            </p>
+          )}
         </div>
       ) : (
         <Field label={t.skill} id="baseline-skill" error={errors.skill}>
@@ -131,15 +143,15 @@ function BaselineForm({
           value={mode}
           onValueChange={(v) => (v === 'default' || v === 'required') && setMode(v)}
         >
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="default" aria-label={t.modeDefault} />
-            <span className="text-sm">{t.modeDefault}</span>
-          </div>
+          <Label className="font-normal">
+            <RadioGroupItem value="default" />
+            {t.modeDefault}
+          </Label>
           <p className="ml-6 text-sm text-muted-foreground">{t.defaultHint}</p>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="required" aria-label={t.modeRequired} />
-            <span className="text-sm">{t.modeRequired}</span>
-          </div>
+          <Label className="font-normal">
+            <RadioGroupItem value="required" />
+            {t.modeRequired}
+          </Label>
           <p className="ml-6 text-sm text-muted-foreground">{t.requiredHint}</p>
         </RadioGroup>
       </fieldset>

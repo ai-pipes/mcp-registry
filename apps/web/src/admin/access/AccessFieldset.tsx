@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Field } from '@/components/Field.tsx';
+import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { GroupsInput } from '@/admin/servers/GroupsInput.tsx';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
@@ -33,14 +34,14 @@ export function AccessFieldset({ legend, idPrefix, value, onChange, errors }: Ac
         value={value.kind}
         onValueChange={(v) => (v === 'all' || v === 'groups') && change({ kind: v })}
       >
-        <div className="flex items-center gap-2">
-          <RadioGroupItem value="all" aria-label={t.all} />
-          <span className="text-sm">{t.all}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <RadioGroupItem value="groups" aria-label={t.groupsOnly} />
-          <span className="text-sm">{t.groupsOnly}</span>
-        </div>
+        <Label className="font-normal">
+          <RadioGroupItem value="all" />
+          {t.all}
+        </Label>
+        <Label className="font-normal">
+          <RadioGroupItem value="groups" />
+          {t.groupsOnly}
+        </Label>
       </RadioGroup>
       {value.kind === 'groups' && (
         <>
