@@ -220,6 +220,15 @@ func currentParam(a *domain.Artifact) *int {
 	return nil
 }
 
+// insertArtifactRow inserts the artifact's row at revision 1 with createdAt and the artifact's
+// updated time.
+func insertArtifactRow(ctx context.Context, tx pgx.Tx, a *domain.Artifact, createdAt time.Time) error {
+	_, err := tx.Exec(ctx, `insert into artifacts.artifacts (id, kind, slug, folder_id, status, current_version, revision, created_at, updated_at)
+      values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $8)`,
+		a.ID(), string(a.Kind()), a.Slug(), a.FolderID(), string(a.Status()), currentParam(a), us(createdAt), us(a.State().UpdatedAt))
+	return err
+}
+
 // Create inserts the artifact at revision 1 with its source, blobs, versions and files, and its
 // events and audit records, in one transaction; a taken (kind, slug) is domain.CodeExists and
 // writes nothing.
@@ -228,10 +237,7 @@ func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[
 		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
 			return err
 		}
-		st := a.State()
-		if _, err := tx.Exec(ctx, `insert into artifacts.artifacts (id, kind, slug, folder_id, status, current_version, revision, created_at, updated_at)
-          values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $8)`,
-			a.ID(), string(a.Kind()), a.Slug(), a.FolderID(), string(a.Status()), currentParam(a), us(st.CreatedAt), us(st.UpdatedAt)); err != nil {
+		if err := insertArtifactRow(ctx, tx, a, a.State().CreatedAt); err != nil {
 			return err
 		}
 		return r.writeContent(ctx, tx, a, blobs, eff)

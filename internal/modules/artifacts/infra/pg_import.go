@@ -22,9 +22,7 @@ func (r *pgArtifacts) Import(ctx context.Context, a *domain.Artifact, history []
 		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `insert into artifacts.artifacts (id, kind, slug, folder_id, status, current_version, revision, created_at, updated_at)
-          values ($1::uuid, $2, $3, $4::uuid, $5, $6, 1, $7, $8)`,
-			a.ID(), string(a.Kind()), a.Slug(), a.FolderID(), string(a.Status()), currentParam(a), us(createdAt), us(a.State().UpdatedAt)); err != nil {
+		if err := insertArtifactRow(ctx, tx, a, createdAt); err != nil {
 			return err
 		}
 		if src := a.Source(); src != nil {
@@ -44,7 +42,10 @@ func (r *pgArtifacts) Import(ctx context.Context, a *domain.Artifact, history []
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
 	})
-	if isViolation(err, uniqueViolation, artifactSlugKey) || isViolation(err, uniqueViolation, artifactPrimaryKey) {
+	if isViolation(err, uniqueViolation, artifactPrimaryKey) {
+		return domainErr(domain.CodeExists, "%s id %q already exists", a.Kind(), a.ID())
+	}
+	if isViolation(err, uniqueViolation, artifactSlugKey) {
 		return domainErr(domain.CodeExists, "%s %q already exists", a.Kind(), a.Slug())
 	}
 	return err

@@ -155,7 +155,7 @@ func TestImportOfATakenIdOrSlugIsExists(t *testing.T) {
 	before := rowCounts(t, pool)
 
 	again, history2, blobs2 := importedSkill(t, importedID1, "other-skill", GeneralFolderID, domain.StatusActive)
-	wantCode(t, importInto(r, again, history2, blobs2), domain.CodeExists, `skill "other-skill" already exists`)
+	wantCode(t, importInto(r, again, history2, blobs2), domain.CodeExists, `skill id "`+importedID1+`" already exists`)
 	if after := rowCounts(t, pool); after != before {
 		t.Fatalf("rows after a taken id: %v, before %v", after, before)
 	}
