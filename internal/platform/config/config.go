@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,10 @@ const (
 	// A person's call_tool calls in flight at once; 0 turns the cap off.
 	defaultMCPMaxConcurrentPerUser = 8
 	maxMCPMaxConcurrentPerUser     = 1000
+	// The local embedder's texts at once (EMBED_CONCURRENCY): by default the CPUs Go may use, up to
+	// defaultEmbedConcurrencyCap; more runs than cores only queue inside ONNX Runtime and add memory.
+	defaultEmbedConcurrencyCap = 4
+	maxEmbedConcurrency        = 16
 	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// A year: a longer synchronisation period is a typo.
@@ -83,6 +88,7 @@ type Config struct {
 	EmbedderURL              string
 	EmbedderModel            string
 	ModelDir                 string
+	EmbedConcurrency         int // EMBED_CONCURRENCY: texts embedded at once (1-16); default min(GOMAXPROCS, 4)
 	SearchMinSimilarity      float64
 	LogLevel                 string
 }
@@ -157,6 +163,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 		}
 	}
 	cfg.ModelDir = stringVar(set, "MODEL_DIR", "/app/models")
+	cfg.EmbedConcurrency = intVar(set, "EMBED_CONCURRENCY", min(runtime.GOMAXPROCS(0), defaultEmbedConcurrencyCap), 1, maxEmbedConcurrency, &c)
 	cfg.SearchMinSimilarity = floatVar(set, "SEARCH_MIN_SIMILARITY", defaultSearchMinSimilarity, 0, 1, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
 

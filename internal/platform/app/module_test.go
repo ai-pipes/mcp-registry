@@ -474,3 +474,30 @@ func TestTwoModulesCannotReserveOnePath(t *testing.T) {
 		t.Fatalf("%v %v", a.reserved, err)
 	}
 }
+
+// The outbox worker keeps the events of one key in order and may deliver different keys at once;
+// the key of an event comes from the module that handles its type, and a module without EventKey
+// keeps all its events in the shared empty key.
+func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
+	h := func(context.Context, map[string]any) error { return nil }
+	a, err := assemble([]Module{
+		{
+			Handlers: map[string]outbox.Handler{"x.one": h},
+			EventKey: func(typ string, p map[string]any) string { return typ + "/" + p["id"].(string) },
+		},
+		{Handlers: map[string]outbox.Handler{"y.two": h}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"id": "7"}
+	if got := a.eventKey("x.one", p); got != "x.one/7" {
+		t.Errorf("x.one: %q", got)
+	}
+	if got := a.eventKey("y.two", p); got != "" {
+		t.Errorf("a module without EventKey: %q, want the empty key", got)
+	}
+	if got := a.eventKey("z.unknown", p); got != "" {
+		t.Errorf("an unhandled type: %q, want the empty key", got)
+	}
+}

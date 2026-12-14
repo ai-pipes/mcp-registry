@@ -22,6 +22,7 @@ func TestMetricNamesAreStable(t *testing.T) {
 	m.LimiterHit(kernel.LimiterQuota)
 	m.CallLogWriteFailed()
 	m.LeaseHeld("leader", true)
+	m.EmbedWait(kernel.EmbedLaneQuery, 3*time.Millisecond)
 
 	families, err := r.reg.Gather()
 	if err != nil {
@@ -52,6 +53,7 @@ func TestMetricNamesAreStable(t *testing.T) {
 		"mcp_registry_call_log_write_failures_total": nil,
 		"mcp_registry_build_info":                    {"version"},
 		"mcp_registry_lease_held":                    {"name"},
+		"mcp_registry_embed_wait_seconds":            {"lane"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("metrics = %v, want %v", got, want)

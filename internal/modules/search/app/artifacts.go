@@ -75,11 +75,13 @@ func skipUnreadable(ctx context.Context, d Deps, id string, err error) error {
 }
 
 // ReindexArtifacts rebuilds the artifact documents: IndexArtifact for every id the source lists
-// and every id the index holds (so the documents of artifacts no longer indexable go), one after
-// the other. An artifact whose content cannot be read loses its document and is logged; any other failure
+// and every id the index holds (so the documents of artifacts no longer indexable go), up to
+// Deps.Parallelism at once, started in that order (each artifact is its own document, so they are
+// independent). An artifact whose content cannot be read loses its document and is logged; any other failure
 // (the embedder included) does not stop the run either, and the first one is returned at the
-// end. A cancelled context stops it at once. It returns the number of artifact documents
-// afterwards.
+// end (the first in the run's order, as a sequential run would report). A cancelled context
+// starts no further artifact and returns once those in flight end. It returns the number of
+// artifact documents afterwards.
 func ReindexArtifacts(ctx context.Context, d Deps) (int, error) {
 	ids, err := d.Artifacts.ArtifactIDsForIndex(ctx)
 	if err != nil {
@@ -99,18 +101,14 @@ func ReindexArtifacts(ctx context.Context, d Deps) (int, error) {
 			all = append(all, id)
 		}
 	}
-	var first error
-	for _, id := range all {
-		if err := skipUnreadable(ctx, d, id, IndexArtifact(ctx, d, id)); err != nil {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
-			}
-			if first == nil {
-				first = err
-			}
-		}
+	errs := make([]error, len(all))
+	forEach(len(all), d.workers(), func() bool { return ctx.Err() != nil }, func(i int) {
+		errs[i] = skipUnreadable(ctx, d, all[i], IndexArtifact(ctx, d, all[i]))
+	})
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
-	if first != nil {
+	if first := firstError(errs); first != nil {
 		return 0, first
 	}
 	return d.Index.CountArtifacts(ctx)

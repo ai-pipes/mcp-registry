@@ -214,12 +214,12 @@ func wiringOver(buf *logBuf, idx search.Index, emb embedderHandle, tools search.
 func TestTheEmbedderFollowsTheConfiguration(t *testing.T) {
 	cfg := testConfig()
 	cfg.Embedder, cfg.EmbedderURL, cfg.EmbedderModel = "openai-compatible", "http://emb.invalid/v1", "m"
-	remote := embedderFor(cfg)
+	remote := embedderFor(cfg, kernel.NoMetrics)
 	if _, ok := remote.Embedder.(*searchinfra.OpenAIEmbedder); !ok || remote.load != nil || remote.close != nil {
 		t.Errorf("openai-compatible: %T, load %v, close %v", remote.Embedder, remote.load != nil, remote.close != nil)
 	}
 	cfg.Embedder = "local"
-	local := embedderFor(cfg)
+	local := embedderFor(cfg, kernel.NoMetrics)
 	if _, ok := local.Embedder.(*onnx.Embedder); !ok || local.load == nil || local.close == nil {
 		t.Errorf("local: %T", local.Embedder)
 	}
@@ -230,7 +230,7 @@ func TestTheEmbedderFollowsTheConfiguration(t *testing.T) {
 		t.Errorf("second close: %v", err)
 	}
 	cfg.Embedder = ""
-	if _, ok := embedderFor(cfg).Embedder.(*onnx.Embedder); !ok {
+	if _, ok := embedderFor(cfg, kernel.NoMetrics).Embedder.(*onnx.Embedder); !ok {
 		t.Error("the default embedder is the local one")
 	}
 }
@@ -240,7 +240,7 @@ func TestTheModuleOfTheOpenAICompatibleEmbedderLoadsNothingAndClosesNothing(t *t
 	cfg.Embedder, cfg.EmbedderURL, cfg.EmbedderModel = "openai-compatible", "http://emb.invalid/v1", "m"
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{}, fakeArtifacts{}).module()
+	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics), fakeTools{}, fakeArtifacts{}).module()
 	if m.BeforeServing != nil || len(m.Closers) != 0 {
 		t.Errorf("BeforeServing %v, closers %d", m.BeforeServing != nil, len(m.Closers))
 	}
@@ -305,7 +305,7 @@ func TestTheDefaultBuildLoadsWithTheNotBuiltReason(t *testing.T) {
 	cfg := testConfig()
 	rt := searchRuntime(&buf)
 	rt.Config = cfg
-	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg), fakeTools{}, fakeArtifacts{})
+	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics), fakeTools{}, fakeArtifacts{})
 	w.module().BeforeServing(context.Background())
 	recs := buf.find(t, msgEmbedderUnavailable)
 	if len(recs) != 1 || recs[0]["reason"] != "not_built" {
@@ -413,7 +413,7 @@ func TestReindexWithTheLocalEmbedderNotBuiltBehavesLikeAMissingModel(t *testing.
 	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a"}}}
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	w := searchWiringOver(rt, idx, embedderFor(cfg), tools, fakeArtifacts{})
+	w := searchWiringOver(rt, idx, embedderFor(cfg, kernel.NoMetrics), tools, fakeArtifacts{})
 	code, stdout, stderr := runReindex(t, w)
 	if code != 1 || stdout != "" || stderr != "error: unexpected failure\n" || len(idx.docs) != 1 {
 		t.Fatalf("%d %q %q, docs %d", code, stdout, stderr, len(idx.docs))
@@ -677,3 +677,44 @@ func recv[T any](t *testing.T, ch <-chan T, what string) T {
 		panic("unreachable")
 	}
 }
+
+// The search module keys its events by server and by artifact, so the outbox delivers different
+// servers' and artifacts' events at once (EMBED_CONCURRENCY) and one aggregate's in order.
+func TestTheSearchModuleKeysItsEventsByServerAndArtifact(t *testing.T) {
+	m := wiringOver(&logBuf{}, newFakeIndex(), embedderHandle{Embedder: &fakeEmbedder{}}, fakeTools{}).module()
+	if m.EventKey == nil {
+		t.Fatal("the search module has no EventKey")
+	}
+	if got := m.EventKey(catalog.EventServerChanged, map[string]any{"server": "gitea"}); got != "server:gitea" {
+		t.Errorf("server_changed: %q", got)
+	}
+	if got := m.EventKey(artifacts.EventVersionPublished, map[string]any{"artifactId": "a1", "kind": "skill", "slug": "s"}); got != "artifact:a1" {
+		t.Errorf("version_published: %q", got)
+	}
+}
+
+// EMBED_CONCURRENCY reaches the local embedder's run slots, and its slot waits reach the metrics.
+func TestTheLocalEmbedderTakesTheConcurrencyAndReportsItsWaits(t *testing.T) {
+	cfg := testConfig()
+	cfg.EmbedConcurrency = 3
+	m := &embedWaits{}
+	local, ok := embedderFor(cfg, m).Embedder.(*onnx.Embedder)
+	if !ok {
+		t.Fatalf("local embedder: %T", local)
+	}
+	defer func() { _ = local.Close() }()
+	if got := local.Concurrency(); got != 3 {
+		t.Fatalf("concurrency %d, want 3", got)
+	}
+	embedWaitReporter(m)(onnx.LaneQuery, time.Millisecond)
+	if !slices.Equal(m.lanes, []string{"query"}) {
+		t.Fatalf("waits reported %v, want [query]", m.lanes)
+	}
+}
+
+type embedWaits struct {
+	kernel.Metrics
+	lanes []string
+}
+
+func (m *embedWaits) EmbedWait(lane string, _ time.Duration) { m.lanes = append(m.lanes, lane) }

@@ -111,6 +111,12 @@ func (s *Service) IndexMissingEmbeddings(ctx context.Context, opts SweepOptions)
 	return app.IndexMissingEmbeddings(ctx, s.d, opts)
 }
 
+// EventKey names the aggregate an event of EventHandlers belongs to, for the outbox worker:
+// "server:<slug>" for the catalog events, "artifact:<id>" for the artifact events that index, ""
+// for the rest. Events of one key must be delivered one after another; different keys may run at
+// once.
+func EventKey(typ string, payload map[string]any) string { return app.EventKey(typ, payload) }
+
 // EventHandlers is the table of outbox handlers keyed by event type: exactly catalog.EventTypes()
 // (tools_changed, tools_removed, server_changed) and artifacts.EventTypes() (version_published,
 // archived, unarchived and moved re-index the artifact; version_submitted, version_rejected,

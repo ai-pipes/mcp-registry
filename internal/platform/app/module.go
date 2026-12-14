@@ -88,6 +88,11 @@ type Module struct {
 	// Handlers maps an outbox event type to its subscriber. Two modules registering one type is a
 	// start-up error; the worker starts only when the merged table is not empty.
 	Handlers map[string]outbox.Handler
+	// EventKey names the aggregate an event of one of Handlers' types belongs to: the worker
+	// delivers the events of one key one after another in id order and up to EMBED_CONCURRENCY
+	// keys at once. Nil (or "") puts the module's events in the shared empty key, delivered one
+	// after another.
+	EventKey func(typ string, payload map[string]any) string
 	// Emits lists the outbox event types this module writes. Once any module registers a handler
 	// (the table is not empty and the worker starts), every listed type must have one: the worker
 	// marks an event of an unhandled type as processed, so a partial table loses events for good.
@@ -341,6 +346,7 @@ type assembled struct {
 	uploadPrefixes []string
 	jobs           []scheduler.Job
 	handlers       map[string]outbox.Handler
+	eventKeys      map[string]func(typ string, payload map[string]any) string // by event type: the handling module's EventKey
 	sweep          *outbox.Sweep
 	firstStart     []func(ctx context.Context)
 	// beforeServing and closers: see Module.
@@ -348,6 +354,15 @@ type assembled struct {
 	closers       []func(ctx context.Context) error
 	commands      map[string]CLICommand
 	commandOrder  []string // the names in registration order (the usage text of extensions)
+}
+
+// eventKey is the outbox worker's Key: the EventKey of the module that handles typ, "" when that
+// module has none or nobody handles typ.
+func (a assembled) eventKey(typ string, payload map[string]any) string {
+	if key := a.eventKeys[typ]; key != nil {
+		return key(typ, payload)
+	}
+	return ""
 }
 
 // paths are the merged path lists the HTTP chain needs.
@@ -358,7 +373,7 @@ func (a assembled) paths() modulePaths {
 // assemble merges the modules in order. A second registration of an outbox event type or of a
 // command name is an error naming it (they are names, never data).
 func assemble(mods []Module) (assembled, error) {
-	a := assembled{handlers: map[string]outbox.Handler{}, commands: map[string]CLICommand{}}
+	a := assembled{handlers: map[string]outbox.Handler{}, eventKeys: map[string]func(string, map[string]any) string{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
 	var policy *AuditRetentionPolicy
@@ -406,6 +421,9 @@ func assemble(mods []Module) (assembled, error) {
 				return assembled{}, fmt.Errorf("outbox event type %q has handlers in two modules", typ)
 			}
 			a.handlers[typ] = m.Handlers[typ]
+			if m.EventKey != nil {
+				a.eventKeys[typ] = m.EventKey
+			}
 		}
 		if m.FirstStart != nil {
 			a.firstStart = append(a.firstStart, m.FirstStart)
