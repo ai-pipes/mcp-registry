@@ -366,7 +366,7 @@ func TestPlatformBearerNeverOpensTheWebAPI(t *testing.T) {
 
 	t.Run("the same token opens /mcp (control)", func(t *testing.T) {
 		res, err := s.MCP(t, token).ListTools(context.Background(), nil)
-		if err != nil || len(res.Tools) != 4 {
+		if err != nil || len(res.Tools) != len(mcpExpectedTools(s)) {
 			t.Fatalf("tools/list: %v %v", res, err)
 		}
 	})

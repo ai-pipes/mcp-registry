@@ -9,6 +9,7 @@ package compat_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestMCPProtocolRevisions(t *testing.T) {
 		batch := "[" + mcpClassicBody(2, "tools/list", nil) + "]"
 		// control: without the header a batch is served by both images
 		status, ct, body := post(batch)
-		if msgs := mcpBatchAnswers(t, ct, body); status != 200 || len(msgs) != 1 || len(mcpToolNames(msgs[0].Result)) != 4 {
+		if msgs := mcpBatchAnswers(t, ct, body); status != 200 || len(msgs) != 1 || !slices.Equal(mcpToolNames(msgs[0].Result), mcpExpectedTools(s)) {
 			t.Fatalf("a batch without the header: %d %.300s", status, body)
 		}
 		status, ct, body = post(batch, "MCP-Protocol-Version: 2025-06-18")
@@ -101,7 +102,7 @@ func TestMCPProtocolRevisions(t *testing.T) {
 				msgs[0].Error.Message != "Bad Request: JSON-RPC batches are not supported in protocol revision 2025-06-18" {
 				t.Fatalf("a batch under 2025-06-18: %d %.300s, want 400 -32600", status, body)
 			}
-		} else if status != 200 || len(msgs) != 1 || len(mcpToolNames(msgs[0].Result)) != 4 {
+		} else if status != 200 || len(msgs) != 1 || !slices.Equal(mcpToolNames(msgs[0].Result), mcpExpectedTools(s)) {
 			t.Fatalf("a batch under 2025-06-18 (reference): %d %.300s, want it served", status, body)
 		}
 	})
@@ -148,7 +149,7 @@ func TestMCPProtocolRevisions(t *testing.T) {
 	t.Run("a log level and unknown _meta keys are accepted", func(t *testing.T) {
 		body := mcpModernBody(5, "tools/list", nil, map[string]any{"io.modelcontextprotocol/logLevel": "debug", "com.example/x": 1})
 		r := mcpPost(t, led, anon, token, body, mcpModernHeaders("tools/list")...)
-		if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || len(mcpToolNames(r.Msg.Result)) != 4 {
+		if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || !slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools(s)) {
 			t.Fatalf("tools/list with logLevel: %d %.300s", r.Status, r.Body)
 		}
 	})
@@ -160,7 +161,7 @@ func TestMCPProtocolRevisions(t *testing.T) {
 			if r.Status != 400 || !r.HasMsg || r.Msg.Error == nil || r.Msg.Error.Code != -32602 || !strings.Contains(r.Msg.Error.Message, "io.modelcontextprotocol/logLevel") {
 				t.Fatalf("logLevel verbose: %d %.300s, want 400 -32602 naming the key", r.Status, r.Body)
 			}
-		} else if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || len(mcpToolNames(r.Msg.Result)) != 4 {
+		} else if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || !slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools(s)) {
 			t.Fatalf("logLevel verbose (reference): %d %.300s, want it ignored", r.Status, r.Body)
 		}
 	})

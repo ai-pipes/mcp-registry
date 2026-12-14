@@ -231,7 +231,7 @@ func TestMCPProtocolClassic(t *testing.T) {
 		}{{"Accept: application/json", true, "a one-sided Accept"}, {"Accept:", false, "no Accept"}} {
 			r := mcpPost(t, led, anon, token, mcpClassicBody(2, "tools/list", nil), c.hdr)
 			refused := r.Status/100 == 4 || (r.HasMsg && r.Msg.Error != nil && r.Msg.Error.Message != "")
-			valid := c.validOK && r.Status == 200 && r.HasMsg && r.Msg.Error == nil && len(mcpToolNames(r.Msg.Result)) == 4
+			valid := c.validOK && r.Status == 200 && r.HasMsg && r.Msg.Error == nil && slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools(s))
 			if !refused && !valid {
 				t.Errorf("%s: status %d %.200s, want a 4xx or a JSON-RPC error (or a valid tool list for a one-sided Accept)", c.whatItIs, r.Status, r.Body)
 			}
