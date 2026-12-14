@@ -108,6 +108,36 @@ type (
 	BaselineView = app.BaselineView
 	// Choices is what the user chose for their own skill set.
 	Choices = app.Choices
+
+	// ImportRepository is the port that stores an imported artifact with its whole history.
+	ImportRepository = app.ImportRepository
+	// ImportFile is one file of an imported version, with the sha256 the source recorded.
+	ImportFile = app.ImportFile
+	// ImportVersion is one published version as the source stored it.
+	ImportVersion = app.ImportVersion
+	// ImportArtifactCommand imports an artifact with its whole history.
+	ImportArtifactCommand = app.ImportArtifactCommand
+	// ImportOutcome is what an artifact import did.
+	ImportOutcome = app.ImportOutcome
+	// ImportResult is the outcome of an artifact import.
+	ImportResult = app.ImportResult
+	// ImportFolderCommand imports a folder.
+	ImportFolderCommand = app.ImportFolderCommand
+	// FolderOutcome is what a folder import did.
+	FolderOutcome = app.FolderOutcome
+	// FolderImportResult is the outcome of a folder import.
+	FolderImportResult = app.FolderImportResult
+)
+
+// The outcomes of the imports from the skills-registry server.
+const (
+	ImportImported  = app.ImportImported
+	ImportUnchanged = app.ImportUnchanged
+	ImportDiffers   = app.ImportDiffers
+
+	FolderImported = app.FolderImported
+	FolderExists   = app.FolderExists
+	FolderMerged   = app.FolderMerged
 )
 
 // The kinds, the statuses, the version states, the review modes, the folder statuses and the
@@ -143,6 +173,7 @@ const (
 	CodeNoPending       = domain.CodeNoPending
 	CodeInvalidFolder   = domain.CodeInvalidFolder
 	CodeLimitExceeded   = domain.CodeLimitExceeded
+	CodeInvalidImport   = domain.CodeInvalidImport
 )
 
 // The outbox events of the module that the search module reads with ParseArtifactEvent.
@@ -290,6 +321,16 @@ func (s *Service) ArtifactForIndex(ctx context.Context, id string) (*IndexSource
 // read.
 func (s *Service) ArtifactIDsForIndex(ctx context.Context) ([]string, error) {
 	return app.IndexIDs(ctx, s.d)
+}
+
+// ImportArtifact imports an artifact with its whole history; see app.ImportArtifact.
+func (s *Service) ImportArtifact(ctx context.Context, cmd ImportArtifactCommand) (ImportResult, error) {
+	return app.ImportArtifact(ctx, s.d, cmd)
+}
+
+// ImportFolder imports a folder; see app.ImportFolder.
+func (s *Service) ImportFolder(ctx context.Context, cmd ImportFolderCommand) (FolderImportResult, error) {
+	return app.ImportFolder(ctx, s.d, cmd)
 }
 
 // CreateFolder creates a folder (admin only); see app.CreateFolder.

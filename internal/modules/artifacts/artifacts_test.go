@@ -263,3 +263,30 @@ func hasCode(err error, code string) bool {
 	de, ok := kernel.AsDomainError(err)
 	return ok && de.Code == code
 }
+
+func TestServiceImportMethodsDelegate(t *testing.T) {
+	s := artifacts.New(newDeps(t))
+	ctx := context.Background()
+	f, err := s.ImportFolder(ctx, artifacts.ImportFolderCommand{
+		ID: "src-docs", Slug: "docs", Name: "Docs", Description: "d", Status: artifacts.FolderActive, DryRun: true,
+	})
+	if err != nil || f.Outcome != artifacts.FolderImported || f.FolderID != "src-docs" {
+		t.Fatalf("import folder = %+v, %v", f, err)
+	}
+	if f, err := s.ImportFolder(ctx, artifacts.ImportFolderCommand{ID: "f", Slug: "general", Name: "General", Description: "g", Status: artifacts.FolderActive}); err != nil || f.Outcome != artifacts.FolderExists {
+		t.Fatalf("import general = %+v, %v", f, err)
+	}
+	md := []byte("---\nname: alpha\ndescription: d\n---\nbody")
+	a, err := s.ImportArtifact(ctx, artifacts.ImportArtifactCommand{
+		ID: "src-alpha", Kind: artifacts.KindSkill, Slug: "alpha", FolderID: "f", Status: artifacts.StatusActive, DryRun: true,
+		Versions: []artifacts.ImportVersion{{Number: 1, AuthorID: "u", Files: []artifacts.ImportFile{
+			{Path: "SKILL.md", Bytes: md, SHA256: hasher{}.SHA256(md)},
+		}}},
+	})
+	if err != nil || a.Outcome != artifacts.ImportImported || a.Versions != 1 {
+		t.Fatalf("import artifact = %+v, %v", a, err)
+	}
+	if artifacts.ImportUnchanged != "unchanged" || artifacts.ImportDiffers != "differs" || artifacts.FolderMerged != "merged" {
+		t.Fatal("outcome constants")
+	}
+}

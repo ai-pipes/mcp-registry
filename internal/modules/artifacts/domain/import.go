@@ -63,7 +63,11 @@ func ImportArtifact(p ImportParams) (*Artifact, []Version, error) {
 		source = &Source{SourceRef: cloneSourceRef(ref), SyncedVersion: p.Source.SyncedVersion}
 	}
 	history := make([]Version, 0, len(p.Versions))
+	ids := make(map[string]bool, len(p.Versions))
 	for i, iv := range p.Versions {
+		if err := checkVersionID(iv, ids); err != nil {
+			return nil, nil, err
+		}
 		v, err := importVersion(iv, i+1, p.Slug, source != nil)
 		if err != nil {
 			return nil, nil, err
@@ -78,6 +82,18 @@ func ImportArtifact(p ImportParams) (*Artifact, []Version, error) {
 	a.events = append(a.events, artifactEvent(EventVersionPublished, a.id, a.kind, a.slug,
 		map[string]any{"version": current.Number}))
 	return a, history, nil
+}
+
+// checkVersionID refuses a version without an id or with the id of a version before it (seen).
+func checkVersionID(iv ImportedVersion, seen map[string]bool) error {
+	if iv.ID == "" {
+		return invalidImport("version %d has no id", iv.Number)
+	}
+	if seen[iv.ID] {
+		return invalidImport("version %d has the id %q of another version", iv.Number, iv.ID)
+	}
+	seen[iv.ID] = true
+	return nil
 }
 
 // importVersion checks the version that must be number want and builds it as published.

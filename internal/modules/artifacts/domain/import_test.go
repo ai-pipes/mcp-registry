@@ -76,12 +76,16 @@ func TestImportArtifactRecordsAnUnmatchedAuthor(t *testing.T) {
 	p := importParams(t)
 	p.Versions[0].Content.AuthorID = ""
 	p.Versions[0].RecordedAuthor = ptr("admin")
+	p.Versions[1].RecordedAuthor = ptr("") // an empty recorded name next to an author id is no name
 	_, history, err := ImportArtifact(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if history[0].RecordedAuthor == nil || *history[0].RecordedAuthor != "admin" || history[0].AuthorID != "" {
 		t.Fatalf("history[0]: %+v", history[0])
+	}
+	if history[1].RecordedAuthor != nil {
+		t.Fatalf("history[1]: %+v", history[1])
 	}
 	c := history[0].clone()
 	*history[0].RecordedAuthor = "changed"
@@ -131,6 +135,10 @@ func TestImportArtifactRefuses(t *testing.T) {
 			p.Versions[1].SourceCommit = ptr(strings.Repeat("a", 40))
 		}},
 		{"status", CodeInvalidImport, `status "gone" is not active or archived`, func(p *ImportParams) { p.Status = "gone" }},
+		{"empty version id", CodeInvalidImport, "version 2 has no id", func(p *ImportParams) { p.Versions[1].ID = "" }},
+		{"duplicate version id", CodeInvalidImport, `version 3 has the id "v1" of another version`, func(p *ImportParams) {
+			p.Versions[2].ID = "v1"
+		}},
 		{"bad repo", CodeInvalidSource, "", func(p *ImportParams) {
 			p.Source = testSource(1)
 			p.Source.Repo = "bad"

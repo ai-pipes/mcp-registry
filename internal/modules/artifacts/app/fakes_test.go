@@ -87,6 +87,15 @@ type memArtifacts struct {
 	authorsErr error
 	// authoredCalls is the ids each AuthoredAmong call asked about, in call order.
 	authoredCalls [][]string
+	// imports is every Import call that stored an artifact.
+	imports []importCall
+}
+
+// importCall is one Import the repository accepted.
+type importCall struct {
+	history   []domain.Version
+	createdAt time.Time
+	eff       kernel.Effects
 }
 
 // runOnce runs and clears the hook (cleared first, so the competing write does not re-enter it).
@@ -248,6 +257,27 @@ func (m *memArtifacts) Save(_ context.Context, a *domain.Artifact, blobs map[str
 	m.byID[a.ID()] = written(a)
 	m.record(a, blobs)
 	m.writes = append(m.writes, write{"save " + a.Slug(), eff})
+	return nil
+}
+
+// Import stores an imported artifact with its whole history; a taken id or (kind, slug) is
+// exists, as the Postgres repository answers.
+func (m *memArtifacts) Import(ctx context.Context, a *domain.Artifact, history []domain.Version, createdAt time.Time, blobs map[string][]byte, eff kernel.Effects) error {
+	if found, _ := m.FindBySlug(ctx, a.Kind(), a.Slug()); found != nil || m.byID[a.ID()] != nil {
+		return kernel.NewDomainError(domain.CodeExists, "exists")
+	}
+	m.byID[a.ID()] = written(a)
+	m.versions[a.ID()] = slices.Clone(history)
+	for _, v := range history {
+		if v.AuthorID != "" && !slices.Contains(m.authors[a.ID()], v.AuthorID) {
+			m.authors[a.ID()] = append(m.authors[a.ID()], v.AuthorID)
+		}
+	}
+	for h, b := range blobs {
+		m.blobs.byHash[h] = b
+	}
+	m.imports = append(m.imports, importCall{slices.Clone(history), createdAt, eff})
+	m.writes = append(m.writes, write{"import " + a.Slug(), eff})
 	return nil
 }
 
@@ -477,7 +507,7 @@ func newEnv() *env {
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
-		Search: e.search,
+		Search: e.search, Imports: e.artifacts,
 	}
 	return e
 }

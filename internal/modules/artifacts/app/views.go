@@ -10,7 +10,8 @@ import (
 
 // VersionView is a version as the interfaces show it. Number is 0 until the version is published.
 // AuthorName is the author's name as identity knows it (nil when it does not); only the queries
-// that say so fill it.
+// that say so fill it. A version imported from another registry whose author matched no user has
+// no AuthorID: its AuthorName is the name that registry recorded, whatever the query.
 type VersionView struct {
 	ID           string
 	Number       int
@@ -55,13 +56,18 @@ type ReviewItem struct {
 }
 
 func toVersionView(v domain.Version) VersionView {
-	return VersionView{
+	out := VersionView{
 		ID: v.ID, Number: v.Number, State: v.State, BaseVersion: v.BaseVersion,
 		Name: v.Parsed.Name, Description: v.Parsed.Description, Fields: v.Parsed.Fields,
 		Files: v.Manifest.Entries(), AuthorID: v.AuthorID, Message: v.Message,
 		RestoredFrom: v.RestoredFrom, SourceCommit: v.SourceCommit, ReviewerID: v.ReviewerID, ReviewNote: v.ReviewNote,
 		CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
 	}
+	if v.AuthorID == "" && v.RecordedAuthor != nil {
+		name := *v.RecordedAuthor
+		out.AuthorName = &name
+	}
+	return out
 }
 
 func versionViewPtr(v *domain.Version) *VersionView {
@@ -128,11 +134,12 @@ func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactV
 }
 
 // withAuthorNames fills AuthorName of every view with one People.Names call over their author
-// ids; an author identity does not know keeps a nil name.
+// ids; an author identity does not know keeps a nil name. A view without an author id (an
+// imported version's recorded author) is not looked up and keeps its recorded name.
 func withAuthorNames(ctx context.Context, deps Deps, views ...*VersionView) error {
 	var ids []string
 	for _, v := range views {
-		if v != nil && !slices.Contains(ids, v.AuthorID) {
+		if v != nil && v.AuthorID != "" && !slices.Contains(ids, v.AuthorID) {
 			ids = append(ids, v.AuthorID)
 		}
 	}
@@ -144,7 +151,7 @@ func withAuthorNames(ctx context.Context, deps Deps, views ...*VersionView) erro
 		return err
 	}
 	for _, v := range views {
-		if v == nil {
+		if v == nil || v.AuthorID == "" {
 			continue
 		}
 		if name, ok := names[v.AuthorID]; ok {

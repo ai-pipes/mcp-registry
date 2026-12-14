@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
@@ -110,6 +111,13 @@ type ArtifactSearch interface {
 	Search(ctx context.Context, query string, limit int, kinds, folderIDs []string) ([]SearchHit, error)
 }
 
+// ImportRepository stores an imported artifact with its whole published history, its source,
+// its blobs and the effects in ONE transaction. A taken id or (kind, slug) is
+// domain.CodeExists and writes nothing.
+type ImportRepository interface {
+	Import(ctx context.Context, a *domain.Artifact, history []domain.Version, createdAt time.Time, blobs map[string][]byte, eff kernel.Effects) error
+}
+
 // IDs makes new unique ids.
 type IDs interface{ New() string }
 
@@ -125,4 +133,5 @@ type Deps struct {
 	Clock     kernel.Clock
 	People    People
 	Search    ArtifactSearch
+	Imports   ImportRepository
 }
