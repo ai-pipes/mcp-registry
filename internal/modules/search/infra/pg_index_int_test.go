@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1257,5 +1258,21 @@ func TestMarkEmbedFailedMarksTheRowOfTheCandidatesSource(t *testing.T) {
 	}
 	if got := must(idx.WithoutEmbedding(t.Context(), 10)); len(got) != 0 {
 		t.Fatalf("a row marked just now is offered: %+v", got)
+	}
+}
+
+// Entries left in the GIN pending list make the planner price the full-text index above a
+// sequential scan that detoasts every tsvector: after a bulk import a search then costs many times
+// more until the next vacuum (migration 0029).
+func TestFullTextIndexKeepsNoPendingList(t *testing.T) {
+	pool, idx := setupIndex(t)
+	for i := range 20 {
+		put(t, idx, "gitea.tool_"+strconv.Itoa(i), "gitea", unit(i))
+	}
+	var pages int64
+	mustOK(t, pool.QueryRow(context.Background(),
+		`select gin_clean_pending_list('search.documents_tsv_idx')`).Scan(&pages))
+	if pages != 0 {
+		t.Fatalf("%d page(s) were waiting in the pending list, want 0", pages)
 	}
 }

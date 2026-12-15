@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Upgrade notes
 
-1. **The migrations `0026_artifacts.sql`, `0027_search_sources.sql` and `0028_artifacts_imported_authors.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets), the columns `source`, `kind` and `folder_id` of `search.documents`, and the author name a version imported from skills-registry keeps; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
+1. **The migrations `0026_artifacts.sql`, `0027_search_sources.sql`, `0028_artifacts_imported_authors.sql` and `0029_search_gin_pending.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets), the columns `source`, `kind` and `folder_id` of `search.documents`, and the author name a version imported from skills-registry keeps; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
 2. **The client CLI is now a binary on the GitHub Release; the npm package `@isqanderm/skills-registry` is replaced.** `skills-registry` keeps its commands, options, environment variables and files, so existing installs keep working. Log in again with a token of this server, using the same URL as before (installs made under another URL show as modified until `--force`); `import` no longer creates folders (an admin does); the default `--mcp-server` of `subagent install` is `mcp-registry`. See UPGRADING.md, "From the npm `@isqanderm/skills-registry` CLI".
 3. **Versions imported from skills-registry may have no author id.** A version `import-skills-registry` imported whose author matched no person here keeps the author's skills-registry login as a recorded name: the REST and JSON views show it as `authorName` with `authorId: ""` (an empty string, not null). Clients that look up `authorId` must allow the empty value.
 
@@ -43,6 +43,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - **Searches no longer wait behind indexing.** Every embedding ran one at a time, so while many skills were being indexed a `search_tools` or `search_skills` query queued behind them (540-690 ms instead of about 11 ms). A query now goes before every document waiting to be indexed, and with `EMBED_CONCURRENCY` above 1 indexing never takes the runs beyond `EMBED_INDEX_CONCURRENCY` (default 1), which stay free for queries.
 - A person's skill set (`skills/list`, `resources/list`, `GET /api/skill-set`) and `list_folders` no longer slow down as the registry grows: they read only the skills the person's baselines and subscriptions can reach, and folders are counted in the database instead of loading every skill.
+- Searches no longer stay slow after a bulk import: the full-text index wrote new entries to a pending list first, and until the next vacuum Postgres read every document instead of using the index (on 6000 skills, 100 ms instead of 9 ms for one full-text query). Migration `0029_search_gin_pending.sql` turns that list off.
 
 ## [2.6.2] - 2026-12-13
 
