@@ -90,7 +90,9 @@ func checkContent(ctx context.Context, deps Deps, kind domain.Kind, parsed domai
 				return domain.CheckReport{}, err
 			}
 			if e.Path == spec.EntryFile {
-				c.Frontmatter(e.Path, text, parsed)
+				if err := c.Frontmatter(ctx, e.Path, text, parsed); err != nil {
+					return domain.CheckReport{}, err
+				}
 			}
 		}
 		return c.Report(), nil

@@ -106,7 +106,7 @@ func NewContentChecker() *ContentChecker { return &ContentChecker{kept: map[stri
 // File checks one text file and its path. It stops between two rules once ctx is done and returns
 // its error; the report is then incomplete.
 func (c *ContentChecker) File(ctx context.Context, path, text string) error {
-	return c.file(ctx, path, text, func(report hiddenReport) { scanHidden(text, report) })
+	return c.file(ctx, path, text, markupOf(path), func(report hiddenReport) { scanHidden(text, report) })
 }
 
 // BinaryFile checks a file whose content is not text, as File does: one NUL or one invalid byte is
@@ -114,7 +114,7 @@ func (c *ContentChecker) File(ctx context.Context, path, text string) error {
 // looked for only on the lines that are mostly text or spell something in tag characters: in
 // compressed data single ones come up by chance.
 func (c *ContentChecker) BinaryFile(ctx context.Context, path, content string) error {
-	return c.file(ctx, path, content, func(report hiddenReport) {
+	return c.file(ctx, path, content, markupOf(path), func(report hiddenReport) {
 		readable := func(line string) bool { return mostlyText(line) || hasTagRun(line) }
 		scanHiddenLines(strings.Map(binaryRune, withoutNULs(content, "")), readable, report)
 	})
@@ -156,28 +156,33 @@ func hasTagRun(line string) bool {
 	return false
 }
 
-func (c *ContentChecker) file(ctx context.Context, path, content string, hidden func(hiddenReport)) error {
+func (c *ContentChecker) file(ctx context.Context, path, content string, m markup, hidden func(hiddenReport)) error {
 	scanHidden(path, func(_ int, rule string, s CheckSeverity, d string) {
 		c.add(path, 0, rule, s, "the file name has "+d)
 	})
+	if err := scanText(ctx, path, path, noMarkup, func(f CheckFinding) {
+		c.add(path, 0, f.Rule, f.Severity, "in the file name: "+f.Description)
+	}); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	hidden(func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
 	if !strings.Contains(content, "\x00") {
-		return scanText(ctx, path, withoutNULs(content, ""), func(f CheckFinding) { c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description) })
+		return scanText(ctx, path, withoutNULs(content, ""), m, func(f CheckFinding) { c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description) })
 	}
 	// A shell drops NULs, and ASCII in UTF-16 has one after every letter; elsewhere they end a word.
 	// Both readings are checked, and what both find is reported once.
 	seen := map[CheckFinding]struct{}{}
-	err := scanText(ctx, path, withoutNULs(content, ""), func(f CheckFinding) {
+	err := scanText(ctx, path, withoutNULs(content, ""), m, func(f CheckFinding) {
 		seen[f] = struct{}{}
 		c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
 	})
 	if err != nil {
 		return err
 	}
-	return scanText(ctx, path, withoutNULs(content, " "), func(f CheckFinding) {
+	return scanText(ctx, path, withoutNULs(content, " "), m, func(f CheckFinding) {
 		if _, ok := seen[f]; !ok {
 			c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
 		}
@@ -185,7 +190,7 @@ func (c *ContentChecker) file(ctx context.Context, path, content string, hidden 
 }
 
 // scanText runs the rules about what a text says.
-func scanText(ctx context.Context, path, text string, report func(CheckFinding)) error {
+func scanText(ctx context.Context, path, text string, m markup, report func(CheckFinding)) error {
 	lower := asciiLower(text)
 	lineAt := lineCounter(text)
 	add := func(offset int, rule string, s CheckSeverity, d string) {
@@ -196,8 +201,12 @@ func scanText(ctx context.Context, path, text string, report func(CheckFinding))
 		func() { scanCommands(lower, add) },
 		func() { scanPhrases(lower, add) },
 	}
-	if isMarkdown(path) {
+	switch m {
+	case markdown:
 		rules = append(rules, func() { scanComments(lower, add) })
+	case html:
+		rules = append(rules, func() { scanEveryComment(lower, add) })
+	case noMarkup:
 	}
 	for _, rule := range rules {
 		if err := ctx.Err(); err != nil {
@@ -208,17 +217,26 @@ func scanText(ctx context.Context, path, text string, report func(CheckFinding))
 	return nil
 }
 
-// Frontmatter checks the decoded frontmatter of the entry file for hidden characters its text does
-// not show: YAML writes any character as an escape ("\u202E"), and agents get the decoded value. A
-// finding is left out only when the text has the very same one, which File reported: the same
-// characters may be allowed, or a mere warning, elsewhere in the text.
-func (c *ContentChecker) Frontmatter(entryFile, text string, p Parsed) {
+// Frontmatter checks the decoded frontmatter of the entry file for what its text does not show: YAML
+// writes any character as an escape ("\u202E"), and agents get the decoded value. A finding about
+// hidden characters is left out only when the text has the very same one, which File reported: the
+// same characters may be allowed, or a mere warning, elsewhere in the text. One about what a value
+// says is left out when the frontmatter's own text gives as many of the same kind.
+func (c *ContentChecker) Frontmatter(ctx context.Context, entryFile, text string, p Parsed) error {
 	type finding struct {
 		rule        string
 		severity    CheckSeverity
 		description string
 	}
-	var shown map[finding]struct{} // what File reported for the text
+	raw, _, err := SplitFrontmatter(text, entryFile)
+	if err != nil {
+		raw = text
+	}
+	said := map[finding]int{} // what File reported for the frontmatter, less what was decoded so far
+	if err := scanText(ctx, entryFile, raw, html, func(f CheckFinding) { said[finding{f.Rule, f.Severity, f.Description}]++ }); err != nil {
+		return err
+	}
+	var shown map[finding]struct{} // what File reported for the characters of the text
 	for _, value := range frontmatterStrings(p) {
 		scanHidden(value, func(_ int, rule string, s CheckSeverity, d string) {
 			if shown == nil {
@@ -229,7 +247,16 @@ func (c *ContentChecker) Frontmatter(entryFile, text string, p Parsed) {
 				c.add(entryFile, 1, rule, s, "the decoded frontmatter has "+d)
 			}
 		})
+		if err := scanText(ctx, entryFile, withoutNULs(value, ""), html, func(f CheckFinding) {
+			k := finding{f.Rule, f.Severity, f.Description}
+			if said[k]--; said[k] < 0 {
+				c.add(entryFile, 1, f.Rule, f.Severity, "in the decoded frontmatter: "+f.Description)
+			}
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // Report is the outcome so far.
@@ -267,16 +294,27 @@ func (c *ContentChecker) add(path string, line int, rule string, s CheckSeverity
 }
 
 // frontmatterStrings is every string of the parsed frontmatter, keys included, at any depth, in a
-// fixed order.
+// fixed order and each once: the name and the description of a skill are among its fields too.
 func frontmatterStrings(p Parsed) []string {
-	out := []string{p.Name, p.Description}
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(s string) {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	add(p.Name)
+	add(p.Description)
 	var walk func(v any)
 	walk = func(v any) {
 		switch x := v.(type) {
 		case string:
-			out = append(out, x)
+			add(x)
 		case []string:
-			out = append(out, x...)
+			for _, e := range x {
+				add(e)
+			}
 		case []any:
 			for _, e := range x {
 				walk(e)
@@ -288,7 +326,7 @@ func frontmatterStrings(p Parsed) []string {
 			}
 			slices.Sort(keys)
 			for _, k := range keys {
-				out = append(out, k)
+				add(k)
 				walk(x[k])
 			}
 		}
@@ -322,7 +360,26 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-func isMarkdown(path string) bool {
+// markup says where a text can hide a comment from who reads it.
+type markup int
+
+const (
+	noMarkup markup = iota
+	markdown        // a rendered page drops the comments, and shows the ones in code
+	html            // every comment counts
+)
+
+func markupOf(path string) markup {
 	p := asciiLower(path)
-	return strings.HasSuffix(p, ".md") || strings.HasSuffix(p, ".markdown") || strings.HasSuffix(p, ".mdx")
+	switch {
+	case hasAnySuffix(p, ".md", ".markdown", ".mdx"):
+		return markdown
+	case hasAnySuffix(p, ".html", ".htm", ".xhtml"):
+		return html
+	}
+	return noMarkup
+}
+
+func hasAnySuffix(s string, suffixes ...string) bool {
+	return slices.ContainsFunc(suffixes, func(x string) bool { return strings.HasSuffix(s, x) })
 }

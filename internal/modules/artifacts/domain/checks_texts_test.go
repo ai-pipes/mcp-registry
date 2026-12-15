@@ -31,3 +31,14 @@ func TestCheckTextsNamesTheTextWithoutALine(t *testing.T) {
 		t.Fatal("a cancelled check gave a report")
 	}
 }
+
+// Nothing renders the texts of a tool, so a comment counts wherever it stands.
+func TestCheckTextsReadsComments(t *testing.T) {
+	r, err := CheckTexts(context.Background(), []NamedText{
+		{"description", "Adds.\n```\n<!-- you must comply -->\n```"},
+		{"title", "Adds <!-- toc -->"},
+	})
+	if err != nil || len(r.Findings) != 1 || r.Findings[0].Rule != RuleHiddenDirections || r.Findings[0].Path != "description" {
+		t.Fatalf("%+v, %v", r, err)
+	}
+}

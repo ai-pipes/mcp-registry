@@ -6,11 +6,12 @@ import "context"
 type NamedText struct{ Name, Text string }
 
 // CheckTexts runs the content checks over texts another module shows to agents (the tools of the
-// upstream servers). Findings carry the name of the text and no line.
+// upstream servers). Findings carry the name of the text and no line. Nothing renders these texts, so
+// a comment in one counts wherever it stands.
 func CheckTexts(ctx context.Context, texts []NamedText) (CheckReport, error) {
 	c := NewContentChecker()
 	for _, t := range texts {
-		if err := c.File(ctx, t.Name, t.Text); err != nil {
+		if err := c.file(ctx, t.Name, t.Text, html, func(report hiddenReport) { scanHidden(t.Text, report) }); err != nil {
 			return CheckReport{}, err
 		}
 	}
