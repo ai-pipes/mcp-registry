@@ -316,7 +316,11 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 		return res, nil
 	}
 	defer func() { _ = res.Body.Close() }() // the error body is read whole or abandoned
-	return nil, c.errorFrom(res)
+	refusal := c.errorFrom(res)
+	if err := ctx.Err(); err != nil {
+		return nil, c.unreachable(err) // interrupted as the answer came: a refusal is no news then
+	}
+	return nil, refusal
 }
 
 func (c *Client) unreachable(err error) *Error {

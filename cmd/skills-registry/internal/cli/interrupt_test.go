@@ -86,3 +86,20 @@ func (c *cancelOnRead) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// A refusal that arrives together with Ctrl-C is not reported either: the transport here ignores
+// the cancellation, as a real one does when the answer is already there.
+func TestCtrlCTogetherWithARefusal(t *testing.T) {
+	for _, args := range [][]string{{"install", "x", "y"}, {"update", "pdf"}, {"subagent", "install", "a", "b", "-a", "claude-code"}} {
+		env, stdout, stderr := newTestEnv(t, map[string]string{"SKILLS_REGISTRY_URL": "https://r.example", "SKILLS_REGISTRY_TOKEN": "sk_t"})
+		ctx, cancel := context.WithCancel(context.Background())
+		env.HTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			cancel()
+			body := `{"error":{"code":"not_found","message":"gone"}}`
+			return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		if code := Run(ctx, args, env); code != 130 || stderr.Len() != 0 {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+}
