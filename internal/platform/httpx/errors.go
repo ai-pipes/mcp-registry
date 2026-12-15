@@ -14,6 +14,17 @@ import (
 
 const errBodyTooLarge = "request body is too large"
 
+// UnstorableText is the answer to an input UnstorableTextError recognises.
+const UnstorableText = "the text contains a character that cannot be stored (NUL)"
+
+// UnstorableTextError reports an error of the database that refuses the caller's text: a NUL, which
+// Postgres holds neither in text (SQLSTATE 22021) nor in jsonb (22P05). It is the caller's mistake,
+// not a failure of the server. Judged by the code alone, so this package needs no database driver.
+func UnstorableTextError(err error) bool {
+	var db interface{ SQLState() string }
+	return errors.As(err, &db) && (db.SQLState() == "22021" || db.SQLState() == "22P05")
+}
+
 // StatusFor is the HTTP status of an error code: the table of the reference server
 // (v1.0.1:apps/server/src/platform/http/errors.ts), the artifacts module's codes (the skills
 // registry's table: conflicts 409, a rejected upload 422), plus internal -> 500. Any other invalid_*
@@ -61,7 +72,8 @@ func WriteError(w http.ResponseWriter, code, message string) {
 }
 
 // WriteDomainError answers a DomainError with its code and message. A body cut by BodyLimit
-// (*http.MaxBytesError anywhere in the chain) is the same 413 limit_exceeded answer. Anything
+// (*http.MaxBytesError anywhere in the chain) is the same 413 limit_exceeded answer, a text the
+// database cannot hold (UnstorableTextError) a 422 invalid_request. Anything
 // else is a 500 "internal" / "Internal error" and a log record "unhandled error" with the
 // request id and without the error's text (it may quote user input or secrets), written to the
 // logger RequestID was built with; without that middleware, to slog's default logger.
@@ -73,6 +85,10 @@ func WriteDomainError(w http.ResponseWriter, r *http.Request, err error) {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		WriteError(w, "limit_exceeded", errBodyTooLarge)
+		return
+	}
+	if UnstorableTextError(err) {
+		WriteError(w, "invalid_request", UnstorableText)
 		return
 	}
 	logger, id := slog.Default(), ""

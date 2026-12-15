@@ -139,7 +139,10 @@ func TestPlanInstall(t *testing.T) {
 }
 
 func TestCheckPath(t *testing.T) {
-	for _, p := range []string{"../evil", "/abs", "a/../../b", "a//b", "./a", "", "a\x00b", `a\b`, MarkerName, "a/"} {
+	for _, p := range []string{
+		"../evil", "/abs", "a/../../b", "a//b", "./a", "", "a\x00b", `a\b`, MarkerName, "a/",
+		"a\x1b]0;title\x07.md", "a\nb", "a\x7f", "a\u009b31m",
+	} {
 		if err := CheckPath(p); err == nil || err.Error() != `unsafe file path "`+p+`"` {
 			t.Errorf("CheckPath(%q) = %v", p, err)
 		}

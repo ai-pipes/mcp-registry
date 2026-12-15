@@ -54,6 +54,7 @@ func TestParsePath(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"a/./b", "../a", "a/..", "a\x00", "", "/", ".",
+		"a\x1b]0;title\x07.md", "a\nb", "dir\t/a", "a\x7f", "a\u009b31m", // control characters reach a terminal
 		strings.Repeat("a", 101),
 		strings.Repeat("a/", 128) + "a", // 255+ characters
 	} {

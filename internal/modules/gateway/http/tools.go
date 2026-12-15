@@ -135,6 +135,8 @@ func (x *exchange) toolsCall(m message) outcome {
 		switch {
 		case errors.Is(err, gateway.ErrInvalidRequestState):
 			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}}
+		case httpx.UnstorableTextError(err):
+			return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}
 		case err != nil:
 			// Only the tool's name and the error's label: never the arguments or the error's text.
 			x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
@@ -148,6 +150,9 @@ func (x *exchange) toolsCall(m message) outcome {
 		return outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Tool " + name + " not found"}}
 	}
 	res, err := run()
+	if httpx.UnstorableTextError(err) {
+		return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}
+	}
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
 		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)

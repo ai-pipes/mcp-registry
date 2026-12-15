@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // VersionState is where a version is in its life.
 type VersionState string
@@ -65,7 +68,7 @@ func cloneValue(v any) any {
 		}
 		return out
 	case []string:
-		return append([]string(nil), x...)
+		return slices.Clone(x) // nil stays nil, empty stays empty
 	}
 	return v
 }

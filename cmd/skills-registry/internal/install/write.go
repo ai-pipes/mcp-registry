@@ -7,15 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 )
 
 // CheckPath refuses a server-provided file path that is not a plain relative '/'-path inside the
-// skill directory: empty, the marker itself, a NUL or a backslash, absolute or with a volume, an
+// skill directory: empty, the marker itself, a control character (an escape sequence
+// in a file name runs in the terminal that lists it) or a backslash, absolute or with a volume, an
 // empty, "." or ".." segment, or (on Windows) a reserved name.
 func CheckPath(p string) error {
-	bad := p == "" || p == MarkerName || strings.ContainsAny(p, "\x00\\") ||
+	bad := p == "" || p == MarkerName || strings.ContainsRune(p, '\\') || strings.ContainsFunc(p, unicode.IsControl) ||
 		strings.HasPrefix(p, "/") || filepath.IsAbs(p) || filepath.VolumeName(filepath.FromSlash(p)) != "" ||
 		!filepath.IsLocal(filepath.FromSlash(p))
 	for _, s := range strings.Split(p, "/") {

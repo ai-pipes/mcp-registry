@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -184,6 +185,23 @@ func TestWriteDomainErrorLogsWithTheRequestID(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "secret-value") {
 		t.Fatalf("error text in the log: %s", logs)
+	}
+}
+
+// stateError is a database error as pgconn.PgError shows itself.
+type stateError string
+
+func (e stateError) Error() string    { return "secret-value" }
+func (e stateError) SQLState() string { return string(e) }
+
+// A text Postgres cannot hold (a NUL) is the caller's mistake: 422, not logged as a failure.
+func TestWriteDomainErrorOfUnstorableText(t *testing.T) {
+	for state, want := range map[string]int{"22021": 422, "22P05": 422, "23505": 500} {
+		w := httptest.NewRecorder()
+		httpx.WriteDomainError(w, httptest.NewRequest("GET", "/", nil), fmt.Errorf("query: %w", stateError(state)))
+		if w.Code != want || strings.Contains(w.Body.String(), "secret-value") {
+			t.Errorf("%s: %d %s", state, w.Code, w.Body)
+		}
 	}
 }
 

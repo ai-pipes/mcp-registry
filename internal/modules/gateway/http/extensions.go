@@ -251,6 +251,8 @@ func (x *exchange) extensionTool(ctx context.Context, name string, args map[stri
 	switch {
 	case !handled:
 		return outcome{}, false
+	case httpx.UnstorableTextError(err):
+		return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}, true
 	case err != nil:
 		// Only the tool's name and the error's label: never the arguments or the error's text.
 		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)

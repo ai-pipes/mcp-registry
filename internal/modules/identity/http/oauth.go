@@ -102,6 +102,10 @@ func oauthStatus(code string) int {
 func (h *handlers) writeOAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	noStore(w)
 	de, ok := kernel.AsDomainError(err)
+	if !ok && httpx.UnstorableTextError(err) {
+		writeJSON(w, http.StatusBadRequest, oauthErrorBody{Error: "invalid_request", Description: httpx.UnstorableText})
+		return
+	}
 	if !ok {
 		h.o.Logger.Error("unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 		writeJSON(w, http.StatusInternalServerError, oauthErrorBody{Error: codeServerError, Description: "Internal error"})

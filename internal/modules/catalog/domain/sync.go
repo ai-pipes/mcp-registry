@@ -66,12 +66,16 @@ func SyncProblemOfUpstream(ue *kernel.UpstreamError) SyncProblem {
 func MergeSkipped(skipped []string, dropped []kernel.UpstreamDroppedTool) []string {
 	out := append([]string{}, skipped...)
 	for _, d := range dropped {
-		if !slices.Contains(out, d.Name) {
-			out = append(out, d.Name)
+		if name := reportedName(d.Name); !slices.Contains(out, name) {
+			out = append(out, name)
 		}
 	}
 	return out
 }
+
+// reportedName is the name a skipped tool is reported by (the audit log): the upstream's, with each
+// NUL, which the database cannot store, shown as U+FFFD.
+func reportedName(name string) string { return strings.ReplaceAll(name, "\x00", "\uFFFD") }
 
 // ProtocolChanged reports whether the version stored before a synchronisation and the one it
 // found are both known and differ. A first detection (nothing stored) is not a change.
@@ -143,15 +147,16 @@ const SyncAuditNameLimit = 50
 // entries refuse the whole synchronisation (FailureTooManyTools, nothing kept, nothing skipped).
 // Otherwise a tool whose description is longer than MaxDescriptionUnits is left out of kept and
 // its name is in skipped, in upstream order; every other tool is kept, in upstream order. One
-// oversized description never fails the synchronisation of the others.
+// oversized description never fails the synchronisation of the others. A tool with a NUL in any of
+// its texts is skipped too: the database stores none, and would refuse the whole list.
 func LimitSnapshots(in []ToolSnapshot, maxTools int) (kept []ToolSnapshot, skipped []string, failure SyncFailure) {
 	if len(in) > maxTools {
 		return []ToolSnapshot{}, []string{}, FailureTooManyTools
 	}
 	kept, skipped = make([]ToolSnapshot, 0, len(in)), []string{}
 	for _, s := range in {
-		if utf16Len(s.Description) > MaxDescriptionUnits {
-			skipped = append(skipped, s.Name)
+		if utf16Len(s.Description) > MaxDescriptionUnits || s.hasNUL() {
+			skipped = append(skipped, reportedName(s.Name))
 			continue
 		}
 		kept = append(kept, s)

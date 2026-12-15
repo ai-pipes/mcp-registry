@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -55,6 +57,37 @@ func SnapshotFromUpstream(u kernel.UpstreamTool) ToolSnapshot {
 		}
 	}
 	return snap
+}
+
+// hasNUL reports a NUL in any text of the tool, the strings and keys of its schemas included.
+func (s ToolSnapshot) hasNUL() bool {
+	return strings.Contains(s.Name, "\x00") || strings.Contains(s.Description, "\x00") ||
+		(s.Title != nil && strings.Contains(*s.Title, "\x00")) || jsonHasNUL(s.InputSchema) || jsonHasNUL(s.OutputSchema)
+}
+
+// jsonHasNUL reports a NUL in a string or key of raw, where JSON can only write it \u0000.
+func jsonHasNUL(raw json.RawMessage) bool {
+	if !bytes.Contains(raw, []byte(`\u0000`)) {
+		return false // the common case, without decoding
+	}
+	v, ok := jsonValue(raw)
+	return ok && valueHasNUL(v)
+}
+
+func valueHasNUL(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.Contains(x, "\x00")
+	case []any:
+		return slices.ContainsFunc(x, valueHasNUL)
+	case map[string]any:
+		for k, item := range x {
+			if strings.Contains(k, "\x00") || valueHasNUL(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isJSONNull(raw json.RawMessage) bool {

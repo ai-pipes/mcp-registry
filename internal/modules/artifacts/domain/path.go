@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -12,10 +13,15 @@ const (
 )
 
 // ParsePath normalizes a file path inside an artifact: "\" becomes "/", empty segments and a
-// leading "./" are dropped; "." elsewhere, "..", NUL, over-long segments and paths are refused.
+// leading "./" are dropped; "." elsewhere, "..", control characters (C0, DEL, C1), over-long segments and paths are refused.
 func ParsePath(raw string) (string, error) {
 	if strings.ContainsRune(raw, 0) {
 		return "", newError(CodeInvalidPath, "path contains NUL")
+	}
+	// The name is written to disk by the CLI and printed by every ls: an escape sequence in it would
+	// run in the terminal of whoever installs the artifact.
+	if strings.ContainsFunc(raw, unicode.IsControl) {
+		return "", newError(CodeInvalidPath, "path contains a control character")
 	}
 	var segments []string
 	for _, segment := range strings.Split(strings.ReplaceAll(raw, `\`, "/"), "/") {
