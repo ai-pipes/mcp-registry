@@ -42,9 +42,6 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - **Searches no longer wait behind indexing.** Every embedding ran one at a time, so while many skills were being indexed a `search_tools` or `search_skills` query queued behind them (540-690 ms instead of about 11 ms). A query now goes before every document waiting to be indexed, and with `EMBED_CONCURRENCY` above 1 indexing never takes the runs beyond `EMBED_INDEX_CONCURRENCY` (default 1), which stay free for queries.
-
-### Fixed
-
 - A person's skill set (`skills/list`, `resources/list`, `GET /api/skill-set`) and `list_folders` no longer slow down as the registry grows: they read only the skills the person's baselines and subscriptions can reach, and folders are counted in the database instead of loading every skill.
 
 ## [2.6.2] - 2026-12-13
