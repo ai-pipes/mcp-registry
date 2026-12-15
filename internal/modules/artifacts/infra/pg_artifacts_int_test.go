@@ -113,6 +113,7 @@ func asStoredVersion(t *testing.T, kind domain.Kind, v *domain.Version) {
 	mustOK(t, err)
 	var fields map[string]any
 	mustOK(t, json.Unmarshal(raw, &fields))
+	stringLists(fields, "tools", "skills")
 	v.Parsed.Fields = fields
 	entries := v.Manifest.Entries()
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
@@ -237,7 +238,8 @@ func TestASubagentRoundTripsItsFields(t *testing.T) {
 }
 
 // A Postgres round trip gives back the typed lists a fresh build holds: tools and skills are
-// []string, not the []any that JSON decoding makes; an absent tools list stays nil.
+// []string, not the []any that JSON decoding makes; an absent tools list stays nil, an
+// absent skills list is empty.
 func TestASubagentsListFieldsComeBackAsStringSlices(t *testing.T) {
 	_, r := setup(t)
 	c, blobs := buildContent(t, domain.KindSubagent, []app.FileInput{{Path: "SUBAGENT.md", Bytes: []byte("---\nname: helper\ndescription: d\ntools: [Read, Grep]\nskills: [alpha, beta]\n---\n")}})
@@ -263,7 +265,7 @@ func TestASubagentsListFieldsComeBackAsStringSlices(t *testing.T) {
 	mustOK(t, err)
 	createArtifact(t, r, b, blobs2)
 	bare := loadArtifact(t, r, artifactID2).Current().Parsed.Fields
-	if bare["tools"] != nil || bare["skills"] != nil {
+	if bare["tools"] != nil || !reflect.DeepEqual(bare["skills"], []string{}) {
 		t.Fatalf("bare fields = %#v, fresh %#v", bare, b.Current().Parsed.Fields)
 	}
 }
