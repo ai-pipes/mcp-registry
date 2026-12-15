@@ -3,7 +3,7 @@ package http_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -197,7 +197,10 @@ func TestListWithQuery(t *testing.T) {
 	if got.Status != 200 {
 		t.Fatalf("got %d %s", got.Status, got.Body)
 	}
-	validList(t, "ArtifactSummary", got.Body)
+	valid(t, "ArtifactList", got.Body)
+	if strings.Contains(got.Body, "nextCursor") {
+		t.Fatalf("a search has one page: %s", got.Body)
+	}
 	q := e.svc.search
 	if q.Kind != artifacts.KindSkill || q.Query != "docker" || q.Limit != 50 || !reflect.DeepEqual(q.FolderSlugs, []string{"a"}) || q.UserID != member.UserID {
 		t.Fatalf("query %+v", q)
@@ -218,11 +221,21 @@ func TestListWithQuery(t *testing.T) {
 		// an archived folder the caller sees is no unknown one (it lists): only active folders are
 		// searched, so the answer is empty
 		e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}, ArchivedFolder: "a"}
-		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker&folder=a", nil), 200, "[]")
+		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker&folder=a", nil), 200, `{"artifacts":[]}`)
 	})
 	t.Run("no hits is an empty list", func(t *testing.T) {
 		e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{}}
-		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker", nil), 200, `[]`)
+		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker", nil), 200, `{"artifacts":[]}`)
+	})
+	t.Run("the limit bounds the hits, 50 at most", func(t *testing.T) {
+		for limit, want := range map[string]int{"5": 5, "500": 50} {
+			if got := e.do("GET", "/api/artifacts/skill?q=docker&limit="+limit, nil); got.Status != 200 || e.svc.search.Limit != want {
+				t.Fatalf("limit %s: %d, asked for %d", limit, got.Status, e.svc.search.Limit)
+			}
+		}
+	})
+	t.Run("a search takes no cursor", func(t *testing.T) {
+		wantReply(t, e.do("GET", "/api/artifacts/skill?q=docker&cursor=ZGVwbG95", nil), 422, errBody("invalid_request", "cursor: cannot be combined with q"))
 	})
 	t.Run("bad query", func(t *testing.T) {
 		wantCode(t, e.do("GET", "/api/artifacts/skill?q="+strings.Repeat("x", 501), nil), 422, "invalid_request")
@@ -231,54 +244,52 @@ func TestListWithQuery(t *testing.T) {
 	})
 }
 
-func TestListFiltersByStatus(t *testing.T) {
+func TestListPage(t *testing.T) {
 	e := newEnv(t)
-	active, archived := sampleView(), sampleView()
-	archived.Slug, archived.Status, archived.Current = "old", artifacts.StatusArchived, nil
-	pending := sampleVersion()
-	pending.Number, pending.State, pending.PublishedAt = 0, artifacts.StatePending, nil
-	archived.Pending = &pending
-	e.svc.list = []artifacts.ArtifactView{active, archived}
-	for _, tc := range []struct {
-		query string
-		slugs []string
-	}{{"", []string{"deploy"}}, {"?status=active", []string{"deploy"}}, {"?status=archived", []string{"old"}}, {"?status=all", []string{"deploy", "old"}}} {
-		t.Run(tc.query, func(t *testing.T) {
-			got := e.do("GET", "/api/artifacts/skill"+tc.query, nil)
-			if got.Status != 200 {
-				t.Fatalf("got %d %s", got.Status, got.Body)
-			}
-			validList(t, "ArtifactSummary", got.Body)
-			var items []struct {
-				Slug       string   `json:"slug"`
-				Version    *int     `json:"version"`
-				HasPending bool     `json:"hasPending"`
-				Score      *float64 `json:"score"`
-			}
-			if err := json.Unmarshal([]byte(got.Body), &items); err != nil {
-				t.Fatal(err)
-			}
-			var slugs []string
-			for _, it := range items {
-				slugs = append(slugs, it.Slug)
-				if it.Score != nil {
-					t.Fatalf("a listing carries a score: %s", got.Body)
-				}
-				if it.Slug == "old" && (it.Version != nil || !it.HasPending) {
-					t.Fatalf("archived item %s", got.Body)
-				}
-			}
-			if !reflect.DeepEqual(slugs, tc.slugs) {
-				t.Fatalf("slugs %v, want %v", slugs, tc.slugs)
-			}
-		})
+	e.svc.list = artifacts.ArtifactPage{Next: "old", Artifacts: []artifacts.ArtifactSummary{
+		{Kind: artifacts.KindSkill, Slug: "deploy", FolderSlug: "general", FolderName: "General", Name: "deploy", Description: "Deploys <x>", Status: artifacts.StatusActive, Version: 2, UpdatedAt: t0},
+		{Kind: artifacts.KindSkill, Slug: "old", FolderSlug: "general", FolderName: "General", Status: artifacts.StatusArchived, HasPending: true, UpdatedAt: t0},
+	}}
+	got := e.do("GET", "/api/artifacts/skill", nil)
+	wantReply(t, got, 200, `{"artifacts":[`+
+		`{"kind":"skill","slug":"deploy","name":"deploy","description":"Deploys <x>","status":"active","folder":{"slug":"general","name":"General"},"version":2,"hasPending":false,"updatedAt":"2026-12-13T10:00:00.123Z"},`+
+		`{"kind":"skill","slug":"old","name":"","description":"","status":"archived","folder":{"slug":"general","name":"General"},"version":null,"hasPending":true,"updatedAt":"2026-12-13T10:00:00.123Z"}`+
+		`],"nextCursor":"b2xk"}`)
+	valid(t, "ArtifactList", got.Body)
+	if q := e.svc.listQuery; q.UserID != member.UserID || q.Kind != artifacts.KindSkill || q.FolderSlug != "" || q.Status != artifacts.StatusActive || q.After != "" || q.Limit != 100 {
+		t.Fatalf("query %+v", q)
 	}
-	e.do("GET", "/api/artifacts/skill?folder=team-a", nil)
-	if e.svc.listFolder != "team-a" {
-		t.Fatalf("folder %q", e.svc.listFolder)
+	e.do("GET", "/api/artifacts/skill?folder=team-a&limit=500&cursor=b2xk&status=archived", nil)
+	if q := e.svc.listQuery; q.FolderSlug != "team-a" || q.After != "old" || q.Limit != 500 || q.Status != artifacts.StatusArchived {
+		t.Fatalf("query %+v", q)
 	}
-	e.svc.list = nil
-	wantReply(t, e.do("GET", "/api/artifacts/subagent", nil), 200, `[]`)
+	e.do("GET", "/api/artifacts/skill?status=all&q=%20", nil)
+	if q := e.svc.listQuery; q.Status != "" {
+		t.Fatalf("query %+v", q)
+	}
+	e.svc.list = artifacts.ArtifactPage{}
+	wantReply(t, e.do("GET", "/api/artifacts/subagent", nil), 200, `{"artifacts":[]}`)
+}
+
+func TestListRefusesABadLimitOrCursor(t *testing.T) {
+	e := newEnv(t)
+	for query, want := range map[string]string{
+		"limit=0":   "limit: must be at least 1",
+		"limit=501": "limit: must be at most 500",
+		"limit=x":   "limit: must be a number",
+		"limit=1.5": "limit: must be an integer",
+		"cursor=":   "cursor: is not a cursor of this listing",
+		// not base64url, a slug as it is, "Bad Slug", and 65 characters
+		"cursor=%21":         "cursor: is not a cursor of this listing",
+		"cursor=deploy-it":   "cursor: is not a cursor of this listing",
+		"cursor=QmFkIFNsdWc": "cursor: is not a cursor of this listing",
+		"cursor=" + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("a", 65))): "cursor: is not a cursor of this listing",
+	} {
+		wantReply(t, e.do("GET", "/api/artifacts/skill?"+query, nil), 422, errBody("invalid_request", want))
+	}
+	if len(e.svc.calls) != 0 {
+		t.Fatalf("the service was asked: %v", e.svc.calls)
+	}
 }
 
 func TestGetArtifactCarriesTheEntryFile(t *testing.T) {

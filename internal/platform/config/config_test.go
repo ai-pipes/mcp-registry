@@ -83,7 +83,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.Port != 3000 || c.TrustProxy || c.TrustProxyHops != 1 || !c.CookieSecure || c.Embedder != "local" ||
 		c.ModelDir != "/app/models" || c.LogLevel != "info" || len(c.AllowedHosts) != 0 ||
-		c.SearchMinSimilarity != 0.83 || c.SyncIntervalHours != 6 || c.CallLogRetentionDays != 90 ||
+		c.SearchMinSimilarity != 0.83 || c.SearchSkillsMinSimilarity != 0.80 || c.SyncIntervalHours != 6 || c.CallLogRetentionDays != 90 ||
 		c.UpstreamMaxResponseBytes != 20*1024*1024 || c.MCPMaxBodyBytes != 10*1024*1024 ||
 		c.OIDCLoginGroup != "mcp-users" || c.OIDCAdminGroup != "mcp-admins" ||
 		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" || c.ArtifactContentChecks != "warn" || c.SyncMaxTools != 2000 {
@@ -116,7 +116,7 @@ func TestLoadMinimalWithoutOIDC(t *testing.T) {
 func TestLoadOverrides(t *testing.T) {
 	e := baseEnv(t).with(
 		"PORT", "8080", "ALLOWED_HOSTS", "a.com, b.com,", "TRUST_PROXY", "true", "TRUST_PROXY_HOPS", "2",
-		"COOKIE_SECURE", "false", "SEARCH_MIN_SIMILARITY", "0.5", "OIDC_LOGIN_GROUP", "staff",
+		"COOKIE_SECURE", "false", "SEARCH_MIN_SIMILARITY", "0.5", "SEARCH_SKILLS_MIN_SIMILARITY", "0.7", "OIDC_LOGIN_GROUP", "staff",
 		"OIDC_ADMIN_GROUP", "owners", "OIDC_SCOPES", "openid, profile  roles openid",
 		"OIDC_GROUPS_CLAIM", "urn:zitadel:iam:org:project:roles", "SYNC_INTERVAL_HOURS", "12",
 		"CALL_LOG_RETENTION_DAYS", "30", "UPSTREAM_MAX_RESPONSE_BYTES", "1048576", "MCP_MAX_BODY_BYTES", "2097152",
@@ -128,7 +128,7 @@ func TestLoadOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Port != 8080 || !slices.Equal(c.AllowedHosts, []string{"a.com", "b.com"}) || !c.TrustProxy || c.TrustProxyHops != 2 ||
-		c.CookieSecure || c.SearchMinSimilarity != 0.5 || c.OIDCLoginGroup != "staff" || c.OIDCAdminGroup != "owners" ||
+		c.CookieSecure || c.SearchMinSimilarity != 0.5 || c.SearchSkillsMinSimilarity != 0.7 || c.OIDCLoginGroup != "staff" || c.OIDCAdminGroup != "owners" ||
 		c.OIDCScopes != "openid profile roles" || c.OIDCGroupsClaim != "urn:zitadel:iam:org:project:roles" ||
 		c.SyncIntervalHours != 12 || c.CallLogRetentionDays != 30 || c.UpstreamMaxResponseBytes != 1048576 ||
 		c.MCPMaxBodyBytes != 2097152 || c.Embedder != "openai-compatible" || c.EmbedderURL != "http://e/v1" ||
@@ -276,6 +276,11 @@ func TestLoadRefused(t *testing.T) {
 		{name: "SEARCH_MIN_SIMILARITY is 2", env: set("SEARCH_MIN_SIMILARITY", "2"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "SEARCH_MIN_SIMILARITY is negative", env: set("SEARCH_MIN_SIMILARITY", "-0.5"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
 		{name: "SEARCH_MIN_SIMILARITY is NaN", env: set("SEARCH_MIN_SIMILARITY", "NaN"), vars: []string{"SEARCH_MIN_SIMILARITY"}},
+		{name: "SEARCH_SKILLS_MIN_SIMILARITY is 1.5", env: set("SEARCH_SKILLS_MIN_SIMILARITY", "1.5"), vars: []string{"SEARCH_SKILLS_MIN_SIMILARITY"}},
+		{name: "SEARCH_SKILLS_MIN_SIMILARITY is negative", env: set("SEARCH_SKILLS_MIN_SIMILARITY", "-0.1"), vars: []string{"SEARCH_SKILLS_MIN_SIMILARITY"}},
+		{name: "SEARCH_SKILLS_MIN_SIMILARITY is NaN", env: set("SEARCH_SKILLS_MIN_SIMILARITY", "NaN"), vars: []string{"SEARCH_SKILLS_MIN_SIMILARITY"}},
+		{name: "SEARCH_SKILLS_MIN_SIMILARITY is not a number", env: set("SEARCH_SKILLS_MIN_SIMILARITY", "ZZhigh"), vars: []string{"SEARCH_SKILLS_MIN_SIMILARITY"}, values: []string{"ZZhigh"}},
+		{name: "both floors out of range are both named", env: set("SEARCH_MIN_SIMILARITY", "2", "SEARCH_SKILLS_MIN_SIMILARITY", "2"), vars: []string{"SEARCH_MIN_SIMILARITY", "SEARCH_SKILLS_MIN_SIMILARITY"}},
 		{name: "CALL_LOG_RETENTION_DAYS is 0", env: set("CALL_LOG_RETENTION_DAYS", "0"), vars: []string{"CALL_LOG_RETENTION_DAYS"}},
 		{name: "AUDIT_RETENTION_DAYS is 0", env: set("AUDIT_RETENTION_DAYS", "0"), vars: []string{"AUDIT_RETENTION_DAYS"}},
 		{name: "AUDIT_RETENTION_DAYS is 36501", env: set("AUDIT_RETENTION_DAYS", "36501"), vars: []string{"AUDIT_RETENTION_DAYS"}},
@@ -430,6 +435,10 @@ func TestLoadNumbersFollowJavaScript(t *testing.T) {
 		c, err := config.Load(baseEnv(t).with("SEARCH_MIN_SIMILARITY", tc.v), noFiles)
 		if err != nil || c.SearchMinSimilarity != tc.want {
 			t.Errorf("SEARCH_MIN_SIMILARITY=%q: %v %v, want %v", tc.v, err, c.SearchMinSimilarity, tc.want)
+		}
+		c, err = config.Load(baseEnv(t).with("SEARCH_SKILLS_MIN_SIMILARITY", tc.v), noFiles)
+		if err != nil || c.SearchSkillsMinSimilarity != tc.want || c.SearchMinSimilarity != 0.83 {
+			t.Errorf("SEARCH_SKILLS_MIN_SIMILARITY=%q: %v %v (tools %v), want %v", tc.v, err, c.SearchSkillsMinSimilarity, c.SearchMinSimilarity, tc.want)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
 
@@ -97,6 +98,16 @@ func (r *repo) ListByKind(_ context.Context, k domain.Kind) ([]*domain.Artifact,
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug() < out[j].Slug() })
+	return out, nil
+}
+
+func (r *repo) ListPage(_ context.Context, q app.ListPageQuery) ([]app.ListedArtifact, error) {
+	var out []app.ListedArtifact
+	for _, a := range r.byID {
+		if a.Kind() == q.Kind && slices.Contains(q.FolderIDs, a.FolderID()) {
+			out = append(out, app.ListedArtifact{Slug: a.Slug(), FolderID: a.FolderID(), Status: a.Status(), Version: a.CurrentNumber()})
+		}
+	}
 	return out, nil
 }
 

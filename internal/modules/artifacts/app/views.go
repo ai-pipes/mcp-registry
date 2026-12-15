@@ -52,6 +52,20 @@ type ArtifactView struct {
 	UpdatedAt         time.Time
 }
 
+// ArtifactSummary is an artifact in a listing, without its versions' contents. Version is the
+// current one's number, 0 while nothing is published; HasPending is whether the viewer may see a
+// pending version; Name and Description are as in ArtifactView.
+type ArtifactSummary struct {
+	Kind                   domain.Kind
+	Slug                   string
+	FolderSlug, FolderName string
+	Name, Description      string
+	Status                 domain.Status
+	Version                int
+	HasPending             bool
+	UpdatedAt              time.Time
+}
+
 // ReviewItem is an artifact waiting for a review and the version to review (plan 03 adds the diff
 // against the current version).
 type ReviewItem struct {

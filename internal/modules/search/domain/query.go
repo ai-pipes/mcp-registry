@@ -12,6 +12,11 @@ const (
 	// DefaultMinSimilarity is the default cosine similarity a vector candidate must reach
 	// (calibrated on multilingual-e5-small q8: unrelated queries <= 0.809, relevant >= 0.859).
 	DefaultMinSimilarity = 0.83
+	// DefaultSkillsMinSimilarity is the default floor of artifact search (skills and subagents):
+	// the skills-registry server's 0.80. On 6033 real SKILL.md and 240 labelled queries it returns
+	// that server's hit lists exactly; the tools' 0.83 lost recall and left some intent queries
+	// with nothing.
+	DefaultSkillsMinSimilarity = 0.80
 )
 
 // PrepareQuery trims the query as JavaScript's trim() does. ok is false (nothing to search, no

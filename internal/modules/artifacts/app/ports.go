@@ -26,6 +26,10 @@ type ArtifactRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.Artifact, error)
 	ListInFolder(ctx context.Context, folderID string) ([]*domain.Artifact, error)
 	ListByKind(ctx context.Context, kind domain.Kind) ([]*domain.Artifact, error)
+	// ListPage is one page of a catalog listing: at most q.Limit rows, by slug (byte order), of the
+	// artifacts q admits. Every condition applies before the limit, so a page is short only when
+	// nothing follows it, and no version but the one shown, and no file, is read.
+	ListPage(ctx context.Context, q ListPageQuery) ([]ListedArtifact, error)
 	// ListByIDs is the artifacts with these ids, any kind and status; an unknown id is skipped.
 	ListByIDs(ctx context.Context, ids []string) ([]*domain.Artifact, error)
 	// ListActivePublished is the active artifacts of the kind with a current (published) version
@@ -41,7 +45,7 @@ type ArtifactRepository interface {
 	// AuthoredAmong is which of the artifacts (by id) have a version in any state (pending,
 	// published, rejected) written by the user: true for those, absent for the rest and for unknown
 	// ids. It tells who may still see an artifact whose only versions were rejected (the aggregate
-	// keeps no rejected version); one call answers a whole listing.
+	// keeps no rejected version); one call answers for all of them.
 	AuthoredAmong(ctx context.Context, artifactIDs []string, userID string) (map[string]bool, error)
 	// Create stores a new artifact and the blobs of its content; a duplicate (kind, slug) is a
 	// domain.CodeExists error.
@@ -50,6 +54,39 @@ type ArtifactRepository interface {
 	// version_conflict (and writes nothing) when the stored revision differs from
 	// a.LoadedRevision().
 	Save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error
+}
+
+// ListPageQuery selects a page of a listing for one viewer. The rules are knowsArtifact's and
+// visiblePending's: an artifact never published is listed only for KnowsAll, with a pending version
+// the viewer may see (one they wrote, or one in ReviewFolderIDs), or when they wrote any of its
+// versions.
+type ListPageQuery struct {
+	Kind domain.Kind
+	// Status "" is any status.
+	Status domain.Status
+	// FolderIDs are the folders listed: the visible ones, or the one asked for. None lists nothing.
+	FolderIDs []string
+	// ReviewFolderIDs are those of them whose pending versions the viewer may see.
+	ReviewFolderIDs []string
+	// ViewerID is the viewer's user id ("" wrote nothing).
+	ViewerID string
+	// KnowsAll is an administrator, who may know of every artifact.
+	KnowsAll bool
+	// After is the slug the page starts after, exclusive; "" is the first page.
+	After string
+	Limit int
+}
+
+// ListedArtifact is a row of a listing. Name and Description are those of the current version,
+// else of the pending one the viewer may see, else empty; Version is 0 while nothing is published;
+// HasPending is whether the viewer may see a pending version.
+type ListedArtifact struct {
+	Slug, FolderID    string
+	Name, Description string
+	Status            domain.Status
+	Version           int
+	HasPending        bool
+	UpdatedAt         time.Time
 }
 
 // FolderRepository stores folders. FindBy* return nil, nil when the folder is absent. Folders use

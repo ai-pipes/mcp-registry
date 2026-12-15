@@ -67,7 +67,7 @@ func TestServiceDelegates(t *testing.T) {
 	if err != nil || got.Current == nil || got.FolderSlug != "general" {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
-	if list, err := s.ListArtifacts(ctx, p, artifacts.KindSkill, ""); err != nil || len(list) != 1 {
+	if list, err := s.ListArtifacts(ctx, artifacts.ListQuery{Principal: p, Kind: artifacts.KindSkill, Limit: 10}); err != nil || len(list.Artifacts) != 1 {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
 	if h, err := s.History(ctx, p, artifacts.KindSkill, "alpha"); err != nil || len(h) != 1 {

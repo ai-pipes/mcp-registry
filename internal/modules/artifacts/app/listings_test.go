@@ -408,12 +408,11 @@ func TestArtifactViewsCarryFolderAndSummary(t *testing.T) {
 	if _, err := app.GetArtifact(ctx, e.deps, member, domain.KindSkill, "fresh"); code(t, err) != domain.CodeNotFound {
 		t.Fatalf("member: %v", err)
 	}
-	list, err := app.ListArtifacts(ctx, e.deps, author, domain.KindSkill, "")
-	if err != nil || len(list) != 2 || list[1].FolderName != "Reviewed" {
-		t.Fatalf("list = %+v, %v", list, err)
+	if all, err := list(e, author, domain.KindSkill, ""); err != nil || len(all) != 2 || all[1].FolderName != "Reviewed" {
+		t.Fatalf("list = %+v, %v", all, err)
 	}
-	if list, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, ""); err != nil || len(list) != 1 || list[0].Slug != "live" {
-		t.Fatalf("member list = %+v, %v", list, err)
+	if all, err := list(e, member, domain.KindSkill, ""); err != nil || len(all) != 1 || all[0].Slug != "live" {
+		t.Fatalf("member list = %+v, %v", all, err)
 	}
 
 	// the skill set names each entry's folder

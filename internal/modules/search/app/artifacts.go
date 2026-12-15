@@ -115,11 +115,11 @@ func ReindexArtifacts(ctx context.Context, d Deps) (int, error) {
 }
 
 // SearchArtifacts is SearchTools over the artifact documents of the filter's kinds and folders:
-// full text and vector candidates fused with RRF, text only when the vector half cannot run. A
-// blank query, limit <= 0, no kinds or no folders give no hits at once, with no index or embedder
-// call. The filter reaches both candidate queries, so other folders never eat the limit. The
-// caller passes the folder ids the person may see, as read from the database (UUIDs: any other
-// value makes the index query fail).
+// full text and vector candidates (similarity >= SkillsMinSimilarity, not the tools' floor) fused
+// with RRF, text only when the vector half cannot run. A blank query, limit <= 0, no kinds or no
+// folders give no hits at once, with no index or embedder call. The filter reaches both candidate
+// queries, so other folders never eat the limit. The caller passes the folder ids the person may
+// see, as read from the database (UUIDs: any other value makes the index query fail).
 func SearchArtifacts(ctx context.Context, d Deps, query string, limit int, f domain.ArtifactFilter) ([]domain.ArtifactHit, error) {
 	q, ok := domain.PrepareArtifactQuery(query, limit, f)
 	if !ok {
@@ -130,7 +130,7 @@ func SearchArtifacts(ctx context.Context, d Deps, query string, limit int, f dom
 			return d.Index.ArtifactFTSCandidates(ctx, q, domain.Candidates, f)
 		},
 		func(ctx context.Context, embedding []float32) ([]domain.Candidate, error) {
-			return d.Index.ArtifactVectorCandidates(ctx, embedding, domain.Candidates, d.MinSimilarity, f)
+			return d.Index.ArtifactVectorCandidates(ctx, embedding, domain.Candidates, d.SkillsMinSimilarity, f)
 		})
 	if err != nil {
 		return nil, err

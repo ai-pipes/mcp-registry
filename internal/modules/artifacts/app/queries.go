@@ -23,59 +23,76 @@ func GetArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, 
 	return v, nil
 }
 
-// ListArtifacts lists the artifacts of a kind the principal may see, in one folder or (folderSlug
-// "") in all, archived ones included (their Status says so), ordered by slug. One never published
-// is listed only for those knowsArtifact admits.
-func ListArtifacts(ctx context.Context, deps Deps, p Principal, kind domain.Kind, folderSlug string) ([]ArtifactView, error) {
-	if _, err := domain.SpecFor(kind); err != nil {
-		return nil, err
+// ListQuery asks for one page of the artifacts of a kind the principal may see, in one folder or
+// (FolderSlug "") in all. Status "" is any status. After is the slug the page starts after (the
+// previous page's Next; "" for the first page); Limit is the most artifacts on it, at least 1.
+type ListQuery struct {
+	Principal
+	Kind       domain.Kind
+	FolderSlug string
+	Status     domain.Status
+	After      string
+	Limit      int
+}
+
+// ArtifactPage is one page of a listing, ordered by slug. Next is the After of the following page,
+// "" on the last one.
+type ArtifactPage struct {
+	Artifacts []ArtifactSummary
+	Next      string
+}
+
+// ListArtifacts lists a page of the artifacts of a kind the principal may see, those in archived
+// folders included. One never published is listed only for those knowsArtifact admits. The
+// repository applies every rule before the limit (ListPage): Next says whether more follow, never
+// that something was left out.
+func ListArtifacts(ctx context.Context, deps Deps, q ListQuery) (ArtifactPage, error) {
+	if _, err := domain.SpecFor(q.Kind); err != nil {
+		return ArtifactPage{}, err
 	}
-	folders, err := visibleFolders(ctx, deps, p)
+	if q.Limit < 1 {
+		return ArtifactPage{}, kernel.NewDomainError(domain.CodeInvalidInput, "limit must be at least 1")
+	}
+	folders, err := visibleFolders(ctx, deps, q.Principal)
 	if err != nil {
-		return nil, err
+		return ArtifactPage{}, err
 	}
-	var found []*domain.Artifact
-	if folderSlug != "" {
-		f := findFolder(folders, folderSlug)
+	if q.FolderSlug != "" {
+		f := findFolder(folders, q.FolderSlug)
 		if f == nil {
-			return nil, notFound("folder", folderSlug)
+			return ArtifactPage{}, notFound("folder", q.FolderSlug)
 		}
-		in, err := deps.Artifacts.ListInFolder(ctx, f.ID())
-		if err != nil {
-			return nil, err
-		}
-		found = in
-	} else if found, err = deps.Artifacts.ListByKind(ctx, kind); err != nil {
-		return nil, err
+		folders = map[string]*domain.Folder{f.ID(): f}
 	}
-	// knowsArtifact over the whole listing: the never-published artifacts the cheap checks do not
-	// settle are asked about in one repository call.
-	var shown []*domain.Artifact
-	var ids []string
-	unsettled := map[string]bool{}
-	for _, a := range found {
-		f := folders[a.FolderID()]
-		if f == nil || a.Kind() != kind {
-			continue
-		}
-		shown = append(shown, a)
-		if !knownWithoutLookup(a, f, p) {
-			unsettled[a.ID()] = true
-			ids = append(ids, a.ID())
+	actor := actorOf(q.Principal)
+	page := ListPageQuery{
+		Kind: q.Kind, Status: q.Status, ViewerID: q.UserID, KnowsAll: actor.Admin,
+		After: q.After, Limit: q.Limit + 1, // the extra row only tells whether another page follows
+	}
+	for id, f := range folders {
+		page.FolderIDs = append(page.FolderIDs, id)
+		if f.Policy().CanReview(actor) {
+			page.ReviewFolderIDs = append(page.ReviewFolderIDs, id)
 		}
 	}
-	authored, err := authoredAmong(ctx, deps, ids, p)
+	rows, err := deps.Artifacts.ListPage(ctx, page)
 	if err != nil {
-		return nil, err
+		return ArtifactPage{}, err
 	}
-	out := make([]ArtifactView, 0, len(shown))
-	for _, a := range shown {
-		if unsettled[a.ID()] && !authored[a.ID()] {
-			continue
-		}
-		out = append(out, toArtifactView(a, folders[a.FolderID()], p))
+	var out ArtifactPage
+	if len(rows) > q.Limit {
+		rows = rows[:q.Limit]
+		out.Next = rows[q.Limit-1].Slug
 	}
-	slices.SortFunc(out, func(x, y ArtifactView) int { return strings.Compare(x.Slug, y.Slug) })
+	out.Artifacts = make([]ArtifactSummary, 0, len(rows))
+	for _, r := range rows {
+		f := folders[r.FolderID]
+		out.Artifacts = append(out.Artifacts, ArtifactSummary{
+			Kind: q.Kind, Slug: r.Slug, FolderSlug: f.Slug(), FolderName: f.Name(),
+			Name: r.Name, Description: r.Description, Status: r.Status,
+			Version: r.Version, HasPending: r.HasPending, UpdatedAt: r.UpdatedAt,
+		})
+	}
 	return out, nil
 }
 

@@ -152,8 +152,11 @@ type Deps struct {
 	Logger Logger
 	// Clock may be nil (the wall clock); the sweep's time budget reads it.
 	Clock kernel.Clock
-	// MinSimilarity is the cosine floor of vector candidates (SEARCH_MIN_SIMILARITY).
+	// MinSimilarity is the cosine floor of tool vector candidates (SEARCH_MIN_SIMILARITY).
 	MinSimilarity float64
+	// SkillsMinSimilarity is the cosine floor of artifact vector candidates, skills and
+	// subagents (SEARCH_SKILLS_MIN_SIMILARITY).
+	SkillsMinSimilarity float64
 	// Parallelism is how many passages one indexing run embeds at once: the tools of one server
 	// (IndexTools, IndexToolRefs, ReindexAll per server) and the artifacts of ReindexArtifacts.
 	// Below 1 means 1, one after another. The composition passes EMBED_INDEX_CONCURRENCY.

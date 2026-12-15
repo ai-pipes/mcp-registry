@@ -101,6 +101,17 @@ export const ArtifactSummary = z.object({
 });
 export type ArtifactSummary = z.infer<typeof ArtifactSummary>;
 
+/**
+ * `GET /api/artifacts/{kind}`: one page of artifacts. Without `q` they are ordered by slug and
+ * `nextCursor` (absent on the last page) is the `cursor` of the next page; a search is one page,
+ * best first. Only what the caller may see counts, so a page with a `nextCursor` is always full.
+ */
+export const ArtifactList = z.object({
+  artifacts: z.array(ArtifactSummary),
+  nextCursor: z.string().optional(),
+});
+export type ArtifactList = z.infer<typeof ArtifactList>;
+
 /** `GET /api/artifacts/{kind}/{slug}`: the current version, the pending one when visible, the entry file. */
 export const ArtifactView = ArtifactSummary.extend({
   current: VersionView.nullable(),
@@ -273,11 +284,20 @@ export type SetHiddenSkillRequest = z.infer<typeof SetHiddenSkillRequest>;
 export const SetBaselineRequest = z.object({ access: AccessInput, mode: BaselineMode });
 export type SetBaselineRequest = z.infer<typeof SetBaselineRequest>;
 
-/** `GET /api/artifacts/{kind}?status=&folder=&q=`; `q` searches. */
+const DEFAULT_ARTIFACTS_LIMIT = 100;
+export const MAX_ARTIFACTS_LIMIT = 500;
+
+/**
+ * `GET /api/artifacts/{kind}?status=&folder=&q=&limit=&cursor=`. `cursor` is the `nextCursor` of the
+ * previous page, opaque; the filters are sent again with it. A non-blank `q` searches: at most 50
+ * hits, whatever the limit, and no `cursor`.
+ */
 export const ListArtifactsQuery = z.object({
   status: z.enum(['active', 'archived', 'all']).default('active'),
   folder: Slug.optional(),
   q: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_ARTIFACTS_LIMIT).default(DEFAULT_ARTIFACTS_LIMIT),
+  cursor: z.string().min(1).optional(),
 });
 export type ListArtifactsQuery = z.infer<typeof ListArtifactsQuery>;
 

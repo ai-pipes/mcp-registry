@@ -58,7 +58,13 @@ func (c *Client) ListFolders(ctx context.Context, status string) ([]Folder, erro
 // ListQuery filters a list of artifacts; an empty field is not sent.
 type ListQuery struct{ Folder, Q, Status string }
 
-// List is GET /api/artifacts/{kind}?status=&folder=&q= (q searches).
+// listPageSize is the page List asks for: the most the registry gives at once.
+const listPageSize = 500
+
+// List is GET /api/artifacts/{kind}?status=&folder=&q=&limit=&cursor=: every artifact the query
+// matches, whatever their number, following nextCursor to the last page. With Q it is a search,
+// whose one page is the best hits. An answer that is not a page of artifacts, or a page that leads
+// back to itself, is an error: a list is never cut short silently.
 func (c *Client) List(ctx context.Context, kind Kind, q ListQuery) ([]Summary, error) {
 	params := url.Values{}
 	for k, v := range map[string]string{"folder": q.Folder, "q": q.Q, "status": q.Status} {
@@ -66,13 +72,27 @@ func (c *Client) List(ctx context.Context, kind Kind, q ListQuery) ([]Summary, e
 			params.Set(k, v)
 		}
 	}
-	path := "/api/artifacts/" + url.PathEscape(string(kind))
-	if len(params) > 0 {
-		path += "?" + params.Encode()
+	if q.Q == "" {
+		params.Set("limit", strconv.Itoa(listPageSize))
 	}
-	var out []Summary
-	err := c.getJSON(ctx, path, &out)
-	return out, err
+	all := []Summary{}
+	for {
+		var page struct {
+			Artifacts  *[]Summary `json:"artifacts"`
+			NextCursor string     `json:"nextCursor"`
+		}
+		if err := c.getJSON(ctx, "/api/artifacts/"+url.PathEscape(string(kind))+"?"+params.Encode(), &page); err != nil {
+			return nil, err
+		}
+		if page.Artifacts == nil || page.NextCursor != "" && (len(*page.Artifacts) == 0 || page.NextCursor == params.Get("cursor")) {
+			return nil, c.badResponse(http.StatusOK)
+		}
+		all = append(all, *page.Artifacts...)
+		if page.NextCursor == "" {
+			return all, nil
+		}
+		params.Set("cursor", page.NextCursor)
+	}
 }
 
 // Get is GET /api/artifacts/{kind}/{slug}; nil, nil when there is no such artifact (404).

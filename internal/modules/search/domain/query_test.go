@@ -11,6 +11,10 @@ func TestConstantsMatchTheReference(t *testing.T) {
 	if domain.Candidates != 50 || domain.RRFK != 60 || domain.Lists != 2 || domain.MaxPassageChars != 2000 || domain.DefaultMinSimilarity != 0.83 {
 		t.Fatal("constants changed")
 	}
+	// The skills-registry server's floor: artifact search keeps its hit lists (decided 2026-12-15).
+	if domain.DefaultSkillsMinSimilarity != 0.80 {
+		t.Fatal("the skills floor changed")
+	}
 }
 
 func TestPrepareQueryTrimsWithJavaScriptTrim(t *testing.T) {

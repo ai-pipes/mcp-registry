@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -57,6 +58,12 @@ type summaryDTO struct {
 	HasPending  bool         `json:"hasPending"`
 	UpdatedAt   string       `json:"updatedAt"`
 	Score       *float64     `json:"score,omitempty"`
+}
+
+// listDTO is a page of artifacts; nextCursor is absent on the last one.
+type listDTO struct {
+	Artifacts  []summaryDTO `json:"artifacts"`
+	NextCursor string       `json:"nextCursor,omitempty"`
 }
 
 type entryDTO struct {
@@ -198,10 +205,22 @@ func toSummaryDTO(a artifacts.ArtifactView) summaryDTO {
 	}
 }
 
-func toSummaryDTOs(as []artifacts.ArtifactView) []summaryDTO {
-	out := make([]summaryDTO, 0, len(as))
-	for _, a := range as {
-		out = append(out, toSummaryDTO(a))
+// toListDTO shows a page of a listing; the cursor is opaque to clients (listCursor reads it).
+func toListDTO(p artifacts.ArtifactPage) listDTO {
+	out := listDTO{Artifacts: make([]summaryDTO, 0, len(p.Artifacts))}
+	for _, a := range p.Artifacts {
+		var version *int
+		if a.Version > 0 {
+			version = &a.Version
+		}
+		out.Artifacts = append(out.Artifacts, summaryDTO{
+			Kind: string(a.Kind), Slug: a.Slug, Name: a.Name, Description: a.Description, Status: string(a.Status),
+			Folder: folderRefDTO{Slug: a.FolderSlug, Name: a.FolderName}, Version: version,
+			HasPending: a.HasPending, UpdatedAt: iso(a.UpdatedAt),
+		})
+	}
+	if p.Next != "" {
+		out.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(p.Next))
 	}
 	return out
 }

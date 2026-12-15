@@ -680,7 +680,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	j := &journal{}
 	w := &world{j: j, idx: newIndex(j), emb: &fakeEmbedder{j: j}, cat: newCatalog(j), art: newArtifacts(j), log: &recordedLog{}}
-	w.d = app.Deps{Index: w.idx, Embedder: w.emb, Tools: w.cat, Artifacts: w.art, Logger: w.log, MinSimilarity: 0.5}
+	w.d = app.Deps{Index: w.idx, Embedder: w.emb, Tools: w.cat, Artifacts: w.art, Logger: w.log, MinSimilarity: 0.5, SkillsMinSimilarity: 0.4}
 	return w
 }
 

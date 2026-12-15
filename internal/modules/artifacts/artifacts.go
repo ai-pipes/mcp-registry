@@ -47,6 +47,12 @@ type (
 	VersionView = app.VersionView
 	// ArtifactView is an artifact with its current (and maybe pending) version.
 	ArtifactView = app.ArtifactView
+	// ListQuery asks for one page of the visible artifacts of a kind.
+	ListQuery = app.ListQuery
+	// ArtifactPage is one page of a listing and where the next one starts.
+	ArtifactPage = app.ArtifactPage
+	// ArtifactSummary is an artifact in a listing.
+	ArtifactSummary = app.ArtifactSummary
 	// IndexSource is what search indexes of a published artifact.
 	IndexSource = app.IndexSource
 	// FileDiff is what happened to one file between two versions.
@@ -299,9 +305,9 @@ func (s *Service) GetArtifact(ctx context.Context, p Principal, kind Kind, slug 
 	return app.GetArtifact(ctx, s.d, p, kind, slug)
 }
 
-// ListArtifacts lists the visible artifacts of a kind, in one folder or ("") in all.
-func (s *Service) ListArtifacts(ctx context.Context, p Principal, kind Kind, folderSlug string) ([]ArtifactView, error) {
-	return app.ListArtifacts(ctx, s.d, p, kind, folderSlug)
+// ListArtifacts lists one page of the visible artifacts of a kind, in one folder or ("") in all.
+func (s *Service) ListArtifacts(ctx context.Context, q ListQuery) (ArtifactPage, error) {
+	return app.ListArtifacts(ctx, s.d, q)
 }
 
 // History lists the published versions of an artifact, newest first.

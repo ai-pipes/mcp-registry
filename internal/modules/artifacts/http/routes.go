@@ -35,6 +35,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 // (its candidate count), so a caller never asks for more than the re-check can fill.
 const searchLimit = 50
 
+// The page size of a listing: packages/contracts/src/artifacts.ts.
+const (
+	defaultListLimit = 100
+	maxListLimit     = 500
+)
+
 // Guards are what the routes take from the identity module: the middleware that demands a session
 // or an `sk_` token, the one that demands an admin (run after Auth), the one that demands that
 // the principal came with a signed-in session rather than a token (run after Auth; SessionOnly)
@@ -76,7 +82,7 @@ type Service interface {
 	UnarchiveArtifact(ctx context.Context, cmd artifacts.ArtifactCommand) error
 	MoveArtifact(ctx context.Context, cmd artifacts.MoveArtifactCommand) error
 	GetArtifact(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string) (artifacts.ArtifactView, error)
-	ListArtifacts(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, folderSlug string) ([]artifacts.ArtifactView, error)
+	ListArtifacts(ctx context.Context, q artifacts.ListQuery) (artifacts.ArtifactPage, error)
 	History(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string) ([]artifacts.VersionView, error)
 	GetVersion(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, number int) (artifacts.VersionView, error)
 	GetFile(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, version int, path string) ([]byte, artifacts.ManifestEntry, error)

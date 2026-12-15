@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -40,18 +41,14 @@ func TestNeverPublishedIsHiddenFromOthers(t *testing.T) {
 		{"admin", admin, []string{"gone", "published", "refused", "waiting"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			list, err := app.ListArtifacts(ctx, e.deps, tc.p, domain.KindSkill, "")
+			all, err := list(e, tc.p, domain.KindSkill, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []string
-			for _, v := range list {
-				got = append(got, v.Slug)
-			}
-			if !equal(got, tc.sees) {
+			if got := summarySlugs(all); !equal(got, tc.sees) {
 				t.Fatalf("listing = %v, want %v", got, tc.sees)
 			}
-			inFolder, err := app.ListArtifacts(ctx, e.deps, tc.p, domain.KindSkill, "reviewed")
+			inFolder, err := list(e, tc.p, domain.KindSkill, "reviewed")
 			if err != nil || len(inFolder) != len(tc.sees) {
 				t.Fatalf("folder listing = %d items, %v", len(inFolder), err)
 			}
@@ -96,17 +93,7 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-func equal(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
+func equal(a, b []string) bool { return slices.Equal(a, b) }
 
 // TestRejectedOnlyStaysWithItsAuthor: after the only version is rejected, its author still finds
 // the artifact and may resubmit on base 0; another publisher gets the not_found of a missing slug.
@@ -135,39 +122,42 @@ func TestRejectedOnlyStaysWithItsAuthor(t *testing.T) {
 	}
 }
 
-// TestListingAsksAboutAuthorsOnce: however many never-published artifacts a listing holds, the
-// authorship of those the cheap checks did not settle is one repository call, and a listing where
-// they settle everything makes none.
-func TestListingAsksAboutAuthorsOnce(t *testing.T) {
+// TestListingIsOneRepositoryRead: whatever a listing holds, it is one ListPage that names the
+// visible folders, those the viewer reviews in, and the viewer; no aggregate is loaded and no
+// authorship is asked about apart.
+func TestListingIsOneRepositoryRead(t *testing.T) {
 	e := newEnv()
-	ctx := context.Background()
 	f := e.addFolder(t, "reviewed", reviewPolicy())
-	e.addArtifact(t, domain.KindSkill, "published", f, false)
-	for _, slug := range []string{"w1", "w2", "w3"} {
-		a := e.addArtifact(t, domain.KindSkill, slug, f, true)
-		if slug != "w1" { // rejected: only the author still knows it, through the lookup
-			if _, err := a.Reject(domain.ReviewParams{VersionID: "v-" + slug, ReviewerID: "r", Now: t0}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	writer := app.Principal{UserID: "u", Role: identity.RoleMember} // w1's pending settles cheaply
-	for _, p := range []app.Principal{member, writer} {
-		e.artifacts.authoredCalls = nil
-		list, err := app.ListArtifacts(ctx, e.deps, p, domain.KindSkill, "")
-		if err != nil {
+	g := e.addFolder(t, "open", nil)
+	e.addFolder(t, "secret", hiddenPolicy())
+	e.addArtifact(t, domain.KindSkill, "waiting", f, true)
+	rev := app.Principal{UserID: "r", Role: identity.RoleMember, Groups: []string{"rev"}}
+	counter := &countingArtifacts{memArtifacts: e.artifacts}
+	e.deps.Artifacts = counter
+	for _, tc := range []struct {
+		p        app.Principal
+		folders  int
+		reviewed []string
+	}{{member, 2, nil}, {rev, 2, []string{f.ID()}}, {admin, 3, nil}} {
+		e.artifacts.pages = nil
+		if _, err := list(e, tc.p, domain.KindSkill, ""); err != nil {
 			t.Fatal(err)
 		}
-		if calls := e.artifacts.authoredCalls; len(calls) != 1 || len(calls[0]) != map[string]int{"member": 3, "u": 2}[p.UserID] {
-			t.Fatalf("%s: author lookups %v", p.UserID, calls)
+		if len(e.artifacts.pages) != 1 || counter.byKind != 0 || counter.inFolder != 0 || len(e.artifacts.authoredCalls) != 0 {
+			t.Fatalf("%s: %d pages, %+v", tc.p.UserID, len(e.artifacts.pages), counter)
 		}
-		if want := map[string]int{"member": 1, "u": 4}[p.UserID]; len(list) != want {
-			t.Fatalf("%s: listing %d items, want %d", p.UserID, len(list), want)
+		q := e.artifacts.pages[0]
+		isAdmin := tc.p.Role == identity.RoleAdmin
+		if len(q.FolderIDs) != tc.folders || q.ViewerID != tc.p.UserID || q.KnowsAll != isAdmin {
+			t.Fatalf("%s: query %+v", tc.p.UserID, q)
+		}
+		if isAdmin && len(q.ReviewFolderIDs) != 3 || !isAdmin && !equal(q.ReviewFolderIDs, tc.reviewed) {
+			t.Fatalf("%s: reviews in %v", tc.p.UserID, q.ReviewFolderIDs)
 		}
 	}
-	e.artifacts.authoredCalls = nil
-	if _, err := app.ListArtifacts(ctx, e.deps, admin, domain.KindSkill, ""); err != nil || len(e.artifacts.authoredCalls) != 0 {
-		t.Fatalf("admin: %v lookups %v", err, e.artifacts.authoredCalls)
+	e.artifacts.pages = nil
+	if _, err := list(e, member, domain.KindSkill, "open"); err != nil || !equal(e.artifacts.pages[0].FolderIDs, []string{g.ID()}) {
+		t.Fatalf("one folder: %v, %+v", err, e.artifacts.pages)
 	}
 }
 
@@ -181,7 +171,8 @@ func TestKnowsArtifactLookupFailure(t *testing.T) {
 	if _, err := app.GetArtifact(ctx, e.deps, member, domain.KindSkill, "waiting"); !errors.Is(err, boom) {
 		t.Fatalf("get: %v", err)
 	}
-	if _, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, ""); !errors.Is(err, boom) {
+	e.artifacts.listErr = boom
+	if _, err := list(e, member, domain.KindSkill, ""); !errors.Is(err, boom) {
 		t.Fatalf("list: %v", err)
 	}
 	if _, err := app.CanSee(ctx, e.deps, member, a); !errors.Is(err, boom) {

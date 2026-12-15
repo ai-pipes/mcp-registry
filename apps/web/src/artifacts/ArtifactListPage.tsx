@@ -2,7 +2,7 @@ import { type ArtifactKind, type ArtifactSummary } from '@mcp/contracts';
 import { SearchIcon, SparklesIcon } from 'lucide-react';
 import { type SubmitEventHandler } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useArtifacts, useFolders, type ListStatus } from '@/api/artifacts.ts';
+import { useArtifactPages, useFolders, type ListStatus } from '@/api/artifacts.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -103,7 +103,10 @@ function asStatus(v: string | null): ListStatus {
   return STATUSES.find((s) => s === v) ?? 'active';
 }
 
-/** `/skills` and `/subagents`: the list with search; `?q=&status=&folder=` drive the request. */
+/**
+ * `/skills` and `/subagents`: the list with search; `?q=&status=&folder=` drive the request. The
+ * list comes a page at a time, "Show more" adds the next one; a search is one page.
+ */
 export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
   const [params, setParams] = useSearchParams();
   const q = (params.get('q') ?? '').trim();
@@ -113,7 +116,8 @@ export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
   const folders = useFolders('all');
   const publishable = usePublishableFolders();
   // Search finds active published artifacts only, so the status does not apply to it.
-  const list = useArtifacts(kind, q ? { q, folder } : { folder, status });
+  const list = useArtifactPages(kind, q ? { q, folder } : { folder, status });
+  const items = list.data?.pages.flatMap((page) => page.artifacts);
 
   const update = (key: string, value: string) =>
     setParams(
@@ -141,10 +145,9 @@ export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
   ];
 
   let body;
-  if (list.isError)
-    body = <ErrorAlert error={list.error} message={artifactErrorText(list.error)} />;
-  else if (list.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else if (list.data.length === 0) {
+  if (items === undefined) {
+    body = list.isError ? null : <Skeleton className="h-32 w-full" />;
+  } else if (items.length === 0) {
     body = q ? (
       <EmptyState title={t.nothingFound} description={t.nothingFoundHint} />
     ) : (
@@ -153,7 +156,7 @@ export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
   } else {
     body = (
       <ul className="flex flex-col gap-3">
-        {list.data.map((item) => (
+        {items.map((item) => (
           <li key={item.slug}>
             <ArtifactRow item={item} kind={kind} />
           </li>
@@ -206,12 +209,25 @@ export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
           />
         </div>
       </div>
-      {q && list.data !== undefined && (
+      {q && items !== undefined && (
         <p className="text-sm text-muted-foreground" role="status">
-          {t.found(list.data.length, kind)}
+          {t.found(items.length, kind)}
         </p>
       )}
       {body}
+      {/* Below the artifacts already shown: a page that fails does not take them away. */}
+      {list.isError && <ErrorAlert error={list.error} message={artifactErrorText(list.error)} />}
+      {list.hasNextPage && (
+        <div>
+          <Button
+            variant="outline"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            {t.loadMore}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

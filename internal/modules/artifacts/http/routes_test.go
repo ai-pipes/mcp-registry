@@ -89,7 +89,7 @@ type fakeService struct {
 		version int
 		path    string
 	}
-	listFolder string
+	listQuery artifacts.ListQuery
 
 	// Tasks 9: review, folders, skill set and baselines.
 	review       artifacts.ReviewCommand
@@ -114,7 +114,7 @@ type fakeService struct {
 	writeCtxErr error // ctx.Err() as the write saw it
 	onWrite     func()
 	view        artifacts.ArtifactView
-	list        []artifacts.ArtifactView
+	list        artifacts.ArtifactPage
 	result      artifacts.SearchResult
 	history     []artifacts.VersionView
 	fileBytes   []byte
@@ -182,9 +182,9 @@ func (f *fakeService) GetArtifact(_ context.Context, _ artifacts.Principal, kind
 	return f.view, f.err
 }
 
-func (f *fakeService) ListArtifacts(_ context.Context, _ artifacts.Principal, kind artifacts.Kind, folderSlug string) ([]artifacts.ArtifactView, error) {
+func (f *fakeService) ListArtifacts(_ context.Context, q artifacts.ListQuery) (artifacts.ArtifactPage, error) {
 	f.calls = append(f.calls, "ListArtifacts")
-	f.target, f.listFolder = artifacts.ArtifactCommand{Kind: kind}, folderSlug
+	f.target, f.listQuery = artifacts.ArtifactCommand{Kind: q.Kind}, q
 	return f.list, f.err
 }
 

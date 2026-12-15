@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -101,32 +102,50 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	folder := optionalSlug(&f, "folder", q, "folder")
 	text := f.OptionalQueryString("q", q, "q", 0, maxQuery)
+	limit := f.QueryInt("limit", q, "limit", 1, maxListLimit, defaultListLimit)
+	after := listCursor(&f, q)
+	searching := text != nil && kernel.JSTrim(*text) != ""
+	f.Check(!searching || after == "", "cursor", "cannot be combined with q")
 	if err := f.Err(); err != nil {
 		fail(w, r, err)
 		return
 	}
-	if text != nil && kernel.JSTrim(*text) != "" {
-		h.search(w, r, p, kind, *text, folder)
+	if searching {
+		h.search(w, r, p, kind, *text, folder, limit)
 		return
 	}
-	views, err := h.art.ListArtifacts(r.Context(), p, kind, folder)
+	query := artifacts.ListQuery{Principal: p, Kind: kind, FolderSlug: folder, After: after, Limit: limit}
+	if status != "all" {
+		query.Status = artifacts.Status(status)
+	}
+	page, err := h.art.ListArtifacts(r.Context(), query)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	shown := views[:0:0]
-	for _, v := range views {
-		if status == "all" || string(v.Status) == status {
-			shown = append(shown, v)
-		}
-	}
-	writeJSON(w, http.StatusOK, toSummaryDTOs(shown))
+	writeJSON(w, http.StatusOK, toListDTO(page))
 }
 
-// search answers a listing with q: the hits by score, each with it. Only active, published
-// artifacts are found, whatever status asked for.
-func (h *handlers) search(w http.ResponseWriter, r *http.Request, p artifacts.Principal, kind artifacts.Kind, text, folder string) {
-	q := artifacts.SearchQuery{Principal: p, Kind: kind, Query: text, Limit: searchLimit}
+// listCursor reads the cursor parameter: the slug of the last artifact of the previous page as
+// base64url without padding (toListDTO gives it), "" when absent. Anything else is refused, so a
+// mangled cursor never starts the listing over.
+func listCursor(f *httpx.Fields, q url.Values) string {
+	vals, ok := q["cursor"]
+	if !ok {
+		return ""
+	}
+	slug, err := base64.RawURLEncoding.DecodeString(vals[0])
+	if err == nil {
+		_, err = domain.ParseSlug(string(slug))
+	}
+	f.Check(err == nil, "cursor", "is not a cursor of this listing")
+	return string(slug)
+}
+
+// search answers a listing with q: the hits by score, each with it, at most limit and searchLimit
+// of them; it has one page. Only active, published artifacts are found, whatever status asked for.
+func (h *handlers) search(w http.ResponseWriter, r *http.Request, p artifacts.Principal, kind artifacts.Kind, text, folder string, limit int) {
+	q := artifacts.SearchQuery{Principal: p, Kind: kind, Query: text, Limit: min(limit, searchLimit)}
 	if folder != "" {
 		q.FolderSlugs = []string{folder}
 	}
@@ -139,7 +158,7 @@ func (h *handlers) search(w http.ResponseWriter, r *http.Request, p artifacts.Pr
 		notFound(w, fmt.Sprintf("folder %q not found", res.UnknownFolder))
 		return
 	}
-	writeJSON(w, http.StatusOK, toHitDTOs(res.Hits))
+	writeJSON(w, http.StatusOK, listDTO{Artifacts: toHitDTOs(res.Hits)})
 }
 
 func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
