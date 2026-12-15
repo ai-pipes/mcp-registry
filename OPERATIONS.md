@@ -100,7 +100,7 @@ From 3.0.0 the gateway keeps skills and subagents for agents (see [MCP.md](MCP.m
 
 ### Content checks
 
-Agents follow what a skill or a subagent says, so a version can carry a prompt injection. From 3.0.0 the gateway checks every text file of a version (the frontmatter and the file names included) with fixed rules; no model and no network is involved.
+Agents follow what a skill or a subagent says, so a version can carry a prompt injection. From 3.0.0 the gateway checks every file of a version (the frontmatter and the file names included) with fixed rules; no model and no network is involved.
 
 **This is not a complete protection against prompt injection.** The checks find some known tricks, above all text a reviewer cannot see. They do not understand what a text asks for: a harmful instruction in plain words passes, and a clean result says nothing about intent. The control remains a person who reads the change: require review in folders agents depend on, and limit who may publish.
 
@@ -122,7 +122,7 @@ Agents follow what a skill or a subagent says, so a version can carry a prompt i
 - **Cost.** Ordinary versions take milliseconds; the largest one (10 MiB) made to be slow takes a few seconds of one CPU. Every replica checks at most two versions at a time, the others wait; it remembers the last 256 reports in memory, so a version looked at again costs nothing until a restart.
 - **Refusing.** With `ARTIFACT_CONTENT_CHECKS=block` (default `warn`) a version with a high finding cannot be created, published, approved or restored: the request gets 422 `content_refused` with the findings. Rejecting and withdrawing work as before, and warnings never refuse anything. There is no exception for one skill: a skill that quotes an attack as an example (security skills do) must be rewritten, or the setting stays `warn`.
 - **What `block` does not touch.** Versions already published stay published and are served; unarchiving and moving a skill are not checked. `import-skills-registry` copies the whole history, high findings included, since a refused version would leave a gap in it. After an import, look at the findings of the current versions.
-- **What the checks miss**: other wording or another language, look-alike letters, hidden characters written as HTML entities (the web UI marks these in rendered Markdown), Markdown link comments (`[//]: #`), commands split over several steps or built from variables, payloads a script decodes itself, the content of binary files, and version messages.
+- **What the checks miss**: other wording or another language, look-alike letters, hidden characters written as HTML entities (the web UI marks these in rendered Markdown), Markdown link comments (`[//]: #`), commands split over several steps or built from variables, payloads a script decodes itself, what compressed or encoded files (archives, images, PDF) contain, hidden characters in files that are mostly binary or in UTF-16, and version messages.
 
 ## Running several replicas
 

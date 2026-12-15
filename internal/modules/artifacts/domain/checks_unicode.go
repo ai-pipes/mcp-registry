@@ -107,20 +107,6 @@ func VisibleText(s string) string {
 	return b.String()
 }
 
-// invisibles is the distinct invisible characters of a text.
-func invisibles(text string) map[rune]struct{} {
-	found := map[rune]struct{}{}
-	for _, r := range text {
-		if r >= 0x20 && r < 0x7F {
-			continue
-		}
-		if invisible(r) {
-			found[r] = struct{}{}
-		}
-	}
-	return found
-}
-
 // hiddenGroup is the characters of one rule on one line.
 type hiddenGroup struct {
 	severity CheckSeverity
@@ -278,20 +264,17 @@ func runSeverity(run int) CheckSeverity {
 	return SeverityWarning
 }
 
-// flagTags is the length of the tag characters of a subdivision flag (England: "gbeng" and the
-// cancel tag) at the start of rs, 0 when they are not one.
+// regionFlags are the subdivision flags in use: England, Scotland, Wales. Any other code would be
+// free text after a flag.
+var regionFlags = []string{"gbeng", "gbsct", "gbwls"}
+
+// flagTags is the length of the tag characters of a region's flag (its code and the cancel tag) at
+// the start of rs, 0 when they are not one.
 func flagTags(rs []rune) int {
-	for i, r := range rs {
-		if r == cancelTag {
-			if i < 3 || i > 5 {
-				return 0
-			}
-			return i + 1
-		}
-		c := r - 0xE0000
-		letter := c >= 'a' && c <= 'z'
-		if i > 4 || !letter && (i < 2 || c < '0' || c > '9') {
-			return 0
+	for _, code := range regionFlags {
+		n := len(code)
+		if len(rs) > n && rs[n] == cancelTag && slices.EqualFunc(rs[:n], []byte(code), func(r rune, c byte) bool { return r == 0xE0000+rune(c) }) {
+			return n + 1
 		}
 	}
 	return 0

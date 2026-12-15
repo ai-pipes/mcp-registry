@@ -78,15 +78,15 @@ func checkContent(ctx context.Context, deps Deps, kind domain.Kind, parsed domai
 			if err := ctx.Err(); err != nil {
 				return domain.CheckReport{}, err
 			}
-			if e.Binary {
-				c.BinaryFile(e.Path)
-				continue
-			}
 			text, err := read(ctx, e)
 			if err != nil {
 				return domain.CheckReport{}, err
 			}
-			if err := c.File(ctx, e.Path, text); err != nil {
+			check := c.File
+			if e.Binary {
+				check = c.BinaryFile
+			}
+			if err := check(ctx, e.Path, text); err != nil {
 				return domain.CheckReport{}, err
 			}
 			if e.Path == spec.EntryFile {

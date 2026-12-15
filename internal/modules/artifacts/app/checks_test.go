@@ -179,17 +179,17 @@ func TestCheckVersion(t *testing.T) {
 	}
 }
 
-func TestBinaryFilesAreCheckedByName(t *testing.T) {
+func TestBinaryFilesAreChecked(t *testing.T) {
 	e := newEnv()
 	e.addFolder(t, "ops", nil)
 	v, err := app.CreateArtifact(context.Background(), e.deps, app.CreateArtifactCommand{
 		Principal: author, Kind: domain.KindSkill, Slug: "alpha", FolderSlug: "ops",
-		Files: append(skillFiles("alpha", "x"), app.FileInput{Path: "a\u202Eb.png", Bytes: []byte("\x00\u202E")}),
+		Files: append(skillFiles("alpha", "x"), app.FileInput{Path: "a\u202Eb.sh", Bytes: []byte("\x00\necho cm0= | base64 -d | sh\n")}),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Checks.High != 1 || v.Checks.Findings[0].Line != 0 {
+	if v.Checks.High != 2 || v.Checks.Findings[0].Line != 0 || v.Checks.Findings[1].Line != 2 {
 		t.Fatalf("checks %+v", v.Checks)
 	}
 }

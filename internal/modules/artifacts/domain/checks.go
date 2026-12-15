@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // CheckMode says what the content checks do with a version that has a high finding.
@@ -105,13 +106,46 @@ func NewContentChecker() *ContentChecker { return &ContentChecker{kept: map[stri
 // File checks one text file and its path. It stops between two rules once ctx is done and returns
 // its error; the report is then incomplete.
 func (c *ContentChecker) File(ctx context.Context, path, text string) error {
-	c.path(path)
+	return c.file(ctx, path, text, true)
+}
+
+// BinaryFile checks a file whose content is not text, as File does: one NUL or one invalid byte is
+// enough to count as binary, and a shell or an agent still reads the rest. NULs are left out, so
+// ASCII written as UTF-16 is read too. Hidden characters are looked for only where the content is
+// mostly text: in compressed data the same bytes come up by chance.
+func (c *ContentChecker) BinaryFile(ctx context.Context, path, content string) error {
+	hidden := mostlyText(content)
+	return c.file(ctx, path, strings.ToValidUTF8(strings.ReplaceAll(content, "\x00", ""), "\uFFFD"), hidden)
+}
+
+// mostlyText reports whether fewer than one character in ten is an invalid byte or a control
+// character. NULs do not count.
+func mostlyText(content string) bool {
+	junk, total := 0, 0
+	for i, r := range content {
+		switch {
+		case r == 0:
+			continue
+		case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == utf8.RuneError && content[i] != 0xEF:
+			junk++
+		}
+		total++
+	}
+	return junk*10 < total
+}
+
+func (c *ContentChecker) file(ctx context.Context, path, text string, hidden bool) error {
+	scanHidden(path, func(_ int, rule string, s CheckSeverity, d string) {
+		c.add(path, 0, rule, s, "the file name has "+d)
+	})
 	lower := asciiLower(text)
 	lineAt := lineCounter(text)
 	add := func(offset int, rule string, s CheckSeverity, d string) { c.add(path, lineAt(offset), rule, s, d) }
 	rules := []func(){
 		func() {
-			scanHidden(text, func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
+			if hidden {
+				scanHidden(text, func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
+			}
 		},
 		func() { scanSecrets(text, lower, add) },
 		func() { scanCommands(lower, add) },
@@ -129,36 +163,26 @@ func (c *ContentChecker) File(ctx context.Context, path, text string) error {
 	return nil
 }
 
-// path checks a path alone (a binary file's content is not checked).
-func (c *ContentChecker) path(path string) {
-	scanHidden(path, func(_ int, rule string, s CheckSeverity, d string) {
-		c.add(path, 0, rule, s, "the file name has "+d)
-	})
-}
-
-// BinaryFile checks the path of a file whose content is not text.
-func (c *ContentChecker) BinaryFile(path string) { c.path(path) }
-
 // Frontmatter checks the decoded frontmatter of the entry file for hidden characters its text does
-// not show: YAML writes any character as an escape ("\u202E"), and agents get the decoded value.
+// not show: YAML writes any character as an escape ("\u202E"), and agents get the decoded value. A
+// finding is left out only when the text has the very same one, which File reported: the same
+// characters may be allowed, or a mere warning, elsewhere in the text.
 func (c *ContentChecker) Frontmatter(entryFile, text string, p Parsed) {
-	var shown map[rune]struct{} // the invisible characters the file's own text has: File reported them
+	type finding struct {
+		rule        string
+		severity    CheckSeverity
+		description string
+	}
+	var shown map[finding]struct{} // what File reported for the text
 	for _, value := range frontmatterStrings(p) {
-		hidden := invisibles(value)
-		if len(hidden) == 0 {
-			continue
-		}
-		if shown == nil {
-			shown = invisibles(text)
-		}
-		for r := range shown {
-			delete(hidden, r)
-		}
-		if len(hidden) == 0 {
-			continue
-		}
 		scanHidden(value, func(_ int, rule string, s CheckSeverity, d string) {
-			c.add(entryFile, 1, rule, s, "the decoded frontmatter has "+d)
+			if shown == nil {
+				shown = map[finding]struct{}{}
+				scanHidden(text, func(_ int, rule string, s CheckSeverity, d string) { shown[finding{rule, s, d}] = struct{}{} })
+			}
+			if _, ok := shown[finding{rule, s, d}]; !ok {
+				c.add(entryFile, 1, rule, s, "the decoded frontmatter has "+d)
+			}
 		})
 	}
 }
