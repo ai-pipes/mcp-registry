@@ -56,6 +56,8 @@ describe('consent page', () => {
     expect(screen.getByText(strings.oauth.redirectsTo('claude.ai'))).toBeTruthy();
     expect(screen.getByText('Signed in as Anna')).toBeTruthy();
     expect(screen.getByText(strings.oauth.scope)).toBeTruthy();
+    expect(screen.getByText(strings.oauth.unverified)).toBeTruthy();
+    expect(screen.getByText(strings.oauth.duration)).toBeTruthy();
     expect(bodies).toEqual([{ request: 'r1' }]);
   });
 
@@ -72,6 +74,7 @@ describe('consent page', () => {
     renderWithApp(routes, { route: '/consent?request=r1' });
     expect(await screen.findByText(strings.oauth.clientHost('app.example.com'))).toBeTruthy();
     expect(screen.queryByText(strings.oauth.loopbackWarning('app.example.com'))).toBeNull();
+    expect(screen.queryByText(strings.oauth.unverified)).toBeNull();
   });
 
   it('warns when such a client returns to an app on this computer', async () => {

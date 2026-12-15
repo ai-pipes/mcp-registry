@@ -391,6 +391,33 @@ func TestCallback(t *testing.T) {
 			t.Error("session does not work")
 		}
 	})
+	t.Run("the session the browser held is ended", func(t *testing.T) {
+		e := newEnv(t, true, true)
+		e.f.OIDC.Next = member
+		old, _ := e.signIn("bob", false)
+		state, bind := e.startLogin("/")
+		r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind), withCookie(old))
+		s := cookieNamed(r, sessionName)
+		if r.Header.Get("Location") != "/" || s == nil {
+			t.Fatalf("%d %q", r.StatusCode, r.Header.Get("Location"))
+		}
+		if got := e.do("GET", "/api/auth/me", "", withCookie(old)).StatusCode; got != 401 {
+			t.Errorf("old session: %d, want 401", got)
+		}
+		if got := e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, s.Value))).StatusCode; got != 200 {
+			t.Errorf("new session: %d, want 200", got)
+		}
+	})
+	t.Run("a refused sign-in keeps the session the browser held", func(t *testing.T) {
+		e := newEnv(t, true, true)
+		e.f.OIDC.Next = &domain.OIDCClaims{Sub: "s1", Name: "Ann", Groups: []string{"others"}}
+		old, _ := e.signIn("bob", false)
+		state, bind := e.startLogin("/")
+		e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind), withCookie(old))
+		if got := e.do("GET", "/api/auth/me", "", withCookie(old)).StatusCode; got != 200 {
+			t.Errorf("held session: %d, want 200", got)
+		}
+	})
 	t.Run("a missing or wrong binding, or a bad query, is invalid_state, does not consume the state and leaves the binding cookie alone", func(t *testing.T) {
 		e := newEnv(t, true, true)
 		e.f.OIDC.Next = member

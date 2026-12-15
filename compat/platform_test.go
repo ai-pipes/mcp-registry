@@ -46,7 +46,7 @@ import (
 )
 
 const (
-	strictCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	strictCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
 
 	immutableCache = "public, max-age=31536000, immutable"
 	restBodyLimit  = 1 << 20
@@ -72,7 +72,7 @@ var securityHeaders = map[string]string{
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Referrer-Policy":              "no-referrer",
-	"Strict-Transport-Security":    "max-age=15552000; includeSubDomains",
+	"Strict-Transport-Security":    "max-age=31536000; includeSubDomains",
 	"X-Content-Type-Options":       "nosniff",
 	"X-Frame-Options":              "SAMEORIGIN",
 }

@@ -122,8 +122,10 @@ type AuthorizeInput struct {
 }
 
 // AuthorizeError is a refused authorization request. RedirectSafe is false while the client or
-// its redirect URI is not established: the error must then be shown, never sent anywhere. When it
-// is true RedirectTo is the client's redirect URI with error, error_description, state and iss.
+// its redirect URI is not established, and for a redirect URI on another site: anyone may register
+// a client, so an automatic redirect there would make the gateway an open redirector (RFC 9700
+// section 4.11.2). The error must then be shown, never sent anywhere. When it
+// is true (a loopback redirect URI) RedirectTo is the client's redirect URI with error, error_description, state and iss.
 type AuthorizeError struct {
 	Code         string
 	Description  string
@@ -135,7 +137,7 @@ func (e *AuthorizeError) Error() string { return e.Code + ": " + e.Description }
 
 // StartAuthorization checks an authorization request and stores it for the person's decision: the
 // client and the redirect URI first (refusals not safe to redirect), then response type, PKCE,
-// scope and resource (refusals sent back to the redirect URI). It returns the request's id (32
+// scope and resource (refusals sent back to a loopback redirect URI, shown otherwise). It returns the request's id (32
 // random bytes; only its SHA-256 is stored), valid domain.AuthRequestTTL.
 func StartAuthorization(ctx context.Context, deps Deps, in AuthorizeInput) (kernel.Secret, error) {
 	if !oauthOn(deps) {
@@ -162,6 +164,9 @@ func StartAuthorization(ctx context.Context, deps Deps, in AuthorizeInput) (kern
 	}
 	refuse := func(err error) (kernel.Secret, error) {
 		e, _ := domain.AsError(err)
+		if !domain.IsLoopbackRedirect(redirect) {
+			return kernel.Secret{}, &AuthorizeError{Code: e.Code, Description: e.Message}
+		}
 		return kernel.Secret{}, &AuthorizeError{
 			Code: e.Code, Description: e.Message, RedirectSafe: true,
 			RedirectTo: authorizationResponse(deps, redirect, in.State, url.Values{"error": {e.Code}, "error_description": {e.Message}}),

@@ -143,6 +143,14 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/?loginError=internal")
 		return
 	}
+	// As after a link sign-in: the session this browser held is ended, not left alive.
+	if replaced, ok := h.svc.SessionIDOf(r); ok {
+		if err := app.Logout(r.Context(), h.d, replaced); err != nil {
+			h.o.Logger.Error("auth: ending the replaced session failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+			redirect(w, "/?loginError=internal")
+			return
+		}
+	}
 	setSessionCookie(w, res.SessionID.Reveal(), h.secure)
 	redirect(w, res.ReturnTo)
 }

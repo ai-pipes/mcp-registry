@@ -52,6 +52,11 @@ All notable changes to this project are documented in this file. The format foll
 - **Known vulnerabilities in the build.** The server is built with Go 1.27.5 (was 1.27.4) and `golang.org/x/net` 0.64.0: six published vulnerabilities of the standard library's HTTP, JSON and multipart code that the server could reach are gone. The image takes Debian's published fixes at build time instead of waiting for a rebuilt base image. CI checks both from now on (`make go-vuln`) and audits its own workflows (`make workflow-audit`).
 - **Control characters in file names** of skills are refused (422 `invalid_path`), and the CLI refuses to install them: an escape sequence in a name would have run in the terminal that lists the directory.
 - **A NUL in a request or in an upstream's tool** no longer ends in an internal error. Requests answer 422 (on `/mcp`, a tool error that says so); an upstream's tool with a NUL in its name, texts or schemas is skipped, as one with an over-long description is, instead of failing the synchronisation of the whole server.
+- **An authorization request with a mistake in it** is answered on the gateway's own page instead of being sent back to the client, unless the client's redirect URI is a loopback address: anyone may register a client, so the gateway could be used to forward a browser to any site.
+- **A sign-in through the identity provider ends the session the browser held before**, as a sign-in link already did.
+- **A NUL in what the identity provider sends** no longer locks the person out: it is cut out of the name and the email, a group with one is ignored, a subject with one is refused. Over SCIM it answers 400 `invalidValue` instead of 500.
+- Answers of `/api/**` carry `Cache-Control: no-store` (files of skills keep `private, no-cache`), `Strict-Transport-Security` lasts a year (was 180 days), and the Content Security Policy names `object-src 'none'`.
+- The consent page says that a registered client's name and site are its own claim, and how long the access lasts.
 
 ## [2.6.2] - 2026-12-13
 

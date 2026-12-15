@@ -344,6 +344,9 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	if !ok {
 		groups = []string{}
 	}
+	if strings.Contains(subject, "\x00") {
+		return domain.OIDCClaims{}, errors.New("oidc: the subject contains a NUL character")
+	}
 	email := text(profile["email"])
 	if email == nil {
 		email = text(id["email"])

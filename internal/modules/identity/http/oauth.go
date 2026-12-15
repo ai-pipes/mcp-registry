@@ -190,7 +190,8 @@ func errorPage(w http.ResponseWriter, code string) {
 // authorize is GET /oauth/authorize: the request is stored and the browser sent to the consent
 // page with its id. A query that cannot be read or repeats a parameter (RFC 6749 section 3.1) is
 // refused on the error page, as is an unknown client or redirect URI; once both are verified a
-// refusal goes back to the client's redirect URI.
+// refusal goes back to the client's redirect URI when that is a loopback one, and is shown on the
+// error page otherwise (AuthorizeError.RedirectSafe).
 func (h *handlers) authorize(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || repeated(q) {

@@ -24,11 +24,11 @@ type whoKey struct{}
 
 // required mirrors compat/platform_test.go securityHeaders.
 var required = map[string]string{
-	"Content-Security-Policy":      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+	"Content-Security-Policy":      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'",
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Referrer-Policy":              "no-referrer",
-	"Strict-Transport-Security":    "max-age=15552000; includeSubDomains",
+	"Strict-Transport-Security":    "max-age=31536000; includeSubDomains",
 	"X-Content-Type-Options":       "nosniff",
 	"X-Frame-Options":              "SAMEORIGIN",
 }
@@ -776,6 +776,21 @@ func TestStatusForArtifactCodes(t *testing.T) {
 	for code, status := range want {
 		if got := httpx.StatusFor(code); got != status {
 			t.Errorf("StatusFor(%q) = %d, want %d", code, got, status)
+		}
+	}
+}
+
+func TestAPIAnswersAreNotStoredUnlessTheHandlerSaysSo(t *testing.T) {
+	h := httpx.SecurityHeaders()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/file" {
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
+	}))
+	for path, want := range map[string]string{"/api/users": "no-store", "/api/file": "private, no-cache", "/": "", "/apix": ""} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control %q, want %q", path, got, want)
 		}
 	}
 }

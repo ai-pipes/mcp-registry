@@ -58,10 +58,16 @@ func IDPGroups(groups []string) []string {
 	return out
 }
 
-// ClaimGroups is claims with the reserved names dropped from its groups: what a sign-in stores and
-// judges.
+// ClaimGroups is claims as a sign-in stores and judges them: the reserved names dropped from its
+// groups, and no NUL, which Postgres cannot store. A NUL is cut out of the name and the email; a
+// group with one is dropped whole, since without it the name would be another group's.
 func ClaimGroups(claims OIDCClaims) OIDCClaims {
-	claims.Groups = IDPGroups(claims.Groups)
+	claims.Groups = slices.DeleteFunc(IDPGroups(claims.Groups), func(g string) bool { return strings.Contains(g, "\x00") })
+	claims.Name = strings.ReplaceAll(claims.Name, "\x00", "")
+	if claims.Email != nil {
+		email := strings.ReplaceAll(*claims.Email, "\x00", "")
+		claims.Email = &email
+	}
 	return claims
 }
 

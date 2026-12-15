@@ -161,3 +161,18 @@ func TestUniqueMembers(t *testing.T) {
 		t.Fatalf("too many members: %v", err)
 	}
 }
+
+func TestClaimGroupsDropsWhatCannotBeStored(t *testing.T) {
+	email := "a\x00nn@example.com"
+	in := domain.OIDCClaims{Sub: "s", Name: "An\x00n", Email: &email, Groups: []string{"mcp-users", "mcp-ad\x00mins", "\x00", "local:x"}}
+	got := domain.ClaimGroups(in)
+	if got.Name != "Ann" || got.Email == nil || *got.Email != "ann@example.com" || !slices.Equal(got.Groups, []string{"mcp-users"}) {
+		t.Fatalf("%+v", got)
+	}
+	if email != "a\x00nn@example.com" {
+		t.Error("the caller's email was changed")
+	}
+	if none := domain.ClaimGroups(domain.OIDCClaims{Sub: "s"}); none.Email != nil || none.Groups == nil {
+		t.Errorf("%+v", none)
+	}
+}

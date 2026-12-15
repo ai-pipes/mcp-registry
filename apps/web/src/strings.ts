@@ -476,6 +476,8 @@ export const strings = {
     redirectsTo: (host: string) => `After you decide, you will be sent to ${host}.`,
     clientHost: (host: string) =>
       `This client identifies itself as ${host}: it is described by a document on that site.`,
+    unverified: 'The name and the site are what the client says about itself; nobody checked them.',
+    duration: 'Access lasts until you revoke it on the Tokens page or the gateway ends it.',
     loopbackWarning: (host: string) =>
       `The sign-in returns to an app on your computer, not to ${host}. Allow it only if you started this connection yourself, from an app you trust.`,
     signedInAs: (name: string) => `Signed in as ${name}`,
