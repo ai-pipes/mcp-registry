@@ -164,6 +164,28 @@ func TestVersionManifestOfAPendingVersion(t *testing.T) {
 	}
 }
 
+func TestChecks(t *testing.T) {
+	ctx := context.Background()
+	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) {
+		clitest.JSON(w, 200, clitest.Fixture(t, "ContentChecks"))
+	})
+	got, err := newClient(reg).Checks(ctx, registry.KindSubagent, "x", 3)
+	if err != nil || got.High != 1 || got.Warnings != 11 || len(got.Findings) != 12 || *got.Findings[0].Line != 7 || got.Findings[1].Line != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if r := reg.Requests()[0]; r.Path != "/api/artifacts/subagent/x/checks" || r.RawQuery != "version=3" {
+		t.Fatalf("request %s?%s", r.Path, r.RawQuery)
+	}
+	reg = clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) { clitest.Fail(w, 404, "not_found", "no route") })
+	if got, err := newClient(reg).Checks(ctx, registry.KindSkill, "x", 1); got != nil || err != nil {
+		t.Fatalf("404: %+v %v", got, err)
+	}
+	reg = clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("null")) })
+	if got, err := newClient(reg).Checks(ctx, registry.KindSkill, "x", 1); got != nil || err == nil {
+		t.Fatalf("null: %+v %v", got, err)
+	}
+}
+
 func TestClientErrors(t *testing.T) {
 	ctx := context.Background()
 	answer := func(t *testing.T, h http.HandlerFunc) (*clitest.Registry, error) {

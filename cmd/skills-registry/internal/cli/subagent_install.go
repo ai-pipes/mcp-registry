@@ -161,6 +161,7 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for OpenCode, which uses its configured model\n", safe(slug), view.Model)
 	}
 	in.warnInvisibleSkills(ctx, slug, view)
+	warnChecks(ctx, in.env, in.client, registry.KindSubagent, slug, view.Version)
 	return true, nil
 }
 

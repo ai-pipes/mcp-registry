@@ -213,6 +213,7 @@ func (s *subagentScope) applyUpdate(ctx context.Context, slug string, entry suba
 	}
 	_, _ = fmt.Fprintf(s.env.Stdout, "updated %s v%d → v%d (%s)\n", safe(slug), entry.Version, view.Version, fields)
 	s.warnInvisibleSkills(ctx, slug, view)
+	warnChecks(ctx, s.env, s.client, registry.KindSubagent, slug, view.Version)
 	return true, nil
 }
 

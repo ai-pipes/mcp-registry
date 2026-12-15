@@ -110,6 +110,7 @@ func (im *importer) importOne(ctx context.Context, s *github.Skill) (created boo
 	} else {
 		_, _ = fmt.Fprintf(env.Stdout, "submitted %s for review %s from %s (%d files)\n", safe(slug), where, safe(label), len(s.Files))
 	}
+	printChecks(env, slug, res.Checks)
 	return true, nil
 }
 
