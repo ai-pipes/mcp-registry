@@ -1,7 +1,7 @@
 # CI. Web tooling: verify (lint, format, types, architecture rules, knip, the web unit tests and the
 # web build: pnpm verify; pnpm audit; the JSON Schemas the suite derives from the zod contracts).
 # The server (Go): go (make go-verify: lint, architecture rules, the coverage gate, vet, unit and
-# integration tests on Testcontainers), go-onnx (the local embedder behind the build tag onnx, both
+# integration tests on Testcontainers), security (make go-vuln and make workflow-audit), go-onnx (the local embedder behind the build tag onnx, both
 # architectures). The image built from this tree (the Dockerfile's default target, the image a release
 # ships): smoke (the docker compose box end to end), quickstart (quickstart.compose.yml from stdin),
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
@@ -16,6 +16,7 @@
 # (version from package.json) and Docker, after `pnpm install --frozen-lockfile`:
 #   pnpm audit --audit-level=high && pnpm verify
 #   make go-verify
+#   make workflow-audit go-vuln
 #   bash scripts/smoke.sh
 #   bash scripts/quickstart-smoke.sh
 #   pnpm exec playwright install --with-deps chromium && bash scripts/e2e-image.sh
@@ -44,6 +45,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.0, version from packageManager in package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -61,6 +64,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: bash scripts/smoke.sh
       # The same box with a second replica on the one database: shared limiters, one leader.
       - run: SMOKE_REPLICAS=2 bash scripts/smoke.sh
@@ -71,6 +76,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: bash scripts/quickstart-smoke.sh
       - run: bash scripts/install-smoke.sh
 
@@ -80,6 +87,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -102,10 +111,28 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: make go-verify
+
+  # Known vulnerabilities: make go-vuln (govulncheck: only what the code can reach) and make
+  # workflow-audit (zizmor on the workflows). A newly published vulnerability turns this red without
+  # a change here, as pnpm audit does in verify.
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make workflow-audit
+      - run: make go-vuln
 
   # The code behind the build tag onnx (the local embedder: cgo and the pinned ONNX Runtime library)
   # is not part of make go-verify, which needs no native library. It is vetted, linted and tested
@@ -127,6 +154,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -156,6 +185,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -186,6 +217,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -221,6 +254,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -247,6 +282,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: make compat-image
       - run: make helm-lint
       - run: bash scripts/helm-smoke.sh
@@ -261,6 +298,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

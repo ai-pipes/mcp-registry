@@ -45,6 +45,10 @@ All notable changes to this project are documented in this file. The format foll
 - A person's skill set (`skills/list`, `resources/list`, `GET /api/skill-set`) and `list_folders` no longer slow down as the registry grows: they read only the skills the person's baselines and subscriptions can reach, and folders are counted in the database instead of loading every skill.
 - Searches no longer stay slow after a bulk import: the full-text index wrote new entries to a pending list first, and until the next vacuum Postgres read every document instead of using the index (on 6000 skills, 100 ms instead of 9 ms for one full-text query). Migration `0029_search_gin_pending.sql` turns that list off.
 
+### Security
+
+- **Known vulnerabilities in the build.** The server is built with Go 1.27.5 (was 1.27.4) and `golang.org/x/net` 0.64.0: six published vulnerabilities of the standard library's HTTP, JSON and multipart code that the server could reach are gone. The image takes Debian's published fixes at build time instead of waiting for a rebuilt base image. CI checks both from now on (`make go-vuln`) and audits its own workflows (`make workflow-audit`).
+
 ## [2.6.2] - 2026-12-13
 
 ### Added

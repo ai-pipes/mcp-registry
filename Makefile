@@ -1,5 +1,8 @@
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GO_ARCH_LINT := github.com/fe3dback/go-arch-lint@v1.19.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+# zizmor 1.33.1, the static analysis of the GitHub workflows, by digest.
+ZIZMOR := ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 GOFUMPT := mvdan.cc/gofumpt@v0.12.0
 # The version of the gateway: the root VERSION file, the only source (no Node needed).
 VERSION := $(strip $(shell cat VERSION 2>/dev/null))
@@ -9,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -20,6 +23,15 @@ go-lint-new:
 go-fmt-check:
 	@out="$$(go run $(GOFUMPT) -l .)"; \
 	if [ -n "$$out" ]; then echo "gofumpt: needs formatting:"; echo "$$out"; exit 1; fi
+
+# Known vulnerabilities the code can reach, in the Go standard library and the modules. Needs the
+# network (vuln.go.dev), so it is not part of go-verify.
+go-vuln:
+	go run $(GOVULNCHECK) ./...
+
+# The workflows and dependabot.yml (injection, leaked credentials, unpinned actions, caches).
+workflow-audit:
+	docker run --rm -v "$(CURDIR)/.github:/repo/.github:ro" $(ZIZMOR) --offline /repo/.github
 
 go-arch-lint:
 	go run $(GO_ARCH_LINT) check

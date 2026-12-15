@@ -10,7 +10,7 @@
 ARG BASE=ghcr.io/ai-pipes/mcp-registry:2.4.0@sha256:ed63c544271d7d011774b141124025baf9a0913f04ec486d36451d23505b3c1d
 
 # The Go toolchain of the main Dockerfile, by digest.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS proxy
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS proxy
 WORKDIR /src
 COPY cmd/selfcheck-proxy/main.go ./
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false go build -tags compat -trimpath -o /out/selfcheck-proxy main.go

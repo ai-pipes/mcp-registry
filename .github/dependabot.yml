@@ -1,15 +1,21 @@
 version: 2
+# cooldown: a release is proposed after a week, when a compromised one has usually been noticed and
+# withdrawn. Security updates are not held back.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   # A bump that changes what the web UI bundles (a dependency of apps/web, direct or transitive)
   # stays red until a maintainer pushes `go run ./tools/notices web` to the PR (after pnpm install).
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     ignore:
       # The web tooling runs on Node 22 (the Dockerfile's web build stage, CI); newer typings would
@@ -20,6 +26,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     # The Dockerfile's FROMs: node (the web build stage only), golang (the build stages, one digest
     # everywhere) and debian (the image and the smoke tools). compat/selfcheck/Dockerfile builds the
     # self-check proxy with the same golang digest (not watched here), so a golang digest update must
@@ -42,6 +50,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   # The root Go module: the server, the compat suite and the tools.
   # A bump of a module the server links stays red (tools/notices tests in make go-verify) until a
   # maintainer pushes regenerated notices to the PR: `go run ./tools/notices go` (CONTRIBUTING.md,
@@ -50,4 +60,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
