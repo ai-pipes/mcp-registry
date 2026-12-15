@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -77,7 +78,7 @@ func TestListFolders(t *testing.T) {
 
 func TestList(t *testing.T) {
 	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, _ *http.Request) {
-		clitest.JSON(w, 200, clitest.FixtureList(t, "ArtifactSummary.list.skills"))
+		clitest.JSON(w, 200, clitest.Fixture(t, "ArtifactList.skills"))
 	})
 	c := newClient(reg)
 	got, err := c.List(context.Background(), registry.KindSkill, registry.ListQuery{Folder: "design", Q: "pdf tools", Status: "all"})
@@ -99,8 +100,63 @@ func TestList(t *testing.T) {
 	if reqs[0].Path != "/api/artifacts/skill" || reqs[0].RawQuery != "folder=design&q=pdf+tools&status=all" {
 		t.Errorf("first request %s?%s", reqs[0].Path, reqs[0].RawQuery)
 	}
-	if reqs[1].Path != "/api/artifacts/subagent" || reqs[1].RawQuery != "" {
+	if reqs[1].Path != "/api/artifacts/subagent" || reqs[1].RawQuery != "limit=500" {
 		t.Errorf("second request %s?%s", reqs[1].Path, reqs[1].RawQuery)
+	}
+}
+
+func TestListFollowsCursorsToTheLastPage(t *testing.T) {
+	pages := map[string]string{
+		"":   `{"artifacts":[{"slug":"a"},{"slug":"b"}],"nextCursor":"c1"}`,
+		"c1": `{"artifacts":[{"slug":"c"}],"nextCursor":"c2"}`,
+		"c2": `{"artifacts":[{"slug":"d"}]}`,
+	}
+	reg := clitest.NewRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		clitest.JSON(w, 200, json.RawMessage(pages[r.URL.Query().Get("cursor")]))
+	})
+	got, err := newClient(reg).List(context.Background(), registry.KindSkill, registry.ListQuery{Folder: "eng", Status: "all"})
+	if err != nil || len(got) != 4 || got[0].Slug != "a" || got[3].Slug != "d" {
+		t.Fatalf("list = %+v, %v", got, err)
+	}
+	var queries []string
+	for _, r := range reg.Requests() {
+		queries = append(queries, r.RawQuery)
+	}
+	want := []string{"folder=eng&limit=500&status=all", "cursor=c1&folder=eng&limit=500&status=all", "cursor=c2&folder=eng&limit=500&status=all"}
+	if !reflect.DeepEqual(queries, want) {
+		t.Fatalf("queries %q, want %q", queries, want)
+	}
+}
+
+// A list is whole or an error, never what was read before something went wrong.
+func TestListIsNeverCutShort(t *testing.T) {
+	first := `{"artifacts":[{"slug":"a"}],"nextCursor":"c1"}`
+	for name, second := range map[string]string{
+		"the same page again":        first,
+		"an empty page that goes on": `{"artifacts":[],"nextCursor":"c2"}`,
+		"no page":                    `{}`,
+		"a bare array":               `[{"slug":"b"}]`,
+		"a refusal":                  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := clitest.NewRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Query().Get("cursor") == "":
+					clitest.JSON(w, 200, json.RawMessage(first))
+				case second == "":
+					clitest.Fail(w, 500, "internal", "Internal error")
+				default:
+					clitest.JSON(w, 200, json.RawMessage(second))
+				}
+			})
+			got, err := newClient(reg).List(context.Background(), registry.KindSkill, registry.ListQuery{})
+			if err == nil || got != nil {
+				t.Fatalf("list = %+v, %v", got, err)
+			}
+			if n := len(reg.Requests()); n != 2 {
+				t.Fatalf("%d requests", n)
+			}
+		})
 	}
 }
 

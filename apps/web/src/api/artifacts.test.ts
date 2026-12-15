@@ -12,7 +12,7 @@ import {
   skillSetEntry,
   versionView,
 } from '../../test/fixtures.ts';
-import { foldersHandler, server } from '../../test/msw/handlers.ts';
+import { errorResponse, foldersHandler, server } from '../../test/msw/handlers.ts';
 import {
   invalidateArtifacts,
   useClearFolderPolicy,
@@ -38,7 +38,8 @@ import {
   fileUrl,
   listPath,
   useArtifact,
-  useArtifacts,
+  useAllActiveArtifacts,
+  useArtifactPages,
   useArtifactText,
   useBaselines,
   useChoices,
@@ -82,6 +83,9 @@ describe('paths', () => {
       '/api/artifacts/skill?folder=general&q=dock+er',
     );
     expect(listPath('skill', {})).toBe('/api/artifacts/skill');
+    expect(listPath('skill', { folder: 'general' }, { cursor: 'a+b', limit: 500 })).toBe(
+      '/api/artifacts/skill?folder=general&limit=500&cursor=a%2Bb',
+    );
   });
 
   it('keys nest under artifacts', () => {
@@ -106,9 +110,9 @@ function setup() {
 }
 
 describe('read hooks', () => {
-  it('useArtifacts, useArtifact and useArtifactText fetch and validate', async () => {
+  it('useArtifactPages, useArtifact and useArtifactText fetch and validate', async () => {
     server.use(
-      http.get('/api/artifacts/skill', () => HttpResponse.json([artifactSummary()])),
+      http.get('/api/artifacts/skill', () => HttpResponse.json({ artifacts: [artifactSummary()] })),
       http.get('/api/artifacts/skill/deploy-docker', () => HttpResponse.json(artifactView())),
       http.get('/api/artifacts/skill/deploy-docker/file', ({ request }) => {
         expect(new URL(request.url).searchParams.get('path')).toBe('scripts/run.sh');
@@ -116,16 +120,51 @@ describe('read hooks', () => {
       }),
     );
     const { wrapper } = setup();
-    const list = renderHook(() => useArtifacts('skill', { status: 'active' }), { wrapper });
+    const list = renderHook(() => useArtifactPages('skill', { status: 'active' }), { wrapper });
     const one = renderHook(() => useArtifact('skill', 'deploy-docker'), { wrapper });
     const text = renderHook(
       () =>
         useArtifactText('skill', 'deploy-docker', 'scripts/run.sh', undefined, { enabled: true }),
       { wrapper },
     );
-    await vi.waitFor(() => expect(list.result.current.data).toHaveLength(1));
+    await vi.waitFor(() => expect(list.result.current.data?.pages[0]?.artifacts).toHaveLength(1));
     await vi.waitFor(() => expect(one.result.current.data?.slug).toBe('deploy-docker'));
     await vi.waitFor(() => expect(text.result.current.data).toBe('echo hi'));
+  });
+
+  it('useAllActiveArtifacts reads every page, and fails whole when one fails', async () => {
+    const total = 1100;
+    let broken = false;
+    const seen: string[] = [];
+    server.use(
+      http.get('/api/artifacts/skill', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        seen.push(params.toString());
+        const from = Number(params.get('cursor') ?? 0);
+        if (broken && from > 0) return errorResponse(500, 'internal', 'Internal error');
+        const to = Math.min(from + Number(params.get('limit')), total);
+        return HttpResponse.json({
+          artifacts: Array.from({ length: to - from }, (_, i) =>
+            artifactSummary({ slug: `s-${from + i}` }),
+          ),
+          ...(to < total && { nextCursor: String(to) }),
+        });
+      }),
+    );
+    const { client, wrapper } = setup();
+    const all = renderHook(() => useAllActiveArtifacts('skill'), { wrapper });
+    await vi.waitFor(() => expect(all.result.current.data).toHaveLength(total));
+    expect(new Set(all.result.current.data?.map((a) => a.slug)).size).toBe(total);
+    expect(seen).toEqual([
+      'status=active&limit=500',
+      'status=active&limit=500&cursor=500',
+      'status=active&limit=500&cursor=1000',
+    ]);
+    broken = true;
+    client.clear();
+    const failed = renderHook(() => useAllActiveArtifacts('skill'), { wrapper });
+    await vi.waitFor(() => expect(failed.result.current.isError).toBe(true));
+    expect(failed.result.current.data).toBeUndefined();
   });
 
   it('the other reads hit their endpoints and parse', async () => {

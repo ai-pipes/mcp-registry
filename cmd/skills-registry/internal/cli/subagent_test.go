@@ -81,7 +81,7 @@ func (f *subagentFake) view(slug string, d *agentDef) map[string]any {
 }
 
 func (f *subagentFake) summary(slug string, d *agentDef) map[string]any {
-	s := clitest.FixtureList(f.t, "ArtifactSummary.list.skills")[0]
+	s := clitest.Items(f.t, clitest.Fixture(f.t, "ArtifactList.skills"))[0]
 	s["kind"], s["slug"], s["name"], s["description"], s["status"] = "subagent", slug, slug, d.description, d.status
 	s["folder"] = map[string]any{"slug": d.folder, "name": d.folder}
 	s["version"] = d.version
@@ -99,14 +99,20 @@ func (f *subagentFake) handler(w http.ResponseWriter, r *http.Request) {
 		if status == "" {
 			status = "active"
 		}
-		list := []map[string]any{}
+		// One subagent a page, so every command that needs the whole list must follow the cursors.
+		page := map[string]any{"artifacts": []map[string]any{}}
 		for _, slug := range sortedKeys(f.agents) {
 			d := f.agents[slug]
-			if (status == "all" || d.status == status) && (folder == "" || d.folder == folder) {
-				list = append(list, f.summary(slug, d))
+			if slug <= r.URL.Query().Get("cursor") || (status != "all" && d.status != status) || (folder != "" && d.folder != folder) {
+				continue
 			}
+			if last, ok := page["artifacts"].([]map[string]any); ok && len(last) == 1 {
+				page["nextCursor"] = last[0]["slug"]
+				break
+			}
+			page["artifacts"] = []map[string]any{f.summary(slug, d)}
 		}
-		clitest.JSON(w, 200, list)
+		clitest.JSON(w, 200, page)
 	case strings.HasPrefix(r.URL.Path, base+"/"):
 		asked := strings.TrimPrefix(r.URL.Path, base+"/")
 		slug := asked
@@ -328,14 +334,14 @@ func TestSubagentInstallSeveralAndAFolder(t *testing.T) {
 	if out := h.out(); len(out) != 3 || !strings.HasPrefix(out[0], "installed c ") || !strings.HasPrefix(out[1], "installed a ") || !strings.HasPrefix(out[2], "installed b ") {
 		t.Fatalf("stdout %q", out)
 	}
-	q := ""
+	var queries []string
 	for _, r := range h.reg.Requests() {
 		if r.Path == "/api/artifacts/subagent" {
-			q = r.RawQuery
+			queries = append(queries, r.RawQuery)
 		}
 	}
-	if q != "folder=eng" {
-		t.Fatalf("list query %q", q)
+	if want := []string{"folder=eng&limit=500", "cursor=a&folder=eng&limit=500"}; !slices.Equal(queries, want) {
+		t.Fatalf("list queries %q, want %q", queries, want)
 	}
 }
 
@@ -931,7 +937,7 @@ func TestSubagentListInstalled(t *testing.T) {
 	}; !slices.Equal(h.out(), want) {
 		t.Fatalf("stdout %q", h.out())
 	}
-	if r := h.reg.Requests(); r[len(r)-1].RawQuery != "status=all" {
+	if r := h.reg.Requests(); r[len(r)-1].RawQuery != "cursor=newer&limit=500&status=all" {
 		t.Fatalf("query %q", r[len(r)-1].RawQuery)
 	}
 }

@@ -11,9 +11,28 @@ import { renderWithApp } from '../../test/setup.ts';
 function listHandler(kind: string, body: unknown[], seen: URL[] = []) {
   return http.get(`/api/artifacts/${kind}`, ({ request }) => {
     seen.push(new URL(request.url));
-    return HttpResponse.json(body);
+    return HttpResponse.json({ artifacts: body });
   });
 }
+
+/** Answers the kind's list two artifacts a page (the cursor is an offset); records the URLs. */
+function pagedHandler(slugs: string[], seen: URL[] = []) {
+  return http.get('/api/artifacts/skill', ({ request }) => {
+    const url = new URL(request.url);
+    seen.push(url);
+    const from = Number(url.searchParams.get('cursor') ?? 0);
+    return HttpResponse.json({
+      artifacts: slugs.slice(from, from + 2).map((slug) => artifactSummary({ slug, name: slug })),
+      ...(from + 2 < slugs.length && { nextCursor: String(from + 2) }),
+    });
+  });
+}
+
+const shownSkills = () =>
+  screen
+    .getAllByRole('link')
+    .map((a) => a.getAttribute('href') ?? '')
+    .filter((href) => /^\/skills\/s\d$/.test(href));
 
 describe('ArtifactListPage', () => {
   it('lists skills with folder, version and a link', async () => {
@@ -25,6 +44,51 @@ describe('ArtifactListPage', () => {
     expect(screen.getByText('v1')).toBeTruthy();
     expect(screen.getByText('General')).toBeTruthy();
     expect(screen.getByText('Deploy with Docker')).toBeTruthy();
+  });
+
+  it('"Show more" adds the next page until the last, with the filters', async () => {
+    signIn();
+    const seen: URL[] = [];
+    server.use(pagedHandler(['s1', 's2', 's3', 's4', 's5'], seen), foldersHandler());
+    const user = userEvent.setup();
+    renderWithApp(routes, { route: '/skills?folder=general&status=all' });
+    await screen.findByRole('link', { name: 's2' });
+    expect(shownSkills()).toEqual(['/skills/s1', '/skills/s2']);
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('link', { name: 's4' });
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('link', { name: 's5' });
+    expect(shownSkills()).toEqual([1, 2, 3, 4, 5].map((n) => `/skills/s${n}`));
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(seen.map((u) => u.search)).toEqual([
+      '?status=all&folder=general',
+      '?status=all&folder=general&cursor=2',
+      '?status=all&folder=general&cursor=4',
+    ]);
+  });
+
+  it('a page that fails leaves the shown ones and can be asked for again', async () => {
+    signIn();
+    server.use(
+      http.get('/api/artifacts/skill', ({ request }) =>
+        new URL(request.url).searchParams.has('cursor')
+          ? errorResponse(422, 'invalid_request', 'cursor: is not a cursor of this listing')
+          : HttpResponse.json({
+              artifacts: [artifactSummary({ slug: 's1', name: 's1' })],
+              nextCursor: '2',
+            }),
+      ),
+      foldersHandler(),
+    );
+    const user = userEvent.setup();
+    renderWithApp(routes, { route: '/skills' });
+    await user.click(await screen.findByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(shownSkills()).toEqual(['/skills/s1']);
+    server.use(pagedHandler(['s1', 's2', 's3']));
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('link', { name: 's3' });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a never-published skill shows "Pending review" instead of a version', async () => {

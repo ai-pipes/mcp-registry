@@ -75,6 +75,7 @@ export const strings = {
     folder: 'Folder',
     allFolders: 'All folders',
     archivedFolder: (name: string) => `${name} (archived)`,
+    loadMore: 'Show more',
     nothingFound: 'Nothing found',
     nothingFoundHint: 'Try other words or another folder.',
     found: (n: number, kind: 'skill' | 'subagent') =>

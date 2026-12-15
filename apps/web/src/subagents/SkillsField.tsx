@@ -1,4 +1,5 @@
-import { useArtifacts } from '@/api/artifacts.ts';
+import { useAllActiveArtifacts } from '@/api/artifacts.ts';
+import { artifactErrorText } from '@/artifacts/errors.ts';
 import {
   Combobox,
   ComboboxChip,
@@ -24,15 +25,16 @@ interface SkillsFieldProps {
 
 /**
  * The skills a subagent loads, as chips, picked from the active skills (`GET
- * /api/artifacts/skill?status=active`); at most 20. A chosen skill that is no longer listed (archived
+ * /api/artifacts/skill?status=active`, every page of it); at most 20. A chosen skill that is no longer listed (archived
  * meanwhile) stays as a chip until removed: the server decides whether it may stay.
  */
 export function SkillsField({ value, onChange }: SkillsFieldProps) {
-  const active = useArtifacts('skill', { status: 'active' });
+  const active = useAllActiveArtifacts('skill');
   const anchor = useComboboxAnchor();
   const full = value.length >= MAX_SUBAGENT_SKILLS;
   const listed = (active.data ?? []).map((s) => s.slug);
   // When full, only the chosen ones are offered (to unpick); nothing more can be added.
+  const none = active.isError ? artifactErrorText(active.error) : t.skillsNone;
   const items = full ? value : [...new Set([...listed, ...value])];
 
   return (
@@ -66,7 +68,7 @@ export function SkillsField({ value, onChange }: SkillsFieldProps) {
           </ComboboxValue>
         </ComboboxChips>
         <ComboboxContent anchor={anchor}>
-          <ComboboxEmpty>{full ? t.skillsFull(MAX_SUBAGENT_SKILLS) : t.skillsNone}</ComboboxEmpty>
+          <ComboboxEmpty>{full ? t.skillsFull(MAX_SUBAGENT_SKILLS) : none}</ComboboxEmpty>
           <ComboboxList>
             {(slug: string) => (
               <ComboboxItem key={slug} value={slug}>

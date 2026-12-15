@@ -1,7 +1,7 @@
 import type { Baseline } from '@mcp/contracts';
 import { useState, type FormEvent } from 'react';
 import { useSetBaseline } from '@/api/artifactMutations.ts';
-import { useArtifacts } from '@/api/artifacts.ts';
+import { useAllActiveArtifacts } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -60,7 +60,7 @@ function BaselineForm({
   onDone: () => void;
 }) {
   const save = useSetBaseline();
-  const skills = useArtifacts('skill', { status: 'active' });
+  const skills = useAllActiveArtifacts('skill', { enabled: baseline === undefined });
   const [skill, setSkill] = useState<string | null>(baseline?.skill ?? null);
   const [access, setAccess] = useState(() => accessValueOf(baseline?.access));
   const [mode, setMode] = useState<Baseline['mode']>(baseline?.mode ?? 'default');
@@ -117,7 +117,9 @@ function BaselineForm({
                 aria-describedby={describedBy}
               />
               <ComboboxContent>
-                <ComboboxEmpty>{t.skillNone}</ComboboxEmpty>
+                <ComboboxEmpty>
+                  {skills.isError ? artifactErrorText(skills.error) : t.skillNone}
+                </ComboboxEmpty>
                 <ComboboxList>
                   {(slug: string) => (
                     <ComboboxItem key={slug} value={slug}>

@@ -25,10 +25,11 @@ func loggedIn(t *testing.T, h http.HandlerFunc) (env *Env, reg *clitest.Registry
 
 func summaries(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		list := clitest.FixtureList(t, "ArtifactSummary.list.skills")
+		page := clitest.Fixture(t, "ArtifactList.skills")
+		list := clitest.Items(t, page)
 		list[0]["description"] = "evil \x1b[31mred\nline\tend"
 		list[1]["slug"] = "br\u009band"
-		clitest.JSON(w, 200, list)
+		clitest.JSON(w, 200, page)
 	}
 }
 
@@ -45,7 +46,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	reqs := reg.Requests()
-	if reqs[0].Path != "/api/artifacts/skill" || reqs[0].RawQuery != "" || reqs[1].RawQuery != "folder=eng" {
+	if reqs[0].Path != "/api/artifacts/skill" || reqs[0].RawQuery != "limit=500" || reqs[1].RawQuery != "folder=eng&limit=500" {
 		t.Fatalf("requests %+v", reqs)
 	}
 	if code := Run(context.Background(), []string{"list", "x"}, env); code != 2 {
