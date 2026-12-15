@@ -260,7 +260,9 @@ func flaggedTools(ctx context.Context, deps Deps, kept []domain.ToolSnapshot, re
 	}
 	byName := make(map[string]domain.ToolSnapshot, len(kept))
 	for _, s := range kept {
-		byName[s.Name] = s
+		if _, ok := byName[s.Name]; !ok { // the first of a name is the stored one (ReconcileTools)
+			byName[s.Name] = s
+		}
 	}
 	for _, name := range domain.SyncAuditNames(refs, len(refs)) {
 		checks, err := deps.Checker.CheckTool(ctx, byName[name].Texts())

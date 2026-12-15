@@ -60,3 +60,22 @@ func TestToolsWithFindingsAreFlaggedNotRefused(t *testing.T) {
 		t.Fatal("the checker's error was lost")
 	}
 }
+
+// Of two tools with one name the first is stored, so the first is the one to check: a clean
+// duplicate after it must not hide it from the audit record.
+func TestADuplicateNameDoesNotHideAFinding(t *testing.T) {
+	h := newSyncHarness()
+	h.deps.Checker = fakeChecker{}
+	h.seed(t, authNone, "gitea", nil)
+	h.audit.reset()
+	h.upstream.tools = []kernel.UpstreamTool{utool("evil", func(u *kernel.UpstreamTool) { u.Description = ptr("bad") }), utool("evil")}
+	if _, err := h.sync(&admin, "gitea"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.audit.entries[0].Meta["flagged"]; !reflect.DeepEqual(got, []string{"evil"}) {
+		t.Fatalf("flagged = %v", got)
+	}
+	if row, _ := h.tools.row("gitea", "evil"); row.Description != "bad" {
+		t.Fatalf("stored %q", row.Description)
+	}
+}
