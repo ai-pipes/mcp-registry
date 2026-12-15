@@ -861,6 +861,23 @@ export const strings = {
     unchangedFiles: (n: number) => `${n} unchanged ${plural(n, { one: 'file', other: 'files' })}`,
     noChanges: 'No changes',
   },
+  checks: {
+    title: 'Content checks',
+    severity: { high: 'High', warning: 'Warning' },
+    summary: (high: number, warnings: number) =>
+      [
+        ...(high > 0 ? [`${high} high`] : []),
+        ...(warnings > 0
+          ? [`${warnings} ${plural(warnings, { one: 'warning', other: 'warnings' })}`]
+          : []),
+      ].join(', '),
+    hint: 'Automatic checks find some known tricks, not all. Read the content before you trust it.',
+    clean: 'The content checks found nothing. They know some tricks, not all: read the changes.',
+    truncated: (shown: number, total: number) => `Showing ${shown} of ${total} findings.`,
+    failed: (reason: string) => `The content checks did not run: ${reason}`,
+    hiddenCharacter: 'A character that is not visible in the text',
+    found: (summary: string) => `Content checks: ${summary}.`,
+  },
   editor: {
     newTitle: 'New skill',
     editTitle: (slug: string) => `Edit ${slug}`,

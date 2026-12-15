@@ -40,6 +40,19 @@ describe('<Markdown>', () => {
     expect(screen.getByText('ok').tagName).toBe('STRONG');
   });
 
+  it('shows hidden characters as code points, written as they are or as entities', () => {
+    const { container } = renderWithApp(
+      <Markdown source={'run \u202Ethis **now\u200B** `a\u200Bb` &#8238;'} />,
+    );
+    expect([...container.querySelectorAll('mark.hidden-char')].map((m) => m.textContent)).toEqual([
+      'U+202E',
+      'U+200B',
+      'U+200B',
+      'U+202E',
+    ]);
+    expect(container.textContent).not.toMatch(/[\u202E\u200B]/u);
+  });
+
   it('renders hostile markdown without scripts, frames, styles, handlers or unsafe URLs', () => {
     const { container } = renderWithApp(<Markdown source={hostile} files={skill} />);
     expect(container.querySelector('h1')?.textContent).toBe('Title');

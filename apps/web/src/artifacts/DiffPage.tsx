@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
+import { ChecksPanel } from './ChecksPanel.tsx';
 import { artifactErrorText } from './errors.ts';
 import { FileDiffList } from './FileDiffList.tsx';
 import { artifactUrl, kindText } from './kinds.ts';
@@ -39,7 +40,12 @@ function Diff({ kind, slug, from, to }: Props) {
     );
   }
   if (diff.data === undefined) return <Skeleton className="h-40 w-full" />;
-  return <FileDiffList diffs={diff.data} />;
+  return (
+    <>
+      <ChecksPanel kind={kind} slug={slug} version={to} />
+      <FileDiffList diffs={diff.data} />
+    </>
+  );
 }
 
 /** `/skills/:slug/diff?from=&to=` (and subagents); `to` may be `pending`. */

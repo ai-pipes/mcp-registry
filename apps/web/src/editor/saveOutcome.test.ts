@@ -34,6 +34,9 @@ describe('fieldOf', () => {
   });
 });
 
+const saved = (high: number, warnings: number) =>
+  savedMessage(versionView(), true, 'Created', { high, warnings, findings: [] });
+
 describe('savedMessage', () => {
   it('a published create or save names what happened', () => {
     expect(savedMessage(versionView({ number: 1 }), true, 'Created')).toBe('Created');
@@ -46,5 +49,11 @@ describe('savedMessage', () => {
     const pending = versionView({ number: null, state: 'pending', publishedAt: null });
     expect(savedMessage(pending, true, 'Created')).toBe(strings.artifacts.submittedForReview);
     expect(savedMessage(pending, false, 'Created')).toBe(strings.artifacts.submittedForReview);
+  });
+
+  it('names what the content checks found', () => {
+    expect(saved(0, 0)).toBe('Created');
+    expect(saved(1, 0)).toBe('Created. Content checks: 1 high.');
+    expect(saved(2, 1)).toBe('Created. Content checks: 2 high, 1 warning.');
   });
 });

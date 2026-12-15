@@ -6,7 +6,10 @@ import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { fileUrl } from '@/api/artifacts.ts';
 import { parsePath } from '@/editor/paths.ts';
+import { splitHidden } from '@/lib/hiddenText.ts';
 import { cn } from '@/lib/utils.ts';
+import { strings } from '@/strings.ts';
+import { HIDDEN_MARK_CLASS } from './VisibleText.tsx';
 
 const SAFE_SCHEME = /^(https?|mailto):$/i;
 // A scheme is letters/digits/+.- before the first ':' that comes before any '/', '?' or '#'.
@@ -154,6 +157,38 @@ function makeComponents(files: MarkdownFiles | undefined): Components {
   return { a: Anchor, img: Image };
 }
 
+interface HastNode {
+  type: string;
+  value?: string;
+  children?: HastNode[];
+}
+
+/** Shows hidden characters as code points, as `VisibleText` does; runs on the sanitized tree. */
+function rehypeShowHidden() {
+  const visit = (node: HastNode): void => {
+    if (node.children === undefined) return;
+    node.children = node.children.flatMap((child): HastNode[] => {
+      if (child.type !== 'text' || child.value === undefined) {
+        visit(child);
+        return [child];
+      }
+      const parts = splitHidden(child.value);
+      if (parts.every((p) => typeof p === 'string')) return [child];
+      return parts.map((part) =>
+        typeof part === 'string'
+          ? { type: 'text', value: part }
+          : {
+              type: 'element',
+              tagName: 'mark',
+              properties: { className: [HIDDEN_MARK_CLASS], title: strings.checks.hiddenCharacter },
+              children: [{ type: 'text', value: part.hidden }],
+            },
+      );
+    });
+  };
+  return visit;
+}
+
 interface MarkdownProps {
   /** Untrusted Markdown (a SKILL.md, a subagent prompt). */
   source: string;
@@ -187,7 +222,7 @@ export const Markdown = memo(function Markdown({ source, files, className }: Mar
     <div className={cn('prose', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
+        rehypePlugins={[rehypeSanitize, rehypeShowHidden]}
         // rehype-sanitize prefixes every id with `user-content-` (fragment hrefs follow in
         // Anchor); a footnote prefix here as well would double it.
         remarkRehypeOptions={{ clobberPrefix: '' }}

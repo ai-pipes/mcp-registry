@@ -2,6 +2,7 @@ import {
   ArtifactSummary,
   ArtifactView,
   Baseline,
+  ContentChecks,
   FileDiff,
   FolderView,
   ReviewItem,
@@ -45,6 +46,9 @@ export function fileUrl(kind: ArtifactKind, slug: string, path: string, version?
 export const diffPath = (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
   `${artifactPath(kind, slug)}/diff?from=${from}&to=${to}`;
 
+export const checksPath = (kind: ArtifactKind, slug: string, version: number | 'pending') =>
+  `${artifactPath(kind, slug)}/checks?version=${version}`;
+
 /** The list URL with only the non-empty params; `q` is trimmed. */
 export function listPath(kind: ArtifactKind, q: ArtifactListQuery): string {
   const params = new URLSearchParams();
@@ -76,6 +80,9 @@ export const artifactKeys = {
     to: number | 'pending',
     pendingId?: string,
   ) => ['artifacts', kind, slug, 'diff', from, to, pendingId ?? null] as const,
+  /** `pendingId` as in `diff`. */
+  checks: (kind: ArtifactKind, slug: string, version: number | 'pending', pendingId?: string) =>
+    ['artifacts', kind, slug, 'checks', version, pendingId ?? null] as const,
   folders: ['folders'] as const,
   folderList: (status: ListStatus) => ['folders', status] as const,
   reviews: ['reviews'] as const,
@@ -143,6 +150,17 @@ export const useDiff = (
     queryKey: artifactKeys.diff(kind, slug, from, to, pendingId),
     enabled,
     queryFn: () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
+  });
+
+export const useChecks = (
+  kind: ArtifactKind,
+  slug: string,
+  version: number | 'pending',
+  { pendingId }: { pendingId?: string | undefined } = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.checks(kind, slug, version, pendingId),
+    queryFn: () => api.get(checksPath(kind, slug, version), ContentChecks),
   });
 
 export const useFolders = (status: ListStatus = 'active') =>

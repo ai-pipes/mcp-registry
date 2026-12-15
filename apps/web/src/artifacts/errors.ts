@@ -27,6 +27,7 @@ const ARTIFACT_MESSAGE_CODES: ReadonlySet<string> = new Set([
   'invalid_input',
   'invalid_access',
   'invalid_request',
+  'content_refused',
 ]);
 
 /** The server's message for a refusal of the artifacts API (4xx but 401); the generic text otherwise. */

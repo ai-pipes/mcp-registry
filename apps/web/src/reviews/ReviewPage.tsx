@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { invalidateArtifacts, useReview } from '@/api/artifactMutations.ts';
 import { useArtifact, useDiff } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
+import { ChecksPanel } from '@/artifacts/ChecksPanel.tsx';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { FileDiffList } from '@/artifacts/FileDiffList.tsx';
 import { artifactUrl, kindText } from '@/artifacts/kinds.ts';
@@ -13,6 +14,7 @@ import { useAuth } from '@/auth/AuthProvider.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -93,7 +95,16 @@ function Review({ artifact, pending, onError }: BodyProps) {
       <p className="text-sm text-muted-foreground">
         {t.submittedBy(pending.authorName ?? t.unknownAuthor, formatDateTime(pending.createdAt))}
       </p>
-      <p className="text-sm">{pending.message ?? t.noMessage}</p>
+      <p className="text-sm">
+        {pending.message === null ? t.noMessage : <VisibleText text={pending.message} />}
+      </p>
+      <ChecksPanel
+        kind={artifact.kind}
+        slug={artifact.slug}
+        version="pending"
+        pendingId={pending.id}
+        showClean
+      />
       <section className="flex flex-col gap-3">
         <h2 className="text-xl font-semibold">{t.changes}</h2>
         <PendingDiff diff={diff} />

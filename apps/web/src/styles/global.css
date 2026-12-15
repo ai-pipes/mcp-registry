@@ -245,4 +245,17 @@
   .diff-line-del {
     background-color: var(--diff-del);
   }
+
+  /* A hidden character shown as its code point (VisibleText, Markdown). */
+  .hidden-char {
+    border-radius: 0.25rem;
+    border: 1px solid var(--destructive);
+    padding-inline: 0.125rem;
+    background-color: transparent;
+    color: var(--destructive);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75em;
+    white-space: normal;
+    unicode-bidi: isolate;
+  }
 }

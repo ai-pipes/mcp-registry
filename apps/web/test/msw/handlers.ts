@@ -15,6 +15,10 @@ export const server = setupServer(
   http.get('/api/auth/methods', () => HttpResponse.json({ oidc: true, links: true })),
   // The sidebar shows the gateway version; tests that care override this.
   http.get('/api/version', () => HttpResponse.json({ version: '0.0.0-test' })),
+  // Artifact, diff and review pages ask for the content checks; a clean version shows nothing.
+  http.get('/api/artifacts/:kind/:slug/checks', () =>
+    HttpResponse.json({ high: 0, warnings: 0, findings: [] }),
+  ),
 );
 
 /** Stubs `GET /api/auth/me` as a signed-in user (member by default). */

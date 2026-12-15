@@ -4,6 +4,7 @@ import { useArtifact, useVersion } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -13,6 +14,7 @@ import { SkillFiles } from '@/skills/SkillFiles.tsx';
 import { SubagentBody } from '@/subagents/SubagentBody.tsx';
 import { strings } from '@/strings.ts';
 import { ArtifactActions } from './ArtifactActions.tsx';
+import { ChecksPanel } from './ChecksPanel.tsx';
 import { PendingBanner } from './PendingBanner.tsx';
 import { artifactErrorText } from './errors.ts';
 import { artifactUrl, kindText } from './kinds.ts';
@@ -44,7 +46,9 @@ function Header({ view, version }: HeaderProps) {
           <Badge variant="secondary">{strings.artifacts.archivedBadge}</Badge>
         )}
       </div>
-      <p className="text-muted-foreground">{version?.description ?? view.description}</p>
+      <p className="text-muted-foreground">
+        <VisibleText text={version?.description ?? view.description} />
+      </p>
       <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
         <span>{view.folder.name}</span>
         {version?.number != null && <span>{t.version(version.number)}</span>}
@@ -116,6 +120,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
     return (
       <div className="flex flex-col gap-6">
         <Header view={view} version={current} />
+        <ChecksPanel kind={kind} slug={slug} version={current.number} />
         <Body kind={kind} slug={slug} version={current} entry={view.entry} old={false} />
       </div>
     );
@@ -138,6 +143,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
           {t.viewCurrent}
         </Link>
       </p>
+      <ChecksPanel kind={kind} slug={slug} version={old.data.number} />
       <Body kind={kind} slug={slug} version={old.data} entry={null} old />
     </div>
   );

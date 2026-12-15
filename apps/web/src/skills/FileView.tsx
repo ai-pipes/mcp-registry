@@ -3,6 +3,7 @@ import { fileUrl, useArtifactText } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Markdown } from '@/components/Markdown.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { withoutFrontMatter } from '@/lib/frontMatter.ts';
 import { strings } from '@/strings.ts';
@@ -62,7 +63,7 @@ export function FileView({ kind, slug, version, file, content, old }: FileViewPr
   }
   return (
     <pre className="overflow-x-auto rounded-md border bg-muted p-3 text-sm whitespace-pre-wrap break-words">
-      {body}
+      <VisibleText text={body} />
     </pre>
   );
 }
