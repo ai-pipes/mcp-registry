@@ -107,15 +107,18 @@ func VisibleText(s string) string {
 	return b.String()
 }
 
-// escapedOnly reports whether the decoded value has an invisible character that the text it was
-// decoded from does not have.
-func escapedOnly(value, text string) bool {
-	for _, r := range value {
-		if invisible(r) && !strings.ContainsRune(text, r) {
-			return true
+// invisibles is the distinct invisible characters of a text.
+func invisibles(text string) map[rune]struct{} {
+	found := map[rune]struct{}{}
+	for _, r := range text {
+		if r >= 0x20 && r < 0x7F {
+			continue
+		}
+		if invisible(r) {
+			found[r] = struct{}{}
 		}
 	}
-	return false
+	return found
 }
 
 // hiddenGroup is the characters of one rule on one line.

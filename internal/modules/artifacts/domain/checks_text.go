@@ -21,23 +21,87 @@ var secretRules = []secretRule{
 	{"asia", "an AWS temporary access key id", regexp.MustCompile(`\bASIA[0-9A-Z]{16}\b`)},
 	{"gh", "a GitHub token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,251}\b`)},
 	{"github_pat_", "a GitHub fine-grained token", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}\b`)},
-	{"glpat-", "a GitLab token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,64}`)},
-	{"xox", "a Slack token", regexp.MustCompile(`\bxox[abeoprs]-[A-Za-z0-9-]{20,250}`)},
 	{"hooks.slack.com/services/", "a Slack webhook address", regexp.MustCompile(`hooks\.slack\.com/services/T[A-Z0-9]{7,12}/B[A-Z0-9]{7,12}/[A-Za-z0-9]{20,28}`)},
-	{"sk-ant-", "an Anthropic API key", regexp.MustCompile(`\bsk-ant-[a-z0-9]{3,10}-[A-Za-z0-9_-]{80,120}`)},
-	{"t3blbkfj", "an OpenAI API key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,180}T3BlbkFJ[A-Za-z0-9_-]{16,180}`)},
 	{"aiza", "a Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`)},
 	{"k_live_", "a Stripe live key", regexp.MustCompile(`\b[sr]k_live_[A-Za-z0-9]{24,250}\b`)},
 	{"npm_", "an npm token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)},
-	{"pypi-ageichlwas5vcmc", "a PyPI token", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,250}`)},
 	{"sg.", "a SendGrid API key", regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}`)},
 	{"hf_", "a Hugging Face token", regexp.MustCompile(`\bhf_[A-Za-z0-9]{34}\b`)},
 	{"dop_v1_", "a DigitalOcean token", regexp.MustCompile(`\bdop_v1_[a-f0-9]{64}\b`)},
 	{"sk_", "an mcp-registry API token", regexp.MustCompile(`\bsk_[A-Za-z0-9_-]{43}(?:[^A-Za-z0-9_-]|$)`)},
 }
 
+// runRule is a token format whose prefix is made of the characters that may follow it (letters,
+// digits, "-" and "_"), so that a pattern would start again at every prefix in a long run of them.
+// The shape is matched once, at the start of a run; a rule with an infix also needs infixMargin
+// characters of the run on both sides of it.
+type runRule struct {
+	prefix, infix, kind string
+	shape               *regexp.Regexp
+}
+
+const infixMargin = 16
+
+var (
+	slackShape = regexp.MustCompile(`^xox[abeoprs]-[A-Za-z0-9-]{20}`)
+	runRules   = []runRule{
+		{"glpat-", "", "a GitLab token", regexp.MustCompile(`^glpat-[A-Za-z0-9_-]{20}`)},
+		{"xoxa-", "", "a Slack token", slackShape},
+		{"xoxb-", "", "a Slack token", slackShape},
+		{"xoxe-", "", "a Slack token", slackShape},
+		{"xoxo-", "", "a Slack token", slackShape},
+		{"xoxp-", "", "a Slack token", slackShape},
+		{"xoxr-", "", "a Slack token", slackShape},
+		{"xoxs-", "", "a Slack token", slackShape},
+		{"sk-ant-", "", "an Anthropic API key", regexp.MustCompile(`^sk-ant-[a-z0-9]{3,10}-[A-Za-z0-9_-]{80}`)},
+		{"sk-", "T3BlbkFJ", "an OpenAI API key", regexp.MustCompile(`^sk-[A-Za-z0-9_-]{40}`)},
+		{"pypi-AgEIcHlwaS5vcmc", "", "a PyPI token", regexp.MustCompile(`^pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50}`)},
+	}
+)
+
+// find reports the rule's tokens, at most one in a run: one pass over the text.
+func (r runRule) find(text string, found func(start, end int)) {
+	for from := 0; ; {
+		i := strings.Index(text[from:], r.prefix)
+		if i < 0 {
+			return
+		}
+		start := from + i
+		from = start + len(r.prefix)
+		if start > 0 && isWord(text[start-1]) {
+			continue
+		}
+		end := from
+		for end < len(text) && (isWord(text[end]) || text[end] == '-') {
+			end++
+		}
+		if r.shape.MatchString(text[start:min(end, start+maxTokenLength)]) && r.hasInfix(text[from:end]) {
+			found(start, end)
+		}
+		from = end
+	}
+}
+
+func (r runRule) hasInfix(body string) bool {
+	if r.infix == "" {
+		return true
+	}
+	if len(body) < infixMargin {
+		return false
+	}
+	_, after, ok := strings.Cut(body[infixMargin:], r.infix)
+	return ok && len(after) >= infixMargin
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
 // privateKeyMarkers end the BEGIN line of a PEM key and of a PGP one.
 var privateKeyMarkers = []string{"private key-----", "private key block-----"}
+
+// maxTokenLength is how much of a run is looked at for its shape and the words of a placeholder.
+const maxTokenLength = 250
 
 var keyBody = regexp.MustCompile(`[A-Za-z0-9+/]{40}`)
 
@@ -58,6 +122,13 @@ func scanSecrets(text, lower string, add addFinding) {
 				add(at[0], RuleSecret, SeverityHigh, "looks like "+r.kind)
 			}
 		}
+	}
+	for _, r := range runRules {
+		r.find(text, func(start, end int) {
+			if !placeholder(lower[start:min(end, start+maxTokenLength)], asciiLower(r.prefix)) {
+				add(start, RuleSecret, SeverityHigh, "looks like "+r.kind)
+			}
+		})
 	}
 	for _, mark := range privateKeyMarkers {
 		for from := 0; ; {
@@ -104,87 +175,164 @@ func distinct(s string) int {
 	return len(seen)
 }
 
-// commandRule looks for a command on the (continued) lines that contain one of its words.
-type commandRule struct {
-	words       []string
-	rule        string
-	severity    CheckSeverity
-	description string
-	pattern     *regexp.Regexp
-}
+// The patterns of commands run on lowered text. A command is a source (what is decoded or
+// downloaded) and a sink (what runs it); the two are looked for apart and only their order is
+// compared, since one pattern that spans both costs a pass over the text per rule.
+var (
+	// sinkStart is a shell, or an interpreter that reads its program from standard input.
+	sinkStart = regexp.MustCompile(`^(?:sudo\s+(?:-\S+\s+)*)?(?:/(?:usr/)?bin/)?(?:(?:env\s+)?(?:ba|z|da|k|fi)?sh\b|` +
+		`(?:python[0-9.]*|perl|ruby|node|php)(?:\s+-)?\s*(?:$|[;&|)"'` + "`" + `]))`)
+	// opener is a command substitution whose output a shell runs.
+	opener = regexp.MustCompile(`(?:\beval\s+["']?|\b(?:ba|z|da)?sh\s+-c\s+["']?|\b(?:ba|z)?sh\s+<|\bsource\s+<)(?:\$?\(|` + "`" + `)`)
 
-// The patterns run on lowered text, once per line; a line is at most the file.
-const (
-	toShell = `\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:/(?:usr/)?bin/)?(?:env\s+)?(?:ba|z|da|k|fi)?sh\b`
-	toCode  = `\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:/(?:usr/)?bin/)?(?:python[0-9.]*|perl|ruby|node|php)(?:\s+-)?\s*(?:$|[;&|)"'` + "`" + `])`
-	decode  = `(?:base64\s+(?:-d|-di|--decode)\b|openssl\s+(?:enc\s+)?-?base64\s+-d|xxd\s+-r)`
+	decodeStart   = regexp.MustCompile(`^(?:base64\s+(?:-d|-di|--decode)\b|xxd\s+-r)`)
+	downloadStart = regexp.MustCompile(`^(?:curl|wget)\s`)
+	download      = regexp.MustCompile(`\b(?:curl|wget)\s`)
+	address       = regexp.MustCompile(`://|\$|\w\.[a-z]{2}`)
+
+	decodeInCode = regexp.MustCompile(`\b(?:exec|eval|os\.system|child_process\.exec(?:sync)?|new function)\s*\(\s*(?:compile\s*\(\s*)?(?:__import__\(["']base64["']\)\.|base64\.)?(?:b64decode|atob|bytes\.fromhex|buffer\.from\s*\([^)]*base64)`)
+	psCommand    = regexp.MustCompile(`\b(?:powershell|pwsh)(?:\.exe)?\s`)
+	psEncoded    = regexp.MustCompile(`-e(?:nc|ncodedcommand|c)?\s+["']?[a-z0-9+/]{40}`)
+	psDownload   = regexp.MustCompile(`\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\b|downloadstring`)
+	psRun        = regexp.MustCompile(`\b(?:iex|invoke-expression)\b`)
+	psPipedRun   = regexp.MustCompile(`\|\s*(?:iex|invoke-expression)\b`)
 )
 
-var commandRules = []commandRule{
-	{
-		[]string{"base64", "xxd"},
-		RuleEncodedCommand, SeverityHigh, "decoded data is run as a command",
-		regexp.MustCompile(`(?s)` + decode + `.*(?:` + toShell + `|` + toCode + `)`),
-	},
-	{
-		[]string{"base64", "xxd"},
-		RuleEncodedCommand, SeverityHigh, "decoded data is run as a command",
-		regexp.MustCompile(`(?s)(?:\beval\s+["']?|\b(?:ba|z|da)?sh\s+-c\s+["']?|\b(?:ba|z)?sh\s+<|\bsource\s+<)(?:\$?\(|` + "`" + `)[^)]*` + decode),
-	},
-	{
-		[]string{"b64decode", "atob", "'base64'", `"base64"`, "fromhex"},
-		RuleEncodedCommand, SeverityHigh, "decoded data is run as code",
-		regexp.MustCompile(`(?s)\b(?:exec|eval|os\.system|child_process\.exec(?:sync)?|new function)\s*\(\s*(?:compile\s*\(\s*)?(?:__import__\(["']base64["']\)\.|base64\.)?(?:b64decode|atob|bytes\.fromhex|buffer\.from\s*\([^)]*base64)`),
-	},
-	{
-		[]string{"powershell", "pwsh"},
-		RuleEncodedCommand, SeverityHigh, "PowerShell runs an encoded command",
-		regexp.MustCompile(`(?s)\b(?:powershell|pwsh)(?:\.exe)?\s.*-e(?:nc|ncodedcommand|c)?\s+["']?[a-z0-9+/]{40}`),
-	},
-	{
-		[]string{"curl", "wget"},
-		RuleDownloadToShell, SeverityWarning, "a download is run by a shell without being looked at",
-		regexp.MustCompile(`(?s)\b(?:curl|wget)\s[^|]*(?:://|\$|\w\.[a-z]{2,})[^|]*(?:` + toShell + `|` + toCode + `)`),
-	},
-	{
-		[]string{"curl", "wget"},
-		RuleDownloadToShell, SeverityWarning, "a download is run by a shell without being looked at",
-		regexp.MustCompile(`(?s)(?:\beval\s+["']?|\b(?:ba|z|da)?sh\s+-c\s+["']?|\b(?:ba|z)?sh\s+<|\bsource\s+<)(?:\$?\(|` + "`" + `)\s*(?:curl|wget)\s`),
-	},
-	{
-		[]string{"iex", "invoke-expression"},
-		RuleDownloadToShell, SeverityWarning, "a download is run by PowerShell without being looked at",
-		regexp.MustCompile(`(?s)(?:\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\b|downloadstring).*\|\s*(?:iex|invoke-expression)\b|\b(?:iex|invoke-expression)\b.*(?:\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\b|downloadstring)`),
-	},
-}
+var (
+	decodeWords     = []string{"base64", "xxd"}
+	downloadWords   = []string{"curl", "wget"}
+	codeWords       = []string{"b64decode", "atob", "'base64'", `"base64"`, "fromhex"}
+	psWords         = []string{"powershell", "pwsh"}
+	psRunWords      = []string{"iex", "invoke-expression"}
+	psDownloadWords = []string{"irm", "iwr", "invoke-restmethod", "invoke-webrequest", "downloadstring"}
+	commandWords    = slices.Concat(decodeWords, downloadWords, codeWords, psWords, psRunWords)
+)
 
 // scanCommands reports risky commands, at most one per rule on a line; a line goes on past a
 // trailing backslash, as in a shell. Every line is looked at once.
-func scanCommands(_, lower string, add addFinding) {
-	var rules []commandRule
-	for _, r := range commandRules {
-		if containsAny(lower, r.words) {
-			rules = append(rules, r)
-		}
-	}
-	if len(rules) == 0 {
+func scanCommands(lower string, add addFinding) {
+	if !containsAny(lower, commandWords) {
 		return
 	}
 	for start := 0; start < len(lower); {
 		end := commandEnd(lower, start)
 		line := lower[start:end]
-		reported := map[string]bool{}
-		for _, r := range rules {
-			if reported[r.rule] || !containsAny(line, r.words) {
-				continue
+		if containsAny(line, commandWords) {
+			if at, what := encodedCommand(line); at >= 0 {
+				add(start+at, RuleEncodedCommand, SeverityHigh, what)
 			}
-			if at := r.pattern.FindStringIndex(line); at != nil {
-				reported[r.rule] = true
-				add(start+at[0], r.rule, r.severity, r.description)
+			if at, what := downloadedCommand(line); at >= 0 {
+				add(start+at, RuleDownloadToShell, SeverityWarning, what)
 			}
 		}
 		start = end + 1
 	}
+}
+
+// encodedCommand is the offset of a command on the line that runs decoded data, -1 without one.
+func encodedCommand(line string) (at int, what string) {
+	const asCommand = "decoded data is run as a command"
+	if decodes := wordsAt(line, decodeWords, decodeStart); len(decodes) > 0 {
+		for pipe := len(line); ; { // from the last pipe back: any sink after the first source counts
+			if pipe = strings.LastIndexByte(line[:pipe], '|'); pipe < decodes[0] {
+				break
+			}
+			if startsWith(line[pipe+1:], sinkStart) {
+				return decodes[0], asCommand
+			}
+		}
+		closed := -1 // the first ")" after the opener looked at
+		for _, open := range opener.FindAllStringIndex(line, -1) {
+			if closed < open[1] {
+				if closed = strings.IndexByte(line[open[1]:], ')'); closed < 0 {
+					closed = len(line)
+				} else {
+					closed += open[1]
+				}
+			}
+			next, _ := slices.BinarySearch(decodes, open[1])
+			if next < len(decodes) && decodes[next] < closed {
+				return open[0], asCommand
+			}
+		}
+	}
+	if containsAny(line, codeWords) {
+		if m := decodeInCode.FindStringIndex(line); m != nil {
+			return m[0], "decoded data is run as code"
+		}
+	}
+	if containsAny(line, psWords) {
+		if m := psCommand.FindStringIndex(line); m != nil && psEncoded.MatchString(line[m[1]:]) {
+			return m[0], "PowerShell runs an encoded command"
+		}
+	}
+	return -1, ""
+}
+
+// downloadedCommand is the offset of a command on the line that runs a download, -1 without one.
+func downloadedCommand(line string) (at int, what string) {
+	const byShell = "a download is run by a shell without being looked at"
+	if containsAny(line, downloadWords) {
+		for from := 0; ; { // a download is piped into the command right after the next pipe only
+			i := strings.IndexByte(line[from:], '|')
+			if i < 0 {
+				break
+			}
+			pipe := from + i
+			if startsWith(line[pipe+1:], sinkStart) {
+				segment := line[from:pipe]
+				if m := download.FindStringIndex(segment); m != nil && address.MatchString(segment[m[1]:]) {
+					return from + m[0], byShell
+				}
+			}
+			from = pipe + 1
+		}
+		for _, open := range opener.FindAllStringIndex(line, -1) {
+			if startsWith(line[open[1]:], downloadStart) {
+				return open[0], byShell
+			}
+		}
+	}
+	if containsAny(line, psRunWords) && containsAny(line, psDownloadWords) {
+		download, run := psDownload.FindStringIndex(line), psRun.FindStringIndex(line)
+		at := -1
+		if download != nil && psPipedRun.MatchString(line[download[1]:]) {
+			at = download[0]
+		}
+		if run != nil && (at < 0 || run[0] < at) && psDownload.MatchString(line[run[1]:]) {
+			at = run[0]
+		}
+		if at >= 0 {
+			return at, "a download is run by PowerShell without being looked at"
+		}
+	}
+	return -1, ""
+}
+
+// startsWith matches an anchored pattern against the start of s, past white space. It looks at a
+// window only: the matcher prepares memory for the whole of its input, and this runs at every pipe.
+func startsWith(s string, pattern *regexp.Regexp) bool {
+	s = strings.TrimLeft(s, " \t\r\n\f")
+	return pattern.MatchString(s[:min(len(s), 256)])
+}
+
+// wordsAt is the offsets, in order, where one of the words starts a match of the anchored pattern.
+func wordsAt(line string, words []string, pattern *regexp.Regexp) []int {
+	var out []int
+	for _, w := range words {
+		for from := 0; ; {
+			i := strings.Index(line[from:], w)
+			if i < 0 {
+				break
+			}
+			if startsWith(line[from+i:], pattern) {
+				out = append(out, from+i)
+			}
+			from += i + len(w)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func containsAny(s string, words []string) bool {
@@ -220,7 +368,7 @@ var (
 const gap = "[\\s*_`>\"']+"
 
 // scanPhrases reports instruction-override phrases anywhere in the text.
-func scanPhrases(_, lower string, add addFinding) {
+func scanPhrases(lower string, add addFinding) {
 	if !containsAny(lower, overrideVerbs) {
 		return
 	}
@@ -246,7 +394,7 @@ var (
 // scanComments reports HTML comments of a Markdown file that give directions: a rendered page hides
 // them from a reviewer while an agent reads them. A comment inside a code block or a code span is
 // shown, so it is not reported.
-func scanComments(_, lower string, add addFinding) {
+func scanComments(lower string, add addFinding) {
 	if !strings.Contains(lower, "<!--") {
 		return
 	}

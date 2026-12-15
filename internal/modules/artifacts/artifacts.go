@@ -258,7 +258,10 @@ func ParseArtifactEvent(payload map[string]any) (ev ArtifactEvent, ok bool) {
 type Service struct{ d app.Deps }
 
 // New builds the service over the module's dependencies.
-func New(d Deps) *Service { return &Service{d: d} }
+func New(d Deps) *Service {
+	d.Checks = app.NewCheckRuns()
+	return &Service{d: d}
+}
 
 // CreateArtifact creates an artifact in a folder; see app.CreateArtifact.
 func (s *Service) CreateArtifact(ctx context.Context, cmd CreateArtifactCommand) (VersionView, error) {

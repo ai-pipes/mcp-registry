@@ -166,6 +166,7 @@ func TestCheckVersion(t *testing.T) {
 	if _, err := ask(author, "fresh", 0, false); err == nil || code(t, err) != domain.CodeNotFound {
 		t.Errorf("nothing published: %v", err)
 	}
+	e.deps.Checks = app.NewCheckRuns() // nothing remembered
 	e.artifacts.blobs.byHash = map[string][]byte{}
 	if _, err := ask(member, "alpha", 1, false); err == nil || !strings.Contains(err.Error(), "is missing") {
 		t.Errorf("a lost blob: %v", err)

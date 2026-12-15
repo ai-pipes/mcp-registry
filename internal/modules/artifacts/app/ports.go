@@ -183,4 +183,6 @@ type Deps struct {
 	// ContentChecks is what a high finding of the content checks does (ARTIFACT_CONTENT_CHECKS): the
 	// zero value only reports, as warn. An import of a whole history is never refused.
 	ContentChecks domain.CheckMode
+	// Checks bounds the cost of the content checks; artifacts.New makes it, one per service.
+	Checks *CheckRuns
 }

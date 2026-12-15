@@ -48,41 +48,64 @@ func CheckVersion(ctx context.Context, deps Deps, q ChecksQuery) (domain.CheckRe
 	return checkStored(ctx, deps, q.Kind, v)
 }
 
-// checkStored runs the checks over a stored version, reading one file at a time.
+// checkStored is the report of a stored version; a run reads one file at a time.
 func checkStored(ctx context.Context, deps Deps, kind domain.Kind, v *domain.Version) (domain.CheckReport, error) {
-	return checkFiles(kind, v.Parsed, v.Manifest, func(e domain.ManifestEntry) (string, error) {
+	return checkContent(ctx, deps, kind, v.Parsed, v.Manifest, func(ctx context.Context, e domain.ManifestEntry) (string, error) {
 		return blobText(ctx, deps, e, true)
 	})
 }
 
-// checkSubmitted runs the checks over a submission that is not stored yet.
-func checkSubmitted(kind domain.Kind, c domain.Content, blobs map[string][]byte) (domain.CheckReport, error) {
-	return checkFiles(kind, c.Parsed, c.Manifest, func(e domain.ManifestEntry) (string, error) {
+// checkSubmitted is the report of a submission that is not stored yet.
+func checkSubmitted(ctx context.Context, deps Deps, kind domain.Kind, c domain.Content, blobs map[string][]byte) (domain.CheckReport, error) {
+	return checkContent(ctx, deps, kind, c.Parsed, c.Manifest, func(_ context.Context, e domain.ManifestEntry) (string, error) {
 		return string(blobs[e.SHA256]), nil
 	})
 }
 
-func checkFiles(kind domain.Kind, parsed domain.Parsed, m domain.Manifest, read func(domain.ManifestEntry) (string, error)) (domain.CheckReport, error) {
+// checkContent runs the checks within the instance's bound (CheckRuns): every check of a version,
+// on a read or a write, goes through here.
+func checkContent(ctx context.Context, deps Deps, kind domain.Kind, parsed domain.Parsed, m domain.Manifest,
+	read func(context.Context, domain.ManifestEntry) (string, error),
+) (domain.CheckReport, error) {
 	spec, err := domain.SpecFor(kind)
 	if err != nil {
 		return domain.CheckReport{}, err
 	}
-	c := domain.NewContentChecker()
-	for _, e := range m.Entries() {
-		if e.Binary {
-			c.BinaryFile(e.Path)
-			continue
+	entries := m.Entries()
+	return deps.Checks.do(ctx, contentKey(deps.Hasher, kind, entries), func(ctx context.Context) (domain.CheckReport, error) {
+		c := domain.NewContentChecker()
+		for _, e := range entries {
+			if err := ctx.Err(); err != nil {
+				return domain.CheckReport{}, err
+			}
+			if e.Binary {
+				c.BinaryFile(e.Path)
+				continue
+			}
+			text, err := read(ctx, e)
+			if err != nil {
+				return domain.CheckReport{}, err
+			}
+			if err := c.File(ctx, e.Path, text); err != nil {
+				return domain.CheckReport{}, err
+			}
+			if e.Path == spec.EntryFile {
+				c.Frontmatter(e.Path, text, parsed)
+			}
 		}
-		text, err := read(e)
-		if err != nil {
-			return domain.CheckReport{}, err
-		}
-		c.File(e.Path, text)
-		if e.Path == spec.EntryFile {
-			c.Frontmatter(e.Path, text, parsed)
-		}
+		return c.Report(), nil
+	})
+}
+
+// contentKey identifies everything a report depends on: the kind, and the path, the content and
+// the type of every file in order. The frontmatter is decoded from the entry file, so it adds
+// nothing.
+func contentKey(h Hasher, kind domain.Kind, entries []domain.ManifestEntry) string {
+	b := fmt.Appendf(nil, "%q\n", string(kind))
+	for _, e := range entries {
+		b = fmt.Appendf(b, "%q %q %t\n", e.Path, e.SHA256, e.Binary)
 	}
-	return c.Report(), nil
+	return h.SHA256(b)
 }
 
 // refuseStored refuses to publish a stored version with a high finding where the mode is block. In

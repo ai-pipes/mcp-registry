@@ -128,7 +128,7 @@ func CreateArtifact(ctx context.Context, deps Deps, cmd CreateArtifactCommand) (
 	if taken != nil {
 		return VersionView{}, alreadyExists(a)
 	}
-	report, err := checkSubmitted(cmd.Kind, content, blobs)
+	report, err := checkSubmitted(ctx, deps, cmd.Kind, content, blobs)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -202,7 +202,7 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 	if err != nil {
 		return VersionView{}, err
 	}
-	report, err := checkSubmitted(cmd.Kind, content, blobs)
+	report, err := checkSubmitted(ctx, deps, cmd.Kind, content, blobs)
 	if err != nil {
 		return VersionView{}, err
 	}

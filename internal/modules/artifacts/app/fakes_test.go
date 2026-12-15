@@ -587,7 +587,7 @@ func newEnv() *env {
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
-		Search: e.search, Imports: e.artifacts,
+		Search: e.search, Imports: e.artifacts, Checks: app.NewCheckRuns(),
 	}
 	return e
 }

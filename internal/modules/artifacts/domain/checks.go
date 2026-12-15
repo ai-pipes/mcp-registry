@@ -2,6 +2,7 @@ package domain
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -101,19 +102,31 @@ type ContentChecker struct {
 // NewContentChecker starts the checks of a version.
 func NewContentChecker() *ContentChecker { return &ContentChecker{kept: map[string]int{}} }
 
-// File checks one text file and its path.
-func (c *ContentChecker) File(path, text string) {
+// File checks one text file and its path. It stops between two rules once ctx is done and returns
+// its error; the report is then incomplete.
+func (c *ContentChecker) File(ctx context.Context, path, text string) error {
 	c.path(path)
-	scanHidden(text, func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
 	lower := asciiLower(text)
 	lineAt := lineCounter(text)
 	add := func(offset int, rule string, s CheckSeverity, d string) { c.add(path, lineAt(offset), rule, s, d) }
-	scanSecrets(text, lower, add)
-	scanCommands(text, lower, add)
-	scanPhrases(text, lower, add)
-	if isMarkdown(path) {
-		scanComments(text, lower, add)
+	rules := []func(){
+		func() {
+			scanHidden(text, func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
+		},
+		func() { scanSecrets(text, lower, add) },
+		func() { scanCommands(lower, add) },
+		func() { scanPhrases(lower, add) },
 	}
+	if isMarkdown(path) {
+		rules = append(rules, func() { scanComments(lower, add) })
+	}
+	for _, rule := range rules {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rule()
+	}
+	return nil
 }
 
 // path checks a path alone (a binary file's content is not checked).
@@ -129,11 +142,22 @@ func (c *ContentChecker) BinaryFile(path string) { c.path(path) }
 // Frontmatter checks the decoded frontmatter of the entry file for hidden characters its text does
 // not show: YAML writes any character as an escape ("\u202E"), and agents get the decoded value.
 func (c *ContentChecker) Frontmatter(entryFile, text string, p Parsed) {
+	var shown map[rune]struct{} // the invisible characters the file's own text has: File reported them
 	for _, value := range frontmatterStrings(p) {
+		hidden := invisibles(value)
+		if len(hidden) == 0 {
+			continue
+		}
+		if shown == nil {
+			shown = invisibles(text)
+		}
+		for r := range shown {
+			delete(hidden, r)
+		}
+		if len(hidden) == 0 {
+			continue
+		}
 		scanHidden(value, func(_ int, rule string, s CheckSeverity, d string) {
-			if !escapedOnly(value, text) {
-				return // the file's own text has the character and File reported it
-			}
 			c.add(entryFile, 1, rule, s, "the decoded frontmatter has "+d)
 		})
 	}
