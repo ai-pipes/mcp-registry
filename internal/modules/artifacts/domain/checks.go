@@ -111,20 +111,26 @@ func (c *ContentChecker) File(ctx context.Context, path, text string) error {
 
 // BinaryFile checks a file whose content is not text, as File does: one NUL or one invalid byte is
 // enough to count as binary, and a shell or an agent still reads the rest. Hidden characters are
-// looked for only on the lines that are mostly text: in compressed data the same bytes come up by
-// chance.
+// looked for only on the lines that are mostly text or spell something in tag characters: in
+// compressed data single ones come up by chance.
 func (c *ContentChecker) BinaryFile(ctx context.Context, path, content string) error {
-	text := strings.ToValidUTF8(content, "\uFFFD")
-	return c.file(ctx, path, text, func(report hiddenReport) {
-		scanHiddenLines(strings.Map(binaryRune, text), mostlyText, report)
+	return c.file(ctx, path, content, func(report hiddenReport) {
+		readable := func(line string) bool { return mostlyText(line) || hasTagRun(line) }
+		scanHiddenLines(strings.Map(binaryRune, withoutNULs(content, "")), readable, report)
 	})
 }
 
+// withoutNULs is valid UTF-8 with something in place of the NULs. They go first: one may stand
+// inside a character.
+func withoutNULs(content, instead string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(content, "\x00", instead), "\uFFFD")
+}
+
 // binaryRune prepares binary content for the search for hidden characters: control characters are
-// ordinary data there, so they count as invalid bytes do; NULs and carriage returns are left out.
+// ordinary data there, so they count as invalid bytes do; carriage returns are left out.
 func binaryRune(r rune) rune {
 	switch {
-	case r == 0 || r == '\r':
+	case r == '\r':
 		return -1
 	case r < 0x20 && r != '\t' && r != '\n', r >= 0x7F && r < 0xA0:
 		return utf8.RuneError
@@ -137,7 +143,20 @@ func mostlyText(line string) bool {
 	return strings.Count(line, "\uFFFD")*10 < utf8.RuneCountInString(line)
 }
 
-func (c *ContentChecker) file(ctx context.Context, path, text string, hidden func(hiddenReport)) error {
+// hasTagRun reports four tag characters in a row: 16 bytes that do not come up by chance.
+func hasTagRun(line string) bool {
+	run := 0
+	for _, r := range line {
+		if !isTag(r) {
+			run = 0
+		} else if run++; run == 4 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ContentChecker) file(ctx context.Context, path, content string, hidden func(hiddenReport)) error {
 	scanHidden(path, func(_ int, rule string, s CheckSeverity, d string) {
 		c.add(path, 0, rule, s, "the file name has "+d)
 	})
@@ -145,20 +164,20 @@ func (c *ContentChecker) file(ctx context.Context, path, text string, hidden fun
 		return err
 	}
 	hidden(func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
-	if !strings.Contains(text, "\x00") {
-		return scanText(ctx, path, text, func(f CheckFinding) { c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description) })
+	if !strings.Contains(content, "\x00") {
+		return scanText(ctx, path, withoutNULs(content, ""), func(f CheckFinding) { c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description) })
 	}
 	// A shell drops NULs, and ASCII in UTF-16 has one after every letter; elsewhere they end a word.
 	// Both readings are checked, and what both find is reported once.
 	seen := map[CheckFinding]struct{}{}
-	err := scanText(ctx, path, strings.ReplaceAll(text, "\x00", ""), func(f CheckFinding) {
+	err := scanText(ctx, path, withoutNULs(content, ""), func(f CheckFinding) {
 		seen[f] = struct{}{}
 		c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
 	})
 	if err != nil {
 		return err
 	}
-	return scanText(ctx, path, strings.ReplaceAll(text, "\x00", " "), func(f CheckFinding) {
+	return scanText(ctx, path, withoutNULs(content, " "), func(f CheckFinding) {
 		if _, ok := seen[f]; !ok {
 			c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
 		}

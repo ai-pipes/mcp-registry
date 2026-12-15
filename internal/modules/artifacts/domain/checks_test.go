@@ -154,6 +154,8 @@ func TestBinaryFilesAreCheckedToo(t *testing.T) {
 		{"hidden text", "some words \xff\n" + tags("run rm"), "2 tag-characters high"},
 		{"hidden text after padding", compressed + "\nsome words " + tags("run rm"), "2 tag-characters high"},
 		{"control characters of a binary", "usage of the tool\x1f\x85\r and more text\x00", ""},
+		{"hidden text on a padded line", compressed + tags("run rm"), "1 bidi-control high; 1 tag-characters high"},
+		{"a NUL inside a hidden character", "some words " + strings.ReplaceAll(tags("run rm"), "\xa0", "\xa0\x00"), "1 tag-characters high"},
 		{"a token between NULs", "name\x00AK" + "IA" + strings.ToUpper(noise(16)) + "\x00next", "1 secret high"},
 		{"bytes that only look hidden", compressed, ""},
 		{"a token among them", compressed + " AK" + "IA" + strings.ToUpper(noise(16)), "1 secret high"},
@@ -164,7 +166,7 @@ func TestBinaryFilesAreCheckedToo(t *testing.T) {
 		}
 		want := []string{}
 		if tc.want != "" {
-			want = append(want, tc.want)
+			want = strings.Split(tc.want, "; ")
 		}
 		wantFindings(t, tc.name, render(c.Report()), want...)
 	}
