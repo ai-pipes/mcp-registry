@@ -25,6 +25,9 @@ const (
 	CodeNoPending          = "no_pending"
 	CodeUnknownKind        = "unknown_kind"
 	CodeInvalidInput       = "invalid_input"
+	// CodeContentRefused is a version with a high finding of the content checks where
+	// ARTIFACT_CONTENT_CHECKS is block.
+	CodeContentRefused = "content_refused"
 	// CodeInvalidImport is a history ImportArtifact or ImportFolder refuses (the migration from the
 	// skills-registry server); it never reaches HTTP.
 	CodeInvalidImport = "invalid_import"
@@ -41,6 +44,7 @@ func Codes() []string {
 		CodeDuplicatePath, CodeVersionConflict, CodeNotFound, CodeArchived, CodeExists, CodeLimitExceeded,
 		CodeInvalidFolder, CodeInvalidPolicy, CodeInvalidSource, CodeNotImported, CodeForbidden, CodeNoPending,
 		CodeUnknownKind, CodeInvalidInput, CodeInvalidAccess, CodeInvalidImport,
+		CodeContentRefused,
 	}
 }
 

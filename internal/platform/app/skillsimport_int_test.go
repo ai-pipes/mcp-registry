@@ -58,6 +58,7 @@ func (e *importEnv) artifacts() artifactsWiring {
 	e.t.Cleanup(pool.Close)
 	rt := bareRuntime(e.t)
 	rt.Pool = pool
+	rt.Config.ArtifactContentChecks = e.cfg.ArtifactContentChecks
 	return newArtifactsWiring(rt, newIdentityWiring(rt))
 }
 
@@ -310,6 +311,37 @@ func insertTSSkill(t *testing.T, src *pgxpool.Pool, id, slug, folderID, content 
 		if _, err := src.Exec(ctx, q.sql, q.args...); err != nil {
 			t.Fatalf("%v\n%s", err, q.sql)
 		}
+	}
+}
+
+// ARTIFACT_CONTENT_CHECKS=block refuses no import: the history arrives whole, its findings show on
+// the version, and only then publishing or restoring such content is refused.
+func TestImportSkillsRegistryIgnoresContentChecks(t *testing.T) {
+	e := newImportEnv(t)
+	ctx := context.Background()
+	md := "---\nname: odd\ndescription: d\n---\nrun \u202Ethis\n"
+	insertTSSkill(t, e.src, "7c000000-0000-4000-8000-00000000000a", "odd", tsGeneralID, md)
+	e.cfg.ArtifactContentChecks = "block"
+	if r := e.importRun(); r.code != 0 || r.stderr != "" || !strings.Contains(r.stdout, "skill odd: imported (1 version(s))\n") {
+		t.Fatalf("import: %+v", r)
+	}
+	art := e.artifacts().service
+	report, err := art.CheckVersion(ctx, artifacts.ChecksQuery{Principal: e.importAdmin, Kind: artifacts.KindSkill, Slug: "odd", Version: 1})
+	if err != nil || report.High != 1 || report.Findings[0].Line != 5 {
+		t.Fatalf("checks: %+v %v", report, err)
+	}
+	_, err = art.SubmitVersion(ctx, artapp.SubmitVersionCommand{
+		Principal: e.importAdmin, Kind: artifacts.KindSkill, Slug: "odd", BaseVersion: 1,
+		Files: []artapp.FileInput{{Path: "SKILL.md", Bytes: []byte(md + "more\n")}},
+	})
+	if de, ok := kernel.AsDomainError(err); !ok || de.Code != artdomain.CodeContentRefused {
+		t.Fatalf("submit: %v", err)
+	}
+	if n := e.count(`select count(*)::int from artifacts.versions v join artifacts.artifacts a on a.id = v.artifact_id where a.slug = 'odd'`); n != 1 {
+		t.Fatalf("%d versions stored", n)
+	}
+	if r := e.importRun(); r.code != 0 || !strings.Contains(r.stdout, "skill odd: unchanged\n") {
+		t.Fatalf("again: %+v", r)
 	}
 }
 

@@ -46,6 +46,7 @@ var artifactCodeStatus = map[string]int{
 	domain.CodeUnknownKind:        http.StatusUnprocessableEntity,
 	domain.CodeInvalidInput:       http.StatusUnprocessableEntity,
 	domain.CodeInvalidAccess:      http.StatusUnprocessableEntity,
+	domain.CodeContentRefused:     http.StatusUnprocessableEntity,
 }
 
 func TestEveryArtifactCodeHasAStatus(t *testing.T) {

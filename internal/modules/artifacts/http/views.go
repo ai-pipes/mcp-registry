@@ -85,6 +85,22 @@ type versionResponseDTO struct {
 	Kind    string     `json:"kind"`
 	Slug    string     `json:"slug"`
 	Version versionDTO `json:"version"`
+	Checks  *checksDTO `json:"checks,omitempty"`
+}
+
+type checksDTO struct {
+	High     int          `json:"high"`
+	Warnings int          `json:"warnings"`
+	Findings []findingDTO `json:"findings"`
+}
+
+// findingDTO is one finding; its line is null when the file's name is meant.
+type findingDTO struct {
+	Rule        string `json:"rule"`
+	Severity    string `json:"severity"`
+	Path        string `json:"path"`
+	Line        *int   `json:"line"`
+	Description string `json:"description"`
 }
 
 type fileDiffDTO struct {
@@ -146,7 +162,25 @@ func toVersionDTOs(vs []artifacts.VersionView) []versionDTO {
 }
 
 func toVersionResponse(kind artifacts.Kind, slug string, v artifacts.VersionView) versionResponseDTO {
-	return versionResponseDTO{Kind: string(kind), Slug: slug, Version: toVersionDTO(v)}
+	out := versionResponseDTO{Kind: string(kind), Slug: slug, Version: toVersionDTO(v)}
+	if v.Checks != nil {
+		checks := toChecksDTO(*v.Checks)
+		out.Checks = &checks
+	}
+	return out
+}
+
+func toChecksDTO(r artifacts.CheckReport) checksDTO {
+	out := checksDTO{High: r.High, Warnings: r.Warnings, Findings: make([]findingDTO, 0, len(r.Findings))}
+	for _, f := range r.Findings {
+		d := findingDTO{Rule: f.Rule, Severity: string(f.Severity), Path: f.Path, Description: f.Description}
+		if f.Line > 0 {
+			line := f.Line
+			d.Line = &line
+		}
+		out.Findings = append(out.Findings, d)
+	}
+	return out
 }
 
 // toSummaryDTO shows an artifact in a list; version is the current number, null while nothing is

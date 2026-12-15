@@ -143,4 +143,7 @@ type Deps struct {
 	People    People
 	Search    ArtifactSearch
 	Imports   ImportRepository
+	// ContentChecks is what a high finding of the content checks does (ARTIFACT_CONTENT_CHECKS): the
+	// zero value only reports, as warn. An import of a whole history is never refused.
+	ContentChecks domain.CheckMode
 }

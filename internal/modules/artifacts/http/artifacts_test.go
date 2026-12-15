@@ -443,6 +443,54 @@ func TestDiffQuery(t *testing.T) {
 	}
 }
 
+func TestContentChecks(t *testing.T) {
+	e := newEnv(t)
+	e.svc.report = artifacts.CheckReport{High: 1, Warnings: 2, Findings: []artifacts.CheckFinding{
+		{Rule: "bidi-control", Severity: "high", Path: "SKILL.md", Line: 7, Description: "U+202E"},
+		{Rule: "zero-width", Severity: "warning", Path: "a.txt", Description: "in the name"},
+	}}
+	got := e.do("GET", "/api/artifacts/skill/deploy/checks?version=3", nil)
+	wantReply(t, got, 200, `{"high":1,"warnings":2,"findings":[`+
+		`{"rule":"bidi-control","severity":"high","path":"SKILL.md","line":7,"description":"U+202E"},`+
+		`{"rule":"zero-width","severity":"warning","path":"a.txt","line":null,"description":"in the name"}]}`)
+	valid(t, "ContentChecks", got.Body)
+	if q := e.svc.checksQuery; q.Version != 3 || q.Pending || q.Slug != "deploy" || q.Kind != artifacts.KindSkill || q.UserID != member.UserID {
+		t.Fatalf("query %+v", q)
+	}
+	e.svc.report = artifacts.CheckReport{}
+	wantReply(t, e.do("GET", "/api/artifacts/subagent/deploy/checks?version=pending", nil), 200, `{"high":0,"warnings":0,"findings":[]}`)
+	if q := e.svc.checksQuery; !q.Pending || q.Version != 0 || q.Kind != artifacts.KindSubagent {
+		t.Fatalf("query %+v", q)
+	}
+	e.svc.calls = nil
+	for _, q := range []string{"", "?version=0", "?version=x", "?version=2147483648"} {
+		wantCode(t, e.do("GET", "/api/artifacts/skill/deploy/checks"+q, nil), 422, "invalid_request")
+	}
+	if len(e.svc.calls) != 0 {
+		t.Fatalf("the service was reached: %v", e.svc.calls)
+	}
+}
+
+func TestAPublishedVersionCarriesItsChecks(t *testing.T) {
+	e := newEnv(t)
+	send := func() string {
+		body, ct := multipartBody(t, part{name: "baseVersion", value: "1"}, part{name: "SKILL.md", file: true, value: "x"})
+		got := e.do("PUT", "/api/artifacts/skill/deploy", body, "Content-Type", ct)
+		if got.Status != 200 {
+			t.Fatalf("got %d %s", got.Status, got.Body)
+		}
+		valid(t, "ArtifactVersionResponse", got.Body)
+		return got.Body
+	}
+	if body := send(); strings.Contains(body, `"checks"`) {
+		t.Fatalf("checks nobody ran: %s", body)
+	}
+	e.svc.checks = &artifacts.CheckReport{}
+	if body := send(); !strings.HasSuffix(body, `"checks":{"high":0,"warnings":0,"findings":[]}}`) {
+		t.Fatalf("body %s", body)
+	}
+}
+
 func TestArchiveMoveRestore(t *testing.T) {
 	e := newEnv(t)
 	send := func(method, path string, body any) reply {

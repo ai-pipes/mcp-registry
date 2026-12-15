@@ -120,6 +120,9 @@ type fakeService struct {
 	fileBytes   []byte
 	fileEntry   artifacts.ManifestEntry
 	diffs       []artifacts.FileDiff
+	checksQuery artifacts.ChecksQuery
+	report      artifacts.CheckReport
+	checks      *artifacts.CheckReport // what a create and a submit answer
 }
 
 func (f *fakeService) written(ctx context.Context, name string) {
@@ -130,16 +133,23 @@ func (f *fakeService) written(ctx context.Context, name string) {
 	f.writeCtxErr = ctx.Err()
 }
 
+// checkedVersion is the version a create or a submit answers.
+func (f *fakeService) checkedVersion() artifacts.VersionView {
+	v := sampleVersion()
+	v.Checks = f.checks
+	return v
+}
+
 func (f *fakeService) CreateArtifact(ctx context.Context, cmd artifacts.CreateArtifactCommand) (artifacts.VersionView, error) {
 	f.written(ctx, "CreateArtifact")
 	f.create = cmd
-	return sampleVersion(), f.err
+	return f.checkedVersion(), f.err
 }
 
 func (f *fakeService) SubmitVersion(ctx context.Context, cmd artifacts.SubmitVersionCommand) (artifacts.VersionView, error) {
 	f.written(ctx, "SubmitVersion")
 	f.submit = cmd
-	return sampleVersion(), f.err
+	return f.checkedVersion(), f.err
 }
 
 func (f *fakeService) RestoreVersion(ctx context.Context, cmd artifacts.RestoreVersionCommand) (artifacts.VersionView, error) {
@@ -201,6 +211,12 @@ func (f *fakeService) DiffVersions(_ context.Context, q artifacts.DiffQuery) ([]
 	f.calls = append(f.calls, "DiffVersions")
 	f.diff = q
 	return f.diffs, f.err
+}
+
+func (f *fakeService) CheckVersion(_ context.Context, q artifacts.ChecksQuery) (artifacts.CheckReport, error) {
+	f.calls = append(f.calls, "CheckVersion")
+	f.checksQuery = q
+	return f.report, f.err
 }
 
 func (f *fakeService) SearchArtifacts(_ context.Context, q artifacts.SearchQuery) (artifacts.SearchResult, error) {

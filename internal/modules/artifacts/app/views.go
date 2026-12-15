@@ -31,6 +31,9 @@ type VersionView struct {
 	ReviewNote   *string
 	CreatedAt    time.Time
 	PublishedAt  *time.Time
+	// Checks is the outcome of the content checks: only CreateArtifact and SubmitVersion fill it
+	// (CheckVersion answers for a stored version).
+	Checks *domain.CheckReport
 }
 
 // ArtifactView is an artifact with its current version and, when the viewer may see it, the

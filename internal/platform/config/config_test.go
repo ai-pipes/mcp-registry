@@ -86,7 +86,7 @@ func TestLoadDefaults(t *testing.T) {
 		c.SearchMinSimilarity != 0.83 || c.SyncIntervalHours != 6 || c.CallLogRetentionDays != 90 ||
 		c.UpstreamMaxResponseBytes != 20*1024*1024 || c.MCPMaxBodyBytes != 10*1024*1024 ||
 		c.OIDCLoginGroup != "mcp-users" || c.OIDCAdminGroup != "mcp-admins" ||
-		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" || c.SyncMaxTools != 2000 {
+		c.OIDCScopes != "openid profile email groups" || c.OIDCGroupsClaim != "groups" || c.ArtifactContentChecks != "warn" || c.SyncMaxTools != 2000 {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if c.OIDC == nil || c.OIDC.Issuer != "https://id.example.com" || c.OIDC.ClientID != "mcp-gateway" || c.OIDC.ClientSecret.Reveal() != "client-secret" {
@@ -687,6 +687,19 @@ func TestAPITokenMaxDays(t *testing.T) {
 		if len(issues) != 1 || issues[0].Name != "API_TOKEN_MAX_DAYS" || issues[0].Message != "must be an integer from 1 to 3650" {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestLoadArtifactContentChecks(t *testing.T) {
+	for value, want := range map[string]string{"": "warn", "warn": "warn", "block": "block"} {
+		c, err := config.Load(baseEnv(t).with("ARTIFACT_CONTENT_CHECKS", value), noFiles)
+		if err != nil || c.ArtifactContentChecks != want {
+			t.Errorf("%q: %q %v", value, c.ArtifactContentChecks, err)
+		}
+	}
+	_, err := config.Load(baseEnv(t).with("ARTIFACT_CONTENT_CHECKS", "off"), noFiles)
+	if is := issueOf(err); len(is) != 1 || is[0].Name != "ARTIFACT_CONTENT_CHECKS" || is[0].Message != "must be one of: warn, block" {
+		t.Fatalf("off: %v", err)
 	}
 }
 
