@@ -462,6 +462,33 @@ func (h *handlers) diff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toFileDiffDTOs(diffs))
 }
 
+// checks answers the content checks of a version: a published number or "pending". They run when
+// asked for, so reading an artifact does not pay for them.
+func (h *handlers) checks(w http.ResponseWriter, r *http.Request) {
+	p, kind, slug, ok := h.target(w, r)
+	if !ok {
+		return
+	}
+	q := httpx.QueryValues(r.URL.RawQuery)
+	var f httpx.Fields
+	cq := artifacts.ChecksQuery{Principal: p, Kind: kind, Slug: slug}
+	if vals, present := q["version"]; present && vals[0] == "pending" {
+		cq.Pending = true
+	} else {
+		cq.Version = requiredQueryInt(&f, q, "version", 1, maxVersion)
+	}
+	if err := f.Err(); err != nil {
+		fail(w, r, err)
+		return
+	}
+	report, err := h.art.CheckVersion(r.Context(), cq)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toChecksDTO(report))
+}
+
 type restoreBody struct {
 	Version     *float64 `json:"version"`
 	BaseVersion *float64 `json:"baseVersion"`

@@ -6,11 +6,14 @@ import {
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
+  highlightSpecialChars,
   keymap,
   lineNumbers,
 } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
+import { codePointName, hiddenCharacter } from '@/lib/hiddenText.ts';
 import { cn } from '@/lib/utils.ts';
+import { strings } from '@/strings.ts';
 
 /**
  * Editor theme on the shadcn CSS variables. Custom properties inherit into the shadow tree (and
@@ -36,6 +39,13 @@ const theme = EditorView.theme({
     lineHeight: '1.5',
   },
   '.cm-content': { caretColor: 'var(--foreground)', padding: '0.5rem 0' },
+  '.cm-hidden-char': {
+    border: '1px solid var(--destructive)',
+    borderRadius: '0.25rem',
+    padding: '0 0.125rem',
+    color: 'var(--destructive)',
+    fontSize: '0.75em',
+  },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':
     { backgroundColor: 'var(--accent)' },
@@ -49,6 +59,15 @@ const theme = EditorView.theme({
   '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--muted) 60%, transparent)' },
   '.cm-activeLineGutter': { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' },
 });
+
+/** A hidden character in the text is drawn as its code point; the document keeps the character. */
+function hiddenMark(code: number): HTMLElement {
+  const mark = document.createElement('span');
+  mark.className = 'cm-hidden-char';
+  mark.textContent = codePointName(code);
+  mark.title = strings.checks.hiddenCharacter;
+  return mark;
+}
 
 export interface CodeEditorProps {
   value: string;
@@ -88,6 +107,7 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       highlightActiveLineGutter(),
       history(),
       drawSelection(),
+      highlightSpecialChars({ specialChars: hiddenCharacter(), render: hiddenMark }),
       highlightActiveLine(),
       EditorView.lineWrapping,
       keymap.of([...defaultKeymap, ...historyKeymap]),

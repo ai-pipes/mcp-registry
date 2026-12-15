@@ -14,6 +14,10 @@ const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 function artifactHandlers(kind: string, slug: string, view: ArtifactView, seen: string[] = []) {
   server.use(
     ...artifactPageHandlers(),
+    // Asked beside every version shown; `seen` is about the content requests.
+    http.get(`/api/artifacts/${kind}/${slug}/checks`, () =>
+      HttpResponse.json({ high: 0, warnings: 0, findings: [] }),
+    ),
     http.get(`/api/artifacts/${kind}/${slug}/*`, ({ request }) => {
       seen.push(new URL(request.url).pathname + new URL(request.url).search);
       return errorResponse(500, 'unexpected');

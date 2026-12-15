@@ -59,6 +59,14 @@ type (
 	FileDiff = app.FileDiff
 	// DiffQuery asks for the difference between two versions, or a version and the pending one.
 	DiffQuery = app.DiffQuery
+	// ChecksQuery asks for the content checks of a version.
+	ChecksQuery = app.ChecksQuery
+	// CheckReport is the outcome of the content checks of a version.
+	CheckReport = domain.CheckReport
+	// CheckFinding is one thing the content checks found.
+	CheckFinding = domain.CheckFinding
+	// CheckMode says what a high finding does (ARTIFACT_CONTENT_CHECKS).
+	CheckMode = domain.CheckMode
 	// ReviewItem is a pending version waiting for a review.
 	ReviewItem = app.ReviewItem
 	// Version is a version of an artifact (a skill-set entry carries its current one).
@@ -150,8 +158,8 @@ const (
 	FolderMerged   = app.FolderMerged
 )
 
-// The kinds, the statuses, the version states, the review modes, the folder statuses and the
-// baseline modes.
+// The kinds, the statuses, the version states, the review modes, the folder statuses, the modes of
+// the content checks and the baseline modes.
 const (
 	KindSkill    = domain.KindSkill
 	KindSubagent = domain.KindSubagent
@@ -168,6 +176,9 @@ const (
 
 	FolderActive   = domain.FolderActive
 	FolderArchived = domain.FolderArchived
+
+	ChecksWarn  = domain.ChecksWarn
+	ChecksBlock = domain.ChecksBlock
 
 	BaselineDefault  = domain.BaselineDefault
 	BaselineRequired = domain.BaselineRequired
@@ -247,7 +258,10 @@ func ParseArtifactEvent(payload map[string]any) (ev ArtifactEvent, ok bool) {
 type Service struct{ d app.Deps }
 
 // New builds the service over the module's dependencies.
-func New(d Deps) *Service { return &Service{d: d} }
+func New(d Deps) *Service {
+	d.Checks = app.NewCheckRuns()
+	return &Service{d: d}
+}
 
 // CreateArtifact creates an artifact in a folder; see app.CreateArtifact.
 func (s *Service) CreateArtifact(ctx context.Context, cmd CreateArtifactCommand) (VersionView, error) {
@@ -421,6 +435,11 @@ func (s *Service) GetVersion(ctx context.Context, p Principal, kind Kind, slug s
 // DiffVersions compares two versions of a visible artifact (or one and the pending version).
 func (s *Service) DiffVersions(ctx context.Context, q DiffQuery) ([]FileDiff, error) {
 	return app.DiffVersions(ctx, s.d, q)
+}
+
+// CheckVersion runs the content checks over a version of a visible artifact.
+func (s *Service) CheckVersion(ctx context.Context, q ChecksQuery) (CheckReport, error) {
+	return app.CheckVersion(ctx, s.d, q)
 }
 
 // SearchArtifacts searches the published artifacts of a kind the principal may see; every hit is

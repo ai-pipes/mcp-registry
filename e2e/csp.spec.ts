@@ -158,7 +158,7 @@ const patch = [
   '+++ SKILL.md',
   '@@ -1,1 +1,2 @@',
   ' # Deploy',
-  '+Rollback',
+  '+Rollback\u200B',
   '',
 ].join('\n');
 // The effective policy of a folder with its own (admins see both).
@@ -259,7 +259,21 @@ const stubs: Record<string, unknown> = {
   '/api/artifacts/skill/deploy-docker/history': [version],
   '/api/artifacts/skill/deploy-docker/versions/1': version,
   '/api/artifacts/skill/deploy-docker/diff': [{ path: 'SKILL.md', status: 'modified', patch }],
-  '/api/artifacts/skill/deploy-docker/file': '#!/bin/sh\necho deploy\n',
+  '/api/artifacts/skill/deploy-docker/file': '#!/bin/sh\necho deploy\u202E\n',
+  '/api/artifacts/skill/deploy-docker/checks': {
+    high: 1,
+    warnings: 0,
+    findings: [
+      {
+        rule: 'bidi-control',
+        severity: 'high',
+        path: 'scripts/run.sh',
+        line: 2,
+        description: 'text direction control (U+202E)',
+      },
+    ],
+  },
+  '/api/artifacts/subagent/reviewer/checks': { high: 0, warnings: 0, findings: [] },
   '/api/artifacts/subagent/reviewer': {
     ...subagentSummary,
     current: subagentVersion,
@@ -372,6 +386,28 @@ for (const [path, heading, shows] of pages) {
 
 // The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
 // filling the date filters must not trip the policy either.
+test('hidden characters are marked in the file, the diff and the editor under the CSP', async ({
+  page,
+}) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/skills/deploy-docker?file=scripts%2Frun.sh');
+  await expect(page.locator('pre mark')).toHaveText('U+202E');
+  await expect(page.getByText('scripts/run.sh:2')).toBeVisible();
+  await page.goto('/reviews/skill/deploy-docker');
+  await expect(page.locator('[data-diff-line="add"] mark').first()).toHaveText('U+200B');
+  await expect(page.getByText('scripts/run.sh:2')).toBeVisible();
+  await page.goto('/skills/deploy-docker/edit');
+  const content = page.locator('.cm-content');
+  await content.click();
+  await page.keyboard.insertText('a\u202Eb');
+  const mark = page.locator('.cm-hidden-char');
+  await expect(mark).toHaveText('U+202E');
+  // Styled from the adopted sheet, not an inline style.
+  expect(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe('solid');
+  await checkCsp();
+});
+
 test('/admin/audit opens a row tooltip and takes dates under the strict CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);

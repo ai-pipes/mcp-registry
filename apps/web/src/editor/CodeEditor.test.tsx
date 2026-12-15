@@ -21,6 +21,15 @@ describe('CodeEditor', () => {
     expect(host.shadowRoot?.querySelector('[aria-label="SKILL.md"]')).not.toBeNull();
   });
 
+  it('draws hidden characters as code points and keeps them in the text', async () => {
+    const value = 'run \u202Ethis\u200B \u{1F468}\u200D\u{1F467}';
+    render(<CodeEditor value={value} onChange={() => {}} language="text" label="a.txt" />);
+    const view = await findEditor();
+    const marks = [...view.contentDOM.querySelectorAll('.cm-hidden-char')];
+    expect(marks.map((m) => m.textContent)).toEqual(['U+202E', 'U+200B']);
+    expect(view.state.doc.toString()).toBe(value);
+  });
+
   it('a new value from outside replaces the text; typing calls onChange', async () => {
     const onChange = vi.fn();
     function Host() {

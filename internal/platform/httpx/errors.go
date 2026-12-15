@@ -33,7 +33,7 @@ func StatusFor(code string) int {
 	case "server_exists", "server_conflict", "service_account_exists", "group_exists", "directory_managed",
 		"exists", "version_conflict", "archived", "not_imported", "no_pending":
 		return http.StatusConflict
-	case "missing_entry_file", "name_mismatch", "duplicate_path", "unknown_kind":
+	case "missing_entry_file", "name_mismatch", "duplicate_path", "unknown_kind", "content_refused":
 		return http.StatusUnprocessableEntity
 	case "sync_failed":
 		return http.StatusBadGateway

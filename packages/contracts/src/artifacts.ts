@@ -122,11 +122,39 @@ export const ArtifactView = ArtifactSummary.extend({
 });
 export type ArtifactView = z.infer<typeof ArtifactView>;
 
-/** One version of an artifact (a create, publish, restore or a version read). */
+/**
+ * One thing the content checks found. `line` is null when the file's name is meant. The description
+ * spells hidden characters as code points (`U+202E`) and never shows a suspected secret.
+ */
+export const ContentFinding = z.object({
+  rule: z.string(),
+  severity: z.enum(['high', 'warning']),
+  path: z.string(),
+  line: z.number().int().min(1).nullable(),
+  description: z.string(),
+});
+export type ContentFinding = z.infer<typeof ContentFinding>;
+
+/**
+ * `GET /api/artifacts/{kind}/{slug}/checks`: the content checks of one version. `high` and
+ * `warnings` count every finding, `findings` holds the first of each rule, high ones first.
+ */
+export const ContentChecks = z.object({
+  high: z.number().int().nonnegative(),
+  warnings: z.number().int().nonnegative(),
+  findings: z.array(ContentFinding),
+});
+export type ContentChecks = z.infer<typeof ContentChecks>;
+
+/**
+ * One version of an artifact (a create, publish, restore or a version read). `checks` comes with a
+ * create and a publish only; `GET …/checks` answers for a stored version.
+ */
 export const ArtifactVersionResponse = z.object({
   kind: ArtifactKind,
   slug: z.string(),
   version: VersionView,
+  checks: ContentChecks.optional(),
 });
 export type ArtifactVersionResponse = z.infer<typeof ArtifactVersionResponse>;
 

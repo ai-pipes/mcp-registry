@@ -95,6 +95,7 @@ type Config struct {
 	EmbedIndexConcurrency     int     // EMBED_INDEX_CONCURRENCY: of them, documents being indexed (1..max(1, EMBED_CONCURRENCY-1)); default 1
 	SearchMinSimilarity       float64 // SEARCH_MIN_SIMILARITY: the floor of tool search
 	SearchSkillsMinSimilarity float64 // SEARCH_SKILLS_MIN_SIMILARITY: the floor of artifact search (skills, subagents)
+	ArtifactContentChecks     string  // ARTIFACT_CONTENT_CHECKS: "warn" (findings are shown) | "block" (a high finding refuses a version)
 	LogLevel                  string
 }
 
@@ -173,6 +174,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.EmbedIndexConcurrency = intVar(set, "EMBED_INDEX_CONCURRENCY", 1, 1, max(1, cfg.EmbedConcurrency-1), &c)
 	cfg.SearchMinSimilarity = floatVar(set, "SEARCH_MIN_SIMILARITY", defaultSearchMinSimilarity, 0, 1, &c)
 	cfg.SearchSkillsMinSimilarity = floatVar(set, "SEARCH_SKILLS_MIN_SIMILARITY", defaultSearchSkillsMinSimilarity, 0, 1, &c)
+	cfg.ArtifactContentChecks = enumVar(set, "ARTIFACT_CONTENT_CHECKS", "warn", []string{"warn", "block"}, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
 
 	if len(c.list) > 0 {

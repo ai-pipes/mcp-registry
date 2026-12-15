@@ -61,6 +61,19 @@ describe('<FileDiffList>', () => {
     expect(screen.queryByText(strings.diff.noChanges)).toBeNull();
   });
 
+  it('shows hidden characters of lines and paths as code points', () => {
+    const hidden = '@@ -0,0 +1,1 @@\n+run \u202Ethis\u200B\n';
+    const { container } = renderWithApp(
+      <FileDiffList diffs={[{ path: 'a\u200Bb.md', status: 'added', patch: hidden }]} />,
+    );
+    expect([...container.querySelectorAll('mark')].map((m) => m.textContent)).toEqual([
+      'U+200B',
+      'U+202E',
+      'U+200B',
+    ]);
+    expect(rows(container)).toEqual([['', '1', '+', 'run U+202EthisU+200B']]);
+  });
+
   it('says so when no file changed', () => {
     renderWithApp(<FileDiffList diffs={[{ path: 'a.md', status: 'unchanged', patch: null }]} />);
     expect(screen.getByText(strings.diff.noChanges)).toBeTruthy();

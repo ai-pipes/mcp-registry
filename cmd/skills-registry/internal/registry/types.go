@@ -76,6 +76,24 @@ func (v Version) Manifest() map[string]string {
 	return m
 }
 
+// Checks is the outcome of a version's content checks (ContentChecks): how many findings there are
+// and the first of them, high ones first.
+type Checks struct {
+	High     int       `json:"high"`
+	Warnings int       `json:"warnings"`
+	Findings []Finding `json:"findings"`
+}
+
+// Finding is one thing the content checks found (ContentFinding); Line is nil when the file's name
+// is meant.
+type Finding struct {
+	Rule        string `json:"rule"`
+	Severity    string `json:"severity"`
+	Path        string `json:"path"`
+	Line        *int   `json:"line"`
+	Description string `json:"description"`
+}
+
 // Entry is the kind's entry file (SKILL.md, SUBAGENT.md) of the current version.
 type Entry struct {
 	Path    string `json:"path"`

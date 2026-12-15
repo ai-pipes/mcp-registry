@@ -1,4 +1,10 @@
-import type { ArtifactKind, ArtifactView, ManifestFile, VersionView } from '@mcp/contracts';
+import type {
+  ArtifactKind,
+  ArtifactView,
+  ContentChecks,
+  ManifestFile,
+  VersionView,
+} from '@mcp/contracts';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useCreateArtifact, usePublishVersion } from '@/api/artifactMutations.ts';
@@ -42,8 +48,23 @@ export function fieldOf(
   return null;
 }
 
-/** The toast after a save: a pending version (review folder) never shows a number. */
-export function savedMessage(version: VersionView, isNew: boolean, created: string): string {
+/**
+ * The toast after a save: a pending version (review folder) never shows a number; what the content
+ * checks found follows.
+ */
+export function savedMessage(
+  version: VersionView,
+  isNew: boolean,
+  created: string,
+  checks?: ContentChecks,
+): string {
+  const saved = outcome(version, isNew, created);
+  if (checks === undefined || checks.high + checks.warnings === 0) return saved;
+  const found = strings.checks.found(strings.checks.summary(checks.high, checks.warnings));
+  return `${saved}. ${found}`;
+}
+
+function outcome(version: VersionView, isNew: boolean, created: string): string {
   if (version.state === 'published' && version.number !== null) {
     return isNew ? created : t.saved(version.number);
   }
@@ -114,7 +135,7 @@ export function useArtifactSave({
             buildUpload({ ...(base === undefined ? {} : { baseVersion: base }), message, files }),
           );
       drafts.finish();
-      notify.success(savedMessage(result.version, isNew, created));
+      notify.success(savedMessage(result.version, isNew, created, result.checks));
       await navigate(artifactUrl(kind, result.slug));
     } catch (e) {
       if (isApiError(e) && e.status === 401) return; // the sign-in page shows in place

@@ -238,5 +238,6 @@ func updateCmd(ctx context.Context, args []string, env *Env) (int, error) {
 		_, _ = fmt.Fprintf(env.Stdout, "submitted %s v%d → pending review from %s\n", safe(slug), u.current, safe(label))
 	}
 	printChanges()
+	printChecks(env, slug, res.Checks)
 	return 0, nil
 }

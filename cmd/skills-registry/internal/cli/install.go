@@ -297,6 +297,9 @@ func (in *skillInstaller) installOne(ctx context.Context, t installTarget) (bool
 		}
 		_, _ = fmt.Fprintf(env.Stdout, "  %s %s: %s\n", verb, l.Agent, l.Path)
 	}
+	if !current {
+		warnChecks(ctx, env, in.client, registry.KindSkill, t.slug, number)
+	}
 	return true, nil
 }
 

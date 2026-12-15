@@ -1,5 +1,6 @@
 import type { ManifestFile } from '@mcp/contracts';
 import { Link } from 'react-router';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -34,7 +35,7 @@ export function FileTree({ files, selected, searchFor }: FileTreeProps) {
                 f.path === selected && 'bg-muted font-medium',
               )}
             >
-              {f.path}
+              <VisibleText text={f.path} />
             </Link>
           </li>
         ))}

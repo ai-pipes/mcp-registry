@@ -91,6 +91,35 @@ describe('ReviewPage', () => {
     expect(calls.diffs).toEqual(['?from=1&to=pending']);
   });
 
+  it('shows what the content checks found in the pending version, and a refused approval', async () => {
+    signIn('member', 'u2');
+    const refusal = 'refused by the content checks: SKILL.md:2: hidden text (tag-characters)';
+    setup(undefined, undefined, () => errorResponse(422, 'content_refused', refusal));
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/checks', ({ request }) => {
+        expect(new URL(request.url).search).toBe('?version=pending');
+        return HttpResponse.json({
+          high: 1,
+          warnings: 0,
+          findings: [
+            {
+              rule: 'tag-characters',
+              severity: 'high',
+              path: 'SKILL.md',
+              line: 2,
+              description: 'hidden text',
+            },
+          ],
+        });
+      }),
+    );
+    open();
+    expect(await screen.findByText('SKILL.md:2')).toBeTruthy();
+    await screen.findByText('Rollback');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(refusal)).toBeTruthy();
+  });
+
   it('diffs from version 0 when nothing is published', async () => {
     signIn('member', 'u2');
     const calls = setup(

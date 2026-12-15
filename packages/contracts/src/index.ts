@@ -80,6 +80,8 @@ export {
   ArtifactVersionResponse,
   ArtifactView,
   Baseline,
+  ContentChecks,
+  ContentFinding,
   CreateArtifactFields,
   CreateFolderRequest,
   DiffQuery,

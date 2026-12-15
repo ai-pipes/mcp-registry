@@ -87,6 +87,7 @@ type Service interface {
 	GetVersion(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, number int) (artifacts.VersionView, error)
 	GetFile(ctx context.Context, p artifacts.Principal, kind artifacts.Kind, slug string, version int, path string) ([]byte, artifacts.ManifestEntry, error)
 	DiffVersions(ctx context.Context, q artifacts.DiffQuery) ([]artifacts.FileDiff, error)
+	CheckVersion(ctx context.Context, q artifacts.ChecksQuery) (artifacts.CheckReport, error)
 	SearchArtifacts(ctx context.Context, q artifacts.SearchQuery) (artifacts.SearchResult, error)
 
 	PendingReviews(ctx context.Context, p artifacts.Principal) ([]artifacts.ReviewItem, error)
@@ -140,6 +141,7 @@ func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/versions/{number}", Handler: fn(h.version)},
 		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/file", Handler: fn(h.file)},
 		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/diff", Handler: fn(h.diff)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/checks", Handler: fn(h.checks)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/restore", Handler: fn(h.restore)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/archive", Handler: fn(h.archive)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/unarchive", Handler: fn(h.unarchive)},

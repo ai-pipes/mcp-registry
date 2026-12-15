@@ -133,11 +133,13 @@ type PublishInput struct {
 }
 
 // VersionResponse is the answer to a create or a publish (ArtifactVersionResponse): the version
-// is published, or pending in a folder that requires review.
+// is published, or pending in a folder that requires review. Checks is nil from a registry without
+// content checks.
 type VersionResponse struct {
 	Kind    Kind    `json:"kind"`
 	Slug    string  `json:"slug"`
 	Version Version `json:"version"`
+	Checks  *Checks `json:"checks"`
 }
 
 func artifactPath(kind Kind, slug string) string {
@@ -174,6 +176,21 @@ func (c *Client) Publish(ctx context.Context, kind Kind, slug string, in Publish
 func (c *Client) Version(ctx context.Context, kind Kind, slug string, n int) (*Version, error) {
 	var out *Version
 	err := c.getJSON(ctx, artifactPath(kind, slug)+"/versions/"+strconv.Itoa(n), &out)
+	var e *Error
+	if errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err == nil && out == nil {
+		return nil, c.badResponse(http.StatusOK)
+	}
+	return out, err
+}
+
+// Checks is GET /api/artifacts/{kind}/{slug}/checks?version=<n>: the content checks of a published
+// version; nil, nil from a registry without them (404).
+func (c *Client) Checks(ctx context.Context, kind Kind, slug string, n int) (*Checks, error) {
+	var out *Checks
+	err := c.getJSON(ctx, artifactPath(kind, slug)+"/checks?version="+strconv.Itoa(n), &out)
 	var e *Error
 	if errors.As(err, &e) && e.Status == http.StatusNotFound {
 		return nil, nil

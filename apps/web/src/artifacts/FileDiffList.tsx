@@ -1,4 +1,5 @@
 import type { FileDiff } from '@mcp/contracts';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -32,7 +33,9 @@ function Patch({ patch }: { patch: string }) {
                 {l.newNo}
               </span>
               <span className="w-4 shrink-0 text-center select-none">{MARK[l.kind]}</span>
-              <span>{l.text}</span>
+              <span>
+                <VisibleText text={l.text} />
+              </span>
             </div>
           ))}
         </div>
@@ -63,7 +66,9 @@ export function FileDiffList({ diffs }: { diffs: FileDiff[] }) {
       {changed.map((d) => (
         <section key={d.path} aria-label={d.path} className="overflow-hidden rounded-lg border">
           <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
-            <h2 className="truncate font-mono text-sm font-medium">{d.path}</h2>
+            <h2 className="truncate font-mono text-sm font-medium">
+              <VisibleText text={d.path} />
+            </h2>
             <Badge variant={d.status === 'removed' ? 'destructive' : 'secondary'}>
               {strings.diff.status[d.status]}
             </Badge>

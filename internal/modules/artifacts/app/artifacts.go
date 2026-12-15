@@ -128,6 +128,13 @@ func CreateArtifact(ctx context.Context, deps Deps, cmd CreateArtifactCommand) (
 	if taken != nil {
 		return VersionView{}, alreadyExists(a)
 	}
+	report, err := checkSubmitted(ctx, deps, cmd.Kind, content, blobs)
+	if err != nil {
+		return VersionView{}, err
+	}
+	if err := report.Refusal(deps.ContentChecks); err != nil {
+		return VersionView{}, err
+	}
 	v := firstVersion(a)
 	eff := kernel.Effects{Events: a.PullEvents(), Audit: []kernel.AuditEntry{auditOf(cmd.Principal, "artifact.create", targetOf(a), versionAudit(v))}}
 	if err := deps.Artifacts.Create(ctx, a, blobs, eff); err != nil {
@@ -136,7 +143,9 @@ func CreateArtifact(ctx context.Context, deps Deps, cmd CreateArtifactCommand) (
 		}
 		return VersionView{}, err
 	}
-	return toVersionView(*v), nil
+	view := toVersionView(*v)
+	view.Checks = &report
+	return view, nil
 }
 
 // alreadyExists names the kind and slug only: the folder of the other artifact may be hidden.
@@ -193,6 +202,13 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 	if err != nil {
 		return VersionView{}, err
 	}
+	report, err := checkSubmitted(ctx, deps, cmd.Kind, content, blobs)
+	if err != nil {
+		return VersionView{}, err
+	}
+	if err := report.Refusal(deps.ContentChecks); err != nil {
+		return VersionView{}, err
+	}
 	action := "artifact.publish"
 	if v.State == domain.StatePending {
 		action = "artifact.submit"
@@ -200,7 +216,9 @@ func SubmitVersion(ctx context.Context, deps Deps, cmd SubmitVersionCommand) (Ve
 	if err := writeChange(ctx, deps, cmd.Principal, a, blobs, action, versionAudit(v)); err != nil {
 		return VersionView{}, err
 	}
-	return toVersionView(*v), nil
+	view := toVersionView(*v)
+	view.Checks = &report
+	return view, nil
 }
 
 // keptFiles reads the kept paths of published version base as files of the submission: at most
@@ -268,6 +286,9 @@ func RestoreVersion(ctx context.Context, deps Deps, cmd RestoreVersionCommand) (
 		Review: f.Policy().NeedsReview(), Now: deps.Clock.Now(),
 	})
 	if err != nil {
+		return VersionView{}, err
+	}
+	if err := refuseStored(ctx, deps, cmd.Kind, v); err != nil {
 		return VersionView{}, err
 	}
 	if err := writeChange(ctx, deps, cmd.Principal, a, nil, "artifact.restore", versionAudit(v)); err != nil {

@@ -23,7 +23,11 @@ func ApproveVersion(ctx context.Context, deps Deps, cmd ReviewCommand) (VersionV
 		if isPendingAuthor(a, cmd) && cmd.Role != identity.RoleAdmin {
 			return nil, kernel.NewDomainError(domain.CodeForbidden, "you cannot approve your own version")
 		}
-		return a.Approve(rp)
+		v, err := a.Approve(rp)
+		if err != nil {
+			return nil, err
+		}
+		return v, refuseStored(ctx, deps, cmd.Kind, v)
 	})
 }
 

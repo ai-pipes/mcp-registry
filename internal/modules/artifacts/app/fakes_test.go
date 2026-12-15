@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -586,7 +587,7 @@ func newEnv() *env {
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
-		Search: e.search, Imports: e.artifacts,
+		Search: e.search, Imports: e.artifacts, Checks: app.NewCheckRuns(),
 	}
 	return e
 }
@@ -627,10 +628,11 @@ func (e *env) addSkill(t *testing.T, slug string, f *domain.Folder) *domain.Arti
 	t.Helper()
 	spec, _ := domain.SpecFor(domain.KindSkill)
 	md := "---\nname: " + slug + "\ndescription: d\n---\nbody"
-	content, _, err := app.BuildContent(e.deps, spec, []app.FileInput{{Path: "SKILL.md", Bytes: []byte(md)}}, "u", nil)
+	content, blobs, err := app.BuildContent(e.deps, spec, []app.FileInput{{Path: "SKILL.md", Bytes: []byte(md)}}, "u", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	maps.Copy(e.artifacts.blobs.byHash, blobs)
 	a, err := domain.NewArtifact(domain.NewArtifactParams{
 		ID: "a-" + slug, VersionID: "v-" + slug, Kind: domain.KindSkill, Slug: slug, FolderID: f.ID(), Content: content, Now: t0,
 	})
