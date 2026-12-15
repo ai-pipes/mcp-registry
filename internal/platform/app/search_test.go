@@ -636,25 +636,30 @@ func TestTheEmbedderCloserReturnsWhatCloseReturns(t *testing.T) {
 	}
 }
 
-// SEARCH_MIN_SIMILARITY reaches the vector query through the wiring.
-func TestTheSimilarityFloorOfTheConfigurationReachesTheVectorQuery(t *testing.T) {
-	for _, floor := range []float64{0.83, 0.42} {
+// SEARCH_MIN_SIMILARITY reaches the tool vector query and SEARCH_SKILLS_MIN_SIMILARITY the artifact
+// vector query through the wiring, each its own.
+func TestTheSimilarityFloorsOfTheConfigurationReachTheirVectorQueries(t *testing.T) {
+	for _, c := range []struct{ tools, skills float64 }{{0.83, 0.80}, {0.42, 0.9}} {
 		idx := &floorIndex{fakeIndex: newFakeIndex()}
 		rt := searchRuntime(&logBuf{})
-		rt.Config.SearchMinSimilarity = floor
+		rt.Config.SearchMinSimilarity, rt.Config.SearchSkillsMinSimilarity = c.tools, c.skills
 		w := searchWiringOver(rt, idx, embedderHandle{Embedder: &fakeEmbedder{ready: true}}, fakeTools{}, fakeArtifacts{})
 		if _, err := w.service.SearchTools(context.Background(), "create issue", 5, []string{"gitea"}); err != nil {
 			t.Fatal(err)
 		}
-		if len(idx.floors) != 1 || idx.floors[0] != floor {
-			t.Fatalf("floor %v reached the query as %v", floor, idx.floors)
+		f := search.ArtifactFilter{Kinds: []string{"skill", "subagent"}, FolderIDs: []string{"00000000-0000-0000-0000-000000000001"}}
+		if _, err := w.service.SearchArtifacts(context.Background(), "deploy", 5, f); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(idx.floors, []float64{c.tools}) || !slices.Equal(idx.artFloors, []float64{c.skills}) {
+			t.Fatalf("floors %v/%v reached the queries as tools %v, artifacts %v", c.tools, c.skills, idx.floors, idx.artFloors)
 		}
 	}
 }
 
 type floorIndex struct {
 	*fakeIndex
-	floors []float64
+	floors, artFloors []float64
 }
 
 func (i *floorIndex) FTSCandidates(context.Context, string, int, []string) ([]search.Candidate, error) {
@@ -663,6 +668,15 @@ func (i *floorIndex) FTSCandidates(context.Context, string, int, []string) ([]se
 
 func (i *floorIndex) VectorCandidates(_ context.Context, _ []float32, _ int, floor float64, _ []string) ([]search.Candidate, error) {
 	i.floors = append(i.floors, floor)
+	return []search.Candidate{}, nil
+}
+
+func (i *floorIndex) ArtifactFTSCandidates(context.Context, string, int, search.ArtifactFilter) ([]search.Candidate, error) {
+	return []search.Candidate{}, nil
+}
+
+func (i *floorIndex) ArtifactVectorCandidates(_ context.Context, _ []float32, _ int, floor float64, _ search.ArtifactFilter) ([]search.Candidate, error) {
+	i.artFloors = append(i.artFloors, floor)
 	return []search.Candidate{}, nil
 }
 

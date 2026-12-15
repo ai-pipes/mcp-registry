@@ -110,7 +110,8 @@ func remoteEmbedder(f *fakeEmbeddingServer) func(*config.Config) {
 	return func(c *config.Config) {
 		catalogConfig(c)
 		c.Embedder, c.EmbedderURL, c.EmbedderModel = "openai-compatible", f.srv.URL+"/v1", "compat-model"
-		c.SearchMinSimilarity = 0.1
+		// The fake's vectors are a bag of words: both floors let one shared word through.
+		c.SearchMinSimilarity, c.SearchSkillsMinSimilarity = 0.1, 0.1
 	}
 }
 

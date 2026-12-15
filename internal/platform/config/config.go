@@ -31,6 +31,9 @@ const (
 	maxEmbedConcurrency        = 16
 	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
+	// DefaultSearchSkillsMinSimilarity is the floor of artifact search (skills and subagents), the
+	// skills-registry server's (see CLAUDE.md, "Search threshold").
+	defaultSearchSkillsMinSimilarity = 0.80
 	// A year: a longer synchronisation period is a typo.
 	maxSyncIntervalHours  = 24 * 365
 	maxAuditRetentionDays = 36500
@@ -47,51 +50,52 @@ type OIDCClient struct {
 
 // Config is the validated configuration.
 type Config struct {
-	Port                     int
-	MetricsPort              int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
-	DatabaseURL              Secret // may carry a password
-	DatabasePassword         Secret // from PGPASSWORD_FILE; the zero value when unset
-	DBPoolMax                int32
-	DBStatementTimeoutMS     int // 0: no limit
-	PublicURL                string
-	AllowedHosts             []string
-	TrustProxy               bool
-	TrustProxyHops           int
-	CookieSecure             bool
-	SessionIdleHours         int         // a session unused this long ends (default 12)
-	SessionMaxDays           int         // a session ends this long after sign-in, however active (default 30)
-	SecretsKey               SecretBytes // 32 bytes
-	SecretsKeyOld            SecretBytes // the zero value when unset
-	OIDC                     *OIDCClient
-	OIDCLoginGroup           string
-	OIDCAdminGroup           string
-	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
-	OIDCScopes               string
-	OIDCGroupsClaim          string
-	OIDCSubjectClaim         string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
-	LoginLinks               string // "auto" | "off"
-	MCPOAuth                 string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
-	MCPOAuthCIMD             string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
-	AllowEEDowngrade         bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
-	OAuthMaxSessionDays      int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
-	SyncIntervalHours        int
-	SyncMaxTools             int
-	CallLogRetentionDays     int
-	AuditRetentionDays       int // 0: the audit log is kept for good
-	UpstreamMaxResponseBytes int
-	UpstreamDenyPrivate      bool
-	UpstreamWatch            bool // UPSTREAM_WATCH: on (default) | off; the leader follows tools.listChanged upstreams
-	MCPMaxBodyBytes          int
-	MCPMaxConcurrentPerUser  int    // a person's call_tool calls in flight; 0 = no cap
-	APITokenMaxDays          int    // the longest (and default) lifetime of a new API token, in days
-	Embedder                 string // "local" | "openai-compatible"
-	EmbedderURL              string
-	EmbedderModel            string
-	ModelDir                 string
-	EmbedConcurrency         int // EMBED_CONCURRENCY: texts embedded at once (1-16); default min(GOMAXPROCS, 4)
-	EmbedIndexConcurrency    int // EMBED_INDEX_CONCURRENCY: of them, documents being indexed (1..max(1, EMBED_CONCURRENCY-1)); default 1
-	SearchMinSimilarity      float64
-	LogLevel                 string
+	Port                      int
+	MetricsPort               int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
+	DatabaseURL               Secret // may carry a password
+	DatabasePassword          Secret // from PGPASSWORD_FILE; the zero value when unset
+	DBPoolMax                 int32
+	DBStatementTimeoutMS      int // 0: no limit
+	PublicURL                 string
+	AllowedHosts              []string
+	TrustProxy                bool
+	TrustProxyHops            int
+	CookieSecure              bool
+	SessionIdleHours          int         // a session unused this long ends (default 12)
+	SessionMaxDays            int         // a session ends this long after sign-in, however active (default 30)
+	SecretsKey                SecretBytes // 32 bytes
+	SecretsKeyOld             SecretBytes // the zero value when unset
+	OIDC                      *OIDCClient
+	OIDCLoginGroup            string
+	OIDCAdminGroup            string
+	OIDCMaxLoginAgeDays       int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
+	OIDCScopes                string
+	OIDCGroupsClaim           string
+	OIDCSubjectClaim          string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
+	LoginLinks                string // "auto" | "off"
+	MCPOAuth                  string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD              string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
+	AllowEEDowngrade          bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
+	OAuthMaxSessionDays       int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
+	SyncIntervalHours         int
+	SyncMaxTools              int
+	CallLogRetentionDays      int
+	AuditRetentionDays        int // 0: the audit log is kept for good
+	UpstreamMaxResponseBytes  int
+	UpstreamDenyPrivate       bool
+	UpstreamWatch             bool // UPSTREAM_WATCH: on (default) | off; the leader follows tools.listChanged upstreams
+	MCPMaxBodyBytes           int
+	MCPMaxConcurrentPerUser   int    // a person's call_tool calls in flight; 0 = no cap
+	APITokenMaxDays           int    // the longest (and default) lifetime of a new API token, in days
+	Embedder                  string // "local" | "openai-compatible"
+	EmbedderURL               string
+	EmbedderModel             string
+	ModelDir                  string
+	EmbedConcurrency          int     // EMBED_CONCURRENCY: texts embedded at once (1-16); default min(GOMAXPROCS, 4)
+	EmbedIndexConcurrency     int     // EMBED_INDEX_CONCURRENCY: of them, documents being indexed (1..max(1, EMBED_CONCURRENCY-1)); default 1
+	SearchMinSimilarity       float64 // SEARCH_MIN_SIMILARITY: the floor of tool search
+	SearchSkillsMinSimilarity float64 // SEARCH_SKILLS_MIN_SIMILARITY: the floor of artifact search (skills, subagents)
+	LogLevel                  string
 }
 
 var (
@@ -168,6 +172,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	// Indexing may take all slots but one, so a search always finds one free; one slot is shared.
 	cfg.EmbedIndexConcurrency = intVar(set, "EMBED_INDEX_CONCURRENCY", 1, 1, max(1, cfg.EmbedConcurrency-1), &c)
 	cfg.SearchMinSimilarity = floatVar(set, "SEARCH_MIN_SIMILARITY", defaultSearchMinSimilarity, 0, 1, &c)
+	cfg.SearchSkillsMinSimilarity = floatVar(set, "SEARCH_SKILLS_MIN_SIMILARITY", defaultSearchSkillsMinSimilarity, 0, 1, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
 
 	if len(c.list) > 0 {
