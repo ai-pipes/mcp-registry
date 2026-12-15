@@ -34,7 +34,7 @@ type CheckRuns struct {
 }
 
 type checkedContent struct {
-	key    string
+	digest string // contentKey
 	report domain.CheckReport
 }
 
@@ -134,10 +134,10 @@ func (c *CheckRuns) remember(key string, report domain.CheckReport) {
 	if _, ok := c.reports[key]; ok {
 		return // a run that was given up finished after its successor
 	}
-	c.reports[key] = c.recent.PushFront(checkedContent{key: key, report: report})
+	c.reports[key] = c.recent.PushFront(checkedContent{digest: key, report: report})
 	if c.recent.Len() > maxRememberedChecks {
 		oldest := c.recent.Remove(c.recent.Back()).(checkedContent)
-		delete(c.reports, oldest.key)
+		delete(c.reports, oldest.digest)
 	}
 }
 
