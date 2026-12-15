@@ -46,7 +46,7 @@ export function fileUrl(kind: ArtifactKind, slug: string, path: string, version?
 export const diffPath = (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
   `${artifactPath(kind, slug)}/diff?from=${from}&to=${to}`;
 
-export const checksPath = (kind: ArtifactKind, slug: string, version: number | 'pending') =>
+const checksPath = (kind: ArtifactKind, slug: string, version: number | 'pending') =>
   `${artifactPath(kind, slug)}/checks?version=${version}`;
 
 /** The list URL with only the non-empty params; `q` is trimmed. */
