@@ -158,8 +158,16 @@ func (g *hiddenGroup) describe(rule string) string {
 	return fmt.Sprintf("%s: %s (%d on the line)", what, list, g.count)
 }
 
+// hiddenReport takes a finding of scanHidden.
+type hiddenReport func(line int, rule string, s CheckSeverity, description string)
+
 // scanHidden reports hidden characters, one finding per line and rule.
-func scanHidden(text string, report func(line int, rule string, s CheckSeverity, description string)) {
+func scanHidden(text string, report hiddenReport) {
+	scanHiddenLines(text, func(string) bool { return true }, report)
+}
+
+// scanHiddenLines is scanHidden over the lines that keep accepts.
+func scanHiddenLines(text string, keep func(line string) bool, report hiddenReport) {
 	line, start := 1, 0
 	for start <= len(text) {
 		end := strings.IndexByte(text[start:], '\n')
@@ -168,7 +176,7 @@ func scanHidden(text string, report func(line int, rule string, s CheckSeverity,
 		} else {
 			end += start
 		}
-		if l := strings.TrimSuffix(text[start:end], "\r"); suspicious(l) {
+		if l := strings.TrimSuffix(text[start:end], "\r"); suspicious(l) && keep(l) {
 			found := hiddenOn(l, start == 0)
 			for _, rule := range []string{RuleTagCharacters, RuleBidiControl, RuleZeroWidth, RuleInvisible} {
 				if g := found[rule]; g != nil {

@@ -106,47 +106,73 @@ func NewContentChecker() *ContentChecker { return &ContentChecker{kept: map[stri
 // File checks one text file and its path. It stops between two rules once ctx is done and returns
 // its error; the report is then incomplete.
 func (c *ContentChecker) File(ctx context.Context, path, text string) error {
-	return c.file(ctx, path, text, true)
+	return c.file(ctx, path, text, func(report hiddenReport) { scanHidden(text, report) })
 }
 
 // BinaryFile checks a file whose content is not text, as File does: one NUL or one invalid byte is
-// enough to count as binary, and a shell or an agent still reads the rest. NULs are left out, so
-// ASCII written as UTF-16 is read too. Hidden characters are looked for only where the content is
-// mostly text: in compressed data the same bytes come up by chance.
+// enough to count as binary, and a shell or an agent still reads the rest. Hidden characters are
+// looked for only on the lines that are mostly text: in compressed data the same bytes come up by
+// chance.
 func (c *ContentChecker) BinaryFile(ctx context.Context, path, content string) error {
-	hidden := mostlyText(content)
-	return c.file(ctx, path, strings.ToValidUTF8(strings.ReplaceAll(content, "\x00", ""), "\uFFFD"), hidden)
+	text := strings.ToValidUTF8(content, "\uFFFD")
+	return c.file(ctx, path, text, func(report hiddenReport) {
+		scanHiddenLines(strings.Map(binaryRune, text), mostlyText, report)
+	})
 }
 
-// mostlyText reports whether fewer than one character in ten is an invalid byte or a control
-// character. NULs do not count.
-func mostlyText(content string) bool {
-	junk, total := 0, 0
-	for i, r := range content {
-		switch {
-		case r == 0:
-			continue
-		case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == utf8.RuneError && content[i] != 0xEF:
-			junk++
-		}
-		total++
+// binaryRune prepares binary content for the search for hidden characters: control characters are
+// ordinary data there, so they count as invalid bytes do; NULs and carriage returns are left out.
+func binaryRune(r rune) rune {
+	switch {
+	case r == 0 || r == '\r':
+		return -1
+	case r < 0x20 && r != '\t' && r != '\n', r >= 0x7F && r < 0xA0:
+		return utf8.RuneError
 	}
-	return junk*10 < total
+	return r
 }
 
-func (c *ContentChecker) file(ctx context.Context, path, text string, hidden bool) error {
+// mostlyText reports whether fewer than one character in ten stands for binary data.
+func mostlyText(line string) bool {
+	return strings.Count(line, "\uFFFD")*10 < utf8.RuneCountInString(line)
+}
+
+func (c *ContentChecker) file(ctx context.Context, path, text string, hidden func(hiddenReport)) error {
 	scanHidden(path, func(_ int, rule string, s CheckSeverity, d string) {
 		c.add(path, 0, rule, s, "the file name has "+d)
 	})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hidden(func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
+	if !strings.Contains(text, "\x00") {
+		return scanText(ctx, path, text, func(f CheckFinding) { c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description) })
+	}
+	// A shell drops NULs, and ASCII in UTF-16 has one after every letter; elsewhere they end a word.
+	// Both readings are checked, and what both find is reported once.
+	seen := map[CheckFinding]struct{}{}
+	err := scanText(ctx, path, strings.ReplaceAll(text, "\x00", ""), func(f CheckFinding) {
+		seen[f] = struct{}{}
+		c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
+	})
+	if err != nil {
+		return err
+	}
+	return scanText(ctx, path, strings.ReplaceAll(text, "\x00", " "), func(f CheckFinding) {
+		if _, ok := seen[f]; !ok {
+			c.add(f.Path, f.Line, f.Rule, f.Severity, f.Description)
+		}
+	})
+}
+
+// scanText runs the rules about what a text says.
+func scanText(ctx context.Context, path, text string, report func(CheckFinding)) error {
 	lower := asciiLower(text)
 	lineAt := lineCounter(text)
-	add := func(offset int, rule string, s CheckSeverity, d string) { c.add(path, lineAt(offset), rule, s, d) }
+	add := func(offset int, rule string, s CheckSeverity, d string) {
+		report(CheckFinding{Rule: rule, Severity: s, Path: path, Line: lineAt(offset), Description: d})
+	}
 	rules := []func(){
-		func() {
-			if hidden {
-				scanHidden(text, func(line int, rule string, s CheckSeverity, d string) { c.add(path, line, rule, s, d) })
-			}
-		},
 		func() { scanSecrets(text, lower, add) },
 		func() { scanCommands(lower, add) },
 		func() { scanPhrases(lower, add) },
