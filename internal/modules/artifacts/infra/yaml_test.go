@@ -149,3 +149,22 @@ func TestAClaudeCodeAgentFileParses(t *testing.T) {
 		t.Fatalf("stored SUBAGENT.md = %q, want the file as written", blobs[e.SHA256])
 	}
 }
+
+// TestYAMLDecoderStopsALongStringRepeatedByAliases: few nodes, but gigabytes once every alias is
+// written out, which is what storing and checking the frontmatter would do.
+func TestYAMLDecoderStopsALongStringRepeatedByAliases(t *testing.T) {
+	long := strings.Repeat("x", 900_000)
+	for name, doc := range map[string]string{
+		"values":          "a: &a " + long + "\nb: [" + strings.TrimSuffix(strings.Repeat("*a, ", 5000), ", ") + "]\n",
+		"keys":            "a: &a {? " + long + " : 1}\nb: [" + strings.TrimSuffix(strings.Repeat("*a, ", 4000), ", ") + "]\n",
+		"aliases as keys": "a: &a " + long + "\nb: [" + strings.TrimSuffix(strings.Repeat("{*a : 1}, ", 3000), ", ") + "]\n",
+	} {
+		_, err := infra.YAMLDecoder{}.Decode(doc)
+		if err == nil || err.Error() != "line 1: too much text" {
+			t.Errorf("%s: got %v, want line 1: too much text", name, err)
+		}
+	}
+	if _, err := (infra.YAMLDecoder{}).Decode("a: &a " + long + "\nb: *a\n"); err != nil {
+		t.Errorf("a long value used twice: %v", err)
+	}
+}

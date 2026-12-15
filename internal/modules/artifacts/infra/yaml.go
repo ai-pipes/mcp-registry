@@ -12,6 +12,27 @@ import (
 // of nested aliases (billion laughs) is refused instead of expanded.
 const maxYAMLNodes = 10_000
 
+// maxYAMLBytes bounds the text of the decoded keys and values, aliases written out: a long string
+// repeated by aliases is few nodes but a lot of text. No file within the upload limit (1 MiB)
+// reaches it without aliases.
+const maxYAMLBytes = 4 << 20
+
+// budget is what is left of both limits while a document is decoded.
+type budget struct{ nodes, bytes int }
+
+// spend takes one node with its text off the budget.
+func (b *budget) spend(n *yaml.Node) error {
+	if b.nodes--; b.nodes < 0 {
+		return lineError(n, "too many nodes")
+	}
+	if n.Kind == yaml.ScalarNode {
+		if b.bytes -= len(n.Value); b.bytes < 0 {
+			return lineError(n, "too much text")
+		}
+	}
+	return nil
+}
+
 var libraryLine = regexp.MustCompile(`line (\d+)`)
 
 // YAMLDecoder implements app.FrontmatterDecoder. It decodes through yaml.Node: timestamps stay
@@ -36,8 +57,7 @@ func (YAMLDecoder) Decode(text string) (map[string]any, error) {
 		}
 		root = root.Content[0]
 	}
-	budget := maxYAMLNodes
-	v, err := convert(root, &budget)
+	v, err := convert(root, &budget{nodes: maxYAMLNodes, bytes: maxYAMLBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -60,17 +80,17 @@ func lineError(n *yaml.Node, msg string) error {
 	return fmt.Errorf("line %d: %s", n.Line, msg)
 }
 
-func convert(n *yaml.Node, budget *int) (any, error) {
-	if *budget--; *budget < 0 {
-		return nil, lineError(n, "too many nodes")
+func convert(n *yaml.Node, left *budget) (any, error) {
+	if err := left.spend(n); err != nil {
+		return nil, err
 	}
 	switch n.Kind {
 	case yaml.AliasNode:
-		return convert(n.Alias, budget)
+		return convert(n.Alias, left)
 	case yaml.SequenceNode:
 		out := make([]any, 0, len(n.Content))
 		for _, c := range n.Content {
-			v, err := convert(c, budget)
+			v, err := convert(c, left)
 			if err != nil {
 				return nil, err
 			}
@@ -78,7 +98,7 @@ func convert(n *yaml.Node, budget *int) (any, error) {
 		}
 		return out, nil
 	case yaml.MappingNode:
-		return convertMapping(n, budget)
+		return convertMapping(n, left)
 	case yaml.ScalarNode:
 		return convertScalar(n)
 	default:
@@ -86,15 +106,15 @@ func convert(n *yaml.Node, budget *int) (any, error) {
 	}
 }
 
-func convertMapping(n *yaml.Node, budget *int) (any, error) {
+func convertMapping(n *yaml.Node, left *budget) (any, error) {
 	out := make(map[string]any, len(n.Content)/2)
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key := n.Content[i]
-		if *budget--; *budget < 0 {
-			return nil, lineError(key, "too many nodes")
-		}
 		for key.Kind == yaml.AliasNode {
 			key = key.Alias
+		}
+		if err := left.spend(key); err != nil {
+			return nil, err
 		}
 		if key.Kind != yaml.ScalarNode || key.ShortTag() != "!!str" {
 			return nil, lineError(n.Content[i], "keys must be strings")
@@ -102,7 +122,7 @@ func convertMapping(n *yaml.Node, budget *int) (any, error) {
 		if _, dup := out[key.Value]; dup {
 			return nil, lineError(n.Content[i], "duplicate key")
 		}
-		v, err := convert(n.Content[i+1], budget)
+		v, err := convert(n.Content[i+1], left)
 		if err != nil {
 			return nil, err
 		}
