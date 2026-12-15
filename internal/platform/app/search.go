@@ -87,6 +87,7 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 		service: search.New(search.Deps{
 			Index: index, Embedder: emb.Embedder, Tools: tools, Artifacts: arts,
 			Clock: rt.Clock, Logger: rt.Logger, MinSimilarity: rt.Config.SearchMinSimilarity,
+			SkillsMinSimilarity: rt.Config.SearchSkillsMinSimilarity,
 			// No more documents at once than the embedder lets passages run.
 			Parallelism: rt.Config.EmbedIndexConcurrency,
 		}),

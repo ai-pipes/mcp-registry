@@ -298,7 +298,7 @@ func TestSearchArtifactsFiltersBothHalves(t *testing.T) {
 			t.Fatalf("filter = %+v, want %+v", got, f)
 		}
 	}
-	if w.idx.lastFloor != 0.5 || w.idx.lastLimit != domain.Candidates {
+	if w.idx.lastFloor != 0.4 || w.idx.lastLimit != domain.Candidates {
 		t.Fatalf("floor %v, limit %d", w.idx.lastFloor, w.idx.lastLimit)
 	}
 
@@ -317,6 +317,37 @@ func TestSearchArtifactsFiltersBothHalves(t *testing.T) {
 	}
 	if got := w.j.all()[before:]; len(got) != 0 {
 		t.Fatalf("calls without a query: %v", got)
+	}
+}
+
+// Artifact search has its own floor (SEARCH_SKILLS_MIN_SIMILARITY), tool search keeps MinSimilarity
+// (SEARCH_MIN_SIMILARITY): each vector query receives its own, whatever the other is.
+func TestSearchArtifactsAndSearchToolsEachPassTheirOwnFloor(t *testing.T) {
+	w := newWorld(t)
+	w.cat.put("gitea", map[string]string{"deploy": "deploy a service"})
+	if _, err := app.ReindexAll(ctx, w.d); err != nil {
+		t.Fatal(err)
+	}
+	w.art.put(artA, "deploy", "d", "body")
+	if err := app.IndexArtifact(ctx, w.d, artA); err != nil {
+		t.Fatal(err)
+	}
+	f := domain.ArtifactFilter{Kinds: []string{"skill", "subagent"}, FolderIDs: []string{"f1"}}
+	for _, c := range []struct{ tools, skills float64 }{{0.83, 0.80}, {0.2, 0.9}, {0.6, 0.6}} {
+		d := w.d
+		d.MinSimilarity, d.SkillsMinSimilarity = c.tools, c.skills
+		if _, err := app.SearchArtifacts(ctx, d, "deploy", 5, f); err != nil {
+			t.Fatal(err)
+		}
+		if w.idx.lastFloor != c.skills {
+			t.Fatalf("artifact search got floor %v, want the skills floor %v", w.idx.lastFloor, c.skills)
+		}
+		if _, err := app.SearchTools(ctx, d, "deploy", 5, []string{"gitea"}); err != nil {
+			t.Fatal(err)
+		}
+		if w.idx.lastFloor != c.tools {
+			t.Fatalf("tool search got floor %v, want the tools floor %v", w.idx.lastFloor, c.tools)
+		}
 	}
 }
 
