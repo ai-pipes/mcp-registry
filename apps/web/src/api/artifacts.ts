@@ -1,5 +1,5 @@
 import {
-  ArtifactSummary,
+  ArtifactList,
   ArtifactView,
   Baseline,
   FileDiff,
@@ -7,10 +7,12 @@ import {
   ReviewItem,
   SkillSetChoices,
   SkillSetEntry,
+  MAX_ARTIFACTS_LIMIT,
   VersionView,
   type ArtifactKind,
+  type ArtifactSummary,
 } from '@mcp/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
 
@@ -20,6 +22,12 @@ export interface ArtifactListQuery {
   status?: ListStatus;
   folder?: string;
   q?: string;
+}
+
+/** Which page of a list: the `nextCursor` of the one before, and how many artifacts on it. */
+interface PageParams {
+  cursor?: string | undefined;
+  limit?: number;
 }
 
 type Sub = 'history' | 'restore' | 'archive' | 'unarchive' | 'move' | 'approve' | 'reject';
@@ -45,13 +53,19 @@ export function fileUrl(kind: ArtifactKind, slug: string, path: string, version?
 export const diffPath = (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
   `${artifactPath(kind, slug)}/diff?from=${from}&to=${to}`;
 
-/** The list URL with only the non-empty params; `q` is trimmed. */
-export function listPath(kind: ArtifactKind, q: ArtifactListQuery): string {
+/** The URL of one page of the list with only the non-empty params; `q` is trimmed. */
+export function listPath(
+  kind: ArtifactKind,
+  q: ArtifactListQuery,
+  { cursor, limit }: PageParams = {},
+): string {
   const params = new URLSearchParams();
   if (q.status) params.set('status', q.status);
   if (q.folder) params.set('folder', q.folder);
   const text = q.q?.trim();
   if (text) params.set('q', text);
+  if (limit !== undefined) params.set('limit', String(limit));
+  if (cursor !== undefined) params.set('cursor', cursor);
   const qs = params.toString();
   return qs ? `${artifactPath(kind)}?${qs}` : artifactPath(kind);
 }
@@ -59,6 +73,7 @@ export function listPath(kind: ArtifactKind, q: ArtifactListQuery): string {
 export const artifactKeys = {
   all: ['artifacts'] as const,
   list: (kind: ArtifactKind, q: ArtifactListQuery) => ['artifacts', kind, 'list', q] as const,
+  allActive: (kind: ArtifactKind) => ['artifacts', kind, 'all', 'active'] as const,
   view: (kind: ArtifactKind, slug: string) => ['artifacts', kind, slug] as const,
   version: (kind: ArtifactKind, slug: string, n: number) =>
     ['artifacts', kind, slug, 'version', n] as const,
@@ -88,10 +103,34 @@ interface Enabled {
   enabled?: boolean;
 }
 
-export const useArtifacts = (kind: ArtifactKind, q: ArtifactListQuery) =>
-  useQuery({
+/**
+ * A list read page by page, the next one on demand (`fetchNextPage`): for showing artifacts. The
+ * server applies the filters, so they cover the whole catalog. What needs every artifact uses
+ * `useAllActiveArtifacts`.
+ */
+export const useArtifactPages = (kind: ArtifactKind, q: ArtifactListQuery) =>
+  useInfiniteQuery({
     queryKey: artifactKeys.list(kind, q),
-    queryFn: () => api.get(listPath(kind, q), z.array(ArtifactSummary)),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.get(listPath(kind, q, { cursor: pageParam }), ArtifactList),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+
+/** The active artifacts from a page (the first without `cursor`) to the last. */
+async function activeFrom(kind: ArtifactKind, cursor?: string): Promise<ArtifactSummary[]> {
+  const path = listPath(kind, { status: 'active' }, { limit: MAX_ARTIFACTS_LIMIT, cursor });
+  const { artifacts, nextCursor } = await api.get(path, ArtifactList);
+  return nextCursor === undefined
+    ? artifacts
+    : [...artifacts, ...(await activeFrom(kind, nextCursor))];
+}
+
+/** Every active artifact of the kind, all pages read: for pickers that filter in the browser. */
+export const useAllActiveArtifacts = (kind: ArtifactKind, { enabled = true }: Enabled = {}) =>
+  useQuery({
+    queryKey: artifactKeys.allActive(kind),
+    enabled,
+    queryFn: () => activeFrom(kind),
   });
 
 export const useArtifact = (kind: ArtifactKind, slug: string) =>

@@ -148,6 +148,43 @@ func (r *pgArtifacts) ListByKind(ctx context.Context, kind domain.Kind) ([]*doma
 	return r.load(ctx, `a.kind = $1`, string(kind))
 }
 
+// ListPage reads the page in one statement, of each artifact only its current and (when the viewer
+// may see it) pending version row: no manifest. The order is bytewise (collate "C"), the same on
+// every database and as Go's. The current version is the stored published one, as the loaded
+// aggregate's Current would be. There is no index for this order: the sort keeps only the page
+// (about 3 ms over 6000 skills).
+func (r *pgArtifacts) ListPage(ctx context.Context, q app.ListPageQuery) ([]app.ListedArtifact, error) {
+	folderIDs := onlyUUIDs(q.FolderIDs)
+	if len(folderIDs) == 0 {
+		return []app.ListedArtifact{}, nil
+	}
+	var viewer *string // null equals no author
+	if isUUID(q.ViewerID) {
+		viewer = &q.ViewerID
+	}
+	rows, err := r.pool.Query(ctx, `select a.slug, a.folder_id::text, coalesce(c.name, p.name, ''),
+        coalesce(c.description, p.description, ''), a.status, coalesce(c.number, 0), p.id is not null, a.updated_at
+      from artifacts.artifacts a
+      left join artifacts.versions c on c.artifact_id = a.id and c.number = a.current_version and c.state = 'published'
+      left join artifacts.versions p on p.artifact_id = a.id and p.state = 'pending'
+        and (a.folder_id = any($4::uuid[]) or p.author_id = $5::uuid)
+      where a.kind = $1 and a.slug collate "C" > $2 and a.folder_id = any($3::uuid[]) and ($6 = '' or a.status = $6)
+        and (c.id is not null or p.id is not null or $7
+          or exists (select 1 from artifacts.versions w where w.artifact_id = a.id and w.author_id = $5::uuid))
+      order by a.slug collate "C" limit $8`,
+		string(q.Kind), q.After, folderIDs, onlyUUIDs(q.ReviewFolderIDs), viewer, string(q.Status), q.KnowsAll, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.ListedArtifact, error) {
+		var l app.ListedArtifact
+		var status string
+		err := row.Scan(&l.Slug, &l.FolderID, &l.Name, &l.Description, &status, &l.Version, &l.HasPending, &l.UpdatedAt)
+		l.Status, l.UpdatedAt = domain.Status(status), l.UpdatedAt.UTC()
+		return l, err
+	})
+}
+
 // onlyUUIDs keeps the ids a uuid column can hold; any other id names no row.
 func onlyUUIDs(ids []string) []string {
 	out := make([]string, 0, len(ids))

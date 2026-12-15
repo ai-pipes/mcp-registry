@@ -87,6 +87,9 @@ type memArtifacts struct {
 	authorsErr error
 	// authoredCalls is the ids each AuthoredAmong call asked about, in call order.
 	authoredCalls [][]string
+	// pages is the query of each ListPage call; listErr, when set, is what it answers.
+	pages   []app.ListPageQuery
+	listErr error
 	// imports is every Import call that stored an artifact.
 	imports []importCall
 }
@@ -200,6 +203,39 @@ func (m *memArtifacts) ListByKind(_ context.Context, k domain.Kind) ([]*domain.A
 		}
 	}
 	return copies(out), nil
+}
+
+// ListPage applies the rules of ListPageQuery to the stored aggregates, as the Postgres
+// repository's statement does (TestListPageMatchesTheLoadedAggregates compares that one with the
+// same rules).
+func (m *memArtifacts) ListPage(_ context.Context, q app.ListPageQuery) ([]app.ListedArtifact, error) {
+	m.pages = append(m.pages, q)
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	all := m.all()
+	slices.SortFunc(all, func(a, b *domain.Artifact) int { return strings.Compare(a.Slug(), b.Slug()) })
+	var out []app.ListedArtifact
+	for _, a := range all {
+		if len(out) == q.Limit {
+			break
+		}
+		if a.Kind() != q.Kind || a.Slug() <= q.After || !slices.Contains(q.FolderIDs, a.FolderID()) || (q.Status != "" && a.Status() != q.Status) {
+			continue
+		}
+		l := app.ListedArtifact{Slug: a.Slug(), FolderID: a.FolderID(), Status: a.Status(), UpdatedAt: a.State().UpdatedAt}
+		if p := a.Pending(); p != nil && (p.AuthorID == q.ViewerID || slices.Contains(q.ReviewFolderIDs, a.FolderID())) {
+			l.HasPending, l.Name, l.Description = true, p.Parsed.Name, p.Parsed.Description
+		}
+		if c := a.Current(); c != nil {
+			l.Version, l.Name, l.Description = c.Number, c.Parsed.Name, c.Parsed.Description
+		}
+		if l.Version == 0 && !l.HasPending && !q.KnowsAll && !slices.Contains(m.authors[a.ID()], q.ViewerID) {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 func (m *memArtifacts) ListByIDs(_ context.Context, ids []string) ([]*domain.Artifact, error) {

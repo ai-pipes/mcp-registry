@@ -138,6 +138,21 @@ func FixtureList(t *testing.T, name string) []map[string]any {
 	return v
 }
 
+// Items are the artifacts of an ArtifactList fixture; changing one changes the page.
+func Items(t *testing.T, page map[string]any) []map[string]any {
+	t.Helper()
+	list, _ := page["artifacts"].([]any)
+	out := make([]map[string]any, 0, len(list))
+	for _, v := range list {
+		item, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("clitest: artifacts is not a list of objects: %v", list)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // dir is the directory of the fixtures.
 func dir() string {
 	_, file, _, _ := runtime.Caller(0)

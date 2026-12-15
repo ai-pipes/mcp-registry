@@ -73,6 +73,7 @@ export { VersionResponse } from './version.ts';
 export { LicenseStatus, LicenseView } from './license.ts';
 export {
   ArtifactKind,
+  ArtifactList,
   ArtifactSource,
   ArtifactStatus,
   ArtifactSummary,
@@ -88,6 +89,7 @@ export {
   FolderView,
   KindCounts,
   ListArtifactsQuery,
+  MAX_ARTIFACTS_LIMIT,
   ManifestFile,
   MoveArtifactRequest,
   PublishVersionFields,

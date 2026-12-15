@@ -46,6 +46,20 @@ func TestGetArtifactWithoutCurrent(t *testing.T) {
 	}
 }
 
+// list is every artifact of the kind p sees in the folder ("" = all), any status, on one page.
+func list(e *env, p app.Principal, kind domain.Kind, folder string) ([]app.ArtifactSummary, error) {
+	page, err := app.ListArtifacts(context.Background(), e.deps, app.ListQuery{Principal: p, Kind: kind, FolderSlug: folder, Limit: 100})
+	return page.Artifacts, err
+}
+
+func summarySlugs(vs []app.ArtifactSummary) []string {
+	var out []string
+	for _, v := range vs {
+		out = append(out, v.Slug)
+	}
+	return out
+}
+
 func TestListArtifacts(t *testing.T) {
 	e := newEnv()
 	open := e.addFolder(t, "open", nil)
@@ -56,39 +70,78 @@ func TestListArtifacts(t *testing.T) {
 	arch := e.addSkill(t, "old-skill", open)
 	arch.Archive(t0)
 	ctx := context.Background()
-	slugs := func(vs []app.ArtifactView) []string {
-		var out []string
-		for _, v := range vs {
-			out = append(out, v.Slug)
-		}
-		return out
-	}
-	all, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, "")
+	all, err := list(e, member, domain.KindSkill, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := slugs(all); len(got) != 3 || got[0] != "a-skill" || got[1] != "b-skill" || got[2] != "old-skill" {
+	if got := summarySlugs(all); !equal(got, []string{"a-skill", "b-skill", "old-skill"}) {
 		t.Fatalf("all = %v", got)
 	}
-	if all[2].Status != domain.StatusArchived {
-		t.Fatalf("status = %s", all[2].Status)
+	if all[2].Status != domain.StatusArchived || all[0].Kind != domain.KindSkill || all[0].FolderSlug != "open" || all[0].Version != 1 || all[0].Name != "a-skill" {
+		t.Fatalf("all = %+v", all)
 	}
-	adm, _ := app.ListArtifacts(ctx, e.deps, admin, domain.KindSkill, "")
-	if len(adm) != 4 {
+	if adm, _ := list(e, admin, domain.KindSkill, ""); len(adm) != 4 {
 		t.Fatalf("admin sees %d", len(adm))
 	}
-	in, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, "open")
+	in, err := list(e, member, domain.KindSkill, "open")
 	if err != nil || len(in) != 3 {
-		t.Fatalf("in folder = %v, %v", slugs(in), err)
+		t.Fatalf("in folder = %v, %v", summarySlugs(in), err)
 	}
-	if _, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, "secret"); code(t, err) != domain.CodeNotFound {
-		t.Fatal("hidden folder listed")
+	for _, folder := range []string{"secret", "ghost"} {
+		if _, err := list(e, member, domain.KindSkill, folder); code(t, err) != domain.CodeNotFound {
+			t.Fatalf("folder %s listed", folder)
+		}
 	}
-	if _, err := app.ListArtifacts(ctx, e.deps, member, domain.KindSkill, "ghost"); code(t, err) != domain.CodeNotFound {
-		t.Fatal("missing folder listed")
+	if none, err := list(e, member, domain.KindSubagent, "open"); err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("kind ignored: %v %v", none, err)
 	}
-	if none, _ := app.ListArtifacts(ctx, e.deps, member, domain.KindSubagent, "open"); len(none) != 0 {
-		t.Fatal("kind ignored")
+	archived, err := app.ListArtifacts(ctx, e.deps, app.ListQuery{Principal: member, Kind: domain.KindSkill, Status: domain.StatusArchived, Limit: 10})
+	if err != nil || !equal(summarySlugs(archived.Artifacts), []string{"old-skill"}) {
+		t.Fatalf("archived = %+v, %v", archived, err)
+	}
+	if _, err := list(e, member, "ghost", ""); code(t, err) != domain.CodeUnknownKind {
+		t.Fatalf("unknown kind: %v", err)
+	}
+	if _, err := app.ListArtifacts(ctx, e.deps, app.ListQuery{Principal: member, Kind: domain.KindSkill}); code(t, err) != domain.CodeInvalidInput {
+		t.Fatalf("no limit: %v", err)
+	}
+}
+
+// TestListArtifactsPages: a page is full while more visible artifacts follow (the hidden ones
+// between them neither shorten it nor show), Next leads to the following one, and a last page that
+// is exactly full has no Next. What changes between two pages neither repeats nor drops another
+// artifact.
+func TestListArtifactsPages(t *testing.T) {
+	e := newEnv()
+	open := e.addFolder(t, "open", nil)
+	secret := e.addFolder(t, "secret", hiddenPolicy())
+	for _, slug := range []string{"a", "b", "c", "d"} {
+		e.addSkill(t, slug+"-open", open)
+		e.addSkill(t, slug+"-secret", secret)
+	}
+	page := func(after string) app.ArtifactPage {
+		t.Helper()
+		got, err := app.ListArtifacts(context.Background(), e.deps, app.ListQuery{Principal: member, Kind: domain.KindSkill, After: after, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := page("")
+	if !equal(summarySlugs(first.Artifacts), []string{"a-open", "b-open"}) || first.Next != "b-open" {
+		t.Fatalf("first = %+v", first)
+	}
+	if second := page(first.Next); !equal(summarySlugs(second.Artifacts), []string{"c-open", "d-open"}) || second.Next != "" {
+		t.Fatalf("second = %+v", second)
+	}
+	e.addSkill(t, "a-new", open)         // before the cursor: not on a later page
+	e.addSkill(t, "c-new", open)         // after it: listed
+	delete(e.artifacts.byID, "a-b-open") // the cursor's own artifact is gone
+	if second := page(first.Next); !equal(summarySlugs(second.Artifacts), []string{"c-new", "c-open"}) || second.Next != "c-open" {
+		t.Fatalf("second after changes = %+v", second)
+	}
+	if last := page("d-open"); last.Artifacts == nil || len(last.Artifacts) != 0 || last.Next != "" {
+		t.Fatalf("past the end = %+v", last)
 	}
 }
 

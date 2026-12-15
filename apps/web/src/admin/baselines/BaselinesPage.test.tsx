@@ -24,11 +24,13 @@ function setup(
       calls.baselineGets += 1;
       return HttpResponse.json(rows);
     }),
-    http.get('/api/artifacts/skill', () =>
-      HttpResponse.json([
-        artifactSummary(),
-        artifactSummary({ slug: 'code-review', name: 'code-review' }),
-      ]),
+    // One skill a page: the picker must follow the cursor to offer the second.
+    http.get('/api/artifacts/skill', ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.has('cursor')
+          ? { artifacts: [artifactSummary({ slug: 'code-review', name: 'code-review' })] }
+          : { artifacts: [artifactSummary()], nextCursor: 'n' },
+      ),
     ),
     http.get('/api/groups/known', () => HttpResponse.json(['dev', 'ops'])),
     http.get('/api/users', () => HttpResponse.json([] as UserSummary[])),
@@ -87,7 +89,7 @@ describe('BaselinesPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Add baseline' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('combobox', { name: 'Skill' }));
-    await user.click(await screen.findByRole('option', { name: 'deploy-docker' }));
+    await user.click(await screen.findByRole('option', { name: 'code-review' }));
     await user.click(within(dialog).getByRole('radio', { name: 'Groups and people only' }));
     const groups = within(dialog).getByRole('combobox', { name: 'Groups' });
     await user.type(groups, 'dev{Enter}');
@@ -98,7 +100,7 @@ describe('BaselinesPage', () => {
     await waitFor(() =>
       expect(calls.puts).toEqual([
         {
-          slug: 'deploy-docker',
+          slug: 'code-review',
           body: { access: { kind: 'groups', groups: ['dev'] }, mode: 'required' },
         },
       ]),

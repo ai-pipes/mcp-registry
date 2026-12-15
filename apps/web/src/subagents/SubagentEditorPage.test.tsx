@@ -60,11 +60,16 @@ const answer = (v: VersionView) => HttpResponse.json({ kind: 'subagent', slug: S
 function common(folders: FolderView[] = [folderView()]) {
   server.use(
     ...artifactPageHandlers(folders),
-    http.get('/api/artifacts/skill', () =>
-      HttpResponse.json([
-        artifactSummary({ slug: 'deploy-docker', name: 'deploy-docker' }),
-        artifactSummary({ slug: 'code-review', name: 'code-review' }),
-      ]),
+    // One skill a page: the field must follow the cursor to offer the second.
+    http.get('/api/artifacts/skill', ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.has('cursor')
+          ? { artifacts: [artifactSummary({ slug: 'code-review', name: 'code-review' })] }
+          : {
+              artifacts: [artifactSummary({ slug: 'deploy-docker', name: 'deploy-docker' })],
+              nextCursor: 'n',
+            },
+      ),
     ),
   );
 }
