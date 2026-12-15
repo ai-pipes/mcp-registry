@@ -20,6 +20,71 @@
       },
       "type": "object"
     },
+    "checks": {
+      "additionalProperties": false,
+      "properties": {
+        "findings": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "line": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "high",
+                  "warning"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "severity",
+              "path",
+              "line",
+              "description"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "high": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warnings": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "high",
+        "warnings",
+        "findings"
+      ],
+      "type": "object"
+    },
     "description": {
       "type": "string"
     },

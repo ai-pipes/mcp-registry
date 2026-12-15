@@ -74,6 +74,12 @@ type (
 	CredentialSource = domain.CredentialSource
 	// ServerStatus is active or disabled.
 	ServerStatus = domain.ServerStatus
+	// ToolText is a part of a tool for the content checks (Deps.Checker).
+	ToolText = domain.ToolText
+	// ToolChecks is the outcome of the content checks of a tool.
+	ToolChecks = domain.ToolChecks
+	// ToolFinding is one thing the content checks found in a tool.
+	ToolFinding = domain.ToolFinding
 	// ToolAnnotations are the four boolean MCP hints of a tool.
 	ToolAnnotations = domain.ToolAnnotations
 )

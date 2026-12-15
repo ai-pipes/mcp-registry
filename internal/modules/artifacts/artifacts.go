@@ -65,6 +65,8 @@ type (
 	CheckReport = domain.CheckReport
 	// CheckFinding is one thing the content checks found.
 	CheckFinding = domain.CheckFinding
+	// NamedText is a text of another module to check (CheckTexts).
+	NamedText = domain.NamedText
 	// CheckMode says what a high finding does (ARTIFACT_CONTENT_CHECKS).
 	CheckMode = domain.CheckMode
 	// ReviewItem is a pending version waiting for a review.
@@ -452,4 +454,10 @@ func (s *Service) SearchArtifacts(ctx context.Context, q SearchQuery) (SearchRes
 // ServedSkill is the active, published skill in a folder the principal sees, or nil.
 func (s *Service) ServedSkill(ctx context.Context, p Principal, slug string) (*ArtifactView, error) {
 	return app.ServedSkill(ctx, s.d, p, slug)
+}
+
+// CheckTexts runs the content checks over texts that are not files of a version: the catalog's
+// tools, which agents read as they read skills. Deterministic, nothing stored.
+func CheckTexts(ctx context.Context, texts []NamedText) (CheckReport, error) {
+	return domain.CheckTexts(ctx, texts)
 }

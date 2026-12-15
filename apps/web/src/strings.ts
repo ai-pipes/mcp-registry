@@ -602,6 +602,8 @@ export const strings = {
     columns: { name: 'Name', description: 'Description', hidden: 'Hidden' },
     hiddenAria: (name: string) => `Hidden: ${name}`,
     hiddenSaved: 'Tool visibility updated',
+    flagged: (n: number) =>
+      `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
   form: {
     slug: 'Slug',

@@ -8,7 +8,8 @@ import { artifactErrorText } from './errors.ts';
 
 const t = strings.checks;
 
-function Finding({ finding }: { finding: ContentFinding }) {
+/** One finding: its severity, where it is, what it is and the rule. */
+export function Finding({ finding }: { finding: ContentFinding }) {
   return (
     <li className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <Badge variant={finding.severity === 'high' ? 'destructive' : 'secondary'}>

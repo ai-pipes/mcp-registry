@@ -112,6 +112,12 @@ type Logger interface {
 	Error(msg string, args ...any)
 }
 
+// ToolChecker runs the content checks over the texts of one tool. An error means the caller's
+// context ended.
+type ToolChecker interface {
+	CheckTool(ctx context.Context, texts []domain.ToolText) (domain.ToolChecks, error)
+}
+
 // Deps is everything the use cases need: ports and plain values, never the configuration.
 type Deps struct {
 	Servers ServerRepository
@@ -132,6 +138,8 @@ type Deps struct {
 	MaxTools int
 	// Logger may be nil.
 	Logger Logger
+	// Checker runs the content checks over what agents read of a tool. Nil: no tool is checked.
+	Checker ToolChecker
 
 	// Watch only (design Part H): the upstream change streams (nil: Watch only waits) and the
 	// timer (nil: time.After; a test seam).
@@ -183,6 +191,8 @@ type ToolView struct {
 	OutputSchema json.RawMessage // nil: absent
 	Annotations  domain.ToolAnnotations
 	Hidden       bool
+	// Checks is what the content checks found; filled by ListServerTools only.
+	Checks domain.ToolChecks
 }
 
 // ServerCallTarget is what the gateway needs to call an upstream. No secret: it is read on demand

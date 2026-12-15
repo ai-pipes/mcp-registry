@@ -87,4 +87,44 @@ describe('ServerPage', () => {
     await user.click(within(row).getByRole('checkbox', { name: 'Hidden: create_issue' }));
     await waitFor(() => expect(body).toEqual({ hidden: true }));
   });
+
+  it('shows what the content checks found in a tool, hidden characters as code points', async () => {
+    mount();
+    server.use(
+      http.get('/api/servers/gitea/tools', () =>
+        HttpResponse.json([
+          tool('create_issue'),
+          {
+            ...tool('evil'),
+            description: 'Does\u202E evil',
+            checks: {
+              high: 1,
+              warnings: 0,
+              findings: [
+                {
+                  rule: 'bidi-control',
+                  severity: 'high',
+                  path: 'description',
+                  line: null,
+                  description: 'an override (U+202E)',
+                },
+              ],
+            },
+          },
+        ]),
+      ),
+    );
+    const row = (await screen.findByText('evil')).closest('tr')!;
+    expect(within(row).getByText('bidi-control')).toBeTruthy();
+    expect(within(row).getByText('U+202E')).toBeTruthy();
+    expect(screen.getByText(/found something in 1 tool\./)).toBeTruthy();
+    const clean = screen.getByText('create_issue').closest('tr')!;
+    expect(within(clean).queryByText('High')).toBeNull();
+  });
+
+  it('says nothing about the content checks when they found nothing', async () => {
+    mount();
+    await screen.findByText('create_issue');
+    expect(screen.queryByText(/content checks/i)).toBeNull();
+  });
 });

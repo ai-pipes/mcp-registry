@@ -508,3 +508,31 @@ func TestAWriteOutlivesItsRequest(t *testing.T) {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// oneFinding finds the same thing in the tool named "evil" and nothing in the others.
+type oneFinding struct{}
+
+func (oneFinding) CheckTool(_ context.Context, texts []domain.ToolText) (domain.ToolChecks, error) {
+	if texts[0].Text != "evil" {
+		return domain.ToolChecks{}, nil
+	}
+	return domain.ToolChecks{High: 1, Findings: []domain.ToolFinding{{Rule: "tag-characters", Severity: "high", Field: "description", Description: "hidden text"}}}, nil
+}
+
+// checks is there only for a tool with findings, and only for the admin: not in the catalog.
+func TestToolChecksInTheAdminList(t *testing.T) {
+	e := newEnv(t)
+	e.deps.Checker = oneFinding{}
+	e.rebuild()
+	e.addServer("gitea", nil)
+	schema := []byte(`{"type":"object"}`)
+	if _, err := e.tools.ApplySnapshot(context.Background(), "gitea", []domain.ToolSnapshot{{Name: "evil", InputSchema: schema}, {Name: "fine", InputSchema: schema}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	wantReply(t, e.admin("GET", "/api/servers/gitea/tools", nil), 200,
+		`[{"ref":"gitea.evil","title":null,"description":"","annotations":{},"name":"evil","inputSchema":{"type":"object"},"outputSchema":null,"hidden":false,`+
+			`"checks":{"high":1,"warnings":0,"findings":[{"rule":"tag-characters","severity":"high","path":"description","line":null,"description":"hidden text"}]}},`+
+			`{"ref":"gitea.fine","title":null,"description":"","annotations":{},"name":"fine","inputSchema":{"type":"object"},"outputSchema":null,"hidden":false}]`)
+	wantReply(t, e.do("member", "GET", "/api/catalog", nil), 200,
+		`[{"slug":"gitea","name":"Gitea","description":"Git hosting","tools":[{"ref":"gitea.evil","title":null,"description":"","annotations":{}},{"ref":"gitea.fine","title":null,"description":"","annotations":{}}]}]`)
+}
