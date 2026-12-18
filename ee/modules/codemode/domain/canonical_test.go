@@ -4,6 +4,8 @@ package domain
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -39,7 +41,7 @@ func TestCanonicalRefuses(t *testing.T) {
 	for _, in := range []string{
 		`{"a":1,"a":2}`, `{`, `"\ud800"`, `1e400`,
 		`"\udc00"`, `"\ud800A"`, `"\ud800x"`, "", "  ", `[1,]`, `{"a":1,}`, `{a:1}`, `01`, `+1`, `1.`, `.5`, `-`, `1e`,
-		`tru`, `nul`, `falsey`, `[1 2]`, `{"a" 1}`, `{"a":1 "b":2}`, `{1:2}`, `"abc`, `"a\qb"`, `"\u12"`, `"\u12zz"`,
+		`tru`, `nul`, `falsey`, `[1 2]`, `{"a" 1}`, `{"a":1 "b":2}`, `{1:2}`, `"abc`, `"a\qb"`, `"\u12"`, `"\u12zz"`, `"\u+0ab"`, `"\u-0ab"`, `"\u_0ab"`, `"\u0x0a"`,
 		"\"a\nb\"", "\"\xff\"", `1 2`, `[`, `[1`, `{"a"`, `{"a":`, `{"a":1`, `"\`, `@`,
 	} {
 		if _, err := Canonical([]byte(in)); !errors.Is(err, ErrNotJSON) {
@@ -60,6 +62,46 @@ func TestCanonicalDepthLimit(t *testing.T) {
 		t.Fatalf("error = %v, want ErrNotJSON", err)
 	}
 	if _, err := Canonical(deep[1 : len(deep)-1]); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+}
+
+func TestCanonicalEscapedSurrogatePair(t *testing.T) {
+	got, err := Canonical([]byte(`"😀"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\"\U0001F600\""; string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestCanonicalDuplicateKey(t *testing.T) {
+	_, err := Canonical([]byte(`{"a":1,"a":2}`))
+	if !errors.Is(err, ErrNotJSON) || !strings.Contains(err.Error(), `duplicate key "a"`) {
+		t.Fatalf("error = %v, want a duplicate key error", err)
+	}
+	long := strings.Repeat("é", 40) // 80 bytes: the quote stops at 64, on a rune boundary
+	_, err = Canonical([]byte(`{"` + long + `":1,"` + long + `":2}`))
+	if !errors.Is(err, ErrNotJSON) || !strings.Contains(err.Error(), strconv.Quote(strings.Repeat("é", 32))+" ") {
+		t.Fatalf("error = %v, want the key clipped to 64 bytes", err)
+	}
+	if strings.Contains(err.Error(), strings.Repeat("é", 33)) {
+		t.Fatalf("error = %v quotes more than 64 bytes of the key", err)
+	}
+	if got := clip("aé", 2); got != "a" {
+		t.Fatalf("clip inside a rune = %q, want %q", got, "a")
+	}
+}
+
+func TestCanonicalObjectDepthLimit(t *testing.T) {
+	nest := func(n int) []byte {
+		return []byte(strings.Repeat(`{"a":`, n) + "1" + strings.Repeat("}", n))
+	}
+	if _, err := Canonical(nest(maxDepth + 1)); !errors.Is(err, ErrNotJSON) {
+		t.Fatalf("error = %v, want ErrNotJSON", err)
+	}
+	if _, err := Canonical(nest(maxDepth)); err != nil {
 		t.Fatalf("at the limit: %v", err)
 	}
 }

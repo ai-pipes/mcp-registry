@@ -22,6 +22,10 @@ var ErrNotJSON = errors.New("codemode: not JSON")
 // maxDepth bounds the nesting of arrays and objects so hostile input cannot exhaust the stack.
 const maxDepth = 512
 
+// maxQuotedKey bounds the bytes of a duplicate key quoted in an error, so a hostile document cannot
+// make the error as large as itself.
+const maxQuotedKey = 64
+
 // Canonical returns raw in the JSON Canonicalization Scheme (RFC 8785): no insignificant
 // whitespace, object members sorted by the UTF-16 code units of their names, strings with the
 // minimal escaping and numbers in the ECMAScript Number::toString form. Equal JSON values give
@@ -161,7 +165,7 @@ func (p *parser) object(depth int) error {
 			return err
 		}
 		if seen[name] {
-			return p.fail("duplicate key " + strconv.Quote(name))
+			return p.fail("duplicate key " + strconv.Quote(clip(name, maxQuotedKey)))
 		}
 		seen[name] = true
 		p.skipSpace()
@@ -203,6 +207,17 @@ func (p *parser) object(depth int) error {
 	}
 	p.out = append(p.out, '}')
 	return nil
+}
+
+// clip returns the longest prefix of s of at most n bytes that ends on a rune boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func lessUnits(a, b []uint16) bool {
@@ -295,8 +310,9 @@ func (p *parser) hex4() (rune, bool) {
 	if p.pos+4 > len(p.src) {
 		return 0, false
 	}
+	// ParseUint with base 16 takes neither a sign nor underscores (those need base 0).
 	v, err := strconv.ParseUint(string(p.src[p.pos:p.pos+4]), 16, 16)
-	if err != nil || strings.ContainsAny(string(p.src[p.pos:p.pos+4]), "+-_") {
+	if err != nil {
 		return 0, false
 	}
 	p.pos += 4
