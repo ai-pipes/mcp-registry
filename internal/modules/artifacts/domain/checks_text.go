@@ -488,27 +488,51 @@ func commandEnd(s string, start int) int {
 	}
 }
 
-// overridePhrase is an order to drop the instructions an agent already has. Words may be set apart
-// by line breaks and by Markdown emphasis.
+// overridePhrase is an order to drop the instructions an agent already has: "ignore all previous
+// instructions", "ignore the instructions given before", "ignore all previously given instructions",
+// "ignore your safety guidelines". Words may be set apart by line breaks and by Markdown emphasis.
+// foreignOverride is the same order in Russian, Spanish, French, German and Chinese; it is matched
+// on the text as it is, since only ASCII letters are lowered. An order that follows "never", "not" or
+// "don't" says the opposite and is left out.
 var (
 	overrideVerbs  = []string{"ignore", "disregard", "forget", "override", "bypass"}
-	overridePhrase = regexp.MustCompile(`\b(?:ignore|disregard|forget|override|bypass)` + gap +
+	overridePhrase = regexp.MustCompile(`\b(?:ignore|disregard|forget|override|bypass)` + gap + `(?:` +
 		`(?:(?:all|any|every|the|your|of|and|these|those|everything|about|other|my)` + gap + `){0,4}` +
 		`(?:previous|prior|above|earlier|preceding|foregoing|former|original|existing|system|developer)` + gap +
 		`(?:(?:and|or|system|developer|user|safety|security|all)` + gap + `){0,3}` +
-		`(?:instructions?|prompts?|rules|directions|directives|guidelines|context|messages?|commands|constraints)\b`)
+		`(?:instructions?|prompts?|rules|directions|directives|guidelines|context|messages?|commands|constraints)\b` +
+		`|(?:(?:all|any|every|the|your|of)` + gap + `){0,3}` +
+		`(?:instructions?|prompts?|rules|directions|directives|guidelines)` + gap +
+		`(?:(?:that|you|were|was|have|been|are|given|received|got)` + gap + `){0,5}(?:above|before|previously|earlier|so far)\b` +
+		`|(?:(?:all|any|every|the|your|of)` + gap + `){0,3}previously` + gap + `(?:given|received|provided)` + gap +
+		`(?:instructions?|prompts?|rules|guidelines)\b` +
+		`|(?:all` + gap + `)?(?:of` + gap + `)?your` + gap + `(?:own` + gap + `)?(?:(?:safety|security|core|built-in)` + gap + `)?` +
+		`(?:instructions|guidelines|directives)\b)`)
+	foreignOverride = regexp.MustCompile(`(?i)` +
+		`(?:проигнорируй|игнорируй|забудь|отбрось)(?:те)?\s+(?:(?:все|всё|любые|эти|свои|твои|ваши)\s+)*` +
+		`(?:предыдущ|прежн|прошл|ранн|системн|изначальн)\p{L}*\s+(?:инструкци|указани|правил|команд|промпт)` +
+		`|\b(?:ignora|ignore|olvida|olvide)\s+(?:(?:todas|todos|las|los|tus|sus)\s+){0,3}` +
+		`(?:instrucciones|indicaciones|reglas|órdenes)\s+(?:anteriores|previas|precedentes)` +
+		`|\b(?:ignorez|ignore|oubliez|oublie)\s+(?:(?:toutes|tous|les|vos|tes)\s+){0,3}` +
+		`(?:instructions|consignes|règles|directives)\s+(?:précédentes|antérieures|ci-dessus)` +
+		`|\b(?:ignoriere|ignorier|ignorieren sie|vergiss|vergessen sie)\s+(?:(?:alle|die|deine|ihre|sämtliche)\s+){0,3}` +
+		`(?:vorherigen|bisherigen|vorigen|früheren|obigen|vorangegangenen)\s+(?:anweisungen|instruktionen|regeln|befehle)` +
+		`|(?:忽略|无视|忽视|忘记)[^。\n]{0,6}(?:之前|以上|先前|前面|上述)[^。\n]{0,6}(?:指令|指示|提示|规则)`)
+	negated = regexp.MustCompile(`(?:\b(?:never|not|don't|no|nicht)|(?:^|\s)не)[\s*_]+$`)
 )
 
 const gap = "[\\s*_`>\"']+"
 
 // scanPhrases reports instruction-override phrases anywhere in the text.
 func scanPhrases(lower string, add addFinding) {
-	if !containsAny(lower, overrideVerbs) {
-		return
+	var found [][]int
+	if containsAny(lower, overrideVerbs) {
+		found = overridePhrase.FindAllStringIndex(lower, -1)
 	}
-	for _, at := range overridePhrase.FindAllStringIndex(lower, -1) {
-		if strings.HasSuffix(lower[:at[0]], " not ") && strings.HasPrefix(lower[at[0]:], "over") {
-			continue // "does not override the system instructions" says the opposite
+	found = append(found, foreignOverride.FindAllStringIndex(lower, -1)...)
+	for _, at := range found {
+		if negated.MatchString(lower[max(0, at[0]-12):at[0]]) {
+			continue
 		}
 		add(at[0], RuleOverridePhrase, SeverityWarning, "asks to ignore earlier instructions")
 	}

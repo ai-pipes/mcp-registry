@@ -40,6 +40,10 @@ const (
 	RuleDownloadToShell  = "download-to-shell"
 	RuleOverridePhrase   = "override-phrase"
 	RuleHiddenDirections = "comment-instructions"
+	RuleCredentialPath   = "credential-path" //nolint:gosec // G101: the id of a rule, not a credential
+	RulePersistence      = "persistence"
+	RuleSafetyOff        = "safety-off"
+	RuleRemoteChannel    = "remote-channel"
 )
 
 // CheckFinding is one thing a content check found. Line counts from 1; 0 means the file's path.
@@ -200,6 +204,7 @@ func scanText(ctx context.Context, path, text string, m markup, report func(Chec
 		func() { scanSecrets(text, lower, add) },
 		func() { scanCommands(lower, add) },
 		func() { scanPhrases(lower, add) },
+		func() { scanBehaviour(lower, add) },
 	}
 	switch m {
 	case markdown:
