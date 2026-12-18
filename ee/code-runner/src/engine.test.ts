@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
-import { Engine, JSONBudget, TooLarge } from './engine.ts';
+import { Engine, JSONBudget, TooManyDigits } from './engine.ts';
 import type { Execution } from './engine.ts';
 import type { Limits, StartRun, Step } from './protocol.ts';
 
@@ -339,37 +339,66 @@ describe('values too large to convert', () => {
   });
 
   // Writing a huge integer in decimal takes time that grows faster than its size (1.5 s for
-  // 2**20000000) on the runner's main thread, which serves every run: its size is bounded first.
-  it('an integer with more digits than the budget is refused before it is written', () => {
-    const huge = 2n ** 20000000n;
+  // 2**20000000) on the runner's main thread, which serves every run: no integer of more than
+  // 4300 digits is written, whatever the budget.
+  it.each([
+    ['2**20000', 2n ** 20000n],
+    ['-(2**20000)', -(2n ** 20000n)],
+    ['10**4300', 10n ** 4300n],
+    ['-(10**4300)', -(10n ** 4300n)],
+    ['2**20000000', 2n ** 20000000n],
+  ])('%s is refused before it is written', (_name, n) => {
     const t0 = performance.now();
-    expect(() => new JSONBudget(24000).convert(huge)).toThrow(TooLarge);
-    expect(() => new JSONBudget(24000).convert(-huge)).toThrow(TooLarge);
+    expect(() => new JSONBudget(4 << 20).convert(n)).toThrow(TooManyDigits);
     expect(performance.now() - t0).toBeLessThan(100);
   });
 
-  it('an integer that fits the budget exactly is kept', () => {
-    const nines = 10n ** 24n - 1n;
-    expect(JSON.stringify(new JSONBudget(24).convert(nines))).toBe('9'.repeat(24));
-    expect(() => new JSONBudget(24).convert(nines + 1n)).toThrow(TooLarge);
+  it.each([
+    ['10**4299', 10n ** 4299n],
+    ['-(10**4300 - 1)', -(10n ** 4300n - 1n)],
+  ])('%s is kept', (_name, n) => {
+    const t0 = performance.now();
+    expect(JSON.stringify(new JSONBudget(4 << 20).convert(n))).toBe(n.toString());
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it.each([
+    ['2**20000', '2**20000'],
+    ['-(2**20000)', '-(2**20000)'],
+    ['10**4300', '10**4300'],
+  ])('%s as the result is a runtime failure', async (_name, value) => {
+    const t0 = performance.now();
+    expect(await run(`result = ${value}`)).toEqual({
+      type: 'failed',
+      kind: 'runtime',
+      message: 'integer has more than 4300 digits',
+    });
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it('10**4299 as the result keeps its digits', async () => {
+    const step = await run('result = 10**4299');
+    expect(JSON.stringify(step)).toBe(`{"type":"done","result":1${'0'.repeat(4299)}}`);
+  });
+
+  it('an argument refused 500 times does not hold the runner up', async () => {
+    const script =
+      'n = 0\nfor _ in range(500):\n    try:\n        anything(x=[2**20000])\n    except TypeError as e:\n        m = str(e)\n        n += 1\nresult = [n, m]';
+    const t0 = performance.now();
+    expect(await run(script, o)).toEqual({
+      type: 'done',
+      result: [500, 'arguments of anything contain an integer with more than 4300 digits'],
+    });
+    expect(performance.now() - t0).toBeLessThan(2000);
   });
 
   // Monty itself hands such an integer over slowly (seconds, on this thread): the run still ends
   // with the right failure.
   it('an integer of six million digits as the result', async () => {
-    expect(await run('result = 2**20000000')).toMatchObject({
+    expect(await run('result = 2**20000000')).toEqual({
       type: 'failed',
-      kind: 'limit',
-      limit: 'result_size',
-    });
-  }, 30000);
-
-  it('an integer of six million digits as an argument', async () => {
-    const script =
-      'try:\n    anything(x=2**20000000)\n    result = "sent"\nexcept TypeError as e:\n    result = str(e)';
-    expect(await run(script, o)).toEqual({
-      type: 'done',
-      result: 'arguments of anything are larger than 2 MiB',
+      kind: 'runtime',
+      message: 'integer has more than 4300 digits',
     });
   }, 30000);
 

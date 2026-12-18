@@ -240,6 +240,9 @@ class Run implements Execution {
       if (e instanceof NotJSON) {
         return `${name}() argument ${key} is not JSON: ${e.message}`;
       }
+      if (e instanceof TooManyDigits) {
+        return `arguments of ${name} contain an integer with more than ${maxIntDigits} digits`;
+      }
       return e instanceof TooLarge ? tooLarge : `arguments of ${name} cannot be sent as JSON`;
     }
     this.#seq++;
@@ -265,6 +268,9 @@ class Run implements Execution {
     } catch (e) {
       if (e instanceof NotJSON) {
         return failed('runtime', `result is not JSON: ${e.message}`);
+      }
+      if (e instanceof TooManyDigits) {
+        return failed('runtime', tooManyDigits);
       }
       return e instanceof TooLarge ? tooLarge : failed('runtime', 'result cannot be sent as JSON');
     }
@@ -394,7 +400,14 @@ declare global {
 }
 
 class NotJSON extends Error {}
-export class TooLarge extends Error {}
+class TooLarge extends Error {}
+export class TooManyDigits extends Error {}
+
+// The most decimal digits of an integer sent as JSON (CPython's default int-to-str limit), and
+// the bit length past which an integer surely has more.
+const maxIntDigits = 4300;
+const maxIntBits = BigInt(Math.ceil(maxIntDigits * Math.log2(10)));
+const tooManyDigits = `integer has more than ${maxIntDigits} digits`;
 
 // JSONBudget converts values Monty returns to JSON and stops, by throwing TooLarge, as soon as
 // their JSON would take more than maxBytes. A value shared by several places counts at each of
@@ -435,13 +448,16 @@ export class JSONBudget {
       return v;
     }
     if (typeof v === 'bigint') {
-      // Writing an integer in decimal takes time that grows faster than its size, so one with
-      // more digits than the budget has left is refused by its bit length, before it is written.
-      const magnitude = v < 0n ? -v : v;
-      if (magnitude >> BigInt(Math.ceil(Math.max(this.#left, 0) * Math.log2(10))) !== 0n) {
-        throw new TooLarge();
+      // Writing an integer in decimal takes time that grows faster than its size, on the main
+      // thread: as CPython does by default, no integer of more than maxIntDigits is written, and
+      // its bit length refuses a larger one before it is.
+      if ((v < 0n ? -v : v) >> maxIntBits !== 0n) {
+        throw new TooManyDigits();
       }
       const digits = v.toString();
+      if ((v < 0n ? digits.length - 1 : digits.length) > maxIntDigits) {
+        throw new TooManyDigits();
+      }
       this.#spend(digits.length);
       const n = Number(v);
       return Number.isSafeInteger(n) ? n : JSON.rawJSON(digits);
