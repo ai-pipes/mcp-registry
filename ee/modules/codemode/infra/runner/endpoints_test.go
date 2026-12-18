@@ -411,3 +411,34 @@ func TestIdleConnectionsClosedBeforeRunner(t *testing.T) {
 		})
 	}
 }
+
+// deadResolver never answers for the names in dead: a lookup of one ends at its timeout. Other
+// names come from next.
+type deadResolver struct {
+	dead map[string]bool
+	next Resolver
+}
+
+func (r deadResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	if r.dead[host] {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return r.next.LookupHost(ctx, host)
+}
+
+// The names are looked up in parallel: two names that never answer hold New up for one lookup
+// timeout (5 s), not two, and the name that answers is used.
+func TestLookupsInParallel(t *testing.T) {
+	live := newStub(0, 2)
+	f, r, _ := runners(t, live)
+	res := deadResolver{dead: map[string]bool{"dead-a": true, "dead-b": true}, next: r}
+	began := time.Now()
+	c := newClient(t, Config{URLs: []string{"http://dead-a:8080", "http://dead-b:8080", "http://runners:8080"}, Resolver: res, HTTP: f.client()})
+	if took := time.Since(began); took > lookupTimeout+2*time.Second {
+		t.Fatalf("New took %v with two dead names", took)
+	}
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil || live.starts() != 1 {
+		t.Fatalf("err %v, starts %d", err, live.starts())
+	}
+}

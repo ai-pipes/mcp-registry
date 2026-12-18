@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -214,27 +215,32 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	return &endpoint{label: labelOf(t, addr), base: t.base, client: &hc, transport: tr}
 }
 
-// resolve looks up the host names again and rebuilds the set of runners. A lookup that fails or
-// finds nothing keeps that name's last addresses.
+// resolve looks up the host names again, all at once, and rebuilds the set of runners. A lookup
+// that fails or finds nothing keeps that name's last addresses.
 func (c *Client) resolve(ctx context.Context) {
 	found := make([][]string, len(c.targets))
+	var lookups sync.WaitGroup
 	for i, t := range c.targets {
 		if t.literal {
 			found[i] = []string{t.name}
 			continue
 		}
-		lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-		addrs, err := c.resolver.LookupHost(lctx, t.name)
-		cancel()
-		switch {
-		case err != nil:
-			c.log.Warn("codemode: code runner lookup failed", "host", t.name, "error", err)
-		case len(addrs) == 0:
-			c.log.Warn("codemode: code runner lookup found no address", "host", t.name)
-		default:
-			found[i] = c.usable(t, addrs)
-		}
+		// One name that does not answer holds the others up for no longer than lookupTimeout.
+		lookups.Go(func() {
+			lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+			addrs, err := c.resolver.LookupHost(lctx, t.name)
+			cancel()
+			switch {
+			case err != nil:
+				c.log.Warn("codemode: code runner lookup failed", "host", t.name, "error", err)
+			case len(addrs) == 0:
+				c.log.Warn("codemode: code runner lookup found no address", "host", t.name)
+			default:
+				found[i] = c.usable(t, addrs)
+			}
+		})
 	}
+	lookups.Wait()
 
 	c.mu.Lock()
 	old := make(map[string]*endpoint, len(c.endpoints))
