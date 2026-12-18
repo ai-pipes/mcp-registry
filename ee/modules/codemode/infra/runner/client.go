@@ -172,7 +172,7 @@ type Run struct {
 // only after a 429 or a refused connection; any other failure is final, as the run may have
 // started. Every error wraps ErrUnavailable.
 func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
-	body, err := json.Marshal(m)
+	body, err := encode(m)
 	if err != nil {
 		return nil, Step{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -235,25 +235,31 @@ func (r *Run) Resume(ctx context.Context, m Resume) (Step, error) {
 	if m.Outcome.OK && len(m.Outcome.Value) == 0 {
 		m.Outcome.Value = json.RawMessage("null")
 	}
-	if !m.Outcome.OK && m.Outcome.Message == "" {
-		return Step{}, errEmptyFailure
+	if !m.Outcome.OK {
+		if m.Outcome.Message == "" {
+			return Step{}, errEmptyFailure
+		}
+		// A failure has no value: the runner would answer 400 to one.
+		m.Outcome.Value = nil
 	}
 	m.Outcome.Message = truncate(m.Outcome.Message, maxMessage)
-	body, err := json.Marshal(m)
+	body, err := encode(m)
 	if err != nil {
 		return Step{}, fmt.Errorf("codemode: the outcome is not JSON: %w", err)
 	}
+	// A resume that fails leaves a run nobody resumes: it is cancelled on its runner, which may
+	// still hold it (a refused resume, or a failure after the request went out). After a dial
+	// error the DELETE most likely fails too; the runner then drops the run after idleMs.
 	resp, err := r.c.send(ctx, r.e, http.MethodPost, "/v1/runs/"+url.PathEscape(r.id)+"/resume", body, "")
 	if err != nil {
 		r.c.log.Warn("codemode: code runner request failed", "runner", r.e.key, "run", r.id, "error", err)
-		if !isDialError(err) {
-			r.c.cancelInBackground(r.e, r.id)
-		}
+		r.c.cancelInBackground(r.e, r.id)
 		return Step{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		discard(resp)
 		r.c.log.Warn("codemode: code runner refused the resume", "runner", r.e.key, "status", resp.StatusCode, "run", r.id)
+		r.c.cancelInBackground(r.e, r.id)
 		return Step{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
 	return r.step(resp)
@@ -356,6 +362,19 @@ func (c *Client) send(ctx context.Context, e *endpoint, method, path string, bod
 	}
 	c.observe(e, resp)
 	return resp, nil
+}
+
+// encode is the JSON of a request body. Unlike json.Marshal it leaves '<', '>' and '&' as they
+// are, also inside a json.RawMessage value: escaped, each takes six bytes, and a tool's answer
+// could outgrow the runner's body limit. (encoding/json still escapes U+2028 and U+2029.)
+func encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // cancelInBackground sends a DELETE for a run that may have started on e and is not wanted.

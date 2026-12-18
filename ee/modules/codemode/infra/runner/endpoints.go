@@ -141,6 +141,9 @@ func (c *Client) usable(t *target, addrs []string) []string {
 	return slices.Compact(ok)
 }
 
+// idleConnTimeout is how long an endpoint keeps an idle connection: well below the runner's 65 s.
+const idleConnTimeout = 30 * time.Second
+
 // baseTransport is the transport each endpoint's is cloned from.
 func baseTransport(c *http.Client) (*http.Transport, error) {
 	switch t := c.Transport.(type) {
@@ -176,6 +179,13 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	hostPort := net.JoinHostPort(addr, t.port)
 	tr := c.transport.Clone()
 	tr.Proxy = nil
+	// The runner closes a connection idle for 65 s (keepAliveTimeout in ee/code-runner/src/
+	// server.ts). The client drops its own sooner, so it never sends a request on a connection the
+	// runner has just closed: such a POST fails without reaching the runner, yet not as a dial
+	// error, so a start would count as one that may have begun and a resume would lose its run.
+	if tr.IdleConnTimeout <= 0 || tr.IdleConnTimeout > idleConnTimeout {
+		tr.IdleConnTimeout = idleConnTimeout
+	}
 	// HTTP/1.1 only: a request is never replayed on another stream. Clone gave tr its own map.
 	tr.ForceAttemptHTTP2 = false
 	clear(tr.TLSNextProto)

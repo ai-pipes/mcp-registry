@@ -784,3 +784,96 @@ func TestCloseTwice(t *testing.T) {
 	c.Close()
 	c.Close()
 }
+
+// resumeBody is the body of the last resume s saw.
+func resumeBody(t *testing.T, s *stub) string {
+	t.Helper()
+	body := ""
+	for _, q := range s.requests() {
+		if strings.HasSuffix(q.path, "/resume") {
+			body = string(q.body)
+		}
+	}
+	if body == "" {
+		t.Fatal("no resume")
+	}
+	return body
+}
+
+// A failure carries no value, even one the caller left in the outcome.
+func TestResumeFailureSendsNoValue(t *testing.T) {
+	s := newStub(0, 2)
+	s.set(func(s *stub) { s.step = callStep })
+	f, r, _ := runners(t, s)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	run, _, err := c.Start(context.Background(), newRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{Message: "no", Value: json.RawMessage(`{"a":1}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resumeBody(t, s), `{"seq":1,"outcome":{"ok":false,"message":"no"}}`; got != want {
+		t.Fatalf("body %s, want %s", got, want)
+	}
+}
+
+// The value goes as it is: '<', '>' and '&' are not escaped to six bytes each, so an answer of
+// 2 MiB of them fits the runner's 3 MiB body limit.
+func TestResumeValueNotEscaped(t *testing.T) {
+	const runnerResumeLimit = 3 << 20 // resumeLimit in ee/code-runner/src/server.ts
+	s := newStub(0, 2)
+	s.set(func(s *stub) { s.step = callStep })
+	f, r, ips := runners(t, s)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	run, _, err := c.Start(context.Background(), newRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.serve(t, ips[0]+":8080", http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		body, _ := io.ReadAll(q.Body)
+		if len(body) > runnerResumeLimit {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		s.ServeHTTP(w, &http.Request{Method: q.Method, URL: q.URL, Header: q.Header, Body: io.NopCloser(bytes.NewReader(body))})
+	}))
+	s.set(func(s *stub) { s.step = doneStep })
+	value := `"` + strings.Repeat("<", 2<<20) + `&>"`
+	step, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{OK: true, Value: json.RawMessage(value)}})
+	if err != nil || step.Type != "done" {
+		t.Fatalf("step %+v, err %v", step, err)
+	}
+	if got, want := resumeBody(t, s), `{"seq":1,"outcome":{"ok":true,"value":`+value+`}}`; got != want {
+		t.Fatalf("body of %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A resume the runner refused leaves a run nobody will resume: it is cancelled on its runner.
+func TestResumeRefusedCancels(t *testing.T) {
+	for _, code := range []int{http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			s := newStub(0, 2)
+			s.set(func(s *stub) { s.step = callStep })
+			f, r, ips := runners(t, s)
+			c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+			m := newRun()
+			run, _, err := c.Start(context.Background(), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.serve(t, ips[0]+":8080", http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				if strings.HasSuffix(q.URL.Path, "/resume") {
+					_, _ = io.ReadAll(q.Body)
+					w.WriteHeader(code)
+					return
+				}
+				s.ServeHTTP(w, q)
+			}))
+			if _, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{OK: true}}); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("err %v", err)
+			}
+			waitDeleted(t, s, m.RunID)
+		})
+	}
+}

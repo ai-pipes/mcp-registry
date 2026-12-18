@@ -375,3 +375,37 @@ func TestNewRejectsDeprecatedDial(t *testing.T) {
 		}
 	}
 }
+
+// runnerKeepAlive is how long the runner keeps an idle connection open (keepAliveTimeout in
+// ee/code-runner/src/server.ts). The client must drop its idle connections sooner, or it may send
+// a request on one the runner has just closed.
+const runnerKeepAlive = 65 * time.Second
+
+func TestIdleConnectionsClosedBeforeRunner(t *testing.T) {
+	for name, base := range map[string]*http.Transport{
+		"default":     nil,
+		"no timeout":  {},
+		"longer":      {IdleConnTimeout: 5 * time.Minute},
+		"shorter one": {IdleConnTimeout: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hc := &http.Client{}
+			if base != nil {
+				hc.Transport = base
+			}
+			c := newClient(t, Config{URLs: []string{"http://127.0.0.1:1"}, HTTP: hc})
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if len(c.endpoints) != 1 {
+				t.Fatalf("%d endpoints", len(c.endpoints))
+			}
+			got := c.endpoints[0].transport.IdleConnTimeout
+			if got <= 0 || got >= runnerKeepAlive {
+				t.Fatalf("IdleConnTimeout %v, want above 0 and below %v", got, runnerKeepAlive)
+			}
+			if base != nil && base.IdleConnTimeout > 0 && base.IdleConnTimeout < got {
+				t.Fatalf("IdleConnTimeout %v, longer than the configured %v", got, base.IdleConnTimeout)
+			}
+		})
+	}
+}
