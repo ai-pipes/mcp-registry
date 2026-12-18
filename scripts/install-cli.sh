@@ -242,7 +242,7 @@ case ":${PATH:-}:" in
     if [ -n "$found" ] && [ "$found" != "$target" ]; then
       say ""
       say "warning: another skills-registry comes first on your PATH: ${found}"
-      say "  (the earlier npm CLI? npm uninstall -g @isqanderm/skills-registry)"
+      say "  (skills-registry's earlier TypeScript CLI? remove it from your PATH)"
     fi ;;
   *)
     case ${SHELL:-} in

@@ -256,7 +256,7 @@ In a folder that requires review, `import` and `update` submit the version for r
 
 **Exit codes.** `0` success, `1` the operation failed (`error: <message>`), `2` wrong invocation (the message and the usage), `3` an update is available (`self-update --check` only), `130` interrupted with Ctrl-C.
 
-**Files it writes.** The login in `~/.config/skills-registry/config.json` (`$XDG_CONFIG_HOME/skills-registry/config.json` when set; mode 0600); for each installed skill a marker `.agents/skills/<slug>/.skills-registry.json` (server, slug, version, file hashes), so `install` and `uninstall` never overwrite or delete a skill you changed or one that is not theirs without `--force`; for subagents `.skills-registry.json` in the agents directory (`.claude/agents`, `.opencode/agents`), the record of the subagents it installed there. They are the files of the earlier npm CLI `@isqanderm/skills-registry`, read and written unchanged (see [UPGRADING.md](UPGRADING.md#from-the-npm-isqandermskills-registry-cli)).
+**Files it writes.** The login in `~/.config/skills-registry/config.json` (`$XDG_CONFIG_HOME/skills-registry/config.json` when set; mode 0600); for each installed skill a marker `.agents/skills/<slug>/.skills-registry.json` (server, slug, version, file hashes), so `install` and `uninstall` never overwrite or delete a skill you changed or one that is not theirs without `--force`; for subagents `.skills-registry.json` in the agents directory (`.claude/agents`, `.opencode/agents`), the record of the subagents it installed there. They are the files of skills-registry's earlier TypeScript CLI, read and written unchanged (see [UPGRADING.md](UPGRADING.md#from-the-npm-isqandermskills-registry-cli)).
 
 ## Features
 

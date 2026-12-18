@@ -219,7 +219,7 @@ try {
   if ($found -and $found.Path -ine $target) {
     Say ''
     Say "warning: another skills-registry comes first on your PATH: $($found.Path)"
-    Say '  (the earlier npm CLI? npm uninstall -g @isqanderm/skills-registry)'
+    Say '  (skills-registry''s earlier TypeScript CLI? remove it from your PATH)'
   }
 
   Step 'Next: log in to your gateway'
