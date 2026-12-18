@@ -35,7 +35,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-go.yaml.in/yaml/v3 v3.0.5 - Apache-2.0 AND MIT
+go.yaml.in/yaml/v3 v3.0.6 - Apache-2.0 AND MIT
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -106,7 +106,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ================================================================================
-golang.org/x/sys v0.50.0 - BSD-3-Clause
+golang.org/x/sys v0.51.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -163,14 +163,14 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ================================================================================
-golang.org/x/term v0.48.0 - BSD-3-Clause
+golang.org/x/term v0.49.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/sys v0.50.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/sys v0.51.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/sys v0.50.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/sys v0.51.0 - BSD-3-Clause above
 ================================================================================
 Go standard library and runtime (https://go.dev) - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/sys v0.50.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/sys v0.51.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/sys v0.50.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/sys v0.51.0 - BSD-3-Clause above

@@ -685,6 +685,10 @@ func TestVectorIterativeScanSetLocalIsInTheQueryTransaction(t *testing.T) {
 		t.Fatalf("the HNSW index is not used:\n%s", strings.Join(plan, "\n"))
 	}
 
+	// The default depends on the pgvector release (`off` before, `strict_order` in newer images).
+	var wantSetting string
+	mustOK(t, one.QueryRow(ctx, `show hnsw.iterative_scan`).Scan(&wantSetting))
+
 	got, err := NewPgIndex(one).VectorCandidates(ctx, unit(0), 50, 0, []string{"far"})
 	mustOK(t, err)
 	if want := []string{"far.t4", "far.t3", "far.t2", "far.t1", "far.t0"}; !reflect.DeepEqual(refsOf(got), want) {
@@ -693,8 +697,8 @@ func TestVectorIterativeScanSetLocalIsInTheQueryTransaction(t *testing.T) {
 	// SET LOCAL ends with the transaction: the connection is back to the default.
 	var setting string
 	mustOK(t, one.QueryRow(ctx, `show hnsw.iterative_scan`).Scan(&setting))
-	if setting != "off" {
-		t.Fatalf("hnsw.iterative_scan is %q on the pooled connection after the call", setting)
+	if setting != wantSetting {
+		t.Fatalf("hnsw.iterative_scan is %q on the pooled connection after the call, want the default %q", setting, wantSetting)
 	}
 }
 

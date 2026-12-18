@@ -21,7 +21,7 @@ import (
 // image is the same pinned pgvector image as dbImage in compat/harness/stack.go (that package is
 // behind the compat build tag and cannot be imported here). TestImageMatchesCompatHarness fails
 // when the two differ: bump both together.
-const image = "pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
+const image = "pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
 
 const (
 	adminUser     = "postgres"

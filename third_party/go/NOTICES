@@ -61,7 +61,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
-github.com/coreos/go-oidc/v3 v3.21.0 - Apache-2.0
+github.com/coreos/go-oidc/v3 v3.22.0 - Apache-2.0
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -301,7 +301,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
-github.com/go-jose/go-jose/v4 v4.1.6 - Apache-2.0 AND BSD-3-Clause
+github.com/go-jose/go-jose/v4 v4.1.8 - Apache-2.0 AND BSD-3-Clause
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -694,7 +694,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
-github.com/modelcontextprotocol/go-sdk v1.9.0 - Apache-2.0 AND MIT
+github.com/modelcontextprotocol/go-sdk v1.9.1 - Apache-2.0 AND MIT
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -1502,7 +1502,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
-go.yaml.in/yaml/v3 v3.0.5 - Apache-2.0 AND MIT
+go.yaml.in/yaml/v3 v3.0.6 - Apache-2.0 AND MIT
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -1573,7 +1573,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ================================================================================
-golang.org/x/net v0.64.0 - BSD-3-Clause
+golang.org/x/net v0.65.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
 LICENSE:
 
@@ -1632,37 +1632,37 @@ shall terminate as of the date such litigation is filed.
 ================================================================================
 golang.org/x/oauth2 v0.38.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
 golang.org/x/sync v0.25.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/sys v0.50.0 - BSD-3-Clause
+golang.org/x/sys v0.51.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/term v0.48.0 - BSD-3-Clause
+golang.org/x/term v0.49.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
-golang.org/x/text v0.44.0 - BSD-3-Clause
+golang.org/x/text v0.45.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
 golang.org/x/time v0.15.0 - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
 google.golang.org/protobuf v1.36.12 - BSD-3-Clause
 --------------------------------------------------------------------------------
@@ -1696,10 +1696,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
 ================================================================================
 Go standard library and runtime (https://go.dev) - BSD-3-Clause
 --------------------------------------------------------------------------------
-LICENSE: the same text as LICENSE of golang.org/x/net v0.64.0 - BSD-3-Clause above
+LICENSE: the same text as LICENSE of golang.org/x/net v0.65.0 - BSD-3-Clause above
 --------------------------------------------------------------------------------
-PATENTS: the same text as PATENTS of golang.org/x/net v0.64.0 - BSD-3-Clause above
+PATENTS: the same text as PATENTS of golang.org/x/net v0.65.0 - BSD-3-Clause above
