@@ -215,13 +215,16 @@ func TestFreshWorkerLatency(t *testing.T) {
 }
 
 // TestStartsBeyondTheWorkers keeps twice as many runs going as a runner of 8 workers takes, each
-// three tool calls answered at once, for 20 s: the runner refuses what it cannot take (429) and
-// crashes no run. A host's threads once grew with the CPU count (Tokio's worker per CPU), and under
-// this churn the README's tasks limit stopped Monty workers ("The script's process stopped.").
+// three tool calls answered at once, for 20 s: the runner refuses what it cannot take (429),
+// crashes no run and leaves no zombie process. A host's threads once grew with the CPU count
+// (Tokio's worker per CPU), and under this churn the README's tasks limit stopped Monty workers
+// ("The script's process stopped."). And a Monty worker whose host exited first went to PID 1,
+// the runner itself, which never reaped it: about one run in twenty left a zombie, each holding
+// a task of the pids limit until none was left.
 func TestStartsBeyondTheWorkers(t *testing.T) {
 	f := newFixture(t, "churn")
 	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 20 + 30 tasks.
-	f.runner(t, "churn", "code-runner", 8, "1536m", "190")
+	r := f.runner(t, "churn", "code-runner", 8, "1536m", "190")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	const script = "a = f(n=1)\nb = f(n=2)\nc = f(n=3)\nresult = a + b + c\n"
 	const stubs = "def f(n: int) -> int: ...\n"
@@ -255,7 +258,29 @@ func TestStartsBeyondTheWorkers(t *testing.T) {
 	if done.Load() == 0 {
 		t.Fatal("no run was done")
 	}
+	// Every run has ended; its host and Monty worker are gone within a second or two.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		z, err := docker(nil, "exec", r.name, "node", "-e", zombies)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if z == "0" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s zombie processes in the runner's container after the runs ended", z)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
+
+// zombies is a Node script that prints how many processes of its container are zombies.
+const zombies = `const fs = require('fs'); let n = 0;
+for (const p of fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
+  try { if (/\) Z /.test(fs.readFileSync('/proc/' + p + '/stat', 'utf8'))) n++; } catch {}
+}
+console.log(n);`
 
 func percentile(ds []time.Duration, p int) time.Duration {
 	s := slices.Clone(ds)

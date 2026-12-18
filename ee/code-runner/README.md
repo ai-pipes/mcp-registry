@@ -84,8 +84,10 @@ gateway's, with the repository root as the context: `make code-runner-image` (ta
 `test` target is the same image with the licence issuer's keys replaced by the test pair of
 `ee/platform/license`, for integration tests only.
 
-The image holds Node 22 without npm, corepack, yarn, apt or dpkg, the runner in `/app` (owned by
-root, read-only for its user) with Monty's worker binary for the build's architecture, and
+The image holds Node 22 without npm, corepack, yarn, apt or dpkg, `tini` as PID 1 (it reaps a
+Monty worker whose run host exited first, which Node as PID 1 would leave a zombie holding a task
+of the pids limit; keep it when you override the entrypoint), the runner in `/app` (owned by root,
+read-only for its user) with Monty's worker binary for the build's architecture, and
 `/usr/share/licenses/mcp-registry-code-runner/` (`ee/LICENSE` and `third_party/`). It runs as
 `1000:1000` on port 8080, with a health check on `/healthz`. Nothing writes to disk, so run it
 hardened:

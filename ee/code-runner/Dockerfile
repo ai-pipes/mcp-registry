@@ -56,7 +56,7 @@ import { gracePeriodMs } from './src/licence-keys.ts'; \
 writeFileSync('/out-licence-keys.ts', renderLicenceKeys({ keys: { ...testKeys }, gracePeriodMs }));" \
     && grep -q "^  test: '" /out-licence-keys.ts
 
-# --- runtime-base: the image: the same Node without npm, corepack, yarn, apt and dpkg (the package
+# --- runtime-base: the image: the same Node with tini as PID 1, without npm, corepack, yarn, apt and dpkg (the package
 #     database stays, for image scanners), the runner in /app (owned by root, read-only for its
 #     user), its licence and third-party notices. The last step of the RUN removes the setuid and
 #     setgid bits Debian ships: nothing in the image changes user. The upgrade takes the fixes
@@ -64,6 +64,7 @@ writeFileSync('/out-licence-keys.ts', renderLicenceKeys({ keys: { ...testKeys },
 FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime-base
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
               /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
@@ -91,6 +92,11 @@ EXPOSE 8080
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# tini is PID 1 and reaps orphans: a Monty worker whose run host exited first is reparented to
+# PID 1, and Node as PID 1 never waits for it, so each such worker stayed a zombie holding a task
+# of the pids limit (about one run in twenty under load, until no run could start). It forwards
+# SIGTERM to the runner, which drains.
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "/app/src/main.ts"]
 
 # --- test: the runtime image with the issuer's keys replaced by the test pair, so that tests can
