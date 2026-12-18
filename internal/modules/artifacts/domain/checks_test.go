@@ -642,16 +642,22 @@ func TestChecksAreLinear(t *testing.T) {
 
 // linear times work on an eighth of its input and on the whole, and fails when the whole takes more
 // than 2s and over 24 times the eighth: linear work grows about 8 times from the eighth to the whole,
-// quadratic work about 64 times. Two runs on one machine slow down together, so the ratio holds on a
-// loaded shared CI runner, where a fixed limit (5s per MiB in 3.0.0) failed linear cases at random.
+// quadratic work about 64 times. A fixed limit (5s per MiB in 3.0.0) failed linear cases at random on
+// loaded shared CI runners. Load only ever adds time, so each side keeps its fastest run: the eighth
+// is the best of three, and the whole is timed again (up to three runs) only while it fails, which a
+// quadratic case does every time.
 func linear(t *testing.T, name string, work func(eighth bool)) {
 	t.Helper()
-	start := time.Now()
-	work(true)
-	part := time.Since(start)
-	start = time.Now()
-	work(false)
-	whole := time.Since(start)
+	timed := func(eighth bool) time.Duration {
+		start := time.Now()
+		work(eighth)
+		return time.Since(start)
+	}
+	part := min(timed(true), timed(true), timed(true))
+	whole := timed(false)
+	for runs := 1; runs < 3 && whole > 2*time.Second && whole > 24*part; runs++ {
+		whole = min(whole, timed(false))
+	}
 	if whole > 2*time.Second && whole > 24*part {
 		t.Errorf("%s took %s, %.0f times its eighth (%s)", name, whole, float64(whole)/float64(max(part, time.Nanosecond)), part)
 		return
