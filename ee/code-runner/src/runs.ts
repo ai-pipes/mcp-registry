@@ -4,9 +4,9 @@
 // runs included. A paused run waits for the resume of its call, at most idleMs. Nothing is
 // shared between runs or between runners.
 import { NoFreeWorker } from './engine.ts';
-import type { Engine, Execution } from './engine.ts';
+import type { Engine, Execution, HostResume } from './engine.ts';
 import type { EndKind } from './metrics.ts';
-import type { Resume, StartRun, Step } from './protocol.ts';
+import type { StartRun, Step } from './protocol.ts';
 
 export interface RunsOptions {
   // The runs that may hold a worker at once.
@@ -121,7 +121,7 @@ export class Runs {
     return this.#after(run, exec.first);
   }
 
-  async resume(runId: string, r: Resume): Promise<Step | 'unknown' | 'conflict'> {
+  async resume(runId: string, r: HostResume): Promise<Step | 'unknown' | 'conflict'> {
     const run = this.#runs.get(runId);
     if (run === undefined) {
       return 'unknown';

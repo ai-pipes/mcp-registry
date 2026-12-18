@@ -255,6 +255,17 @@ describe('requests', () => {
     );
   });
 
+  it('integers past 2^53 in a tool answer reach the script exactly', async () => {
+    const m = start('x = f()\nresult = [x["id"], x["id"] + 1, x["n"]]');
+    await post(m);
+    const answer = await request('POST', `/v1/runs/${m.runId}/resume`, {
+      body: '{"seq":1,"outcome":{"ok":true,"value":{"id":9007199254740993,"n":-123456789012345678901234567890}}}',
+    });
+    expect(answer.text).toBe(
+      '{"type":"done","result":[9007199254740993,9007199254740994,-123456789012345678901234567890]}',
+    );
+  });
+
   it('DELETE of an unknown run is 204, and of a paused one frees its worker', async () => {
     expect((await request('DELETE', '/v1/runs/nothing')).status).toBe(204);
     const m = start('result = f()');

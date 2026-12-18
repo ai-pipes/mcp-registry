@@ -6,6 +6,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { errorClass } from './engine.ts';
+import type { HostResume, HostValue } from './engine.ts';
+import { parseWithBigInts } from './json.ts';
 import { LicenceCache } from './licence.ts';
 import { logToStdout } from './metrics.ts';
 import type { Log, Metrics } from './metrics.ts';
@@ -102,7 +104,7 @@ export function createServer(o: ServerOptions): http.Server {
       refuse(req, res, 429, runs.draining ? 'the runner is stopping' : 'no free worker');
       return;
     }
-    const m = parseStartRun(await readJSON(req, startLimit));
+    const m = parseStartRun(parseJSON(await readBody(req, startLimit)));
     if (isIssue(m)) {
       fail(res, 400, invalid(m));
       return;
@@ -129,11 +131,16 @@ export function createServer(o: ServerOptions): http.Server {
   }
 
   async function resume(req: IncomingMessage, res: ServerResponse, runId: string): Promise<void> {
-    const r = parseResume(await readJSON(req, resumeLimit));
-    if (isIssue(r)) {
-      fail(res, 400, invalid(r));
+    const text = await readBody(req, resumeLimit);
+    const loose = parseResume(parseJSON(text));
+    if (isIssue(loose)) {
+      fail(res, 400, invalid(loose));
       return;
     }
+    // The schema is checked on plain numbers; the script gets integers past 2^53 exactly.
+    const r: HostResume = loose.outcome.ok
+      ? { seq: loose.seq, outcome: { ok: true, value: exactValue(text) } }
+      : loose;
     let step;
     try {
       step = await runs.resume(runId, r);
@@ -240,9 +247,9 @@ function digest(s: string): Buffer {
   return createHash('sha256').update(s).digest();
 }
 
-// readJSON reads a JSON request body of at most limit bytes. A larger body is read to its end and
+// readBody reads a request body of at most limit bytes. A larger body is read to its end and
 // dropped, so the client gets the 413.
-function readJSON(req: IncomingMessage, limit: number): Promise<unknown> {
+function readBody(req: IncomingMessage, limit: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -263,13 +270,23 @@ function readJSON(req: IncomingMessage, limit: number): Promise<unknown> {
         reject(new Refusal(413, `the body is larger than ${limit} bytes`));
         return;
       }
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch {
-        reject(new Refusal(400, 'the body is not JSON'));
-      }
+      resolve(Buffer.concat(chunks).toString('utf8'));
     });
   });
+}
+
+function parseJSON(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Refusal(400, 'the body is not JSON');
+  }
+}
+
+// exactValue is outcome.value of a valid Resume body, with integers past 2^53 as BigInt.
+function exactValue(text: string): HostValue {
+  const body = parseWithBigInts(text);
+  return Reflect.get(Reflect.get(body, 'outcome'), 'value');
 }
 
 function isIssue(x: object): x is ProtocolIssue {

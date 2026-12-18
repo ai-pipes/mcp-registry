@@ -13,7 +13,7 @@ import {
   NameLookupSnapshot,
 } from '@pydantic/monty';
 import type { MontySession, Snapshot } from '@pydantic/monty';
-import type { JSONValue, LimitName, Resume, StartRun, Step } from './protocol.ts';
+import type { JSONValue, LimitName, StartRun, Step } from './protocol.ts';
 
 export interface EngineOptions {
   // The runs that may go on at once: one Monty worker each.
@@ -34,12 +34,31 @@ export class NoFreeWorker extends Error {
 // are workers: this is a backstop for a worker still being returned or replaced.
 const checkoutTimeoutSecs = 1;
 
+// HostValue is a value the host gives the script: JSON, with integers past 2^53 as BigInt.
+export type HostValue =
+  | null
+  | boolean
+  | number
+  | bigint
+  | string
+  | HostValue[]
+  | { [k: string]: HostValue };
+
+// HostOutcome is the answer to a call: its value, or the message of its failure.
+export type HostOutcome = { ok: true; value: HostValue } | { ok: false; message: string };
+
+// HostResume is a Resume whose value keeps its integers exact.
+export interface HostResume {
+  seq: number;
+  outcome: HostOutcome;
+}
+
 // Execution is one started script.
 export interface Execution {
   // The step after the start.
   readonly first: Step;
   // Answers the call seq and returns the next step.
-  resume(seq: number, outcome: Resume['outcome']): Promise<Step>;
+  resume(seq: number, outcome: HostOutcome): Promise<Step>;
   // Ends the run and frees its worker; safe to call again.
   cancel(): Promise<void>;
 }
@@ -168,7 +187,7 @@ class Run implements Execution {
     );
   }
 
-  resume(seq: number, outcome: Resume['outcome']): Promise<Step> {
+  resume(seq: number, outcome: HostOutcome): Promise<Step> {
     const call = this.#pending;
     if (call === undefined || seq !== this.#seq) {
       return Promise.reject(new Error(`call ${seq} is not waiting for an answer`));
@@ -553,7 +572,7 @@ function jsonBytes(v: JSONValue): number {
 // toMonty gives a tool answer to Monty with every JSON object as a Map: Monty reads a plain
 // object's __monty_type__ as a marker of a Python value, but takes a Map with string keys as a
 // dict, whatever its keys are. Deeper answers than maxDepth throw.
-function toMonty(v: JSONValue, depth: number): unknown {
+function toMonty(v: HostValue, depth: number): unknown {
   if (v === null || typeof v !== 'object') {
     return v;
   }
