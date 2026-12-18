@@ -86,7 +86,8 @@ function montyVersion(): string {
 export interface ServiceOptions {
   // The licence issuer's public keys by kid; the built-in ones by default.
   keys?: Readonly<Record<string, string>>;
-  // For tests: arguments that tag the run hosts.
+  // For tests: the run host's module and its arguments.
+  hostEntry?: URL;
   hostArgs?: string[];
 }
 
@@ -104,6 +105,7 @@ export async function main(env: NodeJS.ProcessEnv, o: ServiceOptions = {}): Prom
   const log = logToStdout;
   // Each run has a host process and a Monty process of its own.
   const hosts = await Processes.create({
+    ...(o.hostEntry === undefined ? {} : { entry: o.hostEntry }),
     ...(o.hostArgs === undefined ? {} : { hostArgs: o.hostArgs }),
     onUnexpected: (runId, errorClass) => {
       log({ event: 'run stopped', runId, error: errorClass });

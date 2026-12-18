@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
 // The runner as a process: stopping never waits on a stuck run.
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { issue } from '../test/licences.ts';
+import { liveHosts, pidDirectory } from '../test/pids.ts';
 import { config } from './service.ts';
 
 const token = 'a-test-token-of-at-least-32-bytes!!';
@@ -28,25 +29,16 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-// hostsTagged counts the processes whose command line holds tag.
-function hostsTagged(tag: string): number {
-  try {
-    return execFileSync('pgrep', ['-f', tag], { encoding: 'utf8' }).trim().split('\n').length;
-  } catch {
-    return 0;
-  }
-}
-
-async function runner(): Promise<{ child: ChildProcess; port: number; tag: string }> {
+async function runner(): Promise<{ child: ChildProcess; port: number; pids: string }> {
   const port = await freePort();
-  const tag = `code-runner-test-${randomUUID()}`;
+  const pids = pidDirectory();
   const child = spawn(process.execPath, [entry], {
     env: {
       ...process.env,
       PORT: String(port),
       CODE_RUNNER_TOKEN: token,
       CODE_RUNNER_WORKERS: '2',
-      TEST_HOST_TAG: tag,
+      TEST_HOST_PIDS: pids,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -58,7 +50,7 @@ async function runner(): Promise<{ child: ChildProcess; port: number; tag: strin
     });
     child.once('exit', () => reject(new Error('the runner exited')));
   });
-  return { child, port, tag };
+  return { child, port, pids };
 }
 
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
@@ -88,11 +80,11 @@ const exitOf = (child: ChildProcess) =>
 
 describe('stopping', () => {
   it('a second SIGTERM exits within 1 s while a run is stuck in Monty, and kills its host', async () => {
-    const { child, port, tag } = await runner();
+    const { child, port, pids } = await runner();
     startRun(port, 'f(x=2**60000000)\nresult = 1');
     // The run is now in Monty's hand-over, which takes far longer than this.
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(hostsTagged(tag)).toBeGreaterThan(0);
+    expect(liveHosts(pids).length).toBeGreaterThan(0);
     const exited = exitOf(child);
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -101,17 +93,17 @@ describe('stopping', () => {
     expect(await exited).toBe(1);
     expect(Date.now() - t0).toBeLessThan(1000);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(hostsTagged(tag)).toBe(0);
+    expect(liveHosts(pids)).toEqual([]);
   }, 30000);
 
   it('one SIGTERM with nothing running exits 0 at once', async () => {
-    const { child, tag } = await runner();
+    const { child, pids } = await runner();
     const exited = exitOf(child);
     const t0 = Date.now();
     child.kill('SIGTERM');
     expect(await exited).toBe(0);
     expect(Date.now() - t0).toBeLessThan(2000);
-    expect(hostsTagged(tag)).toBe(0);
+    expect(liveHosts(pids)).toEqual([]);
   }, 30000);
 });
 

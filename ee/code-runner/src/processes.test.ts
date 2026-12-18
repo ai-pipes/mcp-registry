@@ -2,9 +2,8 @@
 
 // Runs in processes of their own: one process per run, deadlines that end the process and its
 // Monty worker, slots held until a process has exited, and hosts that refuse foreign messages.
-import { execFileSync, fork } from 'node:child_process';
+import { fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +13,7 @@ import { NoFreeWorker } from './engine.ts';
 import type { Limits, StartRun } from './protocol.ts';
 import { ProcessRun, Processes } from './processes.ts';
 import { Runs } from './runs.ts';
+import { liveHosts, pidDirectory } from '../test/pids.ts';
 
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
 const defaults: Limits = {
@@ -66,15 +66,6 @@ async function within(ms: number, f: () => boolean): Promise<boolean> {
   }
   await new Promise((resolve) => setTimeout(resolve, 20));
   return within(ms - 20, f);
-}
-
-// tagged is the ids of the processes whose command line holds tag.
-function tagged(tag: string): number[] {
-  try {
-    return execFileSync('pgrep', ['-f', tag], { encoding: 'utf8' }).trim().split('\n').map(Number);
-  } catch {
-    return [];
-  }
 }
 
 let processes: Processes;
@@ -240,10 +231,10 @@ const exitCode = (child: ChildProcess) =>
 // a spare host can die so after it got ready.
 describe('a spare host that died', () => {
   it('is replaced: the next run gets a live host, not its deadline', async () => {
-    const tag = `spare-${randomUUID()}`;
-    const own = await Processes.create({ hostArgs: [tag] });
+    const pids = pidDirectory();
+    const own = await Processes.create({ entry: host('recorded'), hostArgs: [pids] });
     try {
-      const [spare] = tagged(tag);
+      const [spare] = liveHosts(pids);
       expect(spare).toBeDefined();
       process.kill(spare ?? 0, 'SIGKILL');
       expect(await within(1000, () => !alive(spare ?? 0))).toBe(true);
@@ -259,12 +250,15 @@ describe('a spare host that died', () => {
   }, 20000);
 
   it('a host that lost its channel but runs on is killed before it is replaced', async () => {
-    const tag = `lost-${randomUUID()}`;
-    const own = await Processes.create({ entry: host('disconnects'), hostArgs: [tag] });
+    const pids = pidDirectory();
+    const own = await Processes.create({
+      entry: host('recorded'),
+      hostArgs: [pids, fileURLToPath(host('disconnects'))],
+    });
     try {
-      const [spare] = tagged(tag);
+      const [spare] = liveHosts(pids);
       expect(spare).toBeDefined();
-      // pgrep blocked the event loop: let the runner hear of the dropped channel.
+      // Let the runner hear of the dropped channel.
       await new Promise((resolve) => setTimeout(resolve, 200));
       const x = await own.start(message('result = 1'), never);
       expect(x.pid).not.toBe(spare);
@@ -355,14 +349,14 @@ describe('no host to be had', () => {
 
   it('a dead spare whose replacement never gets ready is NoFreeWorker within readyMs', async () => {
     const marker = join(mkdtempSync(join(tmpdir(), 'ready-once-')), 'ready');
-    const tag = `dead-${randomUUID()}`;
+    const pids = pidDirectory();
     const own = await Processes.create({
-      entry: host('ready-once'),
-      hostArgs: [marker, tag],
+      entry: host('recorded'),
+      hostArgs: [pids, fileURLToPath(host('ready-once')), marker],
       readyMs: 500,
     });
     try {
-      for (const pid of tagged(tag)) {
+      for (const pid of liveHosts(pids)) {
         process.kill(pid, 'SIGKILL');
       }
       await new Promise((resolve) => setTimeout(resolve, 100));

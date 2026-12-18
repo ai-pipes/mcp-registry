@@ -35,8 +35,7 @@ export type FromHost =
 export interface ProcessesOptions {
   // Hears of a run that stopped for a reason nobody expected: its id and the error's class.
   onUnexpected?: (runId: string, errorClass: string) => void;
-  // For tests: the run host's module, arguments that tag its processes, and how long a host may
-  // take to get ready.
+  // For tests: the run host's module, its arguments, and how long a host may take to get ready.
   entry?: URL;
   hostArgs?: string[];
   readyMs?: number;
