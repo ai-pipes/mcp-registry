@@ -33,6 +33,8 @@ const (
 	defaultTimeout = 30 * time.Second
 	// cancelTimeout bounds a DELETE sent in the background.
 	cancelTimeout = 10 * time.Second
+	// maxMessage is the longest failure message the protocol takes, in code points.
+	maxMessage = 2000
 	// stepSchemaID is the $id of the embedded protocol schema.
 	stepSchemaID = "urn:mcp-registry:code-runner-protocol"
 )
@@ -218,6 +220,10 @@ func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 		default:
 			discard(resp)
 			c.log.Warn("codemode: code runner refused the run", "runner", e.key, "status", resp.StatusCode, "run", m.RunID)
+			if resp.StatusCode >= http.StatusInternalServerError {
+				// The run may have started before the runner failed.
+				c.cancelInBackground(e, m.RunID)
+			}
 		}
 		return nil, Step{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
@@ -232,6 +238,7 @@ func (r *Run) Resume(ctx context.Context, m Resume) (Step, error) {
 	if !m.Outcome.OK && m.Outcome.Message == "" {
 		return Step{}, errEmptyFailure
 	}
+	m.Outcome.Message = truncate(m.Outcome.Message, maxMessage)
 	body, err := json.Marshal(m)
 	if err != nil {
 		return Step{}, fmt.Errorf("codemode: the outcome is not JSON: %w", err)
@@ -366,6 +373,17 @@ func (c *Client) cancelInBackground(e *endpoint, runID string) {
 func isDialError(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// truncate cuts s to at most n code points, at a code point boundary.
+func truncate(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // discard drops what is left of an answer, so its connection can be used again.

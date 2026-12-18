@@ -57,10 +57,11 @@ func parseTargets(urls []string) ([]*target, error) {
 		return nil, errors.New("codemode: CODE_RUNNER_URL is empty")
 	}
 	ts := make([]*target, 0, len(urls))
-	for _, raw := range urls {
+	for i, raw := range urls {
 		t, err := parseTarget(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("codemode: CODE_RUNNER_URL %q: %w", raw, err)
+			// By position only: the entry may hold a password.
+			return nil, fmt.Errorf("codemode: CODE_RUNNER_URL entry %d: %w", i+1, err)
 		}
 		ts = append(ts, t)
 	}
@@ -90,7 +91,10 @@ func parseTarget(raw string) (*target, error) {
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
-	_, notIP := netip.ParseAddr(u.Hostname())
+	ip, notIP := netip.ParseAddr(u.Hostname())
+	if notIP == nil && u.Scheme == "http" && !plainTextAllowed(ip) {
+		return nil, errors.New("http needs a loopback, private, link-local or CGNAT address; use https")
+	}
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
 	return &target{
 		scheme:  u.Scheme,
@@ -100,6 +104,41 @@ func parseTarget(raw string) (*target, error) {
 		path:    path,
 		literal: notIP == nil,
 	}, nil
+}
+
+// cgnat is the shared address space 100.64.0.0/10 (RFC 6598).
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// plainTextAllowed reports whether the token and the licence may go in clear text to a: loopback,
+// private (RFC 1918, fc00::/7), link-local or CGNAT 100.64/10, an IPv4-mapped address unmapped.
+// It mirrors PlainTextAllowed of ee/modules/auditexport/infra/plaintext.go, which the layer rules
+// do not let this package import; keep the two equal.
+func plainTextAllowed(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || (a.Is4() && cgnat.Contains(a))
+}
+
+// usable is the sorted set of addrs that t may use: addresses only, and for http only those
+// plainTextAllowed takes. The others are dropped and logged, never dialled. It is nil when none
+// is left, so the name keeps its last set.
+func (c *Client) usable(t *target, addrs []string) []string {
+	var ok []string
+	for _, a := range addrs {
+		ip, err := netip.ParseAddr(a)
+		switch {
+		case err != nil:
+			c.log.Warn("codemode: code runner lookup gave a non-address", "host", t.name)
+		case t.scheme == "http" && !plainTextAllowed(ip):
+			c.log.Warn("codemode: code runner address dropped: http needs a private address, use https", "host", t.name, "address", a)
+		default:
+			ok = append(ok, a)
+		}
+	}
+	if len(ok) == 0 {
+		return nil
+	}
+	slices.Sort(ok)
+	return slices.Compact(ok)
 }
 
 // baseTransport is the transport each endpoint's is cloned from.
@@ -112,6 +151,10 @@ func baseTransport(c *http.Client) (*http.Transport, error) {
 		}
 		return dt, nil
 	case *http.Transport:
+		// The deprecated hooks take precedence over DialContext and would bypass the pinning.
+		if t.Dial != nil || t.DialTLS != nil { //nolint:staticcheck // SA1019: read only to refuse them
+			return nil, errors.New("codemode: the code runner transport may not set Dial or DialTLS")
+		}
 		return t, nil
 	default:
 		return nil, errors.New("codemode: the code runner client needs an *http.Transport")
@@ -133,6 +176,15 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	hostPort := net.JoinHostPort(addr, t.port)
 	tr := c.transport.Clone()
 	tr.Proxy = nil
+	// HTTP/1.1 only: a request is never replayed on another stream. Clone gave tr its own map.
+	tr.ForceAttemptHTTP2 = false
+	clear(tr.TLSNextProto)
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	tr.Protocols = &protocols
+	if tr.TLSClientConfig != nil { // Clone gave tr its own copy
+		tr.TLSClientConfig.NextProtos = nil // no ALPN offer of h2
+	}
 	dial := tr.DialContext
 	if dial == nil {
 		var d net.Dialer
@@ -170,8 +222,7 @@ func (c *Client) resolve(ctx context.Context) {
 		case len(addrs) == 0:
 			c.log.Warn("codemode: code runner lookup found no address", "host", t.name)
 		default:
-			slices.Sort(addrs)
-			found[i] = slices.Compact(addrs)
+			found[i] = c.usable(t, addrs)
 		}
 	}
 

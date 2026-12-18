@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -267,6 +269,109 @@ func TestParseLoad(t *testing.T) {
 	for _, h := range []string{"", "1", "1/0", "-1/4", "a/4", "1/b", "1/2/3", "1/2000000"} {
 		if _, _, ok := parseLoad(h); ok {
 			t.Errorf("%q accepted", h)
+		}
+	}
+}
+
+// An invalid entry is named by its position: the entry may hold a password.
+func TestNewErrorHidesEntry(t *testing.T) {
+	_, err := New(Config{URLs: []string{"http://10.0.0.1", "http://u:p@runner"}, Token: testToken, Licence: func() string { return "" }})
+	if err == nil {
+		t.Fatal("accepted")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "u:p") || strings.Contains(msg, "p@") || !strings.Contains(msg, "entry 2") {
+		t.Fatalf("error %q", msg)
+	}
+}
+
+// The token and the licence go in clear text only to a loopback, private, link-local or CGNAT
+// address (the rule of auditexport's PlainTextAllowed).
+func TestPlainTextOnlyToPrivate(t *testing.T) {
+	for _, u := range []string{"http://8.8.8.8", "http://[2001:4860::8888]:8080", "http://[::ffff:8.8.8.8]"} {
+		if c, err := New(Config{URLs: []string{u}, Token: testToken, Licence: func() string { return "" }}); err == nil {
+			c.Close()
+			t.Errorf("%s accepted", u)
+		}
+	}
+	for _, u := range []string{"http://127.0.0.1", "http://10.1.2.3", "http://[fe80::1]", "http://100.64.0.1", "http://[::ffff:192.168.0.1]", "https://8.8.8.8"} {
+		c, err := New(Config{URLs: []string{u}, Token: testToken, Licence: func() string { return "" }})
+		if err != nil {
+			t.Errorf("%s: %v", u, err)
+			continue
+		}
+		c.Close()
+	}
+}
+
+// A public address under an http name is dropped and never dialled; https takes any address.
+func TestPlainTextResolvedAddresses(t *testing.T) {
+	private := newStub(0, 2)
+	f, r := newFleet(), newResolver()
+	f.serve(t, "10.0.0.1:8080", private)
+	var public atomic.Int64
+	f.serve(t, "8.8.8.8:8080", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { public.Add(1) }))
+	r.set("runners", "8.8.8.8", "10.0.0.1", "not-an-address")
+	r.set("secure", "203.0.113.5")
+	c := newClient(t, Config{URLs: []string{"http://runners:8080", "https://secure"}, Resolver: r, HTTP: f.client()})
+	c.mu.Lock()
+	var keys []string
+	for _, e := range c.endpoints {
+		keys = append(keys, e.key)
+	}
+	c.mu.Unlock()
+	want := []string{"http://10.0.0.1:8080 (runners)", "https://203.0.113.5:443 (secure)"}
+	if fmt.Sprint(keys) != fmt.Sprint(want) {
+		t.Fatalf("runners %q, want %q", keys, want)
+	}
+	rnd := &script{}
+	c2 := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Rand: rnd.pick})
+	for range 5 {
+		if _, _, err := c2.Start(context.Background(), newRun()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if public.Load() != 0 || private.starts() != 5 {
+		t.Fatalf("public %d, private %d", public.Load(), private.starts())
+	}
+}
+
+// The per-runner transport speaks HTTP/1.1 only, even to a server that offers h2.
+func TestNoHTTP2(t *testing.T) {
+	var proto atomic.Value
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodPost {
+			proto.Store(q.Proto)
+		}
+		_, _ = io.ReadAll(q.Body)
+		_, _ = io.WriteString(w, doneStep)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	base, ok := srv.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("not an *http.Transport")
+	}
+	c := newClient(t, Config{URLs: []string{srv.URL}, HTTP: &http.Client{Transport: base}})
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := proto.Load().(string); p != "HTTP/1.1" {
+		t.Fatalf("proto %q", p)
+	}
+}
+
+// The deprecated dial hooks would bypass the pinning to an address.
+func TestNewRejectsDeprecatedDial(t *testing.T) {
+	dial := func(string, string) (net.Conn, error) { return nil, errors.New("x") }
+	for name, tr := range map[string]*http.Transport{
+		"Dial":    {Dial: dial}, //nolint:staticcheck // the deprecated hook under test
+		"DialTLS": {DialTLS: dial},
+	} {
+		if c, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken, Licence: func() string { return "" }, HTTP: &http.Client{Transport: tr}}); err == nil {
+			c.Close()
+			t.Errorf("%s accepted", name)
 		}
 	}
 }

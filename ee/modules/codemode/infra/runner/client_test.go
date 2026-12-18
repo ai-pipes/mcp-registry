@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -523,6 +524,51 @@ func TestResumeFailures(t *testing.T) {
 	}
 	if err := run.Cancel(context.Background()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("cancel err %v", err)
+	}
+}
+
+// A long failure message is cut to 2000 code points, at a code point boundary.
+func TestResumeLongFailureMessage(t *testing.T) {
+	s := newStub(0, 2)
+	s.set(func(s *stub) { s.step = callStep })
+	f, r, _ := runners(t, s)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	run, _, err := c.Start(context.Background(), newRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("aé€😀", 750) // 3000 code points of 1 to 4 bytes
+	if _, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{Message: long}}); err != nil {
+		t.Fatal(err)
+	}
+	var sent Resume
+	for _, q := range s.requests() {
+		if strings.HasSuffix(q.path, "/resume") {
+			if err := json.Unmarshal(q.body, &sent); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want := strings.Repeat("aé€😀", 500); sent.Outcome.Message != want {
+		t.Fatalf("sent %d code points, valid UTF-8 %v", utf8.RuneCountInString(sent.Outcome.Message), utf8.ValidString(sent.Outcome.Message))
+	}
+}
+
+// A 5xx is final, and the run, which may have started, is cancelled on the same runner.
+func TestStartServerErrorCancels(t *testing.T) {
+	first, second := newStub(0, 2), newStub(0, 2)
+	first.set(func(s *stub) { s.status = http.StatusBadGateway })
+	f, r, ips := runners(t, first, second)
+	rnd := &script{}
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Rand: rnd.pick})
+	rnd.load(index(t, c, ips[0]))
+	m := newRun()
+	if _, _, err := c.Start(context.Background(), m); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err %v", err)
+	}
+	waitDeleted(t, first, m.RunID)
+	if second.starts() != 0 || second.count(http.MethodDelete, "") != 0 {
+		t.Fatalf("second runner saw %+v", second.requests())
 	}
 }
 
