@@ -18,7 +18,21 @@ import type { JSONValue, LimitName, Resume, StartRun, Step } from './protocol.ts
 export interface EngineOptions {
   // The runs that may go on at once: one Monty worker each.
   workers: number;
+  // Hears of an error the engine did not expect, which ended a run as "The script's process
+  // stopped.": the run id and the error's class, never its message, code or values.
+  onUnexpected?: (runId: string, errorClass: string) => void;
 }
+
+// NoFreeWorker is thrown by start when no worker came free in time.
+export class NoFreeWorker extends Error {
+  constructor() {
+    super('no free worker');
+  }
+}
+
+// How long start waits for a worker. Callers keep count and do not start more runs than there
+// are workers: this is a backstop for a worker still being returned or replaced.
+const checkoutTimeoutSecs = 1;
 
 // Execution is one started script.
 export interface Execution {
@@ -43,9 +57,11 @@ const stopped = "The script's process stopped.";
 
 export class Engine {
   readonly #pool: Monty;
+  readonly #onUnexpected: (runId: string, errorClass: string) => void;
 
-  private constructor(pool: Monty) {
+  private constructor(pool: Monty, onUnexpected: (runId: string, errorClass: string) => void) {
     this.#pool = pool;
+    this.#onUnexpected = onUnexpected;
   }
 
   static async create(o: EngineOptions): Promise<Engine> {
@@ -54,27 +70,39 @@ export class Engine {
       maxProcesses: o.workers,
       maxCheckoutsPerWorker: 1,
       preWarm: Math.min(2, o.workers),
+      checkoutTimeout: checkoutTimeoutSecs,
     });
-    return new Engine(pool);
+    return new Engine(pool, o.onUnexpected ?? (() => {}));
   }
 
   // Checks out a fresh worker and runs the script up to its first step.
   async start(m: StartRun): Promise<Execution> {
-    const session = await this.#pool.checkout({
-      scriptName: 'main.py',
-      typeCheck: true,
-      typeCheckStubs: m.stubs,
-      typeCheckFormat: 'concise',
-      limits: {
-        // Monty's clock stands while the host answers, so this is execution without tool waits.
-        maxFeedDurationSecs: m.limits.cpuMs / 1000,
-        maxMemory: m.limits.memoryBytes,
-        maxSuspensions,
-      },
-    });
-    const run = new Run(session, m);
+    const session = await this.#checkout(m);
+    const run = new Run(session, m, this.#onUnexpected);
     await run.begin();
     return run;
+  }
+
+  async #checkout(m: StartRun): Promise<MontySession> {
+    try {
+      return await this.#pool.checkout({
+        scriptName: 'main.py',
+        typeCheck: true,
+        typeCheckStubs: m.stubs,
+        typeCheckFormat: 'concise',
+        limits: {
+          // Monty's clock stands while the host answers, so this is execution without tool waits.
+          maxFeedDurationSecs: m.limits.cpuMs / 1000,
+          maxMemory: m.limits.memoryBytes,
+          maxSuspensions,
+        },
+      });
+    } catch (e) {
+      if (e instanceof Error && e.name === 'TimeoutError') {
+        throw new NoFreeWorker();
+      }
+      throw e;
+    }
   }
 
   close(): Promise<void> {
@@ -90,6 +118,8 @@ function answeredByResume(): never {
 
 class Run implements Execution {
   readonly #session: MontySession;
+  readonly #runId: string;
+  readonly #onUnexpected: (runId: string, errorClass: string) => void;
   readonly #functions: ReadonlySet<string>;
   readonly #lookup: Record<string, unknown>;
   readonly #source: string;
@@ -105,8 +135,14 @@ class Run implements Execution {
   #toolError: string | undefined;
   #closed = false;
 
-  constructor(session: MontySession, m: StartRun) {
+  constructor(
+    session: MontySession,
+    m: StartRun,
+    onUnexpected: (runId: string, errorClass: string) => void,
+  ) {
     this.#session = session;
+    this.#runId = m.runId;
+    this.#onUnexpected = onUnexpected;
     this.#functions = new Set(m.functions);
     this.#lookup = Object.fromEntries(m.functions.map((name) => [name, answeredByResume]));
     this.#source = `${m.code}\nresult\n`;
@@ -175,6 +211,9 @@ class Run implements Execution {
         step = this.#failure(e) ?? failed('runtime', stopped);
       } catch {
         step = failed('runtime', stopped);
+      }
+      if (step.type === 'failed' && step.message === stopped) {
+        this.#onUnexpected(this.#runId, errorClass(e));
       }
     }
     return this.#end(step);
@@ -362,6 +401,15 @@ class Run implements Execution {
   #clamp(line: number): number {
     return Math.max(1, Math.min(line, this.#lastLine));
   }
+}
+
+// errorClass names what was thrown, by its constructor: never its message.
+export function errorClass(e: unknown): string {
+  if (typeof e === 'object' && e !== null) {
+    const name: unknown = e.constructor?.name;
+    return typeof name === 'string' && name !== '' ? name : 'object';
+  }
+  return typeof e;
 }
 
 function lineCount(code: string): number {

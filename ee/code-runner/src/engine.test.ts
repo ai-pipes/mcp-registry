@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
-import { Engine, JSONBudget, TooManyDigits } from './engine.ts';
+import { Engine, JSONBudget, NoFreeWorker, TooManyDigits } from './engine.ts';
 import type { Execution } from './engine.ts';
 import type { Limits, StartRun, Step } from './protocol.ts';
 
@@ -454,6 +454,21 @@ describe('workers', () => {
       const y = await one.start(message('result = 3'));
       expect(y.first).toEqual({ type: 'done', result: 3 });
       await y.cancel();
+    } finally {
+      await one.close();
+    }
+  });
+
+  it('a start with every worker in use gives up with NoFreeWorker', async () => {
+    const one = await Engine.create({ workers: 1 });
+    try {
+      const x = await one.start(message(`result = ${list}`));
+      const t0 = Date.now();
+      await expect(one.start(message('result = 3'))).rejects.toThrow(NoFreeWorker);
+      expect(Date.now() - t0).toBeLessThan(3000);
+      await x.cancel();
+      const y = await one.start(message('result = 3'));
+      expect(y.first).toEqual({ type: 'done', result: 3 });
     } finally {
       await one.close();
     }
