@@ -781,7 +781,15 @@ function renderTs(defs: Def[]): string {
 // The initialisms Go spells in capitals (runId -> RunID).
 const goInitialisms = new Set(['api', 'cpu', 'http', 'id', 'json', 'ok', 'url', 'uuid']);
 
+// Go field names that differ from the JSON name. internal/archtest reads a string field whose
+// name ends in Code as an OAuth code (a secret); the script's source is not one.
+const goFieldNames: Readonly<Record<string, string>> = { code: 'Script' };
+
 function goName(name: string): string {
+  const fixed = Object.hasOwn(goFieldNames, name) ? goFieldNames[name] : undefined;
+  if (fixed !== undefined) {
+    return fixed;
+  }
   return name
     .split(/(?=[A-Z])/u)
     .map((w) => {

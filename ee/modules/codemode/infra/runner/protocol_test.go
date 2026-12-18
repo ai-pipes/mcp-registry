@@ -98,7 +98,7 @@ func TestProtocolSchemaCompiles(t *testing.T) {
 	}
 
 	start := StartRun{
-		Protocol: 1, RunID: "0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b", Code: "result = 1", Stubs: "",
+		Protocol: 1, RunID: "0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b", Script: "result = 1", Stubs: "",
 		Functions: []string{"gitea_get_me"},
 		Limits:    Limits{CPUMs: 10000, MemoryBytes: 64 << 20, IdleMs: 130000, ResultBytes: 24000},
 	}

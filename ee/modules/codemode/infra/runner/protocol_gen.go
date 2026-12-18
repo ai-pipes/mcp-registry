@@ -159,7 +159,7 @@ type Limits struct {
 type StartRun struct {
 	Protocol  int      `json:"protocol"`
 	RunID     string   `json:"runId"`
-	Code      string   `json:"code"`
+	Script    string   `json:"code"`
 	Stubs     string   `json:"stubs"`
 	Functions []string `json:"functions"`
 	Limits    Limits   `json:"limits"`

@@ -39,8 +39,6 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 	"modules/artifacts/domain.VersionState": "the review state of an artifact version (draft/pending/published/rejected), not a " +
 		"request or OAuth state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
-	"ee/modules/codemode/infra/runner.StartRun.Code": "the Python source of a code mode script (generated wire type), not an " +
-		"OAuth code; the runner never logs it",
 }
 
 func TestPlainSecretFieldIsReported(t *testing.T) {
