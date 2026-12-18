@@ -16,6 +16,11 @@ overrides:
   # minimatch DoS and escape() advisories, via shadcn > ts-morph > @ts-morph/common (minimatch 10).
   # Development CLI only. Remove when @ts-morph/common requires minimatch >= 11.0.8.
   'minimatch@<11.0.8': ^11.0.8
+  # GHSA-p4f5-76q4-ffq7 (a network-exposed Vite dev server permits remote code execution), via the
+  # vite peer of apps/web's @tailwindcss/vite, @vitejs/plugin-react and msw (8.3.5). Development
+  # only; ~8.3.8 is the release vite-plus-core 8.3.8001 is built on. Remove when the lockfile
+  # resolves no vite < 8.3.7 without this entry.
+  'vite@>=8.3.0 <8.3.7': ~8.3.8
 # Advisories `pnpm audit` skips. Each entry needs a reason and a removal condition.
 auditConfig:
   ignoreGhsas:
