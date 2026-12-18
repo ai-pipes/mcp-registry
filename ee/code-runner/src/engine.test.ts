@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
-import { Engine } from './engine.ts';
+import { Engine, JSONBudget, TooLarge } from './engine.ts';
 import type { Execution } from './engine.ts';
 import type { Limits, StartRun, Step } from './protocol.ts';
 
@@ -337,6 +337,41 @@ describe('values too large to convert', () => {
       result: 'arguments of anything are larger than 2 MiB',
     });
   });
+
+  // Writing a huge integer in decimal takes time that grows faster than its size (1.5 s for
+  // 2**20000000) on the runner's main thread, which serves every run: its size is bounded first.
+  it('an integer with more digits than the budget is refused before it is written', () => {
+    const huge = 2n ** 20000000n;
+    const t0 = performance.now();
+    expect(() => new JSONBudget(24000).convert(huge)).toThrow(TooLarge);
+    expect(() => new JSONBudget(24000).convert(-huge)).toThrow(TooLarge);
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it('an integer that fits the budget exactly is kept', () => {
+    const nines = 10n ** 24n - 1n;
+    expect(JSON.stringify(new JSONBudget(24).convert(nines))).toBe('9'.repeat(24));
+    expect(() => new JSONBudget(24).convert(nines + 1n)).toThrow(TooLarge);
+  });
+
+  // Monty itself hands such an integer over slowly (seconds, on this thread): the run still ends
+  // with the right failure.
+  it('an integer of six million digits as the result', async () => {
+    expect(await run('result = 2**20000000')).toMatchObject({
+      type: 'failed',
+      kind: 'limit',
+      limit: 'result_size',
+    });
+  }, 30000);
+
+  it('an integer of six million digits as an argument', async () => {
+    const script =
+      'try:\n    anything(x=2**20000000)\n    result = "sent"\nexcept TypeError as e:\n    result = str(e)';
+    expect(await run(script, o)).toEqual({
+      type: 'done',
+      result: 'arguments of anything are larger than 2 MiB',
+    });
+  }, 30000);
 
   it('arguments up to 2 MiB go to the host', async () => {
     const x = await engine.start(message('result = anything(x="a" * 2000000)', o));

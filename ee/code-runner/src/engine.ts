@@ -394,14 +394,14 @@ declare global {
 }
 
 class NotJSON extends Error {}
-class TooLarge extends Error {}
+export class TooLarge extends Error {}
 
 // JSONBudget converts values Monty returns to JSON and stops, by throwing TooLarge, as soon as
 // their JSON would take more than maxBytes. A value shared by several places counts at each of
 // them, as in the JSON text, so a small sandbox value that is large as JSON is never built.
 // The count is a lower bound (string lengths in UTF-16 units, no escapes); the caller measures
 // the JSON it gets, which is at most a few times maxBytes.
-class JSONBudget {
+export class JSONBudget {
   #left: number;
 
   constructor(maxBytes: number) {
@@ -435,6 +435,12 @@ class JSONBudget {
       return v;
     }
     if (typeof v === 'bigint') {
+      // Writing an integer in decimal takes time that grows faster than its size, so one with
+      // more digits than the budget has left is refused by its bit length, before it is written.
+      const magnitude = v < 0n ? -v : v;
+      if (magnitude >> BigInt(Math.ceil(Math.max(this.#left, 0) * Math.log2(10))) !== 0n) {
+        throw new TooLarge();
+      }
       const digits = v.toString();
       this.#spend(digits.length);
       const n = Number(v);
