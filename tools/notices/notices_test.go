@@ -247,7 +247,7 @@ func TestLockHashSeesATransitiveChange(t *testing.T) {
 
 // The code runner's notices were made from the Monty release ee/code-runner/package.json pins, for
 // both of the image's platforms, and the lockfile entries they were made from are unchanged (a
-// moved transitive dependency fails here until `make code-runner-notices MONTY=<checkout>`).
+// moved transitive dependency fails here until `make code-runner-notices MONTY=<checkout> JCO=<checkout>`).
 func TestCodeRunnerNoticesMatchTheMontyPin(t *testing.T) {
 	version, err := montyVersion(repo)
 	if err != nil {
@@ -280,6 +280,27 @@ func TestCodeRunnerNoticesMatchTheMontyPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got != recorded[1] {
-		t.Errorf("%s was made from another pnpm-lock.yaml: run `make code-runner-notices MONTY=<checkout>`", codeRunnerNPM)
+		t.Errorf("%s was made from another pnpm-lock.yaml: run `make code-runner-notices MONTY=<checkout> JCO=<checkout>`", codeRunnerNPM)
+	}
+}
+
+// The Rust crates of the native addon @bytecodealliance/jco-node-fs were listed from the jco
+// release of the version the npm notices name, so the addon's crates are covered as Monty's are.
+func TestCodeRunnerNoticesMatchTheJcoNodeFsPackage(t *testing.T) {
+	version, err := jcoNodeFsVersion(read(t, codeRunnerNPM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jco := read(t, codeRunnerJco)
+	if !strings.Contains(jco, "\nSource: github.com/bytecodealliance/jco jco-node-fs-v"+version+" (commit ") {
+		t.Errorf("%s was not made from jco-node-fs v%s", codeRunnerJco, version)
+	}
+	for _, must := range []string{rule + "napi ", rule + "napi-sys ", rule + "rustix "} {
+		if !strings.Contains(jco, must) {
+			t.Errorf("%s lacks %q", codeRunnerJco, must)
+		}
+	}
+	if strings.Contains(jco, rule+"jco-node-fs ") {
+		t.Errorf("%s lists the addon's own crate, which npm/NOTICES covers", codeRunnerJco)
 	}
 }

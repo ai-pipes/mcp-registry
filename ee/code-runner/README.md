@@ -113,20 +113,24 @@ kernel's OOM killer takes run hosts first, and their runs fail.
 
 ### Third-party notices
 
-`third_party/npm/NOTICES` (the npm packages in `/app/node_modules`, for linux x64 and arm64) and
-`third_party/monty/NOTICES` (the Rust crates of Monty's worker binary and Node addon) are generated,
-never edited by hand. Regenerate them when a dependency or the lockfile changes, from the
-repository root, with a checkout of Monty at the pinned version outside the repository:
+`third_party/npm/NOTICES` (the npm packages in `/app/node_modules`, for linux x64 and arm64),
+`third_party/monty/NOTICES` (the Rust crates of Monty's worker binary and Node addon) and
+`third_party/jco-node-fs/NOTICES` (the Rust crates of the `@bytecodealliance/jco-node-fs` addon)
+are generated, never edited by hand. Regenerate them when a dependency or the lockfile changes,
+from the repository root, with checkouts of Monty at the pinned version and of jco at the tag of
+the jco-node-fs version the lockfile resolves, outside the repository:
 
 ```sh
-git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty <dir>
-make code-runner-notices MONTY=<dir>
+git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty <monty>
+git clone --depth 1 --branch jco-node-fs-v0.3.2 https://github.com/bytecodealliance/jco <jco>
+make code-runner-notices MONTY=<monty> JCO=<jco>
 ```
 
 The tool judges every component with the code runner's licence policy (`codeRunnerPolicy` in
 `tools/notices/licences.go`: the enterprise list, without MPL-2.0, and exceptions by name and
 version, among them `colored` under MPL-2.0) and writes nothing when one is refused. The tests in
-`tools/notices` fail when the files no longer match the Monty pin or the lockfile.
+`tools/notices` fail when the files no longer match the Monty pin, the jco-node-fs version or the
+lockfile.
 
 ## Tests
 

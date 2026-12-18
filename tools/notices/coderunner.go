@@ -15,7 +15,12 @@ const (
 	codeRunnerPackage = "ee/code-runner/package.json"
 	codeRunnerNPM     = "ee/code-runner/third_party/npm/NOTICES"
 	codeRunnerMonty   = "ee/code-runner/third_party/monty/NOTICES"
+	codeRunnerJco     = "ee/code-runner/third_party/jco-node-fs/NOTICES"
 )
+
+// jcoNodeFs is the npm package of the native addon whose Rust crates codeRunnerJco lists; its
+// sources are the jco repository's crate of the same name, tagged jco-node-fs-v<version>.
+const jcoNodeFs = "@bytecodealliance/jco-node-fs"
 
 // montyCrates are the packages of Monty's cargo workspace whose builds the npm platform packages
 // carry: the worker binary `monty` (monty-runtime) and the Node addon (monty-js).
@@ -123,14 +128,15 @@ func renderCodeRunnerNPM(root string) ([]byte, error) {
 	var b bytes.Buffer
 	seen := texts{}
 	b.WriteString("npm packages installed into the code runner's image (/app/node_modules)\n")
-	fmt.Fprintf(&b, gen, "code-runner <monty checkout>")
+	fmt.Fprintf(&b, gen, "code-runner <monty checkout> <jco checkout>")
 	b.WriteString("Inputs: pnpm-lock.yaml entries sha256:" + inputs + "\n")
 	b.WriteString("\nThe production dependencies of ee/code-runner (pnpm licenses list --prod --filter\n" +
 		"@mcp/code-runner) for linux x64 and arm64 with glibc, each with the licence its package.json\n" +
 		"declares and the licence files it ships; an image holds the platform packages of its own\n" +
 		"architecture only. The Rust crates compiled into Monty's platform packages are listed in\n" +
-		"monty/NOTICES. The Inputs line is a hash of the lockfile entries of ee/code-runner and the\n" +
-		"packages listed; a test fails when the lockfile no longer gives it.\n\n")
+		"monty/NOTICES, those of the jco-node-fs addon in jco-node-fs/NOTICES. The Inputs line is a\n" +
+		"hash of the lockfile entries of ee/code-runner and the packages listed; a test fails when the\n" +
+		"lockfile no longer gives it.\n\n")
 	for _, p := range pkgs {
 		files, err := licenceFiles(p.Dir)
 		if err != nil {
@@ -160,7 +166,7 @@ func renderCodeRunnerMonty(root, checkout string) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString("Rust crates compiled into Monty's worker binary and Node addon (the code runner's\n" +
 		"@pydantic/monty-linux-*-gnu package in /app/node_modules)\n")
-	fmt.Fprintf(&b, gen, "code-runner <monty checkout>")
+	fmt.Fprintf(&b, gen, "code-runner <monty checkout> <jco checkout>")
 	fmt.Fprintf(&b, "\nSource: github.com/pydantic/monty %s (commit %s),\n"+
 		"crates %s with their normal dependencies for\n%s, from its Cargo.lock.\n"+
 		"Each crate is listed with the licence its manifest declares and the licence files it ships (for\n"+
@@ -175,32 +181,89 @@ func renderCodeRunnerMonty(root, checkout string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// writeCodeRunner writes both notices of the code runner's image, after judging them with
+// jcoNodeFsVersion is the version of @bytecodealliance/jco-node-fs that the npm notices name.
+func jcoNodeFsVersion(npm string) (string, error) {
+	for _, p := range npmListed(npm) {
+		if v, ok := strings.CutPrefix(p, jcoNodeFs+"@"); ok {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("%s names no %s", codeRunnerNPM, jcoNodeFs)
+}
+
+// renderCodeRunnerJco lists the Rust crates compiled into the jco-node-fs addon the npm notices
+// name, from a checkout of github.com/bytecodealliance/jco at that version's tag. The addon's own
+// crate is left out: it is the npm package, listed with its licence in npm/NOTICES.
+func renderCodeRunnerJco(npm []byte, checkout string) ([]byte, error) {
+	version, err := jcoNodeFsVersion(string(npm))
+	if err != nil {
+		return nil, err
+	}
+	tag := "jco-node-fs-v" + version
+	commit, err := checkoutAt(checkout, tag, codeRunnerNPM+" "+jcoNodeFs)
+	if err != nil {
+		return nil, err
+	}
+	crates, err := linkedCrates(checkout, []string{"jco-node-fs"}, "jco-node-fs")
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.WriteString("Rust crates compiled into the jco-node-fs Node addon (the code runner's\n" +
+		"@bytecodealliance/jco-node-fs-linux-*-gnu package in /app/node_modules)\n")
+	fmt.Fprintf(&b, gen, "code-runner <monty checkout> <jco checkout>")
+	fmt.Fprintf(&b, "\nSource: github.com/bytecodealliance/jco %s (commit %s),\n"+
+		"crate jco-node-fs with its normal dependencies for\n%s, from its Cargo.lock.\n"+
+		"Each crate is listed with the licence its manifest declares and the licence files it ships (for\n"+
+		"a choice such as \"MIT OR Apache-2.0\" the recipient may use either); a crate that ships none\n"+
+		"is listed with the authors and repository its manifest names. The addon's own crate is the npm\n"+
+		"package %s@%s (npm/NOTICES).\n\n",
+		tag, commit, strings.Join(rustTargets, " and "), jcoNodeFs, version)
+	if err := crateSections(&b, crates, checkout); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// writeCodeRunner writes the notices of the code runner's image, after judging them with
 // codeRunnerPolicy: nothing is written when a component is refused.
-func writeCodeRunner(root, checkout string) error {
+func writeCodeRunner(root, montyCheckout, jcoCheckout string) error {
 	npm, err := renderCodeRunnerNPM(root)
 	if err != nil {
 		return err
 	}
-	monty, err := renderCodeRunnerMonty(root, checkout)
+	monty, err := renderCodeRunnerMonty(root, montyCheckout)
 	if err != nil {
 		return err
 	}
-	comps := append(noticesComponents(codeRunnerNPM, string(npm)), noticesComponents(codeRunnerMonty, string(monty))...)
+	jco, err := renderCodeRunnerJco(npm, jcoCheckout)
+	if err != nil {
+		return err
+	}
+	files := []struct {
+		rel  string
+		data []byte
+	}{{codeRunnerNPM, npm}, {codeRunnerMonty, monty}, {codeRunnerJco, jco}}
+	var comps []component
+	for _, f := range files {
+		comps = append(comps, noticesComponents(f.rel, string(f.data))...)
+	}
 	if problems := codeRunnerPolicy.judge(comps); len(problems) > 0 {
 		return fmt.Errorf("the code runner's notices are not written:\n  %s", strings.Join(problems, "\n  "))
 	}
-	if err := writeFile(root, filepath.FromSlash(codeRunnerNPM), npm); err != nil {
-		return err
+	for _, f := range files {
+		if err := writeFile(root, filepath.FromSlash(f.rel), f.data); err != nil {
+			return err
+		}
 	}
-	return writeFile(root, filepath.FromSlash(codeRunnerMonty), monty)
+	return nil
 }
 
 // codeRunnerComponents is every third-party component the code runner's image redistributes, read
 // from its committed notices.
 func codeRunnerComponents(root string) ([]component, error) {
 	var comps []component
-	for _, f := range []string{codeRunnerNPM, codeRunnerMonty} {
+	for _, f := range []string{codeRunnerNPM, codeRunnerMonty, codeRunnerJco} {
 		text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: a fixed path in the repository
 		if err != nil {
 			return nil, err

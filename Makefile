@@ -303,15 +303,19 @@ code-runner-image:
 	if [ "$$got" != "$$want" ]; then echo "code-runner-image: /healthz answers '$$got', want '$$want'"; exit 1; fi; \
 	echo "code-runner-image: $(CODE_RUNNER_IMAGE) checked"
 
-# Its third-party notices, ee/code-runner/third_party/{npm,monty}/NOTICES (tools/notices; the image
-# ships them): MONTY is a checkout of github.com/pydantic/monty at the tag of the version
-# ee/code-runner/package.json pins, outside the repository, e.g.
+# Its third-party notices, ee/code-runner/third_party/{npm,monty,jco-node-fs}/NOTICES (tools/notices;
+# the image ships them): MONTY is a checkout of github.com/pydantic/monty at the tag of the version
+# ee/code-runner/package.json pins, JCO one of github.com/bytecodealliance/jco at the tag
+# jco-node-fs-v<version> of the @bytecodealliance/jco-node-fs the lockfile resolves, both outside the
+# repository, e.g.
 #   git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty /tmp/monty
-#   make code-runner-notices MONTY=/tmp/monty
+#   git clone --depth 1 --branch jco-node-fs-v0.3.2 https://github.com/bytecodealliance/jco /tmp/jco
+#   make code-runner-notices MONTY=/tmp/monty JCO=/tmp/jco
 # Needs pnpm and cargo (both fetch what their caches lack).
 code-runner-notices:
 	@test -n "$(MONTY)" || { echo "code-runner-notices: set MONTY to a checkout of github.com/pydantic/monty"; exit 1; }
-	go run ./tools/notices code-runner $(MONTY)
+	@test -n "$(JCO)" || { echo "code-runner-notices: set JCO to a checkout of github.com/bytecodealliance/jco"; exit 1; }
+	go run ./tools/notices code-runner $(MONTY) $(JCO)
 
 # --- The local embedder (build tag onnx) ---------------------------------------------------------
 #
