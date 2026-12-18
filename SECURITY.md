@@ -18,14 +18,14 @@ Fixes are released as a new version and disclosed in a GitHub Security Advisory 
 
 ## Supported versions
 
-The latest 3.x release receives security fixes; upgrading within 3.x is free and keeps what [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x) lists under "What stays stable within 3.x". The 2.x line receives security fixes for six months after 3.0.0's release, as 2.6.x releases (`v2.6.3` and later) from the maintenance branch `release/2.x`; such a release moves the image tags `2.6` and `2`, never `latest` or a 3.x tag (UPGRADING.md, "Image tags"). Only the latest 2.6.x release is fixed, and new features land in 3.x only. The core and the enterprise edition follow the same policy. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
+The latest 3.x release receives security fixes; upgrading within 3.x is free and keeps what [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x) lists under "What stays stable within 3.x". The 2.x line ended with 2.6.2 and receives no further releases, security fixes included: upgrade to 3.x (UPGRADING.md). 2.6.2 is built with Go 1.27.4 and `golang.org/x/net` 0.63.0, whose published vulnerabilities 3.0.0 fixes. The core and the enterprise edition follow the same policy. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
 
-| Version | Supported                                                                                       |
-| ------- | ----------------------------------------------------------------------------------------------- |
-| 3.x     | yes                                                                                             |
-| 2.x     | security fixes until **TBD** (six months after 3.0.0's release; the date is set on release day) |
-| 1.x     | no                                                                                              |
-| 0.x     | no                                                                                              |
+| Version | Supported             |
+| ------- | --------------------- |
+| 3.x     | yes                   |
+| 2.x     | no (ended with 2.6.2) |
+| 1.x     | no                    |
+| 0.x     | no                    |
 
 ## Threat model
 
