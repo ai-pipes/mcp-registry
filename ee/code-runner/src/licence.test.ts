@@ -40,6 +40,42 @@ describe('checkLicence', () => {
     expect(check(key)).toBe(answer);
   });
 
+  // As Go's time.Parse(time.RFC3339): see the Go output these cases were checked against.
+  it.each([
+    ['2027-02-31T00:00:00Z', false],
+    ['2027-02-29T00:00:00Z', false],
+    ['2028-02-29T00:00:00Z', true],
+    ['2027-07-01T24:00:00Z', false],
+    ['2027-07-01T00:60:00Z', false],
+    ['2027-07-01T00:00:60Z', false],
+    ['2027-00-01T00:00:00Z', false],
+    ['2027-07-00T00:00:00Z', false],
+    ['2027-07-01T00:00:00+24:00', true],
+    ['2027-07-01T00:00:00+25:00', false],
+    ['2027-07-01T00:00:00+02:60', true],
+    ['2027-07-01T00:00:00+02:61', false],
+    ['2027-07-01T00:00:00-00:00', true],
+    ['2027-07-01T00:00:00,5Z', true],
+    ['2027-07-01T00:00:00.Z', false],
+    ['2027-07-01t00:00:00Z', false],
+    ['2027-07-01T00:00:00z', false],
+    ['2027-07-01T1:00:00Z', true],
+  ])('exp %s is RFC 3339: %s', (exp, good) => {
+    expect(check(issue({ exp }))).toBe(good ? 'ok' : 'invalid');
+  });
+
+  it('an offset counts: +24:00 ends a day earlier', () => {
+    expect(checkLicence(issue({ exp: '2027-06-01T12:00:00+24:00' }), at, testKeys)).toBe('ok');
+    // 2027-06-01T12:00+24:00 is 2027-05-31T12:00Z: its grace ends 14 days later.
+    const graceEnd = Date.parse('2027-05-31T12:00:00Z') + 14 * day;
+    expect(
+      checkLicence(issue({ exp: '2027-06-01T12:00:00+24:00' }), new Date(graceEnd), testKeys),
+    ).toBe('expired');
+    expect(
+      checkLicence(issue({ exp: '2027-06-01T12:00:00+24:00' }), new Date(graceEnd - 1), testKeys),
+    ).toBe('ok');
+  });
+
   it.each([
     ['expired 3 days ago', issue({ exp: now - 3 * day })],
     ['an offset time', issue({ exp: '2027-07-01T00:00:00+02:00' })],

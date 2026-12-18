@@ -15,7 +15,8 @@ const prefix = 'mrl1';
 // The DER prefix of an Ed25519 public key in SPKI form; the raw 32 bytes follow it.
 const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex');
 const base64url = /^[A-Za-z0-9_-]*$/;
-const rfc3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const rfc3339 =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{1,2}):(\d{2}):(\d{2})([.,]\d+)?(Z|([+-])(\d{2}):(\d{2}))$/;
 
 const parsed = new WeakMap<Readonly<Record<string, string>>, Map<string, KeyObject>>();
 
@@ -51,12 +52,59 @@ function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
+// time reads an RFC 3339 time as Go's time.Parse(time.RFC3339) does: calendar fields in range
+// (February 29 only in a leap year, hours to 23, seconds to 59), a fraction after "." or ",", an
+// hour of one or two digits, and a zone of Z or an offset of up to 24:60.
 function time(x: unknown): number | undefined {
-  if (typeof x !== 'string' || !rfc3339.test(x)) {
+  const m = typeof x === 'string' ? rfc3339.exec(x) : null;
+  if (m === null) {
     return undefined;
   }
-  const t = Date.parse(x);
-  return Number.isNaN(t) ? undefined : t;
+  const field = (i: number) => Number(m[i]);
+  const [year, month, dayOf, hour, minute, second] = [1, 2, 3, 4, 5, 6].map(field);
+  if (
+    year === undefined ||
+    month === undefined ||
+    dayOf === undefined ||
+    hour === undefined ||
+    minute === undefined ||
+    second === undefined
+  ) {
+    return undefined;
+  }
+  const fraction = m[7] === undefined ? 0 : Number(`0.${m[7].slice(1)}`);
+  if (
+    month < 1 ||
+    month > 12 ||
+    dayOf < 1 ||
+    dayOf > daysIn(year, month) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return undefined;
+  }
+  let offset = 0;
+  if (m[8] !== 'Z') {
+    const hours = field(10);
+    const minutes = field(11);
+    if (hours > 24 || minutes > 60) {
+      return undefined;
+    }
+    offset = (m[9] === '-' ? -1 : 1) * (hours * 60 + minutes) * 60_000;
+  }
+  const t = new Date(0);
+  t.setUTCFullYear(year, month - 1, dayOf);
+  t.setUTCHours(hour, minute, second, 0);
+  return t.getTime() + fraction * 1000 - offset;
+}
+
+function daysIn(year: number, month: number): number {
+  if (month === 2) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return leap ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }
 
 // checkLicence says whether key lets a gateway start runs at now: `mrl1.<payload>.<sig>`, the
