@@ -92,7 +92,7 @@ Choose another gateway if your MCP servers are local stdio programs and you do n
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -110,7 +110,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -134,14 +134,14 @@ Paste this into Claude Code, Codex or another coding agent on the machine where 
 
 ```text
 Install mcp-registry (https://github.com/ai-pipes/mcp-registry) on this machine for me:
-run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh -s -- --example deepwiki`,
+run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install.sh | sh -s -- --example deepwiki`,
 then tell me the sign-in link it prints and how to stop the gateway.
 ```
 
 Or run the same command yourself:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install.sh | sh
 ```
 
 [`scripts/install.sh`](scripts/install.sh) checks Docker, starts the [quick start](#quick-start) of the same release, waits until the gateway answers, creates an API token for `local-admin`, registers the gateway in Claude Code when the `claude` command is found (user scope; otherwise it prints the endpoint and the token for your client) and prints a one-time link to sign in to the web UI. `--example deepwiki` also adds the public [DeepWiki](https://deepwiki.com) server as an example; its questions leave your machine. Other options: `--port <port>`, `--token-name <name>`, `--no-claude` (see `--help`). Running it again keeps the data and creates a new token.
@@ -208,12 +208,12 @@ The call log in **Call log** (admins) shows who called which tool, the outcome a
 
 ```sh
 # macOS and Linux: into ~/.local/bin (/usr/local/bin as root; --dir <path> for another)
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell 5.1 or 7): into %LOCALAPPDATA%\Programs\skills-registry, added to your user PATH
-irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.ps1 | iex
+irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.ps1 | iex
 ```
 
 Options of the shell script: `--version <x.y.z>` installs exactly that release, `--dir <path>` another directory (or `SKILLS_REGISTRY_INSTALL_DIR`), `--verify-attestation` also checks the build provenance with the GitHub CLI (`gh`, logged in); `-h` lists them. `iex` takes no options, so the PowerShell script reads `SKILLS_REGISTRY_VERSION`, `SKILLS_REGISTRY_INSTALL_DIR`, `SKILLS_REGISTRY_VERIFY_ATTESTATION=1` `SKILLS_REGISTRY_NO_MODIFY_PATH=1` (leave the user PATH alone) and `SKILLS_REGISTRY_CPU` (`AMD64` or `ARM64`, to take another architecture's binary) from the environment. On macOS a binary downloaded with a browser is quarantined by Gatekeeper and refused as from an unidentified developer; the script downloads with `curl`, which does not quarantine, and removes the quarantine attribute if a file has one anyway.

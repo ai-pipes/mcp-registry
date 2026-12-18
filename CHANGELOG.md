@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [3.0.1] - 2026-12-19
+
+### Fixed
+
+- **The restore of the skills-registry dump in the cutover (UPGRADING.md, "From the skills-registry server", step 5) works as written.** In 3.0.0 its `pg_restore` as `mcp` stopped at `must be owner of extension citext`: the dump carries `COMMENT ON EXTENSION`, which only the extension's owner may run, and the extensions are created beforehand by the superuser. The restore now leaves out the dump's `EXTENSION` entries (`pg_restore -l` filtered into a list, then `-L`), and the database is made from `template0`, so `CREATE DATABASE` also works on a server whose `template1` reports a collation version mismatch. A new integration test runs these commands on a dump of a skills-registry database with a role that is not a superuser and imports from the result.
+- **Two tests that measured fixed time limits no longer fail on slow shared runners.** The checks of `TestChecksAreLinear` and `TestHiddenFrontmatterIsLinear` are timed on an eighth of their input and on the whole, and fail when the whole takes more than 2s and over 24 times the eighth (linear work grows about 8 times, quadratic about 64), instead of more than 5s per MiB.
+- The integration test of `hnsw.iterative_scan` compares the setting with the server's default instead of `off`, which the pgvector image no longer has as its default.
+
+### Security
+
+- `github.com/klauspost/compress` 1.20.2 (GHSA-fpmh-frq8-7rj8, a panic in zstd decoding). The gateway only uses its encoders, through the Prometheus handler, so `govulncheck` reported the code as not reached.
+- `semver` 6.3.2 and 7.8.6 in the web build's tooling (GHSA-rfgr-cjwv-66j6, a ReDoS in range parsing), through pnpm overrides. Neither is in the image.
+
+### Changed
+
+- Dependencies: `github.com/modelcontextprotocol/go-sdk` 1.9.1, `github.com/coreos/go-oidc/v3` 3.22.0, `golang.org/x/tools` 0.54.0, `go.yaml.in/yaml/v3` 3.0.6; in the web UI `react-router` 8.5.4 and `@tanstack/react-query` 5.108.7, and in its tests `jsdom` 31.2.0, `@testing-library/user-event` 14.6.15 and `@swc/core` 1.16.30; `actions/setup-node` 7.2.0 and `github/codeql-action/upload-sarif` 4.39.7 in the workflows; the pinned `pgvector/pgvector:pg17` digest in the compose files and the tests.
+- The release steps (CONTRIBUTING.md, "Releasing") now go through the open Dependabot alerts and pull requests before tagging.
+
 ## [3.0.0] - 2026-12-18
 
 ### Upgrade notes
@@ -436,7 +454,8 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.2...v3.0.0
 [2.6.2]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.0...v2.6.1

@@ -1,7 +1,7 @@
 #!/bin/sh
 # mcp-registry: install or update the client CLI skills-registry on this machine (Linux or macOS).
 #
-#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.sh | sh
 #   curl -fsSL .../install-cli.sh | sh -s -- --version 3.0.0 --dir ~/bin --verify-attestation
 #
 # What it does, in order: detects the OS (Linux, Darwin) and the architecture (amd64, arm64); finds
@@ -128,7 +128,7 @@ case $uname_s in
   Darwin) os=darwin ;;
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     die "this is the installer for Linux and macOS; on Windows run in PowerShell:
-  irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.ps1 | iex" ;;
+  irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.ps1 | iex" ;;
   *) die "unsupported operating system: ${uname_s} (binaries exist for Linux, macOS and Windows: https://github.com/${REPO}/releases)" ;;
 esac
 case $uname_m in
