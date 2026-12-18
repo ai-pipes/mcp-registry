@@ -86,7 +86,7 @@ function UserPath {
 
 $names = 'SKILLS_REGISTRY_CLI_BASE_URL', 'SKILLS_REGISTRY_INSTALL_DIR', 'SKILLS_REGISTRY_VERSION',
   'SKILLS_REGISTRY_VERIFY_ATTESTATION', 'SKILLS_REGISTRY_NO_MODIFY_PATH', 'TEMP', 'TMP', 'LOCALAPPDATA',
-  'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'Path'
+  'SKILLS_REGISTRY_CPU', 'Path'
 
 # Install @{ NAME = value; ... }: the installer in a child PowerShell with these environment variables
 # (on top of the defaults: the fake release root, a clean TEMP, the user PATH left alone; $null removes
@@ -258,7 +258,7 @@ try {
   Write-Host '==> bad settings and unsupported architectures are refused'
   ExpectRefused 'must look like 3\.0\.0' $fresh @{ SKILLS_REGISTRY_INSTALL_DIR = $fresh; SKILLS_REGISTRY_VERSION = 'latest' }
   ExpectRefused 'released from 3\.0\.0 on' $fresh @{ SKILLS_REGISTRY_INSTALL_DIR = $fresh; SKILLS_REGISTRY_VERSION = '2.6.2' }
-  ExpectRefused "unsupported architecture: 'x86'" $fresh @{ SKILLS_REGISTRY_INSTALL_DIR = $fresh; PROCESSOR_ARCHITECTURE = 'x86'; PROCESSOR_ARCHITEW6432 = $null }
+  ExpectRefused "unsupported architecture: 'x86'" $fresh @{ SKILLS_REGISTRY_INSTALL_DIR = $fresh; SKILLS_REGISTRY_CPU = 'x86' }
   if (@(Get-ChildItem -LiteralPath $fresh -Force).Count -ne 0) { Fail 'a refused run left files' }
 
   if (@(Get-ChildItem -LiteralPath $tmp -Force).Count -ne 0) { Fail "the installer left temporary files: $((Get-ChildItem -LiteralPath $tmp -Force).Name -join ', ')" }

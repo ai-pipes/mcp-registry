@@ -21,6 +21,8 @@
 #   $env:SKILLS_REGISTRY_INSTALL_DIR = 'C:\x'  install there (default $env:LOCALAPPDATA\Programs\skills-registry)
 #   $env:SKILLS_REGISTRY_VERIFY_ATTESTATION = '1'  also verify the build provenance (needs gh, logged in)
 #   $env:SKILLS_REGISTRY_NO_MODIFY_PATH = '1'  do not change the user's PATH (print how to instead)
+#   $env:SKILLS_REGISTRY_CPU = 'ARM64'         take this architecture's binary (AMD64 or ARM64) instead
+#                                              of the detected one
 # For testing: $env:SKILLS_REGISTRY_CLI_BASE_URL replaces
 # https://github.com/ai-pipes/mcp-registry/releases/download (a URL or a local directory holding
 # v<x.y.z>\<assets>, and releases.json in the shape of GitHub's release list, which then replaces
@@ -53,7 +55,10 @@ if (-not [string]::IsNullOrEmpty($version)) {
   if ([int]$Matches[1] -lt 3) { Fail "the client CLI is released from 3.0.0 on, not $version" }
 }
 
-$cpu = $env:PROCESSOR_ARCHITEW6432 # set when a 32-bit PowerShell runs on a 64-bit Windows
+# Windows sets PROCESSOR_ARCHITECTURE for every process it starts, so a caller cannot choose the
+# binary through it: SKILLS_REGISTRY_CPU does that.
+$cpu = $env:SKILLS_REGISTRY_CPU
+if ([string]::IsNullOrEmpty($cpu)) { $cpu = $env:PROCESSOR_ARCHITEW6432 } # set when a 32-bit PowerShell runs on a 64-bit Windows
 if ([string]::IsNullOrEmpty($cpu)) { $cpu = $env:PROCESSOR_ARCHITECTURE }
 # Neither variable set (a stripped environment): ask the OS (.NET Framework 4.7.1+ and .NET).
 if ([string]::IsNullOrEmpty($cpu)) {
