@@ -10,8 +10,10 @@
 # Run it hardened (design section 8). The root file system can be read-only: the runner, its run
 # hosts and Monty's worker binary write nothing to disk. For example:
 #   docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-#     --memory 1g --pids-limit 512 -e CODE_RUNNER_TOKEN_FILE=/run/secrets/token ... \
-#     mcp-registry-code-runner
+#     --memory 1152m --pids-limit 232 -e CODE_RUNNER_WORKERS=8 \
+#     -e CODE_RUNNER_TOKEN_FILE=/run/secrets/token ... mcp-registry-code-runner
+# (8 workers: memory at least workers x 128 MiB + 128 MiB, pids at least workers x 24 + 40; see
+# README.md.)
 # The user may be any uid (the files are root's and readable by all); the image's is 1000:1000.
 
 # --- deps: the runner's production dependencies for the target platform (pnpm installs the Monty

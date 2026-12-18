@@ -88,12 +88,23 @@ hardened:
 
 ```sh
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1g --pids-limit 512 --stop-timeout 140 \
+  --memory 1152m --pids-limit 232 --stop-timeout 140 \
+  -e CODE_RUNNER_WORKERS=8 \
   -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
 ```
 
-No writable tmpfs is needed. Any user id works. Size the memory limit for `CODE_RUNNER_WORKERS`
-runs of up to 64 MiB of script memory each, plus a run host and a worker process per run.
+No writable tmpfs is needed. Any user id works.
+
+Size the container from `CODE_RUNNER_WORKERS` (the example above is for 8 workers):
+
+| Limit          | At least                    | Why (measured in the hardened container)                                                                                                                                    |
+| -------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--memory`     | workers × 128 MiB + 128 MiB | Each run, paused or active, has a run host of about 50 MiB plus its script's up to 64 MiB. The runner and its spare host take about 100 MiB.                                |
+| `--pids-limit` | workers × 24 + 40           | A run host with its Monty worker takes about 10 tasks; while runs follow each other a slot briefly holds two (one exiting, one starting). The runner and its spare take 36. |
+
+Set `CODE_RUNNER_WORKERS` explicitly: its default, the CPU count, says nothing about memory. A
+container that is still too small fails runs, not the runner: when it runs out of memory, the
+kernel's OOM killer takes run hosts first, and their runs fail.
 
 ### Third-party notices
 
