@@ -33,7 +33,7 @@ import (
 // dbImage is Postgres with pgvector, pinned by digest like the Dockerfile pins Node (the tag pg17 is
 // kept for the reader; the multi-arch index digest was resolved with `docker buildx imagetools
 // inspect pgvector/pgvector:pg17`). Dependabot does not watch a Go constant: bump it by hand.
-const dbImage = "pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
+const dbImage = "pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
 
 // defaultReferenceImage is the reference implementation: the published image 2.4.0, pinned by the
 // digest of its multi-arch index (linux/amd64 and linux/arm64; resolved with
