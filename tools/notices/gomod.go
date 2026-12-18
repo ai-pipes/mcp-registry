@@ -174,8 +174,17 @@ func renderCLI(root string) ([]byte, error) {
 		"packages, then the licence of the Go standard library and runtime, which every Go binary\n" +
 		"contains. The licence after each name is the SPDX expression identified from those files\n" +
 		"(github.com/google/licensecheck; NOASSERTION when not identified), which the tests of\n" +
-		"tools/notices judge against the licence policy. The CLI itself is mcp-registry's, MIT\n" +
-		"licensed (LICENSE in the repository).\n\n")
+		"tools/notices judge against the licence policy.\n\n" +
+		"The CLI itself is part of mcp-registry (https://github.com/ai-pipes/mcp-registry) and is\n" +
+		"licensed under its LICENSE, reproduced here so that the download is complete on its own:\n\n")
+	// The project's own licence comes first, outside the module sections: it is not a dependency
+	// the licence policy judges.
+	own, err := os.ReadFile(filepath.Join(root, "LICENSE")) //nolint:gosec // G304: a fixed path in the repository
+	if err != nil {
+		return nil, err
+	}
+	b.WriteString(normalise(string(own)))
+	b.WriteString("\n")
 	return renderModules(root, &b, mods)
 }
 
