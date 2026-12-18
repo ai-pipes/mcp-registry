@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcp-registry:code-runner-protocol",
+  "title": "Gateway and code runner protocol, version 1",
+  "description": "The messages between the gateway and the code runner (design section 8). ee/code-runner/scripts/protocol-gen.ts generates the TypeScript and Go types from this file; the description of each definition completes a sentence that starts with its name.",
+  "$defs": {
+    "JSONValue": {
+      "description": "is any JSON value."
+    },
+    "LimitName": {
+      "description": "names a limit of design section 9.",
+      "enum": [
+        "run_time",
+        "cpu_time",
+        "memory",
+        "calls",
+        "answer_size",
+        "result_size",
+        "runs_in_progress"
+      ]
+    },
+    "Limits": {
+      "description": "holds the limits of one run that the runner enforces.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpuMs", "memoryBytes", "idleMs", "resultBytes"],
+      "properties": {
+        "cpuMs": { "type": "integer", "minimum": 1 },
+        "memoryBytes": { "type": "integer", "minimum": 1 },
+        "idleMs": { "type": "integer", "minimum": 1 },
+        "resultBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "StartRun": {
+      "description": "is the body of POST /v1/runs: a script to start.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "runId", "code", "stubs", "functions", "limits"],
+      "properties": {
+        "protocol": { "const": 1 },
+        "runId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "code": { "type": "string" },
+        "stubs": { "type": "string" },
+        "functions": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+        },
+        "limits": { "$ref": "#/$defs/Limits" }
+      }
+    },
+    "Resume": {
+      "description": "is the body of POST /v1/runs/{runId}/resume: the outcome of the call seq.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "outcome"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ok", "value"],
+              "properties": {
+                "ok": { "const": true },
+                "value": { "$ref": "#/$defs/JSONValue" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ok", "message"],
+              "properties": {
+                "ok": { "const": false },
+                "message": { "type": "string", "maxLength": 2000 }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Step": {
+      "description": "is the runner's answer to a start or a resume: a call to make, the result, or the failure.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "seq", "function", "arguments", "line"],
+          "properties": {
+            "type": { "const": "call" },
+            "seq": { "type": "integer", "minimum": 1, "maximum": 1000 },
+            "function": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/JSONValue" }
+            },
+            "line": { "type": "integer", "minimum": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "result"],
+          "properties": {
+            "type": { "const": "done" },
+            "result": { "$ref": "#/$defs/JSONValue" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "kind", "message"],
+          "properties": {
+            "type": { "const": "failed" },
+            "kind": { "enum": ["syntax", "type", "runtime", "tool", "limit"] },
+            "message": { "type": "string", "maxLength": 2000 },
+            "line": { "type": "integer", "minimum": 1 },
+            "limit": { "$ref": "#/$defs/LimitName" }
+          }
+        }
+      ]
+    },
+    "Health": {
+      "description": "is the body of GET /healthz.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "engine", "engineVersion"],
+      "properties": {
+        "protocol": { "const": 1 },
+        "engine": { "const": "monty" },
+        "engineVersion": { "type": "string" }
+      }
+    }
+  }
+}

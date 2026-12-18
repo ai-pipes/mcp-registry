@@ -75,7 +75,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'code-runner',
-          include: ['ee/code-runner/test/**/*.test.ts'],
+          include: ['ee/code-runner/test/**/*.test.ts', 'ee/code-runner/src/**/*.test.ts'],
           exclude: ['**/node_modules/**'],
         },
       },

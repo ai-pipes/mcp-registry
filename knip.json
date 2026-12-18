@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreBinaries": ["go"],
   "workspaces": {
     ".": {
       "entry": [
@@ -25,7 +26,10 @@
     },
     "ee/code-runner": {
       "entry": ["test/**/*.test.ts"],
-      "project": ["test/**/*.ts"]
+      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
+      "ignoreIssues": {
+        "src/protocol.ts": ["exports", "types"]
+      }
     },
     "packages/contracts": {
       "project": ["src/**/*.ts"]
