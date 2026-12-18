@@ -67,39 +67,49 @@ export function checkLicence(
   now: Date,
   keys: Readonly<Record<string, string>> = issuerKeys,
 ): LicenceCheck {
+  return judge(key, now.getTime(), keys).check;
+}
+
+// judge checks key at now and, for a good key, says until when it stays good.
+function judge(
+  key: string | undefined,
+  now: number,
+  keys: Readonly<Record<string, string>>,
+): { check: LicenceCheck; until?: number } {
+  const check = (c: LicenceCheck) => ({ check: c });
   if (key === undefined || key === '') {
-    return 'missing';
+    return check('missing');
   }
   const text = key.trim();
   if (/[\r\n]/.test(text)) {
-    return 'invalid';
+    return check('invalid');
   }
   const parts = text.split('.');
   if (parts.length !== 3 || parts[0] !== prefix) {
-    return 'invalid';
+    return check('invalid');
   }
   const [, encoded = '', signature = ''] = parts;
   const body = decode(encoded);
   const sig = decode(signature);
   if (body === undefined || sig?.length !== 64) {
-    return 'invalid';
+    return check('invalid');
   }
   let claims: unknown;
   try {
     claims = JSON.parse(body.toString('utf8'));
   } catch {
-    return 'invalid';
+    return check('invalid');
   }
   if (!isRecord(claims)) {
-    return 'invalid';
+    return check('invalid');
   }
   const c = claims;
   const pub = typeof c['kid'] === 'string' ? publicKeys(keys).get(c['kid']) : undefined;
   if (c['v'] !== 1 || pub === undefined) {
-    return 'invalid';
+    return check('invalid');
   }
   if (!verify(null, Buffer.from(`${prefix}.${encoded}`, 'ascii'), pub, sig)) {
-    return 'invalid';
+    return check('invalid');
   }
   const iat = time(c['iat']);
   const exp = time(c['exp']);
@@ -117,19 +127,20 @@ export function checkLicence(
     !Array.isArray(features) ||
     !features.every((f) => typeof f === 'string' && f.trim() !== '')
   ) {
-    return 'invalid';
+    return check('invalid');
   }
   if (!features.includes(feature)) {
-    return 'no_feature';
+    return check('no_feature');
   }
   const end = c['trial'] === true ? exp : exp + gracePeriodMs;
-  return now.getTime() < end ? 'ok' : 'expired';
+  return now < end ? { check: 'ok', until: end } : check('expired');
 }
 
 // How long a key found good is taken as good without checking it again.
 const cacheMs = 60_000;
 
-// LicenceCache remembers good keys by their SHA-256 for a minute; other answers are not kept.
+// LicenceCache remembers good keys by their SHA-256 for a minute, never past the end of their
+// grace (of exp for a trial); other answers are not kept.
 export class LicenceCache {
   readonly #keys: Readonly<Record<string, string>>;
   readonly #now: () => number;
@@ -151,12 +162,13 @@ export class LicenceCache {
       return 'ok';
     }
     this.#good.delete(id);
-    const answer = checkLicence(key, new Date(now), this.#keys);
-    if (answer === 'ok') {
+    const answer = judge(key, now, this.#keys);
+    if (answer.until !== undefined) {
       this.#forgetOld(now);
-      this.#good.set(id, now + cacheMs);
+      // Never past the end of the licence itself.
+      this.#good.set(id, Math.min(now + cacheMs, answer.until));
     }
-    return answer;
+    return answer.check;
   }
 
   #forgetOld(now: number): void {

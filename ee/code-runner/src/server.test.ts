@@ -2,63 +2,16 @@
 
 // The HTTP service on the real engine, on a free port: tokens, licences, bodies, the protocol,
 // the load header, metrics and timeouts.
-import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { connect } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { day, foreignKey, issue, now, testKeys } from '../test/licences.ts';
 import { Engine } from './engine.ts';
-import { checkLicence } from './licence.ts';
 import { Metrics } from './metrics.ts';
 import type { Log } from './metrics.ts';
 import type { StartRun } from './protocol.ts';
 import { Runs } from './runs.ts';
 import { createServer } from './server.ts';
-
-// The test pair of ee/platform/license: its seed is committed for tests only.
-const seed = Buffer.from(
-  readFileSync(
-    new URL('../../platform/license/testdata/test-seed.b64', import.meta.url),
-    'utf8',
-  ).trim(),
-  'base64',
-);
-const privateKey = createPrivateKey({
-  key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
-  format: 'der',
-  type: 'pkcs8',
-});
-const publicRaw = createPublicKey(privateKey).export({ format: 'der', type: 'spki' }).subarray(12);
-const keys = { test: publicRaw.toString('base64') };
-
-const now = Date.parse('2027-06-01T00:00:00Z');
-const day = 86_400_000;
-
-interface Claims {
-  v?: unknown;
-  kid?: string;
-  features?: string[];
-  exp?: number;
-  trial?: boolean;
-}
-
-// licence issues a key as the issuing tool does, signed by the test pair unless by is given.
-function licence(c: Claims = {}, by = privateKey): string {
-  const payload = Buffer.from(
-    JSON.stringify({
-      v: c.v ?? 1,
-      kid: c.kid ?? 'test',
-      customer: 'Acme Corp',
-      seats: 5,
-      features: c.features ?? ['scim', 'code_mode'],
-      iat: new Date(now - 365 * day).toISOString(),
-      exp: new Date(c.exp ?? now + 30 * day).toISOString(),
-      trial: c.trial ?? false,
-    }),
-  ).toString('base64url');
-  const signed = `mrl1.${payload}`;
-  return `${signed}.${sign(null, Buffer.from(signed), by).toString('base64url')}`;
-}
 
 const token = 'a-test-token-of-at-least-32-bytes!!';
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
@@ -118,7 +71,7 @@ function request(
   });
 }
 
-const post = (body: unknown, lic = licence()) =>
+const post = (body: unknown, lic = issue()) =>
   request('POST', '/v1/runs', { body: JSON.stringify(body), licence: lic });
 const resume = (runId: string, body: unknown) =>
   request('POST', `/v1/runs/${runId}/resume`, { body: JSON.stringify(body) });
@@ -145,7 +98,7 @@ async function listen(o: { headersTimeoutMs?: number } = {}): Promise<void> {
     token,
     metrics,
     health: { protocol: 1, engine: 'monty', engineVersion: '1.7.0' },
-    keys,
+    keys: testKeys,
     log,
     now: () => now,
     ...o,
@@ -166,21 +119,16 @@ afterEach(async () => {
 });
 
 describe('licence keys', () => {
-  it('the test key is good, and the built-in keys do not know it', () => {
-    expect(checkLicence(licence(), new Date(now), keys)).toBe('ok');
-    expect(checkLicence(licence(), new Date(now))).toBe('invalid');
-  });
-
   it.each([
     ['no key', undefined, 'missing'],
     ['an empty key', '', 'missing'],
     ['not a key', 'mrl1.e30.AAAA', 'invalid'],
-    ['a foreign signature', licence({}, createPrivateKey(seedKey(7))), 'invalid'],
-    ['an unknown kid', licence({ kid: 'other' }), 'invalid'],
-    ['version 2', licence({ v: 2 }), 'invalid'],
-    ['no code_mode', licence({ features: ['scim'] }), 'no_feature'],
-    ['expired 15 days ago', licence({ exp: now - 15 * day }), 'expired'],
-    ['a trial past exp', licence({ exp: now - 1000, trial: true }), 'expired'],
+    ['a foreign signature', issue({}, foreignKey), 'invalid'],
+    ['an unknown kid', issue({ kid: 'other' }), 'invalid'],
+    ['version 2', issue({ v: 2 }), 'invalid'],
+    ['no code_mode', issue({ features: ['scim'] }), 'no_feature'],
+    ['expired 15 days ago', issue({ exp: now - 15 * day }), 'expired'],
+    ['a trial past exp', issue({ exp: now - 1000, trial: true }), 'expired'],
   ])('%s is refused with 403 and holds no worker', async (_name, key, reason) => {
     const answer = await request('POST', '/v1/runs', {
       body: JSON.stringify(start('result = 1')),
@@ -199,22 +147,11 @@ describe('licence keys', () => {
   });
 
   it('a key that expired 3 days ago is in its grace: the run goes', async () => {
-    const answer = await post(start('result = 1'), licence({ exp: now - 3 * day }));
+    const answer = await post(start('result = 1'), issue({ exp: now - 3 * day }));
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.text)).toEqual({ type: 'done', result: 1 });
   });
 });
-
-function seedKey(b: number) {
-  return {
-    key: Buffer.concat([
-      Buffer.from('302e020100300506032b657004220420', 'hex'),
-      Buffer.alloc(32, b),
-    ]),
-    format: 'der' as const,
-    type: 'pkcs8' as const,
-  };
-}
 
 describe('requests', () => {
   it('no token is 401', async () => {
@@ -260,7 +197,7 @@ describe('requests', () => {
   });
 
   it('a body that is not JSON is 400', async () => {
-    const answer = await request('POST', '/v1/runs', { body: '{', licence: licence() });
+    const answer = await request('POST', '/v1/runs', { body: '{', licence: issue() });
     expect(answer.status).toBe(400);
     expect(JSON.parse(answer.text)).toEqual({ error: 'the body is not JSON' });
   });
@@ -268,7 +205,7 @@ describe('requests', () => {
   it('9 MiB is 413', async () => {
     const answer = await request('POST', '/v1/runs', {
       body: Buffer.alloc(9 << 20, 0x20),
-      licence: licence(),
+      licence: issue(),
     });
     expect(answer.status).toBe(413);
     expect(runs.busy).toBe(0);
