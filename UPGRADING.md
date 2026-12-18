@@ -137,12 +137,12 @@ From 3.0.0 the client CLI is `skills-registry`, a single static binary attached 
 
 ```sh
 # macOS and Linux (~/.local/bin; --dir <path> for another, --version <x.y.z> for one release)
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell 5.1 or 7; %LOCALAPPDATA%\Programs\skills-registry, added to your user PATH)
-irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.ps1 | iex
+irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.ps1 | iex
 ```
 
 Later, `skills-registry self-update` (or the same command again) updates it within 3.x; `self-update --check` only reports. The alternative is a manual download: the binary for your platform and `SHA256SUMS` from the release page, checked with `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c ...`) and, if you have the GitHub CLI, `gh attestation verify <binary> -R ai-pipes/mcp-registry` (README, "Client CLI"). On macOS a binary downloaded with a browser is quarantined by Gatekeeper and refused; the installer downloads with `curl`, which avoids that (after a browser download: `xattr -d com.apple.quarantine <binary>`).
@@ -183,13 +183,17 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 5. **Make the source reachable.** The simplest way is to restore the skills-registry dump into a new database on mcp-registry's Postgres server. The dump needs the extensions `vector` (pgvector, which mcp-registry's server already has installed) and `citext`; create both in the new database before `pg_restore`, as the superuser (`postgres`; `mcp` in a database an earlier compose file made that you have not moved, see "The database role"); with a managed Postgres, ask for a superuser or have both extensions created. Then let `mcp` read it:
 
    ```sh
-   docker compose exec -T db psql -U postgres -d postgres -c 'create database skills_registry_import owner mcp'
+   docker compose exec -T db psql -U postgres -d postgres -c 'create database skills_registry_import owner mcp template template0'
    docker compose exec -T db psql -U postgres -d skills_registry_import \
      -c 'create extension if not exists vector' -c 'create extension if not exists citext'
-   docker compose exec -T db pg_restore -U mcp -d skills_registry_import --no-owner --no-acl --exit-on-error < skills-registry-<date>.dump
+   docker compose cp skills-registry-<date>.dump db:/tmp/skills-registry.dump
+   docker compose exec -T db sh -c "pg_restore -l /tmp/skills-registry.dump | grep -v ' EXTENSION ' > /tmp/skills-registry.list"
+   docker compose exec -T db pg_restore -U mcp -d skills_registry_import --no-owner --no-acl --exit-on-error \
+     -L /tmp/skills-registry.list /tmp/skills-registry.dump
+   docker compose exec -T db rm /tmp/skills-registry.dump /tmp/skills-registry.list
    ```
 
-   On Coolify, run the `psql` and `pg_restore` commands in the terminal of mcp-registry's database resource, with the dump copied there.
+   The restore leaves out the dump's `EXTENSION` entries (the extensions themselves and their comments): the superuser has created both extensions already, and `COMMENT ON EXTENSION` may only be run by an extension's owner, so with them `pg_restore` as `mcp` stops at `must be owner of extension citext`. `template template0` makes the database from the pristine template, so it is also created on a server whose `template1` reports a collation version mismatch (after an operating-system or libc update under the same data directory; `CREATE DATABASE` refuses such a template). On Coolify, run the same commands in the terminal of mcp-registry's database resource, with the dump copied into that container (`docker cp` on the host).
 
    Alternatively, give the mcp-registry container network access to the skills-registry database (Coolify: put both on one network, or expose the database). Either way, a role with only `SELECT` is enough and is the better choice; the command opens the source read-only in any case (`default_transaction_read_only=on` and one read-only `REPEATABLE READ` transaction, so it reads one consistent snapshot and never writes).
 

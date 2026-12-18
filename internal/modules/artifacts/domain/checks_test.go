@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The fixtures write hidden characters as escapes and put tokens together from parts: the files of
@@ -629,16 +630,48 @@ func TestChecksAreLinear(t *testing.T) {
 		"appends of hooks":             fill(`echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc `),
 		"keys after options":           fill("ssh -a -b -c x -i ~/.ssh/id_rsa "),
 	} {
-		start := time.Now()
-		check("a.md", text)
-		// A super-linear (quadratic) regression on 1 MiB takes minutes, so 20s still catches it while
-		// tolerating slow shared CI runners, where linear cases take 5-6s under load.
-		if d := time.Since(start); d > 20*time.Second {
-			t.Errorf("%s took %s", name, d)
-		} else {
-			t.Logf("%s: %s", name, d)
-		}
+		linear(t, name, func(eighth bool) {
+			if eighth {
+				check("a.md", eighthOf(text))
+			} else {
+				check("a.md", text)
+			}
+		})
 	}
+}
+
+// linear times work on an eighth of its input and on the whole, and fails when the whole takes more
+// than 2s and over 24 times the eighth: linear work grows about 8 times from the eighth to the whole,
+// quadratic work about 64 times. A fixed limit (5s per MiB in 3.0.0) failed linear cases at random on
+// loaded shared CI runners. Load only ever adds time, so each side keeps its fastest run: the eighth
+// is the best of three, and the whole is timed again (up to three runs) only while it fails, which a
+// quadratic case does every time.
+func linear(t *testing.T, name string, work func(eighth bool)) {
+	t.Helper()
+	timed := func(eighth bool) time.Duration {
+		start := time.Now()
+		work(eighth)
+		return time.Since(start)
+	}
+	part := min(timed(true), timed(true), timed(true))
+	whole := timed(false)
+	for runs := 1; runs < 3 && whole > 2*time.Second && whole > 24*part; runs++ {
+		whole = min(whole, timed(false))
+	}
+	if whole > 2*time.Second && whole > 24*part {
+		t.Errorf("%s took %s, %.0f times its eighth (%s)", name, whole, float64(whole)/float64(max(part, time.Nanosecond)), part)
+		return
+	}
+	t.Logf("%s: %s (eighth %s)", name, whole, part)
+}
+
+// eighthOf is the first eighth of text, cut before a UTF-8 sequence rather than inside one.
+func eighthOf(text string) string {
+	n := len(text) / 8
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
 }
 
 // backtickRuns is runs of backticks of growing length, none of which closes another.
@@ -654,17 +687,19 @@ func backtickRuns(size int) string {
 // many lines of the values have hidden characters.
 func TestHiddenFrontmatterIsLinear(t *testing.T) {
 	const size = 1 << 20
-	text := strings.Repeat("a", size) + "\u202E"
-	for name, value := range map[string]string{
-		"shown":   strings.Repeat("\u202E\n", size/4),
-		"escaped": strings.Repeat("\u202E\u200B\n", size/8),
+	for name, value := range map[string]func(size int) string{
+		"shown":   func(size int) string { return strings.Repeat("\u202E\n", size/4) },
+		"escaped": func(size int) string { return strings.Repeat("\u202E\u200B\n", size/8) },
 	} {
-		start := time.Now()
-		c := NewContentChecker()
-		_ = c.Frontmatter(context.Background(), "SKILL.md", text, Parsed{Name: "a", Description: "b", Fields: map[string]any{"x": value}})
-		if d := time.Since(start); d > 5*time.Second {
-			t.Errorf("%s took %s", name, d)
-		}
+		var c *ContentChecker
+		linear(t, name, func(eighth bool) {
+			n := size
+			if eighth {
+				n = size / 8
+			}
+			c = NewContentChecker()
+			_ = c.Frontmatter(context.Background(), "SKILL.md", strings.Repeat("a", n)+"\u202E", Parsed{Name: "a", Description: "b", Fields: map[string]any{"x": value(n)}})
+		})
 		if found := c.Report().Warnings > 0; found != (name == "escaped") || c.Report().High > 0 {
 			t.Errorf("%s: findings %+v", name, c.Report())
 		}

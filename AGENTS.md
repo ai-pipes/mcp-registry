@@ -7,7 +7,7 @@ mcp-registry is a self-hosted MCP gateway: one MCP endpoint (`<PUBLIC_URL>/mcp`,
 - **Install on this machine** (needs Docker with Compose; published on `127.0.0.1` only; prints a one-time sign-in link for the web UI and registers the gateway in Claude Code when `claude` is installed):
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh -s -- --example deepwiki
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install.sh | sh -s -- --example deepwiki
   ```
 
   Options: `--port <port>`, `--token-name <name>`, `--no-claude`, `--example deepwiki`. Stop with `docker compose -p mcp-registry down` (keeps the data); `down -v` deletes the data and the secrets key for good.

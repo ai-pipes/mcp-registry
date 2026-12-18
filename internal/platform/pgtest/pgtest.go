@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"net/url"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -30,9 +32,10 @@ const (
 )
 
 var (
-	once     sync.Once
-	adminURL string
-	startErr error
+	once      sync.Once
+	adminURL  string
+	startErr  error
+	container *postgres.PostgresContainer
 )
 
 // server starts the container once per test binary; the reaper removes it when the binary exits.
@@ -50,12 +53,30 @@ func server(t *testing.T) string {
 			startErr = err
 			return
 		}
+		container = c
 		adminURL, startErr = c.ConnectionString(ctx, "sslmode=disable")
 	})
 	if startErr != nil {
 		t.Fatalf("pgtest: cannot start Postgres (is Docker running?): %v", startErr)
 	}
 	return adminURL
+}
+
+// Exec runs cmd inside the shared Postgres container (as its default user, with the server's client
+// tools such as pg_dump and pg_restore at hand) and returns its exit code and combined output. A
+// test uses it to run a documented operator command exactly as an operator would.
+func Exec(t *testing.T, cmd ...string) (int, string) {
+	t.Helper()
+	server(t)
+	code, r, err := container.Exec(context.Background(), cmd, tcexec.Multiplexed())
+	if err != nil {
+		t.Fatalf("pgtest: exec %v: %v", cmd, err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("pgtest: exec %v output: %v", cmd, err)
+	}
+	return code, string(out)
 }
 
 // StartURL gives the test its own empty database on the shared container and returns its
