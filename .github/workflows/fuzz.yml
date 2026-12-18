@@ -1,9 +1,9 @@
 # Fuzzes the parsers of untrusted input with Go's native fuzzing, three minutes each: the /mcp
-# JSON-RPC handler, the OAuth redirect URI and client registration rules, and the enterprise
-# edition's licence key. Their seed inputs run in every `go test` (so in make go-verify); this
-# workflow searches for new failing inputs. A failure uploads the input (testdata/fuzz/<Name>/):
-# commit it with the fix, and it runs in every `go test` from then on. Daily and on demand, not a
-# required check.
+# JSON-RPC handler, the OAuth redirect URI and client registration rules, the enterprise edition's
+# licence key and the Code Mode type stubs written from tool schemas. Their seed inputs run in
+# every `go test` (so in make go-verify); this workflow searches for new failing inputs. A failure
+# uploads the input (testdata/fuzz/<Name>/): commit it with the fix, and it runs in every `go test`
+# from then on. Daily and on demand, not a required check.
 name: fuzz
 
 on:
@@ -36,6 +36,8 @@ jobs:
             pkg: ./internal/modules/identity/domain
           - target: FuzzParse
             pkg: ./ee/platform/license
+          - target: FuzzGenerate
+            pkg: ./ee/modules/codemode/domain/typegen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

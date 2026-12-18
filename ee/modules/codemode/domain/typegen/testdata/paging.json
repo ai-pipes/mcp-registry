@@ -1,0 +1,174 @@
+{
+  "servers": [
+    {
+      "slug": "gitea",
+      "inputSchemas": {
+        "list_pull_requests": {
+          "type": "object",
+          "required": ["owner", "repo"],
+          "properties": {
+            "owner": { "type": "string" },
+            "repo": { "type": "string" },
+            "state": { "enum": ["open", "closed", "all"] },
+            "page": { "type": "integer" },
+            "per_page": { "type": "integer" }
+          }
+        },
+        "pull_request_read": {
+          "type": "object",
+          "required": ["owner", "repo", "method", "index"],
+          "properties": {
+            "owner": { "type": "string" },
+            "repo": { "type": "string" },
+            "index": { "type": "integer" },
+            "method": { "enum": ["get", "get_files", "get_reviews"] },
+            "page": { "type": "integer" },
+            "perPage": { "type": "integer" }
+          }
+        }
+      },
+      "pack": {
+        "contractVersion": 1,
+        "name": "gitea-mcp",
+        "version": "1.13.0",
+        "tools": [
+          {
+            "tool": "list_pull_requests",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "json-text",
+            "variants": [
+              {
+                "when": {},
+                "output": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["number", "title"],
+                    "properties": { "number": { "type": "integer" }, "title": { "type": "string" } }
+                  }
+                },
+                "paging": {
+                  "kind": "page",
+                  "pageParam": "page",
+                  "sizeParam": "per_page",
+                  "maxSize": 50,
+                  "items": ""
+                }
+              }
+            ]
+          },
+          {
+            "tool": "pull_request_read",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "json-text",
+            "variants": [
+              {
+                "when": { "method": "get" },
+                "output": {
+                  "type": "object",
+                  "required": ["number"],
+                  "properties": { "number": { "type": "integer" } }
+                }
+              },
+              {
+                "when": { "method": "get_files" },
+                "output": {
+                  "type": ["array", "null"],
+                  "items": {
+                    "type": "object",
+                    "required": ["filename"],
+                    "properties": { "filename": { "type": "string" } }
+                  }
+                },
+                "paging": {
+                  "kind": "page",
+                  "pageParam": "page",
+                  "sizeParam": "perPage",
+                  "maxSize": 50,
+                  "items": ""
+                }
+              },
+              {
+                "when": { "method": "get_reviews" },
+                "output": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "state"],
+                    "properties": { "id": { "type": "integer" }, "state": { "type": "string" } }
+                  }
+                },
+                "paging": {
+                  "kind": "page",
+                  "pageParam": "page",
+                  "sizeParam": "perPage",
+                  "maxSize": 50,
+                  "items": ""
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slug": "youtrack",
+      "inputSchemas": {
+        "search_issues": {
+          "type": "object",
+          "required": ["query"],
+          "properties": {
+            "query": { "type": "string" },
+            "offset": { "type": "integer" },
+            "limit": { "type": "integer" }
+          }
+        }
+      },
+      "pack": {
+        "contractVersion": 1,
+        "name": "youtrack",
+        "version": "2025.3",
+        "tools": [
+          {
+            "tool": "search_issues",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "structured",
+            "variants": [
+              {
+                "when": {},
+                "output": {
+                  "type": "object",
+                  "required": ["issues", "hasNextPage", "nextPageOffset"],
+                  "properties": {
+                    "issues": {
+                      "type": ["array", "null"],
+                      "items": {
+                        "type": "object",
+                        "required": ["idReadable", "summary"],
+                        "properties": {
+                          "idReadable": { "type": "string" },
+                          "summary": { "type": "string" }
+                        }
+                      }
+                    },
+                    "hasNextPage": { "type": "boolean" },
+                    "nextPageOffset": { "type": ["integer", "null"] }
+                  }
+                },
+                "paging": {
+                  "kind": "offset",
+                  "offsetParam": "offset",
+                  "sizeParam": "limit",
+                  "maxSize": 100,
+                  "items": "/issues",
+                  "hasMore": "/hasNextPage",
+                  "nextOffset": "/nextPageOffset"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

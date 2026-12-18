@@ -1,0 +1,6 @@
+# codemode-stubs v1 sha256:4f1c0a5e9b3d7c2a6e8f0b1d3c5a7e9f2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b
+from typing import Literal, NotRequired, TypedDict, overload
+GiteaGetIssueResult = TypedDict("GiteaGetIssueResult", {"body": NotRequired[str], "locked": NotRequired[bool], "number": int, "score": NotRequired[float], "state": Literal["open", "closed"], "title": str})
+def gitea_get_issue(*, from_: str = ..., index: int, owner: str, repo: str, x_id_: str | None = ...) -> GiteaGetIssueResult: ...
+GiteaGetMeResult = TypedDict("GiteaGetMeResult", {"id": NotRequired[int], "login": str})
+def gitea_get_me(**kwargs: object) -> GiteaGetMeResult: ...

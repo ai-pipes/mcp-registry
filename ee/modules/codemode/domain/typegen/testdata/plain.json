@@ -1,0 +1,65 @@
+{
+  "servers": [
+    {
+      "slug": "gitea",
+      "inputSchemas": {
+        "get_issue": {
+          "type": "object",
+          "required": ["owner", "repo", "index"],
+          "properties": {
+            "owner": { "type": "string" },
+            "repo": { "type": "string" },
+            "index": { "type": "integer" },
+            "from": { "type": "string" },
+            "x-id": { "type": ["string", "null"] }
+          }
+        },
+        "get_me": { "type": "object" }
+      },
+      "pack": {
+        "contractVersion": 1,
+        "name": "gitea-mcp",
+        "version": "1.13.0",
+        "tools": [
+          {
+            "tool": "get_issue",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "json-text",
+            "variants": [
+              {
+                "when": {},
+                "output": {
+                  "type": "object",
+                  "required": ["number", "title", "state"],
+                  "properties": {
+                    "number": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "state": { "enum": ["open", "closed"] },
+                    "body": { "type": "string" },
+                    "score": { "type": "number" },
+                    "locked": { "type": "boolean" }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "tool": "get_me",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "structured",
+            "variants": [
+              {
+                "when": {},
+                "output": {
+                  "type": "object",
+                  "required": ["login"],
+                  "properties": { "login": { "type": "string" }, "id": { "type": "integer" } }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

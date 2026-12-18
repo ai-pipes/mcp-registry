@@ -1,0 +1,59 @@
+{
+  "servers": [
+    {
+      "slug": "gitea",
+      "inputSchemas": {
+        "pull_request_read": {
+          "type": "object",
+          "required": ["owner", "repo", "method", "index"],
+          "properties": {
+            "owner": { "type": "string" },
+            "repo": { "type": "string" },
+            "index": { "type": "integer" },
+            "method": { "enum": ["get", "get_files", "get_diff"] }
+          }
+        }
+      },
+      "pack": {
+        "contractVersion": 1,
+        "name": "gitea-mcp",
+        "version": "1.13.0",
+        "tools": [
+          {
+            "tool": "pull_request_read",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "json-text",
+            "variants": [
+              {
+                "when": { "method": "get" },
+                "output": {
+                  "type": "object",
+                  "required": ["number", "title", "merged"],
+                  "properties": {
+                    "number": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "merged": { "type": "boolean" }
+                  }
+                }
+              },
+              {
+                "when": { "method": "get_files" },
+                "output": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["filename", "additions"],
+                    "properties": {
+                      "filename": { "type": "string" },
+                      "additions": { "type": "integer" }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

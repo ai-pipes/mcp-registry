@@ -1,0 +1,86 @@
+{
+  "servers": [
+    {
+      "slug": "my-git",
+      "inputSchemas": {
+        "get.repo": {
+          "type": "object",
+          "required": ["filter"],
+          "properties": {
+            "filter": {
+              "type": "object",
+              "required": ["owner"],
+              "properties": {
+                "owner": { "type": "string" },
+                "topics": { "type": "array", "items": { "type": "string" } }
+              }
+            },
+            "class": { "type": "string" },
+            "label-ids": { "type": "array", "items": { "type": "integer" } },
+            "weird": { "allOf": [{ "type": "string" }] }
+          }
+        }
+      },
+      "pack": {
+        "contractVersion": 1,
+        "name": "my-git",
+        "version": "0.1.0",
+        "tools": [
+          {
+            "tool": "get.repo",
+            "inputSchemaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "decode": "structured",
+            "variants": [
+              {
+                "when": {},
+                "output": {
+                  "type": "object",
+                  "required": ["name", "owner", "content-type", "headers"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "owner": { "$ref": "#/$defs/user" },
+                    "maintainers": { "type": "array", "items": { "$ref": "#/$defs/user" } },
+                    "milestone": {
+                      "type": ["object", "null"],
+                      "required": ["title"],
+                      "properties": {
+                        "title": { "type": "string" },
+                        "due": { "type": ["string", "null"] }
+                      }
+                    },
+                    "content-type": { "const": "a\"b\n\\c é" },
+                    "class": { "enum": ["public", "private", 1, true, null] },
+                    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "extra": { "type": "object" },
+                    "anything": {},
+                    "size": { "anyOf": [{ "type": "integer" }, { "type": "string" }] },
+                    "stats": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": ["stars"],
+                          "properties": { "stars": { "type": "integer" } }
+                        },
+                        { "type": "array", "items": { "type": "integer" } }
+                      ]
+                    },
+                    "visibility": { "$ref": "#/$defs/visibility" },
+                    "default_visibility": { "$ref": "#/$defs/visibility" }
+                  },
+                  "$defs": {
+                    "user": {
+                      "type": "object",
+                      "required": ["login"],
+                      "properties": { "login": { "type": "string" }, "id": { "type": "integer" } }
+                    },
+                    "visibility": { "enum": ["public", "private", "internal"] }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
