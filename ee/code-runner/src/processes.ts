@@ -85,12 +85,14 @@ function killedFirst(pid: number | undefined): void {
   }
 }
 
-// hostEnv is the whole environment of a run host: only PATH, which Monty searches for its worker
-// binary last. Nothing of the runner's own (its token above all) reaches the process that runs a
-// script.
+// hostEnv is the whole environment of a run host: PATH, which Monty searches for its worker binary
+// last, and TOKIO_WORKER_THREADS=1. Monty's Node addon starts a Tokio runtime with a worker thread
+// per CPU otherwise, so the tasks of each run, which the container's pids limit counts, would grow
+// with the node's CPU count (19 per run on 10 CPUs, over 70 on 64); one thread serves a host's one
+// run. Nothing of the runner's own (its token above all) reaches the process that runs a script.
 function hostEnv(): NodeJS.ProcessEnv {
   const path = process.env['PATH'];
-  return path === undefined ? {} : { PATH: path };
+  return { ...(path === undefined ? {} : { PATH: path }), TOKIO_WORKER_THREADS: '1' };
 }
 
 // running reports whether child has neither exited nor lost its channel.

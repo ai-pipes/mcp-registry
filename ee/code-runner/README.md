@@ -92,7 +92,7 @@ hardened:
 
 ```sh
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1536m --pids-limit 232 --stop-timeout 140 \
+  --memory 1536m --pids-limit 190 --stop-timeout 140 \
   -e CODE_RUNNER_WORKERS=8 \
   -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
 ```
@@ -104,10 +104,10 @@ depth.
 
 Size the container from `CODE_RUNNER_WORKERS` (the example above is for 8 workers):
 
-| Limit          | At least                    | Why (measured in the hardened container)                                                                                                                                                                                                                                                     |
-| -------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--memory`     | workers × 176 MiB + 128 MiB | Each run, paused or active, has a run host of about 50 MiB plus its script's up to 64 MiB, and 48 MiB while a resume of up to 7 MiB is read and decoded (8 at once of 7 MiB of escaped U+2028 took 277–355 MiB over idle, 35–44 MiB each). The runner and its spare host take about 100 MiB. |
-| `--pids-limit` | workers × 24 + 40           | A run host with its Monty worker takes about 10 tasks; while runs follow each other a slot briefly holds two (one exiting, one starting). The runner and its spare take 36.                                                                                                                  |
+| Limit          | At least                    | Why (measured in the hardened container)                                                                                                                                                                                                                                                                                                        |
+| -------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--memory`     | workers × 176 MiB + 128 MiB | Each run, paused or active, has a run host of about 50 MiB plus its script's up to 64 MiB, and 48 MiB while a resume of up to 7 MiB is read and decoded (8 at once of 7 MiB of escaped U+2028 took 277–355 MiB over idle, 35–44 MiB each). The runner and its spare host take about 100 MiB.                                                    |
+| `--pids-limit` | workers × 20 + 30           | A run host with its Monty worker takes 10 tasks, paused or active, whatever the CPU count (hosts run one Tokio worker thread); while runs follow each other a slot briefly holds two (one exiting, one starting). The runner and its spare take 18. Measured with 2× and 4× workers starting at once: peak 125 tasks for 8 workers, 186 for 16. |
 
 Set `CODE_RUNNER_WORKERS` explicitly: its default, the CPU count, says nothing about memory. A
 container that is still too small fails runs, not the runner: when it runs out of memory, the

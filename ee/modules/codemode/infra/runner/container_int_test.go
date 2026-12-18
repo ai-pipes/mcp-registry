@@ -14,8 +14,10 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,9 +26,8 @@ import (
 // runner of four workers in 256 MiB of memory.
 func TestContainerProbes(t *testing.T) {
 	f := newFixture(t, "probes")
-	// Tasks by the README's rule for 4 workers (4 × 24 + 40; at 64 a third paused run could not
-	// start). Memory is far below its 640 MiB on purpose: four bombs must exhaust it.
-	r := f.runner(t, "probe", "code-runner", 4, "256m", "136")
+	// Tasks by the README's rule for 4 workers (4 × 20 + 30). Memory is far below its 640 MiB on purpose: four bombs must exhaust it.
+	r := f.runner(t, "probe", "code-runner", 4, "256m", "110")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 
@@ -161,8 +162,8 @@ func TestContainerProbes(t *testing.T) {
 // container), so those series are only logged.
 func TestFreshWorkerLatency(t *testing.T) {
 	f := newFixture(t, "latency")
-	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 24 + 40 tasks.
-	f.runner(t, "latency", "code-runner", 8, "1536m", "232")
+	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 20 + 30 tasks.
+	f.runner(t, "latency", "code-runner", 8, "1536m", "190")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 	once := func() time.Duration {
@@ -210,6 +211,49 @@ func TestFreshWorkerLatency(t *testing.T) {
 	t.Logf("8 in parallel: p50 %s, p95 %s", percentile(parallel, 50), percentile(parallel, 95))
 	if p50 >= 50*time.Millisecond {
 		t.Errorf("p50 of runs 200 ms apart = %s, want under 50 ms", p50)
+	}
+}
+
+// TestStartsBeyondTheWorkers keeps twice as many runs going as a runner of 8 workers takes, each
+// three tool calls answered at once, for 20 s: the runner refuses what it cannot take (429) and
+// crashes no run. A host's threads once grew with the CPU count (Tokio's worker per CPU), and under
+// this churn the README's tasks limit stopped Monty workers ("The script's process stopped.").
+func TestStartsBeyondTheWorkers(t *testing.T) {
+	f := newFixture(t, "churn")
+	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 20 + 30 tasks.
+	f.runner(t, "churn", "code-runner", 8, "1536m", "190")
+	c := f.client(t, "http://code-runner:8080", licenceKey(t))
+	const script = "a = f(n=1)\nb = f(n=2)\nc = f(n=3)\nresult = a + b + c\n"
+	const stubs = "def f(n: int) -> int: ...\n"
+	until := time.Now().Add(20 * time.Second)
+	var done, refused atomic.Int64
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for time.Now().Before(until) {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				run, step, err := c.Start(ctx, startMessage(script, stubs, []string{"f"}, DefaultLimits))
+				for err == nil && step.Type == "call" {
+					step, err = run.Resume(ctx, Resume{Seq: step.Seq, Outcome: Outcome{OK: true, Value: json.RawMessage(strconv.FormatInt(step.Seq, 10))}})
+				}
+				cancel()
+				switch {
+				case errors.Is(err, ErrUnavailable) && strings.HasSuffix(err.Error(), "no runner took the run"):
+					refused.Add(1)
+					time.Sleep(20 * time.Millisecond)
+				case err != nil || step.Type != "done" || string(step.Result) != "6":
+					t.Errorf("run: %+v, %v", step, err)
+					return
+				default:
+					done.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	t.Logf("%d runs done, %d starts refused", done.Load(), refused.Load())
+	if done.Load() == 0 {
+		t.Fatal("no run was done")
 	}
 }
 

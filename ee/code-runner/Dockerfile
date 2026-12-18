@@ -10,9 +10,9 @@
 # Run it hardened (design section 8). The root file system can be read-only: the runner, its run
 # hosts and Monty's worker binary write nothing to disk. For example:
 #   docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-#     --memory 1536m --pids-limit 232 -e CODE_RUNNER_WORKERS=8 \
+#     --memory 1536m --pids-limit 190 -e CODE_RUNNER_WORKERS=8 \
 #     -e CODE_RUNNER_TOKEN_FILE=/run/secrets/token ... mcp-registry-code-runner
-# (8 workers: memory at least workers x 176 MiB + 128 MiB, pids at least workers x 24 + 40; see
+# (8 workers: memory at least workers x 176 MiB + 128 MiB, pids at least workers x 20 + 30; see
 # README.md.)
 # The user may be any uid (the files are root's and readable by all); the image's is 1000:1000.
 
@@ -80,6 +80,9 @@ LABEL org.opencontainers.image.title="mcp-registry-code-runner" \
       org.opencontainers.image.description="Code mode's Python sandbox runner for the mcp-registry gateway (Enterprise Edition)" \
       org.opencontainers.image.source="https://github.com/ai-pipes/mcp-registry" \
       org.opencontainers.image.licenses="LicenseRef-mcp-registry-ee"
+# One Tokio worker thread for the runner's own process: Monty's Node addon, which it loads, starts a
+# thread per CPU otherwise (run hosts get the same from the runner, src/processes.ts).
+ENV TOKIO_WORKER_THREADS=1
 WORKDIR /app
 USER 1000:1000
 EXPOSE 8080

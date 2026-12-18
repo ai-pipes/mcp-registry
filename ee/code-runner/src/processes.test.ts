@@ -4,7 +4,7 @@
 // Monty worker, slots held until a process has exited, and hosts that refuse foreign messages.
 import { fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -302,8 +302,29 @@ describe('a spare host that died', () => {
   );
 });
 
+// Monty's Node addon starts a Tokio runtime with a worker thread per CPU unless
+// TOKIO_WORKER_THREADS says otherwise: a host on a 64-CPU node would take over 70 tasks of the
+// container's pids limit, which is sized per worker, not per CPU.
+describe('the threads of a run host', () => {
+  it.skipIf(process.platform !== 'linux')(
+    'are one Tokio worker, whatever the CPU count',
+    async () => {
+      const x = await processes.start(message('result = f()'), never);
+      try {
+        const task = `/proc/${String(x.pid)}/task`;
+        const names = readdirSync(task).map((t) =>
+          readFileSync(`${task}/${t}/comm`, 'utf8').trim(),
+        );
+        expect(names.filter((name) => name === 'tokio-rt-worker')).toHaveLength(1);
+      } finally {
+        await x.cancel();
+      }
+    },
+  );
+});
+
 describe('the environment of a run host', () => {
-  it("holds PATH and nothing of the runner's own, the token least of all", async () => {
+  it("holds PATH, one Tokio worker thread and nothing of the runner's own, the token least of all", async () => {
     const saved = { ...process.env };
     process.env['CODE_RUNNER_TOKEN'] = 'a-test-token-of-at-least-32-bytes!!';
     process.env['CODE_RUNNER_TOKEN_FILE'] = '/run/secrets/token';
@@ -312,11 +333,12 @@ describe('the environment of a run host', () => {
     try {
       const run = await own.start(message('result = 1'), never);
       expect(run.first.type).toBe('done');
-      const names = run.first.type === 'done' ? run.first.result : undefined;
-      expect(names).not.toContain('CODE_RUNNER_TOKEN');
-      expect(names).not.toContain('CODE_RUNNER_TOKEN_FILE');
-      expect(names).not.toContain('SOMETHING_ELSE');
-      expect(names).toContain('PATH');
+      const result = run.first.type === 'done' ? run.first.result : undefined;
+      // macOS adds __CF_USER_TEXT_ENCODING to every process it starts.
+      const env = Object.fromEntries(
+        Object.entries(result ?? {}).filter(([k]) => k !== '__CF_USER_TEXT_ENCODING'),
+      );
+      expect(env).toEqual({ PATH: process.env['PATH'], TOKIO_WORKER_THREADS: '1' });
       await run.cancel();
     } finally {
       await own.close();
