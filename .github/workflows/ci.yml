@@ -31,8 +31,9 @@ name: ci
 
 on:
   push:
-    # main, and the maintenance branches a release of an older major is cut from (release/2.x).
-    branches: [main, 'release/*.x']
+    # main only: a push to a release-like branch makes zizmor treat the caching jobs as release
+    # jobs (cache-poisoning). A release of an older line runs its CI through its pull request.
+    branches: [main]
   pull_request:
 
 permissions:

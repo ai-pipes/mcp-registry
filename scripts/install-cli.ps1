@@ -55,6 +55,10 @@ if (-not [string]::IsNullOrEmpty($version)) {
 
 $cpu = $env:PROCESSOR_ARCHITEW6432 # set when a 32-bit PowerShell runs on a 64-bit Windows
 if ([string]::IsNullOrEmpty($cpu)) { $cpu = $env:PROCESSOR_ARCHITECTURE }
+# Neither variable set (a stripped environment): ask the OS (.NET Framework 4.7.1+ and .NET).
+if ([string]::IsNullOrEmpty($cpu)) {
+  try { $cpu = ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture).ToString().ToUpperInvariant() -replace '^X64$', 'AMD64' } catch { $cpu = '' }
+}
 switch ($cpu) {
   'AMD64' { $arch = 'amd64' }
   'ARM64' { $arch = 'arm64' }
