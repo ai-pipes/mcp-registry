@@ -287,7 +287,7 @@ code-runner-image:
 	@user="$$(docker image inspect -f '{{.Config.User}}' $(CODE_RUNNER_IMAGE))"; \
 	if [ "$$user" != 1000:1000 ]; then echo "code-runner-image: the image runs as '$$user', not 1000:1000"; exit 1; fi
 	@docker run --rm --entrypoint sh $(CODE_RUNNER_IMAGE) -c \
-		'for c in npm npx pnpm corepack yarn yarnpkg; do if command -v $$c; then exit 1; fi; done; test ! -e /usr/local/lib/node_modules' \
+		'for c in npm npx corepack yarn yarnpkg pnpm apt apt-get apt-cache apt-config apt-mark dpkg dpkg-deb dpkg-query; do if command -v $$c; then exit 1; fi; done; test ! -e /usr/local/lib/node_modules' \
 		|| { echo "code-runner-image: the image holds a package manager"; exit 1; }
 	@docker run --rm --entrypoint cat $(CODE_RUNNER_IMAGE) /app/src/licence-keys.ts | cmp -s - ee/code-runner/src/licence-keys.ts \
 		|| { echo "code-runner-image: /app/src/licence-keys.ts is not ee/code-runner/src/licence-keys.ts"; exit 1; }

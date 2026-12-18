@@ -56,10 +56,11 @@ import { gracePeriodMs } from './src/licence-keys.ts'; \
 writeFileSync('/out-licence-keys.ts', renderLicenceKeys({ keys: { ...testKeys }, gracePeriodMs }));" \
     && grep -q "^  test: '" /out-licence-keys.ts
 
-# --- runtime-base: the image: the same Node without npm, corepack and yarn, the runner in /app
-#     (owned by root, read-only for its user), its licence and third-party notices. The last step of
-#     the RUN removes the setuid and setgid bits Debian ships: nothing in the image changes user. The
-#     upgrade takes the fixes Debian published after the pinned base image was built. --------------
+# --- runtime-base: the image: the same Node without npm, corepack, yarn, apt and dpkg (the package
+#     database stays, for image scanners), the runner in /app (owned by root, read-only for its
+#     user), its licence and third-party notices. The last step of the RUN removes the setuid and
+#     setgid bits Debian ships: nothing in the image changes user. The upgrade takes the fixes
+#     Debian published after the pinned base image was built. ---------------------------------------
 FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime-base
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
@@ -67,6 +68,8 @@ RUN apt-get update \
     && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
               /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
               /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && rm -rf /usr/bin/apt /usr/bin/apt-* /usr/bin/dpkg /usr/bin/dpkg-* /usr/sbin/dpkg-* \
+              /usr/lib/apt /usr/lib/dpkg /etc/apt /var/lib/apt /var/cache/apt /var/log/apt \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY --from=deps /out /app
 # The runner's licence and the generated notices (go run ./tools/notices code-runner): the npm
