@@ -17,12 +17,15 @@ type Env struct {
 	// Home and Cwd are empty when the process cannot tell them: read them through homeDir and
 	// workDir, so that only a command that needs one fails (--version and help never do).
 	Home, Cwd string
-	GOOS      string
+	// GOOS and GOARCH name the platform (self-update picks the binary for it).
+	GOOS, GOARCH string
 	// TempDir is where temporary files go (main: os.TempDir, i.e. TMPDIR; tests: t.TempDir).
 	TempDir string
 	// HTTP is the client for the registry and GitHub (tests: httptest fakes).
 	HTTP    *http.Client
 	Version string
+	// Executable is the path of the running binary (main: os.Executable; self-update replaces it).
+	Executable func() (string, error)
 }
 
 // homeDir is Home, or an error when the process could not tell it.

@@ -27,6 +27,7 @@ func TestUsageNamesEveryCommandAndTheEnvironment(t *testing.T) {
 	for _, want := range []string{
 		"  logout                          forget the saved server and token\n  --version                       print the version\n",
 		"  subagent list [--folder <slug>] [--installed] [-g] [-a <agent>]\n",
+		"  self-update [--check] [--version <x.y.z>]\n",
 		"  subagent uninstall <slug>... [--folder <slug>] [-g] [-a <agent>]...\n                                  remove installed subagents\n\n" +
 			"  subagent <agent>: claude-code (the default) or opencode; '*' is both\n\n  <source>:",
 		"  GITHUB_API_URL                               default https://api.github.com\n  SKILLS_REGISTRY_MAX_TARBALL_BYTES, SKILLS_REGISTRY_MAX_UNPACKED_BYTES  GitHub archive limits",

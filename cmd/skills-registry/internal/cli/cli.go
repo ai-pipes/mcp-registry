@@ -38,6 +38,10 @@ const usageText = `usage: skills-registry <command> [options]
                                   install skills for coding agents
   uninstall <slug>... [-g] [-a <agent>]... [--dir <path>]
                                   remove installed skills
+  self-update [--check] [--version <x.y.z>]
+                                  replace this binary with the newest release of its major
+                                  (or exactly --version); --check only reports and exits 3
+                                  when an update is available
 
 ` + subagentUsage + `
 
@@ -64,13 +68,15 @@ var commands = map[string]command{
 	"install":   installCmd,
 	"uninstall": uninstallCmd,
 	"subagent":  subagentCmd,
+
+	"self-update": selfUpdateCmd,
 }
 
 // exitInterrupted is 128 + SIGINT, as a shell reports an interrupted program.
 const exitInterrupted = 130
 
-// Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation, 130
-// interrupted (ctx cancelled).
+// Run runs one invocation. Exit codes: 0 success, 1 the operation failed, 2 wrong invocation, 3
+// an update is available (self-update --check), 130 interrupted (ctx cancelled).
 func Run(ctx context.Context, args []string, env *Env) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, _ = fmt.Fprintln(env.Stdout, usageText)

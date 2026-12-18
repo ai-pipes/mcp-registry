@@ -46,6 +46,7 @@ func main() {
 		Home:    home,
 		Cwd:     cwd,
 		GOOS:    runtime.GOOS,
+		GOARCH:  runtime.GOARCH,
 		TempDir: os.TempDir(),
 		HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
@@ -53,7 +54,8 @@ func main() {
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 		}},
-		Version: version,
+		Version:    version,
+		Executable: os.Executable,
 	}
 	code := cli.Run(ctx, os.Args[1:], env)
 	stop()
