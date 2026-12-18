@@ -20,6 +20,9 @@ type behaviour struct {
 	ordinary    *regexp.Regexp
 }
 
+// plainTarget is an append to a start-up file named by a plain path.
+var plainTarget = regexp.MustCompile(`^>>[ \t]*["']?(?:~/|\$home/|\$\{home\}/)?[a-z0-9_./-]*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)$`)
+
 // lineEnd is what may follow an exempted match on its line.
 var lineEnd = regexp.MustCompile("^[\"'\x60]?[ \t]*(?:#.*)?$")
 
@@ -30,12 +33,14 @@ const (
 	// knownVar is a variable a profile line may expand: the home and the search paths of tools
 	knownVar = `(?:\$(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\b|\$\{(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\})`
 	// plainValue is one word or one double-quoted string expanding only knownVar, or one single-quoted
-	// string, which expands nothing
+	// string without "$"
 	plainValue = `(?:(?:` + plainChar + `|` + knownVar + `)+|\\?"(?:` + plainChar + `|` + knownVar + `|[ \t])*\\?"` +
-		`|'(?:` + plainChar + `|[ \t$])*')`
+		`|'(?:` + plainChar + `|[ \t])*')`
+	// dirVar is a variable an appended directory may start with
+	dirVar = `(?:\$(?:home|nvm_dir|pnpm_home|gopath)\b|\$\{(?:home|nvm_dir|pnpm_home|gopath)\})`
 	// appended is a search path that keeps its own value first and appends plain directories
-	appended = `(?:path|fpath|manpath)=(?:\\?")?\$(?:path\b|\{path\}|fpath\b|\{fpath\}|manpath\b|\{manpath\}):(?:` +
-		plainChar + `|` + knownVar + `)*(?:\\?")?`
+	appended = `(?:path=(?:\\?")?\$(?:path\b|\{path\})|fpath=(?:\\?")?\$(?:fpath\b|\{fpath\})` +
+		`|manpath=(?:\\?")?\$(?:manpath\b|\{manpath\})):(?:` + plainChar + `|` + dirVar + `)*(?:\\?")?`
 	// home is a home directory written as ~, $HOME or ${HOME}
 	home = `(?:~|\$home\b|\$\{home\})`
 	// keyPath is what may stand before ".ssh/id_...": a home directory and plain path characters
@@ -168,7 +173,7 @@ func scanBehaviour(lower string, add addFinding) {
 			if b.rule == RulePersistence && whole {
 				// an append is ordinary only when its target is a plain path that ends the line (but for
 				// a closing quote or backtick and a comment), so each append is judged alone
-				whole = !strings.ContainsAny(lower[at[0]+2:at[1]], ";&|<>()") && endsLine(lower, at[1])
+				whole = plainTarget.MatchString(lower[at[0]:at[1]]) && endsLine(lower, at[1])
 			}
 			if b.after != nil && !b.after.MatchString(before) || whole && b.ordinary != nil && b.ordinary.MatchString(before) {
 				continue
