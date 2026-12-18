@@ -86,7 +86,8 @@ function montyVersion(): string {
 export interface ServiceOptions {
   // The licence issuer's public keys by kid; the built-in ones by default.
   keys?: Readonly<Record<string, string>>;
-  // For tests: the run host's module and its arguments.
+  // For tests only: the run host's module and its arguments. Production never sets them
+  // (main.ts passes no options), so a run host is always the built-in one.
   hostEntry?: URL;
   hostArgs?: string[];
 }
