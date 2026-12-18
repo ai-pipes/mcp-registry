@@ -59,7 +59,7 @@ print-golangci-lint:
 # (different flags, different cache entry): about 7 s.
 go-cover:
 	@profile="$$(mktemp)"; trap 'rm -f "$$profile" "$$profile.log"' EXIT; \
-	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(wildcard ee/modules/*/domain ee/modules/*/app)) ./cmd/skills-registry/internal/... >"$$profile.log" 2>&1 || { grep -vE '^ok |no test files' "$$profile.log"; echo "go-cover: unit tests failed (run go test ./internal/modules/... ./cmd/skills-registry/...)"; exit 1; }; \
+	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(addsuffix /...,$(wildcard ee/modules/*/domain ee/modules/*/app))) ./cmd/skills-registry/internal/... >"$$profile.log" 2>&1 || { grep -vE '^ok |no test files' "$$profile.log"; echo "go-cover: unit tests failed (run go test ./internal/modules/... ./cmd/skills-registry/...)"; exit 1; }; \
 	go run ./internal/archtest/cmd/covergate -profile "$$profile" -root .
 
 go-verify: go-lint go-arch-lint go-cover

@@ -27,8 +27,10 @@ type typeSpace struct {
 	uses   map[*domain.Type]int    // how often each type is referred to, from count
 	names  map[*domain.Type]string // the named types
 	taken  map[string]bool
-	order  []string // the names in the order they were given
-	defs   []string // definition lines, a type after the types it refers to
+	next   map[string]int // per plain name, the number to try first when it is taken again
+	order  []string       // the names in the order they were given
+	defs   []string       // definition lines, a type after the types it refers to
+	size   int            // the bytes of defs
 }
 
 func newTypeSpace(prefix string) *typeSpace {
@@ -37,6 +39,7 @@ func newTypeSpace(prefix string) *typeSpace {
 		uses:   map[*domain.Type]int{},
 		names:  map[*domain.Type]string{},
 		taken:  map[string]bool{},
+		next:   map[string]int{},
 	}
 }
 
@@ -68,11 +71,14 @@ func (s *typeSpace) expr(t *domain.Type, path []string) string {
 	}
 	name := s.give(path)
 	s.names[t] = name
+	var line string
 	if t.Kind == domain.KindRecord {
-		s.defs = append(s.defs, name+" = TypedDict("+pyString(name)+", {"+s.fields(t, path)+"})")
+		line = name + " = TypedDict(" + pyString(name) + ", {" + s.fields(t, path) + "})"
 	} else {
-		s.defs = append(s.defs, name+" = "+s.inline(t, path))
+		line = name + " = " + s.inline(t, path)
 	}
+	s.defs = append(s.defs, line)
+	s.size += len(line) + 1
 	return name
 }
 
@@ -87,12 +93,17 @@ func (s *typeSpace) needsName(t *domain.Type) bool {
 	return false
 }
 
-// give is a fresh name for path, numbered when the plain one is taken.
+// give is a fresh name for path, numbered when the plain one is taken. The numbers tried for a
+// plain name are remembered, so many types meeting at one name cost linear time.
 func (s *typeSpace) give(path []string) string {
 	base := typeName(s.prefix, path)
 	name := base
-	for n := 2; s.taken[name]; n++ {
-		name = base + strconv.Itoa(n)
+	if s.taken[name] {
+		n := max(s.next[base], 2)
+		for name = base + strconv.Itoa(n); s.taken[name]; name = base + strconv.Itoa(n) {
+			n++
+		}
+		s.next[base] = n + 1
 	}
 	s.taken[name] = true
 	s.order = append(s.order, name)

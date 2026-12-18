@@ -1,0 +1,212 @@
+{
+  "contractVersion": 1,
+  "name": "srv",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "tool": "a",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {
+            "x": 0
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 1
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 2
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 3
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 4
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 5
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 6
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 7
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 8
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 9
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 10
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 11
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 12
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 13
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 14
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 15
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 16
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 17
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 18
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 19
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 20
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 21
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 22
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 23
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 24
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 25
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 26
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 27
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 28
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 29
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 30
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 31
+          },
+          "output": true
+        },
+        {
+          "when": {
+            "x": 32
+          },
+          "output": true
+        }
+      ]
+    }
+  ]
+}

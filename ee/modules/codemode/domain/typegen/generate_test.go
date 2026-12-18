@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -405,5 +406,99 @@ func writeShuffled(b *bytes.Buffer, v any, rng *noise) {
 	default:
 		eb, _ := json.Marshal(x)
 		b.Write(eb)
+	}
+}
+
+// Untrusted field names cannot make type names (repeated wherever the type is used) unbounded, and
+// many names cut to the same prefix are numbered in one pass.
+func TestTypeNamesBounded(t *testing.T) {
+	long := strings.Repeat("a", 1000)
+	nested := `{"type":"object","properties":{}}`
+	for range 4 {
+		nested = `{"type":"object","properties":{"` + long + `":` + nested + `}}`
+	}
+	props := []string{`"` + long + `":` + nested}
+	for i := range 300 {
+		props = append(props, `"`+strings.Repeat("b", 64)+strconv.Itoa(i)+`":{"type":"object","properties":{}}`)
+	}
+	output := `{"type":"object","properties":{` + strings.Join(props, ",") + `}}`
+	got, _ := Generate([]Tool{tool(t, "s", "t", `{"type":"object","properties":{}}`, output, nil)}, testDigest)
+	if len(got.Refused) > 0 {
+		t.Fatal(got.Refused)
+	}
+	checkStubText(t, got.Stubs)
+	seen := map[string]bool{}
+	for _, line := range strings.Split(got.Stubs, "\n") {
+		name, _, ok := strings.Cut(line, " = TypedDict(")
+		if !ok {
+			continue
+		}
+		if len(name) > maxTypeNameBytes+3 {
+			t.Errorf("type name of %d bytes: %s", len(name), name)
+		}
+		if seen[name] {
+			t.Errorf("type %s defined twice", name)
+		}
+		seen[name] = true
+	}
+	if len(seen) != 306 { // the root, five nested records and 300 siblings
+		t.Fatalf("%d types, want 306", len(seen))
+	}
+	for _, want := range []string{"STResult" + "B" + strings.Repeat("b", 63), "STResult" + "B" + strings.Repeat("b", 63) + "300"} {
+		if !seen[want] {
+			t.Errorf("no type %s", want)
+		}
+	}
+	if p := pascal(long); len(p) != maxSegmentBytes {
+		t.Errorf("pascal kept %d bytes", len(p))
+	}
+}
+
+// Every variant's def repeats the arguments: a tool whose stubs would pass 256 KiB is refused on
+// its own, and the others are written.
+func TestToolOverBudgetIsRefused(t *testing.T) {
+	enum := make([]string, 200)
+	for i := range enum {
+		enum[i] = `"` + strings.Repeat("v", 60) + strconv.Itoa(i) + `"`
+	}
+	input := `{"type":"object","properties":{"a":{"enum":[` + strings.Join(enum, ",") + `]},"b":{"enum":[` + strings.Join(enum, ",") + `]},"m":{"type":"integer"}}}`
+	variants := make([]domain.Variant, 32)
+	for i := range variants {
+		variants[i] = domain.Variant{When: &domain.Argument{Name: "m", Value: json.Number(strconv.Itoa(i))}, OutputType: &domain.Type{Kind: domain.KindString}}
+	}
+	big := Tool{Server: "s", InputSchema: json.RawMessage(input), Contract: domain.Contract{Tool: "big", Variants: variants}}
+	small := tool(t, "s", "small", `{"type":"object","properties":{}}`, `{"type":"object","properties":{}}`, nil)
+	out, collisions := Generate([]Tool{big, small}, testDigest)
+	if len(collisions) > 0 {
+		t.Fatal(collisions)
+	}
+	if want := []Refusal{{Tool: "s.big", Reason: ReasonTooLarge}}; !reflect.DeepEqual(out.Refused, want) {
+		t.Fatalf("refused %v, want %v", out.Refused, want)
+	}
+	if names := functionNames(out.Functions); !reflect.DeepEqual(names, []string{"s_small"}) || strings.Contains(out.Stubs, "s_big") {
+		t.Fatalf("functions %v, stubs:\n%s", names, out.Stubs)
+	}
+	// Under the budget the same arguments are fine.
+	big.Contract.Variants = variants[:2]
+	if out, _ := Generate([]Tool{big}, testDigest); len(out.Refused) > 0 || len(out.Functions) != 1 {
+		t.Fatalf("two variants: %+v", out.Refused)
+	}
+}
+
+// A slug or tool starting with "_" could make a Python special name such as __debug__ (which
+// cannot even be bound) or __import__: such a tool is refused, and collides with nothing.
+func TestReservedFunctionNames(t *testing.T) {
+	in, out := `{"type":"object","properties":{}}`, `{"type":"object","properties":{}}`
+	got, collisions := Generate([]Tool{
+		tool(t, "", "_debug__", in, out, nil),
+		tool(t, "_", "import__", in, out, nil),
+		tool(t, "", "_x", in, out, nil),
+	}, testDigest)
+	want := []Refusal{{Tool: "._debug__", Reason: ReasonReserved}, {Tool: "_.import__", Reason: ReasonReserved}}
+	if len(collisions) > 0 || !reflect.DeepEqual(got.Refused, want) {
+		t.Fatalf("refused %v, collisions %v", got.Refused, collisions)
+	}
+	if names := functionNames(got.Functions); !reflect.DeepEqual(names, []string{"__x"}) {
+		t.Fatalf("functions %v", names)
 	}
 }

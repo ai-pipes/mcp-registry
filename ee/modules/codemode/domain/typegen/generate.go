@@ -25,10 +25,19 @@ type Function struct {
 	All                bool              // <name>_all, read by the gateway page by page
 }
 
-// Output is the stub text and its functions, sorted by Name.
+// Output is the stub text, its functions sorted by Name, and the tools left out for a reason of
+// their own (not a Collision), sorted.
 type Output struct {
 	Stubs     string
 	Functions []Function
+	Refused   []Refusal
+}
+
+// Refusal is a tool left out of the stubs on its own account: its stubs would be too large, or its
+// function name is one Python reserves. Tool is "<server>.<tool>". (A Collision names two or more
+// tools and a shared name, so it does not fit.)
+type Refusal struct {
+	Tool, Reason string
 }
 
 // Collision is a name two tools would both define, or a Python argument two arguments of one
@@ -44,20 +53,45 @@ const (
 	imports = "from typing import Literal, NotRequired, TypedDict, overload"
 	// allSuffix names the function that reads every page of a paged variant (design 6.3).
 	allSuffix = "_all"
+	// maxToolStubBytes bounds what one tool adds to the stubs: each variant's def repeats the
+	// arguments, so a few large argument types times many variants could otherwise grow the text
+	// past what the sandbox should load.
+	maxToolStubBytes = 256 << 10
+)
+
+// The reasons of a Refusal.
+const (
+	// ReasonTooLarge: what the tool adds to the stubs would pass 256 KiB.
+	ReasonTooLarge = "the tool's stubs are larger than 256 KiB"
+	// ReasonReserved: the function name starts and ends with "__", as Python's special names do.
+	ReasonReserved = "the function name is a Python special name (__name__)"
 )
 
 // Generate writes the stubs of tools (design 6). The first line names the digest of the canonical
 // contracts, which the caller computes. A tool whose function, argument or type name collides is
-// left out and reported. The others are written in the order of their function names, each from
+// left out and reported as a Collision; one that is refused on its own account (Refusal) is left
+// out before names are compared, so it collides with nothing. The others are written in the order of their function names, each from
 // its own contract and input schema alone, so the output depends on the set of tools only, never
 // on their order.
 func Generate(tools []Tool, digest string) (Output, []Collision) {
+	var out Output
 	stubs := make([]*toolStubs, 0, len(tools))
 	for _, t := range tools {
-		if len(t.Contract.Variants) > 0 {
-			stubs = append(stubs, buildTool(t))
+		if len(t.Contract.Variants) == 0 {
+			continue
+		}
+		if s := buildTool(t); s.refusal != "" {
+			out.Refused = append(out.Refused, Refusal{Tool: s.owner, Reason: s.refusal})
+		} else {
+			stubs = append(stubs, s)
 		}
 	}
+	sort.Slice(out.Refused, func(i, j int) bool {
+		if out.Refused[i].Tool != out.Refused[j].Tool {
+			return out.Refused[i].Tool < out.Refused[j].Tool
+		}
+		return out.Refused[i].Reason < out.Refused[j].Reason
+	})
 	sort.SliceStable(stubs, func(i, j int) bool {
 		if stubs[i].fn != stubs[j].fn {
 			return stubs[i].fn < stubs[j].fn
@@ -74,7 +108,6 @@ func Generate(tools []Tool, digest string) (Output, []Collision) {
 
 	var b strings.Builder
 	b.WriteString(header + escapeASCII(digest) + "\n" + imports + "\n")
-	var out Output
 	for _, s := range stubs {
 		if refused[s] {
 			continue
@@ -101,6 +134,7 @@ type toolStubs struct {
 	functions []Function
 	names     []string // every module-level name the lines define
 	clashes   []string // Python arguments two upstream arguments map to
+	refusal   string   // why the tool is left out on its own account, "" if it is not
 }
 
 // param is one keyword parameter of a def.
@@ -113,6 +147,10 @@ type param struct {
 func buildTool(t Tool) *toolStubs {
 	c := t.Contract
 	s := &toolStubs{owner: t.Server + "." + c.Tool, fn: FunctionName(t.Server, c.Tool)}
+	if len(s.fn) >= 4 && strings.HasPrefix(s.fn, "__") && strings.HasSuffix(s.fn, "__") {
+		s.refusal = ReasonReserved
+		return s
+	}
 	ts := newTypeSpace(pascal(s.fn))
 
 	in, issues := domain.ParseSchema(t.InputSchema, domain.ModeInput)
@@ -144,7 +182,12 @@ func buildTool(t Tool) *toolStubs {
 
 	var plain, all []string // the defs of fn and of fn_all
 	plainArgs, allArgs := map[string]string{}, map[string]string{}
+	size := 0 // the defs' bytes so far; ts.size counts the types'
 	for _, v := range c.Variants {
+		if ts.size+size > maxToolStubBytes {
+			s.refusal = ReasonTooLarge
+			return s
+		}
 		ps := variantParams(params, v.When)
 		result := "object"
 		if v.OutputType != nil {
@@ -152,6 +195,7 @@ func buildTool(t Tool) *toolStubs {
 			result = ts.expr(v.OutputType, resultPath(v.When))
 		}
 		plain = append(plain, def(s.fn, ps, rest, result))
+		size += len(plain[len(plain)-1]) + len("@overload\n\n")
 		addArgs(plainArgs, ps)
 		if v.Paging != nil {
 			ps = withoutPaging(ps, v.Paging)
@@ -160,8 +204,13 @@ func buildTool(t Tool) *toolStubs {
 				item = ts.expr(itemType(v.OutputType, v.Paging.Items), resultPath(v.When))
 			}
 			all = append(all, def(s.fn+allSuffix, ps, rest, "list["+item+"]"))
+			size += len(all[len(all)-1]) + len("@overload\n\n")
 			addArgs(allArgs, ps)
 		}
+	}
+	if ts.size+size > maxToolStubBytes {
+		s.refusal = ReasonTooLarge
+		return s
 	}
 
 	s.lines = append(s.lines, ts.defs...)

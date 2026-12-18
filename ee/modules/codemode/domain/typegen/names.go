@@ -70,12 +70,24 @@ func isWordByte(r rune) bool {
 
 func startsWithDigit(s string) bool { return s != "" && s[0] >= '0' && s[0] <= '9' }
 
-// pascal is s in PascalCase: runs of [A-Za-z0-9] are kept, each with its first letter upper-cased,
-// and everything between them is dropped (list_pull_requests -> ListPullRequests).
+// Bounds of a type name: an untrusted field name or a deep path would otherwise make names (and
+// the stubs that repeat them) as long as the schema allows. A name cut short may meet another,
+// which the numbering in typeSpace.give tells apart.
+const (
+	maxSegmentBytes  = 64
+	maxTypeNameBytes = 200
+)
+
+// pascal is s in PascalCase, at most maxSegmentBytes long: runs of [A-Za-z0-9] are kept, each with
+// its first letter upper-cased, and everything between them is dropped (list_pull_requests ->
+// ListPullRequests).
 func pascal(s string) string {
 	var b strings.Builder
 	start := true
 	for _, r := range s {
+		if b.Len() == maxSegmentBytes {
+			break
+		}
 		if !isWordByte(r) || r == '_' {
 			start = true
 			continue
@@ -90,9 +102,13 @@ func pascal(s string) string {
 }
 
 // typeName is the name of a type of the function whose PascalCase prefix is prefix, at the path
-// segments: a valid identifier, with a leading "_" when it would start with a digit.
+// segments, cut to maxTypeNameBytes: a valid identifier, with a leading "_" when it would start
+// with a digit.
 func typeName(prefix string, path []string) string {
 	name := prefix + strings.Join(path, "")
+	if len(name) > maxTypeNameBytes { // ASCII only, so a byte is a character
+		name = name[:maxTypeNameBytes]
+	}
 	if startsWithDigit(name) {
 		name = "_" + name
 	}

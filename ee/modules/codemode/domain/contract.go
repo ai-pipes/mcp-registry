@@ -50,8 +50,13 @@ type Pack struct {
 	Tools         []Contract
 }
 
-// maxPackBytes bounds the size of a contract file.
-const maxPackBytes = 1 << 20
+const (
+	// maxPackBytes bounds the size of a contract file.
+	maxPackBytes = 1 << 20
+	// maxVariants bounds the variants of one tool: each is a def of the generated stubs that repeats
+	// the tool's arguments, so the stubs grow with variants times arguments.
+	maxVariants = 32
+)
 
 // ParsePack reads a contract file on its own: everything that can be checked without the
 // installed tools. It returns the pack, or every issue of the file (JSON Pointers into it; at most
@@ -435,6 +440,9 @@ func (r *packReader) variants(v any, ptr, decode string) []Variant {
 		return nil
 	case len(list) == 0:
 		r.add(ptr, "at least one variant is required")
+		return nil
+	case len(list) > maxVariants:
+		r.add(ptr, fmt.Sprintf("at most %d variants are allowed", maxVariants))
 		return nil
 	}
 	out := make([]Variant, len(list))

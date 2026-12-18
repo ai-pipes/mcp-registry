@@ -38,6 +38,7 @@ var invalidContracts = map[string][]Issue{
 	"invalid-duplicate-tool":     {{"/tools/1/tool", `duplicate tool "a"`}},
 	"invalid-unsorted-tools":     {{"/tools/1/tool", "tools must be sorted by name"}},
 	"invalid-empty-variants":     {{t0 + "/variants", "at least one variant is required"}},
+	"invalid-too-many-variants":  {{t0 + "/variants", "at most 32 variants are allowed"}},
 	"invalid-when-keys":          {{"/tools/0/variants/1/when", "every when must name the same argument"}},
 	"invalid-when-values":        {{"/tools/0/variants/1/when/n", "two variants have the same when value"}},
 	"invalid-when-empty":         {{v00 + "/when", "with two or more variants every when names one argument"}},
