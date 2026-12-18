@@ -113,8 +113,11 @@ func (c Contract) CheckInput(inputSchema []byte) []Issue {
 // ParsePack: the contract is stored.
 func UpstreamContract(tool string, inputSHA256 string, outputSchema []byte, paging *Paging) (Contract, []Issue) {
 	const at = "/variants/0"
+	if len(outputSchema) > maxSchemaBytes {
+		return Contract{}, []Issue{{at + "/output", "the schema is larger than 256 KiB"}}
+	}
 	r := &packReader{}
-	if doc, err := decodeJSON(outputSchema); err == nil && len(outputSchema) <= maxSchemaBytes {
+	if doc, err := decodeJSON(outputSchema); err == nil {
 		r.nul(doc, at+"/output")
 	}
 	t, schemaIssues := ParseSchema(outputSchema, ModeOutput)
@@ -212,26 +215,53 @@ func valueKey(v any) string {
 // packReader collects the issues of a contract (at most maxIssues, see issueList).
 type packReader struct{ issueList }
 
-// nul reports every string and member name that holds a NUL.
-func (r *packReader) nul(v any, ptr string) {
-	switch x := v.(type) {
-	case string:
-		if strings.ContainsRune(x, 0) {
-			r.add(ptr, UnstorableText)
-		}
-	case []any:
-		for i, e := range x {
-			r.nul(e, ptr+"/"+strconv.Itoa(i))
-		}
-	case map[string]any:
-		for _, k := range sortedKeys(x) {
-			if strings.ContainsRune(k, 0) {
-				r.add(ptr+"/"+escapeToken(k), UnstorableText) // storable() cuts it to the parent
-				continue
+// nul reports, under the pointer prefix, every string and member name in v that holds a NUL.
+// It keeps the path as a stack of tokens and spells a pointer only for a hit, and it stops once
+// the issue list is full, so its cost is linear in the document.
+func (r *packReader) nul(v any, prefix string) {
+	var path []any // string member names and int indexes
+	var walk func(v any)
+	pointer := func() string {
+		var b strings.Builder
+		b.WriteString(prefix)
+		for _, tok := range path {
+			b.WriteByte('/')
+			if i, ok := tok.(int); ok {
+				b.WriteString(strconv.Itoa(i))
+			} else {
+				b.WriteString(escapeToken(tok.(string)))
 			}
-			r.nul(x[k], ptr+"/"+escapeToken(k))
+		}
+		return b.String()
+	}
+	walk = func(v any) {
+		if r.full {
+			return
+		}
+		switch x := v.(type) {
+		case string:
+			if strings.ContainsRune(x, 0) {
+				r.add(pointer(), UnstorableText)
+			}
+		case []any:
+			for i, e := range x {
+				path = append(path, i)
+				walk(e)
+				path = path[:len(path)-1]
+			}
+		case map[string]any:
+			for _, k := range sortedKeys(x) {
+				if strings.ContainsRune(k, 0) {
+					r.add(pointer(), UnstorableText) // the parent: the name itself cannot be shown
+					continue
+				}
+				path = append(path, k)
+				walk(x[k])
+				path = path[:len(path)-1]
+			}
 		}
 	}
+	walk(v)
 }
 
 // storable cuts every pointer before its first reference token that holds a NUL (the pointer is

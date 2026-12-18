@@ -211,6 +211,46 @@ func TestUpstreamContractRefusesNUL(t *testing.T) {
 	}
 }
 
+func TestUpstreamContractSizeLimit(t *testing.T) {
+	big := []byte(`{"type":"object","description":"` + strings.Repeat("\\u0000", 50_000) + `"}`)
+	c, issues := UpstreamContract("t", strings.Repeat("a", 64), big, nil)
+	if want := []Issue{{"/variants/0/output", "the schema is larger than 256 KiB"}}; !reflect.DeepEqual(issues, want) || !reflect.DeepEqual(c, Contract{}) {
+		t.Fatalf("got %+v, %v; want %v", c, issues, want)
+	}
+}
+
+func TestNULScan(t *testing.T) {
+	// A NUL at the bottom of a deep document gets its full pointer.
+	deep := strings.Repeat(`[1,`, 300) + `{"a/b":"\u0000"}` + strings.Repeat("]", 300)
+	r := &packReader{}
+	doc, err := decodeJSON([]byte(deep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.nul(doc, "/p")
+	want := "/p" + strings.Repeat("/1", 300) + "/a~1b"
+	if len(r.issues) != 1 || r.issues[0] != (Issue{clip(want, maxPointerBytes), UnstorableText}) {
+		t.Fatalf("issues = %v", r.issues)
+	}
+	// It stops once the list is full.
+	many := make([]string, 300)
+	for i := range many {
+		many[i] = `"\u0000"`
+	}
+	doc, err = decodeJSON([]byte("[" + strings.Join(many, ",") + "]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = &packReader{}
+	r.nul(doc, "")
+	if len(r.issues) != maxIssues+1 || !r.full || r.issues[maxIssues] != (Issue{"", "too many issues"}) {
+		t.Fatalf("%d issues, full %v", len(r.issues), r.full)
+	}
+	if r.issues[99].Pointer != "/99" {
+		t.Fatalf("100th issue at %q", r.issues[99].Pointer)
+	}
+}
+
 func TestUnstorableTextMatchesTheCore(t *testing.T) {
 	// internal/platform/httpx.UnstorableText, which domain must not import.
 	if UnstorableText != "the text contains a character that cannot be stored (NUL)" {
