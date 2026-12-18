@@ -271,6 +271,31 @@ describe('cancel', () => {
     expect(runs.busy).toBe(0);
     expect(ends).toEqual([[message(1).runId, 'cancelled', 0]]);
   });
+
+  // A cancel stops the run's host under the resume, which may then fail rather than come back:
+  // the resume of a cancelled run is unknown (404), not an error (500).
+  it('during a resume that then fails answers unknown, and ends the run as cancelled', async () => {
+    const runs = table(1);
+    await runs.start(message(1));
+    let open!: () => void;
+    const x = engine.started[0];
+    if (x === undefined) {
+      throw new Error('not started');
+    }
+    x.gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    x.steps.length = 0; // the resume throws
+    const resumed = runs.resume(message(1).runId, ok(1));
+    const cancelled = runs.cancel(message(1).runId);
+    await vi.advanceTimersByTimeAsync(0);
+    open();
+    expect(await resumed).toBe('unknown');
+    await cancelled;
+    expect(x.cancels).toBe(1);
+    expect(runs.busy).toBe(0);
+    expect(ends).toEqual([[message(1).runId, 'cancelled', 0]]);
+  });
 });
 
 describe('drain', () => {

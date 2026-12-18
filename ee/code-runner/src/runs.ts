@@ -147,7 +147,12 @@ export class Runs {
     } catch (e) {
       run.moving = false;
       this.#runs.delete(run.id);
-      await this.#close(run, run.stopAs ?? 'runtime');
+      const stopAs = run.stopAs;
+      await this.#close(run, stopAs ?? 'runtime');
+      if (stopAs !== undefined) {
+        // Cancelled or expired meanwhile: its host was stopped under the resume.
+        return 'unknown';
+      }
       throw e;
     }
     run.moving = false;
