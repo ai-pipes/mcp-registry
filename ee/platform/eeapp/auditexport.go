@@ -243,7 +243,7 @@ func webhookURLProblem(raw string) string {
 		if err != nil {
 			return "" // a host name: the operator's choice
 		}
-		if auditinfra.PlainTextAllowed(addr) {
+		if kernel.PlainTextAllowed(addr) {
 			return "" // and every address dialled is checked again (the sink's dialer)
 		}
 	}
@@ -253,7 +253,7 @@ func webhookURLProblem(raw string) string {
 // syslogSettings reads AUDIT_SYSLOG_URL and AUDIT_SYSLOG_CA_FILE. The URL is exactly
 // tcp://host:port or tls://host:port (no path, query, fragment or credentials; port 1..65535);
 // tcp:// sends in clear, so an address literal must pass the webhook's plain-text rule
-// (auditinfra.PlainTextAllowed) and a host name's resolved addresses are held to it by the sink's
+// (kernel.PlainTextAllowed) and a host name's resolved addresses are held to it by the sink's
 // dialer; tls:// goes anywhere. The CA file (PEM, added to the system roots) needs a tls:// URL. A
 // refusal names the variable (and the CA file's path), never the URL's credentials or the file's
 // contents.
@@ -304,7 +304,7 @@ func syslogURL(raw string) (addr string, tls bool, problem string) {
 		return "", false, msgSyslogURLShape
 	}
 	tls = u.Scheme == "tls"
-	if a, err := netip.ParseAddr(u.Hostname()); err == nil && !tls && !auditinfra.PlainTextAllowed(a) {
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil && !tls && !kernel.PlainTextAllowed(a) {
 		return "", false, msgSyslogURLPublic
 	}
 	return u.Host, tls, ""

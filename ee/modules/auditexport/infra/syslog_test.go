@@ -488,7 +488,7 @@ func TestSyslogTLSHandshake(t *testing.T) {
 	}
 }
 
-// tcp:// is plain text: the address dialled, after resolution, must pass PlainTextAllowed (the
+// tcp:// is plain text: the address dialled, after resolution, must pass kernel.PlainTextAllowed (the
 // webhook's rule), else tcp_public_address before any connection.
 func TestSyslogPlainTCPIsCheckedOnTheDialledAddress(t *testing.T) {
 	rcv := newSyslogReceiver(t, nil)

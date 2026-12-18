@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 const (
@@ -93,7 +95,7 @@ func parseTarget(raw string) (*target, error) {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
 	ip, notIP := netip.ParseAddr(u.Hostname())
-	if notIP == nil && u.Scheme == "http" && !plainTextAllowed(ip) {
+	if notIP == nil && u.Scheme == "http" && !kernel.PlainTextAllowed(ip) {
 		return nil, errors.New("http needs a loopback, private, link-local or CGNAT address; use https")
 	}
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
@@ -107,21 +109,9 @@ func parseTarget(raw string) (*target, error) {
 	}, nil
 }
 
-// cgnat is the shared address space 100.64.0.0/10 (RFC 6598).
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-// plainTextAllowed reports whether the token and the licence may go in clear text to a: loopback,
-// private (RFC 1918, fc00::/7), link-local or CGNAT 100.64/10, an IPv4-mapped address unmapped.
-// It mirrors PlainTextAllowed of ee/modules/auditexport/infra/plaintext.go, which the layer rules
-// do not let this package import; keep the two equal.
-func plainTextAllowed(a netip.Addr) bool {
-	a = a.Unmap()
-	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || (a.Is4() && cgnat.Contains(a))
-}
-
 // usable is the sorted set of addrs that t may use: addresses only, and for http only those
-// plainTextAllowed takes. The others are dropped and logged, never dialled. It is nil when none
-// is left, so the name keeps its last set.
+// kernel.PlainTextAllowed takes. The others are dropped and logged, never dialled. It is nil when
+// none is left, so the name keeps its last set.
 func (c *Client) usable(t *target, addrs []string) []string {
 	var ok []string
 	for _, a := range addrs {
@@ -129,7 +119,7 @@ func (c *Client) usable(t *target, addrs []string) []string {
 		switch {
 		case err != nil:
 			c.log.Warn("codemode: code runner lookup gave a non-address", "host", t.name)
-		case t.scheme == "http" && !plainTextAllowed(ip):
+		case t.scheme == "http" && !kernel.PlainTextAllowed(ip):
 			c.log.Warn("codemode: code runner address dropped: http needs a private address, use https", "host", t.name, "address", a)
 		default:
 			ok = append(ok, a)

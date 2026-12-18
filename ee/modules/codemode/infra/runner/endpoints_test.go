@@ -288,7 +288,7 @@ func TestNewErrorHidesEntry(t *testing.T) {
 }
 
 // The token and the licence go in clear text only to a loopback, private, link-local or CGNAT
-// address (the rule of auditexport's PlainTextAllowed).
+// address (kernel.PlainTextAllowed).
 func TestPlainTextOnlyToPrivate(t *testing.T) {
 	for _, u := range []string{"http://8.8.8.8", "http://[2001:4860::8888]:8080", "http://[::ffff:8.8.8.8]"} {
 		if c, err := New(Config{URLs: []string{u}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }}); err == nil {

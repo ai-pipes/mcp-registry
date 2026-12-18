@@ -87,7 +87,7 @@ type SyslogConfig struct {
 // the webhook, delivered on the receiver's answer, has no such window. Any failure closes the
 // connection and the next send opens a new one. Labels: timeout (connect, handshake or the batch's write past SyslogTimeout),
 // tls (the TLS handshake failed, e.g. the certificate refused), tcp_public_address
-// (tcp:// to an address PlainTextAllowed rejects, as dialled after resolution), transport.
+// (tcp:// to an address kernel.PlainTextAllowed rejects, as dialled after resolution), transport.
 type SyslogSink struct {
 	cfg          SyslogConfig
 	timeout      time.Duration
