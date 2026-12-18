@@ -5,7 +5,9 @@
 import { execFileSync, fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { NoFreeWorker } from './engine.ts';
@@ -256,6 +258,23 @@ describe('a spare host that died', () => {
     }
   }, 20000);
 
+  it('a host that lost its channel but runs on is killed before it is replaced', async () => {
+    const tag = `lost-${randomUUID()}`;
+    const own = await Processes.create({ entry: host('disconnects'), hostArgs: [tag] });
+    try {
+      const [spare] = tagged(tag);
+      expect(spare).toBeDefined();
+      // pgrep blocked the event loop: let the runner hear of the dropped channel.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const x = await own.start(message('result = 1'), never);
+      expect(x.pid).not.toBe(spare);
+      expect(await within(1000, () => !alive(spare ?? 0))).toBe(true);
+      await x.cancel();
+    } finally {
+      await own.close();
+    }
+  }, 20000);
+
   it('a run on a host that has died ends as stopped at once', async () => {
     const child = await ready();
     const gone = exitCode(child);
@@ -277,15 +296,60 @@ describe('a spare host that died', () => {
   it.skipIf(process.platform !== 'linux')(
     'every host is the first the OOM killer takes',
     async () => {
+      const own = readFileSync('/proc/self/oom_score_adj', 'utf8').trim();
       const x = await processes.start(message('result = f()'), never);
       try {
         expect(readFileSync(`/proc/${String(x.pid)}/oom_score_adj`, 'utf8').trim()).toBe('1000');
-        expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).toBe('0');
+        expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).toBe(own);
       } finally {
         await x.cancel();
       }
     },
   );
+});
+
+// A container out of processes starts no host: the run is refused as busy (a 429), within one
+// readyMs of the start.
+describe('no host to be had', () => {
+  it('a spare that never gets ready is NoFreeWorker, without a second full wait', async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), 'ready-once-')), 'ready');
+    const own = await Processes.create({
+      entry: host('ready-once'),
+      hostArgs: [marker],
+      readyMs: 500,
+    });
+    try {
+      const first = await own.start(message('result = 1'), never);
+      expect(first.first).toEqual({ type: 'done', result: 1 });
+      await first.cancel();
+      const t0 = Date.now();
+      await expect(own.start(message('result = 1'), never)).rejects.toThrow(NoFreeWorker);
+      expect(Date.now() - t0).toBeLessThan(500 + 200);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('a dead spare whose replacement never gets ready is NoFreeWorker within readyMs', async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), 'ready-once-')), 'ready');
+    const tag = `dead-${randomUUID()}`;
+    const own = await Processes.create({
+      entry: host('ready-once'),
+      hostArgs: [marker, tag],
+      readyMs: 500,
+    });
+    try {
+      for (const pid of tagged(tag)) {
+        process.kill(pid, 'SIGKILL');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const t0 = Date.now();
+      await expect(own.start(message('result = 1'), never)).rejects.toThrow(NoFreeWorker);
+      expect(Date.now() - t0).toBeLessThan(500 + 200);
+    } finally {
+      await own.close();
+    }
+  });
 });
 
 describe('the run host', () => {

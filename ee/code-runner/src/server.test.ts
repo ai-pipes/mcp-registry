@@ -2,8 +2,11 @@
 
 // The HTTP service on run hosts with the real engine, on a free port: tokens, licences, bodies, the protocol,
 // the load header, metrics and timeouts.
+import { mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { day, foreignKey, issue, now, testKeys } from '../test/licences.ts';
 import { Processes } from './processes.ts';
@@ -83,11 +86,11 @@ afterAll(async () => {
   await engine.close();
 });
 
-async function listen(o: { headersTimeoutMs?: number } = {}): Promise<void> {
+async function listen(o: { headersTimeoutMs?: number } = {}, on = engine): Promise<void> {
   logs = [];
   const log: Log = (e) => logs.push(JSON.stringify(e));
   const metrics = new Metrics(() => ({ busy: runs.busy, workers: runs.workers }));
-  runs = new Runs(engine, {
+  runs = new Runs(on, {
     workers: 2,
     onEnd: (_id, kind, ms) => {
       metrics.ended(kind, ms / 1000);
@@ -312,6 +315,30 @@ describe('requests', () => {
     expect(metrics.text).toContain('code_runner_runs_refused_total{reason="busy"} 1');
     expect(metrics.text).toContain('code_runner_workers_busy 2');
     expect(metrics.text).toContain('code_runner_runs_started_total 2');
+  });
+
+  it('no run host to be had is 429, with the load', async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), 'ready-once-')), 'ready');
+    const starved = await Processes.create({
+      entry: new URL('../test/hosts/ready-once.ts', import.meta.url),
+      hostArgs: [marker],
+      readyMs: 500,
+    });
+    try {
+      await runs.drain(0);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      await listen({}, starved);
+      expect((await post(start('result = 1'))).status).toBe(200);
+      const answer = await post(start('result = 1'));
+      expect(answer.status).toBe(429);
+      expect(answer.headers['x-code-runner-load']).toBe('0/2');
+      const metrics = await request('GET', '/metrics', { auth: false });
+      expect(metrics.text).toContain('code_runner_runs_refused_total{reason="busy"} 1');
+    } finally {
+      await runs.drain(0);
+      await starved.close();
+    }
   });
 
   it('an unknown path is 404, with the load', async () => {

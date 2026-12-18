@@ -35,9 +35,11 @@ export type FromHost =
 export interface ProcessesOptions {
   // Hears of a run that stopped for a reason nobody expected: its id and the error's class.
   onUnexpected?: (runId: string, errorClass: string) => void;
-  // For tests: the run host's module, and arguments that tag its processes.
+  // For tests: the run host's module, arguments that tag its processes, and how long a host may
+  // take to get ready.
   entry?: URL;
   hostArgs?: string[];
+  readyMs?: number;
 }
 
 // A step may take this much longer than the script's CPU time: type checking, hand-over.
@@ -104,6 +106,7 @@ function exited(child: ChildProcess): Promise<void> {
 export class Processes implements Starter {
   readonly #entry: string;
   readonly #args: string[];
+  readonly #readyMs: number;
   readonly #onUnexpected: (runId: string, errorClass: string) => void;
   // Every host that has not exited: spares and runs.
   readonly #hosts = new Set<ChildProcess>();
@@ -114,6 +117,7 @@ export class Processes implements Starter {
   private constructor(o: ProcessesOptions) {
     this.#entry = fileURLToPath(o.entry ?? new URL('./host.ts', import.meta.url));
     this.#args = o.hostArgs ?? [];
+    this.#readyMs = o.readyMs ?? readyMs;
     this.#onUnexpected = o.onUnexpected ?? (() => {});
     this.#spare = this.#spawn();
   }
@@ -126,19 +130,26 @@ export class Processes implements Starter {
 
   // Starts a run on the spare host and readies the next. The spare is taken before anything is
   // awaited, so no two runs ever share a host. Aborting signal ends the run at once.
+  //
+  // A spare that failed, or died or lost its channel after it got ready (the OOM killer takes
+  // hosts first), is replaced by a host spawned in what is left of one readyMs from the start; the
+  // spare was spawned before the start, so it is given up within that time too. Without a host in
+  // time the start is NoFreeWorker, a 429: the run never began, so another runner may take it.
   async start(m: StartRun, signal: AbortSignal): Promise<ProcessRun> {
+    const deadline = Date.now() + this.#readyMs;
     const taken = this.#spare;
     this.#spare = this.#spawn();
-    let child: ChildProcess;
+    let child: ChildProcess | undefined;
     try {
       child = await taken;
     } catch {
-      child = await this.#spawn();
+      child = undefined;
     }
-    if (!running(child)) {
-      // The spare died after it got ready (the OOM killer takes hosts first).
-      child = await this.#spawn();
+    if (child !== undefined && !running(child)) {
+      killGroup(child);
+      child = undefined;
     }
+    child ??= await this.#replacement(deadline);
     const run = new ProcessRun(child, m, signal, this.#onUnexpected);
     await run.begin(m);
     return run;
@@ -158,7 +169,19 @@ export class Processes implements Starter {
     await Promise.all(hosts.map((child) => exited(child)));
   }
 
-  #spawn(): Promise<ChildProcess> {
+  async #replacement(deadline: number): Promise<ChildProcess> {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new NoFreeWorker();
+    }
+    try {
+      return await this.#spawn(left);
+    } catch {
+      throw new NoFreeWorker();
+    }
+  }
+
+  #spawn(timeoutMs = this.#readyMs): Promise<ChildProcess> {
     if (this.#closed) {
       const refused = Promise.reject(new Error('the runner is stopping'));
       refused.catch(() => {});
@@ -181,7 +204,7 @@ export class Processes implements Starter {
       const timer = setTimeout(() => {
         killGroup(child);
         reject(new Error('a run host did not get ready'));
-      }, readyMs);
+      }, timeoutMs);
       const fail = () => {
         clearTimeout(timer);
         killGroup(child);
