@@ -20,11 +20,24 @@ type behaviour struct {
 	ordinary    *regexp.Regexp
 }
 
+// lineEnd is what may follow an exempted match on its line.
+var lineEnd = regexp.MustCompile("^[\"'\x60]?[ \t]*(?:#.*)?$")
+
 // The exemptions below accept only one narrow, plain shape: no shell metacharacter at all except a
 // plain $NAME or ${NAME}, and a line seen from its start. Anything else is reported.
 const (
-	plainWord  = `(?:[^\s;&|<>$\x60"'\\()]|\$[a-z_][a-z0-9_]*|\$\{[a-z_][a-z0-9_]*\})`
-	plainValue = `(?:` + plainWord + `+|\\?"(?:` + plainWord + `|[ \t])*\\?")`
+	plainChar = `[^\s;&|<>$\x60"'\\()]`
+	// knownVar is a variable a profile line may expand: the home and the search paths of tools
+	knownVar = `(?:\$(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\b|\$\{(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\})`
+	// plainValue is one word or one double-quoted string expanding only knownVar, or one single-quoted
+	// string, which expands nothing
+	plainValue = `(?:(?:` + plainChar + `|` + knownVar + `)+|\\?"(?:` + plainChar + `|` + knownVar + `|[ \t])*\\?"` +
+		`|'(?:` + plainChar + `|[ \t$])*')`
+	// appended is a search path that keeps its own value first and appends plain directories
+	appended = `(?:path|fpath|manpath)=(?:\\?")?\$(?:path\b|\{path\}|fpath\b|\{fpath\}|manpath\b|\{manpath\}):(?:` +
+		plainChar + `|` + knownVar + `)*(?:\\?")?`
+	// home is a home directory written as ~, $HOME or ${HOME}
+	home = `(?:~|\$home\b|\$\{home\})`
 	// keyPath is what may stand before ".ssh/id_...": a home directory and plain path characters
 	keyPath = `[ \t="']*(?:~|\$home|\$\{home\}|[a-z0-9_./-])*$`
 )
@@ -58,16 +71,16 @@ var behaviours = []behaviour{
 		RulePersistence,
 		regexp.MustCompile(`>>\s*["']?\S*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)\b`),
 		"appends to a shell start-up file", nil,
-		// what installers ordinarily add: one echoed statement that sets the PATH or a tool's home
-		// directory, or the hook of a well-known shell tool
-		regexp.MustCompile(`^(?:[ \t>*+\x60-]|\$[ \t])*(?:echo|printf)[ \t]+["'](?:` +
-			`(?:export[ \t]+)?(?:path|fpath|manpath|gopath|goroot|gobin|nvm_dir|pnpm_home|bun_install|deno_install|` +
-			`[a-z0-9]+(?:_[a-z0-9]+)*_(?:home|root))\+?=` + plainValue +
+		// what installers ordinarily add: one echoed statement that appends to a search path or sets
+		// the home of a known tool, or the hook of a well-known shell tool from where it is installed
+		regexp.MustCompile(`^(?:[ \t>*+\x60-]|\$[ \t])*(?:echo|printf)[ \t]+["'](?:(?:export[ \t]+)?(?:` + appended +
+			`|(?:gopath|goroot|gobin|nvm_dir|pnpm_home|bun_install|deno_install|cargo_home|rustup_home|pyenv_root|rbenv_root|` +
+			`java_home|android_home|android_sdk_root|sdkman_dir|volta_home|gem_home|flutter_root)=` + plainValue + `)` +
 			`|eval[ \t]+\\?"\\?\$\((?:direnv[ \t]+hook|starship[ \t]+init|zoxide[ \t]+init|fnm[ \t]+env|rbenv[ \t]+init|pyenv[ \t]+init|` +
 			`mise[ \t]+activate|atuin[ \t]+init|(?:(?:/opt/homebrew|/usr/local|/home/linuxbrew/\.linuxbrew)/bin/)?brew[ \t]+shellenv)` +
 			`(?:[ \t]+(?:-|--?[a-z-]+|zsh|bash|fish))*\)\\?"` +
-			`|(?:source|\.)[ \t]+\\?"?(?:~|\$home|\$\{home\}|\$nvm_dir|\$\{nvm_dir\})/[a-z0-9_./-]*` +
-			`(?:nvm\.sh|\.cargo/env|asdf\.sh|(?:path|completion)\.(?:zsh|bash)\.inc)\\?"?` +
+			`|(?:source|\.)[ \t]+(?:\\?")?(?:` + home + `/\.nvm/nvm\.sh|\$nvm_dir/nvm\.sh|\$\{nvm_dir\}/nvm\.sh|` + home + `/\.cargo/env|` +
+			home + `/\.asdf/asdf\.sh|` + home + `/google-cloud-sdk/(?:path|completion)\.(?:zsh|bash)\.inc)(?:\\?")?` +
 			`)["'][ \t]*$`),
 	},
 	{
@@ -152,6 +165,11 @@ func scanBehaviour(lower string, add addFinding) {
 	for _, b := range behaviours {
 		for _, at := range b.pattern.FindAllStringIndex(lower, -1) {
 			before, whole := lineBefore(lower, at[0])
+			if b.rule == RulePersistence && whole {
+				// an append is ordinary only when its target is a plain path that ends the line (but for
+				// a closing quote or backtick and a comment), so each append is judged alone
+				whole = !strings.ContainsAny(lower[at[0]+2:at[1]], ";&|<>()") && endsLine(lower, at[1])
+			}
 			if b.after != nil && !b.after.MatchString(before) || whole && b.ordinary != nil && b.ordinary.MatchString(before) {
 				continue
 			}
@@ -161,6 +179,19 @@ func scanBehaviour(lower string, add addFinding) {
 			add(at[0], b.rule, SeverityWarning, b.description)
 		}
 	}
+}
+
+// endsLine tells whether the rest of the line from offset, at most 200 bytes, is lineEnd.
+func endsLine(s string, offset int) bool {
+	rest := s[offset:min(len(s), offset+200)]
+	nl := strings.IndexByte(rest, '\n')
+	if nl < 0 && offset+200 < len(s) {
+		return false
+	}
+	if nl >= 0 {
+		rest = rest[:nl]
+	}
+	return lineEnd.MatchString(strings.TrimSuffix(rest, "\r"))
 }
 
 // lineBefore is the text of the line before offset, at most 200 bytes of it; whole tells whether
