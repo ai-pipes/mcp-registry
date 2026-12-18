@@ -1,0 +1,272 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestStartPrefersLessBusy(t *testing.T) {
+	stubs := []*stub{newStub(7, 8), newStub(1, 8), newStub(4, 8)}
+	f, r, ips := runners(t, stubs...)
+	rnd := &script{}
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Rand: rnd.pick})
+	primeLoads(c)
+	busiest := index(t, c, ips[0])
+	for a := range 3 {
+		for b := range 2 {
+			rnd.load(a, b)
+			before := stubs[0].starts()
+			run, step, err := c.Start(context.Background(), newRun())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if step.Type != "done" || run == nil {
+				t.Fatalf("step %+v", step)
+			}
+			// The pair (a, b) always holds a runner other than the busiest.
+			if stubs[0].starts() != before {
+				t.Fatalf("pair (%d,%d): the run went to the busiest runner (index %d)", a, b, busiest)
+			}
+		}
+	}
+}
+
+func TestStartEvensLoad(t *testing.T) {
+	stubs := []*stub{newStub(0, 1000), newStub(0, 1000), newStub(0, 1000)}
+	for _, s := range stubs {
+		s.set(func(s *stub) { s.hold, s.step = true, callStep })
+	}
+	f, r, _ := runners(t, stubs...)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	for range 300 {
+		if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lo, hi := 300, 0
+	for _, s := range stubs {
+		n := s.starts()
+		lo, hi = min(lo, n), max(hi, n)
+	}
+	if hi-lo > 10 {
+		t.Fatalf("runs per runner from %d to %d: spread over 10%%", lo, hi)
+	}
+}
+
+func TestStaleLoadPolled(t *testing.T) {
+	s := newStub(1, 4)
+	f, r, _ := runners(t, s)
+	var mu sync.Mutex
+	now := time.Unix(1_000_000, 0)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), now: clock})
+	start := func() {
+		t.Helper()
+		if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	polls := func(want int) {
+		t.Helper()
+		eventually(t, fmt.Sprintf("/readyz number %d", want), func() bool { return s.count(http.MethodGet, "/readyz") >= want })
+		time.Sleep(20 * time.Millisecond)
+		if n := s.count(http.MethodGet, "/readyz"); n != want {
+			t.Fatalf("/readyz asked %d times, want %d", n, want)
+		}
+	}
+	// The load is unknown before the first start: one poll.
+	start()
+	polls(1)
+	// The start reported a load, fresh for 10 s.
+	advance(9 * time.Second)
+	start()
+	polls(1)
+	// The last load is now 11 s old.
+	advance(11 * time.Second)
+	start()
+	polls(2)
+	// A runner that reports no load is asked at most once per 10 s.
+	s.set(func(s *stub) { s.noLoad = true })
+	advance(11 * time.Second)
+	start()
+	polls(3)
+	start()
+	advance(9 * time.Second)
+	start()
+	polls(3)
+	advance(time.Second)
+	start()
+	polls(4)
+}
+
+func TestRefreshAddsRunner(t *testing.T) {
+	stubs := []*stub{newStub(4, 8), newStub(4, 8), newStub(4, 8)}
+	f, r, ips := runners(t, stubs...)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Refresh: 10 * time.Millisecond})
+	primeLoads(c)
+	fourth := newStub(4, 8)
+	f.serve(t, "10.0.0.4:8080", fourth)
+	r.set("runners", append(ips, "10.0.0.4")...)
+	eventually(t, "a run on the new runner", func() bool {
+		if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+			t.Fatal(err)
+		}
+		return fourth.starts() > 0
+	})
+}
+
+func TestRefreshKeepsLastSet(t *testing.T) {
+	stubs := []*stub{newStub(0, 2), newStub(0, 2)}
+	f, r, _ := runners(t, stubs...)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Refresh: 10 * time.Millisecond})
+	for _, bad := range []func(){
+		func() { r.set("runners") },
+		func() { r.fail(errors.New("timeout")) },
+	} {
+		before := r.lookups()
+		bad()
+		eventually(t, "two more lookups", func() bool { return r.lookups() >= before+2 })
+		c.mu.Lock()
+		n := len(c.endpoints)
+		c.mu.Unlock()
+		if n != 2 {
+			t.Fatalf("%d runners after a bad lookup", n)
+		}
+		if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNewRejectsURL(t *testing.T) {
+	bad := map[string][]string{
+		"empty list":     nil,
+		"empty entry":    {"http://a", " "},
+		"ftp":            {"ftp://runner"},
+		"userinfo":       {"http://u:p@runner"},
+		"query":          {"http://runner/?q"},
+		"empty query":    {"http://runner/?"},
+		"fragment":       {"http://runner/#f"},
+		"no host":        {"http://"},
+		"not a URL":      {"http://[::1"},
+		"relative":       {"runner:8080"},
+		"bad port":       {"http://runner:http"},
+		"opaque":         {"http:runner"},
+		"bare host name": {"runner"},
+	}
+	for name, urls := range bad {
+		t.Run(name, func(t *testing.T) {
+			c, err := New(Config{URLs: urls, Token: testToken, Licence: func() string { return testLicence }})
+			if err == nil {
+				c.Close()
+				t.Fatal("accepted")
+			}
+		})
+	}
+	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Licence: func() string { return "" }}); err == nil {
+		t.Error("accepted no token")
+	}
+	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken}); err == nil {
+		t.Error("accepted no licence")
+	}
+	other := &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) { return nil, errors.New("x") })}
+	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken, Licence: func() string { return "" }, HTTP: other}); err == nil {
+		t.Error("accepted a transport the client cannot pin to an address")
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestIPLiteral(t *testing.T) {
+	s := newStub(0, 2)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	r := newResolver()
+	c := newClient(t, Config{URLs: []string{srv.URL + "/"}, Resolver: r})
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+		t.Fatal(err)
+	}
+	if r.lookups() != 0 || s.starts() != 1 {
+		t.Fatalf("lookups %d, starts %d", r.lookups(), s.starts())
+	}
+}
+
+func TestPathPrefix(t *testing.T) {
+	var path atomic.Value
+	f, r := newFleet(), newResolver()
+	f.serve(t, "10.0.0.1:80", http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodPost {
+			path.Store(q.URL.Path)
+		}
+		_, _ = io.ReadAll(q.Body)
+		_, _ = io.WriteString(w, doneStep)
+	}))
+	r.set("runner", "10.0.0.1")
+	c := newClient(t, Config{URLs: []string{"http://runner/code/"}, Resolver: r, HTTP: f.client()})
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := path.Load().(string); p != "/code/v1/runs" {
+		t.Fatalf("path %q", p)
+	}
+}
+
+func TestTLSServerName(t *testing.T) {
+	var host atomic.Value
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		host.Store(q.Host)
+		_, _ = io.ReadAll(q.Body)
+		_, _ = io.WriteString(w, doneStep)
+	}))
+	t.Cleanup(srv.Close)
+	f, r := newFleet(), newResolver()
+	f.route("10.0.0.1:443", srv.Listener.Addr().String())
+	r.set("example.com", "10.0.0.1")
+	base, ok := srv.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("not an *http.Transport")
+	}
+	c := newClient(t, Config{URLs: []string{"https://example.com"}, Resolver: r, HTTP: &http.Client{Transport: f.transport(base)}})
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := host.Load().(string); h != "example.com" {
+		t.Fatalf("Host %q", h)
+	}
+}
+
+func TestParseLoad(t *testing.T) {
+	good := map[string][2]int{"0/1": {0, 1}, "7/8": {7, 8}, "9/8": {9, 8}}
+	for h, want := range good {
+		busy, total, ok := parseLoad(h)
+		if !ok || busy != want[0] || total != want[1] {
+			t.Errorf("%q: %d/%d %v", h, busy, total, ok)
+		}
+	}
+	for _, h := range []string{"", "1", "1/0", "-1/4", "a/4", "1/b", "1/2/3", "1/2000000"} {
+		if _, _, ok := parseLoad(h); ok {
+			t.Errorf("%q accepted", h)
+		}
+	}
+}
