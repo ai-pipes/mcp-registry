@@ -67,8 +67,8 @@ func startGiteaStack(t *testing.T) *giteaStack {
 	}
 	t.Cleanup(func() { _, _ = docker(nil, "network", "rm", name) })
 
-	gitea := runContainer(t, nil, append(label,
-		"--name", name+"-gitea", "--network", name, "--network-alias", "gitea", "-p", "127.0.0.1::3000",
+	gitea := runContainer(t, name+"-gitea", nil, append(label,
+		"--network", name, "--network-alias", "gitea", "-p", "127.0.0.1::3000",
 		"-e", "GITEA__security__INSTALL_LOCK=true",
 		"-e", "GITEA__server__ROOT_URL=http://gitea:3000/",
 		"-e", "GITEA__database__DB_TYPE=sqlite3",
@@ -92,8 +92,8 @@ func startGiteaStack(t *testing.T) *giteaStack {
 	reviewer.token = reviewer.createToken(seedReviewer)
 
 	// The token goes through the docker CLI's environment, not its arguments.
-	mcp := runContainer(t, []string{"GITEA_ACCESS_TOKEN=" + admin.token}, append(label,
-		"--name", name+"-mcp", "--network", name, "-p", "127.0.0.1::8080",
+	mcp := runContainer(t, name+"-mcp", []string{"GITEA_ACCESS_TOKEN=" + admin.token}, append(label,
+		"--network", name, "-p", "127.0.0.1::8080",
 		"-e", "GITEA_HOST=http://gitea:3000", "-e", "GITEA_ACCESS_TOKEN",
 		giteaMCPImage, "/app/gitea-mcp", "-t", "http", "-p", "8080", "-r")...)
 	mcpBase := "http://" + hostPort(t, mcp, "8080/tcp")
@@ -113,22 +113,22 @@ func docker(env []string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// runContainer starts a detached container (pulling its image if needed) and removes it when the
-// test ends, printing its last log lines if the test failed.
-func runContainer(t *testing.T, env []string, args ...string) string {
+// runContainer starts a detached container named name (pulling its image if needed) and removes it
+// when the test ends, printing its last log lines if the test failed. The removal is registered
+// before the start, so a container created but not started is removed too.
+func runContainer(t *testing.T, name string, env []string, args ...string) string {
 	t.Helper()
-	id, err := docker(env, append([]string{"run", "-d"}, args...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		if t.Failed() {
-			logs, _ := exec.Command("docker", "logs", "--tail", "50", id).CombinedOutput() //nolint:gosec // G204: a container id this test started
-			t.Logf("last log lines of %s:\n%s", id[:12], logs)
+			logs, _ := exec.Command("docker", "logs", "--tail", "50", name).CombinedOutput() //nolint:gosec // G204: a container this test named
+			t.Logf("last log lines of %s:\n%s", name, logs)
 		}
-		_, _ = docker(nil, "rm", "-f", "-v", id)
+		_, _ = docker(nil, "rm", "-f", "-v", name)
 	})
-	return id
+	if _, err := docker(env, append([]string{"run", "-d", "--name", name}, args...)...); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }
 
 // hostPort is the loopback address docker published the container's port on.
@@ -155,7 +155,7 @@ func awaitHTTP(t *testing.T, id, url string, limit time.Duration) {
 			}
 		}
 		if running, _ := docker(nil, "inspect", "-f", "{{.State.Running}}", id); running != "true" {
-			t.Fatalf("container %s stopped before %s answered", id[:12], url)
+			t.Fatalf("container %s stopped before %s answered", id, url)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("%s did not answer 200 within %s", url, limit)

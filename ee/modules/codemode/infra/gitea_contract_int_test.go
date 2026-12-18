@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"testing"
 
@@ -22,22 +21,24 @@ import (
 // giteaContractFile is the shipped contract this test verifies (design 5.4).
 const giteaContractFile = "../../../contracts/gitea-mcp.json"
 
-// giteaFieldExceptions are the fields of the contract the seed cannot show both ways, with the
-// reason. A field is named "<tool>[<when value>] <path>", the path through the output with [] for
-// a list's items. The test fails for an exception it does not need, so the list stays honest.
+// giteaFieldExceptions are the fields of the contract the seed cannot show both ways: each waives
+// one gap (never present, or never absent), with the reason. A field is named
+// "<tool>[<when value>] <path>", the path through the output with [] for a list's items. The test
+// fails for an exception it does not need, so the list stays honest.
 //
 // Every exception below is a field gitea-mcp writes only when Gitea filled it (a nil check in its
-// slim.go), which Gitea always does: the contract keeps it optional, as the source does.
-var giteaFieldExceptions = map[string]string{
-	"commit_read[list] /[]/author":        "Gitea always sends a commit's commit.author",
-	"commit_read[list] /[]/message":       "Gitea always sends a commit's commit object",
-	"list_pull_requests /[]/base":         "Gitea always sends a pull request's base",
-	"list_pull_requests /[]/head":         "Gitea always sends a pull request's head",
-	"pull_request_read[get] /base":        "Gitea always sends a pull request's base",
-	"pull_request_read[get] /base/repo":   "the base repository is the pull request's own (only a deleted head fork drops head/repo, which the seed shows)",
-	"pull_request_read[get] /head":        "Gitea always sends a pull request's head",
-	"repo_read[list_my_repos] /[]/owner":  "Gitea always sends a repository's owner",
-	"repo_read[list_org_repos] /[]/owner": "Gitea always sends a repository's owner",
+// slim.go), which Gitea always does: the contract keeps it optional, as the source does. Each is
+// still required to be present.
+var giteaFieldExceptions = map[string]fieldException{
+	"commit_read[list] /[]/author":        {neverAbsent, "Gitea always sends a commit's commit.author"},
+	"commit_read[list] /[]/message":       {neverAbsent, "Gitea always sends a commit's commit object"},
+	"list_pull_requests /[]/base":         {neverAbsent, "Gitea always sends a pull request's base"},
+	"list_pull_requests /[]/head":         {neverAbsent, "Gitea always sends a pull request's head"},
+	"pull_request_read[get] /base":        {neverAbsent, "Gitea always sends a pull request's base"},
+	"pull_request_read[get] /base/repo":   {neverAbsent, "the base repository is the pull request's own (only a deleted head fork drops head/repo, which the seed shows)"},
+	"pull_request_read[get] /head":        {neverAbsent, "Gitea always sends a pull request's head"},
+	"repo_read[list_my_repos] /[]/owner":  {neverAbsent, "Gitea always sends a repository's owner"},
+	"repo_read[list_org_repos] /[]/owner": {neverAbsent, "Gitea always sends a repository's owner"},
 }
 
 // TestGiteaContract runs gitea-mcp (the version the contract names) against a seeded Gitea and
@@ -218,7 +219,12 @@ func (v *verifier) readAll(tool string, args map[string]any, want int) {
 		return items, false, string(text)
 	}
 	total := 0
+	// The seed's want items fill at most want/maxSize+1 pages, and one empty page follows.
+	limit := want/p.MaxSize + 2
 	for n := 1; ; n++ {
+		if n > limit {
+			v.t.Fatalf("%s %v: no empty page within %d pages (read %d items, the seed made %d)", label, args, limit, total, want)
+		}
 		items, null, raw := page(n, p.MaxSize)
 		if len(items) == 0 {
 			v.t.Logf("%s %v: the page past the last (page %d) is %s", label, args, n, raw)
@@ -255,34 +261,12 @@ func (v *verifier) checkCoverage() {
 			}
 		}
 	}
-	names := make([]string, 0, len(v.fields))
-	for name := range v.fields {
-		names = append(names, name)
+	failures, waived := fieldCoverage(v.fields, v.present, v.absent, giteaFieldExceptions)
+	for _, w := range waived {
+		v.t.Logf("exception %s", w)
 	}
-	sort.Strings(names)
-	needed := map[string]bool{}
-	for _, name := range names {
-		var gaps []string
-		if !v.present[name] {
-			gaps = append(gaps, "never present")
-		}
-		if !v.fields[name] && !v.absent[name] {
-			gaps = append(gaps, "never absent")
-		}
-		if len(gaps) == 0 {
-			continue
-		}
-		if reason, ok := giteaFieldExceptions[name]; ok {
-			needed[name] = true
-			v.t.Logf("exception %s (%s): %s", name, strings.Join(gaps, ", "), reason)
-			continue
-		}
-		v.t.Errorf("%s: %s", name, strings.Join(gaps, ", "))
-	}
-	for name := range giteaFieldExceptions {
-		if !needed[name] {
-			v.t.Errorf("exception %s is not needed (or names no field of the contract)", name)
-		}
+	for _, f := range failures {
+		v.t.Error(f)
 	}
 }
 
