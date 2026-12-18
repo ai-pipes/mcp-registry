@@ -12,7 +12,7 @@ import {
   MontyTypingError,
   NameLookupSnapshot,
 } from '@pydantic/monty';
-import type { MontySession, Snapshot } from '@pydantic/monty';
+import type { Frame, MontySession, Snapshot } from '@pydantic/monty';
 import type { JSONValue, LimitName, StartRun, Step } from './protocol.ts';
 
 export interface EngineOptions {
@@ -365,7 +365,8 @@ class Run implements Execution {
       if (typeName === 'MemoryError') {
         return failed('limit', e.display('type-msg'), undefined, 'memory');
       }
-      const line = e.traceback().at(-1)?.line;
+      const frame = e.traceback().at(-1);
+      const line = frame?.line;
       if (typeName === 'NameError' && line === this.#resultLine) {
         return failed('runtime', noResult);
       }
@@ -373,7 +374,8 @@ class Run implements Execution {
       if (
         typeName === 'RuntimeError' &&
         this.#toolError !== undefined &&
-        message === this.#toolError
+        message === this.#toolError &&
+        !raisedAnew(frame)
       ) {
         return failed('tool', message, at);
       }
@@ -449,6 +451,25 @@ function lineCount(script: string): number {
     }
   }
   return n;
+}
+
+// raisedAnew is true when the error ended the script at a raise statement that made a new error:
+// `raise RuntimeError(str(e))`, `raise X from e`. The error a failed answer raised ends it at the
+// call that got the answer (or at the call of the function that made it), or, raised again as it
+// is, at `raise e` or, for a bare `raise`, at its except clause. Monty keeps no chain of causes, so
+// the frame's source line is all that tells them apart.
+function raisedAnew(frame: Frame | undefined): boolean {
+  const source = frame?.sourceLine;
+  if (frame === undefined || source === undefined || frame.line !== frame.endLine) {
+    return false;
+  }
+  const before = source.slice(0, frame.column - 1);
+  if (!/(^|[\s;:])raise\s/u.test(before)) {
+    return false;
+  }
+  // `raise e`: the frame is the name alone, right after the keyword.
+  const raised = source.slice(frame.column - 1, frame.endColumn - 1);
+  return !(/(^|[\s;:])raise\s+$/u.test(before) && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(raised));
 }
 
 function failed(kind: Failed['kind'], message: string, line?: number, limit?: LimitName): Failed {

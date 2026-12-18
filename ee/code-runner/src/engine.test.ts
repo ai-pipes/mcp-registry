@@ -149,6 +149,42 @@ describe('host failures', () => {
     });
   });
 
+  // Only the error a failed answer raised is a tool failure (design 8: the uncaught error is the
+  // one the last resume carried). One the script raises itself after catching it is its own,
+  // whatever its class or message.
+  it.each([
+    ['raise ValueError(str(e))', 'ValueError: upstream said no'],
+    ['raise ValueError("upstream said no")', 'ValueError: upstream said no'],
+    ['raise RuntimeError(str(e))', 'RuntimeError: upstream said no'],
+    ['raise RuntimeError("upstream said no") from e', 'RuntimeError: upstream said no'],
+    ['raise RuntimeError(str(e)) from None', 'RuntimeError: upstream said no'],
+    ['x = 1; raise RuntimeError(str(e))', 'RuntimeError: upstream said no'],
+  ])('`%s` after a tool failure is a runtime failure', async (raise, text) => {
+    const code = `try:\n    ${list}\nexcept RuntimeError as e:\n    ${raise}\nresult = 1`;
+    const x = await engine.start(message(code));
+    expect(await x.resume(1, { ok: false, message: 'upstream said no' })).toEqual({
+      type: 'failed',
+      kind: 'runtime',
+      message: text,
+      line: 4,
+    });
+  });
+
+  // Monty reports a bare raise at its except clause.
+  it.each([
+    ['raise', 5],
+    ['raise e', 6],
+    ['g()', 6],
+  ])('a tool failure ended by `%s` is a tool failure', async (raise, line) => {
+    const code = `def g():\n    return ${list}\ntry:\n    ${list}\nexcept RuntimeError as e:\n    ${raise}\nresult = 1`;
+    const x = await engine.start(message(code));
+    let step = await x.resume(1, { ok: false, message: 'upstream said no' });
+    if (step.type === 'call') {
+      step = await x.resume(2, { ok: false, message: 'upstream said no' });
+    }
+    expect(step).toEqual({ type: 'failed', kind: 'tool', message: 'upstream said no', line });
+  });
+
   it('a RuntimeError the script raises itself is a runtime failure', async () => {
     const step = await run('raise RuntimeError("mine")');
     expect(step).toEqual({
