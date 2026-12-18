@@ -293,6 +293,7 @@ code-runner-image:
 		|| { echo "code-runner-image: /app/src/licence-keys.ts is not ee/code-runner/src/licence-keys.ts"; exit 1; }
 	@id="$$(docker run -d --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534 \
 		-e CODE_RUNNER_TOKEN="$$(openssl rand -hex 32)" $(CODE_RUNNER_IMAGE))"; \
+	if [ -z "$$id" ]; then echo "code-runner-image: the container did not start"; exit 1; fi; \
 	trap 'docker stop -t 1 '"$$id"' >/dev/null' EXIT; \
 	want='{"protocol":1,"engine":"monty","engineVersion":"$(CODE_RUNNER_MONTY)"}'; \
 	for i in 1 2 3 4 5 6 7 8 9 10; do \
