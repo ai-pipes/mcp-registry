@@ -31,21 +31,37 @@ const call = (seq: number): Step => ({
 const done: Step = { type: 'done', result: 1 };
 const ok = (seq: number): Resume => ({ seq, outcome: { ok: true, value: 1 } });
 
+const killed: Step = { type: 'failed', kind: 'runtime', message: 'killed' };
+
+// aborted settles when signal aborts, as a run thread ends when it is terminated.
+function aborted(signal: AbortSignal): Promise<'aborted'> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve('aborted');
+    }
+    signal.addEventListener('abort', () => resolve('aborted'));
+  });
+}
+
 // FakeExecution answers each resume with the next step of its script, when the test lets it.
 class FakeExecution implements Execution {
   readonly first: Step;
   readonly steps: Step[];
+  readonly signal: AbortSignal;
   cancels = 0;
   // Resumes wait for this when set.
   gate: Promise<void> | undefined;
 
-  constructor(first: Step, steps: Step[]) {
+  constructor(first: Step, steps: Step[], signal: AbortSignal) {
     this.first = first;
     this.steps = steps;
+    this.signal = signal;
   }
 
   async resume(): Promise<Step> {
-    await this.gate;
+    if ((await Promise.race([this.gate, aborted(this.signal)])) === 'aborted') {
+      return killed;
+    }
     const step = this.steps.shift();
     if (step === undefined) {
       throw new Error('no more steps');
@@ -64,13 +80,21 @@ class FakeEngine {
   readonly scripts: { first: Step; steps: Step[] }[] = [];
   readonly started: FakeExecution[] = [];
   fail: Error | undefined;
+  // Starts never end unless aborted.
+  hang = false;
 
-  start(): Promise<Execution> {
+  async start(_m: StartRun, signal: AbortSignal): Promise<Execution> {
     if (this.fail !== undefined) {
-      return Promise.reject(this.fail);
+      throw this.fail;
+    }
+    if (this.hang) {
+      await aborted(signal);
+      const x = new FakeExecution(killed, [], signal);
+      this.started.push(x);
+      return x;
     }
     const s = this.scripts.shift() ?? { first: call(1), steps: [done] };
-    const x = new FakeExecution(s.first, s.steps);
+    const x = new FakeExecution(s.first, s.steps, signal);
     this.started.push(x);
     return Promise.resolve(x);
   }
@@ -270,6 +294,38 @@ describe('drain', () => {
     await drained;
     expect(runs.busy).toBe(0);
     expect(ends.map(([, kind]) => kind)).toEqual(['done', 'cancelled']);
+  });
+
+  it('at maxMs ends a resume that never completes', async () => {
+    const runs = table(2);
+    await runs.start(message(1));
+    const x = engine.started[0];
+    if (x === undefined) {
+      throw new Error('not started');
+    }
+    x.gate = new Promise<void>(() => {});
+    const resumed = runs.resume(message(1).runId, ok(1));
+    const drained = runs.drain(60000);
+    await vi.advanceTimersByTimeAsync(59999);
+    expect(runs.busy).toBe(1);
+    clock = 60000;
+    await vi.advanceTimersByTimeAsync(1);
+    await drained;
+    expect(await resumed).toBe('unknown');
+    expect(runs.busy).toBe(0);
+    expect(ends).toEqual([[message(1).runId, 'cancelled', 60000]]);
+  });
+
+  it('at maxMs ends a start that never completes', async () => {
+    engine.hang = true;
+    const runs = table(2);
+    const started = runs.start(message(1));
+    const drained = runs.drain(60000);
+    await vi.advanceTimersByTimeAsync(60000);
+    await drained;
+    expect(await started).toMatchObject({ type: 'failed' });
+    expect(runs.busy).toBe(0);
+    expect(ends.map(([, kind]) => kind)).toEqual(['cancelled']);
   });
 
   it('ends at once when nothing runs', async () => {

@@ -4,9 +4,15 @@
 // runs included. A paused run waits for the resume of its call, at most idleMs. Nothing is
 // shared between runs or between runners.
 import { NoFreeWorker } from './engine.ts';
-import type { Engine, Execution, HostResume } from './engine.ts';
+import type { Execution, HostResume } from './engine.ts';
 import type { EndKind } from './metrics.ts';
 import type { StartRun, Step } from './protocol.ts';
+
+// Starter starts runs. Aborting signal ends the run at once, even in the middle of a step: its
+// step then comes back failed.
+export interface Starter {
+  start(m: StartRun, signal: AbortSignal): Promise<Execution>;
+}
 
 export interface RunsOptions {
   // The runs that may hold a worker at once.
@@ -30,6 +36,8 @@ interface Run {
   idle: ReturnType<typeof setTimeout> | undefined;
   // Set when the run is cancelled while it moves: it ends as this once it stops.
   stopAs: 'cancelled' | 'expired' | undefined;
+  // Ends the run at once, even in the middle of a step.
+  readonly abort: AbortController;
   // Settled once the run holds no worker.
   readonly freed: Promise<void>;
   free: () => void;
@@ -39,7 +47,7 @@ interface Run {
 const cancelledStep: Step = { type: 'failed', kind: 'runtime', message: 'The run was cancelled.' };
 
 export class Runs {
-  readonly #engine: Pick<Engine, 'start'>;
+  readonly #engine: Starter;
   readonly #workers: number;
   readonly #now: () => number;
   readonly #onEnd: (runId: string, kind: EndKind, ms: number) => void;
@@ -49,7 +57,7 @@ export class Runs {
   readonly #holding = new Set<Run>();
   #draining = false;
 
-  constructor(engine: Pick<Engine, 'start'>, o: RunsOptions) {
+  constructor(engine: Starter, o: RunsOptions) {
     this.#engine = engine;
     this.#workers = o.workers;
     this.#now = o.now ?? Date.now;
@@ -92,6 +100,7 @@ export class Runs {
       moving: true,
       idle: undefined,
       stopAs: undefined,
+      abort: new AbortController(),
       freed,
       free,
       released: false,
@@ -100,7 +109,7 @@ export class Runs {
     this.#holding.add(run);
     let exec: Execution;
     try {
-      exec = await this.#engine.start(m);
+      exec = await this.#engine.start(m, run.abort.signal);
     } catch (e) {
       // Not started: the run never was, and no end is reported.
       this.#runs.delete(run.id);
@@ -158,7 +167,8 @@ export class Runs {
     }
   }
 
-  // Refuses new runs, waits up to maxMs for the runs held to end, then cancels the rest.
+  // Refuses new runs, waits up to maxMs for the runs held to end, then ends the rest at once,
+  // those in the middle of a step included.
   async drain(maxMs: number): Promise<void> {
     this.#draining = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -167,7 +177,12 @@ export class Runs {
     });
     await Promise.race([this.#allFreed(), late]);
     clearTimeout(timer);
-    await Promise.all([...this.#runs.values()].map((run) => this.#stop(run, 'cancelled')));
+    const stopped = [...this.#runs.values()].map((run) => this.#stop(run, 'cancelled'));
+    for (const run of this.#holding) {
+      run.stopAs ??= 'cancelled';
+      run.abort.abort();
+    }
+    await Promise.all(stopped);
     await this.#allFreed();
   }
 
