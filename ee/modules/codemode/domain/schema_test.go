@@ -177,7 +177,7 @@ func TestSchemaValidationKeywordsDoNotChangeTheType(t *testing.T) {
 	}{
 		{`{"type":"integer","minimum":1,"maximum":5,"multipleOf":1}`, tInteger},
 		{`{"type":"string","minLength":1,"maxLength":5}`, tString},
-		{`{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true,"contains":{"const":"a"}}`, list(tString)},
+		{`{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true}`, list(tString)},
 	})
 }
 
@@ -350,3 +350,46 @@ func TestSchemaIssueLimits(t *testing.T) {
 }
 
 func itoa(i int) string { return fmt.Sprintf("%02d", i) }
+
+func TestSchemaOutputAllowlist(t *testing.T) {
+	refused := map[string]string{
+		"contains":        `{"type":"array","contains":{"const":1}}`,
+		"propertyNames":   `{"type":"object","propertyNames":{"maxLength":3}}`,
+		"unknown":         `{"type":"string","x-vendor":1}`,
+		"dependencies":    `{"type":"object","dependencies":{"a":["b"]}}`,
+		"$id":             `{"type":"string","$id":"http://o.example/"}`,
+		"$anchor":         `{"type":"string","$anchor":"a"}`,
+		"draft-07":        `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
+		"unused $defs":    `{"type":"string","$defs":{"a":{"contains":{}}}}`,
+		"closed ap":       `{"type":"object","properties":{},"additionalProperties":{"contains":{}}}`,
+		"id rebase probe": `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
+	}
+	for name, raw := range refused {
+		if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
+			t.Errorf("%s: accepted in ModeOutput", name)
+		}
+		if name != "draft-07" {
+			if _, issues := ParseSchema([]byte(raw), ModeInput); len(issues) != 0 {
+				t.Errorf("%s: ModeInput gave issues %v", name, issues)
+			}
+		}
+	}
+}
+
+func TestOutputSchemaDocument(t *testing.T) {
+	raw := `{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"t","type":"object",
+	 "properties":{"pattern":{"type":"string","pattern":"^a","format":"email","description":"d"},"r":{"$ref":"#/$defs/a"}},
+	 "$defs":{"a":{"type":"integer","minimum":1}}}`
+	doc, issues := OutputSchemaDocument([]byte(raw))
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	got, _ := json.Marshal(doc)
+	want := `{"$defs":{"a":{"minimum":1,"type":"integer"}},"properties":{"pattern":{"type":"string"},"r":{"$ref":"#/$defs/a"}},"type":"object"}`
+	if string(got) != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+	if _, issues := OutputSchemaDocument([]byte(`{"contains":{}}`)); len(issues) == 0 {
+		t.Fatal("contains accepted")
+	}
+}

@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
@@ -69,37 +73,41 @@ func (noLoader) Load(url string) (any, error) {
 // against outputSchema and returns it as it came, with exact digits and any extra fields. content
 // is the result's content array and structured its structuredContent.
 func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, structured json.RawMessage) (json.RawMessage, error) {
+	if decode != "structured" && decode != "json-text" {
+		return nil, fmt.Errorf("codemode: unknown decode %q", decode)
+	}
+	// The schema first: an unusable one is a schema error, whatever the answer is.
+	schema, err := v.compiled(outputSchema)
+	if err != nil {
+		return nil, err
+	}
 	var raw []byte
-	switch decode {
-	case "structured":
+	if decode == "structured" {
 		if len(structured) > MaxAnswerBytes {
 			return nil, ErrAnswerTooLarge
 		}
-		if len(bytes.TrimSpace(structured)) == 0 || string(bytes.TrimSpace(structured)) == "null" {
+		if t := bytes.TrimSpace(structured); len(t) == 0 || string(t) == "null" {
 			return nil, Violation{Pointer: "", Expected: "structuredContent"}
 		}
 		raw = structured
-	case "json-text":
+	} else {
 		text, err := singleText(content)
 		if err != nil {
 			return nil, err
 		}
-		raw = []byte(text)
-		if len(raw) > MaxAnswerBytes {
+		if len(text) > MaxAnswerBytes {
 			return nil, ErrAnswerTooLarge
 		}
-	default:
-		return nil, fmt.Errorf("codemode: unknown decode %q", decode)
-	}
-	schema, err := v.compiled(outputSchema)
-	if err != nil {
-		return nil, err
+		raw = []byte(text)
 	}
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return nil, Violation{Pointer: "", Expected: "JSON"}
 	}
-	if err := schema.Validate(inst); err != nil {
+	if loc, bad := findBadNumber(inst, nil); bad {
+		return nil, Violation{Pointer: clipPointer(pointerOf(loc)), Expected: "number within range"}
+	}
+	if err := safeValidate(schema, inst); err != nil {
 		var ve *jsonschema.ValidationError
 		if errors.As(err, &ve) {
 			return nil, violationOf(ve)
@@ -107,6 +115,74 @@ func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, st
 		return nil, fmt.Errorf("codemode: validating the answer: %w", err)
 	}
 	return json.RawMessage(bytes.TrimSpace(raw)), nil
+}
+
+// safeValidate turns a panic of the library into an error: the answer never passes by accident.
+func safeValidate(s *jsonschema.Schema, inst any) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("codemode: the validator failed: %v", r)
+		}
+	}()
+	return s.Validate(inst)
+}
+
+const (
+	// maxNumberDigits bounds the significant digits of a number in an answer.
+	maxNumberDigits = 64
+	// maxNumberExponent bounds the decimal exponent of a number in an answer.
+	maxNumberExponent = 400
+)
+
+// findBadNumber returns the location of the first number the library could not handle in bounded
+// time: more than 64 significant digits, an exponent outside +-400 or a value outside float64.
+func findBadNumber(v any, loc []string) ([]string, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		if !numberInBounds(string(x)) {
+			return loc, true
+		}
+	case []any:
+		for i, e := range x {
+			if l, bad := findBadNumber(e, append(loc, strconv.Itoa(i))); bad {
+				return l, true
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if l, bad := findBadNumber(x[k], append(loc, k)); bad {
+				return l, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// numberInBounds checks a JSON number literal.
+func numberInBounds(lit string) bool {
+	mant, exp, hasExp := strings.Cut(strings.ToLower(lit), "e")
+	if hasExp {
+		e := strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
+		if len(e) > 3 {
+			return false
+		}
+		if e != "" {
+			if n, err := strconv.Atoi(e); err != nil || n > maxNumberExponent {
+				return false
+			}
+		}
+	}
+	digits := strings.TrimLeft(strings.NewReplacer("-", "", ".", "").Replace(mant), "0")
+	if len(digits) > maxNumberDigits {
+		return false
+	}
+	f, err := strconv.ParseFloat(lit, 64)
+	return err == nil && !math.IsInf(f, 0)
 }
 
 // singleText returns the text of a content array that holds exactly one text block.
@@ -153,16 +229,14 @@ func (v *AnswerValidator) compiled(outputSchema []byte) (*jsonschema.Schema, err
 }
 
 func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
-	if _, issues := domain.ParseSchema(raw, domain.ModeOutput); len(issues) > 0 {
+	// What runs is a copy rebuilt from the allowlisted keywords (no pattern, no format), so it is
+	// exactly what domain.ParseSchema checked.
+	doc, issues := domain.OutputSchemaDocument(raw)
+	if len(issues) > 0 {
 		return nil, fmt.Errorf("codemode: the output schema is not usable: %s: %s", issues[0].Pointer, issues[0].Reason)
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return nil, fmt.Errorf("codemode: the output schema is not usable: %w", err)
-	}
-	// pattern is not validated (design 6.2): a regular expression is neither compiled nor run.
-	doc = stripPattern(doc)
 	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
 	c.UseLoader(noLoader{})
 	if err := c.AddResource("output.schema.json", doc); err != nil {
 		return nil, fmt.Errorf("codemode: the output schema is not usable: %w", err)
@@ -174,48 +248,30 @@ func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// Keywords whose value is a schema, a list of schemas, or a map of name to schema.
-var (
-	schemaKeywords    = []string{"items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties"}
-	schemaListKeyword = []string{"allOf", "anyOf", "oneOf", "prefixItems", "items"}
-	schemaMapKeywords = []string{"properties", "$defs", "definitions", "dependentSchemas"}
-)
-
-// stripPattern returns the schema without its pattern keywords. A property that is named
-// "pattern", an enum or a const is data, not a keyword, and stays.
-func stripPattern(v any) any {
-	s, ok := v.(map[string]any)
-	if !ok {
-		return v
-	}
-	delete(s, "pattern")
-	for _, k := range schemaKeywords {
-		if sub, ok := s[k]; ok {
-			s[k] = stripPattern(sub)
-		}
-	}
-	for _, k := range schemaListKeyword {
-		if list, ok := s[k].([]any); ok {
-			for i := range list {
-				list[i] = stripPattern(list[i])
+// violationOf reports the smallest leaf of the error tree by (pointer, expected), so the same
+// answer always gives the same Violation whatever order the library walked the members in.
+func violationOf(ve *jsonschema.ValidationError) Violation {
+	var best Violation
+	found := false
+	var walk func(e *jsonschema.ValidationError)
+	walk = func(e *jsonschema.ValidationError) {
+		if len(e.Causes) > 0 {
+			for _, c := range e.Causes {
+				walk(c)
 			}
+			return
+		}
+		v := leafViolation(e)
+		if !found || v.Pointer < best.Pointer || (v.Pointer == best.Pointer && v.Expected < best.Expected) {
+			best, found = v, true
 		}
 	}
-	for _, k := range schemaMapKeywords {
-		if m, ok := s[k].(map[string]any); ok {
-			for name := range m {
-				m[name] = stripPattern(m[name])
-			}
-		}
-	}
-	return s
+	walk(ve)
+	best.Pointer = clipPointer(best.Pointer)
+	return best
 }
 
-// violationOf reports the first leaf of the error tree, which is deterministic.
-func violationOf(ve *jsonschema.ValidationError) Violation {
-	for len(ve.Causes) > 0 {
-		ve = ve.Causes[0]
-	}
+func leafViolation(ve *jsonschema.ValidationError) Violation {
 	ptr := pointerOf(ve.InstanceLocation)
 	switch k := ve.ErrorKind.(type) {
 	case *kind.Type:
@@ -229,6 +285,20 @@ func violationOf(ve *jsonschema.ValidationError) Violation {
 	default:
 		return Violation{Pointer: ptr, Expected: strings.Join(ve.ErrorKind.KeywordPath(), "/")}
 	}
+}
+
+// maxPointerBytes bounds a pointer in a Violation (an answer can nest long names).
+const maxPointerBytes = 1024
+
+func clipPointer(s string) string {
+	if len(s) <= maxPointerBytes {
+		return s
+	}
+	n := maxPointerBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func pointerOf(loc []string) string {

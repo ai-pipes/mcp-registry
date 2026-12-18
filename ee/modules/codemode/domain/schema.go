@@ -103,6 +103,16 @@ func (l *issueList) add(ptr, reason string) {
 	l.issues = append(l.issues, Issue{clip(ptr, maxPointerBytes), reason})
 }
 
+// addOnce adds the issue unless the same one is there already.
+func (l *issueList) addOnce(is Issue) {
+	for _, have := range l.issues {
+		if have.Pointer == clip(is.Pointer, maxPointerBytes) && have.Reason == is.Reason {
+			return
+		}
+	}
+	l.add(is.Pointer, is.Reason)
+}
+
 // unsupportedKeywords shape a value in ways the type subset cannot express (design 6.2):
 // conditions, intersections, tuples, keys by pattern and dynamic references.
 var unsupportedKeywords = []string{
@@ -137,10 +147,120 @@ func ParseSchema(raw []byte, m Mode) (*Type, []Issue) {
 		return nil, []Issue{{"", fmt.Sprintf("the schema nests deeper than %d levels", maxSchemaDepth)}}
 	case p.tooLarge:
 		return nil, []Issue{{"", "the schema is too large once its references are expanded"}}
-	case len(p.issues.issues) > 0:
+	}
+	if m == ModeOutput && len(p.issues.issues) == 0 {
+		// Every keyword outside the allowlist is refused wherever it stands, also in a place the
+		// type does not reach (an unused $defs entry), so the validator runs what was checked.
+		_, extra := restrictOutput(doc)
+		for _, is := range extra {
+			p.issues.addOnce(is)
+		}
+	}
+	if len(p.issues.issues) > 0 {
 		return nil, p.issues.issues
 	}
 	return t, nil
+}
+
+// OutputSchemaDocument returns an output schema as a decoded JSON document (numbers as
+// json.Number) rebuilt from the allowlisted keywords only, for a validator: pattern, format, the
+// annotations and $schema are dropped, so what runs is exactly what ParseSchema checked. The
+// issues are those of ParseSchema(raw, ModeOutput).
+func OutputSchemaDocument(raw []byte) (any, []Issue) {
+	if _, issues := ParseSchema(raw, ModeOutput); len(issues) > 0 {
+		return nil, issues
+	}
+	doc, err := decodeJSON(raw)
+	if err != nil { // ParseSchema has accepted it
+		return nil, []Issue{{"", "the schema is not valid JSON"}}
+	}
+	clean, issues := restrictOutput(doc)
+	if len(issues) > 0 {
+		return nil, issues
+	}
+	return clean, nil
+}
+
+// draft2020 is the only $schema an output schema may name.
+const draft2020 = "https://json-schema.org/draft/2020-12/schema"
+
+// Keywords an output schema may use, besides the structural ones restrictOutput walks.
+var (
+	// keptKeywords are checked at run time and keep their (scalar) value.
+	keptKeywords = map[string]bool{
+		"type": true, "const": true, "enum": true, "required": true, "$ref": true,
+		"minimum": true, "maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true,
+		"multipleOf": true, "minLength": true, "maxLength": true, "minItems": true, "maxItems": true,
+		"uniqueItems": true, "minProperties": true, "maxProperties": true,
+	}
+	// droppedKeywords have no effect on a value (design 6.2) and are not validated.
+	droppedKeywords = map[string]bool{
+		"pattern": true, "format": true, "title": true, "description": true, "examples": true,
+		"default": true, "deprecated": true, "readOnly": true, "writeOnly": true, "$comment": true,
+	}
+	schemaMaps  = map[string]bool{"properties": true, "$defs": true, "definitions": true}
+	schemaOne   = map[string]bool{"items": true, "additionalProperties": true}
+	schemaLists = map[string]bool{"anyOf": true, "oneOf": true}
+)
+
+// restrictOutput rebuilds a schema from the allowlisted keywords and reports every other keyword
+// as an Issue; it stops quietly below maxSchemaDepth (ParseSchema reports that).
+func restrictOutput(doc any) (any, []Issue) {
+	l := &issueList{}
+	clean := restrictNode(doc, "", 1, l)
+	return clean, l.issues
+}
+
+func restrictNode(v any, ptr string, depth int, l *issueList) any {
+	s, ok := v.(map[string]any)
+	if !ok || depth > maxSchemaDepth {
+		return v
+	}
+	out := make(map[string]any, len(s))
+	keys := make([]string, 0, len(s))
+	for k := range s {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		val := s[k]
+		switch {
+		case k == "$schema":
+			if str, _ := val.(string); str != draft2020 {
+				l.addOnce(Issue{ptr + "/$schema", "only the 2020-12 $schema is supported"})
+			}
+		case droppedKeywords[k]:
+		case keptKeywords[k]:
+			out[k] = val
+		case schemaMaps[k]:
+			m, ok := val.(map[string]any)
+			if !ok {
+				out[k] = val
+				break
+			}
+			cm := make(map[string]any, len(m))
+			for n, sub := range m {
+				cm[n] = restrictNode(sub, ptr+"/"+k+"/"+escapeToken(n), depth+1, l)
+			}
+			out[k] = cm
+		case schemaOne[k]:
+			out[k] = restrictNode(val, ptr+"/"+k, depth+1, l)
+		case schemaLists[k]:
+			list, ok := val.([]any)
+			if !ok {
+				out[k] = val
+				break
+			}
+			cl := make([]any, len(list))
+			for i, sub := range list {
+				cl[i] = restrictNode(sub, ptr+"/"+k+"/"+strconv.Itoa(i), depth+1, l)
+			}
+			out[k] = cl
+		default:
+			l.addOnce(Issue{ptr + "/" + k, fmt.Sprintf("unsupported keyword %q", k)})
+		}
+	}
+	return out
 }
 
 // decodeJSON decodes raw after Canonical has accepted it (so a duplicate key, a lone surrogate or

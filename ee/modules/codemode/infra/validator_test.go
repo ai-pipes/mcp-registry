@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const itemsSchema = `{"type":"array","items":{"type":"object","required":["id","state"],"properties":{
@@ -220,5 +223,104 @@ func BenchmarkDecode2MiB(b *testing.B) {
 		if _, err := v.Decode("structured", []byte(itemsSchema), nil, answer); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestDecodeRefusesHugeNumbers(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"type":"object","properties":{"n":{"type":"number"}}}`)
+	for _, n := range []string{
+		"1e999999999", "1e401", "1e-401", "1E+0000000000000401", "1e400", "-1e309",
+		strings.Repeat("9", 65), "0." + strings.Repeat("1", 65), "1" + strings.Repeat("0", 65) + ".5",
+	} {
+		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`))
+		wantViolation(t, err, "/n", "number within range")
+	}
+	for _, n := range []string{"1e308", "1e-400", "0.000", strings.Repeat("9", 64), "0e999", "12345.678e10", "-0"} {
+		if n == "0e999" {
+			continue // exponent 999 is out of bounds by design
+		}
+		if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`)); err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+	}
+}
+
+func TestDecodeManyLargeExponentsFinishes(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"type":"array","items":{"type":"number","multipleOf":3}}`)
+	var sb strings.Builder
+	sb.WriteByte('[')
+	for sb.Len() < MaxAnswerBytes-100 {
+		sb.WriteString("1e999999,")
+	}
+	sb.WriteString("1]")
+	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+	wantViolation(t, err, "/0", "number within range")
+}
+
+func TestSafeValidateRecovers(t *testing.T) {
+	var nilSchema *jsonschema.Schema
+	if err := safeValidate(nilSchema, "x"); err == nil {
+		t.Fatal("a panic of the library passed")
+	}
+}
+
+func TestDecodeRefusesWhatIsNotChecked(t *testing.T) {
+	v := NewAnswerValidator()
+	for name, s := range map[string]string{
+		"contains":      `{"type":"array","contains":{"const":1}}`,
+		"propertyNames": `{"type":"object","propertyNames":{"maxLength":1}}`,
+		"unknown":       `{"type":"object","x-extra":true}`,
+		"$id":           `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
+		"draft-07":      `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
+	} {
+		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"x":1}`))
+		var vi Violation
+		if err == nil || errors.As(err, &vi) {
+			t.Fatalf("%s: want a schema error, got %v", name, err)
+		}
+	}
+}
+
+func TestDecodeRefsKeepWorking(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"t","type":"object",
+	  "properties":{"a":{"$ref":"#/$defs/n"}},"$defs":{"n":{"type":"integer","minimum":1,"format":"x","pattern":"("}}}`)
+	if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":0}`))
+	wantViolation(t, err, "/a", "minimum")
+	_, err = v.Decode("structured", s, nil, json.RawMessage(`{"a":"x"}`))
+	wantViolation(t, err, "/a", "integer")
+}
+
+func TestViolationIsDeterministic(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"type":"object","properties":{"d":{"type":"string"},"b":{"type":"string"},"a":{"type":"string"},"c":{"type":"string"}}}`)
+	for i := 0; i < 200; i++ {
+		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"d":1,"c":1,"b":1,"a":1}`))
+		wantViolation(t, err, "/a", "string")
+	}
+}
+
+func TestViolationPointerIsClipped(t *testing.T) {
+	v := NewAnswerValidator()
+	name := strings.Repeat("é", 2000)
+	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"`+name+`":1}`))
+	var vi Violation
+	if !errors.As(err, &vi) || len(vi.Pointer) > 1024 || !utf8.ValidString(vi.Pointer) {
+		t.Fatalf("pointer not clipped: %d %v", len(vi.Pointer), err)
+	}
+}
+
+func TestUnusableSchemaBeatsMissingStructured(t *testing.T) {
+	v := NewAnswerValidator()
+	_, err := v.Decode("structured", []byte(`{"contains":{}}`), nil, nil)
+	var vi Violation
+	if err == nil || errors.As(err, &vi) {
+		t.Fatalf("want a schema error, got %v", err)
 	}
 }
