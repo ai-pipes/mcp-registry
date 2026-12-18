@@ -28,7 +28,7 @@ export interface Limits {
 export interface StartRun {
   protocol: 1;
   runId: string;
-  code: string;
+  script: string;
   stubs: string;
   functions: string[];
   limits: Limits;
@@ -299,7 +299,7 @@ const checkLimits: Check = anObject({
 const checkStartRun: Check = anObject({
   protocol: literal(1),
   runId: aString({ pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }),
-  code: aString(),
+  script: aString(),
   stubs: aString(),
   functions: anArray(aString({ pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }), { maxItems: 1000 }),
   limits: checkLimits,

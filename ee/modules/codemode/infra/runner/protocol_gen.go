@@ -43,14 +43,14 @@ const protocolSchema = `{
       "description": "is the body of POST /v1/runs: a script to start.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["protocol", "runId", "code", "stubs", "functions", "limits"],
+      "required": ["protocol", "runId", "script", "stubs", "functions", "limits"],
       "properties": {
         "protocol": { "const": 1 },
         "runId": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
-        "code": { "type": "string" },
+        "script": { "type": "string" },
         "stubs": { "type": "string" },
         "functions": {
           "type": "array",
@@ -159,7 +159,7 @@ type Limits struct {
 type StartRun struct {
 	Protocol  int      `json:"protocol"`
 	RunID     string   `json:"runId"`
-	Script    string   `json:"code"`
+	Script    string   `json:"script"`
 	Stubs     string   `json:"stubs"`
 	Functions []string `json:"functions"`
 	Limits    Limits   `json:"limits"`

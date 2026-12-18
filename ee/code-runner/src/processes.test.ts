@@ -24,12 +24,12 @@ const defaults: Limits = {
 };
 let n = 0;
 
-function message(code: string, limits: Partial<Limits> = {}): StartRun {
+function message(script: string, limits: Partial<Limits> = {}): StartRun {
   n++;
   return {
     protocol: 1,
     runId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-    code,
+    script,
     stubs,
     functions: ['f'],
     limits: { ...defaults, ...limits },
@@ -130,9 +130,9 @@ describe('a run past its deadline', () => {
     ['as a call argument', 'f(x=2**60000000)\nresult = 1'],
   ])(
     '%s: ends at its deadline with its processes, and another run goes on',
-    async (_n, code) => {
+    async (_n, script) => {
       const t0 = Date.now();
-      const stalled = processes.start(message(code, { cpuMs: 500 }), never);
+      const stalled = processes.start(message(script, { cpuMs: 500 }), never);
       await new Promise((resolve) => setTimeout(resolve, 300));
       const t1 = Date.now();
       const quick = await processes.start(message('result = 1'), never);

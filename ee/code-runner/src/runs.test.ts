@@ -14,7 +14,7 @@ function message(n: number): StartRun {
   return {
     protocol: 1,
     runId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-    code: 'result = f()',
+    script: 'result = f()',
     stubs: '',
     functions: ['f'],
     limits: { cpuMs: 10000, memoryBytes: 64 << 20, idleMs, resultBytes: 24000 },

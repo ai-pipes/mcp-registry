@@ -40,7 +40,7 @@ describe('generated files', () => {
 const start = {
   protocol: 1,
   runId: '0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b',
-  code: 'result = gitea_get_me()["login"]',
+  script: 'result = gitea_get_me()["login"]',
   stubs: 'def gitea_get_me() -> dict[str, str]: ...',
   functions: ['gitea_get_me'],
   limits: { cpuMs: 10000, memoryBytes: 64 << 20, idleMs: 130000, resultBytes: 24000 },
@@ -64,7 +64,7 @@ describe('parseStartRun', () => {
     ['a run id that is not a UUID', { ...start, runId: 'secret-value' }, '/runId'],
     ['a function name that is not an identifier', { ...start, functions: ['a-b'] }, '/functions/0'],
     ['cpuMs 0', { ...start, limits: { ...start.limits, cpuMs: 0 } }, '/limits/cpuMs'],
-    ['a missing field', { ...start, code: undefined }, '/code'],
+    ['a missing field', { ...start, script: undefined }, '/script'],
     ['a fraction', { ...start, limits: { ...start.limits, idleMs: 1.5 } }, '/limits/idleMs'],
     ['not an object', [start], '(root)'],
   ])('refuses %s, naming the place and not the value', (_name, message, pointer) => {

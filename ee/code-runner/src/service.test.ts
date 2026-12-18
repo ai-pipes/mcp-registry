@@ -63,11 +63,11 @@ async function runner(): Promise<{ child: ChildProcess; port: number; tag: strin
 
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
 
-function startRun(port: number, code: string): void {
+function startRun(port: number, script: string): void {
   const body = JSON.stringify({
     protocol: 1,
     runId: randomUUID(),
-    code,
+    script,
     stubs,
     functions: ['f'],
     limits: { cpuMs: 10000, memoryBytes: 64 << 20, idleMs: 130000, resultBytes: 24000 },

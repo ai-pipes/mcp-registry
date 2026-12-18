@@ -20,12 +20,12 @@ const token = 'a-test-token-of-at-least-32-bytes!!';
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
 let n = 0;
 
-function start(code: string, idleMs = 130000): StartRun {
+function start(script: string, idleMs = 130000): StartRun {
   n++;
   return {
     protocol: 1,
     runId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-    code,
+    script,
     stubs,
     functions: ['f'],
     limits: { cpuMs: 10000, memoryBytes: 64 << 20, idleMs, resultBytes: 24000 },

@@ -611,11 +611,11 @@ func licenceKey(t *testing.T) string {
 }
 
 // startMessage is a start of code with a fresh run id.
-func startMessage(code, stubs string, functions []string, limits Limits) StartRun {
+func startMessage(script, stubs string, functions []string, limits Limits) StartRun {
 	if functions == nil {
 		functions = []string{}
 	}
-	return StartRun{Protocol: 1, RunID: newRunID(), Script: code, Stubs: stubs, Functions: functions, Limits: limits}
+	return StartRun{Protocol: 1, RunID: newRunID(), Script: script, Stubs: stubs, Functions: functions, Limits: limits}
 }
 
 var (

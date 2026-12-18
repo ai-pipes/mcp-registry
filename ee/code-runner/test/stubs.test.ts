@@ -35,7 +35,7 @@ const keywords = (last: unknown): Record<string, unknown> =>
 type Answer = (name: string, kwargs: Record<string, unknown>) => unknown;
 
 // Runs a script and reports what happened and how many host functions it reached.
-async function run(typeStubs: string, names: string[], code: string, answer: Answer) {
+async function run(typeStubs: string, names: string[], script: string, answer: Answer) {
   const session = await checkout(typeStubs);
   let calls = 0;
   // The host gets keyword arguments as the last argument.
@@ -49,7 +49,7 @@ async function run(typeStubs: string, names: string[], code: string, answer: Ans
     ]),
   );
   try {
-    const value = await session.feedRun(`${code}\nresult\n`, { externalLookup });
+    const value = await session.feedRun(`${script}\nresult\n`, { externalLookup });
     return { outcome: 'ran' as const, value, calls };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -106,56 +106,56 @@ const pagingNames = [
 
 describe('scripts that match the types', () => {
   const L = `prs = gitea_list_pull_requests(${a})\n`;
-  const good: Record<string, { stubs: string; names: string[]; code: string }> = {
+  const good: Record<string, { stubs: string; names: string[]; script: string }> = {
     list: {
       stubs: 'paging',
       names: pagingNames,
-      code: `${L}result = [p["title"] for p in prs]`,
+      script: `${L}result = [p["title"] for p in prs]`,
     },
     'variant chosen by method': {
       stubs: 'variants',
       names: variantsNames,
-      code: `result = [f["filename"] for f in ${read('get_files')}]`,
+      script: `result = [f["filename"] for f in ${read('get_files')}]`,
     },
     'the other variant': {
       stubs: 'variants',
       names: variantsNames,
-      code: `result = ${read('get')}["merged"]`,
+      script: `result = ${read('get')}["merged"]`,
     },
     'repo from a variable': {
       stubs: 'paging',
       names: pagingNames,
-      code: `full = "a/b"\nowner, repo = full.split("/")\nresult = len(gitea_list_pull_requests(owner=owner, repo=repo))`,
+      script: `full = "a/b"\nowner, repo = full.split("/")\nresult = len(gitea_list_pull_requests(owner=owner, repo=repo))`,
     },
     'enum from a loop': {
       stubs: 'paging',
       names: pagingNames,
-      code: `result = [len(gitea_list_pull_requests(${a}, state=s)) for s in ["open", "closed"]]`,
+      script: `result = [len(gitea_list_pull_requests(${a}, state=s)) for s in ["open", "closed"]]`,
     },
     'paging loop': {
       stubs: 'paging',
       names: pagingNames,
-      code: `n = 0\npage = 1\nwhile page < 4:\n    got = gitea_list_pull_requests(${a}, state="all", page=page)\n    n += len(got)\n    page += 1\nresult = n`,
+      script: `n = 0\npage = 1\nwhile page < 4:\n    got = gitea_list_pull_requests(${a}, state="all", page=page)\n    n += len(got)\n    page += 1\nresult = n`,
     },
     'all-pages variant': {
       stubs: 'paging',
       names: pagingNames,
-      code: `result = len(gitea_list_pull_requests_all(${a}))`,
+      script: `result = len(gitea_list_pull_requests_all(${a}))`,
     },
     'dict of counters': {
       stubs: 'paging',
       names: pagingNames,
-      code: `${L}seen = {}\nfor p in prs:\n    seen[p["title"]] = seen.get(p["title"], 0) + 1\nresult = seen`,
+      script: `${L}seen = {}\nfor p in prs:\n    seen[p["title"]] = seen.get(p["title"], 0) + 1\nresult = seen`,
     },
     'helper without annotations': {
       stubs: 'paging',
       names: pagingNames,
-      code: `def titles(items):\n    return [x["title"] for x in items]\n${L}result = titles(prs)`,
+      script: `def titles(items):\n    return [x["title"] for x in items]\n${L}result = titles(prs)`,
     },
   };
 
   it.each(Object.entries(good))('%s', async (_name, c) => {
-    const r = await run(stubs(c.stubs), c.names, c.code, answer);
+    const r = await run(stubs(c.stubs), c.names, c.script, answer);
     expect(r, JSON.stringify(r)).toMatchObject({ outcome: 'ran' });
     expect(r.calls).toBeGreaterThan(0);
   });
@@ -163,51 +163,51 @@ describe('scripts that match the types', () => {
 
 describe('scripts that contradict the types are refused before any call', () => {
   const L = `prs = gitea_list_pull_requests(${a})\n`;
-  const bad: Record<string, { stubs: string; names: string[]; code: string }> = {
+  const bad: Record<string, { stubs: string; names: string[]; script: string }> = {
     'unknown field': {
       stubs: 'paging',
       names: pagingNames,
-      code: `${L}result = [p["merged_by_login"] for p in prs]`,
+      script: `${L}result = [p["merged_by_login"] for p in prs]`,
     },
     'list used as a dict': {
       stubs: 'paging',
       names: pagingNames,
-      code: `${L}result = prs["pull_requests"]`,
+      script: `${L}result = prs["pull_requests"]`,
     },
     'field of another variant': {
       stubs: 'variants',
       names: variantsNames,
-      code: `result = ${read('get')}["filename"]`,
+      script: `result = ${read('get')}["filename"]`,
     },
     'unknown function': {
       stubs: 'paging',
       names: pagingNames,
-      code: `result = gitea_list_prs(${a})`,
+      script: `result = gitea_list_prs(${a})`,
     },
     'missing argument': {
       stubs: 'paging',
       names: pagingNames,
-      code: 'result = gitea_list_pull_requests(owner="a")',
+      script: 'result = gitea_list_pull_requests(owner="a")',
     },
     'wrong enum value': {
       stubs: 'paging',
       names: pagingNames,
-      code: `result = gitea_list_pull_requests(${a}, state="merged")`,
+      script: `result = gitea_list_pull_requests(${a}, state="merged")`,
     },
     'unchecked object': {
       stubs: 'plain',
       names: ['gitea_get_me'],
-      code: 'result = gitea_get_me()["items"]',
+      script: 'result = gitea_get_me()["items"]',
     },
     'page passed to the all-pages function': {
       stubs: 'paging',
       names: pagingNames,
-      code: `result = gitea_list_pull_requests_all(${a}, page=2)`,
+      script: `result = gitea_list_pull_requests_all(${a}, page=2)`,
     },
   };
 
   it.each(Object.entries(bad))('%s', async (_name, c) => {
-    const r = await run(stubs(c.stubs), c.names, c.code, answer);
+    const r = await run(stubs(c.stubs), c.names, c.script, answer);
     expect(r, JSON.stringify(r)).toMatchObject({ outcome: 'refused', calls: 0 });
   });
 });

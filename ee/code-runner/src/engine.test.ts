@@ -23,13 +23,13 @@ const defaults: Limits = {
 };
 
 function message(
-  code: string,
+  script: string,
   o: { stubs?: string; functions?: string[]; limits?: Partial<Limits> } = {},
 ): StartRun {
   return {
     protocol: 1,
     runId: '00000000-0000-4000-8000-000000000000',
-    code,
+    script,
     stubs: o.stubs ?? paging,
     functions: o.functions ?? pagingNames,
     limits: { ...defaults, ...o.limits },
@@ -45,8 +45,8 @@ afterAll(async () => {
 });
 
 // Runs a script that calls no host function and returns its only step.
-async function run(code: string, o?: Parameters<typeof message>[1]): Promise<Step> {
-  const x = await engine.start(message(code, o));
+async function run(script: string, o?: Parameters<typeof message>[1]): Promise<Step> {
+  const x = await engine.start(message(script, o));
   try {
     return x.first;
   } finally {

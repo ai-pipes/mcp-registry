@@ -174,9 +174,9 @@ class Run implements Execution {
     this.#onUnexpected = onUnexpected;
     this.#functions = new Set(m.functions);
     this.#lookup = Object.fromEntries(m.functions.map((name) => [name, answeredByResume]));
-    this.#source = `${m.code}\nresult\n`;
+    this.#source = `${m.script}\nresult\n`;
     this.#sourceBytes = new TextEncoder().encode(this.#source);
-    this.#lastLine = lineCount(m.code);
+    this.#lastLine = lineCount(m.script);
     this.#resultLine = this.#lastLine + 1;
     this.#resultBytes = m.limits.resultBytes;
   }
@@ -441,9 +441,9 @@ export function errorClass(e: unknown): string {
   return typeof e;
 }
 
-function lineCount(code: string): number {
+function lineCount(script: string): number {
   let n = 1;
-  for (const c of code) {
+  for (const c of script) {
     if (c === '\n') {
       n++;
     }
