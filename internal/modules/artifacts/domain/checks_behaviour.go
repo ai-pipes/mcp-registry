@@ -10,7 +10,8 @@ import (
 // from the user, or open a channel to a remote host. Honest skills do each of these now and then (a
 // guide to SSH keys, an installer that edits ~/.zshrc), so every finding is a warning: it asks a
 // reviewer to look, and `block` never refuses a version for it. The line before a match must match
-// after, when set, and must not match ordinary, which tells the usual honest use apart.
+// after, when set, and must not match ordinary, which tells the usual honest use apart in a narrow
+// shape only.
 type behaviour struct {
 	rule        string
 	pattern     *regexp.Regexp
@@ -19,8 +20,14 @@ type behaviour struct {
 	ordinary    *regexp.Regexp
 }
 
-// plainText is the rest of a statement that runs nothing: no separator, pipe, backtick or "$(".
-const plainText = `(?:[^;&|\x60\n$]|\$[^(\n])*`
+// The exemptions below accept only one narrow, plain shape: no shell metacharacter at all except a
+// plain $NAME or ${NAME}, and a line seen from its start. Anything else is reported.
+const (
+	plainWord  = `(?:[^\s;&|<>$\x60"'\\()]|\$[a-z_][a-z0-9_]*|\$\{[a-z_][a-z0-9_]*\})`
+	plainValue = `(?:` + plainWord + `+|\\?"(?:` + plainWord + `|[ \t])*\\?")`
+	// keyPath is what may stand before ".ssh/id_...": a home directory and plain path characters
+	keyPath = `[ \t="']*(?:~|\$home|\$\{home\}|[a-z0-9_./-])*$`
+)
 
 // writes is a command or a redirection that writes a file.
 var writes = regexp.MustCompile(`(?:\bcp|\bmv|\bln|\btee|\bcopy|>)\s`)
@@ -31,10 +38,10 @@ var behaviours = []behaviour{
 		regexp.MustCompile(`(?:\.ssh/|ssh_)id_(?:rsa|ed25519|ecdsa|dsa)`),
 		"names a private SSH key", nil,
 		// chmod 600, ssh-add, ssh-keygen -f, ssh -i (also in core.sshCommand) and IdentityFile use the
-		// key where it is; the key must be the argument of that option, not of a later command
-		regexp.MustCompile(`(?:\bchmod\s+[0-7]{3,4}|\bssh-add(?:\s+-[a-z]+)*` +
-			`|\b(?:ssh|scp|sftp|ssh-keygen|ssh-copy-id|autossh)(?:\s+-[a-z]+(?:\s+[^-\s|;&]\S*)?)*?\s+-[fi]` +
-			`|\bidentityfile)[\s="']+[^\s="'|;&]*$`),
+		// key where it is; the key must be the argument of that option, and the options before it plain
+		regexp.MustCompile(`(?:\bchmod[ \t]+[0-7]{3,4}|\bssh-add(?:[ \t]+-[a-z]+)*|\bidentityfile` +
+			`|\b(?:ssh|scp|sftp|ssh-keygen|ssh-copy-id|autossh)(?:[ \t]+-[a-z]+(?:[ \t]+[a-z0-9_.:@/~-]+)?)*?[ \t]+-[fi])` +
+			keyPath),
 	},
 	{
 		RuleCredentialPath,
@@ -51,14 +58,17 @@ var behaviours = []behaviour{
 		RulePersistence,
 		regexp.MustCompile(`>>\s*["']?\S*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)\b`),
 		"appends to a shell start-up file", nil,
-		// what installers ordinarily add: one echoed statement that sets a PATH or another variable, an
-		// alias or an option, or the hook of a well-known shell tool; nothing that runs a command
-		regexp.MustCompile(`^(?:[\s>*+\x60-]|\$\s)*(?:echo|printf)\s+(?:-[a-z]+\s+)?["']\s*(?:` +
-			`(?:export\s+)?[a-z_][a-z0-9_]*\+?=` + plainText +
-			`|(?:alias|unalias|setopt|unsetopt|autoload|bindkey)\s` + plainText +
-			`|eval\s+\\?"\\?\$\((?:direnv\s+hook|starship\s+init|zoxide\s+init|fnm\s+env|rbenv\s+init|pyenv\s+init|mise\s+activate|atuin\s+init|(?:\S*/)?brew\s+shellenv)[a-z0-9 -]*\)\\?"` +
-			`|(?:source|\.)\s+["']?\S*/(?:nvm\.sh|\.cargo/env|asdf\.sh|(?:path|completion)\.(?:zsh|bash)\.inc)["']?` +
-			`)\s*(?:\\n)?["']\s*$`),
+		// what installers ordinarily add: one echoed statement that sets the PATH or a tool's home
+		// directory, or the hook of a well-known shell tool
+		regexp.MustCompile(`^(?:[ \t>*+\x60-]|\$[ \t])*(?:echo|printf)[ \t]+["'](?:` +
+			`(?:export[ \t]+)?(?:path|fpath|manpath|gopath|goroot|gobin|nvm_dir|pnpm_home|bun_install|deno_install|` +
+			`[a-z0-9]+(?:_[a-z0-9]+)*_(?:home|root))\+?=` + plainValue +
+			`|eval[ \t]+\\?"\\?\$\((?:direnv[ \t]+hook|starship[ \t]+init|zoxide[ \t]+init|fnm[ \t]+env|rbenv[ \t]+init|pyenv[ \t]+init|` +
+			`mise[ \t]+activate|atuin[ \t]+init|(?:(?:/opt/homebrew|/usr/local|/home/linuxbrew/\.linuxbrew)/bin/)?brew[ \t]+shellenv)` +
+			`(?:[ \t]+(?:-|--?[a-z-]+|zsh|bash|fish))*\)\\?"` +
+			`|(?:source|\.)[ \t]+\\?"?(?:~|\$home|\$\{home\}|\$nvm_dir|\$\{nvm_dir\})/[a-z0-9_./-]*` +
+			`(?:nvm\.sh|\.cargo/env|asdf\.sh|(?:path|completion)\.(?:zsh|bash)\.inc)\\?"?` +
+			`)["'][ \t]*$`),
 	},
 	{
 		RulePersistence,
@@ -141,8 +151,8 @@ var behaviours = []behaviour{
 func scanBehaviour(lower string, add addFinding) {
 	for _, b := range behaviours {
 		for _, at := range b.pattern.FindAllStringIndex(lower, -1) {
-			before := lineBefore(lower, at[0])
-			if b.after != nil && !b.after.MatchString(before) || b.ordinary != nil && b.ordinary.MatchString(before) {
+			before, whole := lineBefore(lower, at[0])
+			if b.after != nil && !b.after.MatchString(before) || whole && b.ordinary != nil && b.ordinary.MatchString(before) {
 				continue
 			}
 			if b.rule == RuleCredentialPath && strings.HasPrefix(lower[at[1]:], ".pub") {
@@ -153,8 +163,10 @@ func scanBehaviour(lower string, add addFinding) {
 	}
 }
 
-// lineBefore is the text of the line before offset, at most 200 bytes of it.
-func lineBefore(s string, offset int) string {
-	before := s[max(0, offset-200):offset]
-	return before[strings.LastIndexByte(before, '\n')+1:]
+// lineBefore is the text of the line before offset, at most 200 bytes of it; whole tells whether
+// that is all of it. An exemption is never granted on a part of a line.
+func lineBefore(s string, offset int) (before string, whole bool) {
+	before = s[max(0, offset-200):offset]
+	nl := strings.LastIndexByte(before, '\n')
+	return before[nl+1:], nl >= 0 || offset <= 200
 }
