@@ -890,3 +890,66 @@ func TestResumeRefusedCancels(t *testing.T) {
 		})
 	}
 }
+
+// holding answers a start after hold with s's answer; anything else at once.
+func holding(s *stub, hold time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodPost && q.URL.Path == "/v1/runs" {
+			time.Sleep(hold)
+		}
+		s.ServeHTTP(w, q)
+	})
+}
+
+// A runner may take its readyMs (10 s) to find a worker before it answers 429. Such a start is not
+// one that may have begun, even when the HTTP client's own timeout is shorter: every runner is
+// tried and none is sent a DELETE.
+func TestStartWaitsForSlowRefusals(t *testing.T) {
+	t.Parallel()
+	stubs := []*stub{newStub(0, 2), newStub(0, 2), newStub(0, 2)}
+	f, r := newFleet(), newResolver()
+	ips := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+	for i, s := range stubs {
+		s.set(func(s *stub) { s.status = http.StatusTooManyRequests })
+		f.serve(t, ips[i]+":8080", holding(s, 8*time.Second))
+	}
+	r.set("runners", ips...)
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	c := newClient(t, Config{
+		URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), // 5 s per request
+		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w: &logs, mu: &logMu}, nil)),
+	})
+	_, _, err := c.Start(context.Background(), newRun())
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "no runner took the run") {
+		t.Fatalf("err %v", err)
+	}
+	time.Sleep(100 * time.Millisecond) // a background DELETE would have been sent by now
+	for i, s := range stubs {
+		if s.starts() != 1 || s.count(http.MethodDelete, "") != 0 {
+			t.Errorf("runner %d saw %d starts, %d deletes", i, s.starts(), s.count(http.MethodDelete, ""))
+		}
+	}
+	logMu.Lock()
+	defer logMu.Unlock()
+	if strings.Contains(logs.String(), "request failed") {
+		t.Fatalf("log %q", logs.String())
+	}
+}
+
+// StartTimeout bounds the whole Start: a start still unanswered then may have begun, so it is
+// cancelled on its runner.
+func TestStartTimeout(t *testing.T) {
+	s := newStub(0, 2)
+	f, r := newFleet(), newResolver()
+	f.serve(t, "10.0.0.1:8080", holding(s, 2*time.Second))
+	r.set("runners", "10.0.0.1")
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), StartTimeout: 200 * time.Millisecond})
+	m := newRun()
+	began := time.Now()
+	_, _, err := c.Start(context.Background(), m)
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
+		t.Fatalf("err %v after %v", err, time.Since(began))
+	}
+	waitDeleted(t, s, m.RunID)
+}

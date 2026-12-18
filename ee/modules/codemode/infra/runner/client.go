@@ -33,6 +33,13 @@ const (
 	defaultRefresh = 10 * time.Second
 	// defaultTimeout bounds one request when Config.HTTP is nil.
 	defaultTimeout = 30 * time.Second
+	// runnerReady is how long a runner may take to get a worker for a start before it answers 429
+	// (readyMs in ee/code-runner/src/processes.ts).
+	runnerReady = 10 * time.Second
+	// startMargin is what a start request is given on top of runnerReady and the script's CPU time.
+	startMargin = 5 * time.Second
+	// defaultStartTimeout bounds a whole Start when Config.StartTimeout is 0.
+	defaultStartTimeout = 60 * time.Second
 	// cancelTimeout bounds a DELETE sent in the background.
 	cancelTimeout = 10 * time.Second
 	// maxMessage is the longest failure message the protocol takes, in code points.
@@ -69,9 +76,15 @@ type Config struct {
 	Resolver Resolver      // nil = net.DefaultResolver
 	Refresh  time.Duration // how often host names are looked up again; 0 = 10 s
 	// HTTP is the client requests go through; its Transport must be an *http.Transport (or nil).
-	// nil = a client with a 30 s per-request timeout.
-	HTTP   *http.Client
-	Logger *slog.Logger
+	// Its Timeout bounds one resume or cancel. A start request is given at least the runner's
+	// readyMs (10 s, the longest a runner takes to answer 429) plus the script's CPU limit plus 5 s,
+	// so a slow 429 never counts as a start that may have begun. nil = a client with a 30 s
+	// per-request timeout.
+	HTTP *http.Client
+	// StartTimeout bounds a whole Start, over every runner it tries; a start request still
+	// unanswered then is cancelled on its runner. 0 = 60 s.
+	StartTimeout time.Duration
+	Logger       *slog.Logger
 	// Rand returns a random int in [0, n); nil = math/rand/v2.
 	Rand func(n int) int
 
@@ -84,6 +97,7 @@ type Client struct {
 	licence   func() string
 	resolver  Resolver
 	http      *http.Client
+	startWait time.Duration // StartTimeout
 	transport *http.Transport
 	log       *slog.Logger
 	rand      func(int) int
@@ -137,6 +151,10 @@ func New(cfg Config) (*Client, error) {
 	if c.now == nil {
 		c.now = time.Now
 	}
+	c.startWait = cfg.StartTimeout
+	if c.startWait <= 0 {
+		c.startWait = defaultStartTimeout
+	}
 	refresh := cfg.Refresh
 	if refresh <= 0 {
 		refresh = defaultRefresh
@@ -173,12 +191,15 @@ type Run struct {
 
 // Start starts m on a runner: the less busy of two picked at random. It goes on to another runner
 // only after a 429 or a refused connection; any other failure is final, as the run may have
-// started. Every error wraps ErrUnavailable.
+// started. It takes at most Config.StartTimeout. Every error wraps ErrUnavailable.
 func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 	body, err := encode(m)
 	if err != nil {
 		return nil, Step{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.startWait)
+	defer cancel()
+	perRequest := max(c.http.Timeout, runnerReady+time.Duration(m.Limits.CPUMs)*time.Millisecond+startMargin)
 	tried := map[*endpoint]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -193,7 +214,7 @@ func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 			return nil, Step{}, fmt.Errorf("%w: no runner took the run", ErrUnavailable)
 		}
 		tried[e] = true
-		resp, err := c.send(ctx, e, http.MethodPost, "/v1/runs", body, c.licence())
+		resp, err := c.send(ctx, e, http.MethodPost, "/v1/runs", body, c.licence(), perRequest)
 		if err != nil {
 			if ctx.Err() == nil && isDialError(err) {
 				c.log.Warn("codemode: code runner unreachable", "runner", e.label, "run", m.RunID, "error", err)
@@ -253,7 +274,7 @@ func (r *Run) Resume(ctx context.Context, m Resume) (Step, error) {
 	// A resume that fails leaves a run nobody resumes: it is cancelled on its runner, which may
 	// still hold it (a refused resume, or a failure after the request went out). After a dial
 	// error the DELETE most likely fails too; the runner then drops the run after idleMs.
-	resp, err := r.c.send(ctx, r.e, http.MethodPost, "/v1/runs/"+url.PathEscape(r.id)+"/resume", body, "")
+	resp, err := r.c.send(ctx, r.e, http.MethodPost, "/v1/runs/"+url.PathEscape(r.id)+"/resume", body, "", r.c.http.Timeout)
 	if err != nil {
 		r.c.log.Warn("codemode: code runner request failed", "runner", r.e.label, "run", r.id, "error", err)
 		r.c.cancelInBackground(r.e, r.id)
@@ -271,7 +292,7 @@ func (r *Run) Resume(ctx context.Context, m Resume) (Step, error) {
 // Cancel asks the runner to drop the run. It is best effort: the runner also drops a run left
 // without a resume for idleMs.
 func (r *Run) Cancel(ctx context.Context) error {
-	resp, err := r.c.send(ctx, r.e, http.MethodDelete, "/v1/runs/"+url.PathEscape(r.id), nil, "")
+	resp, err := r.c.send(ctx, r.e, http.MethodDelete, "/v1/runs/"+url.PathEscape(r.id), nil, "", r.c.http.Timeout)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -342,14 +363,20 @@ func checkStep(raw []byte, step *Step) error {
 }
 
 // send makes one request to e with the token, and with the licence when it is not empty, and
-// keeps the load the answer reports.
-func (c *Client) send(ctx context.Context, e *endpoint, method, path string, body []byte, licence string) (*http.Response, error) {
+// keeps the load the answer reports. timeout bounds the request and the reading of the answer,
+// which ends with closing its body; 0 = only ctx.
+func (c *Client) send(ctx context.Context, e *endpoint, method, path string, body []byte, licence string, timeout time.Duration) (*http.Response, error) {
 	var rd io.Reader = http.NoBody
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
+	cancel := context.CancelFunc(func() {})
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, e.base+path, rd)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token.Reveal())
@@ -361,10 +388,24 @@ func (c *Client) send(ctx context.Context, e *endpoint, method, path string, bod
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	c.observe(e, resp)
+	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+// cancelOnClose ends a request's timeout when its answer's body is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
 }
 
 // encode is the JSON of a request body. Unlike json.Marshal it leaves '<', '>' and '&' as they

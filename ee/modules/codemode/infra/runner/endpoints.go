@@ -211,6 +211,7 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	}
 	hc := *c.http
 	hc.Transport = tr
+	hc.Timeout = 0 // send bounds each request, a start by more than Config.HTTP's Timeout
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &endpoint{label: labelOf(t, addr), base: t.base, client: &hc, transport: tr}
 }
