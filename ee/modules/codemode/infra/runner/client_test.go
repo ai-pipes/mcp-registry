@@ -1011,7 +1011,7 @@ func TestKeepAlive(t *testing.T) {
 func TestKeepAliveUnderLoad(t *testing.T) {
 	const parallel = 50
 	s := newStub(0, parallel)
-	var arrived atomic.Int64
+	var arrived, timedOut atomic.Int64
 	gate := make(chan struct{})
 	var round atomic.Pointer[chan struct{}]
 	round.Store(&gate)
@@ -1025,6 +1025,8 @@ func TestKeepAliveUnderLoad(t *testing.T) {
 			select {
 			case <-g:
 			case <-time.After(5 * time.Second):
+				// The starts did not overlap: the round proves nothing.
+				timedOut.Add(1)
 			}
 		}
 		s.ServeHTTP(w, q)
@@ -1042,11 +1044,19 @@ func TestKeepAliveUnderLoad(t *testing.T) {
 		}
 		wg.Wait()
 	}
+	checkRound := func(want int64) {
+		t.Helper()
+		if n, late := arrived.Load(), timedOut.Load(); n != want || late != 0 {
+			t.Fatalf("%d starts arrived of %d, %d of them waited out the round", n, want, late)
+		}
+	}
 	startAll()
+	checkRound(parallel)
 	first := opened.Load()
 	next := make(chan struct{})
 	round.Store(&next)
 	startAll()
+	checkRound(2 * parallel)
 	if n := opened.Load(); n != first {
 		t.Fatalf("%d connections for the first %d runs, %d more for the next", first, parallel, n-first)
 	}
