@@ -2,24 +2,41 @@
 
 Releases follow [semantic versioning](https://semver.org); changes are listed in [CHANGELOG.md](./CHANGELOG.md). The version is shown by `mcp-registry --version`, under your name in the web UI sidebar, in the `serverInfo` that `/mcp` reports to MCP clients, and in the `version` field of the `starting` and `listening` log records.
 
-## What stays stable within 2.x
+## What stays stable within 3.x
 
-- **Environment variables:** names and meaning. New ones may be added. The defaults of tuning values (`SEARCH_MIN_SIMILARITY`, `SEARCH_SKILLS_MIN_SIMILARITY`, `SYNC_INTERVAL_HOURS`, `CALL_LOG_RETENTION_DAYS`, `UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_MAX_BODY_BYTES`) may change in a minor release, with a changelog entry. Embeddings stay 384-dimensional for all of 2.x.
-- **CLI:** command names, arguments and exit codes (0 success, 1 operation failed, 2 bad invocation). Output text is for people and may change, except that `create-token` prints the token on the first line of stdout (the second line is the `claude mcp add` command, the reminder goes to stderr) and `login-link` prints the link as the only line on stdout.
-- **`/mcp`:** Streamable HTTP at `/mcp` with `Authorization: Bearer sk_...`; the four tools `list_servers`, `search_tools`, `describe_tool`, `call_tool`; their input and output fields are not removed or changed in meaning (new optional fields may appear); the `<server>.<tool>` ref format. (3.0.0 keeps the four unchanged and lists the skill tools `search_skills`, `list_folders` and `get_skill` after them, with the SEP-2640 methods `skills/list`, `skills/get`, `resources/list`, `resources/templates/list` and `resources/read`.)
-- **OAuth for MCP clients (from 2.4.0):** the metadata paths `/.well-known/oauth-protected-resource` (with `/mcp`, and with the path of `PUBLIC_URL` inserted) and `/.well-known/oauth-authorization-server`, which RFC 9728 and RFC 8414 fix; the `resource_metadata` and `scope="mcp"` parameters of the 401 challenge from `/mcp`; the variables `MCP_OAUTH` and `OAUTH_MAX_SESSION_DAYS` (and from 2.6.0 `MCP_OAUTH_CIMD` and the metadata's `client_id_metadata_document_supported`). The endpoints under `/oauth/` (`register`, `authorize`, `token`, `revoke`) are not a promise: clients read them from the metadata, so they may move within that prefix. Route the whole `/oauth/` prefix to the gateway, not the four paths one by one.
+- **Environment variables:** names and meaning. New ones may be added. The defaults of tuning values (`SEARCH_MIN_SIMILARITY`, `SEARCH_SKILLS_MIN_SIMILARITY`, `SYNC_INTERVAL_HOURS`, `CALL_LOG_RETENTION_DAYS`, `UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_MAX_BODY_BYTES`, `EMBED_CONCURRENCY`, `EMBED_INDEX_CONCURRENCY`) may change in a minor release, with a changelog entry. Embeddings stay 384-dimensional for all of 3.x.
+- **Operator CLI (`mcp-registry`):** command names, arguments and exit codes (0 success, 1 operation failed, 2 bad invocation). Output text is for people and may change, except that `create-token` prints the token on the first line of stdout (the second line is the `claude mcp add` command, the reminder goes to stderr) and `login-link` prints the link as the only line on stdout.
+- **`/mcp`:** Streamable HTTP at `/mcp` with `Authorization: Bearer sk_...`; the seven tools `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill`; their input and output fields are not removed or changed in meaning (new optional fields may appear); the `<server>.<tool>` ref format. The MCP Skills Extension (SEP-2640, `io.modelcontextprotocol/skills`): the methods `skills/list`, `skills/get`, `resources/list`, `resources/templates/list` and `resources/read`, the URI form `skill://<folder>/<slug>/<path>` (each path segment percent-encoded; a skill is named by its `SKILL.md`) and the `sha256:<hex>` digests of its files (see [Skills at `/mcp`](MCP.md#skills-at-mcp)).
+- **OAuth for MCP clients:** the metadata paths `/.well-known/oauth-protected-resource` (with `/mcp`, and with the path of `PUBLIC_URL` inserted) and `/.well-known/oauth-authorization-server`, which RFC 9728 and RFC 8414 fix; the `resource_metadata` and `scope="mcp"` parameters of the 401 challenge from `/mcp`; the variables `MCP_OAUTH`, `OAUTH_MAX_SESSION_DAYS` and `MCP_OAUTH_CIMD` and the metadata's `client_id_metadata_document_supported`. The endpoints under `/oauth/` (`register`, `authorize`, `token`, `revoke`) are not a promise: clients read them from the metadata, so they may move within that prefix. Route the whole `/oauth/` prefix to the gateway, not the four paths one by one.
 - **URLs registered outside the gateway:** `<PUBLIC_URL>/api/auth/callback` and `<PUBLIC_URL>/api/connections/callback`; `/healthz` answers 200 with the body `ok`.
-- **Probes (from 2.3.0):** `GET /readyz` and `GET /livez` on the main port, with the meaning described under [Probes](OPERATIONS.md#probes).
-- **Audit export (enterprise edition, from 2.6.0):** the `AUDIT_*` variables, the export record (`"v":1` and its keys), the webhook's headers and signature, the syslog message layout and framing, and the commands `verify-audit` and `audit-export-status` with their exit codes.
-- **Metrics (from 2.3.0):** the `METRICS_PORT` variable and the names and labels of the `mcp_registry_*` metrics listed under [Metrics](OPERATIONS.md#metrics). New metrics and label values may be added; none is renamed or removed within 2.x.
-- **Data:** a database from an earlier 2.x is upgraded automatically at startup; existing `sk_` tokens, sessions and connections keep working across upgrades. The tables themselves are internal: do not read or write them.
+- **Probes:** `GET /readyz` and `GET /livez` on the main port, with the meaning described under [Probes](OPERATIONS.md#probes).
+- **Audit export (enterprise edition):** the `AUDIT_*` variables, the export record (`"v":1` and its keys), the webhook's headers and signature, the syslog message layout and framing, and the commands `verify-audit` and `audit-export-status` with their exit codes.
+- **Metrics:** the `METRICS_PORT` variable and the names and labels of the `mcp_registry_*` metrics listed under [Metrics](OPERATIONS.md#metrics). New metrics and label values may be added; none is renamed or removed within 3.x.
+- **Data:** a database from any 2.x release or from an earlier 3.x is upgraded automatically at startup; existing `sk_` tokens, sessions, connections, skills and subagents keep working across upgrades. The tables themselves are internal: do not read or write them.
+- **The client CLI `skills-registry`:** its commands and options (README, "Client CLI"); its environment variables `SKILLS_REGISTRY_URL`, `SKILLS_REGISTRY_TOKEN`, `GITHUB_TOKEN`, `GITHUB_API_URL`, `SKILLS_REGISTRY_MAX_TARBALL_BYTES`, `SKILLS_REGISTRY_MAX_UNPACKED_BYTES` (and `XDG_CONFIG_HOME` for where the login is kept); its exit codes (0 success, 1 the operation failed, 2 wrong invocation, 130 interrupted); its files: the login in `skills-registry/config.json` and the `.skills-registry.json` markers (one in each installed skill's directory, one in each agents directory for its subagents), which a later 3.x CLI reads and writes unchanged. Output text is for people and may change.
+- **The CLI's release assets:** on each release's GitHub page, `skills-registry-<os>-<arch>` (`linux`, `darwin` and `windows`, which adds `.exe`, on `amd64` and `arm64`), `SHA256SUMS` and `NOTICES`, under those names.
+- **A 3.x CLI works with any 3.x server.** To keep that, every 3.x server keeps the REST routes the CLI calls with an `sk_` token, and the fields of their answers it reads (the shapes are in `packages/contracts/src/artifacts.ts`):
+  - `GET /api/folders?status=`: an array of folders with `slug`, `name`, `status`, `review`, `canPublish`;
+  - `GET /api/artifacts/{kind}` (`kind` is `skill` or `subagent`) with `status`, `folder`, `q`, `limit` and `cursor`: `{artifacts, nextCursor}`, each artifact with `kind`, `slug`, `name`, `description`, `status`, `folder` (`slug`, `name`), `version`, `hasPending` and, for a search, `score`;
+  - `GET /api/artifacts/{kind}/{slug}`: the same fields and `current`, `pending`, `entry` (`path`, `content`, `sha256`) and `source` (`host`, `repo`, `path`, `ref`, `syncedVersion`);
+  - `GET /api/artifacts/{kind}/{slug}/history` and `.../versions/{n}`: versions with `id`, `number`, `state`, `baseVersion`, `name`, `description`, `fields`, `files` (`path`, `size`, `binary`, `sha256`), `authorName`, `message`, `sourceCommit`;
+  - `GET /api/artifacts/{kind}/{slug}/file?path=&version=`: the file's bytes;
+  - `GET /api/artifacts/{kind}/{slug}/checks?version=`: `high`, `warnings` and `findings` (`rule`, `severity`, `path`, `line`, `description`);
+  - `POST /api/artifacts/{kind}` (multipart: `slug`, `folder`, `message`, the source fields `sourceHost`, `sourceRepo`, `sourcePath`, `sourceRef`, `sourceCommit`, and one part per file named by its path) and `PUT /api/artifacts/{kind}/{slug}` (`baseVersion`, `message`, `keep`, `sourceCommit` and the files): `kind`, `slug`, `version` and `checks`;
+  - a refusal's body `{"error": {"code", "message"}}`.
 - **Deployment names that the documented commands rely on:** in `quickstart.compose.yml` the project name `mcp-registry`, the services `app`, `db`, `init` and the volumes `secrets` and `pgdata`; in the image, port 3000 and the `mcp-registry` command.
 
-Not covered: the individual endpoints under `/oauth/` (see above), the rest of `/api/**` (the web client's internal interface), and the shape and text of log records. Agents use `/mcp`, scripts use the CLI; for automation use `login-link`, not log parsing (the `grep "one-time link"` above is a convenience for a person).
+Not covered: the individual endpoints under `/oauth/` (see above); the rest of `/api/**` (the web client's internal interface: other routes, and other fields of the answers above); the content checks' rule ids, their severities and what they find (rules may be added or changed in a minor release; the fields of a finding stay); the wording of `/mcp`'s instructions and tool descriptions; the shape and text of log records. Agents use `/mcp`, scripts use the CLIs; for automation use `login-link`, not log parsing.
+
+What 2.x promised (the same list for its four tools, without the skill parts and the client CLI) holds for the 2.x line, which keeps receiving security fixes (see [Image tags](#image-tags)).
 
 ## Image tags
 
-`ghcr.io/ai-pipes/mcp-registry` is published for tagged releases only, and only after the release workflow has tested the image. `2.0.1` is exactly that release; `2.0` and `2` point to the latest release of their line and `latest` to the latest release overall. The workflow sets them from the tag that was pushed last, not from the highest version. 1.x is unsupported, and neither an upgrade from it nor a return to it is supported; `1`, `1.0` and `1.0.1` stay on 1.0.1 and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2.0.1`.
+`ghcr.io/ai-pipes/mcp-registry` (and `ghcr.io/ai-pipes/mcp-registry-ee`) is published for tagged releases only, and only after the release workflow has tested the image. `3.0.0` is exactly that release; `3.0` and `3` point to the latest release of their line, and `latest` to the highest release overall: the workflow moves `latest` only when the pushed version is higher than every earlier release, so a later 2.x release never moves it.
+
+**The 2.x line.** From 3.0.0 on, 2.x receives security fixes from the maintenance branch `release/2.x` (tags `v2.6.3` and later) for six months after 3.0.0's release (the end date is in [SECURITY.md](SECURITY.md#supported-versions)). Such a release moves its exact tag, `2.6` and `2`, never `latest` or any 3.x tag. To stay on 2.x, use `:2` (or `:2.6`), not `latest`: the `quickstart.compose.yml` of a 2.x release already defaults to `:2`, so a quick start that keeps its 2.x compose file stays on 2.x; elsewhere set `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:2` (or the image of your Helm values or compose file). The quick start of 3.x defaults to `:3`. Plan the upgrade to 3.x before 2.x's fixes end.
+
+1.x is unsupported, and neither an upgrade from it nor a return to it is supported; `1`, `1.0` and `1.0.1` stay on 1.0.1 and receive no further releases (see [SECURITY.md](SECURITY.md)). To control when you upgrade, pin an exact tag, for example `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:3.0.0`.
 
 ## Supply chain
 
@@ -27,7 +44,7 @@ Not covered: the individual endpoints under `/oauth/` (see above), the rest of `
 - Every image is scanned with Grype before it is pushed; base images are pinned by digest, GitHub Actions by commit SHA, and downloaded files (ONNX Runtime, the embedding model) by SHA-256.
 - The parsers of untrusted input (the `/mcp` JSON-RPC handler, MCP OAuth's redirect addresses, the licence key) are fuzzed every night.
 - The [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/ai-pipes/mcp-registry) is published weekly.
-- Each release's GitHub page carries its changelog and the verification commands, but no binaries: what is signed is the images and the chart, not files attached to the release.
+- Each release's GitHub page carries its changelog, the verification commands and, from 3.0.0, the client CLI: one static binary per platform (`skills-registry-<os>-<arch>`), `SHA256SUMS` and `NOTICES`. The binaries are not signed with cosign; each carries a GitHub build provenance attestation, checked with `gh attestation verify skills-registry-<os>-<arch> -R ai-pipes/mcp-registry` (for example `skills-registry-linux-amd64`), which proves the file was built by this repository's release workflow.
 - How vulnerabilities are reported and handled: [SECURITY.md](SECURITY.md).
 
 ## Verifying the image
@@ -43,12 +60,12 @@ Before the image is pushed, both architectures are scanned with [Grype](https://
 Check a tag (or a digest) with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.x and the [GitHub CLI](https://cli.github.com). The release workflow signs with cosign 3, which stores the signature as a Sigstore bundle attached to the image (an OCI referrer), not under the `sha256-<digest>.sig` tag older versions look for: cosign 2.x answers `no signatures found` unless it is given `--new-bundle-format` (checked with 2.6). The same holds for the chart's signature.
 
 ```bash
-cosign verify ghcr.io/ai-pipes/mcp-registry:2.3.0 \
+cosign verify ghcr.io/ai-pipes/mcp-registry:3.0.0 \
   --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:2.3.0 -R ai-pipes/mcp-registry
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:2.3.0 -R ai-pipes/mcp-registry \
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:3.0.0 -R ai-pipes/mcp-registry
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry:3.0.0 -R ai-pipes/mcp-registry \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
@@ -57,12 +74,12 @@ The first command proves the image was signed by this repository's release workf
 The enterprise image (from 2.6.0) is signed and attested by the same workflow run, so it is checked with the same identity and repository; only the image name differs:
 
 ```bash
-cosign verify ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 \
+cosign verify ghcr.io/ai-pipes/mcp-registry-ee:3.0.0 \
   --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry
-gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:2.6.0 -R ai-pipes/mcp-registry \
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:3.0.0 -R ai-pipes/mcp-registry
+gh attestation verify oci://ghcr.io/ai-pipes/mcp-registry-ee:3.0.0 -R ai-pipes/mcp-registry \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
@@ -117,6 +134,8 @@ With the quick start, add `-p mcp-registry` and your `--env-file`, and download 
 ## From the npm `@isqanderm/skills-registry` CLI
 
 From 3.0.0 the client CLI is `skills-registry`, a single static binary attached to each GitHub Release (README, section "Client CLI"). It replaces the npm package `@isqanderm/skills-registry`: uninstall that (`npm uninstall -g @isqanderm/skills-registry`) and put the binary on your `PATH` under the same name.
+
+**Which CLI for which server.** The `skills-registry` binary needs mcp-registry 3.0.0 or later: it uses the artifact REST API, which 2.x does not have. A separate skills-registry server keeps needing the npm CLI, which it was built for; switch to the binary when you move to mcp-registry (see "From the skills-registry server"). Any 3.x binary works with any 3.x server (see [What stays stable within 3.x](#what-stays-stable-within-3x)).
 
 - **Same commands, options, environment variables and exit codes**: `login`, `logout`, `list`, `search`, `import`, `update`, `install`, `uninstall` and `subagent list|install|update|uninstall`; `SKILLS_REGISTRY_URL`, `SKILLS_REGISTRY_TOKEN`, `GITHUB_TOKEN`, `GITHUB_API_URL`.
 - **Same files, read and written unchanged**: the login in `~/.config/skills-registry/config.json`, the marker `.agents/skills/<slug>/.skills-registry.json` of every installed skill and `.claude/agents/.skills-registry.json` for subagents. Existing installs keep working: `install`, `uninstall` and `subagent update` recognise what the npm CLI installed.
@@ -201,6 +220,8 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 ## Going back
 
 **From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.
+
+**From 3.0.0.** 3.0.0 adds the migrations `0026_artifacts.sql`, `0027_search_sources.sql`, `0028_artifacts_imported_authors.sql` and `0029_search_gin_pending.sql` (skills, subagents and their folders, the search sources, the author names imported from skills-registry, the full-text index without a pending list): once it has started on a database, 2.6.x refuses it with the newer-database fatal below, and so does every later 2.x maintenance release. Going back to 2.x means restoring the dump taken before the upgrade, as below; skills and subagents written since are lost with it.
 
 **From 2.6.0.** 2.6.0 adds the migrations `0020_replicas.sql` to `0025_upstream_list_changed.sql` (the leader lease and the shared failure limits of several replicas, the directory columns, the upstream's protocol version, the new call outcomes, client metadata documents, tool-list change notifications): once it has started on a database, 2.4.0 refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
 

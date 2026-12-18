@@ -32,7 +32,7 @@ const (
 	EmbedLanePassage = "passage"
 )
 
-// The values of LimiterHit's label. They are stable within 2.x (the metric names and labels are
+// The values of LimiterHit's label. They are stable within 3.x (the metric names and labels are
 // part of the stable surface): add new ones, never rename.
 const (
 	// LimiterTokenAuth: failed sk_ checks per client address on /mcp.

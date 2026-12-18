@@ -13,7 +13,7 @@ import (
 )
 
 // TestMetricNamesAreStable pins the names and label names of the mcp_registry_* metrics (stable
-// surface within 2.x): after one call of each kernel.Metrics method the registry holds exactly
+// surface within 3.x): after one call of each kernel.Metrics method the registry holds exactly
 // these, with exactly these labels.
 func TestMetricNamesAreStable(t *testing.T) {
 	r, m := New("1.2.3", nil)

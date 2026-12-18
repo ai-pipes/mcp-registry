@@ -1,6 +1,6 @@
 // Package metrics is the Prometheus side of kernel.Metrics and the `/metrics` handler served on
 // METRICS_PORT. It is the only package that imports the Prometheus client (prometheus-outside-metrics:
-// go-arch-lint and depguard). The metric names and their labels are stable within 2.x: add new
+// go-arch-lint and depguard). The metric names and their labels are stable within 3.x: add new
 // ones, never rename.
 //
 // Labels carry only enumerated values (outcome, kind, limiter, state) and the slug of a server
@@ -20,7 +20,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
-// The metric names (stable surface within 2.x).
+// The metric names (stable surface within 3.x).
 const (
 	NameCalls                = "mcp_registry_calls_total"
 	NameCallDuration         = "mcp_registry_call_duration_seconds"

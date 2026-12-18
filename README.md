@@ -22,7 +22,7 @@ Without a gateway, every agent on every laptop carries its own list of MCP serve
 - **One endpoint, seven tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool` for the upstream servers, and `search_skills`, `list_folders` and `get_skill` for the skills your team keeps in the gateway. It finds what it needs with a hybrid full-text and vector search, so its context stays small however many servers and skills you add.
 - **Every call as the person.** Each person connects their own account to each service (OAuth with automatic token refresh, or a personal access token). A shared server secret is possible too and never leaves the gateway.
 - **Access from your identity provider.** Sign in with any OIDC provider, or with one-time links when there is none. Servers are visible to groups or named people, with per-person daily limits, a call log and an audit log.
-- **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 2.x.
+- **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 3.x.
 
 ## How it works
 
@@ -212,7 +212,7 @@ chmod +x skills-registry-linux-amd64 && mv skills-registry-linux-amd64 ~/.local/
 skills-registry --version
 ```
 
-The binaries are not signed; the checksums come from the same release. On macOS, a binary downloaded with a browser is quarantined by Gatekeeper and refused as from an unidentified developer: after checking it, run `xattr -d com.apple.quarantine ~/.local/bin/skills-registry` (a download with `curl -LO` is not quarantined).
+The binaries are not signed with cosign, and the checksums come from the same release; each binary carries a GitHub build provenance attestation, which proves it was built by this repository's release workflow: `gh attestation verify skills-registry-linux-amd64 -R ai-pipes/mcp-registry`. On macOS, a binary downloaded with a browser is quarantined by Gatekeeper and refused as from an unidentified developer: after checking it, run `xattr -d com.apple.quarantine ~/.local/bin/skills-registry` (a download with `curl -LO` is not quarantined).
 
 **Log in.** Create a token on the **Tokens** page, then run `skills-registry login <PUBLIC_URL>` and paste it (it is read without echo; on a pipe, from stdin). The CLI checks it against the server and saves the URL and the token. `logout` forgets them.
 
@@ -254,14 +254,14 @@ In a folder that requires review, `import` and `update` submit the version for r
 - Strict CSP web UI (`default-src 'self'`, no inline scripts or styles).
 - Both eras of MCP: the classic revisions and the stateless `2026-07-28`, towards agents and towards upstream servers, detected per server ([MCP.md](MCP.md)).
 - Several replicas on one database, `/readyz` and `/livez` probes, Prometheus metrics, a Helm chart ([OPERATIONS.md](OPERATIONS.md)).
-- Signed multi-architecture images (cosign, SBOM, build provenance) and a written list of what stays stable within 2.x ([UPGRADING.md](UPGRADING.md)).
+- Signed multi-architecture images (cosign, SBOM, build provenance) and a written list of what stays stable within 3.x ([UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x)).
 - Enterprise image: SCIM provisioning from Entra ID or Okta and a tamper-evident audit export to a webhook, syslog or stdout ([ee/README.md](ee/README.md)).
 
 ## Production setup
 
 This is the permanent installation: your own `.env`, a TLS-terminating reverse proxy and, if you want, your own OIDC provider. Plan upgrades with [Versioning and upgrades](UPGRADING.md#versioning-and-upgrades), and read [SECURITY.md](SECURITY.md) before exposing the gateway beyond localhost. The `quickstart.compose.yml` file can also be saved and kept as a permanent installation; see its header comment and [SECURITY.md](SECURITY.md#quick-start-compose-file).
 
-Requirements: Docker with Compose, and (for anything beyond localhost) a TLS-terminating reverse proxy in front of the gateway.
+Requirements: Docker with Compose, and (for anything beyond localhost) a TLS-terminating reverse proxy in front of the gateway. Let the proxy pass request bodies of at least 12 MiB: skill uploads to `/api/artifacts` may be up to 11 MiB, and `/mcp` takes up to `MCP_MAX_BODY_BYTES` (10 MiB). nginx refuses more than 1 MiB by default (`client_max_body_size 12m;`).
 
 ```sh
 git clone https://github.com/ai-pipes/mcp-registry.git && cd mcp-registry
@@ -306,17 +306,17 @@ If you add mounts of your own to the app (for example a file to read with `creat
 
 ## Documentation
 
-| Where                                                      | What                                                                                                                                        |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [CONFIGURATION.md](CONFIGURATION.md)                       | Every environment variable, OIDC setup, adding upstream servers (Gitea, YouTrack, a shared key)                                             |
-| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, the CLI, keys and the audit log |
-| [MCP.md](MCP.md)                                           | Sign-in from MCP clients through OAuth, MCP protocol versions towards agents and upstream servers                                           |
-| [UPGRADING.md](UPGRADING.md)                               | What stays stable within 2.x, image tags, verifying the image, upgrading and going back                                                     |
-| [Helm chart](deploy/helm/mcp-registry/README.md)           | Kubernetes: installation, the Secret, values                                                                                                |
-| [Enterprise edition](ee/README.md)                         | Licence key, SCIM provisioning (Entra ID, Okta), audit export                                                                               |
-| [SECURITY.md](SECURITY.md)                                 | Security model, what the gateway guarantees, reporting a vulnerability                                                                      |
-| [CHANGELOG.md](CHANGELOG.md)                               | Changes per release                                                                                                                         |
-| [CONTRIBUTING.md](CONTRIBUTING.md), [CLAUDE.md](CLAUDE.md) | Development: architecture, rules, tests, the compatibility suite                                                                            |
+| Where                                                      | What                                                                                                                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [CONFIGURATION.md](CONFIGURATION.md)                       | Every environment variable, OIDC setup, adding upstream servers (Gitea, YouTrack, a shared key)                                                          |
+| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, the CLI, keys and the audit log              |
+| [MCP.md](MCP.md)                                           | Sign-in from MCP clients through OAuth, MCP protocol versions towards agents and upstream servers, skills at `/mcp` (tools and the MCP Skills Extension) |
+| [UPGRADING.md](UPGRADING.md)                               | What stays stable within 3.x, image tags, verifying the image, upgrading and going back                                                                  |
+| [Helm chart](deploy/helm/mcp-registry/README.md)           | Kubernetes: installation, the Secret, values                                                                                                             |
+| [Enterprise edition](ee/README.md)                         | Licence key, SCIM provisioning (Entra ID, Okta), audit export                                                                                            |
+| [SECURITY.md](SECURITY.md)                                 | Security model, what the gateway guarantees, reporting a vulnerability                                                                                   |
+| [CHANGELOG.md](CHANGELOG.md)                               | Changes per release                                                                                                                                      |
+| [CONTRIBUTING.md](CONTRIBUTING.md), [CLAUDE.md](CLAUDE.md) | Development: architecture, rules, tests, the compatibility suite                                                                                         |
 
 ## Troubleshooting
 

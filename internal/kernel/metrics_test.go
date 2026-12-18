@@ -37,7 +37,7 @@ func TestMetricsOrFallsBackToNoMetrics(t *testing.T) {
 	}
 }
 
-// The limiter label values are stable surface within 2.x.
+// The limiter label values are stable surface within 3.x.
 func TestLimiterLabelsAreStable(t *testing.T) {
 	got := []string{
 		kernel.LimiterTokenAuth, kernel.LimiterLinkLogin, kernel.LimiterCallbackAudit, kernel.LimiterConcurrency, kernel.LimiterQuota,
