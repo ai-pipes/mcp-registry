@@ -155,6 +155,10 @@ components:
   # depends on ee/** (core-imports-ee). ee-migrations is the edition's migration set.
   ee-platform:
     in: ee/platform/**
+  # Test support, not a layer: licence keys signed with the test pair of ee/platform/license, for
+  # the tests of enterprise layers. It imports nothing of the project.
+  ee-licensetest:
+    in: ee/platform/license/licensetest
   ee-migrations:
     in: ee/migrations
   # The enterprise modules, ee/modules/<m>/{domain,app,infra,http} plus its root: the core's layer
@@ -326,6 +330,9 @@ deps:
   ee-platform:
     anyProjectDeps: true
     anyVendorDeps: true
+  ee-licensetest:
+    mayDependOn:
+      - ee-licensetest
   # The composition may depend on every component of the core, and on nothing of ee/**
   # (core-imports-ee): the list is explicit for that reason.
   platform:
@@ -835,6 +842,8 @@ deps:
       - ee-codemode-infra
       - ee-codemode-domain
       - ee-codemode-root
+      # Only its integration tests sign licence keys for the code runner.
+      - ee-licensetest
     # The JSON Schema library checks contract.schema.json against domain.ParsePack (and, later,
     # validates tool answers). No other enterprise layer may use it.
     canUse:

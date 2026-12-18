@@ -14,20 +14,24 @@ package runner
 // and dials runners through it (an HTTP CONNECT tunnel under Config.HTTP's transport). That works
 // the same on Linux and on macOS, where Docker Desktop reaches neither container addresses nor the
 // network's DNS from the host, and it keeps the runners on a network with no way out.
+//
+// Every container and network of these tests carries the label mcp-registry.test=code-runner and is
+// removed when its test ends. A run that was killed (Ctrl-C twice, a timeout) can leave some
+// behind; remove them, containers first, with:
+//
+//	docker rm -f $(docker ps -aq --filter label=mcp-registry.test=code-runner); docker network rm $(docker network ls -q --filter label=mcp-registry.test=code-runner)
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519" //nolint:depguard // signs the test licences the runner checks; tests only
-	"crypto/rand"    //nolint:depguard // run ids; tests only
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,8 +40,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/ee/platform/license/licensetest"
 )
 
 const (
@@ -286,8 +293,9 @@ func percentile(ds []time.Duration, p int) time.Duration {
 type fixture struct {
 	name  string // prefix of its containers and networks
 	label []string
-	relay string // the relay's address on the host's loopback
-	http  *http.Client
+	relay string       // the relay's address on the host's loopback
+	http  *http.Client // to the internal network, through the relay
+	plain *http.Client // to the relay itself
 }
 
 // runner is a runner container.
@@ -369,6 +377,7 @@ func newFixture(t *testing.T, what string) *fixture {
 	}
 	f.relay = strings.TrimSpace(strings.Split(out, "\n")[0])
 	f.http = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: f.dial}}
+	f.plain = &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if _, err := f.lookup("localhost"); err == nil {
@@ -521,7 +530,7 @@ func (f *fixture) dial(ctx context.Context, network, addr string) (net.Conn, err
 
 // lookup asks the relay for the addresses of host on the internal network.
 func (f *fixture) lookup(host string) ([]string, error) {
-	resp, err := http.Get("http://" + f.relay + "/lookup?host=" + host) //nolint:gosec,noctx // G107: the test's own relay
+	resp, err := f.plain.Get("http://" + f.relay + "/lookup?host=" + url.QueryEscape(host))
 	if err != nil {
 		return nil, err
 	}
@@ -590,29 +599,14 @@ func tunnel(w http.ResponseWriter, r *http.Request) {
 }
 
 // licenceKey is a licence key with code_mode, valid for a year, signed by the test pair of
-// ee/platform/license as the issuing tool signs.
+// ee/platform/license.
 func licenceKey(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(repoRoot + "/ee/platform/license/testdata/test-seed.b64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		t.Fatalf("test seed: %d bytes (%v)", len(seed), err)
-	}
-	now := time.Now().UTC()
-	claims, err := json.Marshal(map[string]any{
-		"v": 1, "kid": "test", "customer": "Integration", "seats": 5, "features": []string{"code_mode"},
-		"iat": now.Add(-24 * time.Hour).Format(time.RFC3339), "exp": now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
-		"trial": false,
+	now := time.Now()
+	return licensetest.Sign(t, licensetest.Claims{
+		Customer: "Integration", Seats: 5, Features: []string{"code_mode"},
+		IssuedAt: now.Add(-24 * time.Hour), ExpiresAt: now.Add(365 * 24 * time.Hour),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	signed := "mrl1." + base64.RawURLEncoding.EncodeToString(claims)
-	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(signed))
-	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 // startMessage is a start of code with a fresh run id.
@@ -623,12 +617,16 @@ func startMessage(code, stubs string, functions []string, limits Limits) StartRu
 	return StartRun{Protocol: 1, RunID: newRunID(), Script: code, Stubs: stubs, Functions: functions, Limits: limits}
 }
 
+var (
+	runSeq   atomic.Int64
+	runEpoch = time.Now().UnixNano()
+)
+
+// newRunID is a run id unique to this process and its start: the pid, the start time and a
+// counter, in the shape of a UUID.
 func newRunID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+	return fmt.Sprintf("%08x-%04x-4000-8000-%012x", os.Getpid()&0xffffffff, runEpoch>>16&0xffff,
+		(runEpoch<<16+runSeq.Add(1))&(1<<48-1))
 }
 
 // docker runs the docker CLI with env added to this process's environment and returns its output.
