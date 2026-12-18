@@ -39,6 +39,9 @@ type target struct {
 	path    string // the path of base
 	literal bool
 	addrs   []string // the last good addresses; guarded by Client.mu
+	// dropped are the addresses the last lookup gave that http may not use, logged once while they
+	// stay in the answers. Used by the one lookup of t in progress only.
+	dropped map[string]bool
 }
 
 // endpoint is one runner: one address of one target. Requests go to the target's URL, so the Host
@@ -110,21 +113,27 @@ func parseTarget(raw string) (*target, error) {
 }
 
 // usable is the sorted set of addrs that t may use: addresses only, and for http only those
-// kernel.PlainTextAllowed takes. The others are dropped and logged, never dialled. It is nil when
-// none is left, so the name keeps its last set.
+// kernel.PlainTextAllowed takes. The others are dropped, never dialled; a public address is logged
+// when it first appears, not on every lookup. It is nil when none is left, so the name keeps its
+// last set.
 func (c *Client) usable(t *target, addrs []string) []string {
 	var ok []string
+	dropped := map[string]bool{}
 	for _, a := range addrs {
 		ip, err := netip.ParseAddr(a)
 		switch {
 		case err != nil:
 			c.log.Warn("codemode: code runner lookup gave a non-address", "host", t.name)
 		case t.scheme == "http" && !kernel.PlainTextAllowed(ip):
-			c.log.Warn("codemode: code runner address dropped: http needs a private address, use https", "host", t.name, "address", a)
+			dropped[a] = true
+			if !t.dropped[a] {
+				c.log.Warn("codemode: code runner address dropped: http needs a private address, use https", "host", t.name, "address", a)
+			}
 		default:
 			ok = append(ok, a)
 		}
 	}
+	t.dropped = dropped
 	if len(ok) == 0 {
 		return nil
 	}

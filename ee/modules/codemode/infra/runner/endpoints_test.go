@@ -3,10 +3,12 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -467,5 +469,40 @@ func TestIdleConnectionsPerRunner(t *testing.T) {
 				t.Fatalf("MaxIdleConnsPerHost %d, below the configured %d", tr.MaxIdleConnsPerHost, base.MaxIdleConnsPerHost)
 			}
 		})
+	}
+}
+
+// A public address under an http name is logged once, not on every lookup; again only after it was
+// gone from an answer and came back.
+func TestDroppedAddressLoggedOnce(t *testing.T) {
+	private := newStub(0, 2)
+	f, r := newFleet(), newResolver()
+	f.serve(t, "10.0.0.1:8080", private)
+	r.set("runners", "8.8.8.8", "10.0.0.1")
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	newClient(t, Config{
+		URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Refresh: 5 * time.Millisecond,
+		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w: &logs, mu: &logMu}, nil)),
+	})
+	dropped := func() int {
+		logMu.Lock()
+		defer logMu.Unlock()
+		return strings.Count(logs.String(), "address=8.8.8.8")
+	}
+	lookups := func(n int) {
+		before := r.lookups()
+		eventually(t, "more lookups", func() bool { return r.lookups() >= before+n })
+	}
+	lookups(5)
+	if n := dropped(); n != 1 {
+		t.Fatalf("logged %d times", n)
+	}
+	r.set("runners", "10.0.0.1")
+	lookups(2)
+	r.set("runners", "8.8.8.8", "10.0.0.1")
+	lookups(5)
+	if n := dropped(); n != 2 {
+		t.Fatalf("logged %d times after it came back", n)
 	}
 }
