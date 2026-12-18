@@ -50,11 +50,24 @@ func pinProblems(name, content, version string) []string {
 			problems = append(problems, "scripts/install.sh has no RELEASE="+version)
 		}
 	}
+	// The client CLI's installers install the newest release of their major: they carry the major
+	// of VERSION (the release they come from), never an older one.
+	major, _, _ := strings.Cut(version, ".")
+	if name == "scripts/install-cli.sh" {
+		if m := regexp.MustCompile(`(?m)^MAJOR=(\S*)$`).FindStringSubmatch(content); m == nil || m[1] != major {
+			problems = append(problems, "scripts/install-cli.sh has no MAJOR="+major+" (the major of VERSION "+version+")")
+		}
+	}
+	if name == "scripts/install-cli.ps1" {
+		if m := regexp.MustCompile(`(?m)^\$Major = '([^']*)'\r?$`).FindStringSubmatch(content); m == nil || m[1] != major {
+			problems = append(problems, "scripts/install-cli.ps1 has no $Major = '"+major+"' (the major of VERSION "+version+")")
+		}
+	}
 	return problems
 }
 
-// The documented install commands (the quick start, the installer and the prompt for an AI agent)
-// download files of one release by tag: every place pins the tag of the VERSION file, so a release
+// The documented install commands (the quick start, the installer, the prompt for an AI agent and
+// the client CLI's installers in README.md and UPGRADING.md) download files of one release by tag: every place pins the tag of the VERSION file, so a release
 // cannot ship a README that installs the previous one (CONTRIBUTING.md, "Releasing", step 3); the
 // quick start's default image is the moving tag of VERSION's major (step 4).
 func TestTheInstallCommandsPinTheRelease(t *testing.T) {
@@ -63,7 +76,7 @@ func TestTheInstallCommandsPinTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := strings.TrimSpace(string(raw))
-	for _, name := range []string{"README.md", "AGENTS.md", "quickstart.compose.yml", "scripts/install.sh"} {
+	for _, name := range []string{"README.md", "AGENTS.md", "UPGRADING.md", "quickstart.compose.yml", "scripts/install.sh", "scripts/install-cli.sh", "scripts/install-cli.ps1"} {
 		content, err := os.ReadFile("../" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -89,6 +102,25 @@ func TestPinProblemsCatchesAStalePin(t *testing.T) {
 	ok := "RELEASE=2.6.2\ncurl https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/x\n"
 	if got := pinProblems("scripts/install.sh", ok, "2.6.2"); len(got) != 0 {
 		t.Errorf("current pins: %v, want none", got)
+	}
+	pinned := "# curl https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install-cli.sh | sh\n"
+	if got := pinProblems("scripts/install-cli.sh", pinned+"MAJOR=3\n", "3.1.0"); len(got) != 0 {
+		t.Errorf("the CLI installer of the current major: %v, want none", got)
+	}
+	if got := pinProblems("scripts/install-cli.sh", pinned+"MAJOR=2\n", "3.1.0"); len(got) != 1 {
+		t.Errorf("the CLI installer of the previous major: %v, want one problem", got)
+	}
+	if got := pinProblems("scripts/install-cli.sh", "MAJOR=3\n", "3.1.0"); len(got) != 1 {
+		t.Errorf("the CLI installer without a pinned URL: %v, want one problem", got)
+	}
+	if got := pinProblems("scripts/install-cli.ps1", pinned+"$Major = '3'\r\n", "3.1.0"); len(got) != 0 {
+		t.Errorf("the Windows CLI installer of the current major: %v, want none", got)
+	}
+	if got := pinProblems("scripts/install-cli.ps1", pinned+"$Major = '2'\n", "3.1.0"); len(got) != 1 {
+		t.Errorf("the Windows CLI installer of the previous major: %v, want one problem", got)
+	}
+	if got := pinProblems("scripts/install-cli.ps1", strings.ReplaceAll(pinned, "v3.1.0", "v3.0.0")+"$Major = '3'\n", "3.1.0"); len(got) != 1 {
+		t.Errorf("the Windows CLI installer with a stale URL: %v, want one problem", got)
 	}
 }
 

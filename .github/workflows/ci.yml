@@ -2,8 +2,9 @@
 # web build: pnpm verify; pnpm audit; the JSON Schemas the suite derives from the zod contracts).
 # The server (Go): go (make go-verify: lint, architecture rules, the coverage gate, vet, unit and
 # integration tests on Testcontainers), security (make go-vuln and make workflow-audit), go-onnx (the local embedder behind the build tag onnx, both
-# architectures). The image built from this tree (the Dockerfile's default target, the image a release
-# ships): smoke (the docker compose box end to end), quickstart (quickstart.compose.yml from stdin),
+# architectures), install-cli (the client CLI's installers on Linux, macOS and Windows). The image
+# built from this tree (the Dockerfile's default target, the image a release ships): smoke (the
+# docker compose box end to end), quickstart (quickstart.compose.yml from stdin; install.sh),
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
 # e2e-browsers.yml), compat (the black-box suite with every decided deviation and the upgrade from
 # the reference, both architectures), compat-ee (the same suite against the enterprise image, make
@@ -19,6 +20,7 @@
 #   make workflow-audit go-vuln
 #   bash scripts/smoke.sh
 #   bash scripts/quickstart-smoke.sh
+#   bash scripts/install-cli-smoke.sh   (Windows: bash scripts/cli-dist.sh && pwsh -File scripts/install-cli-smoke.ps1)
 #   pnpm exec playwright install --with-deps chromium && bash scripts/e2e-image.sh
 #   make compat-reference compat-image compat-image-ee && make compat
 #   make compat-image-ee && make compat-ee
@@ -81,6 +83,43 @@ jobs:
           persist-credentials: false
       - run: bash scripts/quickstart-smoke.sh
       - run: bash scripts/install-smoke.sh
+
+  # The client CLI's installers against the release assets built from this tree, behind a fake
+  # release list (SKILLS_REGISTRY_CLI_BASE_URL; nothing is downloaded from a release): on Linux and
+  # macOS scripts/install-cli.sh (scripts/install-cli-smoke.sh runs make cli-dist), on Windows
+  # scripts/install-cli.ps1 under PowerShell 7 and Windows PowerShell 5.1 (scripts/cli-dist.sh, then
+  # scripts/install-cli-smoke.ps1, which puts the user PATH back afterwards).
+  install-cli:
+    name: install-cli (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      # The scripts run under bash: no CRLF in the checkout.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No module cache (cache: false): nothing another run wrote reaches the binaries under test.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: runner.os != 'Windows'
+        run: bash scripts/install-cli-smoke.sh
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: bash scripts/cli-dist.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-cli-smoke.ps1
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/install-cli-smoke.ps1
 
   e2e:
     needs: verify
