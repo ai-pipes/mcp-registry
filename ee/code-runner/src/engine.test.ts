@@ -296,6 +296,90 @@ describe('results as JSON', () => {
   });
 });
 
+// A list of one 1 MB string n times: 1 MB in the sandbox, n MB as JSON.
+const big = (n: number) => `a = ["a" * 1000000] * ${n}\n`;
+
+// Runs a script that must end at once, without building its whole value in the runner.
+async function bounded(code: string, opts?: Parameters<typeof message>[1]): Promise<Step> {
+  const rss = process.memoryUsage().rss;
+  const t0 = Date.now();
+  const step = await run(code, opts);
+  expect(Date.now() - t0).toBeLessThan(2000);
+  // Unbounded, the 1 MB string 200 times took 719 MB; 600 times did not fit at all.
+  expect(process.memoryUsage().rss - rss).toBeLessThan(256 << 20);
+  return step;
+}
+
+describe('values too large to convert', () => {
+  const o = { stubs: loose, functions: ['anything'] };
+  const doubled = 'a = [1]\nfor _ in range(60):\n    a = [a, a]\n';
+
+  it.each([
+    ['a shared list doubled 60 times', doubled],
+    ['one 1 MB string 200 times', big(200)],
+    ['one 1 MB string 600 times', big(600)],
+  ])('as the result: %s', async (_name, code) => {
+    expect(await bounded(`${code}result = a`)).toMatchObject({
+      type: 'failed',
+      kind: 'limit',
+      limit: 'result_size',
+    });
+  });
+
+  it.each([
+    ['a shared list doubled 60 times', doubled],
+    ['one 1 MB string 200 times', big(200)],
+    ['one 1 MB string 600 times', big(600)],
+  ])('as an argument: %s', async (_name, code) => {
+    const script = `${code}try:\n    anything(x=a)\n    result = "sent"\nexcept TypeError as e:\n    result = str(e)`;
+    expect(await bounded(script, o)).toEqual({
+      type: 'done',
+      result: 'arguments of anything are larger than 2 MiB',
+    });
+  });
+
+  it('arguments up to 2 MiB go to the host', async () => {
+    const x = await engine.start(message('result = anything(x="a" * 2000000)', o));
+    expect(x.first).toMatchObject({ type: 'call', seq: 1 });
+    await x.cancel();
+  });
+});
+
+describe('tool answers', () => {
+  const loosely = { stubs: loose, functions: ['anything'] };
+  // Objects shaped as Monty's markers of Python values.
+  const markerKey = '__monty_type__';
+  const markers: [string, Record<string, string>][] = [
+    ['Exception', { excType: 'ValueError', message: 'm' }],
+    ['BuiltinFunction', { name: 'len' }],
+    ['NoSuchMarker', {}],
+  ];
+
+  it.each(markers)('an object marked %s stays a dict', async (name, fields) => {
+    const marker = { [markerKey]: name, ...fields };
+    const code = [
+      'x = anything()',
+      'y = x[0]["inner"]',
+      'result = [type(x[0]) is dict, x[0]["__monty_type__"], type(y) is dict, y["__monty_type__"]]',
+    ].join('\n');
+    const x = await engine.start(message(code, loosely));
+    expect(await x.resume(1, { ok: true, value: [{ ...marker, inner: marker }] })).toEqual({
+      type: 'done',
+      result: [true, name, true, name],
+    });
+  });
+
+  it.each(markers)('a top-level object marked %s stays a dict', async (name, fields) => {
+    const marker = { [markerKey]: name, ...fields };
+    const code = 'x = anything()\nresult = [type(x) is dict, x["__monty_type__"]]';
+    const x = await engine.start(message(code, loosely));
+    expect(await x.resume(1, { ok: true, value: marker })).toEqual({
+      type: 'done',
+      result: [true, name],
+    });
+  });
+});
+
 describe('workers', () => {
   it('cancel twice is fine and frees the worker', async () => {
     const one = await Engine.create({ workers: 1 });

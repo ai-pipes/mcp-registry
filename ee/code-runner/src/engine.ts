@@ -36,6 +36,8 @@ const maxMessage = 2000;
 const maxSuspensions = 1000;
 // Deeper values are refused as not JSON, as the gateway refuses deeper tool answers (design 9).
 const maxDepth = 512;
+// Call arguments, as serialized JSON, may take up to this.
+const maxArgumentBytes = 2 << 20;
 const noResult = 'The script must assign its answer to result.';
 const stopped = "The script's process stopped.";
 
@@ -138,7 +140,15 @@ class Run implements Execution {
     this.#pending = undefined;
     if (outcome.ok) {
       this.#toolError = undefined;
-      return this.#advance(() => call.resume(outcome.value));
+      return this.#advance(() => {
+        let value: unknown;
+        try {
+          value = toMonty(outcome.value, 0);
+        } catch {
+          return call.resumeError(new Error(`the answer is nested deeper than ${maxDepth} levels`));
+        }
+        return call.resume(value);
+      });
     }
     this.#toolError = outcome.message;
     // A plain Error is raised in the script as RuntimeError(message): see engine.test.ts.
@@ -155,17 +165,19 @@ class Run implements Execution {
   }
 
   // Goes on from next until the script needs the host or ends.
+  // Every error ends the run as a failed step, and the worker is freed.
   async #advance(next: () => Promise<Snapshot>): Promise<Step> {
+    let step: Step;
     try {
       return await this.#drive(await next());
     } catch (e) {
-      const step = this.#failure(e);
-      if (step === undefined) {
-        await this.cancel();
-        throw e;
+      try {
+        step = this.#failure(e) ?? failed('runtime', stopped);
+      } catch {
+        step = failed('runtime', stopped);
       }
-      return this.#end(step);
     }
+    return this.#end(step);
   }
 
   // Answers what only the engine may answer and stops at a host call or at the end. Monty's
@@ -197,7 +209,11 @@ class Run implements Execution {
   }
 
   async #end(step: Step): Promise<Step> {
-    await this.cancel();
+    try {
+      await this.cancel();
+    } catch {
+      // The session is closed or lost either way, and its worker goes back to the pool.
+    }
     return step;
   }
 
@@ -207,13 +223,24 @@ class Run implements Execution {
     if (snap.args.length > 0) {
       return `${name}() takes keyword arguments only`;
     }
+    const tooLarge = `arguments of ${name} are larger than 2 MiB`;
+    const budget = new JSONBudget(maxArgumentBytes);
     const args: [string, JSONValue][] = [];
-    for (const [k, v] of Object.entries(snap.kwargs)) {
-      const j = toJSON(v, 0);
-      if ('notJSON' in j) {
-        return `${name}() argument ${k} is not JSON: ${j.notJSON}`;
+    let key = '';
+    try {
+      for (const [k, v] of Object.entries(snap.kwargs)) {
+        key = k;
+        budget.key(k);
+        args.push([k, budget.convert(v)]);
       }
-      args.push([k, j.json]);
+      if (jsonBytes(Object.fromEntries(args)) > maxArgumentBytes) {
+        return tooLarge;
+      }
+    } catch (e) {
+      if (e instanceof NotJSON) {
+        return `${name}() argument ${key} is not JSON: ${e.message}`;
+      }
+      return e instanceof TooLarge ? tooLarge : `arguments of ${name} cannot be sent as JSON`;
     }
     this.#seq++;
     return {
@@ -226,20 +253,21 @@ class Run implements Execution {
   }
 
   #result(output: unknown): Step {
-    const j = toJSON(output, 0);
-    if ('notJSON' in j) {
-      return failed('runtime', `result is not JSON: ${j.notJSON}`);
+    const tooLarge = failed(
+      'limit',
+      `result is more than ${this.#resultBytes} bytes of JSON`,
+      undefined,
+      'result_size',
+    );
+    try {
+      const json = new JSONBudget(this.#resultBytes).convert(output);
+      return jsonBytes(json) > this.#resultBytes ? tooLarge : { type: 'done', result: json };
+    } catch (e) {
+      if (e instanceof NotJSON) {
+        return failed('runtime', `result is not JSON: ${e.message}`);
+      }
+      return e instanceof TooLarge ? tooLarge : failed('runtime', 'result cannot be sent as JSON');
     }
-    const size = Buffer.byteLength(JSON.stringify(j.json));
-    if (size > this.#resultBytes) {
-      return failed(
-        'limit',
-        `result is ${size} bytes of JSON, more than ${this.#resultBytes}`,
-        undefined,
-        'result_size',
-      );
-    }
-    return { type: 'done', result: j.json };
   }
 
   // The failed step for an error of Monty, or undefined for any other error.
@@ -365,51 +393,107 @@ declare global {
   }
 }
 
-type Converted = { json: JSONValue } | { notJSON: string };
+class NotJSON extends Error {}
+class TooLarge extends Error {}
 
-// toJSON converts a value Monty returns to JSON, or names the Python type that has no JSON form.
-// A tuple arrives as an array; an integer past 2^53 is kept as raw JSON digits.
-function toJSON(v: unknown, depth: number): Converted {
-  if (v === null || typeof v === 'boolean' || typeof v === 'string') {
-    return { json: v };
+// JSONBudget converts values Monty returns to JSON and stops, by throwing TooLarge, as soon as
+// their JSON would take more than maxBytes. A value shared by several places counts at each of
+// them, as in the JSON text, so a small sandbox value that is large as JSON is never built.
+// The count is a lower bound (string lengths in UTF-16 units, no escapes); the caller measures
+// the JSON it gets, which is at most a few times maxBytes.
+class JSONBudget {
+  #left: number;
+
+  constructor(maxBytes: number) {
+    this.#left = maxBytes;
   }
-  if (typeof v === 'number') {
-    return Number.isFinite(v) ? { json: v } : { notJSON: 'float' };
+
+  key(k: string): void {
+    this.#spend(k.length + 4);
   }
-  if (typeof v === 'bigint') {
-    const n = Number(v);
-    return { json: Number.isSafeInteger(n) ? n : JSON.rawJSON(v.toString()) };
+
+  // A tuple becomes an array; an integer past 2^53 is kept as raw JSON digits. A value with no
+  // JSON form throws NotJSON with its Python type.
+  convert(v: unknown, depth = 0): JSONValue {
+    if (v === null) {
+      this.#spend(4);
+      return v;
+    }
+    if (typeof v === 'boolean') {
+      this.#spend(5);
+      return v;
+    }
+    if (typeof v === 'string') {
+      this.#spend(v.length + 2);
+      return v;
+    }
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) {
+        throw new NotJSON('float');
+      }
+      this.#spend(String(v).length);
+      return v;
+    }
+    if (typeof v === 'bigint') {
+      const digits = v.toString();
+      this.#spend(digits.length);
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : JSON.rawJSON(digits);
+    }
+    if (depth >= maxDepth) {
+      throw new NotJSON(`nested deeper than ${maxDepth} levels`);
+    }
+    if (Array.isArray(v)) {
+      this.#spend(2);
+      const out: JSONValue[] = [];
+      for (const e of v as unknown[]) {
+        this.#spend(1);
+        out.push(this.convert(e, depth + 1));
+      }
+      return out;
+    }
+    if (v instanceof Map) {
+      this.#spend(2);
+      const out: [string, JSONValue][] = [];
+      for (const [k, e] of v as Map<unknown, unknown>) {
+        if (typeof k !== 'string') {
+          throw new NotJSON(`dict with ${pythonType(k)} keys`);
+        }
+        this.key(k);
+        out.push([k, this.convert(e, depth + 1)]);
+      }
+      // fromEntries defines each key, so "__proto__" stays a key.
+      return Object.fromEntries(out);
+    }
+    throw new NotJSON(pythonType(v));
+  }
+
+  #spend(n: number): void {
+    this.#left -= n;
+    if (this.#left < 0) {
+      throw new TooLarge();
+    }
+  }
+}
+
+function jsonBytes(v: JSONValue): number {
+  return Buffer.byteLength(JSON.stringify(v));
+}
+
+// toMonty gives a tool answer to Monty with every JSON object as a Map: Monty reads a plain
+// object's __monty_type__ as a marker of a Python value, but takes a Map with string keys as a
+// dict, whatever its keys are. Deeper answers than maxDepth throw.
+function toMonty(v: JSONValue, depth: number): unknown {
+  if (v === null || typeof v !== 'object') {
+    return v;
   }
   if (depth >= maxDepth) {
-    return { notJSON: `nested deeper than ${maxDepth} levels` };
+    throw new RangeError(`nested deeper than ${maxDepth} levels`);
   }
   if (Array.isArray(v)) {
-    const out: JSONValue[] = [];
-    for (const e of v as unknown[]) {
-      const j = toJSON(e, depth + 1);
-      if ('notJSON' in j) {
-        return j;
-      }
-      out.push(j.json);
-    }
-    return { json: out };
+    return v.map((e) => toMonty(e, depth + 1));
   }
-  if (v instanceof Map) {
-    const out: [string, JSONValue][] = [];
-    for (const [k, e] of v as Map<unknown, unknown>) {
-      if (typeof k !== 'string') {
-        return { notJSON: `dict with ${pythonType(k)} keys` };
-      }
-      const j = toJSON(e, depth + 1);
-      if ('notJSON' in j) {
-        return j;
-      }
-      out.push([k, j.json]);
-    }
-    // fromEntries defines each key, so "__proto__" stays a key.
-    return { json: Object.fromEntries(out) };
-  }
-  return { notJSON: pythonType(v) };
+  return new Map(Object.entries(v).map(([k, e]) => [k, toMonty(e, depth + 1)]));
 }
 
 // The Monty markers for values with no JSON form, by Python type.
