@@ -353,16 +353,13 @@ func itoa(i int) string { return fmt.Sprintf("%02d", i) }
 
 func TestSchemaOutputAllowlist(t *testing.T) {
 	refused := map[string]string{
-		"contains":        `{"type":"array","contains":{"const":1}}`,
-		"propertyNames":   `{"type":"object","propertyNames":{"maxLength":3}}`,
-		"unknown":         `{"type":"string","x-vendor":1}`,
-		"dependencies":    `{"type":"object","dependencies":{"a":["b"]}}`,
-		"$id":             `{"type":"string","$id":"http://o.example/"}`,
-		"$anchor":         `{"type":"string","$anchor":"a"}`,
-		"draft-07":        `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
-		"unused $defs":    `{"type":"string","$defs":{"a":{"contains":{}}}}`,
-		"closed ap":       `{"type":"object","properties":{},"additionalProperties":{"contains":{}}}`,
-		"id rebase probe": `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
+		"contains":      `{"type":"array","contains":{"const":1}}`,
+		"propertyNames": `{"type":"object","propertyNames":{"maxLength":3}}`,
+		"unknown":       `{"type":"string","x-vendor":1}`,
+		"dependencies":  `{"type":"object","dependencies":{"a":["b"]}}`,
+		"$id":           `{"type":"string","$id":"http://o.example/"}`,
+		"$anchor":       `{"type":"string","$anchor":"a"}`,
+		"draft-07":      `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
 	}
 	for name, raw := range refused {
 		if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
@@ -385,11 +382,57 @@ func TestOutputSchemaDocument(t *testing.T) {
 		t.Fatal(issues)
 	}
 	got, _ := json.Marshal(doc)
-	want := `{"$defs":{"a":{"minimum":1,"type":"integer"}},"properties":{"pattern":{"type":"string"},"r":{"$ref":"#/$defs/a"}},"type":"object"}`
+	want := `{"$defs":{"d0":{"minimum":1,"type":"integer"}},"properties":{"pattern":{"type":"string"},"r":{"$ref":"#/$defs/d0"}},"type":"object"}`
 	if string(got) != want {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
 	if _, issues := OutputSchemaDocument([]byte(`{"contains":{}}`)); len(issues) == 0 {
 		t.Fatal("contains accepted")
+	}
+}
+
+// Positions the type walk does not visit are not in the document a validator compiles.
+func TestOutputSchemaDocumentOnlyVisited(t *testing.T) {
+	cases := map[string]string{
+		`{"type":"string","$defs":{"a":{"contains":{}}}}`:                                                   `{"type":"string"}`,
+		`{"type":"object","properties":{},"additionalProperties":{"contains":{}}}`:                          `{"properties":{},"type":"object"}`,
+		`{"items":{"contains":{}},"required":["a"],"properties":{"a":{"type":"string"}}}`:                   `{}`,
+		`{"type":"string","uniqueItems":true,"items":{"x":1}}`:                                              `{"type":"string"}`,
+		`{"properties":{"x":{"$id":"http://o/","$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`:       `{}`,
+		`{"type":"array","items":{"$ref":"#/definitions/a"},"definitions":{"a":{"type":"integer"},"b":{}}}`: `{"$defs":{"d0":{"type":"integer"}},"items":{"$ref":"#/$defs/d0"},"type":"array"}`,
+	}
+	for raw, want := range cases {
+		doc, issues := OutputSchemaDocument([]byte(raw))
+		if len(issues) != 0 {
+			t.Errorf("%s: %v", raw, issues)
+			continue
+		}
+		got, _ := json.Marshal(doc)
+		if string(got) != want {
+			t.Errorf("%s\n got %s\nwant %s", raw, got, want)
+		}
+	}
+	// A $ref must be exactly #/$defs/<name> or #/definitions/<name>.
+	for _, ref := range []string{"#/$defs/d/const", "#/$defs/d/enum/0", "#", "#/properties/x", "https://x/y", "#/$defs"} {
+		raw := `{"properties":{"x":{"$ref":"` + ref + `"}},"type":"object","$defs":{"d":{"const":{}}}}`
+		if _, issues := OutputSchemaDocument([]byte(raw)); len(issues) == 0 {
+			t.Errorf("$ref %q accepted", ref)
+		}
+	}
+	// 105 levels of properties without a type are not walked; with a type they are too deep.
+	deep := `{"contains":{"const":2}}`
+	for i := 0; i < 105; i++ {
+		deep = `{"type":"object","properties":{"a":` + deep + `}}`
+	}
+	if _, issues := OutputSchemaDocument([]byte(deep)); len(issues) == 0 {
+		t.Error("a schema nested past the limit accepted")
+	}
+	untyped := `{"contains":{"const":2}}`
+	for i := 0; i < 105; i++ {
+		untyped = `{"properties":{"a":` + untyped + `}}`
+	}
+	doc, issues := OutputSchemaDocument([]byte(untyped))
+	if got, _ := json.Marshal(doc); len(issues) != 0 || string(got) != `{}` {
+		t.Errorf("untyped nest: %s %v", got, issues)
 	}
 }

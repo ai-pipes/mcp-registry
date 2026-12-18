@@ -272,7 +272,7 @@ func TestDecodeRefusesWhatIsNotChecked(t *testing.T) {
 		"contains":      `{"type":"array","contains":{"const":1}}`,
 		"propertyNames": `{"type":"object","propertyNames":{"maxLength":1}}`,
 		"unknown":       `{"type":"object","x-extra":true}`,
-		"$id":           `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
+		"$id":           `{"type":"object","properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
 		"draft-07":      `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
 	} {
 		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"x":1}`))
@@ -322,5 +322,104 @@ func TestUnusableSchemaBeatsMissingStructured(t *testing.T) {
 	var vi Violation
 	if err == nil || errors.As(err, &vi) {
 		t.Fatalf("want a schema error, got %v", err)
+	}
+}
+
+// Probes from the review: each must be refused or neutralised, never run as the library would.
+func TestDecodeProbes(t *testing.T) {
+	v := NewAnswerValidator()
+	schemaErr := func(name, schema, answer string) {
+		t.Helper()
+		_, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer))
+		var vi Violation
+		if err == nil || errors.As(err, &vi) {
+			t.Errorf("%s: want a schema error, got %v", name, err)
+		}
+	}
+	passes := func(name, schema, answer string) {
+		t.Helper()
+		if _, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	schemaErr("typed ref into const", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"contains":{"const":2}}}}}`, `{"x":[1]}`)
+	schemaErr("typed ref into enum", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/enum/0"}},"$defs":{"d":{"enum":[{"propertyNames":{"maxLength":0}}]}}}`, `{"x":{"ab":1}}`)
+	schemaErr("typed ref with $id", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"$id":"http://o.example/","$ref":"#/$defs/a","$defs":{"a":{"type":"integer"}}}}}}`, `{"x":"s"}`)
+	passes("ref into const, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"contains":{"const":2}}}}}`, `{"x":[1]}`)
+	passes("ref into enum, closed", `{"type":"object","properties":{},"additionalProperties":{"$ref":"#/$defs/d/enum/0"},"$defs":{"d":{"enum":[{"propertyNames":{"maxLength":0}}]}}}`, `{"y":{"ab":1}}`)
+	passes("ref with $id, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"$id":"http://o.example/","$ref":"#/$defs/a","$defs":{"a":{"type":"integer"}}}}}}`, `{"x":"s"}`)
+	deep := `{"contains":{"const":2}}`
+	for i := 0; i < 105; i++ {
+		deep = `{"properties":{"a":` + deep + `}}`
+	}
+	passes("untyped nest is not run", deep, `{"a":{"a":[1]}}`)
+	typed := `{"contains":{"const":2}}`
+	for i := 0; i < 105; i++ {
+		typed = `{"type":"object","properties":{"a":` + typed + `}}`
+	}
+	schemaErr("typed nest", typed, `{}`)
+
+	// Unvisited positions are not in the compiled copy.
+	passes("additionalProperties beside properties", `{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":{"contains":{"const":2}}}`, `{"a":"x","b":[1]}`)
+	passes("unused defs", `{"type":"string","$defs":{"a":{"contains":{}}}}`, `"x"`)
+	passes("$id probe", `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`, `{"x":1}`)
+}
+
+func TestDoublingRefsUnderClosedAdditionalProperties(t *testing.T) {
+	v := NewAnswerValidator()
+	var defs []string
+	for i := 0; i < 40; i++ {
+		defs = append(defs, fmt.Sprintf(`"d%d":{"anyOf":[{"$ref":"#/$defs/d%d"},{"$ref":"#/$defs/d%d"}]}`, i, i+1, i+1))
+	}
+	defs = append(defs, `"d40":{"type":"string"}`)
+	s := `{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":{"$ref":"#/$defs/d0"},"$defs":{` + strings.Join(defs, ",") + `}}`
+	if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"a":"x","b":1}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNumberBoundsByMagnitude(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"type":"number"}`)
+	for _, n := range []string{"0." + strings.Repeat("0", 2<<20-100) + "1", "-0." + strings.Repeat("0", 500) + "1", "1" + strings.Repeat("0", 70), "0.0001e-398", "123e398"} {
+		_, err := v.Decode("structured", s, nil, json.RawMessage(n))
+		wantViolation(t, err, "", "number within range")
+	}
+	for _, n := range []string{"0." + strings.Repeat("0", 300) + "1", "0.00", "-0.0e5", "1e400"} {
+		_, err := v.Decode("structured", s, nil, json.RawMessage(n))
+		if n == "1e400" {
+			wantViolation(t, err, "", "number within range") // float64 overflow
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+	}
+}
+
+func TestUniqueItemsIsNotValidated(t *testing.T) {
+	v := NewAnswerValidator()
+	if _, err := v.Decode("structured", []byte(`{"type":"array","uniqueItems":true}`), nil, json.RawMessage(`[1,1]`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestViolationManyLeavesLongKeys(t *testing.T) {
+	v := NewAnswerValidator()
+	var sb strings.Builder
+	sb.WriteByte('{')
+	key := strings.Repeat("k", 1500)
+	for i := 0; i < 1100; i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `"%s%d":1`, key, i)
+	}
+	sb.WriteByte('}')
+	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+	var vi Violation
+	if !errors.As(err, &vi) || vi.Expected != "string" || len(vi.Pointer) > 1024 || !strings.HasPrefix(vi.Pointer, "/kkk") {
+		t.Fatalf("got %+v %v", vi, err)
 	}
 }

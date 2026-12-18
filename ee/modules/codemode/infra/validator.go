@@ -163,22 +163,44 @@ func findBadNumber(v any, loc []string) ([]string, bool) {
 	return nil, false
 }
 
-// numberInBounds checks a JSON number literal.
+// numberInBounds checks a JSON number literal by its effective magnitude: at most 64 digits from
+// the first non-zero one (integer and fraction together) and a decimal exponent of the leading
+// digit within +-400, so neither a long exponent nor a long run of zeros reaches the library.
 func numberInBounds(lit string) bool {
 	mant, exp, hasExp := strings.Cut(strings.ToLower(lit), "e")
+	e10 := 0
 	if hasExp {
+		neg := strings.HasPrefix(exp, "-")
 		e := strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
 		if len(e) > 3 {
 			return false
 		}
 		if e != "" {
-			if n, err := strconv.Atoi(e); err != nil || n > maxNumberExponent {
+			n, err := strconv.Atoi(e)
+			if err != nil {
 				return false
+			}
+			e10 = n
+			if neg {
+				e10 = -n
 			}
 		}
 	}
-	digits := strings.TrimLeft(strings.NewReplacer("-", "", ".", "").Replace(mant), "0")
-	if len(digits) > maxNumberDigits {
+	intPart, frac, _ := strings.Cut(strings.TrimPrefix(mant, "-"), ".")
+	if sig := strings.TrimLeft(intPart, "0"); sig != "" {
+		if len(sig)+len(frac) > maxNumberDigits {
+			return false
+		}
+		e10 += len(sig) - 1
+	} else if sig := strings.TrimLeft(frac, "0"); sig != "" {
+		if len(sig) > maxNumberDigits {
+			return false
+		}
+		e10 -= len(frac) - len(sig) + 1
+	} else {
+		return true // zero
+	}
+	if e10 > maxNumberExponent || e10 < -maxNumberExponent {
 		return false
 	}
 	f, err := strconv.ParseFloat(lit, 64)
@@ -248,42 +270,87 @@ func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// violationOf reports the smallest leaf of the error tree by (pointer, expected), so the same
-// answer always gives the same Violation whatever order the library walked the members in.
+// maxLeaves bounds the leaves of the error tree violationOf looks at.
+const maxLeaves = 1000
+
+// leaf is one failure: where (a location, and a missing property below it) and what was expected.
+type leaf struct {
+	loc      []string
+	missing  *string
+	expected string
+}
+
+func (l leaf) segment(i int) string {
+	if i < len(l.loc) {
+		return l.loc[i]
+	}
+	return *l.missing
+}
+
+func (l leaf) len() int {
+	if l.missing != nil {
+		return len(l.loc) + 1
+	}
+	return len(l.loc)
+}
+
+// less orders leaves by their location segment by segment, then by what was expected.
+func (l leaf) less(o leaf) bool {
+	for i := 0; i < l.len() && i < o.len(); i++ {
+		if c := strings.Compare(l.segment(i), o.segment(i)); c != 0 {
+			return c < 0
+		}
+	}
+	if l.len() != o.len() {
+		return l.len() < o.len()
+	}
+	return l.expected < o.expected
+}
+
+// violationOf reports the smallest of the first maxLeaves leaves of the error tree, so the same
+// answer gives the same Violation whatever order the library walked the members in (past that many
+// leaves the choice among them is not fixed). The pointer is built, and clipped, for the winner only.
 func violationOf(ve *jsonschema.ValidationError) Violation {
-	var best Violation
-	found := false
+	var best leaf
+	found, seen := false, 0
 	var walk func(e *jsonschema.ValidationError)
 	walk = func(e *jsonschema.ValidationError) {
+		if seen >= maxLeaves {
+			return
+		}
 		if len(e.Causes) > 0 {
 			for _, c := range e.Causes {
 				walk(c)
 			}
 			return
 		}
-		v := leafViolation(e)
-		if !found || v.Pointer < best.Pointer || (v.Pointer == best.Pointer && v.Expected < best.Expected) {
-			best, found = v, true
+		seen++
+		l := leafOf(e)
+		if !found || l.less(best) {
+			best, found = l, true
 		}
 	}
 	walk(ve)
-	best.Pointer = clipPointer(best.Pointer)
-	return best
+	var b strings.Builder
+	for i := 0; i < best.len() && b.Len() < maxPointerBytes; i++ {
+		b.WriteByte('/')
+		b.WriteString(escapePointer(best.segment(i)))
+	}
+	return Violation{Pointer: clipPointer(b.String()), Expected: best.expected}
 }
 
-func leafViolation(ve *jsonschema.ValidationError) Violation {
-	ptr := pointerOf(ve.InstanceLocation)
+func leafOf(ve *jsonschema.ValidationError) leaf {
 	switch k := ve.ErrorKind.(type) {
 	case *kind.Type:
-		return Violation{Pointer: ptr, Expected: strings.Join(k.Want, "|")}
+		return leaf{loc: ve.InstanceLocation, expected: strings.Join(k.Want, "|")}
 	case *kind.Required:
 		name := ""
 		if len(k.Missing) > 0 {
 			name = k.Missing[0]
 		}
-		return Violation{Pointer: ptr + "/" + escapePointer(name), Expected: "required"}
+		return leaf{loc: ve.InstanceLocation, missing: &name, expected: "required"}
 	default:
-		return Violation{Pointer: ptr, Expected: strings.Join(ve.ErrorKind.KeywordPath(), "/")}
+		return leaf{loc: ve.InstanceLocation, expected: strings.Join(ve.ErrorKind.KeywordPath(), "/")}
 	}
 }
 
