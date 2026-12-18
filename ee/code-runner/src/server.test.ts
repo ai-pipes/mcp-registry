@@ -216,6 +216,18 @@ describe('requests', () => {
     expect(runs.busy).toBe(0);
   });
 
+  // The field was called code before 2026-12-18: a gateway that still sends it is refused.
+  it('a start with code instead of script is 400', async () => {
+    const { script, ...rest } = start('result = 1');
+    const answer = await post({ ...rest, code: script });
+    expect(answer.status).toBe(400);
+    expect(JSON.parse(answer.text)).toEqual({ error: 'invalid message: /script: missing' });
+    const both = await post({ ...start('result = 1'), code: 'result = 1' });
+    expect(both.status).toBe(400);
+    expect(JSON.parse(both.text)).toEqual({ error: 'invalid message: /code: not allowed' });
+    expect(runs.busy).toBe(0);
+  });
+
   it('a body that is not JSON is 400', async () => {
     const answer = await request('POST', '/v1/runs', { body: '{', licence: issue() });
     expect(answer.status).toBe(400);
