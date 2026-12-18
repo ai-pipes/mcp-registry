@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -148,7 +149,7 @@ func ParseSchema(raw []byte, m Mode) (*Type, []Issue) {
 // json.Number) for a validator. It is built from the type walk: a node only for a position
 // ParseSchema visited and counted, and a definition only when a visited $ref resolved it, so what
 // runs is exactly what was checked. Not validated, as in design 6.2: pattern, format and
-// uniqueItems (hash collisions make its cost unbounded); the annotations and $schema are dropped.
+// uniqueItems (hash collisions make its cost unbounded) and multipleOf (exact rational arithmetic); the annotations and $schema are dropped.
 // The issues are those of ParseSchema(raw, ModeOutput).
 func OutputSchemaDocument(raw []byte) (any, []Issue) {
 	if _, issues := ParseSchema(raw, ModeOutput); len(issues) > 0 {
@@ -160,10 +161,64 @@ func OutputSchemaDocument(raw []byte) (any, []Issue) {
 	}
 	e := &emitter{root: doc, defs: map[string]any{}, keys: map[string]string{}}
 	out := e.node(doc)
+	if e.nodes > maxExpandedTypes {
+		return nil, []Issue{{"", "the schema is too large once its references are expanded"}}
+	}
 	if m, ok := out.(map[string]any); ok && len(e.defs) > 0 {
 		m["$defs"] = e.defs
 	}
 	return out, nil
+}
+
+const (
+	// maxNumberDigits bounds the digits of a number, from the first non-zero one.
+	maxNumberDigits = 64
+	// maxNumberExponent bounds the decimal exponent of a number's leading digit.
+	maxNumberExponent = 400
+)
+
+// NumberInBounds checks a JSON number literal (an answer's number or a schema constraint) by its effective magnitude: at most 64 digits from
+// the first non-zero one (integer and fraction together) and a decimal exponent of the leading
+// digit within +-400, so neither a long exponent nor a long run of zeros reaches the library.
+func NumberInBounds(lit string) bool {
+	mant, exp, hasExp := strings.Cut(strings.ToLower(lit), "e")
+	e10 := 0
+	if hasExp {
+		neg := strings.HasPrefix(exp, "-")
+		e := strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
+		if len(e) > 3 {
+			return false
+		}
+		if e != "" {
+			n, err := strconv.Atoi(e)
+			if err != nil {
+				return false
+			}
+			e10 = n
+			if neg {
+				e10 = -n
+			}
+		}
+	}
+	intPart, frac, _ := strings.Cut(strings.TrimPrefix(mant, "-"), ".")
+	if sig := strings.TrimLeft(intPart, "0"); sig != "" {
+		if len(sig)+len(frac) > maxNumberDigits {
+			return false
+		}
+		e10 += len(sig) - 1
+	} else if sig := strings.TrimLeft(frac, "0"); sig != "" {
+		if len(sig) > maxNumberDigits {
+			return false
+		}
+		e10 -= len(frac) - len(sig) + 1
+	} else {
+		return true // zero
+	}
+	if e10 > maxNumberExponent || e10 < -maxNumberExponent {
+		return false
+	}
+	f, err := strconv.ParseFloat(lit, 64)
+	return err == nil && !math.IsInf(f, 0)
 }
 
 // draft2020 is the only $schema an output schema may name.
@@ -173,7 +228,7 @@ const draft2020 = "https://json-schema.org/draft/2020-12/schema"
 var (
 	// constraintKeywords are checked at run time and keep their (scalar) value.
 	constraintKeywords = []string{
-		"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+		"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
 		"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties",
 	}
 	structuralKeywords = []string{
@@ -182,7 +237,7 @@ var (
 	}
 	// notValidatedKeywords have no effect on a value (design 6.2) or are too costly to check.
 	notValidatedKeywords = []string{
-		"pattern", "format", "uniqueItems", "title", "description", "examples", "default",
+		"pattern", "format", "uniqueItems", "multipleOf", "title", "description", "examples", "default",
 		"deprecated", "readOnly", "writeOnly", "$comment",
 	}
 )
@@ -195,12 +250,16 @@ func allowedKeyword(k string) bool {
 // emitter builds the validator's document from a schema ParseSchema accepted; its branches mirror
 // schemaParser's.
 type emitter struct {
-	root any
-	defs map[string]any    // the emitted definitions by their new name
-	keys map[string]string // a definition's pointer in the document -> its new name
+	root  any
+	nodes int
+	defs  map[string]any    // the emitted definitions by their new name
+	keys  map[string]string // a definition's pointer in the document -> its new name
 }
 
 func (e *emitter) node(v any) any {
+	if e.nodes++; e.nodes > maxExpandedTypes {
+		return nil // OutputSchemaDocument checks the count and refuses
+	}
 	s, ok := v.(map[string]any)
 	if !ok {
 		return v // true
@@ -301,7 +360,7 @@ func typeNames(v any) []string {
 	case []any:
 		var names []string
 		for _, n := range t {
-			if name, ok := n.(string); ok {
+			if name, ok := n.(string); ok && !containsString(names, name) {
 				names = append(names, name)
 			}
 		}
@@ -404,6 +463,10 @@ func (p *schemaParser) object(s map[string]any, ptr string, depth int) *Type {
 				}
 			case !allowedKeyword(k):
 				return p.unsupported(ptr+"/"+k, fmt.Sprintf("unsupported keyword %q", k))
+			case containsString(constraintKeywords, k):
+				if n, ok := s[k].(json.Number); !ok || !NumberInBounds(string(n)) {
+					return p.unsupported(ptr+"/"+k, fmt.Sprintf("%s must be a number of at most %d digits and of moderate magnitude", k, maxNumberDigits))
+				}
 			}
 		}
 	}
@@ -614,6 +677,9 @@ func (p *schemaParser) typed(s map[string]any, ptr string, depth int) *Type {
 			name, ok := n.(string)
 			if !ok {
 				return p.unsupported(ptr+"/type", "type must be a type name or a list of them")
+			}
+			if containsString(names, name) && p.mode == ModeOutput {
+				return p.unsupported(ptr+"/type", fmt.Sprintf("type names must be distinct (%q twice)", name))
 			}
 			if !containsString(names, name) {
 				names = append(names, name)

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,19 +126,12 @@ func safeValidate(s *jsonschema.Schema, inst any) (err error) {
 	return s.Validate(inst)
 }
 
-const (
-	// maxNumberDigits bounds the significant digits of a number in an answer.
-	maxNumberDigits = 64
-	// maxNumberExponent bounds the decimal exponent of a number in an answer.
-	maxNumberExponent = 400
-)
-
 // findBadNumber returns the location of the first number the library could not handle in bounded
 // time: more than 64 significant digits, an exponent outside +-400 or a value outside float64.
 func findBadNumber(v any, loc []string) ([]string, bool) {
 	switch x := v.(type) {
 	case json.Number:
-		if !numberInBounds(string(x)) {
+		if !domain.NumberInBounds(string(x)) {
 			return loc, true
 		}
 	case []any:
@@ -161,50 +153,6 @@ func findBadNumber(v any, loc []string) ([]string, bool) {
 		}
 	}
 	return nil, false
-}
-
-// numberInBounds checks a JSON number literal by its effective magnitude: at most 64 digits from
-// the first non-zero one (integer and fraction together) and a decimal exponent of the leading
-// digit within +-400, so neither a long exponent nor a long run of zeros reaches the library.
-func numberInBounds(lit string) bool {
-	mant, exp, hasExp := strings.Cut(strings.ToLower(lit), "e")
-	e10 := 0
-	if hasExp {
-		neg := strings.HasPrefix(exp, "-")
-		e := strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
-		if len(e) > 3 {
-			return false
-		}
-		if e != "" {
-			n, err := strconv.Atoi(e)
-			if err != nil {
-				return false
-			}
-			e10 = n
-			if neg {
-				e10 = -n
-			}
-		}
-	}
-	intPart, frac, _ := strings.Cut(strings.TrimPrefix(mant, "-"), ".")
-	if sig := strings.TrimLeft(intPart, "0"); sig != "" {
-		if len(sig)+len(frac) > maxNumberDigits {
-			return false
-		}
-		e10 += len(sig) - 1
-	} else if sig := strings.TrimLeft(frac, "0"); sig != "" {
-		if len(sig) > maxNumberDigits {
-			return false
-		}
-		e10 -= len(frac) - len(sig) + 1
-	} else {
-		return true // zero
-	}
-	if e10 > maxNumberExponent || e10 < -maxNumberExponent {
-		return false
-	}
-	f, err := strconv.ParseFloat(lit, 64)
-	return err == nil && !math.IsInf(f, 0)
 }
 
 // singleText returns the text of a content array that holds exactly one text block.
@@ -270,9 +218,6 @@ func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// maxLeaves bounds the leaves of the error tree violationOf looks at.
-const maxLeaves = 1000
-
 // leaf is one failure: where (a location, and a missing property below it) and what was expected.
 type leaf struct {
 	loc      []string
@@ -307,24 +252,20 @@ func (l leaf) less(o leaf) bool {
 	return l.expected < o.expected
 }
 
-// violationOf reports the smallest of the first maxLeaves leaves of the error tree, so the same
-// answer gives the same Violation whatever order the library walked the members in (past that many
-// leaves the choice among them is not fixed). The pointer is built, and clipped, for the winner only.
+// violationOf reports the smallest leaf of the error tree, so the same answer gives the same
+// Violation whatever order the library walked the members in. Comparing leaves allocates nothing;
+// the pointer is built, and clipped, for the winner only.
 func violationOf(ve *jsonschema.ValidationError) Violation {
 	var best leaf
-	found, seen := false, 0
+	found := false
 	var walk func(e *jsonschema.ValidationError)
 	walk = func(e *jsonschema.ValidationError) {
-		if seen >= maxLeaves {
-			return
-		}
 		if len(e.Causes) > 0 {
 			for _, c := range e.Causes {
 				walk(c)
 			}
 			return
 		}
-		seen++
 		l := leafOf(e)
 		if !found || l.less(best) {
 			best, found = l, true

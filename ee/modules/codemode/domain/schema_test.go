@@ -140,7 +140,6 @@ func TestSchemaUnions(t *testing.T) {
 		want   *Type
 	}{
 		{`{"type":["string","null"]}`, union(tString, tNull)},
-		{`{"type":["string","string"]}`, tString},
 		{`{"anyOf":[{"type":"integer"},{"type":"string"},{"type":"integer"}]}`, union(tInteger, tString)},
 		{`{"oneOf":[{"type":"boolean"},{"anyOf":[{"type":"null"},{"type":"boolean"}]}]}`, union(tBoolean, tNull)},
 		{
@@ -434,5 +433,54 @@ func TestOutputSchemaDocumentOnlyVisited(t *testing.T) {
 	doc, issues := OutputSchemaDocument([]byte(untyped))
 	if got, _ := json.Marshal(doc); len(issues) != 0 || string(got) != `{}` {
 		t.Errorf("untyped nest: %s %v", got, issues)
+	}
+}
+
+func TestSchemaDuplicateTypeNamesAndNesting(t *testing.T) {
+	for _, names := range []string{`["array","array"]`, `["object","object"]`} {
+		leaf := `{"type":"string"}`
+		for i := 0; i < 60; i++ {
+			if strings.Contains(names, "array") {
+				leaf = `{"type":` + names + `,"items":` + leaf + `}`
+			} else {
+				leaf = `{"type":` + names + `,"properties":{"a":` + leaf + `}}`
+			}
+		}
+		if _, issues := OutputSchemaDocument([]byte(leaf)); len(issues) == 0 {
+			t.Errorf("%s: nested duplicate type names accepted", names)
+		}
+		// The input side degrades as before and stays fast.
+		if _, issues := ParseSchema([]byte(leaf), ModeInput); len(issues) != 0 {
+			t.Errorf("%s: ModeInput gave %v", names, issues)
+		}
+	}
+}
+
+func TestSchemaConstraintBounds(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"integer","minimum":` + strings.Repeat("9", 100) + `}`,
+		`{"type":"number","maximum":1e399}`,
+		`{"type":"number","exclusiveMinimum":"1"}`,
+		`{"type":"string","maxLength":"3"}`,
+		`{"type":"array","minItems":[]}`,
+		`{"type":"object","minProperties":null}`,
+	} {
+		if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
+			t.Errorf("accepted: %.80s", raw)
+		}
+	}
+	doc, issues := OutputSchemaDocument([]byte(`{"type":"integer","minimum":1,"multipleOf":"x"}`))
+	if got, _ := json.Marshal(doc); len(issues) != 0 || string(got) != `{"minimum":1,"type":"integer"}` {
+		t.Errorf("multipleOf must be dropped: %s %v", got, issues)
+	}
+}
+
+func TestSchemaDuplicateTypeNameInInputDegrades(t *testing.T) {
+	typ, issues := ParseSchema([]byte(`{"type":["string","string"]}`), ModeInput)
+	if len(issues) != 0 || typ.Kind != KindString {
+		t.Fatalf("%v %v", typ, issues)
+	}
+	if _, issues := ParseSchema([]byte(`{"type":["string","string"]}`), ModeOutput); len(issues) == 0 {
+		t.Fatal("duplicate type names accepted in ModeOutput")
 	}
 }

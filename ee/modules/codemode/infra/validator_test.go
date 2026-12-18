@@ -423,3 +423,39 @@ func TestViolationManyLeavesLongKeys(t *testing.T) {
 		t.Fatalf("got %+v %v", vi, err)
 	}
 }
+
+func TestHugeMinimumIsRefusedAtImport(t *testing.T) {
+	v := NewAnswerValidator()
+	s := `{"type":"integer","minimum":` + strings.Repeat("9", 250_000) + `}`
+	_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`1`))
+	var vi Violation
+	if err == nil || errors.As(err, &vi) {
+		t.Fatalf("want a schema error, got %v", err)
+	}
+}
+
+func TestViolationDeterministicOverManyLeaves(t *testing.T) {
+	v := NewAnswerValidator()
+	var sb strings.Builder
+	sb.WriteByte('{')
+	for i := 0; i < 5000; i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `"k%05d":1`, i)
+	}
+	sb.WriteByte('}')
+	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	seen := map[Violation]bool{}
+	for i := 0; i < 50; i++ {
+		_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+		var vi Violation
+		if !errors.As(err, &vi) {
+			t.Fatal(err)
+		}
+		seen[vi] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("%d distinct violations: %v", len(seen), seen)
+	}
+}
