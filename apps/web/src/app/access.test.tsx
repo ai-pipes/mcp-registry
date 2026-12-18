@@ -41,8 +41,18 @@ describe('routes and access', () => {
   it('the login page follows the system dark theme', async () => {
     const original = window.matchMedia;
     window.matchMedia = (q: string) => {
-      const list = original(q);
-      return Object.assign(Object.create(list), { matches: true });
+      // jsdom 31 defines `matches` as a getter on the prototype that cannot be shadowed by a derived
+      // object, so a plain MediaQueryList stand-in is returned.
+      return {
+        matches: true,
+        media: q,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      };
     };
     try {
       server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));
