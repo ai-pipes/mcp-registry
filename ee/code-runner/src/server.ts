@@ -145,20 +145,44 @@ export function createServer(o: ServerOptions): http.Server {
     send(res, 200, step);
   }
 
+  // answerNow answers before the body is read, and drops the body as it comes without keeping it.
+  const answerNow = (req: IncomingMessage, res: ServerResponse, status: number, text: string) => {
+    fail(res, status, text);
+    req.resume();
+  };
+
   async function resume(req: IncomingMessage, res: ServerResponse, runId: string): Promise<void> {
-    const text = await readBody(req, resumeLimit);
-    const loose = parseResume(parseJSON(text));
-    if (isIssue(loose)) {
-      fail(res, 400, invalid(loose));
+    // The run is claimed before its body is read: a body is held only for a paused run, one at a
+    // time, so bodies in flight stay below workers × resumeLimit.
+    const claim = runs.claim(runId);
+    if (claim === 'unknown') {
+      answerNow(req, res, 404, 'unknown run');
       return;
     }
-    // The schema is checked on plain numbers; the script gets integers past 2^53 exactly.
-    const r: HostResume = loose.outcome.ok
-      ? { seq: loose.seq, outcome: { ok: true, value: exactValue(text) } }
-      : loose;
+    if (claim === 'conflict') {
+      answerNow(req, res, 409, 'another resume of the run is in progress');
+      return;
+    }
+    let r: HostResume;
+    try {
+      const text = await readBody(req, resumeLimit);
+      const loose = parseResume(parseJSON(text));
+      if (isIssue(loose)) {
+        runs.release(runId);
+        fail(res, 400, invalid(loose));
+        return;
+      }
+      // The schema is checked on plain numbers; the script gets integers past 2^53 exactly.
+      r = loose.outcome.ok
+        ? { seq: loose.seq, outcome: { ok: true, value: exactValue(text) } }
+        : loose;
+    } catch (e) {
+      runs.release(runId);
+      throw e;
+    }
     let step;
     try {
-      step = await runs.resume(runId, r);
+      step = await runs.resume(runId, r, true);
     } catch (e) {
       log({ event: 'resume failed', runId, error: errorClass(e) });
       fail(res, 500, 'the run stopped');
@@ -281,6 +305,12 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
       }
     });
     req.on('error', reject);
+    // A client that went away before the end: no 'end' comes.
+    req.on('close', () => {
+      if (!req.complete) {
+        reject(new Refusal(400, 'the body did not arrive'));
+      }
+    });
     req.on('end', () => {
       if (over) {
         reject(new Refusal(413, `the body is larger than ${limit} bytes`));

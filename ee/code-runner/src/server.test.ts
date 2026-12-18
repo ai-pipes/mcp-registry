@@ -79,6 +79,27 @@ const post = (body: unknown, lic = issue()) =>
 const resume = (runId: string, body: unknown) =>
   request('POST', `/v1/runs/${runId}/resume`, { body: JSON.stringify(body) });
 
+// A resume whose body never ends: only its headers and a first byte go out.
+function stalledResume(runId: string): { answer: Promise<number | 'none'>; stop: () => void } {
+  const req = http.request({
+    host: '127.0.0.1',
+    port,
+    method: 'POST',
+    path: `/v1/runs/${runId}/resume`,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Length': String(7 << 20) },
+  });
+  req.on('error', () => {});
+  const answer = new Promise<number | 'none'>((resolve) => {
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    setTimeout(() => resolve('none'), 2000);
+  });
+  req.write('{');
+  return { answer, stop: () => req.destroy() };
+}
+
 beforeAll(async () => {
   engine = await Processes.create();
 });
@@ -263,6 +284,37 @@ describe('requests', () => {
     const answer = await request('POST', `/v1/runs/${m.runId}/resume`, { body });
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.text)).toEqual({ type: 'done', result: count });
+  });
+
+  // The run is looked up before the body is read: a body for nobody is never held.
+  it('a resume of an unknown run is 404 before its body arrives', async () => {
+    const r = stalledResume('00000000-0000-4000-8000-999999999999');
+    try {
+      expect(await r.answer).toBe(404);
+    } finally {
+      r.stop();
+    }
+  });
+
+  // At most one resume body per paused run is read at once, so bodies in flight are bounded by
+  // the workers.
+  it('a second resume while one is arriving is 409 before its body arrives', async () => {
+    const m = start('result = f()');
+    await post(m);
+    const first = stalledResume(m.runId);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const second = stalledResume(m.runId);
+    try {
+      expect(await second.answer).toBe(409);
+    } finally {
+      second.stop();
+    }
+    // A body that never came frees the run for the next resume.
+    first.stop();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const last = await resume(m.runId, { seq: 1, outcome: { ok: true, value: 1 } });
+    expect(last.status).toBe(200);
+    expect(JSON.parse(last.text)).toEqual({ type: 'done', result: 1 });
   });
 
   it('start, call, resume, done', async () => {

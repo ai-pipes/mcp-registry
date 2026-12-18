@@ -33,6 +33,8 @@ interface Run {
   waiting: number;
   // A start or a resume is going on.
   moving: boolean;
+  // The body of a resume is arriving (claim): no other resume is taken meanwhile.
+  receiving: boolean;
   idle: ReturnType<typeof setTimeout> | undefined;
   // Set when the run is cancelled while it moves: it ends as this once it stops.
   stopAs: 'cancelled' | 'expired' | undefined;
@@ -98,6 +100,7 @@ export class Runs {
       exec: undefined,
       waiting: 0,
       moving: true,
+      receiving: false,
       idle: undefined,
       stopAs: undefined,
       abort: new AbortController(),
@@ -130,13 +133,43 @@ export class Runs {
     return this.#after(run, exec.first);
   }
 
-  async resume(runId: string, r: HostResume): Promise<Step | 'unknown' | 'conflict'> {
+  // Claims a paused run for a resume whose body is still to be read, so that a body is read only
+  // for a run that can take it and at most one per run at once. 'ok' is followed by resume(...,
+  // true) or by release.
+  claim(runId: string): 'ok' | 'unknown' | 'conflict' {
     const run = this.#runs.get(runId);
     if (run === undefined) {
       return 'unknown';
     }
+    if (run.moving || run.receiving || run.exec === undefined) {
+      return 'conflict';
+    }
+    run.receiving = true;
+    return 'ok';
+  }
+
+  // Gives up a claim whose resume will not come (its body was refused or never arrived).
+  release(runId: string): void {
+    const run = this.#runs.get(runId);
+    if (run !== undefined) {
+      run.receiving = false;
+    }
+  }
+
+  async resume(
+    runId: string,
+    r: HostResume,
+    claimed = false,
+  ): Promise<Step | 'unknown' | 'conflict'> {
+    const run = this.#runs.get(runId);
+    if (run === undefined) {
+      return 'unknown';
+    }
+    if (claimed) {
+      run.receiving = false;
+    }
     const exec = run.exec;
-    if (run.moving || exec === undefined || r.seq !== run.waiting) {
+    if (run.moving || run.receiving || exec === undefined || r.seq !== run.waiting) {
       return 'conflict';
     }
     run.moving = true;

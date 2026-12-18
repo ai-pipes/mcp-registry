@@ -203,6 +203,19 @@ describe('resume', () => {
     expect(await runs.resume(message(1).runId, ok(2))).toEqual(done);
   });
 
+  it('a claimed run takes only the claimed resume, and is free again once released', async () => {
+    const runs = table(1);
+    await runs.start(message(1));
+    const id = message(1).runId;
+    expect(runs.claim(message(7).runId)).toBe('unknown');
+    expect(runs.claim(id)).toBe('ok');
+    expect(runs.claim(id)).toBe('conflict');
+    expect(await runs.resume(id, ok(1))).toBe('conflict');
+    runs.release(id);
+    expect(runs.claim(id)).toBe('ok');
+    expect(await runs.resume(id, ok(1), true)).toEqual(done);
+  });
+
   it('an unknown run is unknown', async () => {
     expect(await table(1).resume(message(9).runId, ok(1))).toBe('unknown');
   });
