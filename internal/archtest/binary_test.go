@@ -9,7 +9,8 @@ import (
 )
 
 // TestNoBinaryLinksTestSupport pins that the binaries never depend on test-support packages (the
-// test identity provider, the Postgres test helper, the contract checker, the client CLI's fakes):
+// test identity provider, the Postgres test helper, the contract checker, the client CLI's fakes,
+// the test licence signer):
 // an import of one from non-test code would ship it. It judges the main packages under cmd/ (a
 // new binary is covered by itself), not every package there: the CLI's test support lives under
 // cmd/ too.
@@ -46,9 +47,10 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 		"github.com/ai-pipes/mcp-registry/internal/platform/pgtest",
 		"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest",
 		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest",
+		"github.com/ai-pipes/mcp-registry/ee/platform/license/licensetest",
 	}
-	if bad := testSupportDeps(deps); len(bad) != 4 {
-		t.Fatalf("found %v, want the four test-support packages", bad)
+	if bad := testSupportDeps(deps); len(bad) != 5 {
+		t.Fatalf("found %v, want the five test-support packages", bad)
 	}
 	if bad := testSupportDeps(deps[:2]); len(bad) != 0 {
 		t.Fatalf("found %v in a clean list", bad)
@@ -58,7 +60,7 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 func testSupportDeps(deps []string) []string {
 	var bad []string
 	for _, d := range deps {
-		for _, suffix := range []string{"/oidctest", "/pgtest", "/schematest", "/clitest"} {
+		for _, suffix := range []string{"/oidctest", "/pgtest", "/schematest", "/clitest", "/licensetest"} {
 			if strings.HasSuffix(d, suffix) {
 				bad = append(bad, d)
 			}
