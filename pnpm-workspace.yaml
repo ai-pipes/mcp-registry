@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - ee/code-runner
 allowBuilds:
   '@swc/core': false
   lefthook: true

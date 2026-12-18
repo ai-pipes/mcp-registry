@@ -8,7 +8,7 @@
     "build:web": "pnpm --filter @mcp/web build",
     "build:web:ee": "pnpm --filter @mcp/web build:ee",
     "dev:web": "pnpm --filter @mcp/web dev",
-    "test": "vp test run --project arch --project web",
+    "test": "vp test run --project arch --project web --project code-runner",
     "test:e2e": "bash scripts/e2e-image.sh",
     "arch": "depcruise apps/web/src packages/contracts/src --config .dependency-cruiser.cjs && pnpm no-radix",
     "no-radix": "node scripts/check-no-radix.mjs",

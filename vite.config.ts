@@ -70,6 +70,15 @@ export default defineConfig({
           setupFiles: ['apps/web/test/setup.ts'],
         },
       },
+      {
+        // The sandbox engine against the stubs the Go generator emits (ee/code-runner), in Node.
+        extends: true,
+        test: {
+          name: 'code-runner',
+          include: ['ee/code-runner/test/**/*.test.ts'],
+          exclude: ['**/node_modules/**'],
+        },
+      },
     ],
   },
 });
