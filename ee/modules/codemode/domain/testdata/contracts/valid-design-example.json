@@ -1,0 +1,32 @@
+{
+  "contractVersion": 1,
+  "name": "gitea-mcp",
+  "version": "1.13.0",
+  "tools": [
+    {
+      "tool": "pull_request_read",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": { "method": "get_files" },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["filename"],
+              "properties": { "filename": { "type": "string" } }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    }
+  ]
+}

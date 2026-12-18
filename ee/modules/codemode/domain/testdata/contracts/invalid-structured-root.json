@@ -1,0 +1,23 @@
+{
+  "contractVersion": 1,
+  "name": "srv",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "tool": "a",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "structured",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

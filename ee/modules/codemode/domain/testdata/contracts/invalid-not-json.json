@@ -1,0 +1,14 @@
+{
+  "contractVersion": 1,
+  "name": "a",
+  "name": "b",
+  "version": "1",
+  "tools": [
+    {
+      "tool": "t",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [{ "when": {}, "output": true }]
+    }
+  ]
+}

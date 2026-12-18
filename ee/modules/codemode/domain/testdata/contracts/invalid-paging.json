@@ -1,0 +1,33 @@
+{
+  "contractVersion": 1,
+  "name": "srv",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "tool": "a",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "string"
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "p",
+            "sizeParam": "s",
+            "maxSize": 0,
+            "items": "/x",
+            "hasMore": "/y"
+          }
+        }
+      ]
+    }
+  ]
+}

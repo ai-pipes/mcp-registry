@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Code mode contract file",
+  "description": "The tool contracts of one MCP server (contractVersion 1). Rules a schema cannot state (tools sorted and unique, every when of a tool naming the same argument with distinct values, the output schema subset, paging pointers into the output) are checked by domain.ParsePack.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "name", "version", "tools"],
+  "properties": {
+    "contractVersion": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "description": "the server, such as gitea-mcp" },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "the upstream version the file was verified against"
+    },
+    "tools": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/toolContract" } }
+  },
+  "$defs": {
+    "toolContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "inputSchemaSha256", "decode", "variants"],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the upstream tool name, without the server slug"
+        },
+        "inputSchemaSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical (RFC 8785) input schema the contract was written for"
+        },
+        "decode": { "enum": ["structured", "json-text"] },
+        "variants": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/variant" } }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when", "output"],
+      "properties": {
+        "when": {
+          "type": "object",
+          "maxProperties": 1,
+          "additionalProperties": { "type": ["string", "number", "boolean"] },
+          "description": "the argument constant that selects this variant; {} = always"
+        },
+        "output": {
+          "type": ["object", "boolean"],
+          "description": "a JSON Schema 2020-12 of the supported subset"
+        },
+        "paging": { "$ref": "#/$defs/paging" }
+      }
+    },
+    "pointer": {
+      "type": "string",
+      "pattern": "^(/([^~]|~[01])*)*$",
+      "description": "a JSON Pointer into the output; \"\" is the whole value"
+    },
+    "param": { "type": "string", "minLength": 1 },
+    "paging": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "pageParam", "sizeParam", "maxSize", "items"],
+          "properties": {
+            "kind": { "const": "page" },
+            "pageParam": { "$ref": "#/$defs/param" },
+            "sizeParam": { "$ref": "#/$defs/param" },
+            "maxSize": { "type": "integer", "minimum": 1 },
+            "items": { "$ref": "#/$defs/pointer" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "offsetParam",
+            "sizeParam",
+            "maxSize",
+            "items",
+            "hasMore",
+            "nextOffset"
+          ],
+          "properties": {
+            "kind": { "const": "offset" },
+            "offsetParam": { "$ref": "#/$defs/param" },
+            "sizeParam": { "$ref": "#/$defs/param" },
+            "maxSize": { "type": "integer", "minimum": 1 },
+            "items": { "$ref": "#/$defs/pointer" },
+            "hasMore": { "$ref": "#/$defs/pointer" },
+            "nextOffset": { "$ref": "#/$defs/pointer" }
+          }
+        }
+      ]
+    }
+  }
+}

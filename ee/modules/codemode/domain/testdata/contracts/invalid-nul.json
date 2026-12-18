@@ -1,0 +1,21 @@
+{
+  "contractVersion": 1,
+  "name": "a\u0000b",
+  "version": "1",
+  "tools": [
+    {
+      "tool": "t",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "object",
+            "properties": { "k\u0000": { "type": "string" }, "d": { "description": "x\u0000" } }
+          }
+        }
+      ]
+    }
+  ]
+}

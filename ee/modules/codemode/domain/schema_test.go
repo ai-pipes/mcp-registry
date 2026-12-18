@@ -1,0 +1,301 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package domain
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+var (
+	tObject  = &Type{Kind: KindObject}
+	tString  = &Type{Kind: KindString}
+	tInteger = &Type{Kind: KindInteger}
+	tNumber  = &Type{Kind: KindNumber}
+	tBoolean = &Type{Kind: KindBoolean}
+	tNull    = &Type{Kind: KindNull}
+)
+
+func list(t *Type) *Type            { return &Type{Kind: KindList, Elem: t} }
+func mapOf(t *Type) *Type           { return &Type{Kind: KindMap, Elem: t} }
+func union(ts ...*Type) *Type       { return &Type{Kind: KindUnion, Options: ts} }
+func record(fs ...Field) *Type      { return &Type{Kind: KindRecord, Fields: fs} }
+func literal(vs ...any) *Type       { return &Type{Kind: KindLiteral, Literals: vs} }
+func req(n string, t *Type) Field   { return Field{Name: n, Type: t, Required: true} }
+func field(n string, t *Type) Field { return Field{Name: n, Type: t} }
+
+func mustParse(t *testing.T, schema string, m Mode) *Type {
+	t.Helper()
+	got, issues := ParseSchema([]byte(schema), m)
+	if len(issues) > 0 {
+		t.Fatalf("ParseSchema(%s): %v", schema, issues)
+	}
+	return got
+}
+
+func checkTypes(t *testing.T, cases []struct {
+	schema string
+	want   *Type
+},
+) {
+	t.Helper()
+	for _, c := range cases {
+		for _, m := range []Mode{ModeOutput, ModeInput} {
+			if got := mustParse(t, c.schema, m); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("ParseSchema(%s, %d) = %s, want %s", c.schema, m, dump(got), dump(c.want))
+			}
+		}
+	}
+}
+
+func dump(t *Type) string {
+	b, _ := json.Marshal(t)
+	return string(b)
+}
+
+// One test per row of the type mapping table (design 6.2).
+
+func TestSchemaPrimitives(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"string"}`, tString},
+		{`{"type":"integer"}`, tInteger},
+		{`{"type":"number"}`, tNumber},
+		{`{"type":"boolean"}`, tBoolean},
+		{`{"type":"null"}`, tNull},
+	})
+}
+
+func TestSchemaLiterals(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"const":"open"}`, literal("open")},
+		{`{"enum":["open","closed","all","open"]}`, literal("open", "closed", "all")},
+		{`{"enum":[3,1,true,null,"x"]}`, literal(json.Number("3"), json.Number("1"), true, nil, "x")},
+		{`{"type":"string","enum":["b","a"]}`, literal("b", "a")},
+		{`{"const":false}`, literal(false)},
+	})
+}
+
+func TestSchemaArray(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"array","items":{"type":"string"}}`, list(tString)},
+		{`{"type":"array"}`, list(tObject)},
+		{`{"type":"array","items":{"type":"array","items":{"type":"integer"}}}`, list(list(tInteger))},
+	})
+}
+
+func TestSchemaObjectWithProperties(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{
+			`{"type":"object","required":["login"],"properties":{"login":{"type":"string"},"age":{"type":"integer"},"bio":{}}}`,
+			record(field("age", tInteger), field("bio", tObject), req("login", tString)),
+		},
+		{
+			`{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":{"type":"integer"}}`,
+			record(field("a", tString)),
+		},
+		{`{"type":"object","properties":{}}`, record()},
+	})
+}
+
+func TestSchemaObjectWithAdditionalPropertiesOnly(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"object","additionalProperties":{"type":"integer"}}`, mapOf(tInteger)},
+		{`{"type":"object","additionalProperties":true}`, mapOf(tObject)},
+		{`{"type":"object","additionalProperties":false}`, mapOf(tObject)},
+	})
+}
+
+func TestSchemaObjectWithNeither(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"object"}`, mapOf(tObject)},
+		{`{"type":"object","required":["a"],"minProperties":1}`, mapOf(tObject)},
+	})
+}
+
+func TestSchemaUnions(t *testing.T) {
+	user := record(req("id", tInteger))
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":["string","null"]}`, union(tString, tNull)},
+		{`{"type":["string","string"]}`, tString},
+		{`{"anyOf":[{"type":"integer"},{"type":"string"},{"type":"integer"}]}`, union(tInteger, tString)},
+		{`{"oneOf":[{"type":"boolean"},{"anyOf":[{"type":"null"},{"type":"boolean"}]}]}`, union(tBoolean, tNull)},
+		{
+			`{"type":["object","null"],"required":["id"],"properties":{"id":{"type":"integer"}}}`,
+			union(user, tNull),
+		},
+		{`{"type":["array","null"],"items":{"type":"string"}}`, union(list(tString), tNull)},
+	})
+}
+
+func TestSchemaLocalRef(t *testing.T) {
+	user := record(req("login", tString))
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{
+			`{"type":"object","properties":{"author":{"$ref":"#/$defs/User"},"reviewers":{"type":"array","items":{"$ref":"#/$defs/User"}}},` +
+				`"$defs":{"User":{"type":"object","required":["login"],"properties":{"login":{"type":"string"}}}}}`,
+			record(field("author", user), field("reviewers", list(user))),
+		},
+		{
+			`{"$ref":"#/definitions/a~1b~0c","definitions":{"a/b~c":{"type":"string","description":"old drafts"}}}`,
+			tString,
+		},
+		{`{"$ref":"#/$defs/A","$defs":{"A":{"$ref":"#/$defs/B"},"B":{"type":"null"}}}`, tNull},
+	})
+}
+
+func TestSchemaValidationKeywordsDoNotChangeTheType(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"integer","minimum":1,"maximum":5,"multipleOf":1}`, tInteger},
+		{`{"type":"string","minLength":1,"maxLength":5}`, tString},
+		{`{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true,"contains":{"const":"a"}}`, list(tString)},
+	})
+}
+
+func TestSchemaFormatAndPatternDoNotChangeTheType(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`{"type":"string","format":"date-time"}`, tString},
+		{`{"type":"string","pattern":"^[a-z]+$","title":"t","description":"d","default":"x","examples":["y"]}`, tString},
+	})
+}
+
+func TestSchemaTrueAndEmpty(t *testing.T) {
+	checkTypes(t, []struct {
+		schema string
+		want   *Type
+	}{
+		{`true`, tObject},
+		{`{}`, tObject},
+		{`{"description":"anything"}`, tObject},
+		{`{"type":"object","properties":{"x":true}}`, record(field("x", tObject))},
+	})
+}
+
+func TestSchemaUnsupportedInOutput(t *testing.T) {
+	cases := []struct{ schema, pointer string }{
+		{`{"allOf":[{"type":"string"}]}`, "/allOf"},
+		{`{"type":"object","properties":{"a":{"not":{"type":"string"}}}}`, "/properties/a/not"},
+		{`{"if":{"type":"string"},"then":{"minLength":1}}`, "/if"},
+		{`{"type":"array","prefixItems":[{"type":"string"}]}`, "/prefixItems"},
+		{`{"type":"object","patternProperties":{"^x":{"type":"string"}}}`, "/patternProperties"},
+		{`{"type":"object","properties":{"a":{"type":"string"}},"unevaluatedProperties":false}`, "/unevaluatedProperties"},
+		{`{"type":"array","unevaluatedItems":false}`, "/unevaluatedItems"},
+		{`{"type":"object","dependentSchemas":{"a":{"required":["b"]}}}`, "/dependentSchemas"},
+		{`{"type":"array","items":{"$ref":"https://example.com/user.json"}}`, "/items/$ref"},
+		{`{"$ref":"#/$defs/Node","$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}`, "/$defs/Node/properties/next/$ref"},
+		{`{"$ref":"#/$defs/Missing"}`, "/$ref"},
+		{`{"$ref":"#/properties/a","properties":{"a":{}}}`, "/$ref"},
+		{`{"$dynamicRef":"#node"}`, "/$dynamicRef"},
+		{`{"$ref":7}`, "/$ref"},
+		{`{"$ref":"#/$defs/a/b","$defs":{"a":{"b":{}}}}`, "/$ref"},
+		{`{"type":["string",1]}`, "/type"},
+		{`{"$ref":"#/$defs/A","type":"string","$defs":{"A":{}}}`, "/$ref"},
+		{`false`, ""},
+		{`[]`, ""},
+		{`{"type":"date"}`, "/type"},
+		{`{"type":[]}`, "/type"},
+		{`{"type":7}`, "/type"},
+		{`{"type":"array","items":[{"type":"string"}]}`, "/items"},
+		{`{"type":"object","properties":[]}`, "/properties"},
+		{`{"type":"object","required":"a","properties":{}}`, "/required"},
+		{`{"type":"object","required":[1],"properties":{}}`, "/required"},
+		{`{"enum":[1.5]}`, "/enum"},
+		{`{"enum":[{"a":1}]}`, "/enum"},
+		{`{"enum":[]}`, "/enum"},
+		{`{"enum":"a"}`, "/enum"},
+		{`{"const":[1]}`, "/const"},
+		{`{"anyOf":[]}`, "/anyOf"},
+		{`{"anyOf":{}}`, "/anyOf"},
+		{`{"anyOf":[{}],"oneOf":[{}]}`, "/oneOf"},
+		{`{"type":"string","anyOf":[{"minLength":1}]}`, "/anyOf"},
+		{`{"type":"object","additionalProperties":7}`, "/additionalProperties"},
+	}
+	for _, c := range cases {
+		got, issues := ParseSchema([]byte(c.schema), ModeOutput)
+		if got != nil || len(issues) != 1 || issues[0].Pointer != c.pointer || issues[0].Reason == "" {
+			t.Errorf("ParseSchema(%s, ModeOutput) = %s, %v; want one issue at %q", c.schema, dump(got), issues, c.pointer)
+		}
+		in, issues := ParseSchema([]byte(c.schema), ModeInput)
+		if len(issues) > 0 || in == nil {
+			t.Errorf("ParseSchema(%s, ModeInput) issues = %v, want none", c.schema, issues)
+		}
+	}
+}
+
+func TestSchemaUnsupportedInInputBecomesObject(t *testing.T) {
+	got := mustParse(t, `{"type":"object","properties":{"q":{"allOf":[{"type":"string"}]},"n":{"type":"integer"},`+
+		`"next":{"$ref":"#/$defs/N"},"far":{"$ref":"https://example.com/x.json"}},`+
+		`"$defs":{"N":{"type":"object","properties":{"next":{"$ref":"#/$defs/N"}}}}}`, ModeInput)
+	n := record(field("next", tObject))
+	want := record(field("far", tObject), field("n", tInteger), field("next", n), field("q", tObject))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %s, want %s", dump(got), dump(want))
+	}
+}
+
+func TestSchemaReportsEveryIssue(t *testing.T) {
+	_, issues := ParseSchema([]byte(`{"type":"object","properties":{"a":{"allOf":[]},"b":{"not":{}},"c":{"type":"string"}}}`), ModeOutput)
+	want := []Issue{
+		{"/properties/a/allOf", `unsupported keyword "allOf"`},
+		{"/properties/b/not", `unsupported keyword "not"`},
+	}
+	if !reflect.DeepEqual(issues, want) {
+		t.Fatalf("issues = %v, want %v", issues, want)
+	}
+}
+
+func TestSchemaLimits(t *testing.T) {
+	deep := strings.Repeat(`{"type":"array","items":`, 101) + "{}" + strings.Repeat("}", 101)
+	big := `{"description":"` + strings.Repeat("x", 256*1024) + `"}`
+	// Each level refers to the next twice: 2^30 nodes once expanded.
+	var defs []string
+	for i := range 30 {
+		defs = append(defs, `"d`+itoa(i)+`":{"type":"object","properties":{"a":{"$ref":"#/$defs/d`+itoa(i+1)+`"},"b":{"$ref":"#/$defs/d`+itoa(i+1)+`"}}}`)
+	}
+	defs = append(defs, `"d30":{"type":"string"}`)
+	wide := `{"$ref":"#/$defs/d00","$defs":{` + strings.Join(defs, ",") + `}}`
+	for name, schema := range map[string]string{"deep": deep, "big": big, "not JSON": `{"a":1,"a":2}`, "wide": wide} {
+		for _, m := range []Mode{ModeOutput, ModeInput} {
+			got, issues := ParseSchema([]byte(schema), m)
+			if got != nil || len(issues) != 1 || issues[0].Pointer != "" {
+				t.Errorf("%s (mode %d): got %s, %v; want one issue at the root", name, m, dump(got), issues)
+			}
+		}
+	}
+	at := strings.Repeat(`{"type":"array","items":`, 99) + "{}" + strings.Repeat("}", 99)
+	mustParse(t, at, ModeOutput)
+}
+
+func itoa(i int) string { return fmt.Sprintf("%02d", i) }

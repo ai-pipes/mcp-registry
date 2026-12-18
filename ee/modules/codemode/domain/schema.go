@@ -1,0 +1,482 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Kind is the shape of a Type, one per row of the type mapping (design 6.2).
+type Kind int
+
+const (
+	// KindObject is a value of unknown shape (Python object): a script narrows it before use.
+	KindObject Kind = iota
+	// KindString is str.
+	KindString
+	// KindInteger is int.
+	KindInteger
+	// KindNumber is float.
+	KindNumber
+	// KindBoolean is bool.
+	KindBoolean
+	// KindNull is None.
+	KindNull
+	// KindLiteral is one of Type.Literals.
+	KindLiteral
+	// KindList is a list of Type.Elem.
+	KindList
+	// KindRecord is an object with the named Type.Fields (a TypedDict).
+	KindRecord
+	// KindMap is an object whose every member is a Type.Elem (dict[str, T]).
+	KindMap
+	// KindUnion is any of Type.Options.
+	KindUnion
+)
+
+// Type is the static type of a JSON value as a JSON Schema of the supported subset describes it.
+// A Type is never changed once ParseSchema returns it; parts of it may be shared (a $ref used twice
+// gives the same *Type twice).
+type Type struct {
+	Kind     Kind
+	Literals []any   // KindLiteral: string, json.Number (integers), bool, nil; schema order
+	Elem     *Type   // KindList, KindMap
+	Fields   []Field // KindRecord, sorted by Name
+	Options  []*Type // KindUnion, schema order, duplicates removed
+}
+
+// Field is one named member of a KindRecord.
+type Field struct {
+	Name     string
+	Type     *Type
+	Required bool
+}
+
+// Issue is one reason a document is refused: where (a JSON Pointer into the document) and why.
+type Issue struct{ Pointer, Reason string }
+
+// Mode says what ParseSchema does with a keyword outside the supported subset.
+type Mode int
+
+const (
+	// ModeOutput refuses it: the node's keyword is an Issue (an output schema must type fully).
+	ModeOutput Mode = iota
+	// ModeInput types that node as KindObject: CallTool still validates the argument.
+	ModeInput
+)
+
+const (
+	// maxSchemaBytes bounds the size of a schema ParseSchema reads.
+	maxSchemaBytes = 256 << 10
+	// maxSchemaDepth bounds the nesting of schemas, counting the steps through a $ref.
+	maxSchemaDepth = 100
+	// maxExpandedTypes bounds the nodes of a type once every $ref is expanded in place: a few
+	// bytes of schema that refer to a definition twice per level would otherwise give 2^levels
+	// nodes to whoever walks the type (the stub generator, the validator).
+	maxExpandedTypes = 10_000
+)
+
+// unsupportedKeywords shape a value in ways the type subset cannot express (design 6.2):
+// conditions, intersections, tuples, keys by pattern and dynamic references.
+var unsupportedKeywords = []string{
+	"allOf", "not", "if", "prefixItems", "patternProperties", "unevaluatedProperties",
+	"unevaluatedItems", "dependentSchemas", "$dynamicRef", "$recursiveRef",
+}
+
+// shapingKeywords decide a node's type; a $ref beside any of them would make two types to merge.
+var shapingKeywords = []string{
+	"type", "const", "enum", "anyOf", "oneOf", "properties", "additionalProperties", "items", "required",
+}
+
+// ParseSchema reads a JSON Schema (2020-12, the subset of design 6.2) as a Type. An unsupported
+// keyword, a remote or recursive $ref or a malformed keyword is an Issue in ModeOutput (with a nil
+// Type) and makes its node KindObject in ModeInput. A schema over 256 KiB, nested deeper than 100
+// levels, too large once its references are expanded or not JSON gives one Issue in either mode.
+func ParseSchema(raw []byte, m Mode) (*Type, []Issue) {
+	if len(raw) > maxSchemaBytes {
+		return nil, []Issue{{"", "the schema is larger than 256 KiB"}}
+	}
+	doc, err := decodeJSON(raw)
+	if err != nil {
+		return nil, []Issue{{"", "the schema is not valid JSON"}}
+	}
+	p := &schemaParser{root: doc, mode: m, memo: map[string]*Type{}, onPath: map[string]bool{}}
+	t := p.node(doc, "", 1)
+	switch {
+	case p.tooDeep:
+		return nil, []Issue{{"", fmt.Sprintf("the schema nests deeper than %d levels", maxSchemaDepth)}}
+	case len(p.issues) > 0:
+		return nil, p.issues
+	case expandedSize(t, map[*Type]int{}) > maxExpandedTypes:
+		return nil, []Issue{{"", "the schema is too large once its references are expanded"}}
+	}
+	return t, nil
+}
+
+// decodeJSON decodes raw after Canonical has accepted it (so a duplicate key, a lone surrogate or
+// a number outside float64 is refused), with numbers as json.Number.
+func decodeJSON(raw []byte) (any, error) {
+	if _, err := Canonical(raw); err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotJSON, err)
+	}
+	return v, nil
+}
+
+type schemaParser struct {
+	root    any
+	mode    Mode
+	issues  []Issue
+	memo    map[string]*Type // a $defs entry's type by its pointer
+	onPath  map[string]bool  // the $defs entries being expanded
+	tooDeep bool
+}
+
+// unsupported records the issue in ModeOutput and types the node as unknown.
+func (p *schemaParser) unsupported(ptr, reason string) *Type {
+	if p.mode == ModeOutput {
+		p.issues = append(p.issues, Issue{ptr, reason})
+	}
+	return &Type{Kind: KindObject}
+}
+
+func (p *schemaParser) node(v any, ptr string, depth int) *Type {
+	if depth > maxSchemaDepth || p.tooDeep {
+		p.tooDeep = true
+		return &Type{Kind: KindObject}
+	}
+	switch s := v.(type) {
+	case bool:
+		if s {
+			return &Type{Kind: KindObject}
+		}
+		return p.unsupported(ptr, "the schema false accepts no value")
+	case map[string]any:
+		return p.object(s, ptr, depth)
+	}
+	return p.unsupported(ptr, "a schema must be an object or a boolean")
+}
+
+func (p *schemaParser) object(s map[string]any, ptr string, depth int) *Type {
+	var bad *Type
+	for _, kw := range unsupportedKeywords {
+		if _, ok := s[kw]; ok {
+			bad = p.unsupported(ptr+"/"+kw, fmt.Sprintf("unsupported keyword %q", kw))
+		}
+	}
+	if bad != nil {
+		return bad
+	}
+	if _, ok := s["$ref"]; ok {
+		return p.ref(s, ptr, depth)
+	}
+	_, hasType := s["type"]
+	_, hasConst := s["const"]
+	_, hasEnum := s["enum"]
+	anyOf, hasAnyOf := s["anyOf"]
+	oneOf, hasOneOf := s["oneOf"]
+	switch {
+	case hasAnyOf && hasOneOf:
+		return p.unsupported(ptr+"/oneOf", "anyOf and oneOf together are not supported")
+	case (hasAnyOf || hasOneOf) && (hasType || hasConst || hasEnum):
+		kw := "oneOf"
+		if hasAnyOf {
+			kw = "anyOf"
+		}
+		return p.unsupported(ptr+"/"+kw, kw+" beside type, const or enum is not supported")
+	case hasConst:
+		return p.constant(s["const"], ptr+"/const")
+	case hasEnum:
+		return p.enum(s["enum"], ptr+"/enum")
+	case hasAnyOf:
+		return p.union(anyOf, ptr+"/anyOf", depth)
+	case hasOneOf:
+		return p.union(oneOf, ptr+"/oneOf", depth)
+	case hasType:
+		return p.typed(s, ptr, depth)
+	}
+	return &Type{Kind: KindObject}
+}
+
+// ref expands a local reference into $defs (or the older definitions).
+func (p *schemaParser) ref(s map[string]any, ptr string, depth int) *Type {
+	at := ptr + "/$ref"
+	for _, kw := range shapingKeywords {
+		if _, ok := s[kw]; ok {
+			return p.unsupported(at, fmt.Sprintf("a $ref beside %q is not supported", kw))
+		}
+	}
+	ref, ok := s["$ref"].(string)
+	switch {
+	case !ok:
+		return p.unsupported(at, "$ref must be a string")
+	case !strings.HasPrefix(ref, "#"):
+		return p.unsupported(at, "remote references are not supported")
+	}
+	segs := strings.Split(strings.TrimPrefix(ref, "#"), "/")
+	if len(segs) != 3 || segs[0] != "" || (segs[1] != "$defs" && segs[1] != "definitions") {
+		return p.unsupported(at, "only references into $defs are supported")
+	}
+	name := unescapeToken(segs[2])
+	root, _ := p.root.(map[string]any) // a $ref is reached only below an object root
+	defs, _ := root[segs[1]].(map[string]any)
+	target, ok := defs[name]
+	if !ok {
+		return p.unsupported(at, "the $ref target does not exist")
+	}
+	key := "/" + segs[1] + "/" + escapeToken(name)
+	if p.onPath[key] {
+		return p.unsupported(at, "recursive references are not supported")
+	}
+	if t, ok := p.memo[key]; ok {
+		return t
+	}
+	p.onPath[key] = true
+	t := p.node(target, key, depth+1)
+	delete(p.onPath, key)
+	p.memo[key] = t
+	return t
+}
+
+func (p *schemaParser) constant(v any, ptr string) *Type {
+	lit, ok := literalValue(v)
+	if !ok {
+		return p.unsupported(ptr, "const must be a string, an integer, a boolean or null")
+	}
+	return &Type{Kind: KindLiteral, Literals: []any{lit}}
+}
+
+func (p *schemaParser) enum(v any, ptr string) *Type {
+	vs, ok := v.([]any)
+	if !ok || len(vs) == 0 {
+		return p.unsupported(ptr, "enum must be a non-empty list")
+	}
+	var lits []any
+	for _, e := range vs {
+		lit, ok := literalValue(e)
+		if !ok {
+			return p.unsupported(ptr, "enum values must be strings, integers, booleans or null")
+		}
+		if !containsLiteral(lits, lit) {
+			lits = append(lits, lit)
+		}
+	}
+	return &Type{Kind: KindLiteral, Literals: lits}
+}
+
+// literalValue is v as a Literals entry: a string, a bool, nil or an integer json.Number in its
+// shortest spelling.
+func literalValue(v any) (any, bool) {
+	switch x := v.(type) {
+	case string, bool, nil:
+		return x, true
+	case json.Number:
+		n, err := strconv.ParseInt(string(x), 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		return json.Number(strconv.FormatInt(n, 10)), true
+	}
+	return nil, false
+}
+
+func containsLiteral(lits []any, v any) bool {
+	for _, l := range lits {
+		if l == v {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *schemaParser) union(v any, ptr string, depth int) *Type {
+	vs, ok := v.([]any)
+	if !ok || len(vs) == 0 {
+		return p.unsupported(ptr, "must be a non-empty list of schemas")
+	}
+	opts := make([]*Type, 0, len(vs))
+	for i, o := range vs {
+		opts = append(opts, p.node(o, ptr+"/"+strconv.Itoa(i), depth+1))
+	}
+	return makeUnion(opts)
+}
+
+// makeUnion flattens nested unions and removes duplicates; a single option is that option.
+func makeUnion(opts []*Type) *Type {
+	var flat []*Type
+	add := func(t *Type) {
+		for _, f := range flat {
+			if reflect.DeepEqual(f, t) {
+				return
+			}
+		}
+		flat = append(flat, t)
+	}
+	for _, o := range opts {
+		if o.Kind == KindUnion {
+			for _, n := range o.Options {
+				add(n)
+			}
+			continue
+		}
+		add(o)
+	}
+	if len(flat) == 1 {
+		return flat[0]
+	}
+	return &Type{Kind: KindUnion, Options: flat}
+}
+
+func (p *schemaParser) typed(s map[string]any, ptr string, depth int) *Type {
+	var names []string
+	switch t := s["type"].(type) {
+	case string:
+		names = []string{t}
+	case []any:
+		for _, n := range t {
+			name, ok := n.(string)
+			if !ok {
+				return p.unsupported(ptr+"/type", "type must be a type name or a list of them")
+			}
+			if !containsString(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return p.unsupported(ptr+"/type", "type must be a type name or a list of them")
+	}
+	opts := make([]*Type, 0, len(names))
+	for _, n := range names {
+		opts = append(opts, p.single(s, n, ptr, depth))
+	}
+	return makeUnion(opts)
+}
+
+func containsString(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *schemaParser) single(s map[string]any, name, ptr string, depth int) *Type {
+	switch name {
+	case "string":
+		return &Type{Kind: KindString}
+	case "integer":
+		return &Type{Kind: KindInteger}
+	case "number":
+		return &Type{Kind: KindNumber}
+	case "boolean":
+		return &Type{Kind: KindBoolean}
+	case "null":
+		return &Type{Kind: KindNull}
+	case "array":
+		return p.array(s, ptr, depth)
+	case "object":
+		return p.objectType(s, ptr, depth)
+	}
+	return p.unsupported(ptr+"/type", fmt.Sprintf("unknown type %q", name))
+}
+
+func (p *schemaParser) array(s map[string]any, ptr string, depth int) *Type {
+	items, ok := s["items"]
+	if !ok {
+		return &Type{Kind: KindList, Elem: &Type{Kind: KindObject}}
+	}
+	if _, tuple := items.([]any); tuple {
+		return p.unsupported(ptr+"/items", "items as a list (a tuple) is not supported")
+	}
+	return &Type{Kind: KindList, Elem: p.node(items, ptr+"/items", depth+1)}
+}
+
+func (p *schemaParser) objectType(s map[string]any, ptr string, depth int) *Type {
+	var elem *Type
+	switch ap := s["additionalProperties"].(type) {
+	case nil, bool:
+		elem = &Type{Kind: KindObject}
+	case map[string]any:
+		if _, closed := s["properties"]; !closed {
+			elem = p.node(ap, ptr+"/additionalProperties", depth+1)
+		}
+	default:
+		return p.unsupported(ptr+"/additionalProperties", "additionalProperties must be a schema")
+	}
+	props, ok := s["properties"]
+	if !ok {
+		return &Type{Kind: KindMap, Elem: elem}
+	}
+	pm, ok := props.(map[string]any)
+	if !ok {
+		return p.unsupported(ptr+"/properties", "properties must be an object")
+	}
+	required := map[string]bool{}
+	if r, ok := s["required"]; ok {
+		rs, ok := r.([]any)
+		if !ok {
+			return p.unsupported(ptr+"/required", "required must be a list of names")
+		}
+		for _, n := range rs {
+			name, ok := n.(string)
+			if !ok {
+				return p.unsupported(ptr+"/required", "required must be a list of names")
+			}
+			required[name] = true
+		}
+	}
+	names := make([]string, 0, len(pm))
+	for n := range pm {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var fields []Field
+	for _, n := range names {
+		t := p.node(pm[n], ptr+"/properties/"+escapeToken(n), depth+1)
+		fields = append(fields, Field{Name: n, Type: t, Required: required[n]})
+	}
+	return &Type{Kind: KindRecord, Fields: fields}
+}
+
+// expandedSize is the node count of t with every shared part counted at each use, saturated just
+// over maxExpandedTypes.
+func expandedSize(t *Type, memo map[*Type]int) int {
+	if n, ok := memo[t]; ok {
+		return n
+	}
+	n := 1
+	add := func(c *Type) { n = min(n+expandedSize(c, memo), maxExpandedTypes+1) }
+	if t.Elem != nil {
+		add(t.Elem)
+	}
+	for _, f := range t.Fields {
+		add(f.Type)
+	}
+	for _, o := range t.Options {
+		add(o)
+	}
+	memo[t] = n
+	return n
+}
+
+// escapeToken is a JSON Pointer reference token (RFC 6901): ~ as ~0, / as ~1.
+func escapeToken(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
+}
+
+func unescapeToken(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
+}

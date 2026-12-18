@@ -14,7 +14,7 @@
 #                           other modules
 #   no-inward-infra         domain and app never import infra, http or platform
 #   deps-only-in-infra      pgx, go-oidc and x/oauth2 only in infra (and platform); the MCP SDK also
-#                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform) and the client CLI (cmd-cli); the local embedder's
+#                           in http; the JSON Schema library only in gateway/infra, ee-codemode-infra (and platform); x/term only in the composition (platform) and the client CLI (cmd-cli); the local embedder's
 #                           libraries (onnx, daulet-tokenizers, x-text) only in search/infra (and
 #                           platform), not in another module's infra; the YAML library (frontmatter)
 #                           only in artifacts/infra (and platform) and the client CLI (cmd-cli)
@@ -835,3 +835,7 @@ deps:
       - ee-codemode-infra
       - ee-codemode-domain
       - ee-codemode-root
+    # The JSON Schema library checks contract.schema.json against domain.ParsePack (and, later,
+    # validates tool answers). No other enterprise layer may use it.
+    canUse:
+      - jsonschema

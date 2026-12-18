@@ -1,0 +1,358 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package domain
+
+import (
+	"embed"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// The fixtures are shared with infra's TestContractSchemaAgrees, which runs them through
+// contract.schema.json.
+//
+//go:embed testdata/contracts/*.json
+var contractFixtures embed.FS
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := contractFixtures.ReadFile("testdata/contracts/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+const (
+	t0  = "/tools/0"
+	v00 = "/tools/0/variants/0"
+)
+
+// invalidContracts lists every invalid fixture with all of its issues, in the order ParsePack
+// reports them.
+var invalidContracts = map[string][]Issue{
+	"invalid-contract-version":   {{"/contractVersion", "contractVersion must be 1"}},
+	"invalid-unknown-field":      {{"/owner", "unknown field"}},
+	"invalid-duplicate-tool":     {{"/tools/1/tool", `duplicate tool "a"`}},
+	"invalid-unsorted-tools":     {{"/tools/1/tool", "tools must be sorted by name"}},
+	"invalid-empty-variants":     {{t0 + "/variants", "at least one variant is required"}},
+	"invalid-when-keys":          {{"/tools/0/variants/1/when", "every when must name the same argument"}},
+	"invalid-when-values":        {{"/tools/0/variants/1/when/n", "two variants have the same when value"}},
+	"invalid-when-empty":         {{v00 + "/when", "with two or more variants every when names one argument"}},
+	"invalid-when-two-arguments": {{v00 + "/when", "when names at most one argument"}},
+	"invalid-when-value-type":    {{v00 + "/when/a", "must be a string, a number or a boolean"}},
+	"invalid-structured-root":    {{v00 + "/output", "structured content must be an object"}},
+	"invalid-sha":                {{t0 + "/inputSchemaSha256", "must be 64 lower-case hexadecimal characters"}},
+	"invalid-decode":             {{t0 + "/decode", `decode must be "structured" or "json-text"`}},
+	"invalid-output-keyword":     {{v00 + "/output/allOf", `unsupported keyword "allOf"`}},
+	"invalid-paging": {
+		{v00 + "/paging/hasMore", "unknown field"},
+		{v00 + "/paging/maxSize", "maxSize must be at least 1"},
+		{v00 + "/paging/items", "items must point to a list"},
+	},
+	"invalid-paging-kind": {{v00 + "/paging/kind", `kind must be "page" or "offset"`}},
+	"invalid-paging-fields": {
+		{v00 + "/paging", `missing field "hasMore"`},
+		{v00 + "/paging", `missing field "nextOffset"`},
+		{v00 + "/paging/offsetParam", "must be a string"},
+		{v00 + "/paging/maxSize", "must be an integer"},
+	},
+	"invalid-missing-fields": {
+		{"", `missing field "contractVersion"`},
+		{"", `missing field "name"`},
+		{"", `missing field "version"`},
+		{t0, `missing field "tool"`},
+		{t0, `missing field "inputSchemaSha256"`},
+		{t0, `missing field "decode"`},
+		{v00, `missing field "when"`},
+		{v00, `missing field "output"`},
+	},
+	"invalid-types": {
+		{"/contractVersion", "contractVersion must be 1"},
+		{"/name", "must be a string"},
+		{"/version", "must not be empty"},
+		{"/tools", "must be a list"},
+	},
+	"invalid-shapes": {
+		{"/tools/0", "must be an object"},
+		{"/tools/1/variants/0", "must be an object"},
+		{"/tools/2/variants", "must be a list"},
+		{"/tools/3/variants/0/when", "must be an object"},
+		{"/tools/3/variants/0/paging", "must be an object"},
+	},
+	"invalid-no-tools": {{"/tools", "at least one tool is required"}},
+	"invalid-root":     {{"", "the file must be a JSON object"}},
+	"invalid-not-json": {{"", "the file is not valid JSON"}},
+	"invalid-many": {
+		{"/extra", "unknown field"},
+		{"/contractVersion", "contractVersion must be 1"},
+		{v00 + "/output/not", `unsupported keyword "not"`},
+		{"/tools/1/tool", "tools must be sorted by name"},
+		{"/tools/1/inputSchemaSha256", "must be 64 lower-case hexadecimal characters"},
+		{"/tools/2/tool", `duplicate tool "b"`},
+	},
+	"invalid-nul": {
+		{"/name", UnstorableText},
+		{v00 + "/output/properties/d/description", UnstorableText},
+		{v00 + "/output/properties", UnstorableText},
+	},
+}
+
+func TestParsePackRefusesWithEveryIssue(t *testing.T) {
+	entries, err := contractFixtures.ReadDir("testdata/contracts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, e := range entries {
+		name := strings.TrimSuffix(e.Name(), ".json")
+		if !strings.HasPrefix(name, "invalid-") {
+			continue
+		}
+		seen++
+		want, ok := invalidContracts[name]
+		if !ok {
+			t.Errorf("%s: no expected issues listed", name)
+			continue
+		}
+		pack, issues := ParsePack(fixture(t, name))
+		if !reflect.DeepEqual(issues, want) {
+			t.Errorf("%s: issues\n got  %q\n want %q", name, issues, want)
+		}
+		if !reflect.DeepEqual(pack, Pack{}) {
+			t.Errorf("%s: a refused file gave a pack %+v", name, pack)
+		}
+		for _, is := range issues {
+			if strings.ContainsRune(is.Pointer+is.Reason, 0) {
+				t.Errorf("%s: issue %q holds a NUL", name, is)
+			}
+		}
+	}
+	if seen != len(invalidContracts) {
+		t.Errorf("%d invalid fixtures, %d listed", seen, len(invalidContracts))
+	}
+}
+
+func TestParsePackMoreRefusals(t *testing.T) {
+	tool := func(sha, variants string) string {
+		return `{"contractVersion":1,"name":"s","version":"1","tools":[{"tool":"a","inputSchemaSha256":"` + sha +
+			`","decode":"json-text","variants":` + variants + `}]}`
+	}
+	sha := strings.Repeat("a", 64)
+	cases := []struct {
+		file string
+		want []Issue
+	}{
+		{tool(strings.Repeat("A", 64), `[{"when":{},"output":true}]`), []Issue{{t0 + "/inputSchemaSha256", "must be 64 lower-case hexadecimal characters"}}},
+		{tool(sha, `[{"when":{},"output":true,"paging":{"pageParam":"p"}}]`), []Issue{{v00 + "/paging", `missing field "kind"`}}},
+		{
+			tool(sha, `[{"when":{"x":true},"output":true},{"when":{"x":false},"output":true},{"when":{"x":true},"output":true}]`),
+			[]Issue{{"/tools/0/variants/2/when/x", "two variants have the same when value"}},
+		},
+		{
+			tool(sha, `[{"when":{"x":"1"},"output":true},{"when":{"x":1},"output":true}]`),
+			nil,
+		},
+		// A name with a NUL is cut from the pointer, which is stored too.
+		{`{"x\u0000":1}`, []Issue{
+			{"", UnstorableText},
+			{"", "unknown field"},
+			{"", `missing field "contractVersion"`},
+			{"", `missing field "name"`},
+			{"", `missing field "version"`},
+			{"", `missing field "tools"`},
+		}},
+	}
+	for _, c := range cases {
+		if _, issues := ParsePack([]byte(c.file)); !reflect.DeepEqual(issues, c.want) {
+			t.Errorf("ParsePack(%s) = %v, want %v", c.file, issues, c.want)
+		}
+	}
+}
+
+func TestUnstorableTextMatchesTheCore(t *testing.T) {
+	// internal/platform/httpx.UnstorableText, which domain must not import.
+	if UnstorableText != "the text contains a character that cannot be stored (NUL)" {
+		t.Fatal(UnstorableText)
+	}
+}
+
+func TestParsePackDesignExample(t *testing.T) {
+	pack, issues := ParsePack(fixture(t, "valid-design-example"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	want := Pack{Name: "gitea-mcp", Version: "1.13.0", Tools: []Contract{{
+		Tool:              "pull_request_read",
+		InputSchemaSHA256: strings.Repeat("a", 64),
+		Decode:            "json-text",
+		Variants: []Variant{{
+			When:       &Argument{Name: "method", Value: "get_files"},
+			Output:     json.RawMessage(`{"items":{"properties":{"filename":{"type":"string"}},"required":["filename"],"type":"object"},"type":"array"}`),
+			OutputType: list(record(req("filename", tString))),
+			Paging:     &Paging{Kind: "page", PageParam: "page", SizeParam: "per_page", MaxSize: 50, Items: ""},
+		}},
+	}}}
+	if !reflect.DeepEqual(pack, want) {
+		t.Fatalf("got  %+v\nwant %+v", pack, want)
+	}
+}
+
+func TestParsePackVariants(t *testing.T) {
+	pack, issues := ParsePack(fixture(t, "valid-variants"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	if len(pack.Tools) != 2 || pack.Tools[0].Tool != "get_issue" || pack.Tools[0].Decode != "structured" {
+		t.Fatalf("tools = %+v", pack.Tools)
+	}
+	if v := pack.Tools[0].Variants; len(v) != 1 || v[0].When != nil || v[0].Paging != nil {
+		t.Fatalf("get_issue variants = %+v", v)
+	}
+	search := pack.Tools[1].Variants
+	if len(search) != 2 || *search[0].When != (Argument{"kind", "issues"}) || *search[1].When != (Argument{"kind", "users"}) {
+		t.Fatalf("search variants = %+v", search)
+	}
+	wantPaging := Paging{
+		Kind: "offset", OffsetParam: "skip", SizeParam: "top", MaxSize: 100,
+		Items: "/items", HasMore: "/hasMore", NextOffset: "/next",
+	}
+	if *search[0].Paging != wantPaging {
+		t.Fatalf("paging = %+v", search[0].Paging)
+	}
+	issue := record(field("id", tInteger))
+	if got := search[0].OutputType.Fields[1]; !reflect.DeepEqual(got, req("items", list(issue))) {
+		t.Fatalf("items field = %+v", got)
+	}
+	if !reflect.DeepEqual(search[1].OutputType, mapOf(tString)) {
+		t.Fatalf("users output = %s", dump(search[1].OutputType))
+	}
+}
+
+func searchContract(t *testing.T) Contract {
+	t.Helper()
+	pack, issues := ParsePack(fixture(t, "valid-variants"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	return pack.Tools[1]
+}
+
+func TestCheckInput(t *testing.T) {
+	c := searchContract(t)
+	cases := []struct {
+		name, input string
+		want        []Issue
+	}{
+		{
+			"matches",
+			`{"type":"object","properties":{"kind":{"enum":["issues","users","repos"]},"skip":{"type":"integer"},"top":{"type":["integer","null"]}}}`,
+			nil,
+		},
+		{
+			"an argument the scripts cannot narrow",
+			`{"type":"object","properties":{"kind":{"allOf":[]},"skip":{"type":"integer"},"top":{"type":"number"}}}`,
+			nil,
+		},
+		{
+			"when argument missing",
+			`{"type":"object","properties":{"skip":{"type":"integer"},"top":{"type":"integer"}}}`,
+			[]Issue{
+				{"/variants/0/when/kind", `the input schema has no argument "kind"`},
+				{"/variants/1/when/kind", `the input schema has no argument "kind"`},
+			},
+		},
+		{
+			"value outside the enum",
+			`{"type":"object","properties":{"kind":{"enum":["issues"]},"skip":{"type":"integer"},"top":{"type":"integer"}}}`,
+			[]Issue{{"/variants/1/when/kind", "the value is not allowed by the input schema"}},
+		},
+		{
+			"value of another type",
+			`{"type":"object","properties":{"kind":{"type":"integer"},"skip":{"type":"integer"},"top":{"type":"integer"}}}`,
+			[]Issue{
+				{"/variants/0/when/kind", "the value is not allowed by the input schema"},
+				{"/variants/1/when/kind", "the value is not allowed by the input schema"},
+			},
+		},
+		{
+			"paging argument missing",
+			`{"type":"object","properties":{"kind":{"type":"string"},"top":{"type":"integer"}}}`,
+			[]Issue{{"/variants/0/paging/offsetParam", `the input schema has no argument "skip"`}},
+		},
+		{"not JSON", `{`, []Issue{{"", "the tool's input schema: the schema is not valid JSON"}}},
+	}
+	for _, tc := range cases {
+		if got := c.CheckInput([]byte(tc.input)); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAccepts(t *testing.T) {
+	cases := []struct {
+		t    *Type
+		v    any
+		want bool
+	}{
+		{tObject, "x", true},
+		{tString, "x", true},
+		{tString, true, false},
+		{tInteger, json.Number("3"), true},
+		{tInteger, json.Number("3.0"), true},
+		{tInteger, json.Number("3.5"), false},
+		{tInteger, "3", false},
+		{tNumber, json.Number("3.5"), true},
+		{tNumber, false, false},
+		{tBoolean, true, true},
+		{tBoolean, "true", false},
+		{tNull, "x", false},
+		{literal(json.Number("2"), "a"), json.Number("2.0"), true},
+		{literal(json.Number("2"), "a"), json.Number("2.5"), false},
+		{literal(json.Number("2"), "a"), "a", true},
+		{literal(true), false, false},
+		{union(tNull, tBoolean), true, true},
+		{union(tNull, tString), true, false},
+		{list(tString), "x", false},
+	}
+	for _, c := range cases {
+		if got := accepts(c.t, c.v); got != c.want {
+			t.Errorf("accepts(%s, %#v) = %v, want %v", dump(c.t), c.v, got, c.want)
+		}
+	}
+}
+
+func TestUpstreamContract(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	paging := &Paging{Kind: "page", PageParam: "page", SizeParam: "limit", MaxSize: 20, Items: "/items"}
+	c, issues := UpstreamContract("list", sha, []byte(`{"type":"object","properties":{"items":{"type":"array"}}}`), paging)
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	want := Contract{Tool: "list", InputSchemaSHA256: sha, Decode: "structured", Variants: []Variant{{
+		Output:     json.RawMessage(`{"properties":{"items":{"type":"array"}},"type":"object"}`),
+		OutputType: record(field("items", list(tObject))),
+		Paging:     paging,
+	}}}
+	if !reflect.DeepEqual(c, want) {
+		t.Fatalf("got %+v, want %+v", c, want)
+	}
+
+	refused := []struct {
+		output string
+		paging *Paging
+		want   []Issue
+	}{
+		{`{"type":"array","items":{"type":"string"}}`, nil, []Issue{{"/variants/0/output", "structured content must be an object"}}},
+		{`{"type":"object","allOf":[]}`, nil, []Issue{{"/variants/0/output/allOf", `unsupported keyword "allOf"`}}},
+		{`{"type":"object"}`, paging, []Issue{{"/variants/0/paging/items", "items points to no field of the output"}}},
+	}
+	for _, r := range refused {
+		c, issues := UpstreamContract("list", sha, []byte(r.output), r.paging)
+		if !reflect.DeepEqual(issues, r.want) || !reflect.DeepEqual(c, Contract{}) {
+			t.Errorf("UpstreamContract(%s) = %+v, %v; want %v", r.output, c, issues, r.want)
+		}
+	}
+}

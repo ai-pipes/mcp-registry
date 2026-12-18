@@ -1,0 +1,57 @@
+{
+  "contractVersion": 1,
+  "name": "tracker",
+  "version": "2.0.0",
+  "tools": [
+    {
+      "tool": "get_issue",
+      "inputSchemaSha256": "000000000000000000000000000000000000000000000000000000000000000f",
+      "decode": "structured",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "object",
+            "required": ["id"],
+            "properties": { "id": { "type": "integer" }, "title": { "type": ["string", "null"] } }
+          }
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "structured",
+      "variants": [
+        {
+          "when": { "kind": "issues" },
+          "output": {
+            "type": "object",
+            "required": ["items", "hasMore"],
+            "properties": {
+              "items": { "type": "array", "items": { "$ref": "#/$defs/Issue" } },
+              "hasMore": { "type": "boolean" },
+              "next": { "type": "integer" }
+            },
+            "$defs": {
+              "Issue": { "type": "object", "properties": { "id": { "type": "integer" } } }
+            }
+          },
+          "paging": {
+            "kind": "offset",
+            "offsetParam": "skip",
+            "sizeParam": "top",
+            "maxSize": 100,
+            "items": "/items",
+            "hasMore": "/hasMore",
+            "nextOffset": "/next"
+          }
+        },
+        {
+          "when": { "kind": "users" },
+          "output": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      ]
+    }
+  ]
+}

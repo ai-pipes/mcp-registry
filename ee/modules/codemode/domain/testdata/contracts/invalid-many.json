@@ -1,0 +1,47 @@
+{
+  "contractVersion": 2,
+  "name": "srv",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "tool": "b",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    {
+      "tool": "a",
+      "inputSchemaSha256": "x",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "tool": "b",
+      "inputSchemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  ],
+  "extra": true
+}
