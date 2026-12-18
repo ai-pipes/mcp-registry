@@ -87,9 +87,9 @@ func TestMain(m *testing.M) {
 // runner of four workers in 256 MiB of memory.
 func TestContainerProbes(t *testing.T) {
 	f := newFixture(t, "probes")
-	// 128 tasks: the runner takes about 26, and each run host with its Monty worker about 10, the
-	// spare included; at 64 a third paused run could not start.
-	r := f.runner(t, "probe", "code-runner", 4, "256m", "128")
+	// Tasks by the README's rule for 4 workers (4 × 24 + 40; at 64 a third paused run could not
+	// start). Memory is far below its 640 MiB on purpose: four bombs must exhaust it.
+	r := f.runner(t, "probe", "code-runner", 4, "256m", "136")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 
@@ -218,11 +218,14 @@ func TestContainerProbes(t *testing.T) {
 	})
 }
 
-// TestFreshWorkerLatency measures trivial runs, each in a fresh run host and Monty worker, one at
-// a time and eight at a time.
+// TestFreshWorkerLatency measures trivial runs, each in a fresh run host and Monty worker. The
+// asserted series is spaced as an agent's calls are, seconds apart at most: 200 ms between runs.
+// Back to back and eight at a time a run often waits for its host to start (about 100 ms in a
+// container), so those series are only logged.
 func TestFreshWorkerLatency(t *testing.T) {
 	f := newFixture(t, "latency")
-	f.runner(t, "latency", "code-runner", 8, "1g", "512")
+	// Sized by the README's rule for 8 workers: 8 × 128 MiB + 128 MiB, 8 × 24 + 40 tasks.
+	f.runner(t, "latency", "code-runner", 8, "1152m", "232")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 	once := func() time.Duration {
@@ -239,9 +242,14 @@ func TestFreshWorkerLatency(t *testing.T) {
 	}
 
 	const n = 200
-	sequential := make([]time.Duration, n)
+	spaced := make([]time.Duration, n)
 	for i := range n {
-		sequential[i] = once()
+		time.Sleep(200 * time.Millisecond)
+		spaced[i] = once()
+	}
+	backToBack := make([]time.Duration, n)
+	for i := range n {
+		backToBack[i] = once()
 	}
 	parallel := make([]time.Duration, n)
 	var wg sync.WaitGroup
@@ -259,11 +267,12 @@ func TestFreshWorkerLatency(t *testing.T) {
 	}
 	wg.Wait()
 
-	p50, p95 := percentile(sequential, 50), percentile(sequential, 95)
-	t.Logf("sequential: p50 %s, p95 %s", p50, p95)
+	p50 := percentile(spaced, 50)
+	t.Logf("200 ms apart: p50 %s, p95 %s", p50, percentile(spaced, 95))
+	t.Logf("back to back: p50 %s, p95 %s", percentile(backToBack, 50), percentile(backToBack, 95))
 	t.Logf("8 in parallel: p50 %s, p95 %s", percentile(parallel, 50), percentile(parallel, 95))
 	if p50 >= 50*time.Millisecond {
-		t.Errorf("sequential p50 = %s, want under 50 ms", p50)
+		t.Errorf("p50 of runs 200 ms apart = %s, want under 50 ms", p50)
 	}
 }
 

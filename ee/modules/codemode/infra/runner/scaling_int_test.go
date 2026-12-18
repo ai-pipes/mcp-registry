@@ -27,8 +27,9 @@ func TestScalingAcrossRunners(t *testing.T) {
 	ctx := context.Background()
 	const url = "http://code-runner:8080"
 
-	// 32 workers each: 20 runs fit without a 429. The limits hold 30 paused runs, each a run host
-	// and a Monty worker (about 50 MiB and 10 tasks); with 1 GiB the OOM killer takes hosts at 20.
+	// 32 workers each: 20 runs fit without a 429. The limits are sized for the at most 30 trivial
+	// paused runs a runner holds here, each a run host and a Monty worker (about 50 MiB and 10
+	// tasks), not by the README's rule for 32 workers; with 1 GiB the OOM killer takes hosts at 20.
 	runners := make([]runnerContainer, 3)
 	for i := range runners {
 		runners[i] = f.startRunner(t, fmt.Sprintf("r%d", i+1), "code-runner", 32, "2g", "512")
