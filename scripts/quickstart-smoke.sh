@@ -141,8 +141,8 @@ for v in LICENSE_KEY LICENSE_KEY_FILE SCIM SCIM_GROUP_NAME OIDC_SUBJECT_CLAIM MC
 done
 grep -qE '^ +host_ip: 127\.0\.0\.1$' <<<"$cfg" || fail "the port is not published on 127.0.0.1 by default"
 cfg="$(unset MCP_REGISTRY_IMAGE; rendered)"
-grep -qE '^ +image: ghcr\.io/ai-pipes/mcp-registry:2$' <<<"$cfg" ||
-  fail "the default image is not ghcr.io/ai-pipes/mcp-registry:2"
+grep -qE '^ +image: ghcr\.io/ai-pipes/mcp-registry:3$' <<<"$cfg" ||
+  fail "the default image is not ghcr.io/ai-pipes/mcp-registry:3"
 cfg="$(unset PUBLIC_URL; export PORT=38081 BIND_ADDRESS=0.0.0.0; rendered)"
 grep -qE '^ +PUBLIC_URL: http://localhost:38081$' <<<"$cfg" || fail "PORT without PUBLIC_URL did not give PUBLIC_URL http://localhost:<PORT>"
 grep -qE '^ +host_ip: 0\.0\.0\.0$' <<<"$cfg" || fail "BIND_ADDRESS did not change the published address"

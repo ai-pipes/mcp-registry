@@ -124,7 +124,7 @@ if [ "$CLAUDE" = auto ] && command -v claude >/dev/null 2>&1; then
   if claude mcp add --scope user --transport http mcp-registry "$MCP_URL" \
     --header "Authorization: Bearer ${TOKEN}" </dev/null >/dev/null 2>&1; then
     registered=yes
-    say "done: start claude in any directory; the agent sees list_servers, search_tools, describe_tool, call_tool"
+    say "done: start claude in any directory; the agent sees list_servers, search_tools, describe_tool, call_tool, search_skills, list_folders, get_skill"
   else
     say "claude mcp add failed; register it by hand (below)"
   fi

@@ -38,7 +38,7 @@ const releaseNotesChangelog = `# Changelog
 
 // The release workflow writes each tag's GitHub Release from scripts/release-notes.mjs: the
 // dated changelog section of the version, whole, the commands that verify its images and, from
-// 3.0.0, the client CLI's release assets.
+// 3.0.0, the client CLI's release assets with the command that verifies their build provenance.
 func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -121,7 +121,8 @@ func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 		has(t, out, "- three", "## Client CLI",
 			"skills-registry-linux-amd64", "skills-registry-linux-arm64", "skills-registry-darwin-amd64",
 			"skills-registry-darwin-arm64", "skills-registry-windows-amd64.exe", "skills-registry-windows-arm64.exe",
-			"SHA256SUMS", "NOTICES", "sha256sum -c SHA256SUMS --ignore-missing", "skills-registry login <PUBLIC_URL>")
+			"SHA256SUMS", "NOTICES", "sha256sum -c SHA256SUMS --ignore-missing", "skills-registry login <PUBLIC_URL>",
+			"gh attestation verify skills-registry-<os>-<arch> -R ai-pipes/mcp-registry --source-ref refs/tags/v3.0.0")
 		cli := strings.Index(out, "## Client CLI")
 		if cli < strings.Index(out, "## Verify the images") {
 			t.Errorf("the client CLI block is not the last one:\n%s", out)

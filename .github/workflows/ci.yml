@@ -29,7 +29,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # main, and the maintenance branches a release of an older major is cut from (release/2.x).
+    branches: [main, 'release/*.x']
   pull_request:
 
 permissions:
