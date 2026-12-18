@@ -8,7 +8,8 @@ All notable changes to this project are documented in this file. The format foll
 
 1. **The migrations `0026_artifacts.sql`, `0027_search_sources.sql`, `0028_artifacts_imported_authors.sql` and `0029_search_gin_pending.sql` end the cheap rollback.** They add the schema `artifacts` (artifacts, versions, files, folders, skill sets), the columns `source`, `kind` and `folder_id` of `search.documents`, and the author name a version imported from skills-registry keeps; once this version has started on a database, 2.x refuses it ("the database was migrated by a newer version of mcp-registry"). Take a dump before upgrading and restore it to go back.
 2. **The client CLI is now a binary on the GitHub Release; the npm package `@isqanderm/skills-registry` is replaced.** `skills-registry` keeps its commands, options, environment variables and files, so existing installs keep working. Log in again with a token of this server, using the same URL as before (installs made under another URL show as modified until `--force`); `import` no longer creates folders (an admin does); the default `--mcp-server` of `subagent install` is `mcp-registry`. See UPGRADING.md, "From the npm `@isqanderm/skills-registry` CLI".
-3. **Versions imported from skills-registry may have no author id.** A version `import-skills-registry` imported whose author matched no person here keeps the author's skills-registry login as a recorded name: the REST and JSON views show it as `authorName` with `authorId: ""` (an empty string, not null). Clients that look up `authorId` must allow the empty value.
+3. **The gateway's database role is no longer the Postgres superuser** in both compose files. A new database gets `mcp` as an ordinary role that owns it and `postgres` as the superuser without a password; an existing volume keeps working as it is, and `scripts/db-drop-superuser.sql` moves it (UPGRADING.md, "The database role"). The commands of UPGRADING.md that create a database or an extension now run as `postgres`.
+4. **Versions imported from skills-registry may have no author id.** A version `import-skills-registry` imported whose author matched no person here keeps the author's skills-registry login as a recorded name: the REST and JSON views show it as `authorName` with `authorId: ""` (an empty string, not null). Clients that look up `authorId` must allow the empty value.
 
 ### Added
 
@@ -57,6 +58,7 @@ All notable changes to this project are documented in this file. The format foll
 - **A sign-in through the identity provider ends the session the browser held before**, as a sign-in link already did.
 - **A NUL in what the identity provider sends** no longer locks the person out: it is cut out of the name and the email, a group with one is ignored, a subject with one is refused. Over SCIM it answers 400 `invalidValue` instead of 500.
 - Answers of `/api/**` carry `Cache-Control: no-store` (files of skills keep `private, no-cache`), `Strict-Transport-Security` lasts a year (was 180 days), and the Content Security Policy names `object-src 'none'`.
+- **The app no longer connects to Postgres as its superuser** in the compose files: whoever took over the app could have read files of the database container and run programs in it.
 - The consent page says that a registered client's name and site are its own claim, and how long the access lasts.
 
 ## [2.6.2] - 2026-12-13

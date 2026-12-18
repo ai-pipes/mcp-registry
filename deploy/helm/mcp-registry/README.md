@@ -45,6 +45,8 @@ cosign verify ghcr.io/ai-pipes/charts/mcp-registry:2.3.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+Give the gateway a database role that owns its database but is no superuser, and have a superuser run `create extension vector` in that database once before the first install.
+
 Upgrading is `helm upgrade` with the new `--version` after the backup of [Upgrading](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#upgrading) (`pg_dump` of your database and the Secret's `secrets-key`). Rotating `SECRETS_KEY` is not covered by the chart in 2.3.0: the old key (`SECRETS_KEY_OLD`) has no file form yet, and the chart passes no secret through the environment.
 
 ```sh

@@ -100,6 +100,16 @@ There are no down migrations, so a backup is the way back. In the commands below
    docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d
    ```
 
+**The database role.** From 3.0.0 both compose files make the gateway's role `mcp` an ordinary role that owns the database `mcp`, and keep the superuser `postgres` without a password (only a connection inside the `db` container may use it). Before, `mcp` was the Postgres superuser, so whoever took over the app could also read files of the database container and run programs in it (`COPY ... FROM PROGRAM`). A new database gets the new layout; a volume made by an earlier compose file keeps `mcp` as its superuser, and the gateway runs on it as before. To move it, stop the app and run `scripts/db-drop-superuser.sql` from the release tag once (it renames the superuser to `postgres`, makes a new `mcp` with the same password and hands it the database and every object of the gateway; it changes nothing when `mcp` is no superuser and stops when a role `postgres` exists):
+
+```sh
+docker compose stop app
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U mcp -d mcp < scripts/db-drop-superuser.sql
+docker compose up -d
+```
+
+With the quick start, add `-p mcp-registry` and your `--env-file`, and download the script from the release tag first. It ends with `done: mcp is no longer a superuser`. Take the backup of step 1 before. An external Postgres (Helm, a managed service) is not touched by the compose files: give the gateway a role that owns its database but is no superuser, and have a superuser run `create extension vector` in that database once, before the first start (the gateway's first migration then finds it).
+
 **Upgrading to 2.2.0 revokes every API token.** Its migration `0011_token_expiry.sql` revokes every `sk_` token that still worked (tokens now expire, see `API_TOKEN_MAX_DAYS`). After the upgrade an agent's token is refused with `error_description="token revoked by the upgrade to 2.2: create a new one at <PUBLIC_URL>/tokens"`: create a new token on the Tokens page or with `create-token` and give it to the agent. 2.2.0 is also the first 2.x release with a migration, so going back to 2.1.x means restoring the dump of step 1 (see "Going back").
 
 3. **Start with the key you have been using.** The first start with a version that has the key check records it; a different key later stops the server (see "Recovering from a key mismatch"). Migrations run at startup under a lock; check `docker compose logs app` for the `starting` record with the new version and for `listening`.
@@ -139,11 +149,11 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 
    and for mcp-registry as in "Upgrading", step 1.
 
-5. **Make the source reachable.** The simplest way is to restore the skills-registry dump into a new database on mcp-registry's Postgres server. The dump needs the extensions `vector` (pgvector, which mcp-registry's server already has installed) and `citext`; create both in the new database before `pg_restore`, as a superuser (the role `mcp` that mcp-registry's compose creates is one; with a managed Postgres, ask for a superuser or have both extensions created):
+5. **Make the source reachable.** The simplest way is to restore the skills-registry dump into a new database on mcp-registry's Postgres server. The dump needs the extensions `vector` (pgvector, which mcp-registry's server already has installed) and `citext`; create both in the new database before `pg_restore`, as the superuser (`postgres`; `mcp` in a database an earlier compose file made that you have not moved, see "The database role"); with a managed Postgres, ask for a superuser or have both extensions created. Then let `mcp` read it:
 
    ```sh
-   docker compose exec -T db psql -U mcp -d postgres -c 'create database skills_registry_import'
-   docker compose exec -T db psql -U mcp -d skills_registry_import \
+   docker compose exec -T db psql -U postgres -d postgres -c 'create database skills_registry_import owner mcp'
+   docker compose exec -T db psql -U postgres -d skills_registry_import \
      -c 'create extension if not exists vector' -c 'create extension if not exists citext'
    docker compose exec -T db pg_restore -U mcp -d skills_registry_import --no-owner --no-acl --exit-on-error < skills-registry-<date>.dump
    ```
@@ -202,12 +212,12 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 
 **From 2.2.0.** 2.2.0 adds the first migrations of 2.x: once it has started on a database, 2.1.x and 2.0.x refuse it. There is no rollback to 2.1.x without the dump taken before the upgrade: going back means restoring it, as below.
 
-**After a migration.** A database that a newer version has migrated is refused by an older one: the server logs `the database was migrated by a newer version of mcp-registry (unknown migration: ...)` and exits with code 1 (Compose keeps restarting it; the CLI fails the same way). Going back means restoring the dump taken before the upgrade, which discards everything written since. Stop the app, recreate the database, restore, start the old version (use the `docker compose` of your layout as above):
+**After a migration.** A database that a newer version has migrated is refused by an older one: the server logs `the database was migrated by a newer version of mcp-registry (unknown migration: ...)` and exits with code 1 (Compose keeps restarting it; the CLI fails the same way). Going back means restoring the dump taken before the upgrade, which discards everything written since. Stop the app, recreate the database as the superuser (`postgres`; `mcp` in a database an earlier compose file made that you have not moved, see "The database role"), restore, start the old version (use the `docker compose` of your layout as above):
 
 ```sh
 docker compose stop app
-docker compose exec -T db psql -U mcp -d postgres -c 'drop database mcp with (force)' -c 'create database mcp owner mcp'
-docker compose exec -T db pg_restore -U mcp -d mcp --exit-on-error < mcp-2026-11-17.dump
+docker compose exec -T db psql -U postgres -d postgres -c 'drop database mcp with (force)' -c 'create database mcp owner mcp'
+docker compose exec -T db pg_restore -U postgres -d mcp --exit-on-error < mcp-2026-11-17.dump
 ```
 
 Then start the old version: source layout, check out the old tag and `docker compose up -d --build`; quick start, `MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry:<old version> docker compose -p mcp-registry --env-file my.env -f quickstart.compose.yml up -d` with the old release's compose file (drop `--env-file my.env` if you do not use a settings file). Put the key from the backup back if you rotated it after the dump was taken.

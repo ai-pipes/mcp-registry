@@ -33,8 +33,24 @@ services:
     # Not read-only and with its capabilities: the entrypoint chowns the data directory and drops
     # from root to `postgres`, and Postgres writes /var/run/postgresql.
     security_opt: ['no-new-privileges:true']
+    # `postgres` is the superuser, with no password (only a connection inside this container may use
+    # it); the gateway's role `mcp` owns the database but is no superuser. The script runs once, on
+    # an empty volume; a volume of an earlier version keeps `mcp` as its superuser until it is moved
+    # (UPGRADING.md, "The database role").
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        cat > /docker-entrypoint-initdb.d/10-mcp-role.sh <<'SH'
+        "$${psql[@]}" -v pw="$$POSTGRES_PASSWORD" <<'SQL'
+        create role mcp login password :'pw';
+        alter database mcp owner to mcp;
+        create extension if not exists vector;
+        alter role postgres password null;
+        SQL
+        SH
+        exec docker-entrypoint.sh postgres
     environment:
-      POSTGRES_USER: mcp
+      POSTGRES_USER: postgres
       POSTGRES_DB: mcp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
