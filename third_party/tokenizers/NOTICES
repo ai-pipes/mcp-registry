@@ -2170,6 +2170,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 number_prefix 0.4.0 - MIT
 --------------------------------------------------------------------------------
 (no licence file in the package)
+Authors (its manifest): Benjamin Sago <ogham@bsago.me>
+Repository (its manifest): https://github.com/ogham/rust-number-prefix
 ================================================================================
 once_cell 1.21.3 - MIT OR Apache-2.0
 --------------------------------------------------------------------------------
