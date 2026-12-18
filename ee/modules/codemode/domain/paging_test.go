@@ -35,6 +35,20 @@ func TestPagingCheckAccepts(t *testing.T) {
 	}
 }
 
+func TestPagingCheckAcceptsNullableAndUnknown(t *testing.T) {
+	// null items is an empty page; a null hasMore or nextOffset is read as the end.
+	output := record(
+		req("items", union(tNull, list(tString))), req("more", union(tBoolean, tNull)), field("next", union(tInteger, tNull)),
+	)
+	p := Paging{Kind: "offset", OffsetParam: "o", SizeParam: "s", MaxSize: 5, Items: "/items", HasMore: "/more", NextOffset: "/next"}
+	// An input of unknown shape, and arguments of unknown type, cannot be checked: accepted.
+	for _, input := range []*Type{tObject, record(field("o", tObject), field("s", union(tObject, tNull)))} {
+		if issues := p.Check(input, output); len(issues) > 0 {
+			t.Errorf("Check(%s) = %v, want none", dump(input), issues)
+		}
+	}
+}
+
 func TestPagingCheckRefuses(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -58,7 +72,7 @@ func TestPagingCheckRefuses(t *testing.T) {
 		{
 			"input is not an object",
 			Paging{Kind: "offset", OffsetParam: "o", SizeParam: "s", MaxSize: 5, Items: "/data/items", HasMore: "/more", NextOffset: "/next"},
-			tObject, offsetOutput(),
+			tString, offsetOutput(),
 			[]Issue{{"/offsetParam", `the input schema has no argument "o"`}, {"/sizeParam", `the input schema has no argument "s"`}},
 		},
 		{
@@ -66,6 +80,19 @@ func TestPagingCheckRefuses(t *testing.T) {
 			Paging{Kind: "page", PageParam: "page", SizeParam: "per_page", MaxSize: 5, Items: "/data"},
 			pageInput(), offsetOutput(),
 			[]Issue{{"/items", "items must point to a list"}},
+		},
+		{
+			"nullable, but not only with null",
+			Paging{Kind: "offset", OffsetParam: "page", SizeParam: "per_page", MaxSize: 5, Items: "/items", HasMore: "/more", NextOffset: "/next"},
+			pageInput(), record(
+				req("items", union(list(tString), tString)), req("more", union(tBoolean, tNull, tString)),
+				req("next", union(tNumber, tNull)),
+			),
+			[]Issue{
+				{"/items", "items must point to a list"},
+				{"/hasMore", "hasMore must point to a boolean"},
+				{"/nextOffset", "nextOffset must point to an integer"},
+			},
 		},
 		{
 			"hasMore is not a boolean, nextOffset is not an integer",

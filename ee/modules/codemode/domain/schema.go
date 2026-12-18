@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,7 +79,29 @@ const (
 	// bytes of schema that refer to a definition twice per level would otherwise give 2^levels
 	// nodes to whoever walks the type (the stub generator, the validator).
 	maxExpandedTypes = 10_000
+	// maxIssues bounds the issues of one document; past it one last issue says so and reading stops.
+	maxIssues = 100
+	// maxPointerBytes bounds a pointer in an issue (a hostile document can nest long names).
+	maxPointerBytes = 1024
 )
+
+// issueList collects issues up to maxIssues, with pointers cut to maxPointerBytes.
+type issueList struct {
+	issues []Issue
+	full   bool
+}
+
+func (l *issueList) add(ptr, reason string) {
+	switch {
+	case l.full:
+		return
+	case len(l.issues) == maxIssues:
+		l.issues = append(l.issues, Issue{"", "too many issues"})
+		l.full = true
+		return
+	}
+	l.issues = append(l.issues, Issue{clip(ptr, maxPointerBytes), reason})
+}
 
 // unsupportedKeywords shape a value in ways the type subset cannot express (design 6.2):
 // conditions, intersections, tuples, keys by pattern and dynamic references.
@@ -106,15 +127,18 @@ func ParseSchema(raw []byte, m Mode) (*Type, []Issue) {
 	if err != nil {
 		return nil, []Issue{{"", "the schema is not valid JSON"}}
 	}
-	p := &schemaParser{root: doc, mode: m, memo: map[string]*Type{}, onPath: map[string]bool{}}
+	p := &schemaParser{
+		root: doc, mode: m, memo: map[string]*Type{}, onPath: map[string]bool{},
+		sizes: map[*Type]int{}, ids: map[*Type]int{}, interned: map[string]int{},
+	}
 	t := p.node(doc, "", 1)
 	switch {
 	case p.tooDeep:
 		return nil, []Issue{{"", fmt.Sprintf("the schema nests deeper than %d levels", maxSchemaDepth)}}
-	case len(p.issues) > 0:
-		return nil, p.issues
-	case expandedSize(t, map[*Type]int{}) > maxExpandedTypes:
+	case p.tooLarge:
 		return nil, []Issue{{"", "the schema is too large once its references are expanded"}}
+	case len(p.issues.issues) > 0:
+		return nil, p.issues.issues
 	}
 	return t, nil
 }
@@ -137,25 +161,46 @@ func decodeJSON(raw []byte) (any, error) {
 type schemaParser struct {
 	root    any
 	mode    Mode
-	issues  []Issue
+	issues  issueList
 	memo    map[string]*Type // a $defs entry's type by its pointer
 	onPath  map[string]bool  // the $defs entries being expanded
 	tooDeep bool
+
+	// nodes counts the types made so far, a memoised $defs entry at its expanded size at each use;
+	// past maxExpandedTypes reading stops (tooLarge), so no work grows faster than the budget.
+	nodes    int
+	tooLarge bool
+	sizes    map[*Type]int  // expandedSize's memo
+	ids      map[*Type]int  // a structural identity of each type, for removing duplicate options
+	interned map[string]int // the identities by their structural key
 }
+
+// grow counts n more nodes against the budget.
+func (p *schemaParser) grow(n int) {
+	if p.nodes += n; p.nodes > maxExpandedTypes {
+		p.tooLarge = true
+	}
+}
+
+// stopped is true once reading cannot give a type: too deep, too large or too many issues.
+func (p *schemaParser) stopped() bool { return p.tooDeep || p.tooLarge || p.issues.full }
 
 // unsupported records the issue in ModeOutput and types the node as unknown.
 func (p *schemaParser) unsupported(ptr, reason string) *Type {
 	if p.mode == ModeOutput {
-		p.issues = append(p.issues, Issue{ptr, reason})
+		p.issues.add(ptr, reason)
 	}
 	return &Type{Kind: KindObject}
 }
 
 func (p *schemaParser) node(v any, ptr string, depth int) *Type {
-	if depth > maxSchemaDepth || p.tooDeep {
+	if depth > maxSchemaDepth {
 		p.tooDeep = true
+	}
+	if p.stopped() {
 		return &Type{Kind: KindObject}
 	}
+	p.grow(1)
 	switch s := v.(type) {
 	case bool:
 		if s {
@@ -240,6 +285,7 @@ func (p *schemaParser) ref(s map[string]any, ptr string, depth int) *Type {
 		return p.unsupported(at, "recursive references are not supported")
 	}
 	if t, ok := p.memo[key]; ok {
+		p.grow(expandedSize(t, p.sizes))
 		return t
 	}
 	p.onPath[key] = true
@@ -263,12 +309,14 @@ func (p *schemaParser) enum(v any, ptr string) *Type {
 		return p.unsupported(ptr, "enum must be a non-empty list")
 	}
 	var lits []any
+	seen := map[any]bool{}
 	for _, e := range vs {
 		lit, ok := literalValue(e)
 		if !ok {
 			return p.unsupported(ptr, "enum values must be strings, integers, booleans or null")
 		}
-		if !containsLiteral(lits, lit) {
+		if !seen[lit] {
+			seen[lit] = true
 			lits = append(lits, lit)
 		}
 	}
@@ -307,21 +355,24 @@ func (p *schemaParser) union(v any, ptr string, depth int) *Type {
 	}
 	opts := make([]*Type, 0, len(vs))
 	for i, o := range vs {
+		if p.stopped() {
+			break
+		}
 		opts = append(opts, p.node(o, ptr+"/"+strconv.Itoa(i), depth+1))
 	}
-	return makeUnion(opts)
+	return p.makeUnion(opts)
 }
 
-// makeUnion flattens nested unions and removes duplicates; a single option is that option.
-func makeUnion(opts []*Type) *Type {
+// makeUnion flattens nested unions and removes duplicates (by structural identity, so the cost is
+// linear in the options); a single option is that option.
+func (p *schemaParser) makeUnion(opts []*Type) *Type {
 	var flat []*Type
+	seen := map[int]bool{}
 	add := func(t *Type) {
-		for _, f := range flat {
-			if reflect.DeepEqual(f, t) {
-				return
-			}
+		if id := p.id(t); !seen[id] {
+			seen[id] = true
+			flat = append(flat, t)
 		}
-		flat = append(flat, t)
 	}
 	for _, o := range opts {
 		if o.Kind == KindUnion {
@@ -335,7 +386,38 @@ func makeUnion(opts []*Type) *Type {
 	if len(flat) == 1 {
 		return flat[0]
 	}
+	p.grow(1)
 	return &Type{Kind: KindUnion, Options: flat}
+}
+
+// id is the structural identity of t: two types with the same id are equal. Each type's key names
+// its children by their ids, so a key is as long as the type's own parts.
+func (p *schemaParser) id(t *Type) int {
+	if id, ok := p.ids[t]; ok {
+		return id
+	}
+	var b strings.Builder
+	b.WriteString(strconv.Itoa(int(t.Kind)))
+	for _, l := range t.Literals {
+		fmt.Fprintf(&b, "|%T:%q", l, fmt.Sprint(l))
+	}
+	if t.Elem != nil {
+		b.WriteString("|e" + strconv.Itoa(p.id(t.Elem)))
+	}
+	for _, f := range t.Fields {
+		fmt.Fprintf(&b, "|f%q:%t:%d", f.Name, f.Required, p.id(f.Type))
+	}
+	for _, o := range t.Options {
+		b.WriteString("|o" + strconv.Itoa(p.id(o)))
+	}
+	key := b.String()
+	id, ok := p.interned[key]
+	if !ok {
+		id = len(p.interned)
+		p.interned[key] = id
+	}
+	p.ids[t] = id
+	return id
 }
 
 func (p *schemaParser) typed(s map[string]any, ptr string, depth int) *Type {
@@ -361,7 +443,7 @@ func (p *schemaParser) typed(s map[string]any, ptr string, depth int) *Type {
 	for _, n := range names {
 		opts = append(opts, p.single(s, n, ptr, depth))
 	}
-	return makeUnion(opts)
+	return p.makeUnion(opts)
 }
 
 func containsString(ss []string, s string) bool {
@@ -445,6 +527,9 @@ func (p *schemaParser) objectType(s map[string]any, ptr string, depth int) *Type
 	sort.Strings(names)
 	var fields []Field
 	for _, n := range names {
+		if p.stopped() {
+			break
+		}
 		t := p.node(pm[n], ptr+"/properties/"+escapeToken(n), depth+1)
 		fields = append(fields, Field{Name: n, Type: t, Required: required[n]})
 	}

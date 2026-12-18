@@ -40,7 +40,7 @@ func TestCanonical(t *testing.T) {
 func TestCanonicalRefuses(t *testing.T) {
 	for _, in := range []string{
 		`{"a":1,"a":2}`, `{`, `"\ud800"`, `1e400`,
-		`"\udc00"`, `"\ud800A"`, `"\ud800x"`, "", "  ", `[1,]`, `{"a":1,}`, `{a:1}`, `01`, `+1`, `1.`, `.5`, `-`, `1e`,
+		`"\udc00"`, `"\ud800A"`, `"\ud800\u0041"`, `"\ud800x"`, "", "  ", `[1,]`, `{"a":1,}`, `{a:1}`, `01`, `+1`, `1.`, `.5`, `-`, `1e`,
 		`tru`, `nul`, `falsey`, `[1 2]`, `{"a" 1}`, `{"a":1 "b":2}`, `{1:2}`, `"abc`, `"a\qb"`, `"\u12"`, `"\u12zz"`, `"\u+0ab"`, `"\u-0ab"`, `"\u_0ab"`, `"\u0x0a"`,
 		"\"a\nb\"", "\"\xff\"", `1 2`, `[`, `[1`, `{"a"`, `{"a":`, `{"a":1`, `"\`, `@`,
 	} {
@@ -67,7 +67,7 @@ func TestCanonicalDepthLimit(t *testing.T) {
 }
 
 func TestCanonicalEscapedSurrogatePair(t *testing.T) {
-	got, err := Canonical([]byte(`"😀"`))
+	got, err := Canonical([]byte(`"\ud83d\ude00"`))
 	if err != nil {
 		t.Fatal(err)
 	}

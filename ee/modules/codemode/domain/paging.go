@@ -8,7 +8,9 @@ import (
 )
 
 // Paging says how a variant's list is read past its first page (design 5.1). Items, HasMore and
-// NextOffset are JSON Pointers into the output; "" is the whole value.
+// NextOffset are JSON Pointers into the output; "" is the whole value. Items points to a list or a
+// nullable list (null is an empty page), HasMore to a (nullable) boolean, NextOffset to a
+// (nullable) integer.
 type Paging struct {
 	Kind                              string // "page" | "offset"
 	PageParam, OffsetParam, SizeParam string
@@ -36,6 +38,21 @@ func (p Paging) Check(input, output *Type) []Issue {
 		issues = append(issues, p.checkShape(output)...)
 	}
 	return issues
+}
+
+type namedString struct{ name, value string }
+
+// strings are the string fields of p by their member names.
+func (p Paging) strings() []namedString {
+	return []namedString{
+		{"kind", p.Kind},
+		{"pageParam", p.PageParam},
+		{"offsetParam", p.OffsetParam},
+		{"sizeParam", p.SizeParam},
+		{"items", p.Items},
+		{"hasMore", p.HasMore},
+		{"nextOffset", p.NextOffset},
+	}
 }
 
 func (p Paging) checkFields() []Issue {
@@ -70,8 +87,12 @@ func (p Paging) checkFields() []Issue {
 	return issues
 }
 
-// checkParams checks that the page (or offset) and size parameters are numeric arguments.
+// checkParams checks that the page (or offset) and size parameters are numeric arguments. An input
+// of unknown shape (KindObject) cannot be checked and is accepted.
 func (p Paging) checkParams(input *Type) []Issue {
+	if input.Kind == KindObject {
+		return nil
+	}
 	var issues []Issue
 	check := func(field, name string) {
 		if name == "" {
@@ -103,7 +124,7 @@ func (p Paging) checkShape(output *Type) []Issue {
 		switch {
 		case err != "":
 			issues = append(issues, Issue{"/" + field, field + " " + err})
-		case t.Kind != want:
+		case !isNullable(t, want):
 			issues = append(issues, Issue{"/" + field, field + " must point to " + what})
 		}
 	}
@@ -128,16 +149,29 @@ func fieldType(t *Type, name string) *Type {
 	return nil
 }
 
-// isNumeric is true for an integer or a number, possibly nullable.
+// isNullable is true for a type of kind k or a union of one such type and null.
+func isNullable(t *Type, k Kind) bool {
+	if t.Kind == k {
+		return true
+	}
+	if t.Kind != KindUnion || len(t.Options) != 2 {
+		return false
+	}
+	a, b := t.Options[0].Kind, t.Options[1].Kind
+	return (a == k && b == KindNull) || (a == KindNull && b == k)
+}
+
+// isNumeric is true for an integer or a number, possibly nullable, and for an argument of unknown
+// type (KindObject, which cannot be checked).
 func isNumeric(t *Type) bool {
 	switch t.Kind {
-	case KindInteger, KindNumber:
+	case KindInteger, KindNumber, KindObject:
 		return true
 	case KindUnion:
 		numeric := false
 		for _, o := range t.Options {
 			switch o.Kind {
-			case KindInteger, KindNumber:
+			case KindInteger, KindNumber, KindObject:
 				numeric = true
 			case KindNull:
 			default:

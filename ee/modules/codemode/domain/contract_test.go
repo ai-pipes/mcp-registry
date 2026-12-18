@@ -172,6 +172,45 @@ func TestParsePackMoreRefusals(t *testing.T) {
 	}
 }
 
+func TestParsePackSizeLimit(t *testing.T) {
+	raw := fixture(t, "valid-design-example")
+	big := append([]byte(nil), raw[:len(raw)-2]...) // without the closing "}\n"
+	big = append(big, []byte(`,"pad":"`+strings.Repeat("x", 1<<20)+`"}`)...)
+	if _, issues := ParsePack(big); !reflect.DeepEqual(issues, []Issue{{"", "the file is larger than 1 MiB"}}) {
+		t.Fatalf("issues = %v", issues)
+	}
+}
+
+func TestParsePackIssueLimits(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"contractVersion":1,"name":"s","version":"1","tools":[{"tool":"a","inputSchemaSha256":"` + strings.Repeat("a", 64) + `","decode":"json-text","variants":[{"when":{},"output":true}]}]`)
+	long := strings.Repeat("y", 2000)
+	b.WriteString(`,"` + long + `":1`)
+	for i := range 150 {
+		b.WriteString(`,"x` + itoa(i) + `":1`)
+	}
+	b.WriteString("}")
+	_, issues := ParsePack([]byte(b.String()))
+	if len(issues) != maxIssues+1 || issues[maxIssues] != (Issue{"", "too many issues"}) {
+		t.Fatalf("%d issues, last %v; want %d and a last one saying there are more", len(issues), issues[len(issues)-1], maxIssues+1)
+	}
+	for _, is := range issues {
+		if len(is.Pointer) > maxPointerBytes {
+			t.Fatalf("pointer of %d bytes", len(is.Pointer))
+		}
+	}
+}
+
+func TestUpstreamContractRefusesNUL(t *testing.T) {
+	paging := &Paging{Kind: "page", PageParam: "p\x00", SizeParam: "s", MaxSize: 1, Items: "/items"}
+	c, issues := UpstreamContract("t", strings.Repeat("a", 64),
+		[]byte(`{"type":"object","description":"x\u0000","properties":{"items":{"type":"array"}}}`), paging)
+	want := []Issue{{"/variants/0/output/description", UnstorableText}, {"/variants/0/paging/pageParam", UnstorableText}}
+	if !reflect.DeepEqual(issues, want) || !reflect.DeepEqual(c, Contract{}) {
+		t.Fatalf("got %+v, %v; want %v", c, issues, want)
+	}
+}
+
 func TestUnstorableTextMatchesTheCore(t *testing.T) {
 	// internal/platform/httpx.UnstorableText, which domain must not import.
 	if UnstorableText != "the text contains a character that cannot be stored (NUL)" {
@@ -283,6 +322,13 @@ func TestCheckInput(t *testing.T) {
 			[]Issue{{"/variants/0/paging/offsetParam", `the input schema has no argument "skip"`}},
 		},
 		{"not JSON", `{`, []Issue{{"", "the tool's input schema: the schema is not valid JSON"}}},
+		{"an input of unknown shape", `{"description":"anything"}`, nil},
+		{"an input that degrades to unknown", `{"allOf":[{"type":"object"}]}`, nil},
+		{
+			"paging arguments of unknown type",
+			`{"type":"object","properties":{"kind":{"type":"string"},"skip":{"not":{}},"top":{"$ref":"https://example.com/n"}}}`,
+			nil,
+		},
 	}
 	for _, tc := range cases {
 		if got := c.CheckInput([]byte(tc.input)); !reflect.DeepEqual(got, tc.want) {

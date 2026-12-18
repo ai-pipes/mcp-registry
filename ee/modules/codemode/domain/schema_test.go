@@ -298,4 +298,55 @@ func TestSchemaLimits(t *testing.T) {
 	mustParse(t, at, ModeOutput)
 }
 
+func TestSchemaExpansionBudget(t *testing.T) {
+	consts := func(n int, distinct bool) string {
+		parts := make([]string, n)
+		for i := range parts {
+			v := 7
+			if distinct {
+				v = i
+			}
+			parts[i] = fmt.Sprintf(`{"const":%d}`, v)
+		}
+		return `{"anyOf":[` + strings.Join(parts, ",") + `]}`
+	}
+	// Under the budget: duplicates are removed by identity, distinct options all kept.
+	if got := mustParse(t, consts(9000, false), ModeOutput); !reflect.DeepEqual(got, literal(json.Number("7"))) {
+		t.Fatalf("9000 equal options = %s", dump(got))
+	}
+	if got := mustParse(t, consts(9000, true), ModeOutput); got.Kind != KindUnion || len(got.Options) != 9000 {
+		t.Fatalf("9000 distinct options: kind %d, %d options", got.Kind, len(got.Options))
+	}
+	// A memoised definition counts at its expanded size at every use.
+	refs := make([]string, 200)
+	for i := range refs {
+		refs[i] = `{"$ref":"#/$defs/U"}`
+	}
+	memo := `{"anyOf":[` + strings.Join(refs, ",") + `],"$defs":{"U":` + consts(60, true) + `}}`
+	tooLarge := []Issue{{"", "the schema is too large once its references are expanded"}}
+	for name, schema := range map[string]string{"12000 options": consts(12000, true), "a definition used 200 times": memo} {
+		if len(schema) > maxSchemaBytes {
+			t.Fatalf("%s: %d bytes, over the size limit", name, len(schema))
+		}
+		got, issues := ParseSchema([]byte(schema), ModeOutput)
+		if got != nil || !reflect.DeepEqual(issues, tooLarge) {
+			t.Errorf("%s: got %s, %v; want %v", name, dump(got), issues, tooLarge)
+		}
+	}
+}
+
+func TestSchemaIssueLimits(t *testing.T) {
+	props := []string{`"` + strings.Repeat("p", 2000) + `":{"not":{}}`}
+	for i := range 150 {
+		props = append(props, `"q`+itoa(i)+`":{"not":{}}`)
+	}
+	_, issues := ParseSchema([]byte(`{"type":"object","properties":{`+strings.Join(props, ",")+`}}`), ModeOutput)
+	if len(issues) != maxIssues+1 || issues[maxIssues] != (Issue{"", "too many issues"}) {
+		t.Fatalf("%d issues; want %d, the last saying there are more", len(issues), maxIssues+1)
+	}
+	if n := len(issues[0].Pointer); n != maxPointerBytes {
+		t.Fatalf("first pointer has %d bytes, want it cut to %d", n, maxPointerBytes)
+	}
+}
+
 func itoa(i int) string { return fmt.Sprintf("%02d", i) }

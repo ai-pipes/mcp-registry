@@ -50,10 +50,16 @@ type Pack struct {
 	Tools         []Contract
 }
 
+// maxPackBytes bounds the size of a contract file.
+const maxPackBytes = 1 << 20
+
 // ParsePack reads a contract file on its own: everything that can be checked without the
-// installed tools. It returns the pack, or every issue of the file (JSON Pointers into it) and a
-// zero Pack.
+// installed tools. It returns the pack, or every issue of the file (JSON Pointers into it; at most
+// maxIssues, then one that says there are more) and a zero Pack.
 func ParsePack(raw []byte) (Pack, []Issue) {
+	if len(raw) > maxPackBytes {
+		return Pack{}, []Issue{{"", "the file is larger than 1 MiB"}}
+	}
 	doc, err := decodeJSON(raw)
 	if err != nil {
 		return Pack{}, []Issue{{"", "the file is not valid JSON"}}
@@ -69,60 +75,70 @@ func ParsePack(raw []byte) (Pack, []Issue) {
 
 // CheckInput checks the contract against the input schema of the installed tool: every when names
 // an argument and its value is one the argument takes, and every paging parameter is a numeric
-// argument. The issues' pointers are relative to the contract.
+// argument. What the input schema leaves unknown (an argument or the whole input typed as
+// KindObject, see ModeInput) cannot be checked and is accepted: CallTool still validates the call.
+// The issues' pointers are relative to the contract.
 func (c Contract) CheckInput(inputSchema []byte) []Issue {
 	in, schemaIssues := ParseSchema(inputSchema, ModeInput)
-	if len(schemaIssues) > 0 {
-		issues := make([]Issue, 0, len(schemaIssues))
-		for _, is := range schemaIssues {
-			issues = append(issues, Issue{is.Pointer, "the tool's input schema: " + is.Reason})
-		}
-		return issues
+	r := &packReader{}
+	for _, is := range schemaIssues {
+		r.add(is.Pointer, "the tool's input schema: "+is.Reason)
 	}
-	var issues []Issue
+	if len(schemaIssues) > 0 || in.Kind == KindObject {
+		return storable(r.issues)
+	}
 	for j, v := range c.Variants {
 		at := "/variants/" + strconv.Itoa(j)
 		if w := v.When; w != nil {
 			ptr := at + "/when/" + escapeToken(w.Name)
 			switch t := fieldType(in, w.Name); {
 			case t == nil:
-				issues = append(issues, Issue{ptr, fmt.Sprintf("the input schema has no argument %q", w.Name)})
+				r.add(ptr, fmt.Sprintf("the input schema has no argument %q", w.Name))
 			case !accepts(t, w.Value):
-				issues = append(issues, Issue{ptr, "the value is not allowed by the input schema"})
+				r.add(ptr, "the value is not allowed by the input schema")
 			}
 		}
 		if v.Paging != nil {
 			for _, is := range v.Paging.checkParams(in) {
-				issues = append(issues, Issue{at + "/paging" + is.Pointer, is.Reason})
+				r.add(at+"/paging"+is.Pointer, is.Reason)
 			}
 		}
 	}
-	return storable(issues)
+	return storable(r.issues)
 }
 
 // UpstreamContract is the contract of a tool that declares its own output schema: one variant,
 // always returned, decoded from the structured content. MCP cannot declare paging, so whoever
-// enables the tool states it (nil for none).
+// enables the tool states it (nil for none). A NUL in the schema or in the paging is refused as in
+// ParsePack: the contract is stored.
 func UpstreamContract(tool string, inputSHA256 string, outputSchema []byte, paging *Paging) (Contract, []Issue) {
 	const at = "/variants/0"
+	r := &packReader{}
+	if doc, err := decodeJSON(outputSchema); err == nil && len(outputSchema) <= maxSchemaBytes {
+		r.nul(doc, at+"/output")
+	}
 	t, schemaIssues := ParseSchema(outputSchema, ModeOutput)
-	var issues []Issue
 	for _, is := range schemaIssues {
-		issues = append(issues, Issue{at + "/output" + is.Pointer, is.Reason})
+		r.add(at+"/output"+is.Pointer, is.Reason)
 	}
 	if t != nil && !isObjectType(t) {
-		issues = append(issues, Issue{at + "/output", "structured content must be an object"})
+		r.add(at+"/output", "structured content must be an object")
 	}
 	var pg *Paging
 	if paging != nil {
-		for _, is := range paging.Check(nil, t) {
-			issues = append(issues, Issue{at + "/paging" + is.Pointer, is.Reason})
-		}
 		p := *paging
+		for _, f := range p.strings() {
+			if strings.ContainsRune(f.value, 0) {
+				r.add(at+"/paging/"+f.name, UnstorableText)
+			}
+		}
+		for _, is := range p.Check(nil, t) {
+			r.add(at+"/paging"+is.Pointer, is.Reason)
+		}
 		pg = &p
 	}
-	if len(issues) > 0 {
-		return Contract{}, storable(issues)
+	if len(r.issues) > 0 {
+		return Contract{}, storable(r.issues)
 	}
 	output, err := Canonical(outputSchema)
 	if err != nil { // ParseSchema has accepted it, so this cannot happen
@@ -193,9 +209,8 @@ func valueKey(v any) string {
 	return "s" + fmt.Sprint(v)
 }
 
-type packReader struct{ issues []Issue }
-
-func (r *packReader) add(ptr, reason string) { r.issues = append(r.issues, Issue{ptr, reason}) }
+// packReader collects the issues of a contract (at most maxIssues, see issueList).
+type packReader struct{ issueList }
 
 // nul reports every string and member name that holds a NUL.
 func (r *packReader) nul(v any, ptr string) {
