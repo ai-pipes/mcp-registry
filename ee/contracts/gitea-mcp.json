@@ -1,0 +1,711 @@
+{
+  "contractVersion": 1,
+  "name": "gitea-mcp",
+  "version": "1.13.0",
+  "tools": [
+    {
+      "tool": "commit_read",
+      "inputSchemaSha256": "fbffc93a1b0d9236d1bb2e5e0d21b86917353682c3863320251b1a50216803cb",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {
+            "method": "list"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["created", "html_url", "sha"],
+              "properties": {
+                "sha": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "created": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "required": ["date", "email", "name"],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    },
+    {
+      "tool": "list_issues",
+      "inputSchemaSha256": "7f2ea282972e8c96809aba97ee440574ce546c3d41f4c49115be8f89cff779c3",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "comments",
+                "created_at",
+                "html_url",
+                "id",
+                "number",
+                "state",
+                "title",
+                "updated_at",
+                "user"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "comments": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "assignees": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "milestone": {
+                  "type": "object",
+                  "required": ["id", "title"],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "deadline": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    },
+    {
+      "tool": "list_pull_requests",
+      "inputSchemaSha256": "de06d50a2fe6b0364fee00c1c76c6d39764f131775f6571824ba6e2c9f16edd1",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {},
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "created_at",
+                "draft",
+                "html_url",
+                "merged",
+                "number",
+                "state",
+                "title",
+                "updated_at",
+                "user"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "draft": {
+                  "type": "boolean"
+                },
+                "merged": {
+                  "type": "boolean"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": ["string", "null"]
+                },
+                "updated_at": {
+                  "type": ["string", "null"]
+                },
+                "head": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    },
+    {
+      "tool": "pull_request_read",
+      "inputSchemaSha256": "c7d7d44a303784d357919951853ac08972039772387f5639011d6f1fd065b5e7",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {
+            "method": "get"
+          },
+          "output": {
+            "type": "object",
+            "required": [
+              "body",
+              "closed_at",
+              "comments",
+              "created_at",
+              "draft",
+              "html_url",
+              "labels",
+              "mergeable",
+              "merged",
+              "number",
+              "state",
+              "title",
+              "updated_at",
+              "user"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "merged": {
+                "type": "boolean"
+              },
+              "mergeable": {
+                "type": "boolean"
+              },
+              "html_url": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              },
+              "labels": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "created_at": {
+                "type": ["string", "null"]
+              },
+              "updated_at": {
+                "type": ["string", "null"]
+              },
+              "closed_at": {
+                "type": ["string", "null"]
+              },
+              "merged_at": {
+                "type": ["string", "null"]
+              },
+              "merge_commit_sha": {
+                "type": ["string", "null"]
+              },
+              "merged_by": {
+                "type": "string"
+              },
+              "head": {
+                "type": "object",
+                "required": ["ref", "sha"],
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  },
+                  "sha": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "object",
+                    "required": ["description", "full_name"],
+                    "properties": {
+                      "full_name": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "base": {
+                "type": "object",
+                "required": ["ref", "sha"],
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  },
+                  "sha": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "object",
+                    "required": ["description", "full_name"],
+                    "properties": {
+                      "full_name": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "additions": {
+                "type": "integer"
+              },
+              "deletions": {
+                "type": "integer"
+              },
+              "changed_files": {
+                "type": "integer"
+              },
+              "assignees": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "milestone": {
+                "type": "string"
+              },
+              "review_comments": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "when": {
+            "method": "get_files"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "additions",
+                "changes",
+                "contents_url",
+                "deletions",
+                "filename",
+                "html_url",
+                "previous_filename",
+                "raw_url",
+                "status"
+              ],
+              "properties": {
+                "filename": {
+                  "type": "string"
+                },
+                "previous_filename": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "additions": {
+                  "type": "integer"
+                },
+                "deletions": {
+                  "type": "integer"
+                },
+                "changes": {
+                  "type": "integer"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "contents_url": {
+                  "type": "string"
+                },
+                "raw_url": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        },
+        {
+          "when": {
+            "method": "get_reviews"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "body",
+                "comments_count",
+                "dismissed",
+                "html_url",
+                "id",
+                "official",
+                "stale",
+                "state",
+                "submitted_at",
+                "user"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "comments_count": {
+                  "type": "integer"
+                },
+                "submitted_at": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "stale": {
+                  "type": "boolean"
+                },
+                "official": {
+                  "type": "boolean"
+                },
+                "dismissed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    },
+    {
+      "tool": "repo_read",
+      "inputSchemaSha256": "7287820d57f3ce38b0dfb60b2f69c9cc3a1b1760f0786bf922560ed666f616a7",
+      "decode": "json-text",
+      "variants": [
+        {
+          "when": {
+            "method": "list_my_repos"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "archived",
+                "clone_url",
+                "created_at",
+                "default_branch",
+                "description",
+                "fork",
+                "forks_count",
+                "full_name",
+                "html_url",
+                "id",
+                "language",
+                "open_issues_count",
+                "open_pr_counter",
+                "private",
+                "ssh_url",
+                "stars_count",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "full_name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "clone_url": {
+                  "type": "string"
+                },
+                "ssh_url": {
+                  "type": "string"
+                },
+                "default_branch": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "fork": {
+                  "type": "boolean"
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "stars_count": {
+                  "type": "integer"
+                },
+                "forks_count": {
+                  "type": "integer"
+                },
+                "open_issues_count": {
+                  "type": "integer"
+                },
+                "open_pr_counter": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "topics": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        },
+        {
+          "when": {
+            "method": "list_org_repos"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "archived",
+                "clone_url",
+                "created_at",
+                "default_branch",
+                "description",
+                "fork",
+                "forks_count",
+                "full_name",
+                "html_url",
+                "id",
+                "language",
+                "open_issues_count",
+                "open_pr_counter",
+                "private",
+                "ssh_url",
+                "stars_count",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "full_name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "clone_url": {
+                  "type": "string"
+                },
+                "ssh_url": {
+                  "type": "string"
+                },
+                "default_branch": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "fork": {
+                  "type": "boolean"
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "stars_count": {
+                  "type": "integer"
+                },
+                "forks_count": {
+                  "type": "integer"
+                },
+                "open_issues_count": {
+                  "type": "integer"
+                },
+                "open_pr_counter": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "topics": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "paging": {
+            "kind": "page",
+            "pageParam": "page",
+            "sizeParam": "per_page",
+            "maxSize": 50,
+            "items": ""
+          }
+        }
+      ]
+    }
+  ]
+}
