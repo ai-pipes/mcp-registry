@@ -6,9 +6,13 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { createServer } from 'node:net';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { issue } from '../test/licences.ts';
+import { config } from './service.ts';
 
 const token = 'a-test-token-of-at-least-32-bytes!!';
 const entry = fileURLToPath(new URL('../test/hosts/runner.ts', import.meta.url));
@@ -109,4 +113,17 @@ describe('stopping', () => {
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(hostsTagged(tag)).toBe(0);
   }, 30000);
+});
+
+describe('the token', () => {
+  it('is gone from the environment once read, inline or from a file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'token-'));
+    const file = join(dir, 'token');
+    writeFileSync(file, `${token}\n`);
+    for (const env of [{ CODE_RUNNER_TOKEN: token }, { CODE_RUNNER_TOKEN_FILE: file }]) {
+      const e: NodeJS.ProcessEnv = { ...env, PATH: '/bin' };
+      expect(config(e).token).toBe(token);
+      expect(e).toEqual({ PATH: '/bin' });
+    }
+  });
 });

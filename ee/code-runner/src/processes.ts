@@ -86,6 +86,14 @@ function killedFirst(pid: number | undefined): void {
   }
 }
 
+// hostEnv is the whole environment of a run host: only PATH, which Monty searches for its worker
+// binary last. Nothing of the runner's own (its token above all) reaches the process that runs a
+// script.
+function hostEnv(): NodeJS.ProcessEnv {
+  const path = process.env['PATH'];
+  return path === undefined ? {} : { PATH: path };
+}
+
 // running reports whether child has neither exited nor lost its channel.
 function running(child: ChildProcess): boolean {
   return child.exitCode === null && child.signalCode === null && child.connected;
@@ -194,6 +202,7 @@ export class Processes implements Starter {
       // Nothing a host prints reaches the runner's logs: it could hold values of a run.
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       execArgv: [`--max-old-space-size=${heapMb}`],
+      env: hostEnv(),
     });
     killedFirst(child.pid);
     this.#hosts.add(child);

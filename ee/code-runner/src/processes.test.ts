@@ -308,6 +308,29 @@ describe('a spare host that died', () => {
   );
 });
 
+describe('the environment of a run host', () => {
+  it("holds PATH and nothing of the runner's own, the token least of all", async () => {
+    const saved = { ...process.env };
+    process.env['CODE_RUNNER_TOKEN'] = 'a-test-token-of-at-least-32-bytes!!';
+    process.env['CODE_RUNNER_TOKEN_FILE'] = '/run/secrets/token';
+    process.env['SOMETHING_ELSE'] = 'x';
+    const own = await Processes.create({ entry: host('env') });
+    try {
+      const run = await own.start(message('result = 1'), never);
+      expect(run.first.type).toBe('done');
+      const names = run.first.type === 'done' ? run.first.result : undefined;
+      expect(names).not.toContain('CODE_RUNNER_TOKEN');
+      expect(names).not.toContain('CODE_RUNNER_TOKEN_FILE');
+      expect(names).not.toContain('SOMETHING_ELSE');
+      expect(names).toContain('PATH');
+      await run.cancel();
+    } finally {
+      await own.close();
+      process.env = saved;
+    }
+  });
+});
+
 // A container out of processes starts no host: the run is refused as busy (a 429), within one
 // readyMs of the start.
 describe('no host to be had', () => {

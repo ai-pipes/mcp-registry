@@ -14,7 +14,7 @@ import { Processes } from './processes.ts';
 const drainMs = 130_000;
 const exitAfterMs = drainMs + 5000;
 
-interface Config {
+export interface Config {
   port: number;
   token: string;
   workers: number;
@@ -54,10 +54,14 @@ function readToken(env: NodeJS.ProcessEnv): string {
   if (Buffer.byteLength(token) < 32) {
     throw new ConfigError('the code runner token must be at least 32 bytes');
   }
+  // Read once: no process the runner starts later inherits it.
+  delete env['CODE_RUNNER_TOKEN'];
+  delete env['CODE_RUNNER_TOKEN_FILE'];
   return token;
 }
 
-function config(env: NodeJS.ProcessEnv): Config {
+// config reads the runner's configuration from env, and removes the token from it.
+export function config(env: NodeJS.ProcessEnv): Config {
   return {
     port: integer('PORT', env['PORT'], 1, 65535, 8080),
     token: readToken(env),

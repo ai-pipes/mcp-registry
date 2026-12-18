@@ -95,7 +95,10 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
   -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
 ```
 
-No writable tmpfs is needed. Any user id works.
+No writable tmpfs is needed. Any user id works. Run hosts get only `PATH` in their environment,
+never the token; as they share the runner's user id, also give the container a seccomp profile
+that denies `ptrace` and `process_vm_readv` (Docker's default profile allows both), as defence in
+depth.
 
 Size the container from `CODE_RUNNER_WORKERS` (the example above is for 8 workers):
 
