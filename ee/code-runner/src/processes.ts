@@ -8,6 +8,7 @@
 // as cpu_time. A run holds its slot until its host has exited.
 import { fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NoFreeWorker, errorClass } from './engine.ts';
 import type { Execution, HostOutcome } from './engine.ts';
@@ -68,6 +69,26 @@ function killGroup(child: ChildProcess): void {
   child.kill('SIGKILL');
 }
 
+// killedFirst makes the kernel's OOM killer take the host of pid, and the Monty worker it will
+// start and that inherits the setting, before the runner: when the container runs out of memory,
+// a run fails, not the runner. Raising a process's oom_score_adj needs no privilege. Without /proc
+// (not Linux) nothing changes.
+function killedFirst(pid: number | undefined): void {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    writeFileSync(`/proc/${String(pid)}/oom_score_adj`, '1000');
+  } catch {
+    // Not Linux, or the host has ended already.
+  }
+}
+
+// running reports whether child has neither exited nor lost its channel.
+function running(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null && child.connected;
+}
+
 // exited settles once child has exited.
 function exited(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
@@ -114,6 +135,10 @@ export class Processes implements Starter {
     } catch {
       child = await this.#spawn();
     }
+    if (!running(child)) {
+      // The spare died after it got ready (the OOM killer takes hosts first).
+      child = await this.#spawn();
+    }
     const run = new ProcessRun(child, m, signal, this.#onUnexpected);
     await run.begin(m);
     return run;
@@ -147,6 +172,7 @@ export class Processes implements Starter {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       execArgv: [`--max-old-space-size=${heapMb}`],
     });
+    killedFirst(child.pid);
     this.#hosts.add(child);
     child.once('exit', () => {
       this.#hosts.delete(child);
@@ -224,6 +250,9 @@ export class ProcessRun implements Execution {
     if (signal.aborted) {
       this.#gone = true;
       killGroup(child);
+    } else if (!running(child)) {
+      // It died before the run began: its exit event has gone already.
+      this.#died('HostExit');
     } else {
       signal.addEventListener('abort', this.#onAbort);
     }

@@ -2,13 +2,15 @@
 
 // Runs in processes of their own: one process per run, deadlines that end the process and its
 // Monty worker, slots held until a process has exited, and hosts that refuse foreign messages.
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { NoFreeWorker } from './engine.ts';
 import type { Limits, StartRun } from './protocol.ts';
-import { Processes } from './processes.ts';
+import { ProcessRun, Processes } from './processes.ts';
 import { Runs } from './runs.ts';
 
 const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
@@ -62,6 +64,15 @@ async function within(ms: number, f: () => boolean): Promise<boolean> {
   }
   await new Promise((resolve) => setTimeout(resolve, 20));
   return within(ms - 20, f);
+}
+
+// tagged is the ids of the processes whose command line holds tag.
+function tagged(tag: string): number[] {
+  try {
+    return execFileSync('pgrep', ['-f', tag], { encoding: 'utf8' }).trim().split('\n').map(Number);
+  } catch {
+    return [];
+  }
 }
 
 let processes: Processes;
@@ -222,6 +233,60 @@ async function ready(): Promise<ChildProcess> {
 
 const exitCode = (child: ChildProcess) =>
   new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+
+// The OOM killer of a container that runs out of memory takes a run host or its worker first;
+// a spare host can die so after it got ready.
+describe('a spare host that died', () => {
+  it('is replaced: the next run gets a live host, not its deadline', async () => {
+    const tag = `spare-${randomUUID()}`;
+    const own = await Processes.create({ hostArgs: [tag] });
+    try {
+      const [spare] = tagged(tag);
+      expect(spare).toBeDefined();
+      process.kill(spare ?? 0, 'SIGKILL');
+      expect(await within(1000, () => !alive(spare ?? 0))).toBe(true);
+      const t0 = Date.now();
+      const x = await own.start(message('result = 1', { cpuMs: 1000 }), never);
+      expect(x.first).toEqual({ type: 'done', result: 1 });
+      expect(x.pid).not.toBe(spare);
+      expect(Date.now() - t0).toBeLessThan(1000);
+      await x.cancel();
+    } finally {
+      await own.close();
+    }
+  }, 20000);
+
+  it('a run on a host that has died ends as stopped at once', async () => {
+    const child = await ready();
+    const gone = exitCode(child);
+    child.kill('SIGKILL');
+    await gone;
+    const m = message('result = 1', { cpuMs: 60000 });
+    const seen: [string, string][] = [];
+    const x = new ProcessRun(child, m, never, (id, cls) => seen.push([id, cls]));
+    await x.begin(m);
+    expect(x.first).toEqual({
+      type: 'failed',
+      kind: 'runtime',
+      message: "The script's process stopped.",
+    });
+    expect(seen).toEqual([[m.runId, 'HostExit']]);
+    await x.cancel();
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'every host is the first the OOM killer takes',
+    async () => {
+      const x = await processes.start(message('result = f()'), never);
+      try {
+        expect(readFileSync(`/proc/${String(x.pid)}/oom_score_adj`, 'utf8').trim()).toBe('1000');
+        expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).toBe('0');
+      } finally {
+        await x.cancel();
+      }
+    },
+  );
+});
 
 describe('the run host', () => {
   it('refuses a second start', async () => {
