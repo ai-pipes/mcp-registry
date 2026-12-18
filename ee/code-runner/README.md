@@ -43,7 +43,9 @@ the runner with its own `CODE_RUNNER_URL` and given the same token.
 `/healthz`, `/readyz` and `/metrics` need no token: keep the runner on a network that only the
 gateway and your monitoring reach. Errors are `{"error":"…"}` with 400 (invalid message), 401
 (token), 403 (licence), 404 (unknown run), 409 (another `seq`, a resume already going on, or a
-run id in use), 413 (body too large) and 429 (no free worker, or stopping). Every answer carries
+run id in use), 413 (body too large) and 429 (no free worker, or stopping). A resume of an
+unknown run, or of one already resuming or receiving another resume, is refused before its body is
+read, so at most one resume body per paused run is held. Every answer carries
 `X-Code-Runner-Load: <busy>/<workers>`, which the gateway uses to spread new runs; a stopping
 runner reports `<workers>/<workers>`. An idle connection is kept 65 s, longer than the gateway keeps
 its own (30 s).
@@ -90,7 +92,7 @@ hardened:
 
 ```sh
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1152m --pids-limit 232 --stop-timeout 140 \
+  --memory 1536m --pids-limit 232 --stop-timeout 140 \
   -e CODE_RUNNER_WORKERS=8 \
   -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
 ```
@@ -102,10 +104,10 @@ depth.
 
 Size the container from `CODE_RUNNER_WORKERS` (the example above is for 8 workers):
 
-| Limit          | At least                    | Why (measured in the hardened container)                                                                                                                                    |
-| -------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--memory`     | workers × 128 MiB + 128 MiB | Each run, paused or active, has a run host of about 50 MiB plus its script's up to 64 MiB. The runner and its spare host take about 100 MiB.                                |
-| `--pids-limit` | workers × 24 + 40           | A run host with its Monty worker takes about 10 tasks; while runs follow each other a slot briefly holds two (one exiting, one starting). The runner and its spare take 36. |
+| Limit          | At least                    | Why (measured in the hardened container)                                                                                                                                                                                                                                                     |
+| -------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--memory`     | workers × 176 MiB + 128 MiB | Each run, paused or active, has a run host of about 50 MiB plus its script's up to 64 MiB, and 48 MiB while a resume of up to 7 MiB is read and decoded (8 at once of 7 MiB of escaped U+2028 took 277–355 MiB over idle, 35–44 MiB each). The runner and its spare host take about 100 MiB. |
+| `--pids-limit` | workers × 24 + 40           | A run host with its Monty worker takes about 10 tasks; while runs follow each other a slot briefly holds two (one exiting, one starting). The runner and its spare take 36.                                                                                                                  |
 
 Set `CODE_RUNNER_WORKERS` explicitly: its default, the CPU count, says nothing about memory. A
 container that is still too small fails runs, not the runner: when it runs out of memory, the

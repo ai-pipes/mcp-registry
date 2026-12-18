@@ -161,8 +161,8 @@ func TestContainerProbes(t *testing.T) {
 // container), so those series are only logged.
 func TestFreshWorkerLatency(t *testing.T) {
 	f := newFixture(t, "latency")
-	// Sized by the README's rule for 8 workers: 8 × 128 MiB + 128 MiB, 8 × 24 + 40 tasks.
-	f.runner(t, "latency", "code-runner", 8, "1152m", "232")
+	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 24 + 40 tasks.
+	f.runner(t, "latency", "code-runner", 8, "1536m", "232")
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 	once := func() time.Duration {
