@@ -71,6 +71,47 @@ grace period longer than 130 s.
 One JSON object per line on stdout, with run ids, durations, kinds, statuses and error classes.
 Code, arguments, values and licence keys are never logged.
 
+## Image
+
+`ee/code-runner/Dockerfile` builds the image `mcp-registry-code-runner`, separate from the
+gateway's, with the repository root as the context: `make code-runner-image` (tag
+`mcp-registry-code-runner:dev`, then checked: user, no package manager, production licence keys,
+`/healthz` with a read-only root). Its default target, `runtime`, is the published image; the
+`test` target is the same image with the licence issuer's keys replaced by the test pair of
+`ee/platform/license`, for integration tests only.
+
+The image holds Node 22 without npm, corepack and yarn, the runner in `/app` (owned by root,
+read-only for its user) with Monty's worker binary for the build's architecture, and
+`/usr/share/licenses/mcp-registry-code-runner/` (`ee/LICENSE` and `third_party/`). It runs as
+`1000:1000` on port 8080, with a health check on `/healthz`. Nothing writes to disk, so run it
+hardened:
+
+```sh
+docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 1g --pids-limit 512 --stop-timeout 140 \
+  -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
+```
+
+No writable tmpfs is needed. Any user id works. Size the memory limit for `CODE_RUNNER_WORKERS`
+runs of up to 64 MiB of script memory each, plus a run host and a worker process per run.
+
+### Third-party notices
+
+`third_party/npm/NOTICES` (the npm packages in `/app/node_modules`, for linux x64 and arm64) and
+`third_party/monty/NOTICES` (the Rust crates of Monty's worker binary and Node addon) are generated,
+never edited by hand. Regenerate them when a dependency or the lockfile changes, from the
+repository root, with a checkout of Monty at the pinned version outside the repository:
+
+```sh
+git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty <dir>
+make code-runner-notices MONTY=<dir>
+```
+
+The tool judges every component with the code runner's licence policy (`codeRunnerPolicy` in
+`tools/notices/licences.go`: the enterprise list, without MPL-2.0, and exceptions by name and
+version, among them `colored` under MPL-2.0) and writes nothing when one is refused. The tests in
+`tools/notices` fail when the files no longer match the Monty pin or the lockfile.
+
 ## Tests
 
 From the repository root: `pnpm test` (project `code-runner`).

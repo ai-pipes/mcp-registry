@@ -12,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -272,6 +272,45 @@ cli-dist: check-version
 # embedder like go-build. Not shipped as an image yet.
 go-build-ee: check-version
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/mcp-registry-ee ./cmd/mcp-registry-ee
+
+# --- The code runner (ee/code-runner, Enterprise Edition) -------------------------------------------
+#
+# Its image, mcp-registry-code-runner, is built from ee/code-runner/Dockerfile with the repository
+# root as the context, tagged mcp-registry-code-runner:dev, then checked: it runs as 1000:1000, holds
+# no package manager, carries the production licence keys (src/licence-keys.ts byte for byte; only
+# the test target has the test pair), and answers /healthz with a read-only root, no capabilities
+# and another user.
+CODE_RUNNER_IMAGE := mcp-registry-code-runner:dev
+CODE_RUNNER_MONTY := $(shell sed -n 's/^ *"@pydantic\/monty": "\(.*\)",*$$/\1/p' ee/code-runner/package.json)
+code-runner-image:
+	docker build -f ee/code-runner/Dockerfile -t $(CODE_RUNNER_IMAGE) .
+	@user="$$(docker image inspect -f '{{.Config.User}}' $(CODE_RUNNER_IMAGE))"; \
+	if [ "$$user" != 1000:1000 ]; then echo "code-runner-image: the image runs as '$$user', not 1000:1000"; exit 1; fi
+	@docker run --rm --entrypoint sh $(CODE_RUNNER_IMAGE) -c \
+		'for c in npm npx pnpm corepack yarn yarnpkg; do if command -v $$c; then exit 1; fi; done; test ! -e /usr/local/lib/node_modules' \
+		|| { echo "code-runner-image: the image holds a package manager"; exit 1; }
+	@docker run --rm --entrypoint cat $(CODE_RUNNER_IMAGE) /app/src/licence-keys.ts | cmp -s - ee/code-runner/src/licence-keys.ts \
+		|| { echo "code-runner-image: /app/src/licence-keys.ts is not ee/code-runner/src/licence-keys.ts"; exit 1; }
+	@id="$$(docker run -d --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534 \
+		-e CODE_RUNNER_TOKEN="$$(openssl rand -hex 32)" $(CODE_RUNNER_IMAGE))"; \
+	trap 'docker stop -t 1 '"$$id"' >/dev/null' EXIT; \
+	want='{"protocol":1,"engine":"monty","engineVersion":"$(CODE_RUNNER_MONTY)"}'; \
+	for i in 1 2 3 4 5 6 7 8 9 10; do \
+		got="$$(docker exec $$id node -e "fetch('http://127.0.0.1:8080/healthz').then(r => r.text()).then(t => console.log(t))" 2>/dev/null)" && [ -n "$$got" ] && break; \
+		sleep 1; \
+	done; \
+	if [ "$$got" != "$$want" ]; then echo "code-runner-image: /healthz answers '$$got', want '$$want'"; exit 1; fi; \
+	echo "code-runner-image: $(CODE_RUNNER_IMAGE) checked"
+
+# Its third-party notices, ee/code-runner/third_party/{npm,monty}/NOTICES (tools/notices; the image
+# ships them): MONTY is a checkout of github.com/pydantic/monty at the tag of the version
+# ee/code-runner/package.json pins, outside the repository, e.g.
+#   git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty /tmp/monty
+#   make code-runner-notices MONTY=/tmp/monty
+# Needs pnpm and cargo (both fetch what their caches lack).
+code-runner-notices:
+	@test -n "$(MONTY)" || { echo "code-runner-notices: set MONTY to a checkout of github.com/pydantic/monty"; exit 1; }
+	go run ./tools/notices code-runner $(MONTY)
 
 # --- The local embedder (build tag onnx) ---------------------------------------------------------
 #

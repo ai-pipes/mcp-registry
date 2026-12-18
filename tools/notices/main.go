@@ -21,6 +21,14 @@
 //	go run ./tools/notices onnxruntime         third_party/onnxruntime/{LICENSE,ThirdPartyNotices.txt,
 //	                                           SOURCE}: ONNX Runtime's licence and third-party notices
 //	                                           from the PyPI wheel pinned in pins.env, SHA-256 verified
+//	go run ./tools/notices code-runner <checkout>
+//	                                           ee/code-runner/third_party/{npm,monty}/NOTICES: the
+//	                                           code runner image's npm packages (installed for linux
+//	                                           x64 and arm64 in a temporary copy of the workspace)
+//	                                           and the Rust crates of Monty's worker binary and Node
+//	                                           addon, from a checkout of github.com/pydantic/monty
+//	                                           at the version ee/code-runner/package.json pins;
+//	                                           judged by codeRunnerPolicy, written only if it passes
 //
 // Nothing here runs at image build time: the files are committed, and tools/notices tests keep them
 // current (the Go list exactly, the others against the pins and the web client's dependencies).
@@ -50,6 +58,11 @@ func main() {
 		err = writeRust(".", os.Args[2])
 	case "onnxruntime":
 		err = writeONNXRuntime(".")
+	case "code-runner":
+		if len(os.Args) != 3 {
+			usage()
+		}
+		err = writeCodeRunner(".", os.Args[2])
 	default:
 		usage()
 	}
@@ -60,6 +73,6 @@ func main() {
 }
 
 func usage() {
-	_, _ = fmt.Fprintln(os.Stderr, "usage: go run ./tools/notices go | cli | web | rust <tokenizers checkout> | onnxruntime")
+	_, _ = fmt.Fprintln(os.Stderr, "usage: go run ./tools/notices go | cli | web | rust <tokenizers checkout> | onnxruntime | code-runner <monty checkout>")
 	os.Exit(2)
 }

@@ -19,10 +19,10 @@ type npmPackage struct {
 	Name, Version, License, Dir string
 }
 
-// webPackages lists the production npm packages of the web UI (what its bundle can contain), the
+// npmPackages lists the production npm packages of one workspace package as installed in dir, the
 // workspace's own packages (@mcp/*, MIT, this repository) excluded.
-func webPackages(root string) ([]npmPackage, error) {
-	out, err := run(root, "pnpm", "licenses", "list", "--prod", "--filter", "@mcp/web", "--json")
+func npmPackages(dir, filter string) ([]npmPackage, error) {
+	out, err := run(dir, "pnpm", "licenses", "list", "--prod", "--filter", filter, "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,8 @@ func webPackages(root string) ([]npmPackage, error) {
 }
 
 func renderWeb(root string) ([]byte, error) {
-	pkgs, err := webPackages(root)
+	// What the web UI's bundle can contain.
+	pkgs, err := npmPackages(root, "@mcp/web")
 	if err != nil {
 		return nil, err
 	}
@@ -99,16 +100,16 @@ func writeWeb(root string) error {
 	return writeFile(root, filepath.FromSlash(webNotices), data)
 }
 
-// webInputsRe finds the recorded lockfile hash in the web notices.
-var webInputsRe = regexp.MustCompile(`(?m)^Inputs: pnpm-lock\.yaml entries sha256:([0-9a-f]{64})$`)
+// lockInputsRe finds the recorded lockfile hash in npm notices.
+var lockInputsRe = regexp.MustCompile(`(?m)^Inputs: pnpm-lock\.yaml entries sha256:([0-9a-f]{64})$`)
 
-// webHeadingRe finds the listed packages (name@version) in the web notices.
-var webHeadingRe = regexp.MustCompile(`(?m)^={80}\n(\S+@[^\s@]+) - `)
+// npmHeadingRe finds the listed packages (name@version) in npm notices.
+var npmHeadingRe = regexp.MustCompile(`(?m)^={80}\n(\S+@[^\s@]+) - `)
 
-// webListed is the name@version of every package the web notices list.
-func webListed(text string) []string {
+// npmListed is the name@version of every package npm notices list.
+func npmListed(text string) []string {
 	var out []string
-	for _, m := range webHeadingRe.FindAllStringSubmatch(text, -1) {
+	for _, m := range npmHeadingRe.FindAllStringSubmatch(text, -1) {
 		out = append(out, m[1])
 	}
 	return out
@@ -151,14 +152,19 @@ func lockEntries(lock []byte) map[string]map[string]string {
 	return out
 }
 
-// webLockHash is the SHA-256 of the lockfile entries the web notices depend on: the importers
-// apps/web and packages/contracts, then for each listed package (sorted) its `packages` entry and
-// every `snapshots` entry of that version (with any peer suffix). A listed package missing from
-// the lockfile is an error.
+// webLockHash is the SHA-256 of the lockfile entries the web notices depend on (lockHash): the
+// importers apps/web and packages/contracts and the packages listed.
 func webLockHash(lock []byte, listed []string) (string, error) {
+	return lockHash(lock, []string{"apps/web", "packages/contracts"}, listed)
+}
+
+// lockHash is the SHA-256 of lockfile entries: the importers, in order, then for each listed
+// package (sorted) its `packages` entry and every `snapshots` entry of that version (with any peer
+// suffix). An importer or a listed package missing from the lockfile is an error.
+func lockHash(lock []byte, importers, listed []string) (string, error) {
 	e := lockEntries(lock)
 	h := sha256.New()
-	for _, imp := range []string{"apps/web", "packages/contracts"} {
+	for _, imp := range importers {
 		b, ok := e["importers"][imp]
 		if !ok {
 			return "", fmt.Errorf("pnpm-lock.yaml has no importer %s", imp)

@@ -155,7 +155,8 @@ func TestLicenceExpressions(t *testing.T) {
 }
 
 func TestNoticesHeadingsCarryTheLicence(t *testing.T) {
-	text := rule + "a v1 - MIT\n" + thin + "LICENSE:\n\nx\n" + rule + "b@2 - (MIT OR Apache-2.0)\n" + rule + "c 3\n"
+	banner := rule + "BoringSSL\n" + rule + "\nBoringSSL is a fork of OpenSSL.\n"
+	text := rule + "a v1 - MIT\n" + thin + "LICENSE:\n\n" + banner + rule + "b@2 - (MIT OR Apache-2.0)\n" + thin + noLic + rule + "c 3\n" + thin + noLic
 	got := noticesComponents("f", text)
 	want := []component{{"a v1", "MIT", "f"}, {"b@2", "(MIT OR Apache-2.0)", "f"}, {"c 3", unidentified, "f"}}
 	if !slices.Equal(got, want) {
@@ -194,5 +195,57 @@ func TestTheOverviewRecordsTheModelPins(t *testing.T) {
 		if !pinned[sum] {
 			t.Errorf("THIRD_PARTY_NOTICES names %s, which is not a model pin of pins.env", sum)
 		}
+	}
+}
+
+// The code runner's policy is the enterprise one (no MPL-2.0) with one exception by name and version
+// (design section 13): the crate colored under MPL-2.0, which Monty's worker links unmodified. Any
+// other MPL-2.0 component, or another version of colored, is refused; the exception is stale when
+// colored is gone.
+func TestTheCodeRunnerPolicyAllowsMPLOnlyForColored(t *testing.T) {
+	colored := component{Name: "colored 3.1.1", Licence: "MPL-2.0", Source: "fixture"}
+	if slices.Contains(codeRunnerPolicy.Allowed, "MPL-2.0") {
+		t.Fatal("the code runner's policy allows MPL-2.0 for every component")
+	}
+	var others []component
+	for _, e := range codeRunnerPolicy.Exceptions {
+		if e.Component != colored.Name {
+			others = append(others, component{Name: e.Component, Licence: e.Licence, Source: "fixture"})
+		}
+	}
+	if p := codeRunnerPolicy.judge(append(others, colored)); len(p) != 0 {
+		t.Errorf("colored under MPL-2.0 is refused: %q", p)
+	}
+	for _, c := range []component{
+		{Name: "other 1.0.0", Licence: "MPL-2.0", Source: "fixture"},
+		{Name: "colored 3.2.0", Licence: "MPL-2.0", Source: "fixture"},
+		{Name: "@scope/colored@3.1.1", Licence: "MPL-2.0", Source: "fixture"},
+		{Name: "both 1.0.0", Licence: "MIT AND MPL-2.0", Source: "fixture"},
+	} {
+		p := codeRunnerPolicy.judge(append(others, colored, c))
+		if len(p) != 1 || !strings.HasPrefix(p[0], c.Name+" (fixture): ") || !strings.Contains(p[0], "code-runner policy") {
+			t.Errorf("%s under %s is not refused alone: %q", c.Name, c.Licence, p)
+		}
+	}
+	if p := codeRunnerPolicy.judge(others); len(p) != 1 || !strings.Contains(p[0], "colored 3.1.1") || !strings.Contains(p[0], "remove it") {
+		t.Errorf("the exception for colored is not reported as stale without it: %q", p)
+	}
+}
+
+// Every component the code runner's image redistributes passes the code runner's policy, and
+// every one of its exceptions is used (a stale one fails). A failure names the component: do not
+// widen codeRunnerPolicy to get green (CONTRIBUTING.md, "Third-party notices").
+func TestEveryCodeRunnerComponentHasAnAllowedLicence(t *testing.T) {
+	comps, err := codeRunnerComponents(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{codeRunnerNPM, codeRunnerMonty} {
+		if !slices.ContainsFunc(comps, func(c component) bool { return c.Source == src }) {
+			t.Errorf("no component read from %s", src)
+		}
+	}
+	for _, p := range codeRunnerPolicy.judge(comps) {
+		t.Error(p)
 	}
 }

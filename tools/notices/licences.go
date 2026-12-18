@@ -288,8 +288,10 @@ func shippedComponents(root string) ([]component, error) {
 	return append(comps, component{Name: "onnxruntime " + versionIn(p["ORT_NPM_URL"]), Licence: lic, Source: ortDir + "/LICENSE"}), nil
 }
 
-// headingRe finds the component headings of a generated notices file: "<name> - <licence>".
-var headingRe = regexp.MustCompile(`(?m)^={80}\n(.+)$`)
+// headingRe finds the component headings of a generated notices file: "<name> - <licence>"
+// between a rule and the thin rule that section always writes next, so that a licence text with
+// banners of its own (aws-lc-sys) adds no components.
+var headingRe = regexp.MustCompile(`(?m)^={80}\n(.+)\n-{80}$`)
 
 // noticesComponents reads the components of a generated notices file from its headings. A heading
 // without a licence is reported as NOASSERTION.
@@ -301,6 +303,55 @@ func noticesComponents(source, text string) []component {
 			lic = unidentified
 		}
 		out = append(out, component{Name: name, Licence: strings.TrimSpace(lic), Source: source})
+	}
+	return out
+}
+
+// codeRunnerPolicy judges the code runner's image (ee/code-runner/third_party): the enterprise
+// edition's list, which is the core's without MPL-2.0. Design section 13 accepts colored under
+// MPL-2.0 and Monty's own licence (MIT with parts under Python-2.0.1 and Apache-2.0); the
+// permissive licences of Monty's other dependencies outside the list are accepted per component,
+// pending the owner's confirmation.
+var codeRunnerPolicy = Policy{
+	Name:    "code-runner",
+	Allowed: slices.DeleteFunc(slices.Clone(corePolicy.Allowed), func(id string) bool { return id == "MPL-2.0" }),
+	Exceptions: slices.Concat(
+		[]Exception{{
+			Component: "colored 3.1.1",
+			Licence:   "MPL-2.0",
+			Reason: "a crate Monty's worker links through its type checker (ty), used unmodified; MPL-2.0 " +
+				"is file-level, so naming it and its source (the crate on crates.io) is enough (design " +
+				"section 13)",
+		}, {
+			Component: "monty 1.7.0",
+			Licence:   "MIT AND Python-2.0.1",
+			Reason:    montyReason,
+		}},
+		exceptionsFor("MIT AND Python-2.0.1 AND Apache-2.0", montyReason,
+			"@pydantic/monty@1.7.0", "@pydantic/monty-linux-arm64-gnu@1.7.0", "@pydantic/monty-linux-x64-gnu@1.7.0"),
+		exceptionsFor("(Apache-2.0 WITH LLVM-exception)",
+			"Apache-2.0 with the LLVM exception, which only adds permissions (to link and embed without "+
+				"the attribution of section 4); dependencies of @pydantic/monty; pending the owner's confirmation",
+			"@bytecodealliance/jco-node-fs@0.3.2", "@bytecodealliance/jco-node-fs-linux-arm64-gnu@0.3.2",
+			"@bytecodealliance/jco-node-fs-linux-x64-gnu@0.3.2", "@bytecodealliance/preview2-shim@0.31.1"),
+		exceptionsFor("BlueOak-1.0.0",
+			"the Blue Oak Model License 1.0.0, a permissive licence (use, change and distribute with the "+
+				"licence or its link kept); crates of Monty's Node addon (monty-pool); pending the owner's "+
+				"confirmation",
+			"minicbor 2.3.1", "minicbor-serde 0.7.2"),
+	),
+}
+
+// montyReason accepts Monty itself: MIT, with selected CPython modules under the Python Software
+// Foundation License 2.0.1, which permits use and redistribution in a commercial product.
+const montyReason = "Monty, the code runner's engine: MIT with selected CPython modules under Python-2.0.1 " +
+	"(permissive) and Apache-2.0 parts (design section 13)"
+
+// exceptionsFor accepts each component under one licence for one reason.
+func exceptionsFor(licence, reason string, components ...string) []Exception {
+	out := make([]Exception, 0, len(components))
+	for _, c := range components {
+		out = append(out, Exception{Component: c, Licence: licence, Reason: reason})
 	}
 	return out
 }

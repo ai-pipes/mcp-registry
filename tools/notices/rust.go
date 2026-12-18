@@ -23,6 +23,9 @@ var rustExtra = map[string][]string{"onig_sys": {"oniguruma/COPYING"}}
 
 type crate struct {
 	Name, Version, License, Dir string
+	// Authors and Repository are the manifest's, written for a crate that ships no licence file.
+	Authors    []string
+	Repository string
 }
 
 func run(dir string, name string, args ...string) ([]byte, error) {
@@ -36,57 +39,73 @@ func run(dir string, name string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// linkedCrates lists the crates compiled into the tokenizers-ffi static library for the image's
-// targets: normal dependencies only, without proc macros and their own dependencies (build scripts
-// and macros run at compile time and are not linked), the FFI crate itself excluded (it is the Go
-// module github.com/daulet/tokenizers).
-func linkedCrates(checkout string) ([]crate, error) {
+// linkedCrates lists the crates compiled into the given packages of a cargo workspace for the
+// image's targets: normal dependencies only, without proc macros and their own dependencies (build
+// scripts and macros run at compile time and are not linked), the packages named in skip excluded.
+func linkedCrates(checkout string, packages []string, skip ...string) ([]crate, error) {
 	ids := map[string]bool{}
 	for _, target := range rustTargets {
-		// Without dedupe and with depths, so that everything below a proc macro (its own
-		// dependencies, used only by the compiler) is left out, wherever else it appears.
-		out, err := run(checkout, "cargo", "tree", "--locked", "-p", "tokenizers-ffi", "-e", "normal",
-			"--target", target, "--no-dedupe", "--prefix", "depth", "--format", "{p}")
-		if err != nil {
-			return nil, err
-		}
-		macroDepth := -1 // depth of the proc macro whose subtree is being skipped
-		for _, line := range strings.Split(string(out), "\n") {
-			line = strings.TrimSpace(line)
-			i := strings.IndexFunc(line, func(r rune) bool { return r < '0' || r > '9' })
-			if line == "" || i <= 0 {
-				continue
-			}
-			depth, err := strconv.Atoi(line[:i])
-			if err != nil {
+		for _, pkg := range packages {
+			if err := treeCrates(checkout, pkg, target, skip, ids); err != nil {
 				return nil, err
 			}
-			if macroDepth >= 0 && depth > macroDepth {
-				continue
-			}
-			macroDepth = -1
-			entry := line[i:]
-			if strings.Contains(entry, "(proc-macro)") {
-				macroDepth = depth
-				continue
-			}
-			if strings.HasPrefix(entry, "tokenizers-ffi ") {
-				continue
-			}
-			f := strings.Fields(entry) // name vX.Y.Z [(source)]
-			ids[f[0]+" "+strings.TrimPrefix(f[1], "v")] = true
 		}
 	}
+	return crateDirs(checkout, ids)
+}
+
+// treeCrates adds the crates one package links for one target to ids ("name version").
+func treeCrates(checkout, pkg, target string, skip []string, ids map[string]bool) error {
+	// Without dedupe and with depths, so that everything below a proc macro (its own
+	// dependencies, used only by the compiler) is left out, wherever else it appears.
+	out, err := run(checkout, "cargo", "tree", "--locked", "-p", pkg, "-e", "normal",
+		"--target", target, "--no-dedupe", "--prefix", "depth", "--format", "{p}")
+	if err != nil {
+		return err
+	}
+	macroDepth := -1 // depth of the proc macro whose subtree is being skipped
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		i := strings.IndexFunc(line, func(r rune) bool { return r < '0' || r > '9' })
+		if line == "" || i <= 0 {
+			continue
+		}
+		depth, err := strconv.Atoi(line[:i])
+		if err != nil {
+			return err
+		}
+		if macroDepth >= 0 && depth > macroDepth {
+			continue
+		}
+		macroDepth = -1
+		entry := line[i:]
+		if strings.Contains(entry, "(proc-macro)") {
+			macroDepth = depth
+			continue
+		}
+		f := strings.Fields(entry) // name vX.Y.Z [(source)]
+		if slices.Contains(skip, f[0]) {
+			continue
+		}
+		ids[f[0]+" "+strings.TrimPrefix(f[1], "v")] = true
+	}
+	return nil
+}
+
+// crateDirs looks the crates up in cargo metadata: their declared licence and source directory.
+func crateDirs(checkout string, ids map[string]bool) ([]crate, error) {
 	out, err := run(checkout, "cargo", "metadata", "--locked", "--format-version", "1")
 	if err != nil {
 		return nil, err
 	}
 	var meta struct {
 		Packages []struct {
-			Name         string  `json:"name"`
-			Version      string  `json:"version"`
-			ManifestPath string  `json:"manifest_path"`
-			License      *string `json:"license"`
+			Name         string   `json:"name"`
+			Version      string   `json:"version"`
+			ManifestPath string   `json:"manifest_path"`
+			License      *string  `json:"license"`
+			Authors      []string `json:"authors"`
+			Repository   *string  `json:"repository"`
 		} `json:"packages"`
 	}
 	if err := json.Unmarshal(out, &meta); err != nil {
@@ -105,7 +124,11 @@ func linkedCrates(checkout string) ([]crate, error) {
 		if p.License != nil {
 			lic = *p.License
 		}
-		crates = append(crates, crate{Name: p.Name, Version: p.Version, License: lic, Dir: filepath.Dir(p.ManifestPath)})
+		c := crate{Name: p.Name, Version: p.Version, License: lic, Dir: filepath.Dir(p.ManifestPath), Authors: p.Authors}
+		if p.Repository != nil {
+			c.Repository = *p.Repository
+		}
+		crates = append(crates, c)
 	}
 	if len(ids) > 0 {
 		return nil, fmt.Errorf("cargo metadata does not know %v", ids)
@@ -120,45 +143,91 @@ func renderRust(root, checkout string) ([]byte, error) {
 		return nil, err
 	}
 	tag := "v" + versionIn(p["TOK_BASE_URL"])
-	got, err := run(checkout, "git", "describe", "--tags", "--exact-match")
-	if err != nil || strings.TrimSpace(string(got)) != tag {
-		return nil, fmt.Errorf("%s is not a checkout of the pinned tag %s (pins.env TOK_BASE_URL)", checkout, tag)
-	}
-	commit, err := run(checkout, "git", "rev-parse", "HEAD")
+	commit, err := checkoutAt(checkout, tag, "pins.env TOK_BASE_URL")
 	if err != nil {
 		return nil, err
 	}
-	crates, err := linkedCrates(checkout)
+	// The FFI crate itself is the Go module github.com/daulet/tokenizers.
+	crates, err := linkedCrates(checkout, []string{"tokenizers-ffi"}, "tokenizers-ffi")
 	if err != nil {
 		return nil, err
 	}
 	var b bytes.Buffer
-	seen := texts{}
 	b.WriteString("Rust crates compiled into libtokenizers.a (statically linked into /usr/local/bin/mcp-registry)\n")
 	fmt.Fprintf(&b, gen, "rust <checkout>")
 	fmt.Fprintf(&b, "\nSource: github.com/daulet/tokenizers %s (commit %s), crate tokenizers-ffi, normal\n"+
 		"dependencies for %s, from its Cargo.lock. Each crate is listed with the licence its manifest\n"+
 		"declares and the licence files it ships (for a choice such as \"MIT OR Apache-2.0\" the\n"+
 		"recipient may use either). The FFI crate itself is the Go module github.com/daulet/tokenizers\n"+
-		"(third_party/go/NOTICES).\n\n", tag, strings.TrimSpace(string(commit)), strings.Join(rustTargets, " and "))
-	for _, c := range crates {
-		files, err := licenceFiles(c.Dir)
-		if err != nil {
-			return nil, err
-		}
-		dir := c.Dir
-		if len(files) == 0 {
-			// A crate of a git workspace (tiktoken-rs) keeps its licence at the workspace root.
-			if up, err := licenceFiles(filepath.Dir(c.Dir)); err == nil && len(up) > 0 {
-				dir, files = filepath.Dir(c.Dir), up
-			}
-		}
-		files = append(files, rustExtra[c.Name]...)
-		if err := section(&b, seen, c.Name+" "+c.Version+" - "+c.License, dir, files); err != nil {
-			return nil, err
-		}
+		"(third_party/go/NOTICES).\n\n", tag, commit, strings.Join(rustTargets, " and "))
+	if err := crateSections(&b, crates, checkout); err != nil {
+		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// checkoutAt returns the commit of a git checkout that is exactly at tag (pinned by what).
+func checkoutAt(checkout, tag, what string) (string, error) {
+	got, err := run(checkout, "git", "describe", "--tags", "--exact-match")
+	if err != nil || strings.TrimSpace(string(got)) != tag {
+		return "", fmt.Errorf("%s is not a checkout of the pinned tag %s (%s)", checkout, tag, what)
+	}
+	commit, err := run(checkout, "git", "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(commit)), nil
+}
+
+// crateSections writes one section per crate with the licence files it ships.
+func crateSections(b *bytes.Buffer, crates []crate, checkout string) error {
+	seen := texts{}
+	for _, c := range crates {
+		dir, files, err := crateLicenceFiles(c, checkout)
+		if err != nil {
+			return err
+		}
+		files = append(files, rustExtra[c.Name]...)
+		if err := section(b, seen, c.Name+" "+c.Version+" - "+c.License, dir, files); err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			if len(c.Authors) > 0 {
+				b.WriteString("Authors (its manifest): " + strings.Join(c.Authors, ", ") + "\n")
+			}
+			if c.Repository != "" {
+				b.WriteString("Repository (its manifest): " + c.Repository + "\n")
+			}
+		}
+	}
+	return nil
+}
+
+// crateLicenceFiles finds a crate's licence files: in its own directory; else at the root of the
+// git workspace it comes from (tiktoken-rs keeps its licence one level up); else, for a member of
+// the checkout's own workspace, in the nearest directory up to the checkout's root.
+func crateLicenceFiles(c crate, checkout string) (string, []string, error) {
+	files, err := licenceFiles(c.Dir)
+	if err != nil || len(files) > 0 {
+		return c.Dir, files, err
+	}
+	if up, err := licenceFiles(filepath.Dir(c.Dir)); err == nil && len(up) > 0 {
+		return filepath.Dir(c.Dir), up, nil
+	}
+	root, err := filepath.EvalSymlinks(checkout) // cargo reports resolved paths
+	if err != nil {
+		return "", nil, err
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return "", nil, err
+	}
+	for dir := c.Dir; strings.HasPrefix(dir, root+string(filepath.Separator)); {
+		dir = filepath.Dir(dir)
+		if up, err := licenceFiles(dir); err == nil && len(up) > 0 {
+			return dir, up, nil
+		}
+	}
+	return c.Dir, nil, nil
 }
 
 func writeRust(root, checkout string) error {

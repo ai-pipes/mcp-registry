@@ -215,11 +215,11 @@ func TestLicenceFileNames(t *testing.T) {
 // transitive dependency that moves changes a listed package's snapshot, so the hash changes.
 func TestWebNoticesFollowTheLockfile(t *testing.T) {
 	text := read(t, webNotices)
-	recorded := webInputsRe.FindStringSubmatch(text)
+	recorded := lockInputsRe.FindStringSubmatch(text)
 	if recorded == nil {
 		t.Fatalf("%s records no lockfile hash: run `go run ./tools/notices web`", webNotices)
 	}
-	got, err := webLockHash([]byte(read(t, "pnpm-lock.yaml")), webListed(text))
+	got, err := webLockHash([]byte(read(t, "pnpm-lock.yaml")), npmListed(text))
 	if err != nil {
 		t.Fatalf("%v: run `go run ./tools/notices web`", err)
 	}
@@ -242,5 +242,44 @@ func TestLockHashSeesATransitiveChange(t *testing.T) {
 	}
 	if _, err := webLockHash([]byte(lock), []string{"c@3.0.0"}); err == nil {
 		t.Error("a listed package missing from the lockfile is not an error")
+	}
+}
+
+// The code runner's notices were made from the Monty release ee/code-runner/package.json pins, for
+// both of the image's platforms, and the lockfile entries they were made from are unchanged (a
+// moved transitive dependency fails here until `make code-runner-notices MONTY=<checkout>`).
+func TestCodeRunnerNoticesMatchTheMontyPin(t *testing.T) {
+	version, err := montyVersion(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monty := read(t, codeRunnerMonty)
+	if !strings.Contains(monty, "\nSource: github.com/pydantic/monty v"+version+" (commit ") {
+		t.Errorf("%s was not made from Monty v%s", codeRunnerMonty, version)
+	}
+	for _, must := range []string{rule + "monty " + version + " - ", rule + "colored ", rule + "monty-js " + version + " - "} {
+		if !strings.Contains(monty, must) {
+			t.Errorf("%s lacks %q", codeRunnerMonty, must)
+		}
+	}
+	npm := read(t, codeRunnerNPM)
+	for _, p := range []string{"@pydantic/monty", "@pydantic/monty-linux-x64-gnu", "@pydantic/monty-linux-arm64-gnu"} {
+		if !strings.Contains(npm, rule+p+"@"+version+" - ") {
+			t.Errorf("%s does not name %s@%s", codeRunnerNPM, p, version)
+		}
+	}
+	if strings.Contains(npm, "-musl@") || strings.Contains(npm, "-darwin-") {
+		t.Errorf("%s names a package of a platform the image does not have", codeRunnerNPM)
+	}
+	recorded := lockInputsRe.FindStringSubmatch(npm)
+	if recorded == nil {
+		t.Fatalf("%s records no lockfile hash", codeRunnerNPM)
+	}
+	got, err := lockHash([]byte(read(t, "pnpm-lock.yaml")), []string{"ee/code-runner"}, npmListed(npm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != recorded[1] {
+		t.Errorf("%s was made from another pnpm-lock.yaml: run `make code-runner-notices MONTY=<checkout>`", codeRunnerNPM)
 	}
 }
