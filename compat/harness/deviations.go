@@ -22,8 +22,8 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds six deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026 and artifacts-mcp. The earlier ones are
+// The registry holds seven deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp and security-headers. The earlier ones are
 // the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -72,6 +72,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevArtifactsMCP,
 		Description: "/mcp of the 3.0.0 artifacts (spec 2026-12-13 sections 5 and 7, approved by the owner): the reference lists four tools, capabilities {\"tools\":{\"listChanged\":false}} and the gateway's instructions -> the image under test lists the four tools unchanged and then search_skills, list_folders, get_skill, adds \"resources\":{\"listChanged\":false} and \"extensions\":{\"io.modelcontextprotocol/skills\":{}} to the capabilities of initialize and server/discover, appends the skills sentence to the instructions, and serves skills/list, skills/get, resources/list, resources/templates/list and resources/read",
 	},
+	{
+		ID:          DevSecurityHeaders,
+		Description: "the security headers of every response (owner decision of 2026-12-16): the reference sends Strict-Transport-Security max-age=15552000; includeSubDomains and a Content-Security-Policy without object-src -> the image under test sends max-age=31536000; includeSubDomains and adds object-src 'none' before form-action, and answers of /api/** carry Cache-Control: no-store",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -103,6 +107,13 @@ const (
 	// skills extension, a sentence appended to the instructions, and the skills/* and resources/*
 	// methods. A deviation, not a rewritten golden: goldens are never recorded from the image under test.
 	DevArtifactsMCP Deviation = "artifacts-mcp"
+	// DevSecurityHeaders: the security headers of 3.0.0 (owner decision of 2026-12-16, commit
+	// "fix(security): tighten OAuth errors, sign-in sessions and unstorable claims"):
+	// Strict-Transport-Security lasts a year (the reference: 180 days), the Content-Security-Policy
+	// names object-src 'none', and answers of /api/** carry Cache-Control: no-store (a handler
+	// that wants its answer cached sets its own value). Judged by assertSecurityHeaders in every
+	// TestPlatform* scenario that calls it, and by TestPlatformSecurityHeaders for no-store.
+	DevSecurityHeaders Deviation = "security-headers"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

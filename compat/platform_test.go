@@ -46,7 +46,15 @@ import (
 )
 
 const (
-	strictCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
+	// referenceCSP is the policy of the reference (2.4.0); strictCSP adds object-src 'none'
+	// (deviation security-headers).
+	referenceCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	strictCSP    = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
+
+	// referenceHSTS is the reference's Strict-Transport-Security (180 days); strictHSTS lasts a
+	// year (deviation security-headers).
+	referenceHSTS = "max-age=15552000; includeSubDomains"
+	strictHSTS    = "max-age=31536000; includeSubDomains"
 
 	immutableCache = "public, max-age=31536000, immutable"
 	restBodyLimit  = 1 << 20
@@ -61,27 +69,43 @@ const (
 func platformImage() string { return harness.DefaultImage() }
 
 // securityHeaders is the required set: every response carries each of these, once, with exactly
-// this value (the owner's decision; the Go server must send the same). The reference image sends
+// this value (the owner's decision; the Go server must send the same). Content-Security-Policy and
+// Strict-Transport-Security are the reference's values here; with the deviation security-headers
+// they are strictCSP and strictHSTS (securityHeadersFor). The reference image sends
 // five more that hono's secureHeaders() adds by default and that are NOT required any more (and
 // not asserted absent): Origin-Agent-Cluster, X-Dns-Prefetch-Control, X-Download-Options,
 // X-Permitted-Cross-Domain-Policies and X-Xss-Protection. `Server` and `X-Powered-By` must be
 // absent (assertSecurityHeaders): a deliberate product security requirement, since they disclose
 // the stack.
 var securityHeaders = map[string]string{
-	"Content-Security-Policy":      strictCSP,
+	"Content-Security-Policy":      referenceCSP,
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Referrer-Policy":              "no-referrer",
-	"Strict-Transport-Security":    "max-age=31536000; includeSubDomains",
+	"Strict-Transport-Security":    referenceHSTS,
 	"X-Content-Type-Options":       "nosniff",
 	"X-Frame-Options":              "SAMEORIGIN",
 }
 
 var requestID = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
-func assertSecurityHeaders(t *testing.T, what string, r harness.Response) {
+// securityHeadersFor is securityHeaders as the stack's image must send them: the decided values of
+// the deviation security-headers when it is fixed, the reference's otherwise.
+func securityHeadersFor(s *harness.Stack) map[string]string {
+	want := make(map[string]string, len(securityHeaders))
+	for name, value := range securityHeaders {
+		want[name] = value
+	}
+	if s.Fixed(harness.DevSecurityHeaders) {
+		want["Content-Security-Policy"] = strictCSP
+		want["Strict-Transport-Security"] = strictHSTS
+	}
+	return want
+}
+
+func assertSecurityHeaders(t *testing.T, s *harness.Stack, what string, r harness.Response) {
 	t.Helper()
-	for name, want := range securityHeaders {
+	for name, want := range securityHeadersFor(s) {
 		if got := r.Header.Values(name); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: header %s = %q, want exactly %q", what, name, got, want)
 		}
@@ -149,13 +173,22 @@ func TestPlatformSecurityHeaders(t *testing.T) {
 		}, 413},
 		{"foreign host on mcp", func() harness.Response { return anon.Do(t, "GET", "/mcp", nil, "Host: evil.example") }, 403},
 	}
+	// restAPI names the cases whose request goes to /api/**.
+	restAPI := map[string]bool{"api public 200": true, "api 401": true, "api 200": true, "api 404": true, "csrf 403": true, "413": true}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := c.req()
 			if r.Status != c.status {
 				t.Fatalf("status %d, want %d (body %.200q)", r.Status, c.status, r.Body)
 			}
-			assertSecurityHeaders(t, c.name, r)
+			assertSecurityHeaders(t, s, c.name, r)
+			// The decided answers of /api/** are not stored by any cache; the reference's are
+			// not asserted (deviation security-headers).
+			if restAPI[c.name] && s.Fixed(harness.DevSecurityHeaders) {
+				if got := r.Header.Values("Cache-Control"); len(got) != 1 || got[0] != "no-store" {
+					t.Errorf("%s: header Cache-Control = %q, want exactly \"no-store\"", c.name, got)
+				}
+			}
 		})
 	}
 
@@ -207,8 +240,8 @@ func TestPlatformProbes(t *testing.T) {
 			head := anon.Do(t, "HEAD", probe, nil)
 			sub := anon.Do(t, "GET", probe+"/x", nil, html)
 			post := anon.Do(t, "POST", probe, nil)
-			assertSecurityHeaders(t, probe, plain)
-			assertSecurityHeaders(t, probe+" with Accept text/html", withHTML)
+			assertSecurityHeaders(t, s, probe, plain)
+			assertSecurityHeaders(t, s, probe+" with Accept text/html", withHTML)
 			if post.Status != 404 || string(post.Body) != "Not found" {
 				t.Errorf("POST %s: %d %.100q", probe, post.Status, post.Body)
 			}
