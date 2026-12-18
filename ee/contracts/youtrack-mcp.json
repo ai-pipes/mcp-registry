@@ -1,0 +1,223 @@
+{
+  "contractVersion": 1,
+  "name": "youtrack-mcp",
+  "tools": [
+    {
+      "decode": "json-text",
+      "inputSchemaSha256": "80fa70cac74a5ddd7855b81082680ab78bb3efa297119dcdf3757a33753ca75c",
+      "tool": "get_issue",
+      "variants": [
+        {
+          "output": {
+            "properties": {
+              "attachments": {
+                "items": {},
+                "type": "array"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "customFields": {
+                "additionalProperties": {},
+                "type": "object"
+              },
+              "description": {
+                "type": ["string", "null"]
+              },
+              "id": {
+                "type": "string"
+              },
+              "isDraft": {
+                "type": "boolean"
+              },
+              "lastUpdatedBy": {
+                "type": "string"
+              },
+              "linkedIssueCounts": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "mentionedInIssuesCount": {
+                "type": "integer"
+              },
+              "parentIssue": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id", "summary"],
+                "type": ["object", "null"]
+              },
+              "project": {
+                "type": "string"
+              },
+              "recentComments": {
+                "items": {
+                  "properties": {
+                    "author": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["author", "created", "text"],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "reporter": {
+                "type": "string"
+              },
+              "resolvedAt": {
+                "type": ["string", "null"]
+              },
+              "subscribedByMe": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "tags": {
+                "items": {},
+                "type": "array"
+              },
+              "totalComments": {
+                "type": "integer"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "votedByMe": {
+                "type": "boolean"
+              },
+              "votes": {
+                "type": "integer"
+              },
+              "workItemsCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "attachments",
+              "createdAt",
+              "customFields",
+              "description",
+              "id",
+              "isDraft",
+              "lastUpdatedBy",
+              "linkedIssueCounts",
+              "mentionedInIssuesCount",
+              "parentIssue",
+              "project",
+              "reporter",
+              "resolvedAt",
+              "subscribedByMe",
+              "summary",
+              "tags",
+              "totalComments",
+              "updatedAt",
+              "url",
+              "votedByMe",
+              "votes",
+              "workItemsCount"
+            ],
+            "type": "object"
+          },
+          "when": {}
+        }
+      ]
+    },
+    {
+      "decode": "json-text",
+      "inputSchemaSha256": "ba8cb4d31489740dd12f521c522e9679a43c5adf574b9d6453ee4d84316e4175",
+      "tool": "search_issues",
+      "variants": [
+        {
+          "output": {
+            "properties": {
+              "hasNextPage": {
+                "type": "boolean"
+              },
+              "issuesPage": {
+                "items": {
+                  "properties": {
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "customFields": {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "reporter": {
+                      "type": "string"
+                    },
+                    "resolvedAt": {
+                      "type": ["string", "null"]
+                    },
+                    "summary": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "createdAt",
+                    "customFields",
+                    "id",
+                    "project",
+                    "reporter",
+                    "resolvedAt",
+                    "summary",
+                    "updatedAt",
+                    "url"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "nextPageOffset": {
+                "type": "integer"
+              }
+            },
+            "required": ["hasNextPage", "issuesPage"],
+            "type": "object"
+          },
+          "paging": {
+            "hasMore": "/hasNextPage",
+            "items": "/issuesPage",
+            "kind": "offset",
+            "maxSize": 20,
+            "nextOffset": "/nextPageOffset",
+            "offsetParam": "offset",
+            "sizeParam": "limit"
+          },
+          "when": {}
+        }
+      ]
+    }
+  ],
+  "version": "2026.2"
+}
