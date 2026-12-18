@@ -631,7 +631,9 @@ func TestChecksAreLinear(t *testing.T) {
 	} {
 		start := time.Now()
 		check("a.md", text)
-		if d := time.Since(start); d > 5*time.Second {
+		// A super-linear (quadratic) regression on 1 MiB takes minutes, so 20s still catches it while
+		// tolerating slow shared CI runners, where linear cases take 5-6s under load.
+		if d := time.Since(start); d > 20*time.Second {
 			t.Errorf("%s took %s", name, d)
 		} else {
 			t.Logf("%s: %s", name, d)
