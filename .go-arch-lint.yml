@@ -180,6 +180,12 @@ components:
     in: ee/modules/auditexport/app/**
   ee-auditexport-infra:
     in: ee/modules/auditexport/infra/**
+  ee-codemode-root:
+    in: ee/modules/codemode
+  ee-codemode-domain:
+    in: ee/modules/codemode/domain/**
+  ee-codemode-infra:
+    in: ee/modules/codemode/infra/**
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
@@ -815,3 +821,17 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
+  # The enterprise module codemode: the same layer rules as auditexport's, without an app or http
+  # layer yet (the components are added with their directories).
+  ee-codemode-root:
+    mayDependOn:
+      - ee-codemode-root
+      - ee-codemode-domain
+  ee-codemode-domain:
+    mayDependOn:
+      - ee-codemode-domain
+  ee-codemode-infra:
+    mayDependOn:
+      - ee-codemode-infra
+      - ee-codemode-domain
+      - ee-codemode-root
