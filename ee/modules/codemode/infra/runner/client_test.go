@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 const (
@@ -236,8 +238,8 @@ func (s *script) load(v ...int) {
 
 func newClient(t *testing.T, cfg Config) *Client {
 	t.Helper()
-	if cfg.Token == "" {
-		cfg.Token = testToken
+	if !cfg.Token.IsSet() {
+		cfg.Token = kernel.NewSecret(testToken)
 	}
 	if cfg.Licence == nil {
 		cfg.Licence = func() string { return testLicence }
@@ -272,7 +274,7 @@ func index(t *testing.T, c *Client, ip string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i, e := range c.endpoints {
-		if strings.Contains(e.key, "://"+ip+":") {
+		if strings.Contains(e.label, "://"+ip+":") {
 			return i
 		}
 	}
@@ -439,7 +441,7 @@ func TestResumeStaysOnRunner(t *testing.T) {
 	eventually(t, "the new address set", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return len(c.endpoints) == 1 && strings.Contains(c.endpoints[0].key, "10.0.0.2")
+		return len(c.endpoints) == 1 && strings.Contains(c.endpoints[0].label, "10.0.0.2")
 	})
 	old.set(func(s *stub) { s.step = doneStep })
 	step, err = run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{OK: true, Value: json.RawMessage(`{"a":1}`)}})
@@ -777,7 +779,7 @@ func TestCancelStatus(t *testing.T) {
 func TestCloseTwice(t *testing.T) {
 	r := newResolver()
 	r.set("runners", "10.0.0.1")
-	c, err := New(Config{URLs: []string{"http://runners:8080"}, Token: testToken, Licence: func() string { return "" }, Resolver: r, HTTP: newFleet().client()})
+	c, err := New(Config{URLs: []string{"http://runners:8080"}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }, Resolver: r, HTTP: newFleet().client()})
 	if err != nil {
 		t.Fatal(err)
 	}

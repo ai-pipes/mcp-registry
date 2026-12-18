@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 const (
@@ -58,8 +60,9 @@ type Resolver interface {
 type Config struct {
 	// URLs is CODE_RUNNER_URL split on ",": http or https, with no user information, query or
 	// fragment. A host name counts as each of its addresses.
-	URLs  []string
-	Token string
+	URLs []string
+	// Token is the bearer token the runners take (CODE_RUNNER_TOKEN).
+	Token kernel.Secret
 	// Licence is the gateway's licence key, read on every start (it may be replaced at run time)
 	// and sent as X-MCP-Registry-Licence.
 	Licence  func() string
@@ -77,7 +80,7 @@ type Config struct {
 
 // Client starts runs on the runners of CODE_RUNNER_URL. It is safe for concurrent use.
 type Client struct {
-	token     string
+	token     kernel.Secret
 	licence   func() string
 	resolver  Resolver
 	http      *http.Client
@@ -88,7 +91,7 @@ type Client struct {
 	targets   []*target
 
 	mu        sync.Mutex
-	endpoints []*endpoint // sorted by key
+	endpoints []*endpoint // sorted by label
 
 	ctx       context.Context // ends at Close
 	stop      context.CancelFunc
@@ -104,7 +107,7 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Token == "" {
+	if cfg.Token.Reveal() == "" {
 		return nil, errors.New("codemode: the code runner token is empty")
 	}
 	if cfg.Licence == nil {
@@ -193,11 +196,11 @@ func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 		resp, err := c.send(ctx, e, http.MethodPost, "/v1/runs", body, c.licence())
 		if err != nil {
 			if ctx.Err() == nil && isDialError(err) {
-				c.log.Warn("codemode: code runner unreachable", "runner", e.key, "run", m.RunID, "error", err)
+				c.log.Warn("codemode: code runner unreachable", "runner", e.label, "run", m.RunID, "error", err)
 				c.kickRefresh()
 				continue
 			}
-			c.log.Warn("codemode: code runner request failed", "runner", e.key, "run", m.RunID, "error", err)
+			c.log.Warn("codemode: code runner request failed", "runner", e.label, "run", m.RunID, "error", err)
 			c.cancelInBackground(e, m.RunID)
 			return nil, Step{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
@@ -211,15 +214,15 @@ func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 			return run, step, nil
 		case http.StatusTooManyRequests:
 			discard(resp)
-			c.log.Info("codemode: code runner busy", "runner", e.key, "status", resp.StatusCode, "run", m.RunID)
+			c.log.Info("codemode: code runner busy", "runner", e.label, "status", resp.StatusCode, "run", m.RunID)
 			continue
 		case http.StatusForbidden:
 			discard(resp)
 			// Every runner checks the same key: another one would refuse it too.
-			c.log.Error("codemode: runner refused the licence", "runner", e.key, "status", resp.StatusCode, "run", m.RunID)
+			c.log.Error("codemode: runner refused the licence", "runner", e.label, "status", resp.StatusCode, "run", m.RunID)
 		default:
 			discard(resp)
-			c.log.Warn("codemode: code runner refused the run", "runner", e.key, "status", resp.StatusCode, "run", m.RunID)
+			c.log.Warn("codemode: code runner refused the run", "runner", e.label, "status", resp.StatusCode, "run", m.RunID)
 			if resp.StatusCode >= http.StatusInternalServerError {
 				// The run may have started before the runner failed.
 				c.cancelInBackground(e, m.RunID)
@@ -252,13 +255,13 @@ func (r *Run) Resume(ctx context.Context, m Resume) (Step, error) {
 	// error the DELETE most likely fails too; the runner then drops the run after idleMs.
 	resp, err := r.c.send(ctx, r.e, http.MethodPost, "/v1/runs/"+url.PathEscape(r.id)+"/resume", body, "")
 	if err != nil {
-		r.c.log.Warn("codemode: code runner request failed", "runner", r.e.key, "run", r.id, "error", err)
+		r.c.log.Warn("codemode: code runner request failed", "runner", r.e.label, "run", r.id, "error", err)
 		r.c.cancelInBackground(r.e, r.id)
 		return Step{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		discard(resp)
-		r.c.log.Warn("codemode: code runner refused the resume", "runner", r.e.key, "status", resp.StatusCode, "run", r.id)
+		r.c.log.Warn("codemode: code runner refused the resume", "runner", r.e.label, "status", resp.StatusCode, "run", r.id)
 		r.c.cancelInBackground(r.e, r.id)
 		return Step{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
@@ -274,7 +277,7 @@ func (r *Run) Cancel(ctx context.Context) error {
 	}
 	discard(resp)
 	if resp.StatusCode != http.StatusNoContent {
-		r.c.log.Warn("codemode: code runner refused the cancel", "runner", r.e.key, "status", resp.StatusCode, "run", r.id)
+		r.c.log.Warn("codemode: code runner refused the cancel", "runner", r.e.label, "status", resp.StatusCode, "run", r.id)
 		return fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
 	return nil
@@ -295,7 +298,7 @@ func (r *Run) step(resp *http.Response) (Step, error) {
 	}
 	if err != nil {
 		// The reason is not logged: a schema error may quote the answer, which holds values.
-		r.c.log.Warn("codemode: code runner answer is invalid", "runner", r.e.key, "run", r.id)
+		r.c.log.Warn("codemode: code runner answer is invalid", "runner", r.e.label, "run", r.id)
 		r.c.cancelInBackground(r.e, r.id)
 		return Step{}, fmt.Errorf("%w: invalid answer", ErrUnavailable)
 	}
@@ -349,7 +352,7 @@ func (c *Client) send(ctx context.Context, e *endpoint, method, path string, bod
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+c.token.Reveal())
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -383,7 +386,7 @@ func (c *Client) cancelInBackground(e *endpoint, runID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 		defer cancel()
 		if err := (&Run{c: c, e: e, id: runID}).Cancel(ctx); err != nil {
-			c.log.Debug("codemode: code runner cancel failed", "runner", e.key, "run", runID, "error", err)
+			c.log.Debug("codemode: code runner cancel failed", "runner", e.label, "run", runID, "error", err)
 		}
 	}()
 }

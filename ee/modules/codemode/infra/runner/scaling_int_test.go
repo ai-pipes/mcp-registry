@@ -218,7 +218,7 @@ func TestScalingAcrossRunners(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			seen[r.e.key] = true
+			seen[r.e.label] = true
 		}
 		if len(seen) != 3 {
 			t.Fatalf("three runs went to %d runners, want 3", len(seen))
@@ -232,7 +232,7 @@ func TestScalingAcrossRunners(t *testing.T) {
 
 // on reports whether run is held by the runner r.
 func on(run *Run, r runnerContainer) bool {
-	return strings.HasPrefix(run.e.key, "http://"+r.ip+":")
+	return strings.HasPrefix(run.e.label, "http://"+r.ip+":")
 }
 
 // awaitBusy waits until every runner of rs has want busy workers.

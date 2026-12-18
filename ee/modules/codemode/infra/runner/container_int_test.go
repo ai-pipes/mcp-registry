@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/platform/license/licensetest"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 const (
@@ -481,7 +482,7 @@ func (f *fixture) client(t *testing.T, url, licence string) *Client {
 	t.Helper()
 	c, err := New(Config{
 		URLs:     []string{url},
-		Token:    intToken,
+		Token:    kernel.NewSecret(intToken),
 		Licence:  func() string { return licence },
 		Resolver: relayResolver{f},
 		Refresh:  time.Second,

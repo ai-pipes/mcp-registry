@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 func TestStartPrefersLessBusy(t *testing.T) {
@@ -177,7 +179,7 @@ func TestNewRejectsURL(t *testing.T) {
 	}
 	for name, urls := range bad {
 		t.Run(name, func(t *testing.T) {
-			c, err := New(Config{URLs: urls, Token: testToken, Licence: func() string { return testLicence }})
+			c, err := New(Config{URLs: urls, Token: kernel.NewSecret(testToken), Licence: func() string { return testLicence }})
 			if err == nil {
 				c.Close()
 				t.Fatal("accepted")
@@ -187,11 +189,11 @@ func TestNewRejectsURL(t *testing.T) {
 	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Licence: func() string { return "" }}); err == nil {
 		t.Error("accepted no token")
 	}
-	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken}); err == nil {
+	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: kernel.NewSecret(testToken)}); err == nil {
 		t.Error("accepted no licence")
 	}
 	other := &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) { return nil, errors.New("x") })}
-	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken, Licence: func() string { return "" }, HTTP: other}); err == nil {
+	if _, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }, HTTP: other}); err == nil {
 		t.Error("accepted a transport the client cannot pin to an address")
 	}
 }
@@ -275,7 +277,7 @@ func TestParseLoad(t *testing.T) {
 
 // An invalid entry is named by its position: the entry may hold a password.
 func TestNewErrorHidesEntry(t *testing.T) {
-	_, err := New(Config{URLs: []string{"http://10.0.0.1", "http://u:p@runner"}, Token: testToken, Licence: func() string { return "" }})
+	_, err := New(Config{URLs: []string{"http://10.0.0.1", "http://u:p@runner"}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }})
 	if err == nil {
 		t.Fatal("accepted")
 	}
@@ -289,13 +291,13 @@ func TestNewErrorHidesEntry(t *testing.T) {
 // address (the rule of auditexport's PlainTextAllowed).
 func TestPlainTextOnlyToPrivate(t *testing.T) {
 	for _, u := range []string{"http://8.8.8.8", "http://[2001:4860::8888]:8080", "http://[::ffff:8.8.8.8]"} {
-		if c, err := New(Config{URLs: []string{u}, Token: testToken, Licence: func() string { return "" }}); err == nil {
+		if c, err := New(Config{URLs: []string{u}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }}); err == nil {
 			c.Close()
 			t.Errorf("%s accepted", u)
 		}
 	}
 	for _, u := range []string{"http://127.0.0.1", "http://10.1.2.3", "http://[fe80::1]", "http://100.64.0.1", "http://[::ffff:192.168.0.1]", "https://8.8.8.8"} {
-		c, err := New(Config{URLs: []string{u}, Token: testToken, Licence: func() string { return "" }})
+		c, err := New(Config{URLs: []string{u}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }})
 		if err != nil {
 			t.Errorf("%s: %v", u, err)
 			continue
@@ -317,7 +319,7 @@ func TestPlainTextResolvedAddresses(t *testing.T) {
 	c.mu.Lock()
 	var keys []string
 	for _, e := range c.endpoints {
-		keys = append(keys, e.key)
+		keys = append(keys, e.label)
 	}
 	c.mu.Unlock()
 	want := []string{"http://10.0.0.1:8080 (runners)", "https://203.0.113.5:443 (secure)"}
@@ -369,7 +371,7 @@ func TestNewRejectsDeprecatedDial(t *testing.T) {
 		"Dial":    {Dial: dial}, //nolint:staticcheck // the deprecated hook under test
 		"DialTLS": {DialTLS: dial},
 	} {
-		if c, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: testToken, Licence: func() string { return "" }, HTTP: &http.Client{Transport: tr}}); err == nil {
+		if c, err := New(Config{URLs: []string{"http://127.0.0.1:1"}, Token: kernel.NewSecret(testToken), Licence: func() string { return "" }, HTTP: &http.Client{Transport: tr}}); err == nil {
 			c.Close()
 			t.Errorf("%s accepted", name)
 		}

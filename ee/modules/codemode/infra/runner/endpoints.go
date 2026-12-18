@@ -41,7 +41,7 @@ type target struct {
 // endpoint is one runner: one address of one target. Requests go to the target's URL, so the Host
 // header and the TLS server name are the configured name, over connections dialled to the address.
 type endpoint struct {
-	key       string // what the logs show: scheme://address:port/path (name)
+	label     string // what the logs show: scheme://address:port/path (name)
 	base      string
 	client    *http.Client
 	transport *http.Transport
@@ -164,8 +164,8 @@ func baseTransport(c *http.Client) (*http.Transport, error) {
 	}
 }
 
-// keyOf names the endpoint of t at addr in the logs: scheme://address:port/path (name).
-func keyOf(t *target, addr string) string {
+// labelOf names the endpoint of t at addr in the logs: scheme://address:port/path (name).
+func labelOf(t *target, addr string) string {
 	key := t.scheme + "://" + net.JoinHostPort(addr, t.port) + t.path
 	if !t.literal {
 		key += " (" + t.name + ")"
@@ -211,7 +211,7 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	hc := *c.http
 	hc.Transport = tr
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &endpoint{key: keyOf(t, addr), base: t.base, client: &hc, transport: tr}
+	return &endpoint{label: labelOf(t, addr), base: t.base, client: &hc, transport: tr}
 }
 
 // resolve looks up the host names again and rebuilds the set of runners. A lookup that fails or
@@ -239,7 +239,7 @@ func (c *Client) resolve(ctx context.Context) {
 	c.mu.Lock()
 	old := make(map[string]*endpoint, len(c.endpoints))
 	for _, e := range c.endpoints {
-		old[e.key] = e
+		old[e.label] = e
 	}
 	var next []*endpoint
 	for i, t := range c.targets {
@@ -247,8 +247,8 @@ func (c *Client) resolve(ctx context.Context) {
 			t.addrs = found[i]
 		}
 		for _, a := range t.addrs {
-			key := keyOf(t, a)
-			if slices.ContainsFunc(next, func(e *endpoint) bool { return e.key == key }) {
+			key := labelOf(t, a)
+			if slices.ContainsFunc(next, func(e *endpoint) bool { return e.label == key }) {
 				continue // two entries of CODE_RUNNER_URL name the same runner
 			}
 			e, ok := old[key]
@@ -260,7 +260,7 @@ func (c *Client) resolve(ctx context.Context) {
 			next = append(next, e)
 		}
 	}
-	slices.SortFunc(next, func(a, b *endpoint) int { return strings.Compare(a.key, b.key) })
+	slices.SortFunc(next, func(a, b *endpoint) int { return strings.Compare(a.label, b.label) })
 	c.endpoints = next
 	c.mu.Unlock()
 
@@ -360,7 +360,7 @@ func (c *Client) poll(e *endpoint) {
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
-		c.log.Debug("codemode: code runner load poll failed", "runner", e.key, "error", err)
+		c.log.Debug("codemode: code runner load poll failed", "runner", e.label, "error", err)
 		return
 	}
 	c.observe(e, resp)
