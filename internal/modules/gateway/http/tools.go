@@ -12,6 +12,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
 
@@ -75,14 +76,14 @@ func retryOf(m message, modern bool) (retry, *rpcErr) {
 		return r, nil
 	}
 	if raw, present := m.params["inputResponses"]; present {
-		if kindOf(raw) != "object" || len(raw) > domain.MaxInputResponses {
+		if httpx.JSONKind(raw) != "object" || len(raw) > domain.MaxInputResponses {
 			return retry{}, &rpcErr{Code: codeInvalidParams, Message: msgInvalidInputResponses}
 		}
 		r.responses = raw
 	}
 	if raw, present := m.params["requestState"]; present {
 		var s string
-		if kindOf(raw) != "string" || json.Unmarshal(raw, &s) != nil {
+		if httpx.JSONKind(raw) != "string" || json.Unmarshal(raw, &s) != nil {
 			return retry{}, &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}
 		}
 		r.state = kernel.NewSecret(s)
@@ -90,7 +91,8 @@ func retryOf(m message, modern bool) (retry, *rpcErr) {
 	return r, nil
 }
 
-// toolsCall serves tools/call: an unknown tool name is a JSON-RPC error, everything else a result.
+// toolsCall serves tools/call: the gateway's four tools, then the extension that listed the name; a
+// name nobody takes is a JSON-RPC error, everything else a result.
 func (x *exchange) toolsCall(m message) outcome {
 	// The name and the arguments are read from the one parsed message (exact keys, the last
 	// duplicate wins), the same values the Mcp-Name check saw.
@@ -110,13 +112,13 @@ func (x *exchange) toolsCall(m message) outcome {
 	case "search_tools":
 		in, is := parseSearch(args)
 		if len(is) > 0 {
-			return outcome{result: failure(is.text(name))}
+			return outcome{result: httpx.Failure(is.Text(name))}
 		}
 		run = func() ([]byte, error) { return x.h.searchTools(ctx, x.p, in) }
 	case "describe_tool":
 		ref, is := parseTool(args)
 		if len(is) > 0 {
-			return outcome{result: failure(is.text(name))}
+			return outcome{result: httpx.Failure(is.Text(name))}
 		}
 		run = func() ([]byte, error) { return x.h.describeTool(ctx, x.p, ref) }
 	case "call_tool":
@@ -127,51 +129,36 @@ func (x *exchange) toolsCall(m message) outcome {
 		}
 		ref, arguments, is := parseCall(args)
 		if len(is) > 0 {
-			return outcome{result: failure(is.text(name))}
+			return outcome{result: httpx.Failure(is.Text(name))}
 		}
 		res, resultType, err := x.h.callTool(ctx, x.p, ref, arguments, caps, retry)
 		switch {
 		case errors.Is(err, gateway.ErrInvalidRequestState):
 			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidRequestState}}
+		case httpx.UnstorableTextError(err):
+			return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}
 		case err != nil:
 			// Only the tool's name and the error's label: never the arguments or the error's text.
 			x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-			return outcome{result: failure(msgInternal)}
+			return outcome{result: httpx.Failure(msgInternal)}
 		}
 		return outcome{result: res, resultType: resultType}
 	default:
+		if o, ok := x.extensionTool(ctx, name, args); ok {
+			return o
+		}
 		return outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Tool " + name + " not found"}}
 	}
 	res, err := run()
+	if httpx.UnstorableTextError(err) {
+		return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}
+	}
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
 		x.h.log.Error("mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-		return outcome{result: failure(msgInternal)}
+		return outcome{result: httpx.Failure(msgInternal)}
 	}
 	return outcome{result: res}
-}
-
-// failure is an isError result with one text block.
-func failure(text string) []byte { return rawLineSeparators(domain.FailureResult(text).JSON()) }
-
-// structured is the result of a meta-tool: one text block holding the compact JSON of value and
-// structuredContent, the same value.
-func structured(value any) ([]byte, error) {
-	js, err := marshalJS(value)
-	if err != nil {
-		return nil, err
-	}
-	text, err := marshalJS(string(js))
-	if err != nil {
-		return nil, err
-	}
-	var b bytes.Buffer
-	b.WriteString(`{"content":[{"type":"text","text":`)
-	b.Write(text)
-	b.WriteString(`}],"structuredContent":`)
-	b.Write(js)
-	b.WriteByte('}')
-	return b.Bytes(), nil
 }
 
 // The wire shapes of the meta-tools' answers (the reference's key order). The use cases are in
@@ -196,7 +183,7 @@ func (h *endpoint) listServers(ctx context.Context, p identity.Principal) ([]byt
 	for _, s := range servers {
 		out = append(out, serverEntry{s.Slug, s.Name, s.Description, s.Tools, s.Connection, s.ConnectURL})
 	}
-	return structured(struct {
+	return httpx.Structured(struct {
 		Servers []serverEntry `json:"servers"`
 	}{out})
 }
@@ -222,7 +209,7 @@ func (h *endpoint) searchTools(ctx context.Context, p identity.Principal, in sea
 		return nil, err
 	}
 	if res.Refused != "" {
-		return failure(res.Refused), nil
+		return httpx.Failure(res.Refused), nil
 	}
 	results := make([]searchHit, 0, len(res.Hits))
 	for _, hit := range res.Hits {
@@ -231,7 +218,7 @@ func (h *endpoint) searchTools(ctx context.Context, p identity.Principal, in sea
 			Score: hit.Score, Annotations: hit.Annotations, Connection: hit.Connection,
 		})
 	}
-	return structured(struct {
+	return httpx.Structured(struct {
 		Results []searchHit `json:"results"`
 	}{results})
 }
@@ -254,10 +241,10 @@ func (h *endpoint) describeTool(ctx context.Context, p identity.Principal, ref s
 		return nil, err
 	}
 	if res.Tool == nil {
-		return failure(res.Refused), nil
+		return httpx.Failure(res.Refused), nil
 	}
 	t := res.Tool
-	return structured(described{
+	return httpx.Structured(described{
 		Tool: t.Ref, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema,
 		Annotations: t.Annotations, Server: t.Server, Connection: t.Connection,
 	})
@@ -287,7 +274,7 @@ func (h *endpoint) callTool(ctx context.Context, p identity.Principal, ref strin
 			b.Write(in.InputRequests)
 			b.WriteByte(',')
 		}
-		state, err := marshalJS(in.RequestState.Reveal())
+		state, err := httpx.MarshalJS(in.RequestState.Reveal())
 		if err != nil {
 			return nil, "", err
 		}

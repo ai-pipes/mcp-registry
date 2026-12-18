@@ -1,0 +1,54 @@
+import { render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { findEditor, typeInEditor } from '../../test/codemirror.ts';
+import { CodeEditor } from './CodeEditor.tsx';
+
+describe('CodeEditor', () => {
+  it('mounts CodeMirror in an open shadow root and inserts no <style> into the document', async () => {
+    const before = document.head.querySelectorAll('style').length;
+    render(<CodeEditor value="# Title" onChange={() => {}} language="markdown" label="SKILL.md" />);
+    const view = await findEditor();
+    expect(view.state.doc.toString()).toBe('# Title');
+    const host = screen.getByTestId('code-editor');
+    expect(host.shadowRoot?.mode).toBe('open');
+    expect(host.shadowRoot?.querySelector('.cm-editor')).not.toBeNull();
+    expect(document.head.querySelectorAll('style').length).toBe(before);
+    expect(document.querySelectorAll('style')).toHaveLength(0);
+    // jsdom has no adoptedStyleSheets, so style-mod falls back to a <style> inside the shadow root
+    // (still outside the document); a real browser adopts constructable sheets (Task 14's e2e).
+    expect(host.shadowRoot?.querySelector('style')).not.toBeNull();
+    expect(host.shadowRoot?.querySelector('[aria-label="SKILL.md"]')).not.toBeNull();
+  });
+
+  it('draws hidden characters as code points and keeps them in the text', async () => {
+    const value = 'run \u202Ethis\u200B \u{1F468}\u200D\u{1F467}';
+    render(<CodeEditor value={value} onChange={() => {}} language="text" label="a.txt" />);
+    const view = await findEditor();
+    const marks = [...view.contentDOM.querySelectorAll('.cm-hidden-char')];
+    expect(marks.map((m) => m.textContent)).toEqual(['U+202E', 'U+200B']);
+    expect(view.state.doc.toString()).toBe(value);
+  });
+
+  it('a new value from outside replaces the text; typing calls onChange', async () => {
+    const onChange = vi.fn();
+    function Host() {
+      const [value, setValue] = useState('one');
+      return (
+        <>
+          <button type="button" onClick={() => setValue('two')}>
+            replace
+          </button>
+          <CodeEditor value={value} onChange={onChange} language="text" label="notes.txt" />
+        </>
+      );
+    }
+    render(<Host />);
+    const view = await findEditor();
+    screen.getByRole('button', { name: 'replace' }).click();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe('two'));
+    onChange.mockClear();
+    typeInEditor(view, '!');
+    expect(onChange).toHaveBeenLastCalledWith('two!');
+  });
+});

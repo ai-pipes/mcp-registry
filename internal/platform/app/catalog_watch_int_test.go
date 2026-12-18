@@ -45,11 +45,17 @@ func TestWatcherSyncsOnListChanged(t *testing.T) {
 	if n := up.listed.Load() - listed; n != 1 {
 		t.Fatalf("%d tools/list after the notification, want 1", n)
 	}
-	var via []any
-	for _, r := range rs.logs.find(t, "catalog sync") {
-		via = append(via, r["via"])
+	// The sync stores the tools (ApplySnapshot) before its state and its record (saveState, then
+	// the log), so the tool is visible a few milliseconds before the record: wait for it.
+	syncVia := func() []any {
+		var via []any
+		for _, r := range rs.logs.find(t, "catalog sync") {
+			via = append(via, r["via"])
+		}
+		return via
 	}
-	if !slices.Equal(via, []any{"list_changed"}) {
+	eventually(t, watchLimit, "the catalog sync record", func() bool { return len(syncVia()) > 0 })
+	if via := syncVia(); !slices.Equal(via, []any{"list_changed"}) {
 		t.Fatalf("catalog sync records: %v\n%s", via, rs.logs.String())
 	}
 	// the sync changed last_sync_at: the stream is reopened once, not doubled

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
 
 // subscriptions/listen of the 2026-07-28 revision ("Basic > Patterns > Subscriptions"). The gateway
@@ -31,12 +32,12 @@ var listenFilterBooleans = []string{"toolsListChanged", "promptsListChanged", "r
 func listenFilterIssue(params map[string]json.RawMessage) string {
 	raw := params["notifications"]
 	var filter map[string]json.RawMessage
-	if kindOf(raw) != "object" || json.Unmarshal(raw, &filter) != nil {
-		return "notifications: " + invalidType("object", kindOf(raw))
+	if httpx.JSONKind(raw) != "object" || json.Unmarshal(raw, &filter) != nil {
+		return "notifications: " + httpx.InvalidType("object", httpx.JSONKind(raw))
 	}
 	for _, k := range listenFilterBooleans {
-		if v, ok := filter[k]; ok && kindOf(v) != "boolean" {
-			return "notifications." + k + ": " + invalidType("boolean", kindOf(v))
+		if v, ok := filter[k]; ok && httpx.JSONKind(v) != "boolean" {
+			return "notifications." + k + ": " + httpx.InvalidType("boolean", httpx.JSONKind(v))
 		}
 	}
 	for _, k := range []string{"resourceSubscriptions", listenTaskIDs} {
@@ -54,12 +55,12 @@ func stringListIssue(filter map[string]json.RawMessage, key string) string {
 		return ""
 	}
 	var items []json.RawMessage
-	if kindOf(v) != "array" || json.Unmarshal(v, &items) != nil {
-		return "notifications." + key + ": " + invalidType("array", kindOf(v))
+	if httpx.JSONKind(v) != "array" || json.Unmarshal(v, &items) != nil {
+		return "notifications." + key + ": " + httpx.InvalidType("array", httpx.JSONKind(v))
 	}
 	for i, u := range items {
-		if kindOf(u) != "string" {
-			return "notifications." + key + "." + strconv.Itoa(i) + ": " + invalidType("string", kindOf(u))
+		if httpx.JSONKind(u) != "string" {
+			return "notifications." + key + "." + strconv.Itoa(i) + ": " + httpx.InvalidType("string", httpx.JSONKind(u))
 		}
 	}
 	return ""

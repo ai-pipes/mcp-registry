@@ -1,6 +1,7 @@
 /*
  * The only stylesheet: Tailwind, the shadcn theme (base colour zinc, radius 0.5rem; `.dark` on
- * <html> follows prefers-color-scheme via useSystemTheme).
+ * <html> follows prefers-color-scheme via useSystemTheme), `.prose` for rendered Markdown and the
+ * diff line classes.
  * Everything is bundled (fonts included): the CSP allows no external origins.
  */
 @import 'tailwindcss';
@@ -97,6 +98,8 @@
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
   --sidebar-border: oklch(0.92 0.004 286.32);
   --sidebar-ring: oklch(0.705 0.015 286.067);
+  --diff-add: oklch(0.723 0.219 149.579 / 15%);
+  --diff-del: oklch(0.637 0.237 25.331 / 15%);
 }
 
 .dark {
@@ -131,6 +134,8 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.552 0.016 285.938);
+  --diff-add: oklch(0.723 0.219 149.579 / 20%);
+  --diff-del: oklch(0.637 0.237 25.331 / 20%);
 }
 
 @layer base {
@@ -142,5 +147,115 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/*
+ * Rendered Markdown (SKILL.md, a subagent prompt). Typography for the elements the default
+ * rehype-sanitize schema lets through; colours only via theme variables.
+ */
+@layer components {
+  .prose {
+    @apply max-w-none text-sm leading-relaxed text-foreground;
+    overflow-wrap: anywhere;
+  }
+  .prose > :first-child {
+    @apply mt-0;
+  }
+  .prose :where(p, ul, ol, blockquote, pre, table, hr, dl, details) {
+    @apply my-3;
+  }
+  .prose :where(h1, h2, h3, h4, h5, h6) {
+    @apply mt-6 mb-3 font-heading font-semibold tracking-tight;
+  }
+  .prose h1 {
+    @apply text-2xl;
+  }
+  .prose h2 {
+    @apply border-b pb-1 text-xl;
+  }
+  .prose h3 {
+    @apply text-lg;
+  }
+  .prose :where(h4, h5, h6) {
+    @apply text-base;
+  }
+  .prose a {
+    @apply font-medium text-primary underline underline-offset-4 hover:text-primary/80;
+  }
+  .prose :where(ul, ol) {
+    @apply pl-6;
+  }
+  .prose ul {
+    @apply list-disc;
+  }
+  .prose ol {
+    @apply list-decimal;
+  }
+  .prose li {
+    @apply my-1;
+  }
+  .prose li > :where(ul, ol) {
+    @apply my-1;
+  }
+  .prose :where(ul.contains-task-list) {
+    @apply list-none pl-1;
+  }
+  .prose input[type='checkbox'] {
+    @apply mr-1.5 align-middle;
+  }
+  .prose blockquote {
+    @apply border-l-4 pl-4 text-muted-foreground;
+  }
+  .prose :where(code):not(pre code) {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.85em];
+  }
+  .prose pre {
+    @apply overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed;
+  }
+  .prose pre code {
+    @apply bg-transparent p-0;
+  }
+  .prose table {
+    @apply block w-max max-w-full overflow-x-auto border-collapse text-left;
+  }
+  .prose :where(th, td) {
+    @apply border px-3 py-1.5 align-top;
+  }
+  .prose th {
+    @apply bg-muted font-medium;
+  }
+  .prose hr {
+    @apply border-t;
+  }
+  .prose img {
+    @apply max-w-full;
+  }
+  .prose kbd {
+    @apply rounded border bg-muted px-1 font-mono text-xs;
+  }
+  .prose summary {
+    @apply cursor-pointer font-medium;
+  }
+
+  /* A diff row (FileDiffList): added and removed lines on the --diff-* theme variables. */
+  .diff-line-add {
+    background-color: var(--diff-add);
+  }
+  .diff-line-del {
+    background-color: var(--diff-del);
+  }
+
+  /* A hidden character shown as its code point (VisibleText, Markdown). */
+  .hidden-char {
+    border-radius: 0.25rem;
+    border: 1px solid var(--destructive);
+    padding-inline: 0.125rem;
+    background-color: transparent;
+    color: var(--destructive);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75em;
+    white-space: normal;
+    unicode-bidi: isolate;
   }
 }

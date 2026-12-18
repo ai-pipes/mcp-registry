@@ -3,6 +3,8 @@ package http
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
 
 // The protocol-level parameter checks the reference's SDK makes with zod after the message shape:
@@ -23,13 +25,13 @@ type zodIssues []zodIssue
 // want records an issue when the value at path (raw, nil when absent) is not of the expected kind;
 // a missing optional value is fine. It reports whether the value is of the kind.
 func (z *zodIssues) want(path []any, raw json.RawMessage, expected string, optional bool) bool {
-	got := kindOf(raw)
+	got := httpx.JSONKind(raw)
 	if got == "undefined" && optional {
 		return false
 	}
 	ok := got == expected || (expected == "record" && got == "object")
 	if !ok {
-		*z = append(*z, zodIssue{Expected: expected, Code: "invalid_type", Path: path, Message: invalidType(expected, got)})
+		*z = append(*z, zodIssue{Expected: expected, Code: "invalid_type", Path: path, Message: httpx.InvalidType(expected, got)})
 	}
 	return ok
 }
@@ -41,7 +43,7 @@ func (z zodIssues) text() string {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode([]zodIssue(z)) // strings and paths always encode
-	return string(rawLineSeparators(bytes.TrimRight(b.Bytes(), "\n")))
+	return string(httpx.RawLineSeparators(bytes.TrimRight(b.Bytes(), "\n")))
 }
 
 func path(keys ...any) []any { return keys }

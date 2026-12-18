@@ -1,0 +1,44 @@
+{
+  "kind": "subagent",
+  "slug": "devops",
+  "name": "devops",
+  "description": "Runs deployments",
+  "status": "active",
+  "folder": { "slug": "eng", "name": "Engineering" },
+  "version": 1,
+  "hasPending": false,
+  "updatedAt": "2026-12-02T09:30:00.000Z",
+  "current": {
+    "id": "1c7a5b0f-6e2d-4b9f-8b54-2d3e4f5a6b7c",
+    "number": 1,
+    "state": "published",
+    "baseVersion": 0,
+    "name": "devops",
+    "description": "Runs deployments",
+    "fields": { "tools": ["Read", "Bash"], "model": "sonnet", "skills": ["pdf"] },
+    "files": [
+      {
+        "path": "SUBAGENT.md",
+        "size": 98,
+        "binary": false,
+        "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      }
+    ],
+    "authorId": "6f1e2d3c-4b5a-4968-8778-695a4b3c2d1e",
+    "authorName": "Ann",
+    "message": null,
+    "restoredFrom": null,
+    "sourceCommit": null,
+    "createdAt": "2026-12-02T09:30:00.000Z",
+    "publishedAt": "2026-12-02T09:30:00.000Z",
+    "reviewerId": null,
+    "reviewNote": null
+  },
+  "pending": null,
+  "entry": {
+    "path": "SUBAGENT.md",
+    "content": "---\nname: devops\ndescription: Runs deployments\ntools: Read, Bash\nmodel: sonnet\nskills: [pdf]\n---\nYou deploy.\n",
+    "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  },
+  "source": null
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	gwinfra "github.com/ai-pipes/mcp-registry/internal/modules/gateway/infra"
@@ -19,6 +20,7 @@ type gatewayWiring struct {
 	cat     catalogWiring
 	con     connectionsWiring
 	srch    searchWiring
+	art     artifactsWiring
 	service *gateway.Service
 	deps    gateway.Deps // what the service was built from (tests pin what is shared)
 }
@@ -26,10 +28,11 @@ type gatewayWiring struct {
 // newGatewayWiring builds the module over the Postgres stores, the other modules' public services
 // and the process's one upstream client (shared with the catalog's synchronisation) and ONE
 // argument validator (its compiled-schema cache lives in it). A missing piece is a programming
-// error of the composition, so it panics at start.
-func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con connectionsWiring, srch searchWiring) gatewayWiring {
-	if id.service == nil || cat.service == nil || cat.upstream == nil || con.service == nil || srch.service == nil {
-		panic("gateway wiring: the identity, catalog, connections and search wirings are not built")
+// error of the composition, so it panics at start. art contributes the skill tools and the MCP
+// Skills Extension to /mcp.
+func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con connectionsWiring, srch searchWiring, art artifactsWiring) gatewayWiring {
+	if id.service == nil || cat.service == nil || cat.upstream == nil || con.service == nil || srch.service == nil || art.service == nil {
+		panic("gateway wiring: the identity, catalog, connections, search and artifacts wirings are not built")
 	}
 	stores := gwinfra.NewPg(rt.Pool)
 	deps := gateway.Deps{
@@ -59,7 +62,7 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 	if err != nil {
 		panic(fmt.Sprintf("gateway wiring: %v", err))
 	}
-	return gatewayWiring{rt: rt, id: id, cat: cat, con: con, srch: srch, service: svc, deps: deps}
+	return gatewayWiring{rt: rt, id: id, cat: cat, con: con, srch: srch, art: art, service: svc, deps: deps}
 }
 
 // httpOptions configure `/mcp`: server/discover advertises the tasks extension (design Part D),
@@ -75,14 +78,12 @@ func (w gatewayWiring) httpOptions() gwhttp.Options {
 	}
 }
 
-// module is what the gateway adds to the server: `/mcp` and `GET /api/calls` with identity's
-// guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
+// module is what the gateway adds to the server: `/mcp` (with the artifacts extension, mcpDeps)
+// and `GET /api/calls` with identity's guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
 // counters older than yesterday, at start and then every day). It emits no events and has no
 // closer: in-flight calls end through Runtime.CallsContext when the shutdown begins.
 func (w gatewayWiring) module() Module {
-	routes, prefixes := gwhttp.Routes(w.id.service, gwhttp.Deps{
-		Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.service,
-	}, w.httpOptions())
+	routes, prefixes := gwhttp.Routes(w.id.service, w.mcpDeps(), w.httpOptions())
 	return Module{
 		Routes:   routes,
 		Prefixes: prefixes,
@@ -91,5 +92,14 @@ func (w gatewayWiring) module() Module {
 			Every: gateway.RetentionEvery,
 			Run:   w.service.RetentionJob(w.rt.Config.CallLogRetentionDays, w.rt.Logger),
 		}},
+	}
+}
+
+// mcpDeps are what the gateway's routes serve: the modules' services, and the artifacts' skill
+// tools and MCP Skills Extension as the one /mcp extension.
+func (w gatewayWiring) mcpDeps() gwhttp.Deps {
+	return gwhttp.Deps{
+		Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.service,
+		Extensions: []gwhttp.MCPExtension{arthttp.NewMCP(w.art.service, w.rt.Logger)},
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
 )
 
 // sweepWorld indexes s.a, s.b, s.c while the embedder is down, then brings it back.
@@ -261,5 +262,76 @@ func TestSweepRefreshesARowThatKeptAStaleVector(t *testing.T) {
 	// nothing left to do
 	if r, _ := app.IndexMissingEmbeddings(ctx, w.d, app.SweepOptions{Limit: 20}); len(r.Indexed) != 0 {
 		t.Fatalf("second sweep indexed %v", r.Indexed)
+	}
+}
+
+// Carry from Task 8: the sweep re-embeds an artifact row through the artifact source; it never
+// treats it as a tool of server "" (which would remove it and report it indexed).
+func TestSweepReindexesArtifactDocuments(t *testing.T) {
+	w := newWorld(t)
+	w.art.put(artA, "a", "d", "body a")
+	w.failAll()
+	_ = app.IndexArtifact(ctx, w.d, artA)
+	w.emb.fail = nil
+	r, err := app.IndexMissingEmbeddings(ctx, w.d, app.SweepOptions{Limit: 20})
+	if err != nil || !slices.Equal(r.Indexed, []string{artA}) || len(r.Failed) != 0 {
+		t.Fatalf("result = %+v, err = %v", r, err)
+	}
+	if w.j.count("artifact "+artA) != 2 || w.j.count("catalog") != 0 {
+		t.Fatalf("calls = %v", w.j.all())
+	}
+	if d, ok := w.artifact(artA); !ok || d.Embedding == nil {
+		t.Fatalf("document = %+v (%v)", d, ok)
+	}
+}
+
+func TestSweepMarksAFailedArtifactWithItsCandidate(t *testing.T) {
+	w := newWorld(t)
+	w.art.put(artA, "a", "d", "poison body")
+	w.art.put(artB, "b", "d", "good body")
+	w.failAll()
+	_ = app.IndexArtifact(ctx, w.d, artA)
+	_ = app.IndexArtifact(ctx, w.d, artB)
+	w.emb.fail = poison("poison")
+	r, err := app.IndexMissingEmbeddings(ctx, w.d, app.SweepOptions{Limit: 20})
+	if err != nil || !slices.Equal(r.Failed, []string{artA}) || !slices.Equal(r.Indexed, []string{artB}) {
+		t.Fatalf("result = %+v, err = %v", r, err)
+	}
+	want := domain.Candidate{Ref: artA, Source: domain.SourceArtifacts, Kind: "skill", FolderID: "f1"}
+	if len(w.idx.marks) != 1 || w.idx.marks[0] != want {
+		t.Fatalf("marks = %+v", w.idx.marks)
+	}
+}
+
+func TestSweepRemovesTheRowOfAGoneArtifact(t *testing.T) {
+	w := newWorld(t)
+	w.seedArtifact(artA, false)
+	r, err := app.IndexMissingEmbeddings(ctx, w.d, app.SweepOptions{Limit: 20})
+	if err != nil || !slices.Equal(r.Indexed, []string{artA}) {
+		t.Fatalf("result = %+v, err = %v", r, err)
+	}
+	if _, ok := w.artifact(artA); ok {
+		t.Fatal("the row of a gone artifact stays")
+	}
+}
+
+// An artifact whose content cannot be read is removed and logged by the sweep, as elsewhere: it is
+// neither retried nor kept, and it is not an embedder failure (no streak, no outage, no mark).
+func TestSweepRemovesAndLogsTheRowOfAnUnreadableArtifact(t *testing.T) {
+	w := newWorld(t)
+	w.seedArtifact(artA, false)
+	w.art.errFor[artA] = unreadable
+	r, err := app.IndexMissingEmbeddings(ctx, w.d, app.SweepOptions{Limit: 20})
+	if err != nil || !slices.Equal(r.Indexed, []string{artA}) || len(r.Failed) != 0 || r.StoppedEarly != "" {
+		t.Fatalf("result = %+v, err = %v", r, err)
+	}
+	if _, ok := w.artifact(artA); ok {
+		t.Fatal("the row of an unreadable artifact stays")
+	}
+	if len(w.idx.marks) != 0 {
+		t.Fatalf("marks = %+v", w.idx.marks)
+	}
+	if len(w.log.logs) != 1 || w.log.logs[0].msg != app.MsgArtifactSkipped || !slices.Contains(w.log.logs[0].args, any(artA)) {
+		t.Fatalf("logs = %+v", w.log.logs)
 	}
 }

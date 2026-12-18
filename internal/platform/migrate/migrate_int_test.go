@@ -736,3 +736,51 @@ func TestMigration0021AddsDirectoryColumns(t *testing.T) {
 		t.Error("via other accepted")
 	}
 }
+
+// twoXDocumentDigest is a digest of the 2.x columns of a search.documents row, the columns the
+// upgrade check (compat/upgrade_test.go) compares byte for byte.
+const twoXDocumentDigest = `select md5(row(d.ref, d.server, d.title, d.description, d.body, d.tsv, d.embedding, d.embed_failed_at, d.updated_at)::text)
+	from search.documents d where ref = $1`
+
+// 0027 adds source, kind and folder_id to search.documents. A row 2.x wrote keeps its 2.x columns
+// byte for byte (vector, mark and time included) and becomes a catalog tool.
+func TestTheSourcesMigrationKeepsToolRowsAsTheyWere(t *testing.T) {
+	pool := pgtest.Start(t)
+	ctx := context.Background()
+	if _, err := run(ctx, pool, upTo(t, "0027_search_sources.sql")); err != nil {
+		t.Fatal(err)
+	}
+	vector := "[" + strings.TrimSuffix(strings.Repeat("0.25,", 384), ",") + "]"
+	if _, err := pool.Exec(ctx, `insert into search.documents (ref, server, title, description, body, tsv, embedding, embed_failed_at, updated_at)
+	  values ('gitea.issues_create', 'gitea', 'Create issue', 'Creates an issue', 'owner repo',
+	    setweight(to_tsvector('simple', 'gitea issues create'), 'A') || to_tsvector('english', 'Creates an issue'),
+	    $1::vector, '2026-01-02T03:04:05.123456Z', '2026-01-01T00:00:00.654321Z'),
+	  ('yt.x', 'yt', null, 'd', '', to_tsvector('d'), null, null, '2026-01-01T00:00:00Z')`, vector); err != nil {
+		t.Fatal(err)
+	}
+	digest := func(ref string) string {
+		t.Helper()
+		var d string
+		if err := pool.QueryRow(ctx, twoXDocumentDigest, ref).Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	before := map[string]string{"gitea.issues_create": digest("gitea.issues_create"), "yt.x": digest("yt.x")}
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || !slices.Contains(applied, "0027_search_sources.sql") {
+		t.Fatalf("%v %v", applied, err)
+	}
+	for ref, d := range before {
+		if got := digest(ref); got != d {
+			t.Errorf("%s: the 2.x columns changed", ref)
+		}
+		var source, kind string
+		var folder *string
+		if err := pool.QueryRow(ctx, `select source, kind, folder_id::text from search.documents where ref = $1`, ref).Scan(&source, &kind, &folder); err != nil {
+			t.Fatal(err)
+		}
+		if source != "catalog" || kind != "tool" || folder != nil {
+			t.Errorf("%s: source %q, kind %q, folder %v", ref, source, kind, folder)
+		}
+	}
+}

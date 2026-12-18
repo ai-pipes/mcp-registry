@@ -178,6 +178,24 @@ func ExistingUsers(ctx context.Context, deps Deps, ids []string) ([]string, erro
 	return out, nil
 }
 
+// UserNames maps the ids of ids that name a stored person or service account (disabled ones too)
+// to their names, in one read: the artifacts module shows who wrote a version. Unknown ids are
+// absent; no ids read nothing.
+func UserNames(ctx context.Context, deps Deps, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	users, err := deps.Users.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		out[u.ID] = u.Name
+	}
+	return out, nil
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin (role as of their last
 // login), for work done on an admin's behalf without a session, such as scheduled catalog sync.
 func IsUserActiveAdmin(ctx context.Context, deps Deps, userID string) (bool, error) {

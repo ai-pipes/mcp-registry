@@ -39,6 +39,8 @@ export default defineConfig({
       // Recorded reference files (search results, validation bodies, embedding vectors) and the
       // script that generates them: kept byte-for-byte as recorded.
       'compat/golden/**',
+      // The /mcp answers recorded before /mcp took extensions, compared byte for byte.
+      'internal/modules/gateway/http/testdata/no-extensions/**',
       // Helm templates: Go templates that are YAML only once helm renders them.
       'deploy/helm/mcp-registry/templates/**',
     ],

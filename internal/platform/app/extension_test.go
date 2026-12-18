@@ -17,13 +17,13 @@ func TestModulesAppendExtensionsAfterTheCore(t *testing.T) {
 	first := Module{Commands: []CLICommand{{Name: "ext-one"}}}
 	second := Module{Commands: []CLICommand{{Name: "ext-two"}}}
 	got := modules(rt, extensionModule(first), extensionModule(second))
-	if len(got) != 9 {
-		t.Fatalf("modules() = %d entries, want the 7 of the core and 2 extensions", len(got))
+	if len(got) != 10 {
+		t.Fatalf("modules() = %d entries, want the 8 of the core and 2 extensions", len(got))
 	}
-	if got[7].Commands[0].Name != "ext-one" || got[8].Commands[0].Name != "ext-two" {
-		t.Errorf("extensions are not last and in the order passed: %q, %q", got[7].Commands[0].Name, got[8].Commands[0].Name)
+	if got[8].Commands[0].Name != "ext-one" || got[9].Commands[0].Name != "ext-two" {
+		t.Errorf("extensions are not last and in the order passed: %q, %q", got[8].Commands[0].Name, got[9].Commands[0].Name)
 	}
-	if n := len(modules(rt)); n != 7 {
+	if n := len(modules(rt)); n != 8 {
 		t.Errorf("without extensions modules() = %d entries", n)
 	}
 }
@@ -34,7 +34,7 @@ func TestAnExtensionSeesTheCoreServices(t *testing.T) {
 		seen = core
 		return Module{}
 	}})
-	if seen.Identity == nil || seen.Catalog == nil || seen.Connections == nil || seen.Search == nil || seen.Gateway == nil {
+	if seen.Identity == nil || seen.Catalog == nil || seen.Connections == nil || seen.Search == nil || seen.Gateway == nil || seen.Artifacts == nil {
 		t.Fatalf("a core service is nil: %+v", seen)
 	}
 	if seen.Identity != w.id.service {
@@ -51,6 +51,9 @@ func TestAnExtensionSeesTheCoreServices(t *testing.T) {
 	}
 	if seen.Gateway != w.gw.service {
 		t.Error("Core.Gateway is not the gateway wiring's service")
+	}
+	if seen.Artifacts != w.art.service {
+		t.Error("Core.Artifacts is not the artifacts wiring's service")
 	}
 }
 

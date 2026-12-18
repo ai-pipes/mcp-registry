@@ -22,7 +22,7 @@ const Built = true
 // the error), never a panic. Close it to release the native resources.
 func NewLocal(opts Options) *Embedder {
 	opts = opts.withDefaults()
-	return newEmbedder(func(context.Context) (Backend, error) { return loadNative(opts) })
+	return newEmbedderWith(func(context.Context) (Backend, error) { return loadNative(opts) }, opts)
 }
 
 func loadNative(opts Options) (Backend, error) {
@@ -82,7 +82,8 @@ func (t *nativeTokenizer) Close() error { return t.tk.Close() }
 // four, each run of one short text was split over ten threads that spun waiting for each other,
 // about 100 ms of CPU for about 6 ms of work. One thread gave six times the search throughput at a
 // seventeenth of the CPU per search, with byte-identical vectors (the load test of 2026-12-06).
-// The Embedder runs one text at a time anyway, so a run gains nothing from more threads.
+// Parallelism comes from concurrent runs instead (EMBED_CONCURRENCY): each Run executes on its
+// caller's thread, so N runs use N cores and none spins waiting for a pool.
 const intraOpThreads = 1
 
 // threadConfigurer is the part of ort.SessionOptions configureSession sets (a fake in its test).
@@ -101,9 +102,11 @@ func configureSession(o threadConfigurer) error {
 }
 
 // nativeSession is one ONNX Runtime session with default options except one intra-op thread
-// (configureSession).
+// (configureSession). ONNX Runtime's Session::Run is safe to call from several threads at once on
+// one session (the session is read-only after creation; each run has its own tensors and its own
+// execution frame), so runs share the read lock and only Close takes the write lock.
 type nativeSession struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	session *ort.DynamicAdvancedSession
 }
 
@@ -124,16 +127,14 @@ func newSession(modelPath string) (*nativeSession, error) {
 	return &nativeSession{session: session}, nil
 }
 
-// Run feeds one text: attention_mask all ones, token_type_ids all zeros, shape [1, n]. The Embedder
-// already runs one call at a time; the mutex also keeps Close from racing a run.
+// Run feeds one text: attention_mask all ones, token_type_ids all zeros, shape [1, n]. Concurrent
+// runs share the read lock; it keeps Close from destroying the session under a run.
 func (s *nativeSession) Run(ids []int64) ([]float32, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.run(ids)
 }
 
-// run is Run without the lock (the concurrency measurement in the tests calls it from several
-// goroutines at once).
 func (s *nativeSession) run(ids []int64) ([]float32, error) {
 	if s.session == nil {
 		return nil, errors.New("the session is closed")

@@ -1,0 +1,318 @@
+package subagent
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
+)
+
+const testServer = "https://s.example"
+
+func hashOf(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+func entryFor(text string) Entry {
+	return Entry{Server: testServer, Version: 2, SHA256: hashOf(text), MCPServer: "skills"}
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a test file under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range list {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+func TestTargetDir(t *testing.T) {
+	claude, opencode := Targets[0], Targets[1]
+	if claude.ID != "claude-code" || opencode.ID != "opencode" || len(Targets) != 2 {
+		t.Fatalf("targets %+v", Targets)
+	}
+	for _, c := range []struct {
+		t      Target
+		global bool
+		want   string
+	}{
+		{claude, false, filepath.Join("/w", ".claude", "agents")},
+		{claude, true, filepath.Join("/h", ".claude", "agents")},
+		{opencode, false, filepath.Join("/w", ".opencode", "agents")},
+		{opencode, true, filepath.Join("/h", ".config", "opencode", "agents")},
+	} {
+		if got := c.t.Dir("/w", "/h", c.global); got != c.want {
+			t.Errorf("%s global=%v: %s", c.t.ID, c.global, got)
+		}
+	}
+}
+
+func TestCheckMCPServer(t *testing.T) {
+	if err := CheckMCPServer("my_server-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"a b", "", "a.b", "a__b/c"} {
+		err := CheckMCPServer(bad)
+		var ue *usage.Error
+		if !errors.As(err, &ue) || ue.Msg != `invalid --mcp-server "`+bad+`"` {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestManifestRoundTrip(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "x", "agents")
+	m, err := ReadManifest(dir)
+	if err != nil || m.Subagents == nil || len(m.Subagents) != 0 {
+		t.Fatalf("missing = %+v, %v", m, err)
+	}
+	if err := WriteManifest(dir, Manifest{}); err != nil {
+		t.Fatal(err)
+	}
+	if b := readFile(t, filepath.Join(dir, ManifestName)); b != "{\n  \"subagents\": {}\n}\n" {
+		t.Fatalf("empty manifest %q", b)
+	}
+	e := entryFor("t")
+	e.Tools = []string{"Read"}
+	want := Manifest{Subagents: map[string]Entry{"a": e, "b": entryFor("u")}}
+	if err := WriteManifest(dir, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadManifest(dir)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+	if n := names(t, dir); !slices.Equal(n, []string{ManifestName}) {
+		t.Fatalf("files %v", n)
+	}
+}
+
+// TestWriteManifestBytes: the TypeScript CLI's JSON.stringify(m, null, 2) + "\n", no HTML escaping.
+func TestWriteManifestBytes(t *testing.T) {
+	dir := t.TempDir()
+	m := Manifest{Subagents: map[string]Entry{"devops": {Server: "https://r.example/<a>&b", Version: 1, SHA256: "ab", MCPServer: "skills", Tools: []string{"Read", "mcp__s__get_skill"}}}}
+	if err := WriteManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	b := readFile(t, filepath.Join(dir, ManifestName))
+	want := "{\n  \"subagents\": {\n    \"devops\": {\n      \"server\": \"https://r.example/<a>&b\",\n      \"version\": 1,\n      \"sha256\": \"ab\",\n" +
+		"      \"mcpServer\": \"skills\",\n      \"tools\": [\n        \"Read\",\n        \"mcp__s__get_skill\"\n      ]\n    }\n  }\n}\n"
+	if b != want {
+		t.Fatalf("got\n%s\nwant\n%s", b, want)
+	}
+}
+
+// TestReadsAManifestWrittenByTheTypeScriptCLI (Review Focus 1).
+func TestReadsAManifestWrittenByTheTypeScriptCLI(t *testing.T) {
+	const text = "---\nname: devops\ndescription: x\n---\nbody\n"
+	sha := hashOf(text)
+	dir := filepath.Join(t.TempDir(), ".claude", "agents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ts := "{\n  \"subagents\": {\n    \"devops\": {\n      \"server\": \"https://r.example\",\n      \"version\": 1,\n      \"sha256\": \"" + sha +
+		"\",\n      \"mcpServer\": \"skills\",\n      \"tools\": null\n    }\n  }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), []byte(ts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ReadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Entry{Server: "https://r.example", Version: 1, SHA256: sha, MCPServer: "skills"}
+	if got, ok := m.Subagents["devops"]; !ok || !reflect.DeepEqual(got, want) || got.Tools != nil || len(m.Subagents) != 1 {
+		t.Fatalf("manifest %+v", m)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "devops.md"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, e, err := Inspect(dir, "devops", "https://r.example", m)
+	if err != nil || state != Ours || !reflect.DeepEqual(e, want) {
+		t.Fatalf("Inspect = %v, %+v, %v", state, e, err)
+	}
+	// Written back, the bytes are the TypeScript CLI's.
+	if err := WriteManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	if b := readFile(t, filepath.Join(dir, ManifestName)); b != ts {
+		t.Fatalf("rewritten %q", b)
+	}
+}
+
+func TestReadManifestRefusesAnInvalidFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ManifestName)
+	for _, bad := range []string{
+		`{`,
+		`[]`,
+		`null`,
+		`{}`,
+		`{"subagents":null}`,
+		`{"subagents":[]}`,
+		`{"subagents":{"a":null}}`,
+		`{"subagents":{"a":{"server":"s","version":1,"sha256":"x","mcpServer":"m"}}}`,
+		`{"subagents":{"a":{"server":"s","version":0,"sha256":"x","mcpServer":"m","tools":null}}}`,
+		`{"subagents":{"a":{"server":"s","version":1.5,"sha256":"x","mcpServer":"m","tools":null}}}`,
+		`{"subagents":{"a":{"server":"s","version":"1","sha256":"x","mcpServer":"m","tools":null}}}`,
+		`{"subagents":{"a":{"server":null,"version":1,"sha256":"x","mcpServer":"m","tools":null}}}`,
+		`{"subagents":{"a":{"server":"s","version":1,"sha256":"x","mcpServer":"m","tools":[1]}}}`,
+		`{"subagents":{"a":{"Server":"s","version":1,"sha256":"x","mcpServer":"m","tools":null}}}`,
+	} {
+		if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadManifest(dir); err == nil || err.Error() != "invalid "+path+"; fix or delete it" {
+			t.Errorf("%s: err = %v", bad, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(`{"subagents":{},"extra":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadManifest(dir); err != nil || m.Subagents == nil || len(m.Subagents) != 0 {
+		t.Fatalf("extra key: %+v, %v", m, err)
+	}
+	extra := `{"subagents":{"a":{"server":"s","version":1,"sha256":"x","mcpServer":"m","tools":["Read"],"note":true}}}`
+	if err := os.WriteFile(path, []byte(extra), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadManifest(dir); err != nil || !reflect.DeepEqual(m.Subagents["a"], Entry{Server: "s", Version: 1, SHA256: "x", MCPServer: "m", Tools: []string{"Read"}}) {
+		t.Fatalf("extra entry key: %+v, %v", m, err)
+	}
+}
+
+func TestReadManifestReportsAnUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ManifestName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadManifest(dir); err == nil {
+		t.Fatal("a directory in place of the manifest must be an error")
+	}
+}
+
+func TestWriteFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "agents")
+	if err := WriteFile(dir, "devops", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if b := readFile(t, filepath.Join(dir, "devops.md")); b != "hello" {
+		t.Fatalf("content %q", b)
+	}
+	if st, _ := os.Stat(filepath.Join(dir, "devops.md")); st.Mode().Perm()&0o600 != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+	if err := WriteFile(dir, "devops", "again"); err != nil {
+		t.Fatal(err)
+	}
+	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
+		t.Fatalf("files %v", n)
+	}
+	err := WriteFile(dir, "../evil", "x")
+	var ue *usage.Error
+	if !errors.As(err, &ue) || ue.Msg != `invalid subagent slug "../evil"` {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "devops.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "devops.md", "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(dir, "devops", "x"); err == nil {
+		t.Fatal("renaming over a non-empty directory must fail")
+	}
+	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
+		t.Fatalf("files %v", n)
+	}
+	blocked := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(filepath.Join(blocked, "agents"), "devops", "x"); err == nil {
+		t.Fatal("a directory under a file must fail")
+	}
+}
+
+func setupInspect(t *testing.T, text string, e *Entry) (string, Manifest) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "devops.md"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Subagents: map[string]Entry{}}
+	if e != nil {
+		m.Subagents["devops"] = *e
+	}
+	return dir, m
+}
+
+func TestInspect(t *testing.T) {
+	if s, _, err := Inspect(t.TempDir(), "devops", testServer, Manifest{}); err != nil || s != Absent {
+		t.Fatalf("absent: %v, %v", s, err)
+	}
+	e := entryFor("body")
+	dir, m := setupInspect(t, "body", &e)
+	if s, got, err := Inspect(dir, "devops", testServer, m); err != nil || s != Ours || !reflect.DeepEqual(got, e) {
+		t.Fatalf("ours: %v, %+v, %v", s, got, err)
+	}
+	for name, c := range map[string]struct {
+		text, server string
+		e            *Entry
+	}{
+		"edited":         {"body edited", testServer, &e},
+		"unrecorded":     {"body", testServer, nil},
+		"another server": {"body", "https://other", &e},
+	} {
+		dir, m := setupInspect(t, c.text, c.e)
+		if s, _, err := Inspect(dir, "devops", c.server, m); err != nil || s != Foreign {
+			t.Errorf("%s: %v, %v", name, s, err)
+		}
+	}
+}
+
+func TestInspectDoesNotFollowASymlink(t *testing.T) {
+	e := entryFor("body")
+	dir, m := setupInspect(t, "body", &e)
+	if err := os.Rename(filepath.Join(dir, "devops.md"), filepath.Join(dir, "real.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.md", filepath.Join(dir, "devops.md")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if s, _, err := Inspect(dir, "devops", testServer, m); err != nil || s != Foreign {
+		t.Fatalf("symlink: %v, %v", s, err)
+	}
+}
+
+func TestInspectRefusesAnInvalidSlug(t *testing.T) {
+	_, _, err := Inspect(t.TempDir(), "../x", testServer, Manifest{})
+	var ue *usage.Error
+	if !errors.As(err, &ue) || !strings.Contains(ue.Msg, `invalid subagent slug "../x"`) {
+		t.Fatalf("err = %v", err)
+	}
+}

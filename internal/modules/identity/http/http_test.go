@@ -10,10 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +22,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	idhttp "github.com/ai-pipes/mcp-registry/internal/modules/identity/http"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 const origin = "https://mcp.example.com"
@@ -92,138 +90,6 @@ func cookieNamed(r *http.Response, name string) *http.Cookie {
 	return nil
 }
 
-func schemaPath(name string) string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "compat", "schemas", name+".json")
-}
-
-// valid checks a JSON document against compat/schemas/<name>.json. The schemas use only type,
-// properties, required, additionalProperties, enum and items, which is all this checks (the harness
-// of the compat suite uses a full validator, but a vendor library is not allowed in this layer).
-func valid(t *testing.T, name, doc string) {
-	t.Helper()
-	raw, err := os.ReadFile(schemaPath(name)) //nolint:gosec // G304: the path is built from the test's own location
-	if err != nil {
-		t.Fatal(err)
-	}
-	var schema, value any
-	if err := json.Unmarshal(raw, &schema); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(doc), &value); err != nil {
-		t.Fatalf("%s: not JSON: %q", name, doc)
-	}
-	if problem := check(schema.(map[string]any), value, "$"); problem != "" {
-		t.Errorf("%s does not satisfy the schema: %s\n%s", name, problem, doc)
-	}
-}
-
-func jsonType(v any) string {
-	switch v.(type) {
-	case nil:
-		return "null"
-	case bool:
-		return "boolean"
-	case float64:
-		return "number"
-	case string:
-		return "string"
-	case []any:
-		return "array"
-	}
-	return "object"
-}
-
-var implemented = []string{"$schema", "type", "properties", "required", "additionalProperties", "enum", "items"}
-
-// unknownKeyword names the first keyword of schema (or of a sub-schema) that check does not implement.
-func unknownKeyword(schema map[string]any) string {
-	for k, v := range schema {
-		if !slices.Contains(implemented, k) {
-			return "unimplemented keyword " + k
-		}
-		switch k {
-		case "properties":
-			for _, sub := range v.(map[string]any) {
-				if p := unknownKeyword(sub.(map[string]any)); p != "" {
-					return p
-				}
-			}
-		case "items":
-			if p := unknownKeyword(v.(map[string]any)); p != "" {
-				return p
-			}
-		}
-	}
-	return ""
-}
-
-func check(schema map[string]any, v any, at string) string {
-	if p := unknownKeyword(schema); p != "" {
-		return at + ": " + p
-	}
-	if ty, ok := schema["type"]; ok {
-		var types []string
-		switch x := ty.(type) {
-		case string:
-			types = []string{x}
-		case []any:
-			for _, e := range x {
-				types = append(types, e.(string))
-			}
-		}
-		if !slices.Contains(types, jsonType(v)) {
-			return at + ": type " + jsonType(v) + ", want " + strings.Join(types, "|")
-		}
-	}
-	if enum, ok := schema["enum"].([]any); ok && !slices.Contains(enum, v) {
-		return at + ": not in the enum"
-	}
-	if obj, ok := v.(map[string]any); ok {
-		props, _ := schema["properties"].(map[string]any)
-		if req, ok := schema["required"].([]any); ok {
-			for _, k := range req {
-				if _, present := obj[k.(string)]; !present {
-					return at + ": missing " + k.(string)
-				}
-			}
-		}
-		for k, child := range obj {
-			sub, known := props[k].(map[string]any)
-			if !known {
-				if schema["additionalProperties"] == false {
-					return at + ": extra field " + k
-				}
-				continue
-			}
-			if p := check(sub, child, at+"."+k); p != "" {
-				return p
-			}
-		}
-	}
-	if arr, ok := v.([]any); ok {
-		if items, ok := schema["items"].(map[string]any); ok {
-			for _, e := range arr {
-				if p := check(items, e, at+"[]"); p != "" {
-					return p
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func validList(t *testing.T, name, doc string) {
-	t.Helper()
-	var items []json.RawMessage
-	if err := json.Unmarshal([]byte(doc), &items); err != nil || items == nil {
-		t.Fatalf("%s: not a JSON array: %q", name, doc)
-	}
-	for _, it := range items {
-		valid(t, name, string(it))
-	}
-}
-
 func wantError(t *testing.T, r *http.Response, status int, code, message string) {
 	t.Helper()
 	b := bodyOf(t, r)
@@ -237,7 +103,7 @@ func wantError(t *testing.T, r *http.Response, status int, code, message string)
 	if ct := r.Header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	valid(t, "ErrorBody", b)
+	schematest.Valid(t, "ErrorBody", b)
 }
 
 // signIn provisions a person, issues a link and redeems it over HTTP; it returns the session cookie.
@@ -293,7 +159,7 @@ func TestMethods(t *testing.T) {
 		if r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("Content-Type = %q", r.Header.Get("Content-Type"))
 		}
-		valid(t, "AuthMethods", want)
+		schematest.Valid(t, "AuthMethods", want)
 	}
 }
 
@@ -525,6 +391,33 @@ func TestCallback(t *testing.T) {
 			t.Error("session does not work")
 		}
 	})
+	t.Run("the session the browser held is ended", func(t *testing.T) {
+		e := newEnv(t, true, true)
+		e.f.OIDC.Next = member
+		old, _ := e.signIn("bob", false)
+		state, bind := e.startLogin("/")
+		r := e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind), withCookie(old))
+		s := cookieNamed(r, sessionName)
+		if r.Header.Get("Location") != "/" || s == nil {
+			t.Fatalf("%d %q", r.StatusCode, r.Header.Get("Location"))
+		}
+		if got := e.do("GET", "/api/auth/me", "", withCookie(old)).StatusCode; got != 401 {
+			t.Errorf("old session: %d, want 401", got)
+		}
+		if got := e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, s.Value))).StatusCode; got != 200 {
+			t.Errorf("new session: %d, want 200", got)
+		}
+	})
+	t.Run("a refused sign-in keeps the session the browser held", func(t *testing.T) {
+		e := newEnv(t, true, true)
+		e.f.OIDC.Next = &domain.OIDCClaims{Sub: "s1", Name: "Ann", Groups: []string{"others"}}
+		old, _ := e.signIn("bob", false)
+		state, bind := e.startLogin("/")
+		e.do("GET", "/api/auth/callback?code=c1&state="+state, "", withCookie(bind), withCookie(old))
+		if got := e.do("GET", "/api/auth/me", "", withCookie(old)).StatusCode; got != 200 {
+			t.Errorf("held session: %d, want 200", got)
+		}
+	})
 	t.Run("a missing or wrong binding, or a bad query, is invalid_state, does not consume the state and leaves the binding cookie alone", func(t *testing.T) {
 		e := newEnv(t, true, true)
 		e.f.OIDC.Next = member
@@ -686,7 +579,7 @@ func TestMe(t *testing.T) {
 	if r.StatusCode != 200 || b != want {
 		t.Fatalf("%d %s, want %s", r.StatusCode, b, want)
 	}
-	valid(t, "MeResponse", b)
+	schematest.Valid(t, "MeResponse", b)
 }
 
 func TestNoGuardUnderAuth(t *testing.T) {
@@ -704,7 +597,7 @@ func TestCreateTokenDays(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	valid(t, "CreateTokenResponse", b)
+	schematest.Valid(t, "CreateTokenResponse", b)
 	var out map[string]string
 	_ = json.Unmarshal([]byte(b), &out)
 	if want := e.f.Clock.Now().Add(72 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); out["expiresAt"] != want {
@@ -743,7 +636,7 @@ func TestTokens(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	valid(t, "CreateTokenResponse", b)
+	schematest.Valid(t, "CreateTokenResponse", b)
 	var full map[string]string
 	_ = json.Unmarshal([]byte(b), &full)
 	if !strings.HasPrefix(full["token"], "sk_") || len(full["prefix"]) != 10 {
@@ -754,7 +647,7 @@ func TestTokens(t *testing.T) {
 	}
 
 	list := bodyOf(t, e.do("GET", "/api/tokens", "", withCookie(ann)))
-	validList(t, "TokenSummary", list)
+	schematest.ValidList(t, "TokenSummary", list)
 	var rows []map[string]any
 	_ = json.Unmarshal([]byte(list), &rows)
 	if len(rows) != 1 || rows[0]["lastUsedAt"] != nil || rows[0]["revokedAt"] != nil || !isoMillis.MatchString(rows[0]["createdAt"].(string)) {
@@ -835,7 +728,7 @@ func TestUsers(t *testing.T) {
 	if r.StatusCode != 200 {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
-	validList(t, "UserSummary", b)
+	schematest.ValidList(t, "UserSummary", b)
 	var rows []map[string]any
 	_ = json.Unmarshal([]byte(b), &rows)
 	if len(rows) != 2 || rows[0]["email"] != nil || !isoMillis.MatchString(rows[0]["createdAt"].(string)) || !isoMillis.MatchString(rows[0]["lastLoginAt"].(string)) {
@@ -848,7 +741,7 @@ func TestUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
-	validList(t, "UserSummary", b)
+	schematest.ValidList(t, "UserSummary", b)
 	rows = nil
 	_ = json.Unmarshal([]byte(b), &rows)
 	if s, _ := rows[0]["accessSuspendedAt"].(string); !isoMillis.MatchString(s) || rows[1]["accessSuspendedAt"] != nil {
@@ -864,7 +757,7 @@ func TestUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
-	validList(t, "UserSummary", b)
+	schematest.ValidList(t, "UserSummary", b)
 	rows = nil
 	_ = json.Unmarshal([]byte(b), &rows)
 	if len(rows) != 3 || rows[2]["kind"] != "service" || rows[2]["lastLoginAt"] != nil || rows[2]["role"] != "member" {
@@ -1006,32 +899,6 @@ func TestRedirectEncodesLikeEncodeURI(t *testing.T) {
 	}
 }
 
-// keywordsChecked are the JSON Schema keywords the checker below implements.
-func TestSchemaCheckerRefusesUnknownKeywords(t *testing.T) {
-	schema := map[string]any{"type": "string", "minLength": float64(3)}
-	if p := check(schema, "ab", "$"); !strings.Contains(p, "minLength") {
-		t.Errorf("an unimplemented keyword was skipped silently: %q", p)
-	}
-	nested := map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string", "pattern": "x"}}}
-	if p := check(nested, map[string]any{"a": "y"}, "$"); !strings.Contains(p, "pattern") {
-		t.Errorf("a nested unimplemented keyword was skipped: %q", p)
-	}
-	// Every schema the tests use passes through the checker without an unknown keyword.
-	for _, name := range []string{"AuthMethods", "MeResponse", "TokenSummary", "CreateTokenResponse", "UserSummary", "ErrorBody"} {
-		raw, err := os.ReadFile(schemaPath(name)) //nolint:gosec // G304: the path is built from the test's own location
-		if err != nil {
-			t.Fatal(err)
-		}
-		var sch map[string]any
-		if err := json.Unmarshal(raw, &sch); err != nil {
-			t.Fatal(err)
-		}
-		if p := unknownKeyword(sch); p != "" {
-			t.Errorf("%s: %s", name, p)
-		}
-	}
-}
-
 func TestLinksOff(t *testing.T) {
 	e := newEnv(t, true, true)
 	code := e.newLinkCode("alice")
@@ -1041,7 +908,7 @@ func TestLinksOff(t *testing.T) {
 	if b := bodyOf(t, r); r.StatusCode != 200 || b != `{"links":false,"oidc":true}` {
 		t.Fatalf("methods: %d %q", r.StatusCode, b)
 	}
-	valid(t, "AuthMethods", `{"links":false,"oidc":true}`)
+	schematest.Valid(t, "AuthMethods", `{"links":false,"oidc":true}`)
 	r = e.do("POST", "/api/auth/link", `{"code":"`+code+`"}`)
 	if b := bodyOf(t, r); r.StatusCode != 404 || !strings.Contains(b, `"code":"not_found"`) || len(r.Header.Values("Set-Cookie")) != 0 {
 		t.Fatalf("link: %d %q", r.StatusCode, b)
@@ -1090,7 +957,7 @@ func TestUnlinkUser(t *testing.T) {
 func listUsers(t *testing.T, e *env, admin *http.Cookie) []map[string]any {
 	t.Helper()
 	b := bodyOf(t, e.do("GET", "/api/users", "", withCookie(admin)))
-	validList(t, "UserSummary", b)
+	schematest.ValidList(t, "UserSummary", b)
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(b), &rows); err != nil {
 		t.Fatal(err)

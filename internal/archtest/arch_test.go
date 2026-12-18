@@ -168,6 +168,8 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"deps-only-in-infra (x/text in another module's infra)", "embedder-libs-other-infra-xtext", "catalog-infra", "golang.org/x/text/unicode/norm"},
 	{"deps-only-in-infra (x/term is the composition's, not even infra's)", "deps-only-in-infra-term", "catalog-infra", "golang.org/x/term"},
 	// The JSON Schema library is gateway/infra's alone: not an app layer, not another module's infra.
+	{"deps-only-in-infra (YAML library)", "deps-only-in-infra-yaml", "catalog-app", "go.yaml.in/yaml/v3"},
+	{"deps-only-in-infra (YAML library in another module's infra)", "yaml-other-infra", "catalog-infra", "go.yaml.in/yaml/v3"},
 	{"deps-only-in-infra (JSON Schema library)", "deps-only-in-infra-jsonschema", "catalog-app", "github.com/santhosh-tekuri/jsonschema/v6"},
 	{"deps-only-in-infra (JSON Schema library in another module's infra)", "jsonschema-other-infra", "catalog-infra", "github.com/santhosh-tekuri/jsonschema/v6"},
 	{"modules-via-index", "modules-via-index", "gateway-infra", modPath + "modules/catalog/domain"},
@@ -190,6 +192,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	{"platform-leaves (http imports config)", "http-imports-config", "catalog-http", modPath + "platform/config"},
 	{"no-inward-infra (module root imports its http)", "root-imports-http", "catalog-root", modPath + "modules/catalog/http"},
 	{"modules-via-index (http imports another module's app)", "http-imports-other-module-internals", "catalog-http", modPath + "modules/identity/app"},
+	// artifacts-http reaches neither the gateway (the MCP extension contract is structural) nor
+	// search (it goes through the artifacts root), not even their roots.
+	{"artifacts-http (imports the gateway)", "artifacts-http-imports-gateway", "artifacts-http", modPath + "modules/gateway"},
+	{"artifacts-http (imports search)", "artifacts-http-imports-search", "artifacts-http", modPath + "modules/search"},
 	{"no-inward-infra (domain imports its own infra)", "domain-imports-own-infra", "catalog-domain", modPath + "modules/catalog/infra"},
 	// netguard-leaf: the address check of UPSTREAM_DENY_PRIVATE is for the infra layers and the
 	// upstream client only, and imports nothing of the project.
@@ -218,6 +224,9 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// edition (ee/**, another licence).
 	{"core-imports-ee (the composition imports ee)", "core-imports-ee", "platform", eePath + "platform/eeapp"},
 	{"core-imports-ee (the core binary imports ee)", "core-imports-ee-cmd", "cmd-core", eePath + "platform/eeapp"},
+	// cli-no-server: the client CLI (cmd/skills-registry) depends on nothing of internal/** or
+	// ee/**; it talks to the server over REST.
+	{"cli-no-server (the client CLI imports the server)", "cli-imports-server", "cmd-cli", modPath + "platform/httpx"},
 	// The enterprise modules hold the core's layer rules.
 	{"ee module layers (no-inward-infra: domain imports its own infra)", "ee-module-layers", "ee-scim-domain", eePath + "modules/scim/infra"},
 }
@@ -351,6 +360,7 @@ func TestDepguardDeniesTheEmbedderLibraries(t *testing.T) {
 		{"deps-only-in-infra-depguard-tokenizers", "github.com/daulet/tokenizers"},
 		{"deps-only-in-infra-depguard-xtext", "golang.org/x/text/unicode/norm"},
 		{"deps-only-in-infra-depguard-jsonschema", "github.com/santhosh-tekuri/jsonschema/v6"},
+		{"deps-only-in-infra-depguard-yaml", "go.yaml.in/yaml/v3"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) { depguardDenies(t, tc.fixture, tc.pkg) })
 	}

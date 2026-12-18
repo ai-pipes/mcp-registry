@@ -18,13 +18,14 @@ Fixes are released as a new version and disclosed in a GitHub Security Advisory 
 
 ## Supported versions
 
-Only the latest 2.x release receives security fixes; upgrading within 2.x is free and keeps what [UPGRADING.md](UPGRADING.md#what-stays-stable-within-2x) lists under "What stays stable within 2.x". When 3.0 is released, 2.x keeps receiving security fixes for 6 months. The core and the enterprise edition follow the same policy. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
+The latest 3.x release receives security fixes; upgrading within 3.x is free and keeps what [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x) lists under "What stays stable within 3.x". The 2.x line ended with 2.6.2 and receives no further releases, security fixes included: upgrade to 3.x (UPGRADING.md). 2.6.2 is built with Go 1.27.4 and `golang.org/x/net` 0.63.0, whose published vulnerabilities 3.0.0 fixes. The core and the enterprise edition follow the same policy. The 1.x line ended with 1.0.1 and receives no further releases, security fixes included; it is unsupported, and neither an upgrade from it nor a return to it is supported. Upgrade before reporting if you can.
 
-| Version | Supported |
-| ------- | --------- |
-| 2.x     | yes       |
-| 1.x     | no        |
-| 0.x     | no        |
+| Version | Supported             |
+| ------- | --------------------- |
+| 3.x     | yes                   |
+| 2.x     | no (ended with 2.6.2) |
+| 1.x     | no                    |
+| 0.x     | no                    |
 
 ## Threat model
 
@@ -38,7 +39,7 @@ mcp-registry is designed for teams and organisations running it inside a private
 - **No payload logging.** `call_tool` arguments and results are not logged or stored; the call log records who called which tool, when, how long it took and the outcome.
 - **Personal data in the audit log.** Since 2.3.0 every audit record keeps the client address (`ip`) and the request id of the request it was written in, next to the person's id; with `TRUST_PROXY` the address is the `X-Forwarded-For` hop the proxy reported. The audit log is the only place the server stores client addresses (the access log writes them to stdout). They stay as long as the records: for good by default, or `AUDIT_RETENTION_DAYS` days. Set it if your data protection rules limit how long such addresses may be kept.
 - **The metrics port.** With `METRICS_PORT` set (2.3.0), `GET /metrics` on that port answers anyone who reaches it, without authentication. Its labels hold only server slugs and fixed values (no person, token, argument or tool name), but the counts reveal usage and the version: keep the port on an internal network, never publish it to the internet.
-- **API tokens.** Personal `sk_` tokens are stored only as SHA-256 hashes, grant access to `/mcp` only (not the REST API), and are revoked when a person is disabled.
+- **API tokens.** Personal `sk_` tokens are stored only as SHA-256 hashes, open `/mcp` and the artifact part of the REST API (`/api/artifacts`, `/api/folders`, `/api/reviews`, `/api/skill-set`, `/api/baselines`: read, publish, restore, archive and move skills as their owner, within the folder policies; not administration and not reviews), nothing else of the REST API, and are revoked when a person is disabled.
 - **Per-call access checks.** Every call re-checks that the person may use the server and the tool right now (server enabled, group access, tool not hidden) before any credential is used.
 - **Web UI.** OIDC login with PKCE (or a one-time sign-in link, see below), `SameSite=Strict` session cookies, `Origin` checks on mutations, and a strict Content Security Policy (`default-src 'self'`, no inline scripts or styles).
 - **Input requests relayed from upstream tools.** When an upstream tool asks for input (MCP `2026-07-28`), its question (an elicitation message and form, a sampling request, a roots request) is shown to the agent as the upstream wrote it: the gateway checks only that the agent's client declared the capability, not what is asked, so treat what an upstream asks like anything else it returns. The `requestState` the agent carries between rounds is sealed with `SECRETS_KEY` (AES-256-GCM) and bound to the person, the exact token or OAuth chain, the tool and its arguments, for 10 minutes from the first round; the upstream's own `requestState` travels inside it and is never shown to the agent. It is not single-use (the specification does not require it): within those 10 minutes the same holder may retry a round again, and every round is checked for access and counted against the daily limit like a call. The arguments are bound through their RFC 8785 canonical form, so two spellings of one JSON value are the same call; numbers are read as IEEE 754 doubles there, so arguments that differ only past a double's precision (`1` and `1.0000000000000001`, integers beyond 2^53) bind to the same state, which is inherent to the scheme; strings with an escaped lone surrogate or invalid UTF-8 are refused, never folded into U+FFFD.
@@ -102,6 +103,7 @@ OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRE
 - `docker compose down -v` removes both volumes, so it destroys the data and the key. Plain `docker compose down` keeps them.
 - Back up the `secrets` volume together with `pgdata` (or the database dump and the key file); keep the backup of the key apart from the database backup's storage location.
 - A database kept with a lost or replaced key makes the server refuse to start (the key check above; see the recovery steps in the README). With the quick start, losing the `secrets` volume while keeping `pgdata` also generates a new database password, so the app cannot connect to Postgres either.
+- The app's database role `mcp` is no superuser (from 3.0.0; UPGRADING.md, "The database role", moves an older database): taking over the app gives the gateway's data, not the database container.
 - Postgres is not published to the host; only the app is, and by default on `127.0.0.1` only (`BIND_ADDRESS=0.0.0.0` exposes it; do that only with a real `PUBLIC_URL` behind HTTPS).
 - The session cookie keeps the `Secure` flag by default. Chrome and Firefox accept it on `http://localhost`; Safari does not, and plain http on a LAN address needs `COOKIE_SECURE=false`. Run anything beyond localhost behind HTTPS.
 - With `COOKIE_SECURE=true` (the default) the cookies carry the browser-enforced prefixes: the session is `__Host-mcp_session` (only from a secure origin, `Path=/`, no `Domain`, so another host of the same site cannot set or overwrite it) and the sign-in binding `__Secure-mcp_login`. With `COOKIE_SECURE=false` they are `mcp_session` and `mcp_login`, without that protection. The server reads the session only under the name of the current setting, so switching the setting signs everyone out once; the sessions stored under the other name are not ended on the server (see the CHANGELOG of 2.2.1).

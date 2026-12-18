@@ -185,7 +185,16 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   const listedTools = at(await body(listed), 'result', 'tools');
   if (!Array.isArray(listedTools)) throw new Error('tools/list answered no tools');
   const names = listedTools.map((t: unknown) => stringAt(t, 'name')).toSorted();
-  expect(names).toEqual(['call_tool', 'describe_tool', 'list_servers', 'search_tools']);
+  // The four meta-tools and the three skill tools (CHANGELOG, Unreleased: /mcp lists seven tools).
+  expect(names).toEqual([
+    'call_tool',
+    'describe_tool',
+    'get_skill',
+    'list_folders',
+    'list_servers',
+    'search_skills',
+    'search_tools',
+  ]);
   expect((await toolsList(request, base, `${access}x`)).status()).toBe(401); // negative control
 
   const grants = await control.audit('plain', { actor: person.sub, action: 'oauth.grant' });

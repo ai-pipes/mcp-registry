@@ -110,7 +110,8 @@ func remoteEmbedder(f *fakeEmbeddingServer) func(*config.Config) {
 	return func(c *config.Config) {
 		catalogConfig(c)
 		c.Embedder, c.EmbedderURL, c.EmbedderModel = "openai-compatible", f.srv.URL+"/v1", "compat-model"
-		c.SearchMinSimilarity = 0.1
+		// The fake's vectors are a bag of words: both floors let one shared word through.
+		c.SearchMinSimilarity, c.SearchSkillsMinSimilarity = 0.1, 0.1
 	}
 }
 
@@ -445,7 +446,7 @@ func TestShutdownWithAnIndexingRunInFlightKeepsTheVectorsAndClosesTheEmbedderLas
 	build := func(rt Runtime) []Module {
 		id := newIdentityWiring(rt)
 		cat := newCatalogWiring(rt, id)
-		w := searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderHandle{Embedder: probe, close: probe.close}, cat.service)
+		w := searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderHandle{Embedder: probe, close: probe.close}, cat.service, newArtifactsWiring(rt, id).service)
 		return []Module{id.module(), platformModule(rt, id), cat.module(), w.module(), eventsDiscarded(identity.EventTypes())}
 	}
 	rs := startRealWith(t, url, newKey(t), catalogConfig, build)

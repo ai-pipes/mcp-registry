@@ -11,6 +11,10 @@ func TestConstantsMatchTheReference(t *testing.T) {
 	if domain.Candidates != 50 || domain.RRFK != 60 || domain.Lists != 2 || domain.MaxPassageChars != 2000 || domain.DefaultMinSimilarity != 0.83 {
 		t.Fatal("constants changed")
 	}
+	// The skills-registry server's floor: artifact search keeps its hit lists (decided 2026-12-15).
+	if domain.DefaultSkillsMinSimilarity != 0.80 {
+		t.Fatal("the skills floor changed")
+	}
 }
 
 func TestPrepareQueryTrimsWithJavaScriptTrim(t *testing.T) {
@@ -56,5 +60,21 @@ func TestQueryFitsTheEmbedderCountsUTF16Units(t *testing.T) {
 	}
 	if !domain.QueryFitsTheEmbedder("") {
 		t.Fatal("empty fits")
+	}
+}
+
+func TestPrepareArtifactQuery(t *testing.T) {
+	if _, ok := domain.PrepareArtifactQuery("q", 5, domain.ArtifactFilter{FolderIDs: []string{"f"}}); ok {
+		t.Error("no kinds must refuse")
+	}
+	if _, ok := domain.PrepareArtifactQuery("q", 5, domain.ArtifactFilter{Kinds: []string{"skill"}}); ok {
+		t.Error("no folders must refuse")
+	}
+	f := domain.ArtifactFilter{Kinds: []string{"skill"}, FolderIDs: []string{"f"}}
+	if got, ok := domain.PrepareArtifactQuery("  q ", 5, f); !ok || got != "q" {
+		t.Errorf("got %q, %v", got, ok)
+	}
+	if _, ok := domain.PrepareArtifactQuery("  ", 5, f); ok {
+		t.Error("blank must refuse")
 	}
 }

@@ -122,11 +122,16 @@ func (h *users) fail(w http.ResponseWriter, r *http.Request, err error) {
 	answerError(w, r, h.logger, err)
 }
 
-// answerError answers err: a SCIM error as itself, anything else a 500 logged without its text.
+// answerError answers err: a SCIM error as itself, text the database cannot hold (a NUL) as a 400
+// invalidValue, anything else a 500 logged without its text.
 func answerError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	var e domain.Error
 	if errors.As(err, &e) {
 		writeError(w, e)
+		return
+	}
+	if httpx.UnstorableTextError(err) {
+		writeError(w, domain.BadRequest(domain.ScimTypeInvalidValue, httpx.UnstorableText))
 		return
 	}
 	writeInternal(w, r, logger, err)

@@ -2,7 +2,7 @@
 
 // Command smoke-client is the MCP part of scripts/smoke.sh, as an agent would use the gateway:
 // connect with a Bearer token, then search_tools -> describe_tool -> call_tool. It checks that the
-// gateway exposes exactly the four meta-tools, that the call reached the upstream tool, and that no
+// gateway exposes exactly its seven meta-tools (the gateway's four and the skills' three), that the call reached the upstream tool, and that no
 // answer the client got contains the upstream secret. It replaced the 1.x TypeScript smoke client
 // and prints the same output lines.
 //
@@ -150,8 +150,8 @@ func walk(ctx context.Context, session *mcp.ClientSession, ref string, clean fun
 	}
 	slices.Sort(names)
 	_, _ = fmt.Fprintf(stdout, "tools/list → %s\n", strings.Join(names, ", "))
-	if strings.Join(names, ",") != "call_tool,describe_tool,list_servers,search_tools" {
-		return "the gateway must expose exactly the 4 meta-tools"
+	if strings.Join(names, ",") != "call_tool,describe_tool,get_skill,list_folders,list_servers,search_skills,search_tools" {
+		return "the gateway must expose exactly the 7 meta-tools"
 	}
 
 	search, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_tools", Arguments: map[string]any{"query": "echo text back"}})

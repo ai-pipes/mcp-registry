@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
+	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -25,9 +27,9 @@ func say(s string) http.Handler {
 
 // Building the modules makes no request (the CLI builds them for every command): a Runtime
 // without a pool is enough.
-func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSearchThenConnectionsThenTheGatewayThenTheKeyCommands(t *testing.T) {
+func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSearchThenConnectionsThenTheGatewayThenTheKeyCommandsThenArtifacts(t *testing.T) {
 	got := modules(bareRuntime(t))
-	if len(got) != 7 {
+	if len(got) != 8 {
 		t.Fatalf("modules() = %d entries", len(got))
 	}
 	paths := func(m Module) (out []string) {
@@ -54,7 +56,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	} else if err := got[2].Closers[0](context.Background()); err != nil {
 		t.Errorf("closing the upstream client: %v", err)
 	}
-	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes()) || len(s.Sweeps) != 1 ||
+	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
 		s.Sweeps[0].Every != 5*time.Minute || len(s.Commands) != 1 || s.Commands[0].Name != "reindex" ||
 		s.BeforeServing == nil || len(s.Closers) != 1 {
 		t.Errorf("search module: %+v", s)
@@ -67,10 +69,18 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		len(g.Handlers) != 0 || len(g.Emits) != 0 || len(g.Closers) != 0 || len(g.Commands) != 0 {
 		t.Errorf("gateway module: %+v", g)
 	}
-	// The key commands are the last module: no routes, jobs or handlers, only the two commands.
+	// The key commands: no routes, jobs or handlers, only the two commands.
 	if k := got[6]; len(k.Routes) != 0 || len(k.Jobs) != 0 || len(k.Handlers) != 0 || len(k.Commands) != 2 ||
 		k.Commands[0].Name != "rotate-secrets-key" || k.Commands[1].Name != "reset-key-check" {
 		t.Errorf("key module: %+v", k)
+	}
+	// Artifacts is the last core module ("append, never insert"): its REST API (see
+	// TestArtifactsServesItsAPIWithTokenAndUploadPrefixes), its events, which search handles, and
+	// the import from skills-registry.
+	if a := got[7]; !slices.Contains(paths(a), "POST /api/artifacts/{kind}") || len(a.Jobs) != 0 || len(a.Handlers) != 0 ||
+		len(a.Commands) != 1 || a.Commands[0].Name != "import-skills-registry" || a.Commands[0].Guard != GuardWarn ||
+		!slices.Equal(a.Emits, artifacts.EventTypes()) {
+		t.Errorf("artifacts module: %+v", a)
 	}
 	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
@@ -86,11 +96,15 @@ func TestAssembleMergesInOrder(t *testing.T) {
 		},
 		{
 			Routes: []httpx.Route{{Method: "GET", Path: "/b", Handler: say("b")}}, Handlers: map[string]outbox.Handler{"x.two": h},
-			Commands: []CLICommand{{Name: "two"}},
+			Commands: []CLICommand{{Name: "two"}}, TokenPrefixes: []string{"/api/b"}, UploadPrefixes: []string{"/api/b/up"},
 		},
+		{TokenPrefixes: []string{"/api/c"}, UploadPrefixes: []string{"/api/c/up"}, Reserved: []string{"/c"}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := a.paths(); !slices.Equal(got.tokenPrefixes, []string{"/api/b", "/api/c"}) || !slices.Equal(got.uploadPrefixes, []string{"/api/b/up", "/api/c/up"}) || !slices.Equal(got.reserved, []string{"/c"}) {
+		t.Errorf("paths %+v", got)
 	}
 	if len(a.routes) != 2 || a.routes[0].Path != "/a" || a.routes[1].Path != "/b" {
 		t.Errorf("routes %v", a.routes)
@@ -135,7 +149,7 @@ func TestModuleRoutesAndPrefixesAreServedBeforeStaticFilesAndTheShell(t *testing
 			w.Header().Set("X-Param", httpx.PathParam(r, "id"))
 		})},
 		{Method: "GET", Path: "/hello.txt", Handler: say("route")},
-	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}}, nil)
+	}, []httpx.Prefix{{Path: "/api/guarded", Middleware: []httpx.Middleware{block(401)}}}, nil, modulePaths{})
 
 	for _, tc := range []struct {
 		method, path string
@@ -253,6 +267,42 @@ func TestTheDefaultModulesAnnounceTheCatalogEventTypes(t *testing.T) {
 	got := modules(bareRuntime(t))
 	if !slices.Equal(got[2].Emits, catalog.EventTypes()) {
 		t.Fatalf("catalog Emits = %v, want %v", got[2].Emits, catalog.EventTypes())
+	}
+}
+
+// Artifacts (module 7) emits its events; search (module 3) handles every type of the catalog and
+// of artifacts, so the default list assembles.
+func TestArtifactsEmitsItsEventsAndSearchHandlesThem(t *testing.T) {
+	got := modules(bareRuntime(t))
+	if !slices.Equal(got[7].Emits, artifacts.EventTypes()) {
+		t.Fatalf("artifacts Emits = %v, want %v", got[7].Emits, artifacts.EventTypes())
+	}
+	for _, typ := range append(catalog.EventTypes(), artifacts.EventTypes()...) {
+		if got[3].Handlers[typ] == nil {
+			t.Errorf("search has no handler for %s", typ)
+		}
+	}
+	if _, err := assemble(got); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Artifacts (module 7) serves its REST API, opens its prefixes to sk_ tokens and takes uploads
+// under /api/artifacts.
+func TestArtifactsServesItsAPIWithTokenAndUploadPrefixes(t *testing.T) {
+	got := modules(bareRuntime(t))[7]
+	if !slices.Equal(got.TokenPrefixes, arthttp.TokenPrefixes) || !slices.Equal(got.UploadPrefixes, []string{"/api/artifacts"}) {
+		t.Fatalf("token prefixes %v, upload prefixes %v", got.TokenPrefixes, got.UploadPrefixes)
+	}
+	if !slices.ContainsFunc(got.Routes, func(r httpx.Route) bool { return r.Method == "POST" && r.Path == "/api/artifacts/{kind}" }) {
+		t.Errorf("routes %v", got.Routes)
+	}
+	var paths []string
+	for _, p := range got.Prefixes {
+		paths = append(paths, p.Path)
+	}
+	if !slices.Equal(paths, arthttp.TokenPrefixes) {
+		t.Errorf("prefixes %v", paths)
 	}
 }
 
@@ -376,7 +426,7 @@ func TestTheDefaultModuleListAssembles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(append(catalog.EventTypes(), identity.EventTypes()...))) {
+	if got := sortedKeys(a.handlers); !slices.Equal(got, sortedCopy(append(append(catalog.EventTypes(), identity.EventTypes()...), artifacts.EventTypes()...))) {
 		t.Errorf("handlers %v", got)
 	}
 	if a.sweep == nil || a.sweep.Every != 5*time.Minute {
@@ -401,11 +451,11 @@ func TestAModulesReservedPathIsNeverTheShell(t *testing.T) {
 		r.Header.Set("Accept", "text/html")
 		return r
 	}
-	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil)
+	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{})
 	if w := do(plain, nav("/scim/v2/x")); w.Body.String() != "<shell>" {
 		t.Fatalf("unreserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}
-	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, "/scim")
+	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{reserved: []string{"/scim"}})
 	if w := do(h, nav("/scim/v2/x")); w.Code != 404 || strings.Contains(w.Body.String(), "<shell>") {
 		t.Errorf("reserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}
@@ -422,5 +472,32 @@ func TestTwoModulesCannotReserveOnePath(t *testing.T) {
 	a, err := assemble([]Module{{Reserved: []string{"/scim"}}, {Reserved: []string{"/other"}}})
 	if err != nil || len(a.reserved) != 2 {
 		t.Fatalf("%v %v", a.reserved, err)
+	}
+}
+
+// The outbox worker keeps the events of one key in order and may deliver different keys at once;
+// the key of an event comes from the module that handles its type, and a module without EventKey
+// keeps all its events in the shared empty key.
+func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
+	h := func(context.Context, map[string]any) error { return nil }
+	a, err := assemble([]Module{
+		{
+			Handlers: map[string]outbox.Handler{"x.one": h},
+			EventKey: func(typ string, p map[string]any) string { return typ + "/" + p["id"].(string) },
+		},
+		{Handlers: map[string]outbox.Handler{"y.two": h}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"id": "7"}
+	if got := a.eventKey("x.one", p); got != "x.one/7" {
+		t.Errorf("x.one: %q", got)
+	}
+	if got := a.eventKey("y.two", p); got != "" {
+		t.Errorf("a module without EventKey: %q, want the empty key", got)
+	}
+	if got := a.eventKey("z.unknown", p); got != "" {
+		t.Errorf("an unhandled type: %q, want the empty key", got)
 	}
 }

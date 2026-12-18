@@ -100,6 +100,7 @@ type endpoint struct {
 	principal func(*http.Request) (identity.Principal, bool)
 	log       *slog.Logger
 	meta      app.MetaDeps // the meta-tools' use cases read these
+	surface   surface      // the tools, methods, capabilities and instructions, extensions merged
 }
 
 // rpcErr is a JSON-RPC error object.
@@ -346,7 +347,8 @@ func (x *exchange) modern(m message, revision string) {
 }
 
 // standardHeaders refuses a modern request without MCP-Protocol-Version or Mcp-Method, or whose
-// Mcp-Name (for tools/call) is missing, undecodable or not params.name.
+// Mcp-Name is missing, undecodable or not params.name (tools/call) or params.uri (resources/read
+// when an extension serves it: the 2026-07-28 standard headers name the URI there).
 func (x *exchange) standardHeaders(m message, revision string) bool {
 	if _, ok := x.header("MCP-Protocol-Version"); !ok {
 		x.reject(http.StatusBadRequest, m.echo, mismatch("(missing)", "the body envelope names protocol version "+revision+" but the required MCP-Protocol-Version header is absent"))
@@ -356,14 +358,20 @@ func (x *exchange) standardHeaders(m message, revision string) bool {
 		x.reject(http.StatusBadRequest, m.echo, mismatch("(missing)", "the body names method "+m.method+" but the required Mcp-Method header is absent"))
 		return false
 	}
-	if m.method != "tools/call" {
+	var key string
+	switch {
+	case m.method == "tools/call":
+		key = "name"
+	case m.method == methodResourcesRead && x.h.surface.serves(methodResourcesRead):
+		key = "uri"
+	default:
 		return true
 	}
-	name, hasName := m.nameOf()
+	name, hasName := m.stringParam(key)
 	header, present := x.header("Mcp-Name")
 	if !present {
 		if hasName {
-			x.reject(http.StatusBadRequest, m.echo, mismatch("(missing)", `the body carries params.name="`+name+`" but the required Mcp-Name header is absent`))
+			x.reject(http.StatusBadRequest, m.echo, mismatch("(missing)", `the body carries params.`+key+`="`+name+`" but the required Mcp-Name header is absent`))
 			return false
 		}
 		return true
@@ -374,7 +382,7 @@ func (x *exchange) standardHeaders(m message, revision string) bool {
 		return false
 	}
 	if hasName && decoded != name {
-		x.reject(http.StatusBadRequest, m.echo, mismatch(header, `the body carries params.name="`+name+`" but the Mcp-Name header names "`+decoded+`"`))
+		x.reject(http.StatusBadRequest, m.echo, mismatch(header, `the body carries params.`+key+`="`+name+`" but the Mcp-Name header names "`+decoded+`"`))
 		return false
 	}
 	return true
@@ -530,7 +538,7 @@ func (x *exchange) answer(o outcome, id json.RawMessage) {
 // id} or {jsonrpc, id, error}.
 func writeAnswer(b *bytes.Buffer, o outcome, id json.RawMessage) {
 	if o.err != nil {
-		errJSON, _ := marshalJS(*o.err) // ints, strings and plain data always encode
+		errJSON, _ := httpx.MarshalJS(*o.err) // ints, strings and plain data always encode
 		b.WriteString(`{"jsonrpc":"2.0","id":`)
 		b.Write(id)
 		b.WriteString(`,"error":`)
@@ -547,7 +555,7 @@ func writeAnswer(b *bytes.Buffer, o outcome, id json.RawMessage) {
 
 // idKey is the identity of a request id as a JavaScript Map key: a string, or a number by value.
 func idKey(id json.RawMessage) string {
-	if kindOf(id) == "number" {
+	if httpx.JSONKind(id) == "number" {
 		if f, err := strconv.ParseFloat(string(id), 64); err == nil {
 			return "n" + strconv.FormatFloat(f, 'g', -1, 64)
 		}
@@ -556,7 +564,7 @@ func idKey(id json.RawMessage) string {
 }
 
 func errorBody(id json.RawMessage, e rpcErr) []byte {
-	errJSON, _ := marshalJS(e) // ints, strings and string slices always encode
+	errJSON, _ := httpx.MarshalJS(e) // ints, strings and string slices always encode
 	idJSON := []byte("null")
 	if len(id) > 0 {
 		idJSON = id
@@ -579,22 +587,25 @@ func (x *exchange) classic(m message) outcome {
 		}
 		version := latestClassic
 		var asked string
-		if raw := m.params["protocolVersion"]; kindOf(raw) == "string" && json.Unmarshal(raw, &asked) == nil && slices.Contains(classicRevisions, asked) {
+		if raw := m.params["protocolVersion"]; httpx.JSONKind(raw) == "string" && json.Unmarshal(raw, &asked) == nil && slices.Contains(classicRevisions, asked) {
 			version = asked
 		}
 		return outcome{result: x.h.initializeResult(version)}
 	case "ping":
 		return outcome{result: []byte("{}")}
 	case "tools/list":
-		return outcome{result: toolsListResult}
+		return outcome{result: x.h.surface.toolsList}
 	case "tools/call":
 		return x.toolsCall(m)
+	}
+	if o, ok := x.extensionMethod(m); ok {
+		return o
 	}
 	return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
 }
 
-// modernResult dispatches a request of the 2026-07-28 revision; every result carries resultType and the
-// server info in _meta.
+// modernResult dispatches a request of the 2026-07-28 revision (the gateway's methods, then the
+// extensions'); every result carries resultType and the server info in _meta.
 func (x *exchange) modernResult(m message) outcome {
 	method := m.method
 	var o outcome
@@ -602,22 +613,25 @@ func (x *exchange) modernResult(m message) outcome {
 	case "server/discover":
 		o = outcome{result: x.h.discoverResult()}
 	case "tools/list":
-		o = outcome{result: toolsListResult}
+		o = outcome{result: x.h.surface.toolsList}
 	case "tools/call":
 		o = x.toolsCall(m)
 	case kernel.TaskMethodGet, kernel.TaskMethodUpdate, kernel.TaskMethodCancel:
 		o = x.taskRequest(m)
 	default:
-		return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
+		var ok bool
+		if o, ok = x.extensionMethod(m); !ok {
+			return outcome{err: &rpcErr{Code: codeMethodNotFound, Message: msgMethodNotFound}}
+		}
 	}
 	if o.err == nil {
-		o.result = x.h.withModernFields(o.result, o.resultType, method == "server/discover" || method == "tools/list")
+		o.result = x.h.withModernFields(o.result, o.resultType, cacheHints(method))
 	}
 	return o
 }
 
 func (h *endpoint) serverInfo() []byte {
-	b, _ := marshalJS(struct {
+	b, _ := httpx.MarshalJS(struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	}{serverName, h.o.Version})
@@ -625,37 +639,27 @@ func (h *endpoint) serverInfo() []byte {
 }
 
 func (h *endpoint) initializeResult(version string) []byte {
-	b, _ := marshalJS(struct {
+	b, _ := httpx.MarshalJS(struct {
 		ProtocolVersion string          `json:"protocolVersion"`
 		Capabilities    json.RawMessage `json:"capabilities"`
 		ServerInfo      json.RawMessage `json:"serverInfo"`
 		Instructions    string          `json:"instructions"`
-	}{version, capabilities, h.serverInfo(), Instructions})
+	}{version, json.RawMessage(h.surface.capabilities), h.serverInfo(), h.surface.instructions})
 	return b
 }
 
 func (h *endpoint) discoverResult() []byte {
-	b, _ := marshalJS(struct {
+	b, _ := httpx.MarshalJS(struct {
 		SupportedVersions []string        `json:"supportedVersions"`
 		Capabilities      json.RawMessage `json:"capabilities"`
 		Instructions      string          `json:"instructions"`
-	}{[]string{modernRevision}, h.discoverCapabilities(), Instructions})
+	}{[]string{modernRevision}, json.RawMessage(h.surface.discoverCapabilities), h.surface.instructions})
 	return b
 }
 
-// discoverCapabilities are the capabilities of server/discover: those of initialize, plus the
-// extensions object when the composition passed a non-empty one.
-func (h *endpoint) discoverCapabilities() json.RawMessage {
-	var ext bytes.Buffer
-	if len(bytes.TrimSpace(h.o.ServerExtensions)) == 0 || json.Compact(&ext, h.o.ServerExtensions) != nil || ext.String() == "{}" {
-		return capabilities
-	}
-	return json.RawMessage(`{"tools":{"listChanged":false},"extensions":` + ext.String() + `}`)
-}
-
-// withModernFields appends resultType (and, for server/discover and tools/list, the cache hints) and the server
-// info to a result object.
-func (h *endpoint) withModernFields(result []byte, resultType string, discover bool) []byte {
+// withModernFields appends resultType (and, for server/discover, the list methods and
+// resources/read, the cache hints) and the server info to a result object.
+func (h *endpoint) withModernFields(result []byte, resultType string, cache bool) []byte {
 	if resultType == "" {
 		resultType = "complete"
 	}
@@ -666,7 +670,7 @@ func (h *endpoint) withModernFields(result []byte, resultType string, discover b
 		b.WriteByte(',')
 	}
 	b.WriteString(`"resultType":"` + resultType + `",`)
-	if discover {
+	if cache {
 		b.WriteString(`"ttlMs":0,"cacheScope":"private",`)
 	}
 	b.WriteString(`"_meta":{"` + serverInfoKey + `":`)
@@ -674,9 +678,6 @@ func (h *endpoint) withModernFields(result []byte, resultType string, discover b
 	b.WriteString(`}}`)
 	return b.Bytes()
 }
-
-// capabilities are exactly the tools capability without change notifications.
-var capabilities = json.RawMessage(`{"tools":{"listChanged":false}}`)
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
 	h := w.Header()
@@ -693,6 +694,6 @@ func writeTransportError(w http.ResponseWriter, status, code int, message string
 }
 
 func errorBodyTransport(code int, message string) []byte {
-	msg, _ := marshalJS(message)
+	msg, _ := httpx.MarshalJS(message)
 	return []byte(`{"jsonrpc":"2.0","error":{"code":` + strconv.Itoa(code) + `,"message":` + string(msg) + `},"id":null}`)
 }

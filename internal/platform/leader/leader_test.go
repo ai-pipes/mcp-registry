@@ -143,6 +143,7 @@ func (*recordingMetrics) CallFinished(string, string, time.Duration) {}
 func (*recordingMetrics) UpstreamError(string, string)               {}
 func (*recordingMetrics) LimiterHit(string)                          {}
 func (*recordingMetrics) CallLogWriteFailed()                        {}
+func (*recordingMetrics) EmbedWait(string, time.Duration)            {}
 
 func (m *recordingMetrics) LeaseHeld(name string, held bool) {
 	m.mu.Lock()

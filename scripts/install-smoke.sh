@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Smoke test of scripts/install.sh, run the documented way (the script piped into `sh`):
-#   install on an empty project → the printed token lists the four meta-tools on /mcp → a sign-in
-#   link was printed → running it again keeps the stack and its token works too → down -v.
-# The stack comes from this tree's quickstart.compose.yml and the image INSTALL_SMOKE_IMAGE
-# (default the published ghcr.io/ai-pipes/mcp-registry:2: the installer only uses CLI commands
-# that are stable within 2.x). Its own compose project and port; Claude Code is never touched
-# (--no-claude). Tokens and links are masked in the output.
+#   install on an empty project → the printed token lists the seven tools on /mcp (the four
+#   meta-tools and the three skill tools) → a sign-in link was printed → running it again keeps the
+#   stack and its token works too → down -v.
+# The stack comes from this tree's quickstart.compose.yml and an image built from this tree
+# (mcp-registry:install-smoke, removed afterwards), so it never needs a published image of a
+# release that is not out yet; with INSTALL_SMOKE_IMAGE=<image> it runs that prebuilt image
+# instead (nothing is built, the image is left in place). Its own compose project and port;
+# Claude Code is never touched (--no-claude). Tokens and links are masked in the output.
 #   bash scripts/install-smoke.sh
 #   INSTALL_SMOKE_IMAGE=mcp-registry:compat bash scripts/install-smoke.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE=${INSTALL_SMOKE_IMAGE:-ghcr.io/ai-pipes/mcp-registry:2}
+# A prebuilt image is used as it is and left in place.
+if [ -n "${INSTALL_SMOKE_IMAGE:-}" ]; then
+  IMAGE="$INSTALL_SMOKE_IMAGE"
+  BUILD_IMAGE=""
+else
+  IMAGE="mcp-registry:install-smoke"
+  BUILD_IMAGE=1
+fi
 PROJECT=mcp-install-smoke
 PORT=${INSTALL_SMOKE_PORT:-38084}
 BASE_URL="http://localhost:${PORT}"
@@ -21,8 +30,15 @@ mask() { sed -E 's/sk_[A-Za-z0-9_-]+/sk_***/g; s/ll_[A-Za-z0-9_-]+/ll_***/g'; }
 cleanup() {
   docker compose --env-file /dev/null -p "$PROJECT" -f quickstart.compose.yml down -v --remove-orphans >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+trap 'cleanup; [ -z "$BUILD_IMAGE" ] || docker image rm -f "$IMAGE" >/dev/null 2>&1 || true' EXIT
 cleanup
+
+if [ -n "$BUILD_IMAGE" ]; then
+  echo "==> docker build (${IMAGE})"
+  docker build -q -t "$IMAGE" . >/dev/null
+else
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "prebuilt image ${IMAGE} not found"
+fi
 
 install() {
   # Unset what the compose file passes through, so the runner's environment cannot change the run.
@@ -42,7 +58,7 @@ check_token() {
   token=$(sed -n 's/^Header:   Authorization: Bearer \(sk_[A-Za-z0-9_-]*\)$/\1/p' <<<"$out")
   [ -n "$token" ] || fail "the installer printed no token"
   tools=$(tools_of "$token") || fail "/mcp refused the printed token"
-  for t in list_servers search_tools describe_tool call_tool; do
+  for t in list_servers search_tools describe_tool call_tool search_skills list_folders get_skill; do
     grep -q "\"name\":\"$t\"" <<<"$tools" || fail "tools/list lacks $t"
   done
   grep -q "^Open within 15 minutes (works once): ${BASE_URL}/login#link=ll_" <<<"$out" ||

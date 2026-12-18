@@ -36,6 +36,8 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"with the SecretBox before it leaves the process, never printed",
 	"platform/upstream.callParams.RequestState": "the wire DTO of a tools/call retry's params, filled by an explicit Reveal " +
 		"and marshalled into the request at once, never kept or printed",
+	"modules/artifacts/domain.VersionState": "the review state of an artifact version (draft/pending/published/rejected), not a " +
+		"request or OAuth state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
 }
 

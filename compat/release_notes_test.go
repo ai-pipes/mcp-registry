@@ -37,7 +37,8 @@ const releaseNotesChangelog = `# Changelog
 `
 
 // The release workflow writes each tag's GitHub Release from scripts/release-notes.mjs: the
-// dated changelog section of the version, whole, and the commands that verify its images.
+// dated changelog section of the version, whole, the commands that verify its images and, from
+// 3.0.0, the client CLI's release assets with the command that verifies their build provenance.
 func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -111,6 +112,29 @@ func TestReleaseNotesTakeTheChangelogSection(t *testing.T) {
 		}
 		has(t, out, "- four", "ghcr.io/ai-pipes/mcp-registry:2.4.0")
 		lacks(t, out, "mcp-registry-ee")
+	})
+	t.Run("from 3.0.0 the notes end with the client CLI's assets", func(t *testing.T) {
+		out, code := runWith(t, "3.0.0", "## [3.0.0] - 2027-02-01\n\n- three\n\n", "3.0.0", "ai-pipes/mcp-registry")
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s", code, out)
+		}
+		has(t, out, "- three", "## Client CLI",
+			"skills-registry-linux-amd64", "skills-registry-linux-arm64", "skills-registry-darwin-amd64",
+			"skills-registry-darwin-arm64", "skills-registry-windows-amd64.exe", "skills-registry-windows-arm64.exe",
+			"SHA256SUMS", "NOTICES", "sha256sum -c SHA256SUMS --ignore-missing", "skills-registry login <PUBLIC_URL>",
+			"gh attestation verify skills-registry-<os>-<arch> -R ai-pipes/mcp-registry --source-ref refs/tags/v3.0.0")
+		cli := strings.Index(out, "## Client CLI")
+		if cli < strings.Index(out, "## Verify the images") {
+			t.Errorf("the client CLI block is not the last one:\n%s", out)
+		}
+	})
+	t.Run("before 3.0.0 the notes have no client CLI block", func(t *testing.T) {
+		out, code := runWith(t, "2.6.2", "## [2.6.2] - 2026-12-30\n\n- six two\n\n", "2.6.2", "ai-pipes/mcp-registry")
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s", code, out)
+		}
+		has(t, out, "- six two")
+		lacks(t, out, "Client CLI", "SHA256SUMS", "skills-registry")
 	})
 	t.Run("a version without a dated entry is refused", func(t *testing.T) {
 		if out, code := run(t, "2.6.0", "2.6.0", "ai-pipes/mcp-registry"); code != 1 || !strings.Contains(out, "no dated entry for 2.6.0") {

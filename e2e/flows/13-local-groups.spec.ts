@@ -14,6 +14,7 @@ import {
 import type { Page } from '@playwright/test';
 
 const f = strings.form;
+const a = strings.accessField;
 const g = strings.groups;
 
 /** Whether `who`'s catalog lists the server, read after narrowing it to the slug. */
@@ -70,8 +71,8 @@ test('a server open to a local group is in the catalog of its member, and of a p
   // The server, open to the group alone.
   await page.goto(`${base}/admin/servers/${server.slug}`);
   await shellReady(page);
-  await page.getByRole('radio', { name: f.accessGroups }).click();
-  await page.getByRole('combobox', { name: f.groups }).fill(group);
+  await page.getByRole('radio', { name: a.groupsOnly }).click();
+  await page.getByRole('combobox', { name: a.groups }).fill(group);
   await page.getByRole('option', { name: group, exact: true }).click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: strings.common.save }).click();
@@ -89,7 +90,7 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await page.reload();
   await shellReady(page);
   await expect(page.getByRole('button', { name: f.removeGroup(group) })).toBeVisible();
-  await page.getByRole('combobox', { name: f.people }).fill(outsider.name);
+  await page.getByRole('combobox', { name: a.people }).fill(outsider.name);
   await page.getByRole('option', { name: new RegExp(outsider.name) }).click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: strings.common.save }).click();

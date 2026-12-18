@@ -46,6 +46,10 @@ linters:
               desc: deps-only-in-infra, terminal handling belongs to the composition (internal/platform)
             - pkg: github.com/santhosh-tekuri/jsonschema
               desc: deps-only-in-infra, argument validation lives in modules/gateway/infra
+            - pkg: go.yaml.in/yaml
+              desc: deps-only-in-infra, frontmatter is decoded in modules/artifacts/infra
+            - pkg: gopkg.in/yaml
+              desc: deps-only-in-infra, frontmatter is decoded in modules/artifacts/infra
             - pkg: crypto
               desc: deps-only-in-infra, use a port (SecretBox, Pkce...) implemented in infra
         no-mcp-sdk-outside-transport:

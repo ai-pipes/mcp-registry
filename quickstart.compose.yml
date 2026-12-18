@@ -1,6 +1,6 @@
 # MCP gateway quick start: works with no settings at all (no OIDC, no files to prepare).
 #
-#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | docker compose -f - up -d
+#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | docker compose -f - up -d
 #
 # Run it from an empty directory: Compose also reads a `.env` file in the directory you run it
 # from, so settings such as PORT from an unrelated project would apply.
@@ -63,8 +63,24 @@ services:
     # Not read-only and with its capabilities: the entrypoint chowns the data directory and drops
     # from root to `postgres`, and Postgres writes /var/run/postgresql.
     security_opt: ['no-new-privileges:true']
+    # `postgres` is the superuser, with no password (only a connection inside this container may use
+    # it); the gateway's role `mcp` owns the database but is no superuser. The script runs once, on
+    # an empty volume; a volume of an earlier version keeps `mcp` as its superuser until it is moved
+    # (UPGRADING.md, "The database role").
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        cat > /docker-entrypoint-initdb.d/10-mcp-role.sh <<'SH'
+        "$${psql[@]}" -v pw="$$POSTGRES_PASSWORD" <<'SQL'
+        create role mcp login password :'pw';
+        alter database mcp owner to mcp;
+        create extension if not exists vector;
+        alter role postgres password null;
+        SQL
+        SH
+        exec docker-entrypoint.sh postgres
     environment:
-      POSTGRES_USER: mcp
+      POSTGRES_USER: postgres
       POSTGRES_DB: mcp
       POSTGRES_PASSWORD_FILE: /secrets/pg_password
     volumes:
@@ -80,7 +96,7 @@ services:
       retries: 20
 
   app:
-    image: ${MCP_REGISTRY_IMAGE:-ghcr.io/ai-pipes/mcp-registry:2}
+    image: ${MCP_REGISTRY_IMAGE:-ghcr.io/ai-pipes/mcp-registry:3}
     init: true
     restart: unless-stopped
     # The server stops within 10 s of SIGTERM (requests in flight finish first); Docker's default
@@ -113,7 +129,7 @@ services:
       OAUTH_MAX_SESSION_DAYS: ${OAUTH_MAX_SESSION_DAYS:-}
       MCP_OAUTH_CIMD: ${MCP_OAUTH_CIMD:-}
       ALLOW_EE_DOWNGRADE: ${ALLOW_EE_DOWNGRADE:-}
-      # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:2);
+      # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3);
       # the core image never reads them. LICENSE_KEY_FILE names a file inside the container.
       LICENSE_KEY: ${LICENSE_KEY:-}
       LICENSE_KEY_FILE: ${LICENSE_KEY_FILE:-}
@@ -155,10 +171,14 @@ services:
       DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-}
       UPSTREAM_DENY_PRIVATE: ${UPSTREAM_DENY_PRIVATE:-}
       UPSTREAM_WATCH: ${UPSTREAM_WATCH:-}
+      ARTIFACT_CONTENT_CHECKS: ${ARTIFACT_CONTENT_CHECKS:-}
       EMBEDDER: ${EMBEDDER:-}
       EMBEDDER_URL: ${EMBEDDER_URL:-}
       EMBEDDER_MODEL: ${EMBEDDER_MODEL:-}
       SEARCH_MIN_SIMILARITY: ${SEARCH_MIN_SIMILARITY:-}
+      SEARCH_SKILLS_MIN_SIMILARITY: ${SEARCH_SKILLS_MIN_SIMILARITY:-}
+      EMBED_CONCURRENCY: ${EMBED_CONCURRENCY:-}
+      EMBED_INDEX_CONCURRENCY: ${EMBED_INDEX_CONCURRENCY:-}
       LOG_LEVEL: ${LOG_LEVEL:-}
       # Not published by this file: Prometheus scrapes it inside a network of its own (OPERATIONS.md, "Metrics").
       METRICS_PORT: ${METRICS_PORT:-}

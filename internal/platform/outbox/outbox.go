@@ -7,6 +7,9 @@
 //   - Handlers must be idempotent and insensitive to order. A failed event does not hold back
 //     the next one of the same batch, and a handler that runs longer than the 60 s lease can be
 //     delivered concurrently by another replica.
+//   - Within one process, events of one WorkerOptions.Key are delivered one after another in id
+//     order; events of different keys may be delivered at once (WorkerOptions.Concurrency), so
+//     a handler must be safe to run concurrently with the handlers of other keys.
 //   - The context handed to a handler is cancelled by stop. An error returned after that is not
 //     counted as a failed attempt.
 //   - The composition root closes the pool only after the stop function has returned.

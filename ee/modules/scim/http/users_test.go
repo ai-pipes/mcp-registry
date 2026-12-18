@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -334,5 +335,19 @@ func TestAnOversizedBodyIsA413(t *testing.T) {
 			w.Header().Get("Content-Type") != ContentType {
 			t.Errorf("%s: %d %v", method, w.Code, m)
 		}
+	}
+}
+
+// nulError is what the driver answers for a text with a NUL.
+type nulError struct{}
+
+func (nulError) Error() string    { return "secret-value" }
+func (nulError) SQLState() string { return "22021" }
+
+func TestTextTheDatabaseCannotHoldIsA400(t *testing.T) {
+	w := httptest.NewRecorder()
+	answerError(w, httptest.NewRequest("POST", "/scim/v2/Users", nil), slog.New(slog.DiscardHandler), fmt.Errorf("insert: %w", nulError{}))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), domain.ScimTypeInvalidValue) || strings.Contains(w.Body.String(), "secret-value") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }

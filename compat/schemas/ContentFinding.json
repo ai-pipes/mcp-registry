@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": "string"
+    },
+    "line": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "rule": {
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "high",
+        "warning"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "rule",
+    "severity",
+    "path",
+    "line",
+    "description"
+  ],
+  "type": "object"
+}

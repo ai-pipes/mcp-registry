@@ -1,0 +1,90 @@
+{
+  "high": 1,
+  "warnings": 11,
+  "findings": [
+    {
+      "rule": "bidi-control",
+      "severity": "high",
+      "path": "SKILL.md",
+      "line": 7,
+      "description": "text direction control (U+202E)"
+    },
+    {
+      "rule": "zero-width",
+      "severity": "warning",
+      "path": "a\u200bb.txt",
+      "line": null,
+      "description": "the file name has a zero-width character (U+200B)"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 1,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 2,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 3,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 4,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 5,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 6,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 7,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 8,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 9,
+      "description": "a download piped into a shell"
+    },
+    {
+      "rule": "download-to-shell",
+      "severity": "warning",
+      "path": "scripts/setup.sh",
+      "line": 10,
+      "description": "a download piped into a shell"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "artifacts": [
+    {
+      "kind": "skill",
+      "slug": "pdf",
+      "name": "pdf",
+      "description": "Work with PDF files",
+      "status": "active",
+      "folder": { "slug": "general", "name": "General" },
+      "version": 3,
+      "hasPending": false,
+      "updatedAt": "2026-12-01T10:00:00.000Z"
+    },
+    {
+      "kind": "skill",
+      "slug": "brand",
+      "name": "brand",
+      "description": "Brand guidelines",
+      "status": "active",
+      "folder": { "slug": "design", "name": "Design" },
+      "version": null,
+      "hasPending": true,
+      "updatedAt": "2026-12-03T08:00:00.000Z",
+      "score": 0.42
+    }
+  ]
+}

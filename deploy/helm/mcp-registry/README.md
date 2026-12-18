@@ -4,7 +4,7 @@ The self-hosted MCP gateway on Kubernetes: one Deployment (one replica), its Ser
 
 ## Installation
 
-From 2.3.0 a Helm chart is published next to the image, as the OCI artifact `oci://ghcr.io/ai-pipes/charts/mcp-registry`; its version is the gateway's (`2.3.0` installs image `2.3.0`). The database is not part of it: bring Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension (the gateway runs `create extension vector` in its first migration, so the role needs the right to create it, or create it beforehand).
+A Helm chart is published next to the image (from 2.3.0), as the OCI artifact `oci://ghcr.io/ai-pipes/charts/mcp-registry`; its version is the gateway's (`3.0.0` installs image `3.0.0`). The database is not part of it: bring Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension. Give the gateway a database role that owns its database but is no superuser, and have a superuser run `create extension vector` in that database once, before the first install (the gateway's first migration then finds it).
 
 1. A Secret with the secrets key and the database password (and, for OIDC, the client secret; for the enterprise image, the licence key). The chart mounts it read-only at `/run/secrets/mcp-registry` and the gateway reads the files (`SECRETS_KEY_FILE`, `PGPASSWORD_FILE`, `OIDC_CLIENT_SECRET_FILE`, `LICENSE_KEY_FILE`); no secret goes into the pod's environment. Back the key up together with the database.
 
@@ -18,13 +18,16 @@ From 2.3.0 a Helm chart is published next to the image, as the OCI artifact `oci
 2. Install, with the address people use and the database URL **without** its password:
 
    ```sh
-   helm install mcp-registry oci://ghcr.io/ai-pipes/charts/mcp-registry --version 2.3.0 -n mcp \
+   helm install mcp-registry oci://ghcr.io/ai-pipes/charts/mcp-registry --version 3.0.0 -n mcp \
      --set publicUrl=https://mcp.example.com \
      --set database.url='postgres://mcp@postgres.db.svc:5432/mcp?sslmode=require' \
      --set existingSecret=mcp-registry-secrets \
      --set env.TRUST_PROXY=true \
-     --set ingress.enabled=true --set ingress.className=nginx --set 'ingress.hosts[0]=mcp.example.com'
+     --set ingress.enabled=true --set ingress.className=nginx --set 'ingress.hosts[0]=mcp.example.com' \
+     --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=12m'
    ```
+
+   The annotation lets ingress-nginx pass skill uploads: `/api/artifacts` takes request bodies of up to 11 MiB, and ingress-nginx refuses more than 1 MiB by default. Another ingress controller needs its own setting for a body of at least 12 MiB.
 
    `publicUrl`, `database.url` and `existingSecret` are required (the values schema refuses an install without them, a password in the URL, and secrets or the variables the chart sets in `env`). Every other setting of [Configuration](https://github.com/ai-pipes/mcp-registry/blob/main/CONFIGURATION.md#configuration) goes under `env` by its variable name; OIDC is `oidc.enabled`, `oidc.issuer`, `oidc.clientId` plus the Secret's key `oidc-client-secret`; the enterprise image (`image.repository=ghcr.io/ai-pipes/mcp-registry-ee`) gets its licence key with `license.enabled=true` plus the Secret's key `license-key` (`LICENSE_KEY` and `LICENSE_KEY_FILE` are refused in `env`). All values: [deploy/helm/mcp-registry/README.md](https://github.com/ai-pipes/mcp-registry/blob/main/deploy/helm/mcp-registry/README.md).
 
@@ -40,12 +43,12 @@ What the chart sets up:
 Check the chart's signature before installing (keyless cosign, as for [the image](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#verifying-the-image)):
 
 ```bash
-cosign verify ghcr.io/ai-pipes/charts/mcp-registry:2.3.0 \
+cosign verify ghcr.io/ai-pipes/charts/mcp-registry:3.0.0 \
   --certificate-identity-regexp '^https://github.com/ai-pipes/mcp-registry/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Upgrading is `helm upgrade` with the new `--version` after the backup of [Upgrading](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#upgrading) (`pg_dump` of your database and the Secret's `secrets-key`). Rotating `SECRETS_KEY` is not covered by the chart in 2.3.0: the old key (`SECRETS_KEY_OLD`) has no file form yet, and the chart passes no secret through the environment.
+Upgrading is `helm upgrade` with the new `--version` after the backup of [Upgrading](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#upgrading) (`pg_dump` of your database and the Secret's `secrets-key`). Rotating `SECRETS_KEY` is not covered by the chart: the old key (`SECRETS_KEY_OLD`) has no file form yet, and the chart passes no secret through the environment.
 
 ```sh
 helm install mcp-registry oci://ghcr.io/ai-pipes/charts/mcp-registry --version <version> -n mcp \

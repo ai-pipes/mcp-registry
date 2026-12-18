@@ -1,5 +1,8 @@
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GO_ARCH_LINT := github.com/fe3dback/go-arch-lint@v1.19.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+# zizmor 1.33.1, the static analysis of the GitHub workflows, by digest.
+ZIZMOR := ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 GOFUMPT := mvdan.cc/gofumpt@v0.12.0
 # The version of the gateway: the root VERSION file, the only source (no Node needed).
 VERSION := $(strip $(shell cat VERSION 2>/dev/null))
@@ -9,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee print-go-arch-lint print-golangci-lint
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -20,6 +23,15 @@ go-lint-new:
 go-fmt-check:
 	@out="$$(go run $(GOFUMPT) -l .)"; \
 	if [ -n "$$out" ]; then echo "gofumpt: needs formatting:"; echo "$$out"; exit 1; fi
+
+# Known vulnerabilities the code can reach, in the Go standard library and the modules. Needs the
+# network (vuln.go.dev), so it is not part of go-verify.
+go-vuln:
+	go run $(GOVULNCHECK) ./...
+
+# The workflows and dependabot.yml (injection, leaked credentials, unpinned actions, caches).
+workflow-audit:
+	docker run --rm -v "$(CURDIR)/.github:/repo/.github:ro" $(ZIZMOR) --offline /repo/.github
 
 go-arch-lint:
 	go run $(GO_ARCH_LINT) check
@@ -40,17 +52,21 @@ print-golangci-lint:
 # and run by go-test-int, which go-verify includes.
 # The coverage gate: domain and app of every module cover at least 90 % of their statements, per
 # package, measured by the unit tests alone (no build tags, no Docker; integration tests do not
-# count); the enterprise edition's modules (ee/modules/*, GatedEEModules) likewise.
+# count); the enterprise edition's modules (ee/modules/*, GatedEEModules) likewise; every package of
+# the client CLI (cmd/skills-registry/internal/*, GatedCLIPackages) at least 85 %.
 # internal/archtest/cmd/covergate lists the expected packages itself and fails for a
 # missing or empty one. The unit tests run with coverage here, which go test ./... cannot reuse
 # (different flags, different cache entry): about 7 s.
 go-cover:
-	@profile="$$(mktemp)"; trap 'rm -f "$$profile"' EXIT; \
-	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(wildcard ee/modules/*/domain ee/modules/*/app)) >/dev/null || { echo "go-cover: unit tests failed (run go test ./internal/modules/...)"; exit 1; }; \
+	@profile="$$(mktemp)"; trap 'rm -f "$$profile" "$$profile.log"' EXIT; \
+	go test -count=1 -coverprofile="$$profile" ./internal/modules/*/domain ./internal/modules/*/app $(addprefix ./,$(wildcard ee/modules/*/domain ee/modules/*/app)) ./cmd/skills-registry/internal/... >"$$profile.log" 2>&1 || { grep -vE '^ok |no test files' "$$profile.log"; echo "go-cover: unit tests failed (run go test ./internal/modules/... ./cmd/skills-registry/...)"; exit 1; }; \
 	go run ./internal/archtest/cmd/covergate -profile "$$profile" -root .
 
 go-verify: go-lint go-arch-lint go-cover
 	go vet ./...
+	# The client CLI is shipped for Windows and macOS too: vet it for both.
+	GOOS=windows GOARCH=amd64 go vet ./cmd/skills-registry/...
+	GOOS=darwin GOARCH=arm64 go vet ./cmd/skills-registry/...
 	go vet -tags integration ./...
 	go vet -tags compat ./...
 	go vet -tags "compat selfcheck" ./compat/selfcheck/
@@ -64,7 +80,7 @@ go-verify: go-lint go-arch-lint go-cover
 	go test -tags compat -count=1 -run '^(TestUpstreamDualEraAnswersDiscoverAndInitialize|TestUpstreamModernOnlyRefusesInitialize|TestUpstreamLegacyOnlyRefusesTheModernEra|TestUpstreamSetRawResultAnswersByteForByte|TestUpstreamAnnouncesListChangedOnlyWhenAsked|TestUpstreamServesChangeStreams|TestUpstreamScriptResultsAnswersInOrderAndRecordsParams|TestUpstreamSetMethodResultAnswersTaskRequests)$$' ./compat/fakes/
 	# The smoke tools of scripts/smoke.sh, the egress trap and the self-check proxy (compat/cmd): every test there is Docker-free.
 	go test -tags compat -count=1 ./compat/cmd/...
-	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestBothImagesAreTestedBeforePublishing|TestCopiesWholeContextSeesOnlyTheContextAsASource|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestGitHubReleaseOnlyWritesContents|TestHelmChartGuardRefusesBrokenCopies|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestOnlyPublishPushesTheChart|TestPinProblemsCatchesAStalePin|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseNotesTakeTheChangelogSection|TestReleaseVersionCheckFollowsTheChart|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheChartFollowsVERSION|TestTheChartPassesSecretsOnlyAsFiles|TestTheChartProbesTheRightPaths|TestTheChartRequiresPublicURLAndExistingSecret|TestTheChartRollsOutWithoutDowntime|TestTheChartRunsReadOnlyAsUser1000|TestTheCoreImageHasNoEE|TestTheEEImageIsLabelledCommercial|TestTheImageIsLabelledWithTheMITLicence|TestTheInstallCommandsPinTheRelease|TestTheWorkflowsInstallThePinnedHelm|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
+	go test -tags compat -count=1 -run '^(TestAuditPagingProblem|TestBothImagesAreTestedBeforePublishing|TestCopiesWholeContextSeesOnlyTheContextAsASource|TestCreateServerSyncFailureProblem|TestEveryLegScansTheImage|TestEveryWorkflowActionIsPinnedBySHA|TestGitHubReleaseOnlyWritesContents|TestHelmChartGuardRefusesBrokenCopies|TestMCPReaderIsLenient|TestOnlyPublishMayMintAnOIDCToken|TestOnlyPublishPushesTheChart|TestOnlyTheHighestReleaseMovesTheTags|TestPinProblemsCatchesAQuickStartImageOfAnotherMajor|TestPinProblemsCatchesAStalePin|TestPublishSignsAndAttestsTheListDigest|TestReleaseManifestCheckExitCodes|TestReleaseNotesTakeTheChangelogSection|TestReleaseTagsMoveOnlyForward|TestReleaseVersionCheckFollowsTheChart|TestReleaseWorkflowGuardRefusesBrokenCopies|TestReleaseWorkflowKeepsThePublishingPrivilegeAndNativeBuilds|TestTheCLIBinariesAreAttested|TestTheChartFollowsVERSION|TestTheChartPassesSecretsOnlyAsFiles|TestTheChartProbesTheRightPaths|TestTheChartRequiresPublicURLAndExistingSecret|TestTheChartRollsOutWithoutDowntime|TestTheChartRunsReadOnlyAsUser1000|TestTheCoreImageHasNoEE|TestTheEEImageIsLabelledCommercial|TestTheImageIsLabelledWithTheMITLicence|TestTheInstallCommandsPinTheRelease|TestTheWorkflowsInstallThePinnedHelm|TestRetryAfterProblem|TestSearchReadyProblem|TestUpgradeSourceIsTheReference)$$' ./compat/
 	go test ./...
 	$(MAKE) go-test-int
 
@@ -238,6 +254,19 @@ helm-smoke:
 
 go-build: check-version
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/mcp-registry ./cmd/mcp-registry
+
+# The client CLI (cmd/skills-registry): a static binary for the host, bin/skills-registry, which
+# reports VERSION (skills-registry --version).
+go-build-cli: check-version
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/skills-registry ./cmd/skills-registry
+
+# The client CLI's release assets in dist/cli/ (scripts/cli-dist.sh): a static binary per platform
+# (skills-registry-<os>-<arch>[.exe] for linux, darwin and windows on amd64 and arm64), NOTICES (a
+# copy of third_party/cli/NOTICES) and SHA256SUMS. The release workflow's cli job attaches them to
+# the GitHub Release.
+cli-dist: check-version
+	rm -rf dist/cli
+	bash scripts/cli-dist.sh
 
 # The enterprise edition's binary (cmd/mcp-registry-ee: the core with ee/), without the local
 # embedder like go-build. Not shipped as an image yet.

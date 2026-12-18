@@ -37,6 +37,7 @@ func (m *fakeMetrics) UpstreamError(server, kind string) { m.add("upstream " + s
 func (m *fakeMetrics) LimiterHit(limiter string)         { m.add("limiter " + limiter) }
 func (m *fakeMetrics) CallLogWriteFailed()               { m.add("log_failed") }
 func (m *fakeMetrics) LeaseHeld(string, bool)            {}
+func (m *fakeMetrics) EmbedWait(string, time.Duration)   {}
 
 func (m *fakeMetrics) got() []string {
 	m.mu.Lock()

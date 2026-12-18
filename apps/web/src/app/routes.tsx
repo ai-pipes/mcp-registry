@@ -5,15 +5,27 @@ import { LinkLogin } from '@/auth/LinkLogin.tsx';
 import { CatalogPage } from '@/catalog/CatalogPage.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
+import { FolderPage } from '@/admin/folders/FolderPage.tsx';
+import { BaselinesPage } from '@/admin/baselines/BaselinesPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
+import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
+import { DiffPage } from '@/artifacts/DiffPage.tsx';
+import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
+import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
+import { ReviewPage } from '@/reviews/ReviewPage.tsx';
+import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
+import { FoldersPage } from '@/folders/FoldersPage.tsx';
+import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
+import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
+import { SubagentEditorPage } from '@/subagents/SubagentEditorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { strings } from '@/strings.ts';
 import { Layout } from './Layout.tsx';
@@ -44,6 +56,22 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <Navigate to="/catalog" replace /> },
               { path: 'catalog', element: <CatalogPage /> },
+              { path: 'skills', element: <ArtifactListPage kind="skill" /> },
+              { path: 'skills/new', element: <EditorPage /> },
+              { path: 'skills/:slug', element: <ArtifactPage kind="skill" /> },
+              { path: 'skills/:slug/edit', element: <EditorPage /> },
+              { path: 'skills/:slug/history', element: <HistoryPage kind="skill" /> },
+              { path: 'skills/:slug/diff', element: <DiffPage kind="skill" /> },
+              { path: 'subagents', element: <ArtifactListPage kind="subagent" /> },
+              { path: 'subagents/new', element: <SubagentEditorPage /> },
+              { path: 'subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+              { path: 'subagents/:slug/edit', element: <SubagentEditorPage /> },
+              { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
+              { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
+              { path: 'folders', element: <FoldersPage /> },
+              { path: 'my-skills', element: <MySkillsPage /> },
+              { path: 'reviews', element: <ReviewsPage /> },
+              { path: 'reviews/:kind/:slug', element: <ReviewPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'tokens', element: <TokensPage /> },
               {
@@ -55,12 +83,15 @@ export const routes: RouteObject[] = [
                 ),
                 children: [
                   { index: true, element: <Navigate to="/admin/servers" replace /> },
+                  { path: 'folders/new', element: <FolderPage /> },
+                  { path: 'folders/:slug', element: <FolderPage /> },
                   { path: 'servers', element: <ServersPage /> },
                   { path: 'servers/new', element: <ServerPage /> },
                   { path: 'servers/:slug', element: <ServerPage /> },
                   { path: 'users', element: <UsersPage /> },
                   { path: 'service-accounts/:id', element: <ServiceAccountPage /> },
                   { path: 'groups', element: <GroupsPage /> },
+                  { path: 'baselines', element: <BaselinesPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
                 ],

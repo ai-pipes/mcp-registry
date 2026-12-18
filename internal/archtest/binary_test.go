@@ -1,25 +1,37 @@
 package archtest
 
 import (
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// TestNoBinaryLinksTestSupport pins that the server binaries never depend on test-support
-// packages (the test identity provider, the Postgres test helper): once the identity module is
-// wired into cmd/..., an import of one from non-test code would ship it.
+// TestNoBinaryLinksTestSupport pins that the binaries never depend on test-support packages (the
+// test identity provider, the Postgres test helper, the contract checker, the client CLI's fakes):
+// an import of one from non-test code would ship it. It judges the main packages under cmd/ (a
+// new binary is covered by itself), not every package there: the CLI's test support lives under
+// cmd/ too.
 func TestNoBinaryLinksTestSupport(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "./cmd/...")
-	cmd.Dir = repoRoot
-	out, err := cmd.Output()
+	list := exec.Command("go", "list", "-f", "{{if eq .Name \"main\"}}{{.ImportPath}}{{end}}", "./cmd/...")
+	list.Dir = repoRoot
+	out, err := list.Output()
 	if err != nil {
-		t.Fatalf("go list -deps ./cmd/...: %v", err)
+		t.Fatalf("go list ./cmd/...: %v", err)
+	}
+	mains := strings.Fields(string(out))
+	cmd := exec.Command("go", append([]string{"list", "-deps"}, mains...)...)
+	cmd.Dir = repoRoot
+	out, err = cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps %v: %v", mains, err)
 	}
 	deps := strings.Fields(string(out))
-	if !slices.ContainsFunc(deps, func(d string) bool { return strings.HasSuffix(d, "/cmd/mcp-registry") }) {
-		t.Fatal("go list did not report cmd/mcp-registry: the check would pass vacuously")
+	for _, want := range []string{"/cmd/mcp-registry", "/cmd/skills-registry/internal/cli"} {
+		if !slices.ContainsFunc(deps, func(d string) bool { return strings.HasSuffix(d, want) }) {
+			t.Fatalf("go list did not report %s: the check would pass vacuously", want)
+		}
 	}
 	if bad := testSupportDeps(deps); len(bad) != 0 {
 		t.Fatalf("a binary under cmd/ depends on test-support packages: %v", bad)
@@ -32,9 +44,11 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 		"fmt", "github.com/ai-pipes/mcp-registry/internal/kernel",
 		"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra/oidctest",
 		"github.com/ai-pipes/mcp-registry/internal/platform/pgtest",
+		"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest",
+		"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/clitest",
 	}
-	if bad := testSupportDeps(deps); len(bad) != 2 {
-		t.Fatalf("found %v, want both test-support packages", bad)
+	if bad := testSupportDeps(deps); len(bad) != 4 {
+		t.Fatalf("found %v, want the four test-support packages", bad)
 	}
 	if bad := testSupportDeps(deps[:2]); len(bad) != 0 {
 		t.Fatalf("found %v in a clean list", bad)
@@ -44,8 +58,10 @@ func TestTestSupportDepsFindsThem(t *testing.T) {
 func testSupportDeps(deps []string) []string {
 	var bad []string
 	for _, d := range deps {
-		if strings.HasSuffix(d, "/oidctest") || strings.HasSuffix(d, "/pgtest") {
-			bad = append(bad, d)
+		for _, suffix := range []string{"/oidctest", "/pgtest", "/schematest", "/clitest"} {
+			if strings.HasSuffix(d, suffix) {
+				bad = append(bad, d)
+			}
 		}
 	}
 	return bad
@@ -103,6 +119,66 @@ func eeDeps(deps []string) []string {
 	var bad []string
 	for _, d := range deps {
 		if strings.HasPrefix(d, "github.com/ai-pipes/mcp-registry/ee/") {
+			bad = append(bad, d)
+		}
+	}
+	return bad
+}
+
+// TestCLIBinaryLinksNoServer: the client CLI (cmd/skills-registry) links nothing of the server or
+// the enterprise edition, whatever its imports go through (cli-no-server is the lint's view of the
+// same rule; the lint cannot forbid internal/kernel, a common component, so this test is what
+// catches it).
+// It is judged for the host and for Windows and macOS, which the CLI is shipped for too (a file
+// with a build constraint could import something only there).
+func TestCLIBinaryLinksNoServer(t *testing.T) {
+	for _, goos := range []string{"", "windows", "darwin"} {
+		t.Run("GOOS="+goos, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-deps", "./cmd/skills-registry")
+			cmd.Dir = repoRoot
+			if goos != "" {
+				cmd.Env = append(os.Environ(), "GOOS="+goos)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("go list -deps ./cmd/skills-registry: %v", err)
+			}
+			deps := strings.Fields(string(out))
+			if !slices.Contains(deps, "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli") {
+				t.Fatal("go list did not report cmd/skills-registry/internal/cli: the check would pass vacuously")
+			}
+			if goos == "windows" && !slices.Contains(deps, "golang.org/x/sys/windows") {
+				t.Fatal("go list did not report golang.org/x/sys/windows: GOOS was not applied")
+			}
+			if bad := serverDeps(deps); len(bad) != 0 {
+				t.Fatalf("the client CLI links the server: %v", bad)
+			}
+		})
+	}
+}
+
+// TestServerDepsFindsThem is the failing fixture of that rule: a dependency list that has server
+// and enterprise packages.
+func TestServerDepsFindsThem(t *testing.T) {
+	deps := []string{
+		"fmt", "github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/cli",
+		"github.com/ai-pipes/mcp-registry/internal/kernel",
+		"github.com/ai-pipes/mcp-registry/ee/platform/eeapp",
+		"github.com/someone/else/internal/thing", // another module's internal is not ours
+	}
+	if bad := serverDeps(deps); len(bad) != 2 {
+		t.Fatalf("found %v, want the kernel and the ee package", bad)
+	}
+	if bad := serverDeps(deps[:2]); len(bad) != 0 {
+		t.Fatalf("found %v in a clean list", bad)
+	}
+}
+
+// serverDeps returns the packages of this module's internal/ and ee/ trees in a dependency list.
+func serverDeps(deps []string) []string {
+	var bad []string
+	for _, d := range deps {
+		if strings.HasPrefix(d, "github.com/ai-pipes/mcp-registry/internal/") || strings.HasPrefix(d, "github.com/ai-pipes/mcp-registry/ee/") {
 			bad = append(bad, d)
 		}
 	}

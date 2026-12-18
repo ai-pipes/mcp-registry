@@ -182,6 +182,34 @@ type adminToolDTO struct {
 	InputSchema  json.RawMessage `json:"inputSchema"`
 	OutputSchema json.RawMessage `json:"outputSchema"`
 	Hidden       bool            `json:"hidden"`
+	// Checks is what the content checks found; absent when they found nothing.
+	Checks *checksDTO `json:"checks,omitempty"`
+}
+
+// checksDTO is the contract's ContentChecks: path is the tool's field, line is always null.
+type checksDTO struct {
+	High     int          `json:"high"`
+	Warnings int          `json:"warnings"`
+	Findings []findingDTO `json:"findings"`
+}
+
+type findingDTO struct {
+	Rule        string `json:"rule"`
+	Severity    string `json:"severity"`
+	Path        string `json:"path"`
+	Line        *int   `json:"line"`
+	Description string `json:"description"`
+}
+
+func toChecksDTO(c domain.ToolChecks) *checksDTO {
+	if !c.Found() {
+		return nil
+	}
+	d := &checksDTO{High: c.High, Warnings: c.Warnings, Findings: make([]findingDTO, 0, len(c.Findings))}
+	for _, f := range c.Findings {
+		d.Findings = append(d.Findings, findingDTO{Rule: f.Rule, Severity: f.Severity, Path: f.Field, Description: f.Description})
+	}
+	return d
 }
 
 func toAdminToolDTOs(tools []app.ToolView) []adminToolDTO {
@@ -190,6 +218,7 @@ func toAdminToolDTOs(tools []app.ToolView) []adminToolDTO {
 		d := adminToolDTO{
 			Ref: t.Ref, Title: t.Title, Description: t.Description, Annotations: toAnnotationsDTO(t.Annotations),
 			Name: t.Name, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema, Hidden: t.Hidden,
+			Checks: toChecksDTO(t.Checks),
 		}
 		if len(d.InputSchema) == 0 {
 			d.InputSchema = json.RawMessage(`{}`)

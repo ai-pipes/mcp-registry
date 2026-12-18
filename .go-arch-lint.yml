@@ -14,9 +14,10 @@
 #                           other modules
 #   no-inward-infra         domain and app never import infra, http or platform
 #   deps-only-in-infra      pgx, go-oidc and x/oauth2 only in infra (and platform); the MCP SDK also
-#                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform); the local embedder's
+#                           in http; the JSON Schema library only in gateway/infra (and platform); x/term only in the composition (platform) and the client CLI (cmd-cli); the local embedder's
 #                           libraries (onnx, daulet-tokenizers, x-text) only in search/infra (and
-#                           platform), not in another module's infra
+#                           platform), not in another module's infra; the YAML library (frontmatter)
+#                           only in artifacts/infra (and platform) and the client CLI (cmd-cli)
 #   modules-via-index       another module is imported only by its root package; a module's http
 #                           layer may also import its OWN root (the session guards, the principal),
 #                           which does not make a cycle: a root never imports its http or infra
@@ -29,8 +30,9 @@
 #                           imports the package it tests; this opens no other layer
 #
 #   netguard-leaf           platform-netguard (internal/platform/netguard, the address check of
-#                           UPSTREAM_DENY_PRIVATE) is a leaf the infra layers and the upstream client
-#                           may import; domain, app, http and module roots never; it imports nothing
+#                           UPSTREAM_DENY_PRIVATE) is a leaf the infra layers of the modules that list it
+#                           (catalog, connections, search, gateway, identity, ee-scim; not
+#                           artifacts-infra) and the upstream client may import; domain, app, http and module roots never; it imports nothing
 #                           of the project but itself (kernel, as a common component, is allowed)
 #
 #   auditlog-leaf           platform-auditlog (internal/platform/auditlog, auditlog.Append: audit records
@@ -50,6 +52,12 @@
 #                           linked binary: internal/archtest TestCoreBinaryLinksNoEE
 #   ee modules              ee/modules/<m>/{domain,app,infra,http} and its root follow the core's
 #                           layer rules (components ee-<m>-*, one set per module, as the core's)
+#
+#   cli-no-server           the client CLI (cmd/skills-registry, component cmd-cli) depends on nothing
+#                           of internal/** or ee/** (it talks to the server over REST); it may use
+#                           the vendors yaml and x-term. go-arch-lint checks the imports (kernel, a
+#                           common component, is caught on the linked binary by internal/archtest
+#                           TestCLIBinaryLinksNoServer)
 #
 #   upstream-client-injected  the upstream MCP client (internal/platform/upstream) is its own component
 #                           that no module layer may import: the composition injects it as the
@@ -104,8 +112,8 @@ vendors:
     in:
       - golang.org/x/text
       - golang.org/x/text/**
-  # Terminal handling (reading a secret without echo): the composition only (platform has
-  # anyVendorDeps); no module layer lists it under canUse, infra included.
+  # Terminal handling (reading a secret without echo): the composition (platform has
+  # anyVendorDeps) and the client CLI (cmd-cli); no module layer lists it under canUse, infra included.
   x-term:
     in:
       - golang.org/x/term
@@ -119,6 +127,9 @@ vendors:
     in:
       - github.com/santhosh-tekuri/jsonschema/v6
       - github.com/santhosh-tekuri/jsonschema/v6/**
+  # The YAML library that decodes frontmatter: artifacts-infra and the client CLI (cmd-cli).
+  yaml:
+    in: go.yaml.in/yaml/v3
   testcontainers:
     in: github.com/testcontainers/**
   # The Prometheus client (and its own modules): platform-metrics only. depguard holds the
@@ -136,6 +147,9 @@ components:
   # The enterprise binary (cmd/mcp-registry-ee): the entry program with the edition of ee/platform.
   cmd-ee:
     in: cmd/mcp-registry-ee/**
+  # The client CLI (cmd/skills-registry): nothing of the server or the edition (cli-no-server).
+  cmd-cli:
+    in: cmd/skills-registry/**
   # The enterprise edition (ee/, its own licence). ee-platform is its composition (the edition,
   # the licence check): it may depend on the core and on the edition's modules; nothing of the core
   # depends on ee/** (core-imports-ee). ee-migrations is the edition's migration set.
@@ -236,6 +250,16 @@ components:
     in: internal/modules/catalog/infra/**
   catalog-http:
     in: internal/modules/catalog/http/**
+  artifacts-root:
+    in: internal/modules/artifacts
+  artifacts-domain:
+    in: internal/modules/artifacts/domain/**
+  artifacts-app:
+    in: internal/modules/artifacts/app/**
+  artifacts-infra:
+    in: internal/modules/artifacts/infra/**
+  artifacts-http:
+    in: internal/modules/artifacts/http/**
   connections-root:
     in: internal/modules/connections
   connections-domain:
@@ -287,6 +311,12 @@ deps:
       - platform-migrate
       - platform-pgtest
     anyVendorDeps: true
+  cmd-cli:
+    mayDependOn:
+      - cmd-cli
+    canUse:
+      - yaml
+      - x-term
   ee-platform:
     anyProjectDeps: true
     anyVendorDeps: true
@@ -331,6 +361,11 @@ deps:
       - gateway-app
       - gateway-infra
       - gateway-http
+      - artifacts-root
+      - artifacts-domain
+      - artifacts-app
+      - artifacts-infra
+      - artifacts-http
     anyVendorDeps: true
   # Leaves import kernel (a common component) and the leaves named here, nothing of modules/** and
   # nothing of the composition. The vendors are the ones the code uses today.
@@ -498,6 +533,43 @@ deps:
       - platform-logging
     canUse:
       - mcp-sdk
+  artifacts-root:
+    mayDependOn:
+      - artifacts-root
+      - artifacts-domain
+      - artifacts-app
+  artifacts-domain:
+    mayDependOn:
+      - artifacts-domain
+  artifacts-app:
+    mayDependOn:
+      - artifacts-app
+      - artifacts-domain
+      - identity-root
+  artifacts-infra:
+    mayDependOn:
+      - artifacts-infra
+      - artifacts-domain
+      - artifacts-app
+      - identity-root
+      - platform-outbox
+      - platform-auditlog
+      - platform-db
+      - platform-pgtest
+    canUse:
+      - pgx
+      - yaml
+  # The REST routes of the artifacts module: never gateway/** (the MCP extension contract is met
+  # structurally) nor search/** (search is reached through the artifacts root); no vendor.
+  artifacts-http:
+    mayDependOn:
+      - artifacts-http
+      - artifacts-root
+      - artifacts-app
+      - artifacts-domain
+      - identity-root
+      - platform-httpx
+      - platform-logging
   connections-root:
     mayDependOn:
       - connections-root
@@ -554,6 +626,7 @@ deps:
       - search-root
       - search-domain
       - search-app
+      - artifacts-root
       - platform-httpx
   search-domain:
     mayDependOn:
@@ -566,6 +639,7 @@ deps:
       - catalog-root
       - connections-root
       - gateway-root
+      - artifacts-root
   search-infra:
     mayDependOn:
       - search-infra

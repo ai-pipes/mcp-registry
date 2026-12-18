@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "folder": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+    },
+    "message": {
+      "maxLength": 2000,
+      "type": "string"
+    },
+    "slug": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+    },
+    "sourceCommit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "sourceHost": {
+      "type": "string"
+    },
+    "sourcePath": {
+      "type": "string"
+    },
+    "sourceRef": {
+      "maxLength": 255,
+      "minLength": 1,
+      "type": "string"
+    },
+    "sourceRepo": {
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "slug"
+  ],
+  "type": "object"
+}

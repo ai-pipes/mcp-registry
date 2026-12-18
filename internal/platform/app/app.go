@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,11 @@ const (
 	callsGrace = 5 * time.Second
 	// shutdownLimit is the overall limit of a shutdown (SHUTDOWN_TIMEOUT_MS in v1.0.1:apps/server/src/platform/main.ts).
 	shutdownLimit = 10 * time.Second
-	// restBodyLimit caps request bodies of everything except /mcp.
+	// restBodyLimit caps request bodies of everything except /mcp and the upload prefixes.
 	restBodyLimit = 1 << 20
+	// artifactUploadLimit caps request bodies under Module.UploadPrefixes: an artifact's 10 MiB of
+	// files and 1 MiB of multipart framing (TypeScript's UPLOAD_BODY_LIMITS.skill).
+	artifactUploadLimit = 11 << 20
 	// The TypeScript server sets neither; a Go server without them is open to slow clients. There
 	// is no read or write timeout: /mcp carries large bodies and long responses. The idle timeout
 	// is above the 60 s of the common load balancers (AWS ALB, nginx's keepalive_timeout): a
@@ -96,13 +100,16 @@ func signalName(ctx context.Context) string {
 }
 
 // handler assembles the HTTP handler: request id and access log, security headers, body limit
-// (1 MiB, and MCP_MAX_BODY_BYTES for /mcp), client address, CSRF; then the probes (/healthz,
+// (1 MiB, MCP_MAX_BODY_BYTES for /mcp and artifactUploadLimit under the upload prefixes), client
+// address, CSRF (with the token prefixes' exemption); then the probes (/healthz,
 // /readyz, /livez), the modules' routes (with their prefix middleware), the static files, the SPA
 // shell and the not-found answer, in that order. A path under /api, /mcp or a probe never reaches
 // the shell, nor one under /oauth or /.well-known while MCP_OAUTH is on. pool may be nil (then /healthz and /readyz answer 503); draining reports that the
-// shutdown has begun (/readyz answers 503 from then on), nil is never draining. reserved are the
-// modules' own paths (Module.Reserved) kept from the shell like /oauth.
-func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining func() bool, reserved ...string) http.Handler {
+// shutdown has begun (/readyz answers 503 from then on), nil is never draining. paths are the
+// merged modules' path lists: the reserved paths (Module.Reserved) are kept from the shell like
+// /oauth, the token prefixes go to httpx.CSRF and the upload prefixes get the upload cap.
+func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining func() bool, paths modulePaths) http.Handler {
+	reserved := paths.reserved
 	probes := map[string]http.Handler{
 		"/healthz": httpx.Healthz(pool),
 		"/readyz":  httpx.Readyz(pool, draining),
@@ -125,10 +132,16 @@ func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot
 	return httpx.Chain(mux,
 		httpx.RequestID(logger),
 		httpx.SecurityHeaders(),
-		bodyLimits(int64(cfg.MCPMaxBodyBytes)),
+		bodyLimits(int64(cfg.MCPMaxBodyBytes), paths.uploadPrefixes),
 		httpx.ClientIP(cfg.TrustProxy, cfg.TrustProxyHops),
-		httpx.CSRF(cfg.PublicURL),
+		httpx.CSRF(cfg.PublicURL, paths.tokenPrefixes...),
 	)
+}
+
+// modulePaths are the path lists of the merged modules the chain needs: Module.Reserved,
+// Module.TokenPrefixes and Module.UploadPrefixes.
+type modulePaths struct {
+	reserved, tokenPrefixes, uploadPrefixes []string
 }
 
 // newHTTPServer is the main listener's server: the header and idle timeouts, Node's header limit,
@@ -179,20 +192,46 @@ func isMCP(path string) bool { return path == "/mcp" || strings.HasPrefix(path, 
 
 // bodyLimits caps request bodies: mcpMax (MCP_MAX_BODY_BYTES, httpx.LargeBodyLimit: a longer read
 // deadline, and a body without a declared length is cut while the handler reads it, so the guards
-// of /mcp answer before it is read) for /mcp and /mcp/..., the 1 MiB default with a read deadline
-// for everything else.
-func bodyLimits(mcpMax int64) httpx.Middleware {
+// of /mcp answer before it is read) for /mcp and /mcp/..., artifactUploadLimit (also
+// httpx.LargeBodyLimit) at or under one of uploadPrefixes, the 1 MiB default with a read deadline
+// for everything else. The limiter runs before routing, so an upload prefix covers every route
+// under it (the router's whole-segment patterns cannot name the upload routes alone). A prefix
+// that is not a clean absolute path, or is "/", panics at construction (as httpx.CSRF's).
+func bodyLimits(mcpMax int64, uploadPrefixes []string) httpx.Middleware {
+	for _, p := range uploadPrefixes {
+		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/" {
+			panic("bodyLimits: invalid upload prefix " + strconv.Quote(p))
+		}
+	}
 	return func(next http.Handler) http.Handler {
 		rest, mcp := httpx.BodyLimit(restBodyLimit)(next), httpx.LargeBodyLimit(mcpMax)(next)
+		upload := httpx.LargeBodyLimit(artifactUploadLimit)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isMCP(r.URL.Path) {
+			switch {
+			case isMCP(r.URL.Path):
 				mcp.ServeHTTP(w, r)
-				return
+			case isUpload(r, uploadPrefixes):
+				upload.ServeHTTP(w, r)
+			default:
+				rest.ServeHTTP(w, r)
 			}
-			rest.ServeHTTP(w, r)
 		})
 	}
 }
+
+// isUpload reports whether r is at or under one of prefixes both decoded and as sent (each
+// cleaned), so a dot segment or an encoded slash cannot take the larger cap to another route.
+func isUpload(r *http.Request, prefixes []string) bool {
+	decoded, sent := path.Clean("/"+r.URL.Path), path.Clean("/"+r.URL.EscapedPath())
+	for _, p := range prefixes {
+		if underPath(decoded, p) && underPath(sent, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func underPath(p, prefix string) bool { return p == prefix || strings.HasPrefix(p, prefix+"/") }
 
 func webRootOf(o Options) string {
 	if o.WebRoot == "" {

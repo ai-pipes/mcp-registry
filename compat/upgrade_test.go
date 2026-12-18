@@ -28,13 +28,14 @@ package compat_test
 //     shared secret, the member's token, the stored OAuth access token), and an access token that is
 //     about to expire is refreshed with the STORED refresh token;
 //   - search returns the same refs with the same scores, and search.documents is byte for byte the
-//     same (a digest of every row, the embedding included): nothing was reindexed;
+//     same (a digest of the 2.x columns of every row, the embedding included; 0027_search_sources.sql
+//     adds columns the reference does not have): nothing was reindexed;
 //   - the call log, the quota counters and the audit rows of before are unchanged (a digest of every
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
 //     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-6: the
-//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql and 0025_upstream_list_changed.sql, are added, nothing else),
+//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql and 0029_search_gin_pending.sql, are added, nothing else),
 //     and the old image's tokens keep working
 //     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
 //     nothing else);
@@ -63,7 +64,7 @@ import (
 
 // upgradeSnapshot is what is recorded before the swap and compared after it.
 type upgradeSnapshot struct {
-	docs       map[string]string // search.documents: ref -> digest of the whole row (embedding included)
+	docs       map[string]string // search.documents: ref -> digest of the 2.x columns of the row (embedding included)
 	calls      map[string]string // gateway.calls: id -> digest of the row
 	audit      map[string]string // platform.audit_log: id -> digest of the row
 	auditMax   int64
@@ -99,7 +100,7 @@ var upgradeQueries = []string{"create an issue", "search tickets by text", "echo
 func upgradeTake(t *testing.T, s *harness.Stack, token string) upgradeSnapshot {
 	t.Helper()
 	snap := upgradeSnapshot{hits: map[string][]catalogHit{}}
-	snap.docs = upgradeDigests(t, s, `select ref, md5(d::text) from search.documents d`)
+	snap.docs = upgradeDigests(t, s, `select ref, md5(row(d.ref, d.server, d.title, d.description, d.body, d.tsv, d.embedding, d.embed_failed_at, d.updated_at)::text) from search.documents d`)
 	snap.calls = upgradeDigests(t, s, `select id::text, md5(c::text) from gateway.calls c`)
 	snap.audit = upgradeDigests(t, s, `select id::text, md5(a::text) from platform.audit_log a`)
 	if err := s.DB.QueryRow(t.Context(), `select coalesce(max(id), 0) from platform.audit_log`).Scan(&snap.auditMax); err != nil {
@@ -316,7 +317,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	t.Run("the token works and the person sees their connections", func(t *testing.T) {
 		sess := led.session(member.token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the old token's session: %v", names)
 		}
 		listed := catalogListServers(t, sess)
@@ -430,7 +431,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		token := strings.SplitN(out.Stdout, "\n", 2)[0]
 		led.note(token)
 		sess := led.session(token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the new token: %v", names)
 		}
 		up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})

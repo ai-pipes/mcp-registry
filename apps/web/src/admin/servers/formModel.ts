@@ -6,6 +6,12 @@ import {
 } from '@mcp/contracts';
 import type { ZodIssue } from 'zod';
 import { strings } from '@/strings.ts';
+import {
+  accessFieldOf,
+  accessInputOf,
+  accessValueOf,
+  type AccessValue,
+} from '../access/accessModel.ts';
 
 export type AuthKind = AuthInput['kind'];
 
@@ -83,6 +89,7 @@ const DEFAULT_HEADER = { header: 'Authorization', template: 'Bearer {secret}' };
 
 export function initialState(server?: ServerView): FormState {
   const a = server?.auth;
+  const access = accessValueOf(server?.access);
   const oauth = a?.kind === 'oauth_user' ? a.oauth : undefined;
   return {
     slug: server?.slug ?? '',
@@ -102,10 +109,10 @@ export function initialState(server?: ServerView): FormState {
       value,
     })),
     secret: '',
-    accessKind: server?.access.kind ?? 'all',
-    groups: server?.access.kind === 'groups' ? [...server.access.groups] : [],
-    groupsDraft: '',
-    users: server?.access.kind === 'groups' ? [...(server.access.users ?? [])] : [],
+    accessKind: access.kind,
+    groups: access.groups,
+    groupsDraft: access.groupsDraft,
+    users: access.users,
     timeoutMs: String(server?.timeoutMs ?? 120_000),
     dailyLimit: server?.dailyLimit === null || !server ? '' : String(server.dailyLimit),
   };
@@ -136,16 +143,14 @@ export function secretResetReason(
 
 const words = (s: string) => s.split(/[\s,]+/).filter((w) => w !== '');
 
-/** The groups picked plus the one still typed, without repeats. */
-function groupsOf(f: FormState): string[] {
-  const draft = f.groupsDraft.trim();
-  return draft === '' || f.groups.includes(draft) ? f.groups : [...f.groups, draft];
+/** The form's access fields as the shared `AccessFieldset` edits them. */
+export function accessOf(f: FormState): AccessValue {
+  return { kind: f.accessKind, groups: f.groups, groupsDraft: f.groupsDraft, users: f.users };
 }
 
-function accessOf(f: FormState): unknown {
-  if (f.accessKind === 'all') return { kind: 'all' };
-  // `users` only when someone is named: a server without people reads back as before.
-  return { kind: 'groups', groups: groupsOf(f), ...(f.users.length > 0 ? { users: f.users } : {}) };
+/** `f` with the access fields from `v`. */
+export function withAccess(f: FormState, v: AccessValue): FormState {
+  return { ...f, accessKind: v.kind, groups: v.groups, groupsDraft: v.groupsDraft, users: v.users };
 }
 
 function authOf(f: FormState): unknown {
@@ -201,7 +206,7 @@ export function build(f: FormState, mode: 'create' | 'edit'): Built {
     description: f.description.trim(),
     url: f.url.trim(),
     auth: authOf(f),
-    access: accessOf(f),
+    access: accessInputOf(accessOf(f)),
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
   };
@@ -227,11 +232,8 @@ export function serverErrorField(
   const prefix = /^([\w.]+): /.exec(message);
   const fromPath = prefix ? fieldOf(prefix[1]!.split('.')) : undefined;
   if (fromPath) return { field: fromPath, text: message.slice(prefix![0].length) };
-  if (code === 'invalid_access') {
-    // `unknown user <id>`, `invalid user id "..."`, `list at most 100 people`
-    if (/\b(user|people)\b/i.test(message)) return { field: 'users', text: message };
-    return { field: 'groups', text: message };
-  }
+  const access = accessFieldOf(code, message);
+  if (access) return { field: access, text: message };
   if (code === 'invalid_auth') {
     // Before the word tests: a header name may itself contain "secret" or "template".
     if (message.startsWith('header name ')) return { field: 'header', text: message };

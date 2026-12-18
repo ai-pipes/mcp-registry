@@ -29,23 +29,50 @@ const (
 	eeBinary   = "./cmd/mcp-registry-ee"
 )
 
+// cliBinary is the client CLI, released as six static binaries (make cli-dist, scripts/cli-dist.sh)
+// that carry third_party/cli/NOTICES; cliPlatforms are their GOOS/GOARCH pairs.
+const (
+	cliBinary  = "./cmd/skills-registry"
+	cliNotices = "third_party/cli/NOTICES"
+)
+
+var cliPlatforms = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64"}
+
 // linkedModules lists the modules (other than this one) whose packages cmd/mcp-registry links when
 // it is built as the image builds it: build tag onnx, cgo, linux, each published architecture.
 func linkedModules(root string) ([]goModule, error) { return linkedModulesOf(root, coreBinary) }
 
 // linkedModulesOf is linkedModules for the program pkg.
 func linkedModulesOf(root, pkg string) ([]goModule, error) {
-	seen := map[string]goModule{}
+	platforms := make([]string, 0, len(goArches))
 	for _, arch := range goArches {
-		cmd := exec.Command("go", "list", "-deps", "-tags", "onnx", //nolint:gosec // G204: pkg is coreBinary or eeBinary, constants of this file
+		platforms = append(platforms, "linux/"+arch)
+	}
+	return modulesLinkedBy(root, pkg, []string{"-tags", "onnx"}, "1", platforms)
+}
+
+// cliModules lists the modules the client CLI links as make cli-dist builds it: no cgo, no tags,
+// the union over its six release platforms.
+func cliModules(root string) ([]goModule, error) {
+	return modulesLinkedBy(root, cliBinary, nil, "0", cliPlatforms)
+}
+
+// modulesLinkedBy lists the modules (other than this one) whose packages the program pkg links when
+// built with the go list flags, CGO_ENABLED=cgo and each platform ("goos/goarch"), their union.
+func modulesLinkedBy(root, pkg string, flags []string, cgo string, platforms []string) ([]goModule, error) {
+	seen := map[string]goModule{}
+	for _, platform := range platforms {
+		goos, goarch, _ := strings.Cut(platform, "/")
+		args := append(append([]string{"list", "-deps"}, flags...),
 			"-f", "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{end}}{{end}}"+
 				"{{if .Module}}{{if not .Module.Main}}{{.Dir}}{{end}}{{end}}", pkg)
+		cmd := exec.Command("go", args...) //nolint:gosec // G204: pkg and flags are constants of this file
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=1", "GOFLAGS=-mod=readonly")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgo, "GOFLAGS=-mod=readonly")
 		cmd.Stderr = os.Stderr
 		out, err := cmd.Output()
 		if err != nil {
-			return nil, fmt.Errorf("go list (linux/%s): %w", arch, err)
+			return nil, fmt.Errorf("go list (%s): %w", platform, err)
 		}
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if line == "" {
@@ -120,7 +147,6 @@ func renderGo(root string) ([]byte, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
-	seen := texts{}
 	b.WriteString("Go modules compiled into /usr/local/bin/mcp-registry\n")
 	fmt.Fprintf(&b, gen, "go")
 	b.WriteString("\nThe modules whose packages the binary links (build tag onnx; linux/amd64 and linux/arm64),\n" +
@@ -129,6 +155,43 @@ func renderGo(root string) ([]byte, error) {
 		"contains. The licence after each name is the SPDX expression identified from those files\n" +
 		"(github.com/google/licensecheck; NOASSERTION when not identified), which the tests of\n" +
 		"tools/notices judge against the licence policy.\n\n")
+	return renderModules(root, &b, mods)
+}
+
+// renderCLI is the content of third_party/cli/NOTICES, a release asset next to the client CLI's
+// binaries.
+func renderCLI(root string) ([]byte, error) {
+	mods, err := cliModules(root)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.WriteString("Go modules compiled into the skills-registry client CLI\n")
+	fmt.Fprintf(&b, gen, "cli")
+	b.WriteString("\nThe modules whose packages the binaries of a release link (cmd/skills-registry, CGO_ENABLED=0;\n" +
+		strings.Join(cliPlatforms, ", ") + "),\n" +
+		"each with the licence files at the root of its module and in the directories of its linked\n" +
+		"packages, then the licence of the Go standard library and runtime, which every Go binary\n" +
+		"contains. The licence after each name is the SPDX expression identified from those files\n" +
+		"(github.com/google/licensecheck; NOASSERTION when not identified), which the tests of\n" +
+		"tools/notices judge against the licence policy.\n\n" +
+		"The CLI itself is part of mcp-registry (https://github.com/ai-pipes/mcp-registry) and is\n" +
+		"licensed under its LICENSE, reproduced here so that the download is complete on its own:\n\n")
+	// The project's own licence comes first, outside the module sections: it is not a dependency
+	// the licence policy judges.
+	own, err := os.ReadFile(filepath.Join(root, "LICENSE")) //nolint:gosec // G304: a fixed path in the repository
+	if err != nil {
+		return nil, err
+	}
+	b.WriteString(normalise(string(own)))
+	b.WriteString("\n")
+	return renderModules(root, &b, mods)
+}
+
+// renderModules appends to b a section per module, with its licence files, then the Go standard
+// library's licence.
+func renderModules(root string, b *bytes.Buffer, mods []goModule) ([]byte, error) {
+	seen := texts{}
 	for _, m := range mods {
 		files, err := licenceFiles(m.Dir)
 		if err != nil {
@@ -152,7 +215,7 @@ func renderGo(root string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := section(&b, seen, goHeading(m)+" - "+lic, m.Dir, files); err != nil {
+		if err := section(b, seen, goHeading(m)+" - "+lic, m.Dir, files); err != nil {
 			return nil, err
 		}
 	}
@@ -165,7 +228,7 @@ func renderGo(root string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := section(&b, seen, goStdHeading+" - "+lic, gr, std); err != nil {
+	if err := section(b, seen, goStdHeading+" - "+lic, gr, std); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -177,4 +240,12 @@ func writeGo(root string) error {
 		return err
 	}
 	return writeFile(root, filepath.FromSlash(goNotices), data)
+}
+
+func writeCLI(root string) error {
+	data, err := renderCLI(root)
+	if err != nil {
+		return err
+	}
+	return writeFile(root, filepath.FromSlash(cliNotices), data)
 }

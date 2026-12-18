@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -193,6 +194,14 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	if len(skipped) > 0 {
 		meta["skipped"] = skipped[:min(len(skipped), domain.SyncAuditNameLimit)]
 	}
+	flagged, err := flaggedTools(ctx, deps, kept, append(slices.Clone(applied.AddedRefs), changedOnly...))
+	if err != nil {
+		return SyncCounts{}, nil, err
+	}
+	if len(flagged) > 0 {
+		meta["flagged"] = flagged[:min(len(flagged), domain.SyncAuditNameLimit)]
+		logWarn(deps, "content checks found something in upstream tools", "server", server.Slug(), "tools", len(flagged))
+	}
 	if protocolChanged {
 		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": listed.Protocol}
 	}
@@ -239,6 +248,32 @@ func keepStoredVersions(ctx context.Context, deps Deps, slug string, kept []doma
 		}
 	}
 	return kept, nil
+}
+
+// flaggedTools is the names of the new and changed tools (refs) the content checks found something
+// in, in the order of refs. They are stored and served all the same: the audit record and the
+// server's page tell the administrator, who can hide them.
+func flaggedTools(ctx context.Context, deps Deps, kept []domain.ToolSnapshot, refs []string) ([]string, error) {
+	out := []string{}
+	if deps.Checker == nil || len(refs) == 0 {
+		return out, nil
+	}
+	byName := make(map[string]domain.ToolSnapshot, len(kept))
+	for _, s := range kept {
+		if _, ok := byName[s.Name]; !ok { // the first of a name is the stored one (ReconcileTools)
+			byName[s.Name] = s
+		}
+	}
+	for _, name := range domain.SyncAuditNames(refs, len(refs)) {
+		checks, err := deps.Checker.CheckTool(ctx, byName[name].Texts())
+		if err != nil {
+			return nil, err
+		}
+		if checks.Found() {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 // withoutRefs is refs without those in drop, in order.

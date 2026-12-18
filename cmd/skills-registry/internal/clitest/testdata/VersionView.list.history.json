@@ -1,0 +1,54 @@
+[
+  {
+    "id": "0b6f4f0e-5d1c-4a8e-9a43-1c2d3e4f5a6b",
+    "number": 2,
+    "state": "published",
+    "baseVersion": 1,
+    "name": "pdf",
+    "description": "Work with PDF files",
+    "fields": {},
+    "files": [
+      {
+        "path": "SKILL.md",
+        "size": 64,
+        "binary": false,
+        "sha256": "3f2c8a1b9d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+      }
+    ],
+    "authorId": "6f1e2d3c-4b5a-4968-8778-695a4b3c2d1e",
+    "authorName": "Ann",
+    "message": "update from upstream",
+    "restoredFrom": null,
+    "sourceCommit": "1111111111111111111111111111111111111111",
+    "createdAt": "2026-12-01T10:00:00.000Z",
+    "publishedAt": "2026-12-01T10:00:00.000Z",
+    "reviewerId": null,
+    "reviewNote": null
+  },
+  {
+    "id": "4fad8e3c-9b5a-4e2c-9e87-5a6b7c8d9e0f",
+    "number": 1,
+    "state": "published",
+    "baseVersion": 0,
+    "name": "pdf",
+    "description": "Work with PDF",
+    "fields": {},
+    "files": [
+      {
+        "path": "SKILL.md",
+        "size": 60,
+        "binary": false,
+        "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      }
+    ],
+    "authorId": "6f1e2d3c-4b5a-4968-8778-695a4b3c2d1e",
+    "authorName": null,
+    "message": null,
+    "restoredFrom": null,
+    "sourceCommit": "0000000000000000000000000000000000000000",
+    "createdAt": "2026-11-30T10:00:00.000Z",
+    "publishedAt": "2026-11-30T10:00:00.000Z",
+    "reviewerId": null,
+    "reviewNote": null
+  }
+]

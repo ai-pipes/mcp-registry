@@ -529,7 +529,7 @@ func TestInFlightRequestCompletesOnShutdown(t *testing.T) {
 func TestReadyzFailsOnceTheShutdownBegins(t *testing.T) {
 	pool := pgtest.Start(t)
 	var draining atomic.Bool
-	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, draining.Load)
+	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, draining.Load, modulePaths{})
 	ready := func() (int, string) {
 		w := do(h, httptest.NewRequest("GET", "/readyz", nil))
 		return w.Code, w.Body.String()

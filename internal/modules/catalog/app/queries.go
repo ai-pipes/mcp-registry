@@ -162,7 +162,8 @@ func GetToolFor(ctx context.Context, deps Deps, p Principal, ref string) (ToolVi
 }
 
 // ListServerTools is the admin screen of a server's tools, by name: hidden ones included, removed
-// ones not. An unknown server is not_found.
+// ones not, each with what the content checks found in it (they only warn: the tool is served all the
+// same). An unknown server is not_found.
 func ListServerTools(ctx context.Context, deps Deps, p Principal, slug string) ([]ToolView, error) {
 	if err := requireAdmin(p); err != nil {
 		return nil, err
@@ -180,9 +181,16 @@ func ListServerTools(ctx context.Context, deps Deps, p Principal, slug string) (
 	}
 	out := []ToolView{}
 	for _, t := range tools {
-		if !t.IsRemoved() {
-			out = append(out, toToolView(t))
+		if t.IsRemoved() {
+			continue
 		}
+		v := toToolView(t)
+		if deps.Checker != nil {
+			if v.Checks, err = deps.Checker.CheckTool(ctx, t.Snapshot().Texts()); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/modules/search/domain"
 )
 
 const (
@@ -42,7 +44,10 @@ type SweepResult struct {
 // IndexMissingEmbeddings is the recovery sweep: it re-indexes up to Limit documents stored
 // without a vector, or marked after a failed re-embedding that kept their older vector (an
 // embedder outage outlasted the outbox retries), in the index's order, one
-// after the other. It does nothing until the embedder is ready, and logs nothing.
+// after the other: an artifact document through IndexArtifact, a tool through IndexToolRefs (so a
+// document whose source is gone is removed and counts as indexed). It does nothing until the
+// embedder is ready. It logs only the skip of an artifact whose content cannot be read (its row
+// is removed and it counts as indexed, as in the event handlers).
 //
 // A failure is an isolated poison document only if a later document succeeds; then it is marked
 // failed (skipped for an hour). After outageStreak failures in a row a known-good passage is
@@ -67,10 +72,10 @@ func IndexMissingEmbeddings(ctx context.Context, d Deps, opts SweepOptions) (Swe
 		return result, err
 	}
 	// Failures since the last success; marked only once a later document succeeds.
-	var streak []string
-	mark := func(refs []string) error {
-		for _, ref := range refs {
-			if err := d.Index.MarkEmbedFailed(ctx, ref); err != nil {
+	var streak []domain.Candidate
+	mark := func(cs []domain.Candidate) error {
+		for _, c := range cs {
+			if err := d.Index.MarkEmbedFailed(ctx, c); err != nil {
 				return err
 			}
 		}
@@ -87,7 +92,7 @@ func IndexMissingEmbeddings(ctx context.Context, d Deps, opts SweepOptions) (Swe
 			result.StoppedEarly = StoppedByBudget
 			break
 		}
-		err := IndexToolRefs(ctx, d, c.Server, []string{c.Ref})
+		err := indexCandidate(ctx, d, c)
 		if err == nil {
 			result.Indexed = append(result.Indexed, c.Ref)
 			isolated := streak
@@ -101,7 +106,7 @@ func IndexMissingEmbeddings(ctx context.Context, d Deps, opts SweepOptions) (Swe
 			return result, ctx.Err()
 		}
 		result.Failed = append(result.Failed, c.Ref)
-		streak = append(streak, c.Ref)
+		streak = append(streak, c)
 		if len(streak) < outageStreak {
 			continue
 		}
@@ -116,4 +121,12 @@ func IndexMissingEmbeddings(ctx context.Context, d Deps, opts SweepOptions) (Swe
 		}
 	}
 	return result, nil
+}
+
+// indexCandidate re-indexes the document of a sweep candidate from its own source.
+func indexCandidate(ctx context.Context, d Deps, c domain.Candidate) error {
+	if c.Source == domain.SourceArtifacts {
+		return skipUnreadable(ctx, d, c.Ref, IndexArtifact(ctx, d, c.Ref))
+	}
+	return IndexToolRefs(ctx, d, c.Server, []string{c.Ref})
 }

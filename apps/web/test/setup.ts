@@ -20,6 +20,9 @@ if (!('ResizeObserver' in globalThis)) {
   };
 }
 
+// jsdom does not implement scrolling; `<ScrollRestoration />` calls it on every navigation.
+window.scrollTo = () => {};
+
 if (typeof window.matchMedia !== 'function') {
   window.matchMedia = (query: string): MediaQueryList => ({
     matches: false,

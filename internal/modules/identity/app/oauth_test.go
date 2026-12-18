@@ -282,10 +282,22 @@ func TestSafeAuthorizeErrorsRedirectWithStateAndIssuer(t *testing.T) {
 			t.Errorf("%s: query %v", name, q)
 		}
 	}
+	// Anyone may register a client: an error never redirects to another site by itself.
+	site, err := app.RegisterClient(ctx, o.Deps, "198.51.100.1", app.RegisterClientInput{RedirectURIs: []string{"https://client.example/cb"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := o.authorizeInput(site.ClientID)
+	bad.RedirectURI, bad.ResponseType = "https://client.example/cb", "token"
+	var shown *app.AuthorizeError
+	if _, err := app.StartAuthorization(ctx, o.Deps, bad); !errors.As(err, &shown) || shown.RedirectSafe || shown.RedirectTo != "" ||
+		shown.Code != domain.CodeUnsupportedResponseType {
+		t.Fatalf("another site: %#v", err)
+	}
 	// Without a state none is sent back.
 	in := o.authorizeInput(c.ClientID)
 	in.State, in.ResponseType = kernel.Secret{}, "token"
-	_, err := app.StartAuthorization(ctx, o.Deps, in)
+	_, err = app.StartAuthorization(ctx, o.Deps, in)
 	var ae *app.AuthorizeError
 	if !errors.As(err, &ae) || strings.Contains(ae.RedirectTo, "state=") {
 		t.Fatalf("no state: %#v", err)

@@ -177,7 +177,7 @@ func TestCLIKeys(t *testing.T) {
 		if !strings.HasPrefix(guardToken, "sk_") || guardCode == "" {
 			t.Fatalf("create-token or login-link printed no credential under the guard (token %q, code found %v)", harness.Redact(guardToken), guardCode != "")
 		}
-		if names := cliToolNames(t, s.MCP(t, guardToken)); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, s.MCP(t, guardToken)); !slices.Equal(names, cliMetaTools(s)) {
 			t.Errorf("tools of the token created under the guard: %v", names)
 		}
 		gc := s.Anonymous()

@@ -175,6 +175,36 @@ func TestLimitSnapshotsSkipsOnlyTheLongDescription(t *testing.T) {
 	})
 }
 
+// Postgres stores no NUL in text or jsonb (SQLSTATE 22021, 22P05): one such tool must not fail the
+// synchronisation of the others, and the name reported for it must itself be storable.
+func TestLimitSnapshotsSkipsWhatPostgresCannotStore(t *testing.T) {
+	nul := "a\x00b"
+	with := func(name string, change func(*domain.ToolSnapshot)) domain.ToolSnapshot {
+		s := described(name, "")
+		change(&s)
+		return s
+	}
+	in := []domain.ToolSnapshot{
+		described("first", "fine"),
+		described("descr", nul),
+		described("na\x00me", ""),
+		with("title", func(s *domain.ToolSnapshot) { s.Title = &nul }),
+		with("value", func(s *domain.ToolSnapshot) { s.InputSchema = []byte(`{"type":"object","description":"a\u0000b"}`) }),
+		with("key", func(s *domain.ToolSnapshot) { s.InputSchema = []byte(`{"type":"object","properties":{"a\u0000":{}}}`) }),
+		with("output", func(s *domain.ToolSnapshot) { s.OutputSchema = []byte(`{"enum":["x",["\u0000"]]}`) }),
+		// An escaped backslash before u0000 is the six characters, not a NUL.
+		with("escaped", func(s *domain.ToolSnapshot) { s.InputSchema = []byte(`{"type":"object","pattern":"\\u0000"}`) }),
+	}
+	kept, skipped, failure := domain.LimitSnapshots(in, 10)
+	if failure != "" || !reflect.DeepEqual(snapshotNames(kept), []string{"first", "escaped"}) ||
+		!reflect.DeepEqual(skipped, []string{"descr", "na\uFFFDme", "title", "value", "key", "output"}) {
+		t.Fatalf("kept %q, skipped %q, failure %q", snapshotNames(kept), skipped, failure)
+	}
+	if got := domain.MergeSkipped(nil, []kernel.UpstreamDroppedTool{{Name: nul}}); !reflect.DeepEqual(got, []string{"a\uFFFDb"}) {
+		t.Fatalf("dropped names = %q", got)
+	}
+}
+
 func TestSyncAuditNamesCutsAtFifty(t *testing.T) {
 	refs := make([]string, 60)
 	want := make([]string, 50)

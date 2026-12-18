@@ -786,6 +786,7 @@ func TestIDTokenWeaknessesAreRefused(t *testing.T) {
 		claims oidctest.Claims
 	}{
 		"no nonce claim":        {oidctest.Tamper{OmitNonce: true}, oidctest.Claims{Sub: "u1", Groups: strs("g")}},
+		"NUL in the subject":    {oidctest.Tamper{}, oidctest.Claims{Sub: "a\x00b", Groups: strs("g")}},
 		"empty subject":         {oidctest.Tamper{}, oidctest.Claims{Sub: "", Groups: strs("g")}},
 		"alg none":              {oidctest.Tamper{Alg: "none"}, oidctest.Claims{Sub: "u1", Groups: strs("g")}},
 		"HS256 with our secret": {oidctest.Tamper{Alg: "HS256"}, oidctest.Claims{Sub: "u1", Groups: strs("g")}},

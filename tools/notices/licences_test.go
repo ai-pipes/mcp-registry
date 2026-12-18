@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// Every third-party component the image redistributes has a licence the core policy allows. A
+// Every third-party component the image or the client CLI's release binaries redistribute has a licence the core policy allows. A
 // failure names the component and its version: do not add its licence to corePolicy to get green
 // (CONTRIBUTING.md, "Third-party notices", says what to do).
 func TestEveryShippedComponentHasAnAllowedLicence(t *testing.T) {
@@ -18,7 +18,7 @@ func TestEveryShippedComponentHasAnAllowedLicence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, src := range []string{goNotices, rustNotices, webNotices, ortDir + "/LICENSE"} {
+	for _, src := range []string{goNotices, cliNotices, rustNotices, webNotices, ortDir + "/LICENSE"} {
 		if !slices.ContainsFunc(comps, func(c component) bool { return c.Source == src }) {
 			t.Errorf("no component read from %s", src)
 		}

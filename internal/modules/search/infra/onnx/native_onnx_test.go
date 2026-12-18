@@ -199,17 +199,31 @@ func sample(t testing.TB, n int) []string {
 }
 
 // TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes runs the production path from several
-// goroutines (go test -race watches the Go side) and compares with a sequential pass.
+// goroutines on an embedder with four slots (EMBED_CONCURRENCY=4: runs really overlap on the one
+// session; go test -race watches the Go side) and compares with a sequential pass, passages and
+// queries mixed.
 func TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes(t *testing.T) {
-	e := newLocal(t)
+	opts := nativeOptions(t)
+	opts.Concurrency, opts.IndexConcurrency = 4, 3
+	e := NewLocal(opts)
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	texts := sample(t, 100)
+	// The sequential reference of both lanes: Embed(text) is a passage-lane run of the text as
+	// given, EmbedQuery(text) a query-lane run of "query: "+text.
 	want := make([][]float32, len(texts))
+	wantQuery := make([][]float32, len(texts))
 	for i, text := range texts {
 		v, err := e.Embed(t.Context(), text)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want[i] = v
+		if wantQuery[i], err = e.Embed(t.Context(), QueryPrefix+text); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var wg sync.WaitGroup
 	for g := range 8 {
@@ -218,13 +232,17 @@ func TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes(t *testing.T) {
 			defer wg.Done()
 			for k := range texts {
 				i := (k*7 + g*13) % len(texts)
-				v, err := e.Embed(t.Context(), texts[i])
+				embed, ref := e.Embed, want[i]
+				if (g+k)%3 == 0 {
+					embed, ref = e.EmbedQuery, wantQuery[i]
+				}
+				v, err := embed(t.Context(), texts[i])
 				if err != nil {
 					t.Error(err)
 					return
 				}
 				for d := range v {
-					if v[d] != want[i][d] {
+					if v[d] != ref[d] {
 						t.Errorf("goroutine %d text %d: vector differs at %d", g, i, d)
 						return
 					}
@@ -235,9 +253,9 @@ func TestConcurrentCallsGiveTheSameVectorsAsSequentialOnes(t *testing.T) {
 	wg.Wait()
 }
 
-// TestUnserialisedRunsOnOneSessionAreBitIdentical: concurrent Run calls on ONE session (no
-// Embedder lock) are safe and bit identical here. The Embedder still serialises (one text per
-// run), so this documents the finding rather than a requirement.
+// TestUnserialisedRunsOnOneSessionAreBitIdentical: concurrent Run calls on ONE session, with no
+// Embedder slots in front, are safe and bit identical to sequential ones, the shared tokenizer
+// included. The Embedder relies on it: it runs up to EMBED_CONCURRENCY texts at once.
 func TestUnserialisedRunsOnOneSessionAreBitIdentical(t *testing.T) {
 	opts := nativeOptions(t)
 	backend, err := loadNative(opts.withDefaults())
@@ -272,7 +290,7 @@ func TestUnserialisedRunsOnOneSessionAreBitIdentical(t *testing.T) {
 					t.Errorf("goroutine %d text %d: tokenizing differs (%v)", g, i, err)
 					return
 				}
-				h, err := session.run(idsOf[i])
+				h, err := session.Run(idsOf[i])
 				if err != nil {
 					t.Error(err)
 					return

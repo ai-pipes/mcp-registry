@@ -1,0 +1,30 @@
+{
+  "kind": "skill",
+  "slug": "pdf",
+  "version": {
+    "id": "3e9c7d2b-8a4f-4d1b-8d76-4f5a6b7c8d9e",
+    "number": null,
+    "state": "pending",
+    "baseVersion": 2,
+    "name": "pdf",
+    "description": "Work with PDF files",
+    "fields": {},
+    "files": [
+      {
+        "path": "SKILL.md",
+        "size": 64,
+        "binary": false,
+        "sha256": "3f2c8a1b9d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+      }
+    ],
+    "authorId": "6f1e2d3c-4b5a-4968-8778-695a4b3c2d1e",
+    "authorName": "Ann",
+    "message": "update from acme/skills@2222222",
+    "restoredFrom": null,
+    "sourceCommit": "2222222222222222222222222222222222222222",
+    "createdAt": "2026-12-04T12:00:00.000Z",
+    "publishedAt": null,
+    "reviewerId": null,
+    "reviewNote": null
+  }
+}

@@ -13,7 +13,7 @@ import { strings } from '@/strings.ts';
  */
 const RUSSIAN_SERVER_CODES = new Set(['needs_connection', 'sync_failed']);
 
-function describeError(error: unknown): string {
+export function describeError(error: unknown): string {
   if (!isApiError(error)) return strings.errors.unknown;
   const known = strings.errors.codes[error.code];
   if (known !== undefined) return known;

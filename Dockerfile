@@ -31,7 +31,7 @@ RUN pnpm build:web:ee && node scripts/check-edition-dist.mjs ee apps/web/dist-ee
 #     native: fetch-model.sh, pins.env); there is no second copy of a URL or a hash in this file.
 #     The golang image (pinned by digest below, the one go-native and go-build use) has curl. The
 #     files do not depend on the architecture, so the stage runs on the build platform (no emulation). --
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS model
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS model
 COPY internal/modules/search/infra/onnx/native/fetch-model.sh internal/modules/search/infra/onnx/native/pins.env /native-src/
 RUN sh /native-src/fetch-model.sh /app/models
 
@@ -39,7 +39,7 @@ RUN sh /native-src/fetch-model.sh /app/models
 #     from the pinned sources with SHA-256 checks before and after extraction. The script and the
 #     list of pins are the ones `make native-libs` uses (internal/modules/search/infra/onnx/native:
 #     fetch.sh, pins.env): there is no second copy of a URL or a hash in this file. -------------------
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-native
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-native
 ARG TARGETARCH
 COPY internal/modules/search/infra/onnx/native/fetch.sh internal/modules/search/infra/onnx/native/pins.env /native-src/
 RUN sh /native-src/fetch.sh "linux-${TARGETARCH}" /native \
@@ -49,7 +49,7 @@ RUN sh /native-src/fetch.sh "linux-${TARGETARCH}" /native \
 
 # --- go-build: the server, CGO_ENABLED=1 with the build tag onnx (the local embedder), built
 #     natively for the target platform (no cross toolchain). ----------------------------------------
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-build
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -78,7 +78,7 @@ RUN v="$(tr -d '[:space:]' < VERSION)" \
 # --- smoke-go: the test-only tools of scripts/smoke.sh in Go (compat/cmd/smoke-upstream, the fake
 #     upstream MCP server, and compat/cmd/smoke-client, the MCP client), built with -tags compat. Built
 #     only by scripts/smoke.compose.yml; nothing of it reaches an image people run. ------------------
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS smoke-go-build
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS smoke-go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -108,8 +108,10 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 # memory to gigabytes; with two arenas it plateaus (about 660 MB measured).
 ENV MALLOC_ARENA_MAX=2
 # The last step removes the setuid and setgid bits Debian ships (su, passwd, mount, chsh...):
-# nothing in the image needs to change user.
+# nothing in the image needs to change user. The upgrade takes the fixes Debian published after the
+# pinned base image was built (Debian rebuilds it later than it publishes them).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1000 mcp \

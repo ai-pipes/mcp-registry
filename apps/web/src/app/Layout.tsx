@@ -1,12 +1,18 @@
 import {
+  BookmarkIcon,
+  FolderIcon,
+  LayersIcon,
   KeyRoundIcon,
   LibraryIcon,
+  BotIcon,
+  ClipboardCheckIcon,
   LogOutIcon,
   MenuIcon,
   PlugIcon,
   ScrollTextIcon,
   ServerIcon,
   ShieldIcon,
+  SparklesIcon,
   UsersIcon,
   UsersRoundIcon,
   type LucideIcon,
@@ -15,10 +21,12 @@ import { useQuery } from '@tanstack/react-query';
 import { VersionResponse } from '@mcp/contracts';
 import { SidebarFooter } from '@edition';
 import { useState } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, ScrollRestoration } from 'react-router';
 import { api } from '@/api/client.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { useHasUnsavedChanges } from '@/lib/unsavedChanges.ts';
 import { cn } from '@/lib/utils.ts';
 import { useSystemTheme } from '@/lib/useSystemTheme.ts';
 import { Button } from '@/components/ui/button';
@@ -27,6 +35,11 @@ import { strings } from '@/strings.ts';
 
 const MEMBER_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/catalog', label: strings.nav.catalog, icon: LibraryIcon },
+  { to: '/skills', label: strings.nav.skills, icon: SparklesIcon },
+  { to: '/subagents', label: strings.nav.subagents, icon: BotIcon },
+  { to: '/folders', label: strings.nav.folders, icon: FolderIcon },
+  { to: '/my-skills', label: strings.nav.mySkills, icon: BookmarkIcon },
+  { to: '/reviews', label: strings.nav.reviews, icon: ClipboardCheckIcon },
   { to: '/connections', label: strings.nav.connections, icon: PlugIcon },
   { to: '/tokens', label: strings.nav.tokens, icon: KeyRoundIcon },
 ];
@@ -35,6 +48,7 @@ const ADMIN_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/admin/servers', label: strings.nav.servers, icon: ServerIcon },
   { to: '/admin/users', label: strings.nav.users, icon: UsersIcon },
   { to: '/admin/groups', label: strings.nav.groups, icon: UsersRoundIcon },
+  { to: '/admin/baselines', label: strings.nav.baselines, icon: LayersIcon },
   { to: '/admin/calls', label: strings.nav.calls, icon: ScrollTextIcon },
   { to: '/admin/audit', label: strings.nav.audit, icon: ShieldIcon },
 ];
@@ -76,6 +90,9 @@ function VersionLine() {
 function Sidebar() {
   const { me, logout } = useAuth();
   const [logoutError, setLogoutError] = useState<unknown>(null);
+  // An editor with unsaved changes: "Sign out" asks first, like leaving the page would.
+  const unsaved = useHasUnsavedChanges();
+  const [confirmLogout, setConfirmLogout] = useState(false);
   return (
     <div className="flex h-full flex-col gap-4 p-3">
       <div className="px-2.5 pt-1 text-lg font-semibold">{strings.app.title}</div>
@@ -111,12 +128,22 @@ function Sidebar() {
           className="justify-start"
           onClick={() => {
             setLogoutError(null);
-            logout().catch(setLogoutError);
+            if (unsaved) setConfirmLogout(true);
+            else logout().catch(setLogoutError);
           }}
         >
           <LogOutIcon aria-hidden />
           {strings.nav.logout}
         </Button>
+        <ConfirmDialog
+          open={confirmLogout}
+          onOpenChange={setConfirmLogout}
+          title={strings.editor.leaveTitle}
+          description={strings.editor.leaveDescription}
+          confirmLabel={strings.nav.logout}
+          destructive
+          onConfirm={logout}
+        />
       </div>
     </div>
   );
@@ -154,6 +181,8 @@ export function Layout() {
         <main className="min-w-0 flex-1 p-4 md:p-6">
           <Outlet />
         </main>
+        {/* The window scrolls (no inner container): a new route starts at the top, back/forward restores. */}
+        <ScrollRestoration />
       </div>
     </div>
   );

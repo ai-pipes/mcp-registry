@@ -7,8 +7,9 @@ import (
 
 // ReindexAll rebuilds the index from the catalog and drops the documents of vanished or disabled
 // servers: IndexTools for every server the catalog lists (disabled ones included) and every
-// server that still has documents, one after the other. It returns the number of rows of the whole
-// table afterwards (documents of every server, not only the ones just indexed). An embedder
+// server that still has documents, one after the other. It returns the number of tool rows of the
+// index afterwards (documents of every server, not only the ones just indexed; artifact documents
+// are not counted). An embedder
 // failure (or any other error of one server's indexing) does not stop the run: the other servers
 // are still indexed, then the first error is returned. A cancelled context stops it at once.
 func ReindexAll(ctx context.Context, d Deps) (int, error) {

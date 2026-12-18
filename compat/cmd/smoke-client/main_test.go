@@ -20,7 +20,7 @@ const (
 	testRef   = "smoke.echo"
 )
 
-// gateway is a fake of the gateway's /mcp: the four meta-tools behind a Bearer token. leak puts the
+// gateway is a fake of the gateway's /mcp: the seven meta-tools behind a Bearer token. leak puts the
 // upstream key into the call_tool answer; firstHit is the tool search_tools ranks first ("" for no
 // results).
 type gateway struct {
@@ -66,10 +66,16 @@ func (g gateway) start(t *testing.T) string {
 	}
 	names := g.tools
 	if names == nil {
-		names = []string{"list_servers", "search_tools", "describe_tool", "call_tool"}
+		names = []string{"list_servers", "search_tools", "describe_tool", "call_tool", "search_skills", "list_folders", "get_skill"}
 	}
 	for _, n := range names {
-		server.AddTool(&mcp.Tool{Name: n, InputSchema: obj}, handlers[n])
+		h := handlers[n]
+		if h == nil { // a tool the walk never calls
+			h = func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{Content: text("{}")}, nil
+			}
+		}
+		server.AddTool(&mcp.Tool{Name: n, InputSchema: obj}, h)
 	}
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +135,7 @@ func TestTheWholePathPasses(t *testing.T) {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 	for _, line := range []string{
-		"tools/list → call_tool, describe_tool, list_servers, search_tools\n",
+		"tools/list → call_tool, describe_tool, get_skill, list_folders, list_servers, search_skills, search_tools\n",
 		"search_tools → smoke.echo (0.910)\n",
 		"describe_tool(smoke.echo) → ok\n",
 		"call_tool(smoke.echo) → ",
@@ -163,10 +169,15 @@ func TestAnAnswerCarryingTheUpstreamKeyFails(t *testing.T) {
 	}
 }
 
-func TestMoreOrFewerThanTheFourMetaToolsFails(t *testing.T) {
-	url := gateway{firstHit: testRef, tools: []string{"list_servers", "search_tools", "describe_tool", "call_tool", "echo"}}.start(t)
-	if code, out, errOut := runClient(t, goodEnv, url, testRef); code != 1 || !strings.Contains(errOut, "exactly the 4 meta-tools") {
-		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errOut)
+func TestMoreOrFewerThanTheSevenMetaToolsFails(t *testing.T) {
+	for _, tools := range [][]string{
+		{"list_servers", "search_tools", "describe_tool", "call_tool", "search_skills", "list_folders", "get_skill", "echo"},
+		{"list_servers", "search_tools", "describe_tool", "call_tool"}, // the 2.x gateway, without the skills
+	} {
+		url := gateway{firstHit: testRef, tools: tools}.start(t)
+		if code, out, errOut := runClient(t, goodEnv, url, testRef); code != 1 || !strings.Contains(errOut, "exactly the 7 meta-tools") {
+			t.Fatalf("%v: code=%d stdout=%q stderr=%q", tools, code, out, errOut)
+		}
 	}
 }
 

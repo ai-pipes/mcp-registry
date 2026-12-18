@@ -172,6 +172,7 @@ func newSetup() *setup {
 			{ID: "t1", UserID: "u1", Hash: "h:sk_good", CreatedAt: now, ExpiresAt: now.Add(time.Hour)},
 			{ID: "t2", UserID: "u1", Hash: "h:sk_expired", CreatedAt: now, ExpiresAt: now},
 			{ID: "t3", UserID: "u1", Hash: "h:sk_upgraded", CreatedAt: now, ExpiresAt: now, RevokedAt: &now, RevokedReason: &upgrade},
+			{ID: "t4", UserID: "u1", Hash: "h:sk_revoked", CreatedAt: now, ExpiresAt: now.Add(time.Hour), RevokedAt: &now},
 		},
 		TokensURL:    `https://mcp.example/"tokens\`,
 		Hasher:       hasher{},
@@ -285,6 +286,8 @@ func TestGuardsSetTheAuditVia(t *testing.T) {
 	}{
 		{"session", svc.RequireSession(), request(sess("sess1")), kernel.AuditViaSession},
 		{"token", svc.RequireBearerToken(), request(auth("Bearer sk_good")), kernel.AuditViaToken},
+		{"session-or-token, session", svc.RequireSessionOrToken(), request(sess("sess1")), kernel.AuditViaSession},
+		{"session-or-token, token", svc.RequireSessionOrToken(), request(auth("Bearer sk_good")), kernel.AuditViaToken},
 	} {
 		got = kernel.AuditContext{}
 		h := httpx.Chain(seen, httpx.RequestID(quiet), httpx.ClientIP(false, 1), c.guard)
@@ -314,6 +317,8 @@ func TestAccessLogNamesThePersonAndToken(t *testing.T) {
 		{"token", svc.RequireBearerToken(), request(auth("Bearer sk_good")), "u1", "t1", "sk_good"},
 		{"session", svc.RequireSession(), request(sess("sess1")), "u1", "", "sess1"},
 		{"refused token", svc.RequireBearerToken(), request(auth("Bearer nope")), "", "", "nope"},
+		{"session-or-token, token", svc.RequireSessionOrToken(), request(auth("Bearer sk_good")), "u1", "t1", "sk_good"},
+		{"session-or-token, refused", svc.RequireSessionOrToken(), request(auth("Bearer sk_nope")), "", "", "sk_nope"},
 	} {
 		var buf strings.Builder
 		h := httpx.Chain(ok, httpx.RequestID(slog.New(slog.NewJSONHandler(&buf, nil))), httpx.ClientIP(false, 1), c.guard)
@@ -429,6 +434,58 @@ func TestBearerGuardDescribesTheRefusal(t *testing.T) {
 		body(r) != `{"error":{"code":"invalid_token","message":"invalid token"}}` {
 		t.Errorf("unknown: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
 	}
+}
+
+// RequireSessionOrToken guards the artifact API: an Authorization header is authenticated as by
+// RequireBearerToken (sk_ only; the cookie is then ignored), without one the session cookie is.
+func TestRequireSessionOrToken(t *testing.T) {
+	s := newSetup()
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireSessionOrToken())
+	check := func(name string, r *http.Response, code int, wantBody, wantChallenge string) {
+		t.Helper()
+		if got := body(r); r.StatusCode != code || got != wantBody || r.Header.Get("WWW-Authenticate") != wantChallenge {
+			t.Errorf("%s: %d %s %q", name, r.StatusCode, got, r.Header.Get("WWW-Authenticate"))
+		}
+	}
+	check("valid sk_", serve(h, request(auth("Bearer sk_good"))), 200, "u1/token/t1", "")
+	check("lower-case scheme", serve(h, request(auth("bearer sk_good"))), 200, "u1/token/t1", "")
+	check("cookie of another person next to a token: the token wins", serve(h, request(sess("sess2"), auth("Bearer sk_good"))), 200, "u1/token/t1", "")
+	check("valid cookie, no header", serve(h, request(sess("sess2"))), 200, "u2/session/", "")
+	if len(s.limiter.hits) != 0 {
+		t.Errorf("accepted requests were counted: %v", s.limiter.hits)
+	}
+
+	const invalid = `{"error":{"code":"invalid_token","message":"invalid token"}}`
+	check("unknown sk_", serve(h, request(auth("Bearer sk_nope"))), 401, invalid, "Bearer")
+	check("revoked sk_", serve(h, request(auth("Bearer sk_revoked"))), 401, invalid, "Bearer")
+	check("expired sk_", serve(h, request(auth("Bearer sk_expired"))), 401,
+		`{"error":{"code":"invalid_token","message":"token expired"}}`, `Bearer error="invalid_token", error_description="token expired"`)
+	check("bad token next to a valid cookie: no fallback to the session", serve(h, request(sess("sess1"), auth("Bearer sk_nope"))), 401, invalid, "Bearer")
+	if len(s.limiter.hits) != 4 {
+		t.Errorf("limiter hits = %v, want the four refusals", s.limiter.hits)
+	}
+
+	const oat = "OAuth access tokens work only at /mcp"
+	check("oat_", serve(h, request(auth("Bearer oat_x"))), 401,
+		`{"error":{"code":"invalid_token","message":"`+oat+`"}}`, `Bearer error="invalid_token", error_description="`+oat+`"`)
+	check("oat_ next to a valid cookie", serve(h, request(sess("sess1"), auth("Bearer oat_x"))), 401,
+		`{"error":{"code":"invalid_token","message":"`+oat+`"}}`, `Bearer error="invalid_token", error_description="`+oat+`"`)
+	for _, v := range []string{"Basic abc", "Bearer", "Bearer sk_good extra"} {
+		check(v, serve(h, request(sess("sess1"), auth(v))), 401, `{"error":{"code":"unauthenticated","message":"bearer token required"}}`, "Bearer")
+	}
+	if len(s.limiter.hits) != 4 {
+		t.Errorf("oat_ or malformed headers were counted: %v", s.limiter.hits)
+	}
+	check("neither", serve(h, request()), 401, `{"error":{"code":"unauthenticated","message":"sign in required"}}`, "")
+	check("unknown session", serve(h, request(sess("nope"))), 401, `{"error":{"code":"unauthenticated","message":"sign in required"}}`, "")
+
+	// The same limiter as /mcp: a refused address is 429 with Retry-After, a valid token still passes.
+	s.limiter.allow, s.limiter.after = false, 5
+	r := serve(h, request(auth("Bearer sk_unknown")))
+	if r.StatusCode != 429 || r.Header.Get("Retry-After") != "5" || r.Header.Get("WWW-Authenticate") != "" {
+		t.Errorf("limited: %d %v", r.StatusCode, r.Header)
+	}
+	check("valid sk_ while locked out", serve(h, request(auth("Bearer sk_good"))), 200, "u1/token/t1", "")
 }
 
 func TestIsUserEnabled(t *testing.T) {

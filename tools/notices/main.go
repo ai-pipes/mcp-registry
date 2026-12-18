@@ -7,6 +7,10 @@
 //	                                           linux/arm64) with its licence files, and the Go
 //	                                           standard library's licence; offline once the module
 //	                                           cache holds the modules (go mod download)
+//	go run ./tools/notices cli                 third_party/cli/NOTICES: every Go module linked into
+//	                                           cmd/skills-registry (CGO_ENABLED=0, the six release
+//	                                           platforms of make cli-dist) with its licence files, and
+//	                                           the Go standard library's licence; a release asset
 //	go run ./tools/notices web                 third_party/web/NOTICES: the production npm packages
 //	                                           of the web UI (pnpm licenses list --prod --filter
 //	                                           @mcp/web) with their licence files; needs pnpm install
@@ -35,6 +39,8 @@ func main() {
 	switch os.Args[1] {
 	case "go":
 		err = writeGo(".")
+	case "cli":
+		err = writeCLI(".")
 	case "web":
 		err = writeWeb(".")
 	case "rust":
@@ -54,6 +60,6 @@ func main() {
 }
 
 func usage() {
-	_, _ = fmt.Fprintln(os.Stderr, "usage: go run ./tools/notices go | web | rust <tokenizers checkout> | onnxruntime")
+	_, _ = fmt.Fprintln(os.Stderr, "usage: go run ./tools/notices go | cli | web | rust <tokenizers checkout> | onnxruntime")
 	os.Exit(2)
 }

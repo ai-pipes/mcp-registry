@@ -49,7 +49,8 @@ func SessionCookieName(secure bool) string {
 
 type principalKey struct{}
 
-// PrincipalOf is the principal RequireSession or RequireBearerToken stored for the request.
+// PrincipalOf is the principal RequireSession, RequireBearerToken or RequireSessionOrToken stored
+// for the request.
 func PrincipalOf(r *http.Request) (Principal, bool) {
 	p, ok := r.Context().Value(principalKey{}).(Principal)
 	return p, ok
@@ -250,34 +251,72 @@ func equalFoldASCII(a, b string) bool {
 func (s *Service) RequireBearerToken() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, ok := bearerToken(r.Header.Get("Authorization"))
-			if !ok {
-				w.Header().Set("WWW-Authenticate", s.challenge(nil))
-				httpx.WriteError(w, "unauthenticated", "bearer token required")
-				return
+			if p, ok := s.authenticateBearer(w, r, true); ok {
+				next.ServeHTTP(w, withPrincipal(r, p))
 			}
-			authenticate := app.AuthenticateToken
-			if strings.HasPrefix(token, domain.AccessTokenPrefix) {
-				authenticate = app.AuthenticateOAuthAccess
-			}
-			p, err := authenticate(r.Context(), s.d, token, httpx.ClientIPOf(r))
-			if err != nil {
-				de, isDomain := domain.AsError(err)
-				switch {
-				case !isDomain:
-					httpx.WriteDomainError(w, r, err)
-				case de.Code == domain.CodeRateLimited:
-					w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
-					httpx.WriteError(w, de.Code, de.Message)
-				default:
-					w.Header().Set("WWW-Authenticate", s.challenge(de))
-					httpx.WriteError(w, de.Code, de.Message)
-				}
-				return
-			}
-			next.ServeHTTP(w, withPrincipal(r, p))
 		})
 	}
+}
+
+// RequireSessionOrToken is the guard of the artifact API, which the CLI reaches with an sk_
+// token. With an Authorization header it authenticates exactly as RequireBearerToken (same
+// limiter, answers and WWW-Authenticate; the cookie is then ignored, a refused token never falls
+// back to the session), except that an oat_ value is refused with 401 invalid_token: OAuth access
+// tokens open /mcp only. Without one it is RequireSession. httpx.CSRF exempts such a token from the
+// Origin check only on the same prefixes and only without a Cookie header.
+func (s *Service) RequireSessionOrToken() httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		session := s.RequireSession()(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !hasAuthorization(r) {
+				session.ServeHTTP(w, r)
+				return
+			}
+			if p, ok := s.authenticateBearer(w, r, false); ok {
+				next.ServeHTTP(w, withPrincipal(r, p))
+			}
+		})
+	}
+}
+
+// oauthOnlyAtMCP refuses an OAuth access token outside /mcp.
+const oauthOnlyAtMCP = "OAuth access tokens work only at /mcp"
+
+// authenticateBearer is the bearer half of the guards: the principal of the request's token, or
+// false after writing the refusal (see RequireBearerToken). allowOAuth admits oat_ values.
+func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, allowOAuth bool) (Principal, bool) {
+	token, ok := bearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		w.Header().Set("WWW-Authenticate", s.challenge(nil))
+		httpx.WriteError(w, "unauthenticated", "bearer token required")
+		return Principal{}, false
+	}
+	authenticate := app.AuthenticateToken
+	if strings.HasPrefix(token, domain.AccessTokenPrefix) {
+		if !allowOAuth {
+			refused := domain.ErrTokenRefused(oauthOnlyAtMCP)
+			w.Header().Set("WWW-Authenticate", s.challenge(refused))
+			httpx.WriteError(w, refused.Code, refused.Message)
+			return Principal{}, false
+		}
+		authenticate = app.AuthenticateOAuthAccess
+	}
+	p, err := authenticate(r.Context(), s.d, token, httpx.ClientIPOf(r))
+	if err != nil {
+		de, isDomain := domain.AsError(err)
+		switch {
+		case !isDomain:
+			httpx.WriteDomainError(w, r, err)
+		case de.Code == domain.CodeRateLimited:
+			w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
+			httpx.WriteError(w, de.Code, de.Message)
+		default:
+			w.Header().Set("WWW-Authenticate", s.challenge(de))
+			httpx.WriteError(w, de.Code, de.Message)
+		}
+		return Principal{}, false
+	}
+	return p, true
 }
 
 // challenge is /mcp's WWW-Authenticate value; refused is nil when no token was presented.
@@ -334,6 +373,12 @@ func (s *Service) CountEnabledPeople(ctx context.Context) (int, error) {
 // be a UUID (the catalog checks that first).
 func (s *Service) ExistingUsers(ctx context.Context, ids []string) ([]string, error) {
 	return app.ExistingUsers(ctx, s.d, ids)
+}
+
+// UserNames maps the ids that name a stored person or service account (disabled ones too) to their
+// names, in one read; unknown ids (and ids that are not UUIDs) are absent.
+func (s *Service) UserNames(ctx context.Context, ids []string) (map[string]string, error) {
+	return app.UserNames(ctx, s.d, ids)
 }
 
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an

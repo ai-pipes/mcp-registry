@@ -1,7 +1,7 @@
 // The served UI under the served, strict CSP (see CLAUDE.md, Web UI): no violations in a real browser, and
 // no <style> element at all (a dependency that starts inserting one fails here). Toasts are
 // covered by Toaster.test.tsx.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 type Violation = { directive: string; blockedURI: string; sourceFile: string };
 
@@ -30,7 +30,7 @@ test('the UI loads without CSP violations', async ({ page }) => {
   const res = await page.goto('/');
   expect(res?.headers()['content-security-policy']).toBe(
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-      "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'",
   );
   await expect(page.locator('#root')).not.toBeEmpty();
   expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
@@ -76,6 +76,110 @@ const tool = {
   outputSchema: null,
   hidden: false,
 };
+const SHA = 'a'.repeat(64);
+const general = { slug: 'general', name: 'General' };
+const version = {
+  id: '00000000-0000-4000-8000-000000000001',
+  number: 1,
+  state: 'published',
+  baseVersion: 0,
+  name: 'deploy-docker',
+  description: 'Deploy with Docker',
+  fields: {},
+  files: [
+    { path: 'SKILL.md', size: 120, binary: false, sha256: SHA },
+    { path: 'scripts/run.sh', size: 20, binary: false, sha256: SHA },
+  ],
+  authorId: 'u1',
+  authorName: 'Anna',
+  message: 'First version',
+  restoredFrom: null,
+  sourceCommit: null,
+  createdAt: '2026-12-01T10:00:00Z',
+  publishedAt: '2026-12-01T10:00:00Z',
+  reviewerId: null,
+  reviewNote: null,
+};
+const pending = {
+  ...version,
+  id: '00000000-0000-4000-8000-000000000002',
+  number: null,
+  state: 'pending',
+  baseVersion: 1,
+  authorId: 's1',
+  authorName: 'CI Bot',
+  message: 'Add the rollback step',
+  createdAt: '2026-12-05T09:30:00Z',
+  publishedAt: null,
+};
+const skillSummary = {
+  kind: 'skill',
+  slug: 'deploy-docker',
+  name: 'deploy-docker',
+  description: 'Deploy with Docker',
+  status: 'active',
+  folder: general,
+  version: 1,
+  hasPending: true,
+  updatedAt: '2026-12-05T09:30:00Z',
+};
+const skillView = {
+  ...skillSummary,
+  current: version,
+  pending,
+  entry: {
+    path: 'SKILL.md',
+    content: '---\nname: deploy-docker\ndescription: Deploy with Docker\n---\n# Deploy\n',
+    sha256: SHA,
+  },
+  source: null,
+};
+const subagentMd =
+  '---\nname: reviewer\ndescription: Reviews changes\nmodel: inherit\nskills:\n  - deploy-docker\n---\nReview the diff.\n';
+const subagentVersion = {
+  ...version,
+  name: 'reviewer',
+  description: 'Reviews changes',
+  fields: { tools: null, model: 'inherit', skills: ['deploy-docker'] },
+  files: [{ path: 'SUBAGENT.md', size: subagentMd.length, binary: false, sha256: SHA }],
+};
+const subagentSummary = {
+  ...skillSummary,
+  kind: 'subagent',
+  slug: 'reviewer',
+  name: 'reviewer',
+  description: 'Reviews changes',
+  hasPending: false,
+};
+const patch = [
+  'Index: SKILL.md',
+  '===================================================================',
+  '--- SKILL.md',
+  '+++ SKILL.md',
+  '@@ -1,1 +1,2 @@',
+  ' # Deploy',
+  '+Rollback\u200B',
+  '',
+].join('\n');
+// The effective policy of a folder with its own (admins see both).
+const folder = {
+  ...general,
+  description: 'Shared skills',
+  status: 'active',
+  review: 'required',
+  canPublish: true,
+  canReview: true,
+  counts: { skill: { active: 1, archived: 0 }, subagent: { active: 1, archived: 0 } },
+  policy: {
+    visibility: { kind: 'all' },
+    publishers: { kind: 'groups', groups: ['local:ops'] },
+    review: 'required',
+    reviewers: { kind: 'groups', groups: ['mcp-admins'] },
+  },
+  ownPolicy: true,
+};
+
+// A string stub is a file body (text/plain); anything else is JSON.
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
   '/api/catalog': [{ slug: 'gitea', name: 'Gitea', description: 'Git', tools: [tool] }],
@@ -149,9 +253,92 @@ const stubs: Record<string, unknown> = {
       via: 'session',
     },
   ],
+  '/api/artifacts/skill': { artifacts: [skillSummary] },
+  '/api/artifacts/subagent': { artifacts: [subagentSummary] },
+  '/api/artifacts/skill/deploy-docker': skillView,
+  '/api/artifacts/skill/deploy-docker/history': [version],
+  '/api/artifacts/skill/deploy-docker/versions/1': version,
+  '/api/artifacts/skill/deploy-docker/diff': [{ path: 'SKILL.md', status: 'modified', patch }],
+  '/api/artifacts/skill/deploy-docker/file': '#!/bin/sh\necho deploy\u202E\n',
+  '/api/artifacts/skill/deploy-docker/checks': {
+    high: 1,
+    warnings: 0,
+    findings: [
+      {
+        rule: 'bidi-control',
+        severity: 'high',
+        path: 'scripts/run.sh',
+        line: 2,
+        description: 'text direction control (U+202E)',
+      },
+    ],
+  },
+  '/api/artifacts/subagent/reviewer/checks': { high: 0, warnings: 0, findings: [] },
+  '/api/artifacts/subagent/reviewer': {
+    ...subagentSummary,
+    current: subagentVersion,
+    pending: null,
+    entry: { path: 'SUBAGENT.md', content: subagentMd, sha256: SHA },
+    source: null,
+  },
+  '/api/folders': [folder],
+  '/api/reviews': [{ artifact: skillSummary, pending }],
+  '/api/skill-set': [
+    {
+      slug: 'deploy-docker',
+      folder: general,
+      name: 'deploy-docker',
+      description: 'Deploy with Docker',
+      version: 1,
+      required: true,
+    },
+  ],
+  '/api/skill-set/choices': { skills: [], folders: ['general'], hidden: ['old-skill'] },
+  '/api/baselines': [
+    { skill: 'deploy-docker', folder: 'general', access: { kind: 'all' }, mode: 'required' },
+  ],
 };
 
-const pages: [path: string, heading: string][] = [
+/** Collects CSP violations (the DOM event) and CSP console messages of the page. */
+async function watchCsp(page: Page): Promise<() => Promise<void>> {
+  const cspMessages: string[] = [];
+  page.on('console', (m) => {
+    if (/Content Security Policy/i.test(m.text())) cspMessages.push(m.text());
+  });
+  await page.addInitScript(() => {
+    window.cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) =>
+      window.cspViolations.push({
+        directive: e.effectiveDirective,
+        blockedURI: e.blockedURI,
+        sourceFile: e.sourceFile,
+      }),
+    );
+  });
+  return async () => {
+    expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
+    expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+    expect(cspMessages).toEqual([]);
+  };
+}
+
+/** Answers the API from `stubs` by pathname; anything else is a 404. */
+async function stubApi(page: Page): Promise<void> {
+  await page.route('**/api/**', async (route) => {
+    const body = stubs[new URL(route.request().url()).pathname];
+    if (body === undefined) {
+      await route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } });
+    } else if (typeof body === 'string') {
+      await route.fulfill({ contentType: 'text/plain; charset=utf-8', body });
+    } else {
+      await route.fulfill({ json: body });
+    }
+  });
+}
+
+// The artifact pages also name a text their stubbed data renders, so a stub the page refuses
+// (a contract mismatch shows an error instead) fails here.
+const pages: [path: string, heading: string, shows?: string][] = [
   ['/catalog', 'Catalog'],
   ['/tokens', 'Tokens'],
   ['/connections', 'Connections'],
@@ -164,86 +351,80 @@ const pages: [path: string, heading: string][] = [
   ['/admin/groups', 'Groups'],
   ['/admin/calls', 'Call log'],
   ['/admin/audit', 'Audit'],
+  ['/skills', 'Skills', 'Deploy with Docker'],
+  ['/skills/deploy-docker', 'deploy-docker', 'it is waiting for review'],
+  ['/skills/deploy-docker?file=scripts%2Frun.sh', 'deploy-docker', 'echo deploy'],
+  ['/skills/deploy-docker/history', 'History: deploy-docker', 'First version'],
+  ['/skills/deploy-docker/diff?from=1&to=pending', 'Pending changes', 'Rollback'],
+  ['/skills/deploy-docker/edit', 'Edit deploy-docker', 'scripts/run.sh'],
+  ['/subagents', 'Subagents', 'Reviews changes'],
+  ['/subagents/reviewer', 'reviewer', 'Review the diff.'],
+  ['/subagents/new', 'New subagent', 'Inherit all tools'],
+  ['/folders', 'Folders', 'Review required'],
+  ['/admin/folders/general', 'General', 'local:ops'],
+  ['/reviews', 'Reviews', 'Add the rollback step'],
+  ['/reviews/skill/deploy-docker', 'Review: deploy-docker', 'Rollback'],
+  ['/my-skills', 'My skills', 'Required by an administrator'],
+  ['/admin/baselines', 'Baselines', 'deploy-docker'],
 ];
 
-for (const [path, heading] of pages) {
+for (const [path, heading, shows] of pages) {
   test(`${path} renders under the strict CSP`, async ({ page }) => {
-    await page.addInitScript(() => {
-      window.cspViolations = [];
-      document.addEventListener('securitypolicyviolation', (e) =>
-        window.cspViolations.push({
-          directive: e.effectiveDirective,
-          blockedURI: e.blockedURI,
-          sourceFile: e.sourceFile,
-        }),
-      );
-    });
-    await page.route('**/api/**', async (route) => {
-      const body = stubs[new URL(route.request().url()).pathname];
-      await (body === undefined
-        ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } })
-        : route.fulfill({ json: body }));
-    });
+    const checkCsp = await watchCsp(page);
+    await stubApi(page);
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    if (shows !== undefined) await expect(page.getByText(shows).first()).toBeVisible();
     // Signed in as admin: the admin menu is part of the shell. Looked up in the
     // sidebar, since a page may link back to Users itself (the service account page).
     await expect(
       page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Users' }),
     ).toBeVisible();
-    expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
-    expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+    await checkCsp();
   });
 }
 
 // The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
 // filling the date filters must not trip the policy either.
+test('hidden characters are marked in the file, the diff and the editor under the CSP', async ({
+  page,
+}) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/skills/deploy-docker?file=scripts%2Frun.sh');
+  await expect(page.locator('pre mark')).toHaveText('U+202E');
+  await expect(page.getByText('scripts/run.sh:2')).toBeVisible();
+  await page.goto('/reviews/skill/deploy-docker');
+  await expect(page.locator('[data-diff-line="add"] mark').first()).toHaveText('U+200B');
+  await expect(page.getByText('scripts/run.sh:2')).toBeVisible();
+  await page.goto('/skills/deploy-docker/edit');
+  const content = page.locator('.cm-content');
+  await content.click();
+  await page.keyboard.insertText('a\u202Eb');
+  const mark = page.locator('.cm-hidden-char');
+  await expect(mark).toHaveText('U+202E');
+  // Styled from the adopted sheet, not an inline style.
+  expect(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe('solid');
+  await checkCsp();
+});
+
 test('/admin/audit opens a row tooltip and takes dates under the strict CSP', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.cspViolations = [];
-    document.addEventListener('securitypolicyviolation', (e) =>
-      window.cspViolations.push({
-        directive: e.effectiveDirective,
-        blockedURI: e.blockedURI,
-        sourceFile: e.sourceFile,
-      }),
-    );
-  });
-  await page.route('**/api/**', async (route) => {
-    const body = stubs[new URL(route.request().url()).pathname];
-    await (body === undefined
-      ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } })
-      : route.fulfill({ json: body }));
-  });
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
   await page.goto('/admin/audit');
   await page.getByRole('cell', { name: 'server.create' }).hover();
   await expect(page.getByText('Request ID: req-7f3a')).toBeVisible();
   await page.getByLabel('From').fill('2026-12-01T09:30');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page).toHaveURL(/from=2026-12-01T/);
-  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
-  expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+  await checkCsp();
 });
 
 // The group and people pickers are Base UI Combobox popups positioned by script: opening them in
 // the server form and in the members dialog must not trip the policy either.
 test('the group and people pickers open under the strict CSP', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.cspViolations = [];
-    document.addEventListener('securitypolicyviolation', (e) =>
-      window.cspViolations.push({
-        directive: e.effectiveDirective,
-        blockedURI: e.blockedURI,
-        sourceFile: e.sourceFile,
-      }),
-    );
-  });
-  await page.route('**/api/**', async (route) => {
-    const body = stubs[new URL(route.request().url()).pathname];
-    await (body === undefined
-      ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'x' } } })
-      : route.fulfill({ json: body }));
-  });
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
   await page.goto('/admin/servers/gitea');
   await page.getByRole('radio', { name: 'Groups and people only' }).click();
   await page.getByRole('combobox', { name: 'Groups' }).fill('mcp');
@@ -252,11 +433,65 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await page.getByRole('combobox', { name: 'People' }).fill('CI');
   await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
   await page.keyboard.press('Escape');
+  // The next goto runs the init script again and resets `window.cspViolations`: check this page first.
+  await checkCsp();
 
   await page.goto('/admin/groups');
   await page.getByRole('button', { name: 'Members' }).click();
   await page.getByRole('dialog').getByRole('combobox', { name: 'Members' }).fill('CI');
   await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
-  expect(await page.evaluate(() => document.querySelectorAll('style').length)).toBe(0);
-  expect(await page.evaluate(() => window.cspViolations)).toEqual([]);
+  await checkCsp();
+});
+
+// The skill editor (port of the skills registry's editor CSP test): CodeMirror is mounted in an
+// open shadow root, so its styles are constructable stylesheets, not <style> elements. The base
+// theme applies (`.cm-editor` is `display: flex`), and typing works.
+test('the skill editor works under the CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/skills/deploy-docker/edit');
+  await expect(page.getByRole('heading', { level: 1, name: 'Edit deploy-docker' })).toBeVisible();
+
+  // CSS locators pierce open shadow roots.
+  const editor = page.locator('.cm-editor');
+  await expect(editor).toBeVisible();
+  expect(await editor.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
+  const adoptedSheets = await page
+    .getByTestId('code-editor')
+    .evaluate((host) => host.shadowRoot?.adoptedStyleSheets.length ?? -1);
+  expect(adoptedSheets).toBeGreaterThan(0);
+  expect(
+    await page.evaluate(() =>
+      [...document.querySelectorAll('style')].some((s) => s.textContent?.includes('.cm-')),
+    ),
+  ).toBe(false);
+
+  const content = page.locator('.cm-content');
+  await content.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('Typed under the CSP');
+  await expect(content).toContainText('Typed under the CSP');
+  await checkCsp();
+});
+
+// The subagent editor mounts the same CodeMirror in its Raw mode.
+test('the subagent editor works under the CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/subagents/new');
+  await expect(page.getByRole('heading', { level: 1, name: 'New subagent' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Raw' }).click();
+  const editor = page.locator('.cm-editor');
+  await expect(editor).toBeVisible();
+  expect(await editor.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
+  expect(
+    await page
+      .getByTestId('code-editor')
+      .evaluate((host) => host.shadowRoot?.adoptedStyleSheets.length ?? -1),
+  ).toBeGreaterThan(0);
+  const content = page.locator('.cm-content');
+  await content.click();
+  await page.keyboard.type('Typed under the CSP');
+  await expect(content).toContainText('Typed under the CSP');
+  await checkCsp();
 });

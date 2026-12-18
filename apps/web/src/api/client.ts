@@ -111,4 +111,28 @@ export const api = {
   async delete(path: string): Promise<void> {
     await send('DELETE', path);
   },
+  /** A DELETE whose answer has a body (resetting a folder's policy answers the folder). */
+  async deleteJson<T>(path: string, schema: ZodType<T>): Promise<T> {
+    return parse(await send('DELETE', path), schema);
+  },
+  /**
+   * A multipart POST/PUT. The `content-type` (with its boundary) is the browser's to set, so we
+   * never set one.
+   */
+  async upload<T>(
+    method: 'POST' | 'PUT',
+    path: string,
+    form: FormData,
+    schema: ZodType<T>,
+  ): Promise<T> {
+    return parse(await send(method, path, form), schema);
+  },
+  /** A text answer as is (a file of an artifact); never parsed or rendered as HTML by us. */
+  async getText(path: string): Promise<string> {
+    return (await send('GET', path)).text();
+  },
+  /** A file's bytes exactly (`text()` would drop a BOM and replace invalid UTF-8). */
+  async getBlob(path: string): Promise<Blob> {
+    return new Blob([await (await send('GET', path)).arrayBuffer()]);
+  },
 };

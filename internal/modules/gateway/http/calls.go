@@ -88,7 +88,7 @@ func (h *callsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, c)
 	}
-	body, err := marshalJS(out)
+	body, err := httpx.MarshalJS(out)
 	if err != nil {
 		httpx.WriteDomainError(w, r, err)
 		return

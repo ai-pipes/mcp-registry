@@ -5,25 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
 )
 
-func TestEventHandlersCoverEveryCatalogEventType(t *testing.T) {
-	h := app.EventHandlers(newWorld(t).d)
-	var got []string
-	for k := range h {
-		got = append(got, k)
-	}
-	want := catalog.EventTypes()
-	sort.Strings(got)
-	sort.Strings(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("handlers %v, catalog emits %v", got, want)
-	}
+// The keys of the table are checked in TestEventHandlersCoverCatalogAndArtifacts.
+func TestCatalogEventTypeNames(t *testing.T) {
 	if catalog.EventToolsChanged != "catalog.tools_changed" || catalog.EventToolsRemoved != "catalog.tools_removed" || catalog.EventServerChanged != "catalog.server_changed" {
 		t.Fatal("event type names changed")
 	}
@@ -261,5 +251,34 @@ func TestMalformedPayloadsFail(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+// EventKey names the aggregate the outbox keeps in order: one server's catalog events, one
+// artifact's events. Everything else (a malformed payload, the folder events that change no row)
+// shares the empty key, which the worker delivers one after another.
+func TestEventKeyIsTheServerOrTheArtifact(t *testing.T) {
+	art := map[string]any{"artifactId": "0190a000-0000-7000-8000-000000000001", "kind": "skill", "slug": "s"}
+	cases := []struct {
+		typ     string
+		payload map[string]any
+		want    string
+	}{
+		{catalog.EventToolsChanged, map[string]any{"server": "gitea", "refs": []any{"gitea.a"}}, "server:gitea"},
+		{catalog.EventToolsRemoved, map[string]any{"server": "gitea", "refs": []any{}}, "server:gitea"},
+		{catalog.EventServerChanged, map[string]any{"server": "gitea"}, "server:gitea"},
+		{catalog.EventServerChanged, map[string]any{"server": 7}, ""},
+		{artifacts.EventVersionPublished, art, "artifact:0190a000-0000-7000-8000-000000000001"},
+		{artifacts.EventArchived, art, "artifact:0190a000-0000-7000-8000-000000000001"},
+		{artifacts.EventUnarchived, art, "artifact:0190a000-0000-7000-8000-000000000001"},
+		{artifacts.EventMoved, art, "artifact:0190a000-0000-7000-8000-000000000001"},
+		{artifacts.EventVersionPublished, map[string]any{"artifactId": 1}, ""},
+		{artifacts.EventFolderArchived, map[string]any{"folderId": "f"}, ""},
+		{"unknown.type", map[string]any{"server": "gitea"}, ""},
+	}
+	for _, c := range cases {
+		if got := app.EventKey(c.typ, c.payload); got != c.want {
+			t.Errorf("EventKey(%s, %v) = %q, want %q", c.typ, c.payload, got, c.want)
+		}
 	}
 }

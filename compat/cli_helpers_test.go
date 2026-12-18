@@ -198,7 +198,10 @@ func cliToolNames(t *testing.T, sess *mcp.ClientSession) []string {
 	return names
 }
 
-var cliMetaTools = []string{"call_tool", "describe_tool", "list_servers", "search_tools"}
+// cliMetaTools are the tool names /mcp lists (mcpExpectedTools), sorted as cliToolNames gives them.
+func cliMetaTools(s *harness.Stack) []string {
+	return slices.Sorted(slices.Values(mcpExpectedTools(s)))
+}
 
 var cliLinkRe = regexp.MustCompile(`^(.+)/login#link=(ll_[A-Za-z0-9_-]{43})\n$`)
 

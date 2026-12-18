@@ -1,6 +1,6 @@
 <h1><img src=".github/assets/logo.svg" width="44" height="44" alt="" align="top"> mcp-registry</h1>
 
-**A self-hosted MCP gateway.** One MCP endpoint for Claude Code, Codex and other AI agents in front of all the MCP servers your team uses. Each person calls each service with their own account, and the agent sees four tools instead of hundreds.
+**A self-hosted MCP gateway.** One MCP endpoint for Claude Code, Codex and other AI agents in front of all the MCP servers your team uses. Each person calls each service with their own account, and the agent sees seven tools instead of hundreds: four to find and call upstream tools, three to find and load your team's skills.
 
 [![Release](https://img.shields.io/github/v/release/ai-pipes/mcp-registry)](https://github.com/ai-pipes/mcp-registry/releases)
 [![CI](https://github.com/ai-pipes/mcp-registry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ai-pipes/mcp-registry/actions/workflows/ci.yml)
@@ -19,10 +19,10 @@
 
 Without a gateway, every agent on every laptop carries its own list of MCP servers and their keys; a dozen servers put hundreds of tool definitions into the agent's context on every request; a shared service key hides who did what; and nobody sees which tools are used.
 
-- **One endpoint, four tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool`. It finds the tool it needs with a hybrid full-text and vector search, so its context stays small however many servers you add.
+- **One endpoint, seven tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool` for the upstream servers, and `search_skills`, `list_folders` and `get_skill` for the skills your team keeps in the gateway. It finds what it needs with a hybrid full-text and vector search, so its context stays small however many servers and skills you add.
 - **Every call as the person.** Each person connects their own account to each service (OAuth with automatic token refresh, or a personal access token). A shared server secret is possible too and never leaves the gateway.
 - **Access from your identity provider.** Sign in with any OIDC provider, or with one-time links when there is none. Servers are visible to groups or named people, with per-person daily limits, a call log and an audit log.
-- **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 2.x.
+- **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 3.x.
 
 ## How it works
 
@@ -36,7 +36,7 @@ flowchart LR
   G --- DB[(Postgres + pgvector)]
 ```
 
-The agent sees exactly four tools, whatever the catalog contains:
+The agent sees exactly seven tools, whatever the catalog contains:
 
 | Tool            | What it does                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -44,8 +44,11 @@ The agent sees exactly four tools, whatever the catalog contains:
 | `search_tools`  | Hybrid search (full-text + vector) over tool descriptions; returns `<server>.<tool>` refs.    |
 | `describe_tool` | Full description and `inputSchema` of one tool.                                               |
 | `call_tool`     | Calls the upstream tool with the person's credentials; the upstream result is returned as is. |
+| `search_skills` | Searches the skills (`SKILL.md` and its files) the person may see.                            |
+| `list_folders`  | The skill folders the person sees, to narrow `search_skills`.                                 |
+| `get_skill`     | A skill's `SKILL.md` and its file list, or one of its files.                                  |
 
-Search returns an empty list when nothing is relevant enough, rather than padding results with near misses.
+Search returns an empty list when nothing is relevant enough, rather than padding results with near misses. Clients that speak the MCP Skills Extension (SEP-2640) also get the person's skill set through `skills/list`, `skills/get` and `resources/read` (see [Skills at `/mcp`](MCP.md#skills-at-mcp)).
 
 ## Who it is for
 
@@ -89,7 +92,7 @@ Choose another gateway if your MCP servers are local stdio programs and you do n
 You need Docker with Compose. Run this in an empty directory. Compose also reads a `.env` file from the directory it runs in, so settings left there by another project would apply.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | docker compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | docker compose -f - up -d
 ```
 
 This starts the gateway and Postgres with no `.env` and no identity provider. The secrets key and the database password are generated into a Docker volume, and the port is published on `127.0.0.1` only, so the gateway is reachable from this machine at <http://localhost:3000>. On a remote machine, forward the port with `ssh -L 3000:localhost:3000 <host>` and open the link on your own machine; it works as is, because `PUBLIC_URL` is `http://localhost:3000`. To expose the gateway for real, see [Production setup](#production-setup).
@@ -107,7 +110,7 @@ The link is in the `url` field of the log record and looks like `http://localhos
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
+  curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/quickstart.compose.yml | PORT=8080 docker compose -f - up -d
   ```
 
   The sign-in link then points to that port. Settings are not remembered between commands: repeat `PORT` whenever you run `up` again.
@@ -131,14 +134,14 @@ Paste this into Claude Code, Codex or another coding agent on the machine where 
 
 ```text
 Install mcp-registry (https://github.com/ai-pipes/mcp-registry) on this machine for me:
-run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/scripts/install.sh | sh -s -- --example deepwiki`,
+run `curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh -s -- --example deepwiki`,
 then tell me the sign-in link it prints and how to stop the gateway.
 ```
 
 Or run the same command yourself:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v2.6.2/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install.sh | sh
 ```
 
 [`scripts/install.sh`](scripts/install.sh) checks Docker, starts the [quick start](#quick-start) of the same release, waits until the gateway answers, creates an API token for `local-admin`, registers the gateway in Claude Code when the `claude` command is found (user scope; otherwise it prints the endpoint and the token for your client) and prints a one-time link to sign in to the web UI. `--example deepwiki` also adds the public [DeepWiki](https://deepwiki.com) server as an example; its questions leave your machine. Other options: `--port <port>`, `--token-name <name>`, `--no-claude` (see `--help`). Running it again keeps the data and creates a new token.
@@ -181,7 +184,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ![The new token dialog: the token field and the start of the claude mcp add command, with the token replaced by a placeholder](.github/assets/connect-agent.png)
 
-Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. A client that supports MCP's OAuth sign-in needs no token at all: register the address without the header and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees four tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool` and `call_tool` (see [How it works](#how-it-works)).
+Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. A client that supports MCP's OAuth sign-in needs no token at all: register the address without the header and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
 
 Now ask the agent something that needs the server:
 
@@ -197,6 +200,64 @@ The call log in **Call log** (admins) shows who called which tool, the outcome a
 
 ![The call log: three calls of the admin to DeepWiki and Context7 tools, each with its duration and the outcome Success](.github/assets/call-log.png)
 
+## Client CLI
+
+`skills-registry` is a command-line client for the team's skills and subagents: it imports skills from GitHub into the gateway, updates them from their source, and installs skills and subagents where coding agents read them. It talks to the gateway's REST API with an `sk_` token and needs nothing else.
+
+**Install.** One command installs the newest 3.x release for your platform: it finds the release, downloads the binary and `SHA256SUMS` from its [releases page](https://github.com/ai-pipes/mcp-registry/releases), refuses a binary whose checksum does not match and puts it on your `PATH` (no sudo, no administrator rights).
+
+```sh
+# macOS and Linux: into ~/.local/bin (/usr/local/bin as root; --dir <path> for another)
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.sh | sh
+```
+
+```powershell
+# Windows (PowerShell 5.1 or 7): into %LOCALAPPDATA%\Programs\skills-registry, added to your user PATH
+irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.0/scripts/install-cli.ps1 | iex
+```
+
+Options of the shell script: `--version <x.y.z>` installs exactly that release, `--dir <path>` another directory (or `SKILLS_REGISTRY_INSTALL_DIR`), `--verify-attestation` also checks the build provenance with the GitHub CLI (`gh`, logged in); `-h` lists them. `iex` takes no options, so the PowerShell script reads `SKILLS_REGISTRY_VERSION`, `SKILLS_REGISTRY_INSTALL_DIR`, `SKILLS_REGISTRY_VERIFY_ATTESTATION=1` `SKILLS_REGISTRY_NO_MODIFY_PATH=1` (leave the user PATH alone) and `SKILLS_REGISTRY_CPU` (`AMD64` or `ARM64`, to take another architecture's binary) from the environment. On macOS a binary downloaded with a browser is quarantined by Gatekeeper and refused as from an unidentified developer; the script downloads with `curl`, which does not quarantine, and removes the quarantine attribute if a file has one anyway.
+
+**Update.** `skills-registry self-update` replaces the binary with the newest release of its major (never the next major: that one is an upgrade you choose, see [UPGRADING.md](UPGRADING.md)), checking it against the release's `SHA256SUMS` like the installer; `skills-registry self-update --check` only reports (exit 0 up to date, exit 3 when an update is available) and `--version <x.y.z>` installs exactly that release. Running the installer again does the same; it says `already up to date` or `updated <old> -> <new>`. Nothing checks for updates on its own. To stay on one release, install it with `--version` (`SKILLS_REGISTRY_VERSION` on Windows) and do not run `self-update`. A binary in a directory you cannot write (for example `/usr/local/bin`) is updated with `sudo skills-registry self-update` or by running the installer as it was installed.
+
+**Manual download.** Each release from 3.0.0 on carries one static binary per platform: `skills-registry-linux-amd64`, `skills-registry-linux-arm64`, `skills-registry-darwin-amd64`, `skills-registry-darwin-arm64`, `skills-registry-windows-amd64.exe` and `skills-registry-windows-arm64.exe`, with `SHA256SUMS` (their checksums) and `NOTICES` (the licences of the Go modules they contain). Download the binary for your platform and `SHA256SUMS` into one directory, check it and put it on your `PATH`:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+gh attestation verify skills-registry-linux-amd64 -R ai-pipes/mcp-registry   # optional, needs gh
+chmod +x skills-registry-linux-amd64 && mv skills-registry-linux-amd64 ~/.local/bin/skills-registry
+skills-registry --version
+```
+
+The binaries are not signed with cosign, and the checksums come from the same release; each binary carries a GitHub build provenance attestation, which proves it was built by this repository's release workflow (`gh attestation verify`, above). On macOS, a binary downloaded with a browser is quarantined by Gatekeeper: after checking it, run `xattr -d com.apple.quarantine ~/.local/bin/skills-registry` (a download with `curl -LO` is not quarantined).
+
+**Log in.** Create a token on the **Tokens** page, then run `skills-registry login <PUBLIC_URL>` and paste it (it is read without echo; on a pipe, from stdin). The CLI checks it against the server and saves the URL and the token. `logout` forgets them.
+
+**Commands** (`skills-registry help` prints them):
+
+| Command                                                                                                                                                                                                                                        | What it does                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list [--folder <slug>]`, `search <query> [--folder <slug>]`                                                                                                                                                                                   | list or search the active skills you may see                                                                                                                                                                                                                                                                                     |
+| `import <source> [--skill <name>]... [--folder <slug>] [--ref <ref>] [--dry-run]`                                                                                                                                                              | import skills from a public GitHub repository (`owner/repo` or `https://github.com/owner/repo[/tree/<ref>/<path>]`) into an existing folder, `general` by default                                                                                                                                                                |
+| `update <slug> [<source>] [--dry-run]`                                                                                                                                                                                                         | publish a new version of an imported skill from its GitHub source                                                                                                                                                                                                                                                                |
+| `install <slug>[@<version>]... [-g] [-a <agent>]... [--copy] [--dir <path>] [--force]`                                                                                                                                                         | install skills for coding agents (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others; the detected ones by default), in the project or with `-g` in your home directory                                                                                                                                           |
+| `self-update [--check] [--version <x.y.z>]`                                                                                                                                                                                                    | replace this binary with the newest release of its major, or exactly `--version`; `--check` only reports (exit 3: an update is available)                                                                                                                                                                                        |
+| `uninstall <slug>... [-g] [-a <agent>]... [--dir <path>]`                                                                                                                                                                                      | remove installed skills                                                                                                                                                                                                                                                                                                          |
+| `subagent list [--folder <slug>] [--installed] [-g] [-a <agent>]`                                                                                                                                                                              | list subagents, or the installed ones with their state                                                                                                                                                                                                                                                                           |
+| `subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]... [--mcp-server <name>] [--force] [--yes]`, `subagent update [<slug>...] [-g] [-a <agent>]... [--yes]`, `subagent uninstall <slug>... [--folder <slug>] [-g] [-a <agent>]...` | install, update and remove subagents for Claude Code (`.claude/agents/<slug>.md`, the default) or OpenCode (`-a opencode`: `.opencode/agents/<slug>.md`, with `-g` `~/.config/opencode/agents`); their skills load over the gateway at run time, through the MCP server named `mcp-registry` unless `--mcp-server` names another |
+
+The agents `install` knows (`-a`, or `-a '*'` for all of them): `claude-code`, `codex`, `cursor`, `gemini-cli`, `github-copilot`, `opencode`, `cline`, `windsurf`, `goose`, `amp`, `roo` and `pi`. A skill is written once to `.agents/skills/<slug>` (`~/.agents/skills/<slug>` with `-g`) and linked (or with `--copy` copied) into each agent's own skills directory where it reads another one, for example `.claude/skills` or, for pi with `-g`, `~/.pi/agent/skills`.
+
+**Subagents for OpenCode.** OpenCode names the agent after its file and takes `provider/model` ids, so the file has `description` and `mode: subagent` but no name and no model: OpenCode uses its configured model (`install` says so when the subagent names one). A subagent that restricts its tools gets a `permission` map that only narrows what your own OpenCode permission rules allow: it denies the built-in tools the subagent does not list (`Read`, `Write`/`Edit`/`MultiEdit` (`edit`), `Bash`, `Grep`, `Glob`, `LS` (`list`), `WebFetch`, `WebSearch`, `Task`/`Agent` (`task`), `TodoWrite` and `Skill` are the ones it can list, under their OpenCode names) and leaves the listed ones to your rules; it denies every MCP tool (`"*_*"`, which also denies the `external_directory` and `doom_loop` prompts) and puts back the listed ones (`mcp__<server>__<tool>` as `<server>_<tool>`) as `ask`. The one tool it allows without asking: when it has skills, `<mcp-server>_get_skill` and `<mcp-server>_search_skills`, which only read skills your token may already see, so loading them never prompts or blocks a headless `opencode run`. A built-in tool with no OpenCode equivalent (for example `NotebookEdit`) refuses the install. `-a '*'` installs, updates or removes for both agents; `subagent list --installed` shows one agent's (`-a`, Claude Code by default).
+
+In a folder that requires review, `import` and `update` submit the version for review and say so. A token cannot create folders: an admin creates them in the web UI.
+
+**Environment.** `SKILLS_REGISTRY_URL` and `SKILLS_REGISTRY_TOKEN` (both or neither) override the saved login; `GITHUB_TOKEN` is an optional GitHub API token for `import` and `update` (it is sent only to GitHub, never to the gateway); `GITHUB_API_URL` defaults to `https://api.github.com`; `SKILLS_REGISTRY_MAX_TARBALL_BYTES` and `SKILLS_REGISTRY_MAX_UNPACKED_BYTES` limit the GitHub archive.
+
+**Exit codes.** `0` success, `1` the operation failed (`error: <message>`), `2` wrong invocation (the message and the usage), `3` an update is available (`self-update --check` only), `130` interrupted with Ctrl-C.
+
+**Files it writes.** The login in `~/.config/skills-registry/config.json` (`$XDG_CONFIG_HOME/skills-registry/config.json` when set; mode 0600); for each installed skill a marker `.agents/skills/<slug>/.skills-registry.json` (server, slug, version, file hashes), so `install` and `uninstall` never overwrite or delete a skill you changed or one that is not theirs without `--force`; for subagents `.skills-registry.json` in the agents directory (`.claude/agents`, `.opencode/agents`), the record of the subagents it installed there. They are the files of skills-registry's earlier TypeScript CLI, read and written unchanged (see [UPGRADING.md](UPGRADING.md#from-the-npm-isqandermskills-registry-cli)).
+
 ## Features
 
 - UI login through any OIDC provider that can put the person's groups or roles into a claim of the ID token or UserInfo, or, with no provider, through one-time sign-in links; no passwords stored.
@@ -211,14 +272,14 @@ The call log in **Call log** (admins) shows who called which tool, the outcome a
 - Strict CSP web UI (`default-src 'self'`, no inline scripts or styles).
 - Both eras of MCP: the classic revisions and the stateless `2026-07-28`, towards agents and towards upstream servers, detected per server ([MCP.md](MCP.md)).
 - Several replicas on one database, `/readyz` and `/livez` probes, Prometheus metrics, a Helm chart ([OPERATIONS.md](OPERATIONS.md)).
-- Signed multi-architecture images (cosign, SBOM, build provenance) and a written list of what stays stable within 2.x ([UPGRADING.md](UPGRADING.md)).
+- Signed multi-architecture images (cosign, SBOM, build provenance) and a written list of what stays stable within 3.x ([UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x)).
 - Enterprise image: SCIM provisioning from Entra ID or Okta and a tamper-evident audit export to a webhook, syslog or stdout ([ee/README.md](ee/README.md)).
 
 ## Production setup
 
 This is the permanent installation: your own `.env`, a TLS-terminating reverse proxy and, if you want, your own OIDC provider. Plan upgrades with [Versioning and upgrades](UPGRADING.md#versioning-and-upgrades), and read [SECURITY.md](SECURITY.md) before exposing the gateway beyond localhost. The `quickstart.compose.yml` file can also be saved and kept as a permanent installation; see its header comment and [SECURITY.md](SECURITY.md#quick-start-compose-file).
 
-Requirements: Docker with Compose, and (for anything beyond localhost) a TLS-terminating reverse proxy in front of the gateway.
+Requirements: Docker with Compose, and (for anything beyond localhost) a TLS-terminating reverse proxy in front of the gateway. Let the proxy pass request bodies of at least 12 MiB: skill uploads to `/api/artifacts` may be up to 11 MiB, and `/mcp` takes up to `MCP_MAX_BODY_BYTES` (10 MiB). nginx refuses more than 1 MiB by default (`client_max_body_size 12m;`).
 
 ```sh
 git clone https://github.com/ai-pipes/mcp-registry.git && cd mcp-registry
@@ -254,7 +315,7 @@ Compose runs the app and `pgvector/pgvector:pg17` (pinned by the digest of its m
 Both compose files (`docker-compose.yml` and `quickstart.compose.yml`) harden the containers:
 
 - **app**: `read_only: true` (the server keeps its state in Postgres and logs to stdout; nothing it runs, the embedding model included, writes to its filesystem, so there is no `tmpfs`), `cap_drop: [ALL]` (it runs as uid 1000 and listens on port 3000, which needs no capability) and `no-new-privileges:true` (no setuid binary can raise a process's privileges; the image also strips the setuid bits). A compromised process cannot change the image's files, plant something that survives a restart in the container, or gain root.
-- **db**: `no-new-privileges:true`. Postgres keeps its capabilities and a writable filesystem: its entrypoint takes ownership of the data directory and drops from root to `postgres`, and the server writes `/var/run/postgresql`.
+- **db**: the app connects as `mcp`, which owns the database but is no superuser; the superuser `postgres` has no password, so only a connection inside the `db` container can use it (a database made by a compose file before 3.0.0 keeps `mcp` as its superuser until moved, see UPGRADING.md, "The database role"). `no-new-privileges:true`. Postgres keeps its capabilities and a writable filesystem: its entrypoint takes ownership of the data directory and drops from root to `postgres`, and the server writes `/var/run/postgresql`.
 - **init** (quick start only): `cap_drop: [ALL]` and `no-new-privileges:true`. It runs as root in a volume root owns, so writing and `chmod`-ing its own files needs no capability.
 
 If you add mounts of your own to the app (for example a file to read with `create-server --json`), mount them read-only; pass a file to the CLI on stdin instead (`--json /dev/stdin`, see [A server with a shared key](CONFIGURATION.md#a-server-with-a-shared-key-shared_secret)).
@@ -263,17 +324,17 @@ If you add mounts of your own to the app (for example a file to read with `creat
 
 ## Documentation
 
-| Where                                                      | What                                                                                                                                        |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [CONFIGURATION.md](CONFIGURATION.md)                       | Every environment variable, OIDC setup, adding upstream servers (Gitea, YouTrack, a shared key)                                             |
-| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, the CLI, keys and the audit log |
-| [MCP.md](MCP.md)                                           | Sign-in from MCP clients through OAuth, MCP protocol versions towards agents and upstream servers                                           |
-| [UPGRADING.md](UPGRADING.md)                               | What stays stable within 2.x, image tags, verifying the image, upgrading and going back                                                     |
-| [Helm chart](deploy/helm/mcp-registry/README.md)           | Kubernetes: installation, the Secret, values                                                                                                |
-| [Enterprise edition](ee/README.md)                         | Licence key, SCIM provisioning (Entra ID, Okta), audit export                                                                               |
-| [SECURITY.md](SECURITY.md)                                 | Security model, what the gateway guarantees, reporting a vulnerability                                                                      |
-| [CHANGELOG.md](CHANGELOG.md)                               | Changes per release                                                                                                                         |
-| [CONTRIBUTING.md](CONTRIBUTING.md), [CLAUDE.md](CLAUDE.md) | Development: architecture, rules, tests, the compatibility suite                                                                            |
+| Where                                                      | What                                                                                                                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [CONFIGURATION.md](CONFIGURATION.md)                       | Every environment variable, OIDC setup, adding upstream servers (Gitea, YouTrack, a shared key)                                                          |
+| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, the CLI, keys and the audit log              |
+| [MCP.md](MCP.md)                                           | Sign-in from MCP clients through OAuth, MCP protocol versions towards agents and upstream servers, skills at `/mcp` (tools and the MCP Skills Extension) |
+| [UPGRADING.md](UPGRADING.md)                               | What stays stable within 3.x, image tags, verifying the image, upgrading and going back                                                                  |
+| [Helm chart](deploy/helm/mcp-registry/README.md)           | Kubernetes: installation, the Secret, values                                                                                                             |
+| [Enterprise edition](ee/README.md)                         | Licence key, SCIM provisioning (Entra ID, Okta), audit export                                                                                            |
+| [SECURITY.md](SECURITY.md)                                 | Security model, what the gateway guarantees, reporting a vulnerability                                                                                   |
+| [CHANGELOG.md](CHANGELOG.md)                               | Changes per release                                                                                                                                      |
+| [CONTRIBUTING.md](CONTRIBUTING.md), [CLAUDE.md](CLAUDE.md) | Development: architecture, rules, tests, the compatibility suite                                                                                         |
 
 ## Troubleshooting
 

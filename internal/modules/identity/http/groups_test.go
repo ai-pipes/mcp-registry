@@ -11,6 +11,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 // memGroups is app.GroupRepository in memory for the HTTP tests.
@@ -119,7 +120,7 @@ func TestGroupRoutes(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("create: %d %s", r.StatusCode, b)
 	}
-	valid(t, "LocalGroup", b)
+	schematest.Valid(t, "LocalGroup", b)
 	var created struct {
 		ID, Name, CreatedAt string
 		Members             []any
@@ -144,7 +145,7 @@ func TestGroupRoutes(t *testing.T) {
 	if r.StatusCode != 200 {
 		t.Fatalf("list: %d %s", r.StatusCode, b)
 	}
-	valid(t, "LocalGroupList", b)
+	schematest.Valid(t, "LocalGroupList", b)
 	if !strings.Contains(b, `"members":[{"id":"`+mia.ID+`","name":"mia","kind":"person"},{"id":"`+svc.ID+`","name":"CI Bot","kind":"service"}]`) {
 		t.Fatalf("list = %s", b)
 	}
@@ -153,7 +154,7 @@ func TestGroupRoutes(t *testing.T) {
 	if r.StatusCode != 200 || b != `["eng","local:ops"]` {
 		t.Fatalf("known: %d %s", r.StatusCode, b)
 	}
-	valid(t, "KnownGroups", b)
+	schematest.Valid(t, "KnownGroups", b)
 
 	wantError(t, e.do("PUT", "/api/groups/"+created.ID+"/members", `{"userIds":["`+domainNoSuchID+`"]}`, withCookie(admin)),
 		422, "invalid_input", "members: unknown user "+domainNoSuchID)

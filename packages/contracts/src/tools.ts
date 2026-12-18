@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ContentChecks } from './artifacts.ts';
 
 export const ToolAnnotations = z.object({
   readOnlyHint: z.boolean().optional(),
@@ -28,12 +29,17 @@ export type CatalogServer = z.infer<typeof CatalogServer>;
 export const CatalogResponse = z.array(CatalogServer);
 export type CatalogResponse = z.infer<typeof CatalogResponse>;
 
-/** Admin view of a tool: hidden ones are listed too. */
+/**
+ * Admin view of a tool: hidden ones are listed too. `checks` is there only when the content checks
+ * found something; a finding's `path` is the tool's field (`description`, `inputSchema`...), its
+ * `line` is null.
+ */
 export const AdminTool = CatalogTool.extend({
   name: z.string(),
   inputSchema: z.record(z.string(), z.unknown()),
   outputSchema: z.record(z.string(), z.unknown()).nullable(),
   hidden: z.boolean(),
+  checks: ContentChecks.optional(),
 });
 export type AdminTool = z.infer<typeof AdminTool>;
 

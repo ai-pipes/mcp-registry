@@ -1,9 +1,10 @@
 # CI. Web tooling: verify (lint, format, types, architecture rules, knip, the web unit tests and the
 # web build: pnpm verify; pnpm audit; the JSON Schemas the suite derives from the zod contracts).
 # The server (Go): go (make go-verify: lint, architecture rules, the coverage gate, vet, unit and
-# integration tests on Testcontainers), go-onnx (the local embedder behind the build tag onnx, both
-# architectures). The image built from this tree (the Dockerfile's default target, the image a release
-# ships): smoke (the docker compose box end to end), quickstart (quickstart.compose.yml from stdin),
+# integration tests on Testcontainers), security (make go-vuln and make workflow-audit), go-onnx (the local embedder behind the build tag onnx, both
+# architectures), install-cli (the client CLI's installers on Linux, macOS and Windows). The image
+# built from this tree (the Dockerfile's default target, the image a release ships): smoke (the
+# docker compose box end to end), quickstart (quickstart.compose.yml from stdin; install.sh),
 # e2e (e2e/csp.spec.ts in Chromium against the compose box; all three engines nightly in
 # e2e-browsers.yml), compat (the black-box suite with every decided deviation and the upgrade from
 # the reference, both architectures), compat-ee (the same suite against the enterprise image, make
@@ -16,8 +17,10 @@
 # (version from package.json) and Docker, after `pnpm install --frozen-lockfile`:
 #   pnpm audit --audit-level=high && pnpm verify
 #   make go-verify
+#   make workflow-audit go-vuln
 #   bash scripts/smoke.sh
 #   bash scripts/quickstart-smoke.sh
+#   bash scripts/install-cli-smoke.sh   (Windows: bash scripts/cli-dist.sh && pwsh -File scripts/install-cli-smoke.ps1)
 #   pnpm exec playwright install --with-deps chromium && bash scripts/e2e-image.sh
 #   make compat-reference compat-image compat-image-ee && make compat
 #   make compat-image-ee && make compat-ee
@@ -28,6 +31,8 @@ name: ci
 
 on:
   push:
+    # main only: a push to a release-like branch makes zizmor treat the caching jobs as release
+    # jobs (cache-poisoning). A release of an older line runs its CI through its pull request.
     branches: [main]
   pull_request:
 
@@ -44,6 +49,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.0, version from packageManager in package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -61,6 +68,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: bash scripts/smoke.sh
       # The same box with a second replica on the one database: shared limiters, one leader.
       - run: SMOKE_REPLICAS=2 bash scripts/smoke.sh
@@ -71,8 +80,47 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: bash scripts/quickstart-smoke.sh
       - run: bash scripts/install-smoke.sh
+
+  # The client CLI's installers against the release assets built from this tree, behind a fake
+  # release list (SKILLS_REGISTRY_CLI_BASE_URL; nothing is downloaded from a release): on Linux and
+  # macOS scripts/install-cli.sh (scripts/install-cli-smoke.sh runs make cli-dist), on Windows
+  # scripts/install-cli.ps1 under PowerShell 7 and Windows PowerShell 5.1 (scripts/cli-dist.sh, then
+  # scripts/install-cli-smoke.ps1, which puts the user PATH back afterwards).
+  install-cli:
+    name: install-cli (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      # The scripts run under bash: no CRLF in the checkout.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No module cache (cache: false): nothing another run wrote reaches the binaries under test.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: runner.os != 'Windows'
+        run: bash scripts/install-cli-smoke.sh
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: bash scripts/cli-dist.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-cli-smoke.ps1
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/install-cli-smoke.ps1
 
   e2e:
     needs: verify
@@ -80,6 +128,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -102,10 +152,28 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: make go-verify
+
+  # Known vulnerabilities: make go-vuln (govulncheck: only what the code can reach) and make
+  # workflow-audit (zizmor on the workflows). A newly published vulnerability turns this red without
+  # a change here, as pnpm audit does in verify.
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make workflow-audit
+      - run: make go-vuln
 
   # The code behind the build tag onnx (the local embedder: cgo and the pinned ONNX Runtime library)
   # is not part of make go-verify, which needs no native library. It is vetted, linted and tested
@@ -127,6 +195,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -156,6 +226,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -186,6 +258,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -221,6 +295,8 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -247,6 +323,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: make compat-image
       - run: make helm-lint
       - run: bash scripts/helm-smoke.sh
@@ -261,6 +339,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

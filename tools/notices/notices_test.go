@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,36 @@ func TestGoNoticesAreCurrent(t *testing.T) {
 	}
 }
 
+// The client CLI's release assets carry third_party/cli/NOTICES (make cli-dist copies it into
+// dist/cli): it names every module cmd/skills-registry links on any of the six release platforms, at
+// its exact version. A dependency update fails here until `go run ./tools/notices cli` is run.
+func TestEveryCLIModuleIsInTheNotices(t *testing.T) {
+	mods, err := cliModules(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(mods, func(m goModule) bool { return m.Path == "golang.org/x/term" }) {
+		t.Fatalf("go list does not see golang.org/x/term linked into %s: %v", cliBinary, mods)
+	}
+	text := read(t, cliNotices)
+	for _, m := range mods {
+		if !strings.Contains(text, rule+goHeading(m)+" - ") {
+			t.Errorf("%s does not name %s: run `go run ./tools/notices cli`", cliNotices, goHeading(m))
+		}
+	}
+}
+
+// The committed file is exactly what the tool writes, like the image's.
+func TestCLINoticesAreCurrent(t *testing.T) {
+	want, err := renderCLI(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, cliNotices); got != string(want) {
+		t.Errorf("%s is stale or edited by hand: run `go run ./tools/notices cli`", cliNotices)
+	}
+}
+
 // ONNX Runtime's files are the pinned release's and unchanged since the tool wrote them. What it
 // detects: an edit of a file by hand or a partial regeneration (each file against the SHA-256 recorded
 // in SOURCE), and a pin of another ONNX Runtime version than the one the image loads (the wheel URL
@@ -154,7 +185,7 @@ func TestWebNoticesNameEveryDirectDependency(t *testing.T) {
 // The overview the image ships points at every generated file.
 func TestTheOverviewNamesEveryNoticesFile(t *testing.T) {
 	overview := read(t, "THIRD_PARTY_NOTICES")
-	for _, f := range []string{goNotices, rustNotices, webNotices, ortDir + "/LICENSE", ortDir + "/ThirdPartyNotices.txt"} {
+	for _, f := range []string{goNotices, cliNotices, rustNotices, webNotices, ortDir + "/LICENSE", ortDir + "/ThirdPartyNotices.txt"} {
 		if !strings.Contains(overview, f) {
 			t.Errorf("THIRD_PARTY_NOTICES does not name %s", f)
 		}

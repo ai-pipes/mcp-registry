@@ -40,8 +40,8 @@ var (
 )
 
 // Tokenizer turns a prepared text (see PrepareText) into token ids WITH the special tokens
-// (<s> ... </s>) and without any cut; the Embedder truncates. Implementations need not be safe for
-// concurrent use: the Embedder runs one call at a time.
+// (<s> ... </s>) and without any cut; the Embedder truncates. Implementations must be safe for
+// concurrent use: the Embedder runs up to its concurrency of calls at once.
 type Tokenizer interface {
 	Encode(text string) ([]int64, error)
 	Close() error
@@ -49,7 +49,8 @@ type Tokenizer interface {
 
 // Session runs the model on one text: ids is the token list (attention_mask all ones, token_type_ids
 // all zeros are the session's business) and the result is last_hidden_state, len(ids)*Dimensions
-// values, row-major.
+// values, row-major. Run must be safe for concurrent use (ONNX Runtime's Session::Run is); Close is
+// called only once no Run is in flight.
 type Session interface {
 	Run(ids []int64) ([]float32, error)
 	Close() error
@@ -65,16 +66,20 @@ type Backend struct {
 // caller giving up. A failure leaves nothing open.
 type Loader func(ctx context.Context) (Backend, error)
 
-// Embedder is the local embedder. Safe for concurrent use; calls to the model are serialised (one
-// text per run, one run at a time). The model is loaded lazily: Ready starts the load, Embed waits
-// for it, Load blocks on it (the composition loads before serving).
+// Embedder is the local embedder. Safe for concurrent use: one text per run (never a batch), at
+// most its concurrency of runs at once on the one session, a slot always left for a search query
+// when the concurrency is above one, and a waiting query served before waiting passages (see
+// slots). The model is loaded lazily: Ready starts the load, Embed waits for it, Load blocks on it
+// (the composition loads before serving).
 type Embedder struct {
 	loader     Loader
 	now        func() time.Time
 	retryAfter time.Duration // the pause after the latest failure; 0 when the last load succeeded
 
-	runSem   chan struct{} // capacity 1: one run at a time
-	closedCh chan struct{} // closed by Close
+	slots *slots
+	// onWait, when set, is told how long each run waited for its slot, by lane (LaneQuery,
+	// LanePassage). It must not block.
+	onWait func(lane string, d time.Duration)
 
 	mu       sync.Mutex
 	backend  *Backend
@@ -89,13 +94,21 @@ type loadCall struct {
 	err  error
 }
 
-func newEmbedder(loader Loader) *Embedder {
+// newEmbedder builds an embedder running at most concurrency texts at once (below 1 means 1), of
+// which at most index passages (see newSlots).
+func newEmbedder(loader Loader, concurrency, index int) *Embedder {
 	return &Embedder{
-		loader:   loader,
-		now:      time.Now,
-		runSem:   make(chan struct{}, 1),
-		closedCh: make(chan struct{}),
+		loader: loader,
+		now:    time.Now,
+		slots:  newSlots(concurrency, index),
 	}
+}
+
+// newEmbedderWith is newEmbedder with the concurrency and the wait report of opts.
+func newEmbedderWith(loader Loader, opts Options) *Embedder {
+	e := newEmbedder(loader, opts.Concurrency, opts.IndexConcurrency)
+	e.onWait = opts.OnWait
+	return e
 }
 
 // ensure makes the model loaded. With wait false it never blocks: it starts a load when none runs
@@ -183,15 +196,18 @@ func (e *Embedder) Load(ctx context.Context) error {
 // EmbedPassage embeds "passage: <text>". It waits for the model to load and returns Dimensions
 // numbers or an error.
 func (e *Embedder) EmbedPassage(ctx context.Context, text string) ([]float32, error) {
-	return e.Embed(ctx, PassagePrefix+text)
+	res, err := e.embed(ctx, PassagePrefix+text, LanePassage)
+	return res.Vector, err
 }
 
 // EmbedQuery embeds "query: <text>".
+// It runs in the query lane: it never waits behind passages.
 func (e *Embedder) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
-	return e.Embed(ctx, QueryPrefix+text)
+	res, err := e.embed(ctx, QueryPrefix+text, LaneQuery)
+	return res.Vector, err
 }
 
-// Embed embeds a text as given (the prefix, if any, is the caller's).
+// Embed embeds a text as given (the prefix, if any, is the caller's), in the passage lane.
 func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	res, err := e.EmbedDetailed(ctx, text)
 	return res.Vector, err
@@ -205,17 +221,21 @@ type Result struct {
 
 // EmbedDetailed is Embed that also returns the (truncated) token ids.
 func (e *Embedder) EmbedDetailed(ctx context.Context, text string) (Result, error) {
+	return e.embed(ctx, text, LanePassage)
+}
+
+func (e *Embedder) embed(ctx context.Context, text, lane string) (Result, error) {
 	if err := e.ensure(ctx, true, false); err != nil {
 		return Result{}, err
 	}
-	select {
-	case e.runSem <- struct{}{}:
-	case <-e.closedCh:
-		return Result{}, ErrClosed
-	case <-ctx.Done():
-		return Result{}, ctx.Err()
+	start := e.now()
+	if err := e.slots.acquire(ctx, lane); err != nil {
+		return Result{}, err
 	}
-	defer func() { <-e.runSem }()
+	defer e.slots.release(lane)
+	if e.onWait != nil {
+		e.onWait(lane, max(e.now().Sub(start), 0))
+	}
 	e.mu.Lock()
 	backend := e.backend
 	e.mu.Unlock()
@@ -246,8 +266,14 @@ func embedOne(b *Backend, text string) (Result, error) {
 	return Result{IDs: ids, Vector: v}, nil
 }
 
-// Close releases the tokenizer and the session. It waits for a load and for a run in flight; every
-// call after it returns ErrClosed. Safe to call twice.
+// Concurrency is the most texts the embedder runs at once (EMBED_CONCURRENCY).
+func (e *Embedder) Concurrency() int { return e.slots.size }
+
+// IndexConcurrency is the most passages it runs at once (EMBED_INDEX_CONCURRENCY, as clamped).
+func (e *Embedder) IndexConcurrency() int { return e.slots.passageCap }
+
+// Close releases the tokenizer and the session. It waits for a load and for every run in flight;
+// a call waiting for a slot and every call after it return ErrClosed. Safe to call twice.
 func (e *Embedder) Close() error {
 	e.mu.Lock()
 	if e.closed {
@@ -255,13 +281,12 @@ func (e *Embedder) Close() error {
 		return nil
 	}
 	e.closed = true
-	close(e.closedCh)
 	call := e.call
 	e.mu.Unlock()
 	if call != nil {
 		<-call.done // runLoad closes what it built
 	}
-	e.runSem <- struct{}{} // no run is in flight any more, and none can start
+	e.slots.drain() // no run is in flight any more, and none can start
 	e.mu.Lock()
 	backend := e.backend
 	e.backend = nil

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	searchinfra "github.com/ai-pipes/mcp-registry/internal/modules/search/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/infra/onnx"
@@ -47,14 +48,21 @@ type embedderHandle struct {
 }
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
-// from MODEL_DIR, the library at the image's fixed path; `openai-compatible` is the HTTP adapter at
-// EMBEDDER_URL. Building one loads nothing (the CLI builds every module for every command).
-func embedderFor(cfg config.Config) embedderHandle {
+// from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
+// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// Building one loads nothing (the CLI builds every module for every command).
+func embedderFor(cfg config.Config, m kernel.Metrics) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
 		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
 	}
-	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir})
+	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m)})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
+}
+
+// embedWaitReporter is the local embedder's OnWait: mcp_registry_embed_wait_seconds by lane.
+func embedWaitReporter(m kernel.Metrics) func(lane string, d time.Duration) {
+	m = kernel.MetricsOr(m)
+	return func(lane string, d time.Duration) { m.EmbedWait(lane, d) }
 }
 
 // searchWiring is the search module built from the runtime. Building it makes no request and
@@ -67,29 +75,33 @@ type searchWiring struct {
 	loadBound time.Duration
 }
 
-func newSearchWiring(rt Runtime, cat catalogWiring) searchWiring {
-	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config), cat.service)
+func newSearchWiring(rt Runtime, cat catalogWiring, art artifactsWiring) searchWiring {
+	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics), cat.service, art.service)
 }
 
-// searchWiringOver builds the module over the given index, embedder and catalog (tests hand in an
-// in-memory index and a fake embedder). It panics when one of them would be nil.
-func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools search.ToolSource) searchWiring {
+// searchWiringOver builds the module over the given index, embedder, catalog and artifacts (tests
+// hand in an in-memory index and a fake embedder). It panics when one of them would be nil.
+func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools search.ToolSource, arts search.ArtifactSource) searchWiring {
 	return searchWiring{
 		rt: rt, embedder: emb, loadBound: modelLoadBound,
 		service: search.New(search.Deps{
-			Index: index, Embedder: emb.Embedder, Tools: tools,
+			Index: index, Embedder: emb.Embedder, Tools: tools, Artifacts: arts,
 			Clock: rt.Clock, Logger: rt.Logger, MinSimilarity: rt.Config.SearchMinSimilarity,
+			SkillsMinSimilarity: rt.Config.SearchSkillsMinSimilarity,
+			// No more documents at once than the embedder lets passages run.
+			Parallelism: rt.Config.EmbedIndexConcurrency,
 		}),
 	}
 }
 
-// module is what search adds to the server: handlers for ALL the catalog's event types (the
-// assembly refuses a partial table, because the worker marks an event of an unhandled type as
-// processed), the sweep, the model load before serving, the embedder's release and `reindex`.
+// module is what search adds to the server: handlers for ALL the catalog's and the artifacts'
+// event types (the assembly refuses a partial table, because the worker marks an event of an
+// unhandled type as processed), the sweep, the model load before serving, the embedder's release and `reindex`.
 // search_tools is the gateway's (a later milestone); search has no routes.
 func (w searchWiring) module() Module {
 	m := Module{
 		Handlers: map[string]outbox.Handler{},
+		EventKey: search.EventKey,
 		Sweeps:   []outbox.Sweep{{Every: embedSweepEvery, Run: w.sweep}},
 		Commands: []CLICommand{w.reindexCommand()},
 	}
@@ -159,14 +171,17 @@ func (w searchWiring) loadModel(ctx context.Context) {
 // reindexCommand is `reindex` (v1.0.1:apps/server/src/platform/cli-commands.ts reindexCommand; the guard only warns).
 func (w searchWiring) reindexCommand() CLICommand {
 	return CLICommand{Name: "reindex", Usage: `  reindex
-      Rebuild the search index for every server.
+      Rebuild the search index for every server and artifact.
 `, Guard: GuardWarn, Run: w.reindex}
 }
 
 // reindex rebuilds the index from the catalog, drops the documents of servers that are gone and
-// prints `reindexed <n> tool(s)`, n being the rows of the index afterwards (decided deviation
-// reindex-wording: the reference says `server(s)` for the same number). An embedder failure does
-// not stop the run: every tool gets its text row first, then the command fails with
+// prints `reindexed <n> tool(s)`, n being the tool rows of the index afterwards (decided deviation
+// reindex-wording: the reference says `server(s)` for the same number). It then rebuilds the
+// artifact documents, even when the tools failed, and prints `reindexed <m> artifact(s)` when m >
+// 0: an install without artifacts prints exactly what it printed before (compat pins it). Each
+// line is printed only when its part succeeded. An embedder failure does not stop either part:
+// every tool and artifact gets its text row first, then the command fails with the first error,
 // `error: unexpected failure` (the reference ends with an unhandled rejection), exit 1, and what
 // was written stays. The process loads the model itself, on its first embedding, and releases it
 // on exit.
@@ -178,13 +193,27 @@ func (w searchWiring) reindex(ctx context.Context, cio CLIIO, args []string) err
 	if err := p.expectPositionals(0); err != nil {
 		return err
 	}
-	count, err := w.service.ReindexAll(ctx)
-	if err != nil {
-		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return CommandError(msgInterrupted)
-		}
-		return err
+	tools, toolsErr := w.service.ReindexAll(ctx)
+	if toolsErr == nil {
+		out(cio, fmt.Sprintf("reindexed %d tool(s)", tools))
 	}
-	out(cio, fmt.Sprintf("reindexed %d tool(s)", count))
-	return nil
+	artsErr := ctx.Err() // an interrupted run stops here
+	if artsErr == nil {
+		var arts int
+		arts, artsErr = w.service.ReindexArtifacts(ctx)
+		if artsErr == nil && arts > 0 {
+			out(cio, fmt.Sprintf("reindexed %d artifact(s)", arts))
+		}
+	}
+	err = toolsErr
+	if err == nil {
+		err = artsErr
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return CommandError(msgInterrupted)
+	}
+	return err
 }

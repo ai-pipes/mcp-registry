@@ -27,8 +27,6 @@ const (
 	maxScopes           = 50
 	maxParamNameLen     = 100
 	maxParamValueLen    = 1000
-	maxGroupLen         = 200
-	maxGroups           = 100
 	maxSlugLen          = 64
 	maxSecretRequestLen = 4096
 )
@@ -251,30 +249,15 @@ func normaliseOAuth(o *domain.OAuthClientConfig) (*domain.OAuthClientConfig, []I
 	return &out, issues
 }
 
+// normaliseAccess applies the REST contract to an access (kernel.AccessRequestIssues, the rule
+// the artifacts module shares) and copies its lists.
 func normaliseAccess(a domain.Access) (domain.Access, []Issue) {
 	if a.Kind != domain.AccessGroups {
 		return a, nil
 	}
 	issues := []Issue{}
-	// Without people the groups are 1..100, as before people existed; with people 0..100.
-	switch n := len(a.Groups); {
-	case len(a.Users) == 0 && (n < 1 || n > maxGroups):
-		issues = append(issues, Issue{Path: "access.groups", Message: "must have 1-" + strconv.Itoa(maxGroups) + " items"})
-	case n > maxGroups:
-		issues = append(issues, Issue{Path: "access.groups", Message: "must have at most " + strconv.Itoa(maxGroups) + " items"})
-	default:
-		for i, g := range a.Groups {
-			issues = append(issues, lengthIssue("access.groups."+strconv.Itoa(i), g, 1, maxGroupLen)...)
-		}
-	}
-	if n := len(a.Users); n > domain.MaxAccessUsers {
-		issues = append(issues, Issue{Path: "access.users", Message: "must have at most " + strconv.Itoa(domain.MaxAccessUsers) + " items"})
-	} else {
-		for i, u := range a.Users {
-			if !domain.IsUserID(u) {
-				issues = append(issues, Issue{Path: "access.users." + strconv.Itoa(i), Message: "must be a UUID"})
-			}
-		}
+	for _, i := range kernel.AccessRequestIssues("access", a) {
+		issues = append(issues, Issue{Path: i.Path, Message: i.Message})
 	}
 	return domain.Access{Kind: a.Kind, Groups: slices.Clone(a.Groups), Users: slices.Clone(a.Users)}, issues
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	cathttp "github.com/ai-pipes/mcp-registry/internal/modules/catalog/http"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
@@ -61,6 +62,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
 		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
+		Checker:          toolChecker{},
 	}
 	// UPSTREAM_WATCH=on: the same client follows the upstreams' change streams (design Part H).
 	if wt, ok := client.(kernel.UpstreamWatcher); ok && rt.Config.UpstreamWatch {
@@ -71,6 +73,26 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
 	}
+}
+
+// toolChecker is the catalog's ToolChecker over the content checks of skills: the same rules for
+// everything an agent reads.
+type toolChecker struct{}
+
+func (toolChecker) CheckTool(ctx context.Context, texts []catalog.ToolText) (catalog.ToolChecks, error) {
+	in := make([]artifacts.NamedText, len(texts))
+	for i, t := range texts {
+		in[i] = artifacts.NamedText{Name: t.Field, Text: t.Text}
+	}
+	report, err := artifacts.CheckTexts(ctx, in)
+	if err != nil {
+		return catalog.ToolChecks{}, err
+	}
+	out := catalog.ToolChecks{High: report.High, Warnings: report.Warnings}
+	for _, f := range report.Findings {
+		out.Findings = append(out.Findings, catalog.ToolFinding{Rule: f.Rule, Severity: string(f.Severity), Field: f.Path, Description: f.Description})
+	}
+	return out, nil
 }
 
 // catalogPeople is the catalog's People port over identity's root: which user ids name a stored

@@ -9,6 +9,13 @@ func TestForeignSchemaIsReported(t *testing.T) {
 	}
 }
 
+func TestAModuleReadingTheArtifactsSchemaIsReported(t *testing.T) {
+	v, err := ForeignSchemaRefs("testdata/schema-artifacts-foreign")
+	if err != nil || len(v) != 1 || v[0].Module != "search" || v[0].Schema != "artifacts" {
+		t.Fatalf("got %+v err=%v", v, err)
+	}
+}
+
 func TestOwnAndPlatformSchemasAreAllowed(t *testing.T) {
 	v, err := ForeignSchemaRefs("testdata/schema-allowed")
 	if err != nil || len(v) != 0 {

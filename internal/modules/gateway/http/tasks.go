@@ -7,6 +7,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
 
@@ -43,7 +44,7 @@ func (x *exchange) taskRequest(m message) outcome {
 	}
 	notFound := outcome{err: &rpcErr{Code: codeInvalidParams, Message: taskNotFound[m.method]}}
 	var id string
-	if raw := m.params["taskId"]; kindOf(raw) != "string" || json.Unmarshal(raw, &id) != nil {
+	if raw := m.params["taskId"]; httpx.JSONKind(raw) != "string" || json.Unmarshal(raw, &id) != nil {
 		return notFound
 	}
 	c := gateway.TaskCommand{Principal: x.p, ClientCapabilities: caps, TaskID: kernel.NewSecret(id)}
@@ -53,7 +54,7 @@ func (x *exchange) taskRequest(m message) outcome {
 		run = x.h.d.Gateway.TaskGet
 	case kernel.TaskMethodUpdate:
 		raw, present := m.params["inputResponses"]
-		if !present || kindOf(raw) != "object" || len(raw) > domain.MaxInputResponses {
+		if !present || httpx.JSONKind(raw) != "object" || len(raw) > domain.MaxInputResponses {
 			return outcome{err: &rpcErr{Code: codeInvalidParams, Message: msgInvalidInputResponses}}
 		}
 		c.InputResponses = raw

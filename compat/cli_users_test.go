@@ -346,7 +346,7 @@ func TestCLICreateToken(t *testing.T) {
 	}
 
 	t.Run("the token opens /mcp; a changed token does not", func(t *testing.T) {
-		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the token's session: %v", names)
 		}
 		bad := token[:len(token)-1] + map[bool]string{true: "A", false: "B"}[token[len(token)-1] != 'A']
@@ -389,7 +389,7 @@ func TestCLICreateToken(t *testing.T) {
 		if other == token || !strings.HasPrefix(other, "sk_") {
 			t.Fatalf("second token %q", harness.Redact(other))
 		}
-		if names := cliToolNames(t, s.MCP(t, other)); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, s.MCP(t, other)); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the second token: %v", names)
 		}
 		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid`, owner.ID); n != 2 {
@@ -736,7 +736,7 @@ func TestCLIServiceAccount(t *testing.T) {
 		if !strings.HasPrefix(token, "sk_") {
 			t.Fatalf("create-token stdout: %q", harness.Redact(r.Stdout))
 		}
-		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the service account's session: %v", names)
 		}
 	})
@@ -860,7 +860,7 @@ func TestServiceAccountsAPI(t *testing.T) {
 		if e := cliAudit(t, s, "token.create", tok.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID || e[0].Meta["for"] != created.ID {
 			t.Fatalf("audit: %+v", e)
 		}
-		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools) {
+		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools(s)) {
 			t.Fatalf("tools of the service account's session: %v", names)
 		}
 		r = admin.Do(t, "POST", "/api/users/"+adminID+"/tokens", map[string]any{"name": "x"})
