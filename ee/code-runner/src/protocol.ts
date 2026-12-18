@@ -290,9 +290,9 @@ const checkLimitName: Check = literal(
 );
 
 const checkLimits: Check = anObject({
-  cpuMs: anInteger({ minimum: 1 }),
+  cpuMs: anInteger({ minimum: 1, maximum: 2147483647 }),
   memoryBytes: anInteger({ minimum: 1 }),
-  idleMs: anInteger({ minimum: 1 }),
+  idleMs: anInteger({ minimum: 1, maximum: 2147483647 }),
   resultBytes: anInteger({ minimum: 1 }),
 });
 

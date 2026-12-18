@@ -195,8 +195,25 @@ describe('requests', () => {
     const bad = await post({ ...start('result = 1'), limits: { cpuMs: 'many' } });
     expect(bad.status).toBe(400);
     expect(JSON.parse(bad.text)).toEqual({
-      error: 'invalid message: /limits/cpuMs: expected an integer >= 1',
+      error: 'invalid message: /limits/cpuMs: expected an integer from 1 to 2147483647',
     });
+  });
+
+  it('a time limit past 2^31 - 1 ms is 400: Node timers take no longer', async () => {
+    const answers = await Promise.all(
+      (['cpuMs', 'idleMs'] as const).map((name) => {
+        const m = start('result = 1');
+        m.limits[name] = 2147483648;
+        return post(m);
+      }),
+    );
+    expect(answers.map((a) => [a.status, JSON.parse(a.text)])).toEqual(
+      ['cpuMs', 'idleMs'].map((name) => [
+        400,
+        { error: `invalid message: /limits/${name}: expected an integer from 1 to 2147483647` },
+      ]),
+    );
+    expect(runs.busy).toBe(0);
   });
 
   it('a body that is not JSON is 400', async () => {
@@ -385,8 +402,13 @@ describe('health', () => {
     const drained = runs.drain(60000);
     const draining = await request('GET', '/readyz', { auth: false });
     expect(draining.status).toBe(503);
-    expect(draining.headers['x-code-runner-load']).toBe('1/2');
-    expect((await post(start('result = 1'))).status).toBe(429);
+    // A stopping runner reports itself full, so gateways that pick by load pass it by.
+    expect(draining.headers['x-code-runner-load']).toBe('2/2');
+    const refused = await post(start('result = 1'));
+    expect(refused.status).toBe(429);
+    expect(refused.headers['x-code-runner-load']).toBe('2/2');
+    const metrics = await request('GET', '/metrics', { auth: false });
+    expect(metrics.headers['x-code-runner-load']).toBe('2/2');
     await runs.cancel(m.runId);
     await drained;
   });
@@ -396,6 +418,36 @@ describe('timeouts', () => {
   it('are 10 s for headers and 30 s for the whole request', () => {
     expect(server.headersTimeout).toBe(10_000);
     expect(server.requestTimeout).toBe(30_000);
+  });
+
+  // The gateway drops its idle connections after 30 s (idleConnTimeout in
+  // ee/modules/codemode/infra/runner/endpoints.go): the runner keeps them longer.
+  it('an idle connection is kept 65 s', () => {
+    expect(server.keepAliveTimeout).toBe(65_000);
+  });
+
+  it('a connection idle for longer than the headers timeout still takes a request', async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await listen({ headersTimeoutMs: 300 });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const get = () =>
+      new Promise<{ status: number; reused: boolean }>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path: '/readyz', agent }, (res) => {
+          res.resume();
+          res.on('end', () => {
+            resolve({ status: res.statusCode ?? 0, reused: req.reusedSocket });
+          });
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    try {
+      expect(await get()).toEqual({ status: 200, reused: false });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect(await get()).toEqual({ status: 200, reused: true });
+    } finally {
+      agent.destroy();
+    }
   });
 
   // Node checks these timeouts on its own monotonic clock, which no fake timer reaches: the

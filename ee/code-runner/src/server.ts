@@ -34,6 +34,13 @@ const resumeLimit = 3 << 20;
 const maxSegment = 64;
 const loadHeader = 'X-Code-Runner-Load';
 const licenceHeader = 'x-mcp-registry-licence';
+// How long an idle connection is kept. Longer than the gateway keeps its idle connections (30 s,
+// idleConnTimeout in ee/modules/codemode/infra/runner/endpoints.go), so the gateway always closes
+// first: a request it sends on a connection the runner has just closed fails without reaching the
+// runner, and the gateway cannot tell whether a start began, or keep a run it was resuming.
+// Node's default is 5 s. headersTimeout need not exceed it: Node times the headers of each request
+// from its first byte, not from when the connection went idle.
+const keepAliveMs = 65_000;
 const runPath = /^\/v1\/runs\/([^/]+)$/;
 const resumePath = /^\/v1\/runs\/([^/]+)\/resume$/;
 
@@ -53,13 +60,18 @@ export function createServer(o: ServerOptions): http.Server {
   const licences = new LicenceCache(o.keys, o.now);
   const token = digest(o.token);
 
+  // The load every answer reports: a stopping runner reports itself full, so gateways that pick
+  // the less busy runner pass it by.
+  const load = (): string =>
+    runs.draining ? `${runs.workers}/${runs.workers}` : `${runs.busy}/${runs.workers}`;
+
   function send(res: ServerResponse, status: number, body: unknown): void {
     // JSON.stringify writes the raw JSON integers of a step as they are.
     const text = JSON.stringify(body);
     res.writeHead(status, {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(text),
-      [loadHeader]: `${runs.busy}/${runs.workers}`,
+      [loadHeader]: load(),
     });
     res.end(text);
   }
@@ -180,7 +192,7 @@ export function createServer(o: ServerOptions): http.Server {
       res.writeHead(200, {
         'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
         'Content-Length': Buffer.byteLength(text),
-        [loadHeader]: `${runs.busy}/${runs.workers}`,
+        [loadHeader]: load(),
       });
       res.end(text);
       return;
@@ -213,7 +225,7 @@ export function createServer(o: ServerOptions): http.Server {
       runs.cancel(segment(runMatch[1]) ?? '').catch((e: unknown) => {
         log({ event: 'cancel failed', error: errorClass(e) });
       });
-      res.writeHead(204, { [loadHeader]: `${runs.busy}/${runs.workers}` });
+      res.writeHead(204, { [loadHeader]: load() });
       res.end();
       return;
     }
@@ -240,6 +252,7 @@ export function createServer(o: ServerOptions): http.Server {
       });
     },
   );
+  server.keepAliveTimeout = keepAliveMs;
   return server;
 }
 

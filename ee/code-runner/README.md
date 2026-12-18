@@ -44,7 +44,9 @@ the runner with its own `CODE_RUNNER_URL` and given the same token.
 gateway and your monitoring reach. Errors are `{"error":"…"}` with 400 (invalid message), 401
 (token), 403 (licence), 404 (unknown run), 409 (another `seq`, a resume already going on, or a
 run id in use), 413 (body too large) and 429 (no free worker, or stopping). Every answer carries
-`X-Code-Runner-Load: <busy>/<workers>`, which the gateway uses to spread new runs.
+`X-Code-Runner-Load: <busy>/<workers>`, which the gateway uses to spread new runs; a stopping
+runner reports `<workers>/<workers>`. An idle connection is kept 65 s, longer than the gateway keeps
+its own (30 s).
 
 A paused run that gets no resume within its `idleMs` is cancelled and forgotten.
 

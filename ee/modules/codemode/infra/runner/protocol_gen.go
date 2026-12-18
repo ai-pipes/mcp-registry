@@ -33,9 +33,9 @@ const protocolSchema = `{
       "additionalProperties": false,
       "required": ["cpuMs", "memoryBytes", "idleMs", "resultBytes"],
       "properties": {
-        "cpuMs": { "type": "integer", "minimum": 1 },
+        "cpuMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
         "memoryBytes": { "type": "integer", "minimum": 1 },
-        "idleMs": { "type": "integer", "minimum": 1 },
+        "idleMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
         "resultBytes": { "type": "integer", "minimum": 1 }
       }
     },
