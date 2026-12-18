@@ -89,6 +89,9 @@ type Config struct {
 	Rand func(n int) int
 
 	now func() time.Time // for tests; nil = time.Now
+	// startGrace is what a start request is given on top of the script's CPU time; for tests,
+	// 0 = runnerReady + startMargin.
+	startGrace time.Duration
 }
 
 // Client starts runs on the runners of CODE_RUNNER_URL. It is safe for concurrent use.
@@ -98,11 +101,13 @@ type Client struct {
 	resolver  Resolver
 	http      *http.Client
 	startWait time.Duration // StartTimeout
-	transport *http.Transport
-	log       *slog.Logger
-	rand      func(int) int
-	now       func() time.Time
-	targets   []*target
+	// startGrace is what a start request is given on top of the script's CPU time.
+	startGrace time.Duration
+	transport  *http.Transport
+	log        *slog.Logger
+	rand       func(int) int
+	now        func() time.Time
+	targets    []*target
 
 	mu        sync.Mutex
 	endpoints []*endpoint // sorted by label
@@ -155,6 +160,10 @@ func New(cfg Config) (*Client, error) {
 	if c.startWait <= 0 {
 		c.startWait = defaultStartTimeout
 	}
+	c.startGrace = cfg.startGrace
+	if c.startGrace <= 0 {
+		c.startGrace = runnerReady + startMargin
+	}
 	refresh := cfg.Refresh
 	if refresh <= 0 {
 		refresh = defaultRefresh
@@ -199,7 +208,7 @@ func (c *Client) Start(ctx context.Context, m StartRun) (*Run, Step, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.startWait)
 	defer cancel()
-	perRequest := max(c.http.Timeout, runnerReady+time.Duration(m.Limits.CPUMs)*time.Millisecond+startMargin)
+	perRequest := max(c.http.Timeout, c.startGrace+time.Duration(m.Limits.CPUMs)*time.Millisecond)
 	tried := map[*endpoint]bool{}
 	for {
 		if err := ctx.Err(); err != nil {

@@ -914,18 +914,24 @@ func TestStartWaitsForSlowRefusals(t *testing.T) {
 	stubs := []*stub{newStub(0, 2), newStub(0, 2), newStub(0, 2)}
 	f, r := newFleet(), newResolver()
 	ips := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+	// Scaled down: readyMs 10 s, a 5 s HTTP client and 8 s refusals become a 1 s grace, a 200 ms
+	// HTTP client and 600 ms refusals.
 	for i, s := range stubs {
 		s.set(func(s *stub) { s.status = http.StatusTooManyRequests })
-		f.serve(t, ips[i]+":8080", holding(s, 8*time.Second))
+		f.serve(t, ips[i]+":8080", holding(s, 600*time.Millisecond))
 	}
 	r.set("runners", ips...)
 	var logs bytes.Buffer
 	var logMu sync.Mutex
+	hc := f.client()
+	hc.Timeout = 200 * time.Millisecond
 	c := newClient(t, Config{
-		URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), // 5 s per request
+		URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: hc, startGrace: time.Second,
 		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w: &logs, mu: &logMu}, nil)),
 	})
-	_, _, err := c.Start(context.Background(), newRun())
+	m := newRun()
+	m.Limits.CPUMs = 100
+	_, _, err := c.Start(context.Background(), m)
 	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "no runner took the run") {
 		t.Fatalf("err %v", err)
 	}
