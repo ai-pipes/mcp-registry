@@ -342,17 +342,18 @@ func TestDecodeProbes(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// Properties without a type are an object (M1), so the untyped probes are walked and refused.
 	schemaErr("typed ref into const", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"contains":{"const":2}}}}}`, `{"x":[1]}`)
 	schemaErr("typed ref into enum", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/enum/0"}},"$defs":{"d":{"enum":[{"propertyNames":{"maxLength":0}}]}}}`, `{"x":{"ab":1}}`)
 	schemaErr("typed ref with $id", `{"type":"object","properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"$id":"http://o.example/","$ref":"#/$defs/a","$defs":{"a":{"type":"integer"}}}}}}`, `{"x":"s"}`)
-	passes("ref into const, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"contains":{"const":2}}}}}`, `{"x":[1]}`)
+	schemaErr("ref into const, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"contains":{"const":2}}}}}`, `{"x":[1]}`)
 	passes("ref into enum, closed", `{"type":"object","properties":{},"additionalProperties":{"$ref":"#/$defs/d/enum/0"},"$defs":{"d":{"enum":[{"propertyNames":{"maxLength":0}}]}}}`, `{"y":{"ab":1}}`)
-	passes("ref with $id, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"$id":"http://o.example/","$ref":"#/$defs/a","$defs":{"a":{"type":"integer"}}}}}}`, `{"x":"s"}`)
+	schemaErr("ref with $id, untyped root", `{"properties":{"x":{"$ref":"#/$defs/d/const"}},"$defs":{"d":{"const":{"$id":"http://o.example/","$ref":"#/$defs/a","$defs":{"a":{"type":"integer"}}}}}}`, `{"x":"s"}`)
 	deep := `{"contains":{"const":2}}`
 	for i := 0; i < 105; i++ {
 		deep = `{"properties":{"a":` + deep + `}}`
 	}
-	passes("untyped nest is not run", deep, `{"a":{"a":[1]}}`)
+	schemaErr("untyped nest (an object, so walked)", deep, `{"a":{"a":[1]}}`)
 	typed := `{"contains":{"const":2}}`
 	for i := 0; i < 105; i++ {
 		typed = `{"type":"object","properties":{"a":` + typed + `}}`
@@ -362,7 +363,7 @@ func TestDecodeProbes(t *testing.T) {
 	// Unvisited positions are not in the compiled copy.
 	passes("additionalProperties beside properties", `{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":{"contains":{"const":2}}}`, `{"a":"x","b":[1]}`)
 	passes("unused defs", `{"type":"string","$defs":{"a":{"contains":{}}}}`, `"x"`)
-	passes("$id probe", `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`, `{"x":1}`)
+	schemaErr("$id probe, untyped root", `{"properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`, `{"x":1}`)
 }
 
 func TestDoublingRefsUnderClosedAdditionalProperties(t *testing.T) {

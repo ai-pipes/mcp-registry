@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -522,7 +523,7 @@ func (r *packReader) when(w any, ptr string) (*Argument, bool) {
 
 // output reads a variant's output schema: its canonical JSON and its type (nil when refused).
 func (r *packReader) output(o any, ptr, decode string) (json.RawMessage, *Type) {
-	raw, err := json.Marshal(o)
+	raw, err := encodeJSON(o)
 	if err != nil { // a decoded JSON value always encodes
 		r.add(ptr, "the schema is not valid JSON")
 		return nil, nil
@@ -542,6 +543,18 @@ func (r *packReader) output(o any, ptr, decode string) (json.RawMessage, *Type) 
 		r.add(ptr, "the schema is not valid JSON")
 	}
 	return canonical, t
+}
+
+// encodeJSON encodes a decoded JSON value without the HTML escaping of json.Marshal, which writes
+// <, > and & as six bytes each and so could push a schema that fits over maxSchemaBytes.
+func encodeJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // pagingFields are the members of each kind of paging after kind, in the order they are checked.

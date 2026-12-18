@@ -395,9 +395,8 @@ func TestOutputSchemaDocumentOnlyVisited(t *testing.T) {
 	cases := map[string]string{
 		`{"type":"string","$defs":{"a":{"contains":{}}}}`:                                                   `{"type":"string"}`,
 		`{"type":"object","properties":{},"additionalProperties":{"contains":{}}}`:                          `{"properties":{},"type":"object"}`,
-		`{"items":{"contains":{}},"required":["a"],"properties":{"a":{"type":"string"}}}`:                   `{}`,
+		`{"items":{"contains":{}},"required":["a"],"properties":{"a":{"type":"string"}}}`:                   `{"properties":{"a":{"type":"string"}},"required":["a"],"type":"object"}`,
 		`{"type":"string","uniqueItems":true,"items":{"x":1}}`:                                              `{"type":"string"}`,
-		`{"properties":{"x":{"$id":"http://o/","$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`:       `{}`,
 		`{"type":"array","items":{"$ref":"#/definitions/a"},"definitions":{"a":{"type":"integer"},"b":{}}}`: `{"$defs":{"d0":{"type":"integer"}},"items":{"$ref":"#/$defs/d0"},"type":"array"}`,
 	}
 	for raw, want := range cases {
@@ -426,13 +425,96 @@ func TestOutputSchemaDocumentOnlyVisited(t *testing.T) {
 	if _, issues := OutputSchemaDocument([]byte(deep)); len(issues) == 0 {
 		t.Error("a schema nested past the limit accepted")
 	}
-	untyped := `{"contains":{"const":2}}`
+	// properties without a type are an object (see TestSchemaUntypedObjectInOutput): walked too.
+	untyped := `{"type":"string"}`
 	for i := 0; i < 105; i++ {
 		untyped = `{"properties":{"a":` + untyped + `}}`
 	}
-	doc, issues := OutputSchemaDocument([]byte(untyped))
-	if got, _ := json.Marshal(doc); len(issues) != 0 || string(got) != `{}` {
-		t.Errorf("untyped nest: %s %v", got, issues)
+	if _, issues := OutputSchemaDocument([]byte(untyped)); len(issues) == 0 {
+		t.Error("an untyped schema nested past the limit accepted")
+	}
+	if _, issues := OutputSchemaDocument([]byte(`{"properties":{"x":{"$id":"http://o/","$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`)); len(issues) == 0 {
+		t.Error("$id below untyped properties accepted")
+	}
+}
+
+// M1: properties, required or additionalProperties without a type mean an object in an output
+// schema: typed as a record (or a map) and validated as an object, required included.
+func TestSchemaUntypedObjectInOutput(t *testing.T) {
+	cases := []struct{ raw, doc string }{
+		{`{"properties":{"a":{"type":"string"}},"required":["a"]}`, `{"properties":{"a":{"type":"string"}},"required":["a"],"type":"object"}`},
+		{`{"required":["a"]}`, `{"required":["a"],"type":"object"}`},
+		{`{"additionalProperties":{"type":"integer"}}`, `{"additionalProperties":{"type":"integer"},"type":"object"}`},
+		{`{"type":"object","required":["a"]}`, `{"required":["a"],"type":"object"}`},
+	}
+	wantTypes := []*Type{
+		record(req("a", tString)),
+		mapOf(tObject),
+		mapOf(tInteger),
+		mapOf(tObject),
+	}
+	for i, c := range cases {
+		if got := mustParse(t, c.raw, ModeOutput); !reflect.DeepEqual(got, wantTypes[i]) {
+			t.Errorf("ParseSchema(%s) = %s, want %s", c.raw, dump(got), dump(wantTypes[i]))
+		}
+		doc, issues := OutputSchemaDocument([]byte(c.raw))
+		if got, _ := json.Marshal(doc); len(issues) != 0 || string(got) != c.doc {
+			t.Errorf("%s\n got %s %v\nwant %s", c.raw, got, issues, c.doc)
+		}
+	}
+	// ModeInput keeps an untyped node unknown: CallTool validates the arguments.
+	if got := mustParse(t, `{"properties":{"a":{"type":"string"}}}`, ModeInput); got.Kind != KindObject {
+		t.Errorf("ModeInput: %s", dump(got))
+	}
+	for _, raw := range []string{`{"required":"a"}`, `{"required":["a","a"]}`, `{"type":"object","required":["a","a"]}`, `{"properties":[]}`} {
+		if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
+			t.Errorf("accepted: %s", raw)
+		}
+	}
+}
+
+// I1: an integer literal or a constraint past 2^53 is not exact in a float64, so the stubs and the
+// validator would disagree on it: refused in an output schema, unknown in an input schema.
+func TestSchemaRefusesNumbersPastSafeIntegers(t *testing.T) {
+	for _, raw := range []string{
+		`{"const":9007199254740993}`,
+		`{"const":-9007199254740993}`,
+		`{"enum":[1,9007199254740993]}`,
+		`{"type":"integer","minimum":9007199254740993}`,
+		`{"type":"number","maximum":-9007199254740992.5}`,
+		`{"type":"number","exclusiveMinimum":1e300}`,
+		`{"type":"string","maxLength":9007199254740993}`,
+	} {
+		if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
+			t.Errorf("accepted: %s", raw)
+		}
+		if got := mustParse(t, raw, ModeInput); got.Kind == KindLiteral {
+			t.Errorf("ModeInput %s: %s", raw, dump(got))
+		}
+	}
+	for raw, want := range map[string]*Type{
+		`{"const":9007199254740992}`:                    literal(json.Number("9007199254740992")),
+		`{"enum":[-9007199254740992]}`:                  literal(json.Number("-9007199254740992")),
+		`{"type":"integer","maximum":9007199254740992}`: tInteger,
+		`{"type":"number","minimum":-1.5e15}`:           tNumber,
+	} {
+		if got := mustParse(t, raw, ModeOutput); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %s", raw, dump(got))
+		}
+	}
+}
+
+// I2: the counting keywords take non-negative integers only, as the 2020-12 metaschema says.
+func TestSchemaCountsAreNonNegativeIntegers(t *testing.T) {
+	for _, kw := range []string{"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"} {
+		for _, v := range []string{"-1", "1.5", "1.0", "1e2", `"1"`} {
+			raw := `{"type":"string","` + kw + `":` + v + `}`
+			if _, issues := ParseSchema([]byte(raw), ModeOutput); len(issues) == 0 {
+				t.Errorf("accepted: %s", raw)
+			}
+		}
+		mustParse(t, `{"type":"string","`+kw+`":0}`, ModeOutput)
+		mustParse(t, `{"type":"string","`+kw+`":3}`, ModeOutput)
 	}
 }
 

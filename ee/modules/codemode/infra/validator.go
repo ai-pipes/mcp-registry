@@ -72,7 +72,7 @@ func (noLoader) Load(url string) (any, error) {
 // against outputSchema and returns it as it came, with exact digits and any extra fields. content
 // is the result's content array and structured its structuredContent.
 func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, structured json.RawMessage) (json.RawMessage, error) {
-	if decode != "structured" && decode != "json-text" {
+	if decode != domain.DecodeStructured && decode != domain.DecodeJSONText {
 		return nil, fmt.Errorf("codemode: unknown decode %q", decode)
 	}
 	// The schema first: an unusable one is a schema error, whatever the answer is.
@@ -81,7 +81,7 @@ func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, st
 		return nil, err
 	}
 	var raw []byte
-	if decode == "structured" {
+	if decode == domain.DecodeStructured {
 		if len(structured) > MaxAnswerBytes {
 			return nil, ErrAnswerTooLarge
 		}
@@ -105,6 +105,12 @@ func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, st
 	}
 	if loc, bad := findBadNumber(inst, nil); bad {
 		return nil, Violation{Pointer: clipPointer(pointerOf(loc)), Expected: "number within range"}
+	}
+	// The library's parse keeps one of two duplicate keys and accepts invalid UTF-8 and lone
+	// surrogates, so the value it validated could differ from what a reader of the returned bytes
+	// sees: such an answer is refused.
+	if _, err := domain.Canonical(raw); err != nil {
+		return nil, Violation{Pointer: "", Expected: "JSON"}
 	}
 	if err := safeValidate(schema, inst); err != nil {
 		var ve *jsonschema.ValidationError
@@ -205,13 +211,21 @@ func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	if len(issues) > 0 {
 		return nil, fmt.Errorf("codemode: the output schema is not usable: %s: %s", issues[0].Pointer, issues[0].Reason)
 	}
+	return compileDocument(doc)
+}
+
+// outputSchemaID names the compiled schema. It is absolute, so the library never resolves it
+// against the working directory, which an error would then show.
+const outputSchemaID = "urn:codemode:output"
+
+func compileDocument(doc any) (*jsonschema.Schema, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.UseLoader(noLoader{})
-	if err := c.AddResource("output.schema.json", doc); err != nil {
+	if err := c.AddResource(outputSchemaID, doc); err != nil {
 		return nil, fmt.Errorf("codemode: the output schema is not usable: %w", err)
 	}
-	s, err := c.Compile("output.schema.json")
+	s, err := c.Compile(outputSchemaID)
 	if err != nil {
 		return nil, fmt.Errorf("codemode: the output schema is not usable: %w", err)
 	}

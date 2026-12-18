@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,12 +236,44 @@ var (
 		"type", "const", "enum", "required", "$ref", "anyOf", "oneOf", "properties",
 		"additionalProperties", "items", "$defs", "definitions", "$schema",
 	}
+	// countKeywords are the constraintKeywords whose value is a count: a non-negative integer.
+	countKeywords = []string{"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"}
+	// objectKeywords apply to objects only; in an output schema they make a node without a type
+	// an object.
+	objectKeywords = []string{"properties", "required", "additionalProperties"}
 	// notValidatedKeywords have no effect on a value (design 6.2) or are too costly to check.
 	notValidatedKeywords = []string{
 		"pattern", "format", "uniqueItems", "multipleOf", "title", "description", "examples", "default",
 		"deprecated", "readOnly", "writeOnly", "$comment",
 	}
 )
+
+// maxSafeInteger is 2^53: every integer up to it in magnitude is exact in a float64, which is how
+// the stubs' readers and the validator's library may hold a number.
+const maxSafeInteger = 1 << 53
+
+// withinSafeIntegers is true when the number n (already NumberInBounds) is at most 2^53 in
+// magnitude, compared exactly.
+func withinSafeIntegers(n json.Number) bool {
+	r, ok := new(big.Rat).SetString(string(n))
+	return ok && r.Abs(r).Cmp(big.NewRat(maxSafeInteger, 1)) <= 0
+}
+
+// isCount is true when n is spelled as a non-negative integer of at most 2^53.
+func isCount(n json.Number) bool {
+	v, err := strconv.ParseInt(string(n), 10, 64)
+	return err == nil && v >= 0 && v <= maxSafeInteger
+}
+
+// impliesObject is true when s has a keyword that applies to objects only.
+func impliesObject(s map[string]any) bool {
+	for _, k := range objectKeywords {
+		if hasKey(s, k) {
+			return true
+		}
+	}
+	return false
+}
 
 func allowedKeyword(k string) bool {
 	return containsString(constraintKeywords, k) || containsString(structuralKeywords, k) ||
@@ -293,6 +326,9 @@ func (e *emitter) node(v any) any {
 				e.object(s, out)
 			}
 		}
+	case impliesObject(s): // as schemaParser.object: an object
+		out["type"] = "object"
+		e.object(s, out)
 	}
 	return out
 }
@@ -312,6 +348,9 @@ func (e *emitter) list(v any) []any {
 }
 
 func (e *emitter) object(s, out map[string]any) {
+	if r, ok := s["required"]; ok {
+		out["required"] = r
+	}
 	props, ok := s["properties"].(map[string]any)
 	if !ok {
 		if ap, ok := s["additionalProperties"].(map[string]any); ok {
@@ -329,9 +368,6 @@ func (e *emitter) object(s, out map[string]any) {
 		cp[n] = e.node(props[n])
 	}
 	out["properties"] = cp
-	if r, ok := s["required"]; ok {
-		out["required"] = r
-	}
 }
 
 // ref resolves a reference ParseSchema accepted (#/$defs/<name> or #/definitions/<name>) and
@@ -463,11 +499,21 @@ func (p *schemaParser) object(s map[string]any, ptr string, depth int) *Type {
 				}
 			case !allowedKeyword(k):
 				return p.unsupported(ptr+"/"+k, fmt.Sprintf("unsupported keyword %q", k))
+			case containsString(countKeywords, k):
+				if n, ok := s[k].(json.Number); !ok || !isCount(n) {
+					return p.unsupported(ptr+"/"+k, fmt.Sprintf("%s must be a non-negative integer of at most 2^53", k))
+				}
 			case containsString(constraintKeywords, k):
-				if n, ok := s[k].(json.Number); !ok || !NumberInBounds(string(n)) {
-					return p.unsupported(ptr+"/"+k, fmt.Sprintf("%s must be a number of at most %d digits and of moderate magnitude", k, maxNumberDigits))
+				if n, ok := s[k].(json.Number); !ok || !NumberInBounds(string(n)) || !withinSafeIntegers(n) {
+					return p.unsupported(ptr+"/"+k, fmt.Sprintf("%s must be a number of at most 2^53 in magnitude and of at most %d digits", k, maxNumberDigits))
 				}
 			}
+		}
+		if !hasKey(s, "type") && !hasKey(s, "$ref") && !hasKey(s, "const") && !hasKey(s, "enum") &&
+			!hasKey(s, "anyOf") && !hasKey(s, "oneOf") && impliesObject(s) {
+			// Validators apply properties, required and additionalProperties to objects only, but
+			// the upstream schema means an object: typed and validated as one.
+			return p.objectType(s, ptr, depth)
 		}
 	}
 	if _, ok := s["$ref"]; ok {
@@ -545,7 +591,7 @@ func (p *schemaParser) ref(s map[string]any, ptr string, depth int) *Type {
 func (p *schemaParser) constant(v any, ptr string) *Type {
 	lit, ok := literalValue(v)
 	if !ok {
-		return p.unsupported(ptr, "const must be a string, an integer, a boolean or null")
+		return p.unsupported(ptr, "const must be a string, an integer of at most 2^53 in magnitude, a boolean or null")
 	}
 	return &Type{Kind: KindLiteral, Literals: []any{lit}}
 }
@@ -560,7 +606,7 @@ func (p *schemaParser) enum(v any, ptr string) *Type {
 	for _, e := range vs {
 		lit, ok := literalValue(e)
 		if !ok {
-			return p.unsupported(ptr, "enum values must be strings, integers, booleans or null")
+			return p.unsupported(ptr, "enum values must be strings, integers of at most 2^53 in magnitude, booleans or null")
 		}
 		if !seen[lit] {
 			seen[lit] = true
@@ -570,15 +616,16 @@ func (p *schemaParser) enum(v any, ptr string) *Type {
 	return &Type{Kind: KindLiteral, Literals: lits}
 }
 
-// literalValue is v as a Literals entry: a string, a bool, nil or an integer json.Number in its
-// shortest spelling.
+// literalValue is v as a Literals entry: a string, a bool, nil or an integer json.Number of at most
+// 2^53 in magnitude (a larger one is not exact once a reader holds it as a float64) in its shortest
+// spelling.
 func literalValue(v any) (any, bool) {
 	switch x := v.(type) {
 	case string, bool, nil:
 		return x, true
 	case json.Number:
 		n, err := strconv.ParseInt(string(x), 10, 64)
-		if err != nil {
+		if err != nil || n > maxSafeInteger || n < -maxSafeInteger {
 			return nil, false
 		}
 		return json.Number(strconv.FormatInt(n, 10)), true
@@ -748,14 +795,6 @@ func (p *schemaParser) objectType(s map[string]any, ptr string, depth int) *Type
 	default:
 		return p.unsupported(ptr+"/additionalProperties", "additionalProperties must be a schema")
 	}
-	props, ok := s["properties"]
-	if !ok {
-		return &Type{Kind: KindMap, Elem: elem}
-	}
-	pm, ok := props.(map[string]any)
-	if !ok {
-		return p.unsupported(ptr+"/properties", "properties must be an object")
-	}
 	required := map[string]bool{}
 	if r, ok := s["required"]; ok {
 		rs, ok := r.([]any)
@@ -767,8 +806,19 @@ func (p *schemaParser) objectType(s map[string]any, ptr string, depth int) *Type
 			if !ok {
 				return p.unsupported(ptr+"/required", "required must be a list of names")
 			}
+			if required[name] && p.mode == ModeOutput {
+				return p.unsupported(ptr+"/required", fmt.Sprintf("required names must be distinct (%q twice)", name))
+			}
 			required[name] = true
 		}
+	}
+	props, ok := s["properties"]
+	if !ok {
+		return &Type{Kind: KindMap, Elem: elem}
+	}
+	pm, ok := props.(map[string]any)
+	if !ok {
+		return p.unsupported(ptr+"/properties", "properties must be an object")
 	}
 	names := make([]string, 0, len(pm))
 	for n := range pm {

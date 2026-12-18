@@ -443,3 +443,28 @@ func TestUpstreamContract(t *testing.T) {
 		}
 	}
 }
+
+// M2: an output schema is re-encoded without HTML escaping: 100 000 '<' stay 100 000 bytes instead
+// of 600 000, under the 256 KiB schema limit, and the stored schema keeps them as they are.
+func TestParsePackOutputNotHTMLEscaped(t *testing.T) {
+	desc := strings.Repeat("<&>", 33_000)
+	raw := `{"contractVersion":1,"name":"s","version":"1","tools":[{"tool":"a","inputSchemaSha256":"` + strings.Repeat("a", 64) +
+		`","decode":"json-text","variants":[{"when":{},"output":{"type":"string","description":"` + desc + `"}}]}]}`
+	pack, issues := ParsePack([]byte(raw))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	if out := string(pack.Tools[0].Variants[0].Output); !strings.Contains(out, desc) || strings.Contains(out, "\\u00") {
+		t.Fatalf("output of %d bytes is escaped: %.60s", len(out), out)
+	}
+}
+
+// I1 through ParsePack: the stored schema and the stubs' literal would differ past 2^53.
+func TestParsePackRefusesUnsafeIntegerConst(t *testing.T) {
+	raw := `{"contractVersion":1,"name":"s","version":"1","tools":[{"tool":"a","inputSchemaSha256":"` + strings.Repeat("a", 64) +
+		`","decode":"json-text","variants":[{"when":{},"output":{"const":9007199254740993}}]}]}`
+	_, issues := ParsePack([]byte(raw))
+	if len(issues) != 1 || issues[0].Pointer != "/tools/0/variants/0/output/const" {
+		t.Fatalf("issues = %v", issues)
+	}
+}

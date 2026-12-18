@@ -5,8 +5,6 @@ package typegen
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -15,8 +13,6 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 )
-
-var update = flag.Bool("update", false, "rewrite the golden .pyi files")
 
 const testDigest = "4f1c0a5e9b3d7c2a6e8f0b1d3c5a7e9f2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b"
 
@@ -32,18 +28,12 @@ func TestGenerateGolden(t *testing.T) {
 				t.Fatalf("first line %q", first)
 			}
 			path := "testdata/" + name + ".golden.pyi"
-			if *update { // the embedded copy is the old one until the next build
-				if err := os.WriteFile(path, []byte(out.Stubs), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
 			want, err := testdata.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if out.Stubs != string(want) {
-				t.Errorf("stubs differ from %s (go test -run TestGenerateGolden -update):\n%s", path, out.Stubs)
+				t.Errorf("stubs differ from %s; the new stubs, to paste into it if the change is intended:\n%s", path, out.Stubs)
 			}
 		})
 	}
