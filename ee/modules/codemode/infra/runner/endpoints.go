@@ -145,6 +145,11 @@ func (c *Client) usable(t *target, addrs []string) []string {
 // idleConnTimeout is how long an endpoint keeps an idle connection: well below the runner's 65 s.
 const idleConnTimeout = 30 * time.Second
 
+// idleConnsPerRunner is the fewest idle connections an endpoint keeps: at least as many as runs a
+// runner may hold at once, so under load a resume reuses a connection rather than dialling one
+// (Go's default keeps 2 per host, and 100 in all).
+const idleConnsPerRunner = 256
+
 // baseTransport is the transport each endpoint's is cloned from.
 func baseTransport(c *http.Client) (*http.Transport, error) {
 	switch t := c.Transport.(type) {
@@ -186,6 +191,10 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	// error, so a start would count as one that may have begun and a resume would lose its run.
 	if tr.IdleConnTimeout <= 0 || tr.IdleConnTimeout > idleConnTimeout {
 		tr.IdleConnTimeout = idleConnTimeout
+	}
+	tr.MaxIdleConnsPerHost = max(tr.MaxIdleConnsPerHost, idleConnsPerRunner)
+	if tr.MaxIdleConns != 0 { // 0 = no limit
+		tr.MaxIdleConns = max(tr.MaxIdleConns, tr.MaxIdleConnsPerHost)
 	}
 	// HTTP/1.1 only: a request is never replayed on another stream. Clone gave tr its own map.
 	tr.ForceAttemptHTTP2 = false

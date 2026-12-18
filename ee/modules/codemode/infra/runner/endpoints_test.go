@@ -442,3 +442,30 @@ func TestLookupsInParallel(t *testing.T) {
 		t.Fatalf("err %v, starts %d", err, live.starts())
 	}
 }
+
+// Each runner keeps as many idle connections as it may serve runs at once, so that under load a
+// resume reuses one rather than dialling (Go's default keeps 2 per host).
+func TestIdleConnectionsPerRunner(t *testing.T) {
+	for name, base := range map[string]*http.Transport{
+		"default": nil,
+		"few":     {MaxIdleConns: 10, MaxIdleConnsPerHost: 2},
+		"more":    {MaxIdleConns: 0, MaxIdleConnsPerHost: 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hc := &http.Client{}
+			if base != nil {
+				hc.Transport = base
+			}
+			c := newClient(t, Config{URLs: []string{"http://127.0.0.1:1"}, HTTP: hc})
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			tr := c.endpoints[0].transport
+			if tr.MaxIdleConnsPerHost < 256 || (tr.MaxIdleConns != 0 && tr.MaxIdleConns < tr.MaxIdleConnsPerHost) {
+				t.Fatalf("MaxIdleConnsPerHost %d, MaxIdleConns %d", tr.MaxIdleConnsPerHost, tr.MaxIdleConns)
+			}
+			if base != nil && base.MaxIdleConnsPerHost > 256 && tr.MaxIdleConnsPerHost != base.MaxIdleConnsPerHost {
+				t.Fatalf("MaxIdleConnsPerHost %d, below the configured %d", tr.MaxIdleConnsPerHost, base.MaxIdleConnsPerHost)
+			}
+		})
+	}
+}
