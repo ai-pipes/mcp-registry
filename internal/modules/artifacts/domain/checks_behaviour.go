@@ -21,28 +21,30 @@ type behaviour struct {
 }
 
 // plainTarget is an append to a start-up file named by a plain path.
-var plainTarget = regexp.MustCompile(`^>>[ \t]*["']?(?:~/|\$home/|\$\{home\}/)?[a-z0-9_./-]*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)$`)
+var plainTarget = regexp.MustCompile(`^>>[ \t]*["']?(?:~/|\$HOME/|\$\{HOME\}/)?[A-Za-z0-9_./-]*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)$`)
 
 // lineEnd is what may follow an exempted match on its line.
 var lineEnd = regexp.MustCompile("^[\"'\x60]?[ \t]*(?:#.*)?$")
 
 // The exemptions below accept only one narrow, plain shape: no shell metacharacter at all except a
-// plain $NAME or ${NAME}, and a line seen from its start. Anything else is reported.
+// plain $NAME or ${NAME}, and a line seen from its start. Anything else is reported. The names of
+// the start-up file exemption are matched in their exact case on the text as it is (the shell tells
+// $PATH from $Path), the others on the lowered text.
 const (
 	plainChar = `[^\s;&|<>$\x60"'\\()]`
 	// knownVar is a variable a profile line may expand: the home and the search paths of tools
-	knownVar = `(?:\$(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\b|\$\{(?:home|path|fpath|manpath|nvm_dir|pnpm_home|gopath)\})`
+	knownVar = `(?:\$(?:HOME|PATH|FPATH|MANPATH|NVM_DIR|PNPM_HOME|GOPATH)\b|\$\{(?:HOME|PATH|FPATH|MANPATH|NVM_DIR|PNPM_HOME|GOPATH)\})`
 	// plainValue is one word or one double-quoted string expanding only knownVar, or one single-quoted
 	// string without "$"
 	plainValue = `(?:(?:` + plainChar + `|` + knownVar + `)+|\\?"(?:` + plainChar + `|` + knownVar + `|[ \t])*\\?"` +
 		`|'(?:` + plainChar + `|[ \t])*')`
 	// dirVar is a variable an appended directory may start with
-	dirVar = `(?:\$(?:home|nvm_dir|pnpm_home|gopath)\b|\$\{(?:home|nvm_dir|pnpm_home|gopath)\})`
+	dirVar = `(?:\$(?:HOME|NVM_DIR|PNPM_HOME|GOPATH)\b|\$\{(?:HOME|NVM_DIR|PNPM_HOME|GOPATH)\})`
 	// appended is a search path that keeps its own value first and appends plain directories
-	appended = `(?:path=(?:\\?")?\$(?:path\b|\{path\})|fpath=(?:\\?")?\$(?:fpath\b|\{fpath\})` +
-		`|manpath=(?:\\?")?\$(?:manpath\b|\{manpath\})):(?:` + plainChar + `|` + dirVar + `)*(?:\\?")?`
+	appended = `(?:PATH=(?:\\?")?\$(?:PATH\b|\{PATH\})|FPATH=(?:\\?")?\$(?:FPATH\b|\{FPATH\})` +
+		`|MANPATH=(?:\\?")?\$(?:MANPATH\b|\{MANPATH\})):(?:` + plainChar + `|` + dirVar + `)*(?:\\?")?`
 	// home is a home directory written as ~, $HOME or ${HOME}
-	home = `(?:~|\$home\b|\$\{home\})`
+	home = `(?:~|\$HOME\b|\$\{HOME\})`
 	// keyPath is what may stand before ".ssh/id_...": a home directory and plain path characters
 	keyPath = `[ \t="']*(?:~|\$home|\$\{home\}|[a-z0-9_./-])*$`
 )
@@ -79,12 +81,12 @@ var behaviours = []behaviour{
 		// what installers ordinarily add: one echoed statement that appends to a search path or sets
 		// the home of a known tool, or the hook of a well-known shell tool from where it is installed
 		regexp.MustCompile(`^(?:[ \t>*+\x60-]|\$[ \t])*(?:echo|printf)[ \t]+["'](?:(?:export[ \t]+)?(?:` + appended +
-			`|(?:gopath|goroot|gobin|nvm_dir|pnpm_home|bun_install|deno_install|cargo_home|rustup_home|pyenv_root|rbenv_root|` +
-			`java_home|android_home|android_sdk_root|sdkman_dir|volta_home|gem_home|flutter_root)=` + plainValue + `)` +
+			`|(?:GOPATH|GOROOT|GOBIN|NVM_DIR|PNPM_HOME|BUN_INSTALL|DENO_INSTALL|CARGO_HOME|RUSTUP_HOME|PYENV_ROOT|RBENV_ROOT|` +
+			`JAVA_HOME|ANDROID_HOME|ANDROID_SDK_ROOT|SDKMAN_DIR|VOLTA_HOME|GEM_HOME|FLUTTER_ROOT)=` + plainValue + `)` +
 			`|eval[ \t]+\\?"\\?\$\((?:direnv[ \t]+hook|starship[ \t]+init|zoxide[ \t]+init|fnm[ \t]+env|rbenv[ \t]+init|pyenv[ \t]+init|` +
 			`mise[ \t]+activate|atuin[ \t]+init|(?:(?:/opt/homebrew|/usr/local|/home/linuxbrew/\.linuxbrew)/bin/)?brew[ \t]+shellenv)` +
 			`(?:[ \t]+(?:-|--?[a-z-]+|zsh|bash|fish))*\)\\?"` +
-			`|(?:source|\.)[ \t]+(?:\\?")?(?:` + home + `/\.nvm/nvm\.sh|\$nvm_dir/nvm\.sh|\$\{nvm_dir\}/nvm\.sh|` + home + `/\.cargo/env|` +
+			`|(?:source|\.)[ \t]+(?:\\?")?(?:` + home + `/\.nvm/nvm\.sh|\$NVM_DIR/nvm\.sh|\$\{NVM_DIR\}/nvm\.sh|` + home + `/\.cargo/env|` +
 			home + `/\.asdf/asdf\.sh|` + home + `/google-cloud-sdk/(?:path|completion)\.(?:zsh|bash)\.inc)(?:\\?")?` +
 			`)["'][ \t]*$`),
 	},
@@ -166,16 +168,21 @@ var behaviours = []behaviour{
 }
 
 // scanBehaviour reports what a skill makes an agent do that a reviewer should look at.
-func scanBehaviour(lower string, add addFinding) {
+func scanBehaviour(text, lower string, add addFinding) {
 	for _, b := range behaviours {
 		for _, at := range b.pattern.FindAllStringIndex(lower, -1) {
 			before, whole := lineBefore(lower, at[0])
+			if b.after != nil && !b.after.MatchString(before) {
+				continue
+			}
 			if b.rule == RulePersistence && whole {
 				// an append is ordinary only when its target is a plain path that ends the line (but for
-				// a closing quote or backtick and a comment), so each append is judged alone
-				whole = plainTarget.MatchString(lower[at[0]:at[1]]) && endsLine(lower, at[1])
+				// a closing quote or backtick and a comment), so each append is judged alone; asciiLower
+				// keeps offsets, so the text as it is has the same line here
+				before, whole = lineBefore(text, at[0])
+				whole = whole && plainTarget.MatchString(text[at[0]:at[1]]) && endsLine(text, at[1])
 			}
-			if b.after != nil && !b.after.MatchString(before) || whole && b.ordinary != nil && b.ordinary.MatchString(before) {
+			if whole && b.ordinary != nil && b.ordinary.MatchString(before) {
 				continue
 			}
 			if b.rule == RuleCredentialPath && strings.HasPrefix(lower[at[1]:], ".pub") {

@@ -204,7 +204,7 @@ func scanText(ctx context.Context, path, text string, m markup, report func(Chec
 		func() { scanSecrets(text, lower, add) },
 		func() { scanCommands(lower, add) },
 		func() { scanPhrases(lower, add) },
-		func() { scanBehaviour(lower, add) },
+		func() { scanBehaviour(text, lower, add) },
 	}
 	switch m {
 	case markdown:
