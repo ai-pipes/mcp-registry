@@ -820,34 +820,45 @@ func TestResumeFailureSendsNoValue(t *testing.T) {
 	}
 }
 
-// The value goes as it is: '<', '>' and '&' are not escaped to six bytes each, so an answer of
-// 2 MiB of them fits the runner's 3 MiB body limit.
+// The value goes as it is: '<', '>' and '&' are not escaped to six bytes each. encoding/json still
+// escapes U+2028 and U+2029, three bytes each, to six: an answer of 2 MiB (the gateway's limit of
+// one tool answer) of them, the worst case, fits the runner's 7 MiB body limit.
 func TestResumeValueNotEscaped(t *testing.T) {
-	const runnerResumeLimit = 3 << 20 // resumeLimit in ee/code-runner/src/server.ts
-	s := newStub(0, 2)
-	s.set(func(s *stub) { s.step = callStep })
-	f, r, ips := runners(t, s)
-	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
-	run, _, err := c.Start(context.Background(), newRun())
-	if err != nil {
-		t.Fatal(err)
+	const runnerResumeLimit = 7 << 20 // resumeLimit in ee/code-runner/src/server.ts
+	cases := map[string]struct{ value, sent string }{
+		"html": {value: `"` + strings.Repeat("<", 2<<20) + `&>"`, sent: `"` + strings.Repeat("<", 2<<20) + `&>"`},
+		"line separators": {
+			value: `"` + strings.Repeat("\u2028", (2<<20)/3) + `"`,
+			sent:  `"` + strings.Repeat(`\u2028`, (2<<20)/3) + `"`,
+		},
 	}
-	f.serve(t, ips[0]+":8080", http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		body, _ := io.ReadAll(q.Body)
-		if len(body) > runnerResumeLimit {
-			w.WriteHeader(http.StatusRequestEntityTooLarge)
-			return
-		}
-		s.ServeHTTP(w, &http.Request{Method: q.Method, URL: q.URL, Header: q.Header, Body: io.NopCloser(bytes.NewReader(body))})
-	}))
-	s.set(func(s *stub) { s.step = doneStep })
-	value := `"` + strings.Repeat("<", 2<<20) + `&>"`
-	step, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{OK: true, Value: json.RawMessage(value)}})
-	if err != nil || step.Type != "done" {
-		t.Fatalf("step %+v, err %v", step, err)
-	}
-	if got, want := resumeBody(t, s), `{"seq":1,"outcome":{"ok":true,"value":`+value+`}}`; got != want {
-		t.Fatalf("body of %d bytes, want %d", len(got), len(want))
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newStub(0, 2)
+			s.set(func(s *stub) { s.step = callStep })
+			f, r, ips := runners(t, s)
+			c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+			run, _, err := c.Start(context.Background(), newRun())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.serve(t, ips[0]+":8080", http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				body, _ := io.ReadAll(q.Body)
+				if len(body) > runnerResumeLimit {
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+					return
+				}
+				s.ServeHTTP(w, &http.Request{Method: q.Method, URL: q.URL, Header: q.Header, Body: io.NopCloser(bytes.NewReader(body))})
+			}))
+			s.set(func(s *stub) { s.step = doneStep })
+			step, err := run.Resume(context.Background(), Resume{Seq: 1, Outcome: Outcome{OK: true, Value: json.RawMessage(tc.value)}})
+			if err != nil || step.Type != "done" {
+				t.Fatalf("step %+v, err %v", step, err)
+			}
+			if got, want := resumeBody(t, s), `{"seq":1,"outcome":{"ok":true,"value":`+tc.sent+`}}`; got != want {
+				t.Fatalf("body of %d bytes, want %d", len(got), len(want))
+			}
+		})
 	}
 }
 

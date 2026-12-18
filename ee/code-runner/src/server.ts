@@ -30,7 +30,10 @@ export interface ServerOptions {
 }
 
 const startLimit = 8 << 20;
-const resumeLimit = 3 << 20;
+// A tool answer is at most 2 MiB (MaxAnswerBytes in ee/modules/codemode/infra/validator.go). The
+// gateway's encoding/json escapes U+2028 and U+2029, three bytes each, to six: the worst case is
+// 4 MiB plus the envelope.
+const resumeLimit = 7 << 20;
 const maxSegment = 64;
 const loadHeader = 'X-Code-Runner-Load';
 const licenceHeader = 'x-mcp-registry-licence';

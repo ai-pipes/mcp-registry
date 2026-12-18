@@ -34,7 +34,7 @@ the runner with its own `CODE_RUNNER_URL` and given the same token.
 | Request                        | Answer                                                                                                                                   |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /v1/runs`                | Starts a run (body at most 8 MiB) and returns its first step. Needs the token and the gateway's licence key in `X-MCP-Registry-Licence`. |
-| `POST /v1/runs/{runId}/resume` | Answers the waiting call (body at most 3 MiB) and returns the next step.                                                                 |
+| `POST /v1/runs/{runId}/resume` | Answers the waiting call (body at most 7 MiB) and returns the next step.                                                                 |
 | `DELETE /v1/runs/{runId}`      | Ends a run; always 204.                                                                                                                  |
 | `GET /healthz`                 | `{"protocol":1,"engine":"monty","engineVersion":"…"}`                                                                                    |
 | `GET /readyz`                  | 200 with `{"busy":n,"workers":m}`; 503 while the runner stops. A full runner stays ready.                                                |

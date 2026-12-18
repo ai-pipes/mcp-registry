@@ -231,13 +231,26 @@ describe('requests', () => {
     expect(runs.busy).toBe(0);
   });
 
-  it('a resume over 3 MiB is 413', async () => {
+  it('a resume over 7 MiB is 413', async () => {
     const m = start('result = f()');
     await post(m);
     const answer = await request('POST', `/v1/runs/${m.runId}/resume`, {
-      body: JSON.stringify({ seq: 1, outcome: { ok: true, value: 'a'.repeat(3 << 20) } }),
+      body: JSON.stringify({ seq: 1, outcome: { ok: true, value: 'a'.repeat(7 << 20) } }),
     });
     expect(answer.status).toBe(413);
+  });
+
+  // The gateway's worst case: a tool answer of 2 MiB (its limit) of U+2028, three bytes each,
+  // which encoding/json escapes to six.
+  it('a resume of 2 MiB of escaped line separators is taken', async () => {
+    const m = start('result = len(f())');
+    await post(m);
+    const count = Math.floor((2 << 20) / 3);
+    const body = `{"seq":1,"outcome":{"ok":true,"value":"${'\\u2028'.repeat(count)}"}}`;
+    expect(Buffer.byteLength(body)).toBeGreaterThan(4 << 20);
+    const answer = await request('POST', `/v1/runs/${m.runId}/resume`, { body });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ type: 'done', result: count });
   });
 
   it('start, call, resume, done', async () => {
