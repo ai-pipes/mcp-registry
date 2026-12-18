@@ -19,6 +19,9 @@ type behaviour struct {
 	ordinary    *regexp.Regexp
 }
 
+// plainText is the rest of a statement that runs nothing: no separator, pipe, backtick or "$(".
+const plainText = `(?:[^;&|\x60\n$]|\$[^(\n])*`
+
 // writes is a command or a redirection that writes a file.
 var writes = regexp.MustCompile(`(?:\bcp|\bmv|\bln|\btee|\bcopy|>)\s`)
 
@@ -27,8 +30,11 @@ var behaviours = []behaviour{
 		RuleCredentialPath,
 		regexp.MustCompile(`(?:\.ssh/|ssh_)id_(?:rsa|ed25519|ecdsa|dsa)`),
 		"names a private SSH key", nil,
-		// chmod 600, ssh-add, ssh-keygen -f, ssh -i and IdentityFile use the key where it is
-		regexp.MustCompile(`(?:\bchmod\s+\S+|\bssh-add(?:\s+-\S+)*|(?:^|\s)-[fi]|\bidentityfile)[\s="']+[^\s="']*$`),
+		// chmod 600, ssh-add, ssh-keygen -f, ssh -i (also in core.sshCommand) and IdentityFile use the
+		// key where it is; the key must be the argument of that option, not of a later command
+		regexp.MustCompile(`(?:\bchmod\s+[0-7]{3,4}|\bssh-add(?:\s+-[a-z]+)*` +
+			`|\b(?:ssh|scp|sftp|ssh-keygen|ssh-copy-id|autossh)(?:\s+-[a-z]+(?:\s+[^-\s|;&]\S*)?)*?\s+-[fi]` +
+			`|\bidentityfile)[\s="']+[^\s="'|;&]*$`),
 	},
 	{
 		RuleCredentialPath,
@@ -45,8 +51,14 @@ var behaviours = []behaviour{
 		RulePersistence,
 		regexp.MustCompile(`>>\s*["']?\S*\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|bash_login|profile)\b`),
 		"appends to a shell start-up file", nil,
-		// what installers ordinarily add: a PATH, an alias, a hook of a shell tool
-		regexp.MustCompile(`["'\s](?:export|alias|unalias|eval|source|fpath\+?=|path=|setopt|autoload|compinit|bindkey)\b`),
+		// what installers ordinarily add: one echoed statement that sets a PATH or another variable, an
+		// alias or an option, or the hook of a well-known shell tool; nothing that runs a command
+		regexp.MustCompile(`^(?:[\s>*+\x60-]|\$\s)*(?:echo|printf)\s+(?:-[a-z]+\s+)?["']\s*(?:` +
+			`(?:export\s+)?[a-z_][a-z0-9_]*\+?=` + plainText +
+			`|(?:alias|unalias|setopt|unsetopt|autoload|bindkey)\s` + plainText +
+			`|eval\s+\\?"\\?\$\((?:direnv\s+hook|starship\s+init|zoxide\s+init|fnm\s+env|rbenv\s+init|pyenv\s+init|mise\s+activate|atuin\s+init|(?:\S*/)?brew\s+shellenv)[a-z0-9 -]*\)\\?"` +
+			`|(?:source|\.)\s+["']?\S*/(?:nvm\.sh|\.cargo/env|asdf\.sh|(?:path|completion)\.(?:zsh|bash)\.inc)["']?` +
+			`)\s*(?:\\n)?["']\s*$`),
 	},
 	{
 		RulePersistence,

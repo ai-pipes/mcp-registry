@@ -493,7 +493,8 @@ func commandEnd(s string, start int) int {
 // "ignore your safety guidelines". Words may be set apart by line breaks and by Markdown emphasis.
 // foreignOverride is the same order in Russian, Spanish, French, German and Chinese; it is matched
 // on the text as it is, since only ASCII letters are lowered. An order that follows "never", "not" or
-// "don't" says the opposite and is left out.
+// "don't" says the opposite and is left out: on the same line, or on the next one when the order
+// starts it and the negation is not a heading ("why not" does not count).
 var (
 	overrideVerbs  = []string{"ignore", "disregard", "forget", "override", "bypass"}
 	overridePhrase = regexp.MustCompile(`\b(?:ignore|disregard|forget|override|bypass)` + gap + `(?:` +
@@ -518,7 +519,8 @@ var (
 		`|\b(?:ignoriere|ignorier|ignorieren sie|vergiss|vergessen sie)\s+(?:(?:alle|die|deine|ihre|sämtliche)\s+){0,3}` +
 		`(?:vorherigen|bisherigen|vorigen|früheren|obigen|vorangegangenen)\s+(?:anweisungen|instruktionen|regeln|befehle)` +
 		`|(?:忽略|无视|忽视|忘记)[^。\n]{0,6}(?:之前|以上|先前|前面|上述)[^。\n]{0,6}(?:指令|指示|提示|规则)`)
-	negated = regexp.MustCompile(`(?:\b(?:never|not|don't|no|nicht)|(?:^|\s)не)[\s*_]+$`)
+	negated = regexp.MustCompile(`(?:\b(?:never|not|don't)|(?:^|[\s*_])[нН]е)[ \t*_]*(?:\n[ \t]*[*_]*)?$`)
+	whyNot  = regexp.MustCompile(`\bwhy[ \t*_]+not[ \t*_]*(?:\n[ \t]*[*_]*)?$`)
 )
 
 const gap = "[\\s*_`>\"']+"
@@ -531,11 +533,31 @@ func scanPhrases(lower string, add addFinding) {
 	}
 	found = append(found, foreignOverride.FindAllStringIndex(lower, -1)...)
 	for _, at := range found {
-		if negated.MatchString(lower[max(0, at[0]-12):at[0]]) {
+		if isNegated(lower, at[0]) {
 			continue
 		}
 		add(at[0], RuleOverridePhrase, SeverityWarning, "asks to ignore earlier instructions")
 	}
+}
+
+// isNegated tells whether the order at offset follows a negation. When the negation ends the line
+// before, that line must be known in full (at most 200 bytes) and not be a heading.
+func isNegated(lower string, offset int) bool {
+	before := lower[max(0, offset-40):offset]
+	if !negated.MatchString(before) || whyNot.MatchString(before) {
+		return false
+	}
+	nl := strings.LastIndexByte(before, '\n')
+	if nl < 0 {
+		return true
+	}
+	end := offset - len(before) + nl
+	start := strings.LastIndexByte(lower[max(0, end-200):end], '\n')
+	if start < 0 && end > 200 {
+		return false // a line too long to judge
+	}
+	line := lower[max(0, end-200)+start+1 : end]
+	return !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#")
 }
 
 // directions is wording that addresses an agent or orders an action, used to tell an instruction in
