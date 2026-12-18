@@ -373,10 +373,6 @@ func TestStartDoesNotRetryAfterStart(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 		},
 		"connection lost after the body": func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
 			_, _ = io.ReadAll(r.Body)
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err == nil {
@@ -387,23 +383,32 @@ func TestStartDoesNotRetryAfterStart(t *testing.T) {
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
 			var first atomic.Int64
-			second := newStub(0, 2)
-			f, r, ips := runners(t, newStub(0, 2), second)
+			firstStub, second := newStub(0, 2), newStub(0, 2)
+			f, r, ips := runners(t, firstStub, second)
+			// The start fails as the case says; the DELETE that follows reaches the stub.
 			f.serve(t, ips[0]+":8080", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost {
-					first.Add(1)
+				if r.Method != http.MethodPost {
+					firstStub.ServeHTTP(w, r)
+					return
 				}
+				first.Add(1)
 				h(w, r)
 			}))
 			rnd := &script{}
 			c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client(), Rand: rnd.pick})
 			rnd.load(index(t, c, ips[0]))
-			_, _, err := c.Start(context.Background(), newRun())
+			m := newRun()
+			_, _, err := c.Start(context.Background(), m)
 			if !errors.Is(err, ErrUnavailable) {
 				t.Fatalf("err %v", err)
 			}
 			if first.Load() != 1 || second.starts() != 0 {
 				t.Fatalf("first %d, second %d", first.Load(), second.starts())
+			}
+			// The run may have started: it is cancelled on the runner that got it, and only there.
+			waitDeleted(t, firstStub, m.RunID)
+			if second.count(http.MethodDelete, "") != 0 {
+				t.Fatalf("second runner saw %+v", second.requests())
 			}
 		})
 	}
@@ -952,4 +957,112 @@ func TestStartTimeout(t *testing.T) {
 		t.Fatalf("err %v after %v", err, time.Since(began))
 	}
 	waitDeleted(t, s, m.RunID)
+}
+
+// countConns serves h and counts the connections clients opened to it.
+func countConns(t *testing.T, h http.Handler) (url string, opened *atomic.Int64) {
+	t.Helper()
+	opened = &atomic.Int64{}
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL, opened
+}
+
+// A run's requests go over one kept connection: start, resumes and cancel, and the next start.
+func TestKeepAlive(t *testing.T) {
+	s := newStub(0, 2)
+	s.set(func(s *stub) { s.step = callStep })
+	url, opened := countConns(t, s)
+	c := newClient(t, Config{URLs: []string{url}, HTTP: &http.Client{}})
+	primeLoads(c)
+	run, _, err := c.Start(context.Background(), newRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seq := int64(1); seq <= 3; seq++ {
+		if _, err := run.Resume(context.Background(), Resume{Seq: seq, Outcome: Outcome{OK: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run.Cancel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+		t.Fatal(err)
+	}
+	if n := opened.Load(); n != 1 {
+		t.Fatalf("%d connections for one run at a time", n)
+	}
+}
+
+// Under load the connections of many runs at once are kept for the next ones.
+func TestKeepAliveUnderLoad(t *testing.T) {
+	const parallel = 50
+	s := newStub(0, parallel)
+	var arrived atomic.Int64
+	gate := make(chan struct{})
+	var round atomic.Pointer[chan struct{}]
+	round.Store(&gate)
+	url, opened := countConns(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodPost && q.URL.Path == "/v1/runs" {
+			// Every start waits for the others, so all of them hold a connection at once.
+			g := *round.Load()
+			if arrived.Add(1)%parallel == 0 {
+				close(g)
+			}
+			select {
+			case <-g:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		s.ServeHTTP(w, q)
+	}))
+	c := newClient(t, Config{URLs: []string{url}, HTTP: &http.Client{}})
+	primeLoads(c)
+	startAll := func() {
+		var wg sync.WaitGroup
+		for range parallel {
+			wg.Go(func() {
+				if _, _, err := c.Start(context.Background(), newRun()); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	startAll()
+	first := opened.Load()
+	next := make(chan struct{})
+	round.Store(&next)
+	startAll()
+	if n := opened.Load(); n != first {
+		t.Fatalf("%d connections for the first %d runs, %d more for the next", first, parallel, n-first)
+	}
+}
+
+// /readyz is asked with neither the token nor the licence: it needs neither.
+func TestReadyzCarriesNoSecret(t *testing.T) {
+	s := newStub(0, 2)
+	f, r, _ := runners(t, s)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	primeLoads(c)
+	polled := 0
+	for _, q := range s.requests() {
+		if q.path != "/readyz" {
+			continue
+		}
+		polled++
+		if q.header.Get("Authorization") != "" || q.header.Get("X-MCP-Registry-Licence") != "" {
+			t.Fatalf("/readyz carries %v", q.header)
+		}
+	}
+	if polled != 1 {
+		t.Fatalf("%d polls", polled)
+	}
 }
