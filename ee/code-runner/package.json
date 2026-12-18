@@ -7,7 +7,7 @@
   "scripts": {
     "gen:protocol": "node scripts/protocol-gen.ts"
   },
-  "devDependencies": {
+  "dependencies": {
     "@pydantic/monty": "1.7.0"
   },
   "engines": {
