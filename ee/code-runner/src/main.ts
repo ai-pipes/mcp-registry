@@ -4,13 +4,15 @@
 // only; a bad value ends the process with one line on stderr and status 1.
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { Engine } from './engine.ts';
 import { Metrics, logToStdout } from './metrics.ts';
 import { Runs } from './runs.ts';
 import { createServer } from './server.ts';
+import { Threads } from './threads.ts';
 
-// How long a stopping runner waits for its runs (design 8).
+// How long a stopping runner waits for its runs (design 8), and how much longer it may take to
+// end them before it exits regardless.
 const drainMs = 130_000;
+const exitAfterMs = drainMs + 5000;
 
 interface Config {
   port: number;
@@ -89,14 +91,14 @@ async function main(): Promise<void> {
     throw e;
   }
   const log = logToStdout;
-  const engine = await Engine.create({
-    workers: c.workers,
+  // Each run has a thread and a Monty process of its own.
+  const threads = await Threads.create({
     onUnexpected: (runId, errorClass) => {
       log({ event: 'run stopped', runId, error: errorClass });
     },
   });
   const metrics = new Metrics(() => ({ busy: runs.busy, workers: c.workers }));
-  const runs = new Runs(engine, {
+  const runs = new Runs(threads, {
     workers: c.workers,
     onEnd: (runId, kind, ms) => {
       metrics.ended(kind, ms / 1000);
@@ -121,11 +123,15 @@ async function main(): Promise<void> {
     }
     stopping = true;
     log({ event: 'stopping', busy: runs.busy });
+    setTimeout(() => {
+      log({ event: 'stopped late' });
+      process.exit(1);
+    }, exitAfterMs).unref();
     void (async () => {
       await runs.drain(drainMs);
       server.close();
       server.closeAllConnections();
-      await engine.close();
+      await threads.close();
       log({ event: 'stopped' });
       process.exit(0);
     })();

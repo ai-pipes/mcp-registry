@@ -25,7 +25,7 @@
       }
     },
     "ee/code-runner": {
-      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "entry": ["src/main.ts", "src/thread.ts", "test/**/*.test.ts", "test/threads/*.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
       "ignoreIssues": {
         "src/protocol.ts": ["exports", "types"]

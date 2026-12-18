@@ -21,6 +21,10 @@ export interface EngineOptions {
   // Hears of an error the engine did not expect, which ended a run as "The script's process
   // stopped.": the run id and the error's class, never its message, code or values.
   onUnexpected?: (runId: string, errorClass: string) => void;
+  // Hears the OS process id of each run's Monty worker, before the run begins.
+  onWorker?: (pid: number) => void;
+  // Idle workers kept ready (default: up to 2).
+  preWarm?: number;
 }
 
 // NoFreeWorker is thrown by start when no worker came free in time.
@@ -77,10 +81,12 @@ const stopped = "The script's process stopped.";
 export class Engine {
   readonly #pool: Monty;
   readonly #onUnexpected: (runId: string, errorClass: string) => void;
+  readonly #onWorker: (pid: number) => void;
 
-  private constructor(pool: Monty, onUnexpected: (runId: string, errorClass: string) => void) {
+  private constructor(pool: Monty, o: EngineOptions) {
     this.#pool = pool;
-    this.#onUnexpected = onUnexpected;
+    this.#onUnexpected = o.onUnexpected ?? (() => {});
+    this.#onWorker = o.onWorker ?? (() => {});
   }
 
   static async create(o: EngineOptions): Promise<Engine> {
@@ -88,15 +94,19 @@ export class Engine {
     const pool = await Monty.create({
       maxProcesses: o.workers,
       maxCheckoutsPerWorker: 1,
-      preWarm: Math.min(2, o.workers),
+      preWarm: o.preWarm ?? Math.min(2, o.workers),
       checkoutTimeout: checkoutTimeoutSecs,
     });
-    return new Engine(pool, o.onUnexpected ?? (() => {}));
+    return new Engine(pool, o);
   }
 
   // Checks out a fresh worker and runs the script up to its first step.
   async start(m: StartRun): Promise<Execution> {
     const session = await this.#checkout(m);
+    const pid = session.workerPid;
+    if (pid !== undefined) {
+      this.#onWorker(pid);
+    }
     const run = new Run(session, m, this.#onUnexpected);
     await run.begin();
     return run;

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
-// The HTTP service on the real engine, on a free port: tokens, licences, bodies, the protocol,
+// The HTTP service on run threads with the real engine, on a free port: tokens, licences, bodies, the protocol,
 // the load header, metrics and timeouts.
 import http from 'node:http';
 import { connect } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { day, foreignKey, issue, now, testKeys } from '../test/licences.ts';
-import { Engine } from './engine.ts';
+import { Threads } from './threads.ts';
 import { Metrics } from './metrics.ts';
 import type { Log } from './metrics.ts';
 import type { StartRun } from './protocol.ts';
@@ -35,7 +35,7 @@ interface Answer {
   text: string;
 }
 
-let engine: Engine;
+let engine: Threads;
 let runs: Runs;
 let server: http.Server;
 let port: number;
@@ -77,7 +77,7 @@ const resume = (runId: string, body: unknown) =>
   request('POST', `/v1/runs/${runId}/resume`, { body: JSON.stringify(body) });
 
 beforeAll(async () => {
-  engine = await Engine.create({ workers: 2 });
+  engine = await Threads.create();
 });
 afterAll(async () => {
   await engine.close();
@@ -265,6 +265,20 @@ describe('requests', () => {
       '{"type":"done","result":[9007199254740993,9007199254740994,-123456789012345678901234567890]}',
     );
   });
+
+  it('a run that stalls its thread holds up no other run', async () => {
+    const m = start('result = 2**20000000');
+    m.limits.cpuMs = 500;
+    const t0 = Date.now();
+    const stalled = post(m);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const t1 = Date.now();
+    const quick = await post(start('result = 1'));
+    expect(JSON.parse(quick.text)).toEqual({ type: 'done', result: 1 });
+    expect(Date.now() - t1).toBeLessThan(500);
+    expect(JSON.parse((await stalled).text)).toMatchObject({ kind: 'limit', limit: 'cpu_time' });
+    expect(Date.now() - t0).toBeLessThan(3500);
+  }, 20000);
 
   it('DELETE of an unknown run is 204, and of a paused one frees its worker', async () => {
     expect((await request('DELETE', '/v1/runs/nothing')).status).toBe(204);

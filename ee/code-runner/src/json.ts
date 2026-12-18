@@ -21,6 +21,7 @@ function exactly(wrap: (digits: string) => unknown): Reviver {
 }
 
 const toBigInt = exactly((digits) => BigInt(digits));
+const toRaw = exactly((digits) => JSON.rawJSON(digits));
 
 // parseWithBigInts parses JSON text with every integer past 2^53 as a BigInt.
 export function parseWithBigInts(text: string): object {
@@ -29,4 +30,10 @@ export function parseWithBigInts(text: string): object {
     throw new TypeError('expected a JSON object');
   }
   return value;
+}
+
+// parseWithRawIntegers parses JSON text with every integer past 2^53 as raw JSON, which
+// JSON.stringify writes back unchanged.
+export function parseWithRawIntegers(text: string): unknown {
+  return JSON.parse(text, toRaw);
 }
