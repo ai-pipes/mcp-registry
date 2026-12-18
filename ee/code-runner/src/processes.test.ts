@@ -1,0 +1,251 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+// Runs in processes of their own: one process per run, deadlines that end the process and its
+// Monty worker, slots held until a process has exited, and hosts that refuse foreign messages.
+import { fork } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { NoFreeWorker } from './engine.ts';
+import type { Limits, StartRun } from './protocol.ts';
+import { Processes } from './processes.ts';
+import { Runs } from './runs.ts';
+
+const stubs = 'from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n';
+const defaults: Limits = {
+  cpuMs: 10000,
+  memoryBytes: 64 << 20,
+  idleMs: 130000,
+  resultBytes: 24000,
+};
+let n = 0;
+
+function message(code: string, limits: Partial<Limits> = {}): StartRun {
+  n++;
+  return {
+    protocol: 1,
+    runId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    code,
+    stubs,
+    functions: ['f'],
+    limits: { ...defaults, ...limits },
+  };
+}
+
+const host = (name: string) => new URL(`../test/hosts/${name}.ts`, import.meta.url);
+const never = new AbortController().signal;
+
+// alive reports whether a process with pid exists.
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// groupAlive reports whether any process of the group led by pid exists.
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// within waits up to ms for f to hold, looking every 20 ms.
+async function within(ms: number, f: () => boolean): Promise<boolean> {
+  if (f() || ms <= 0) {
+    return f();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return within(ms - 20, f);
+}
+
+let processes: Processes;
+const unexpected: [string, string][] = [];
+beforeAll(async () => {
+  processes = await Processes.create({ onUnexpected: (id, cls) => unexpected.push([id, cls]) });
+});
+afterAll(async () => {
+  await processes.close();
+});
+
+describe('steps', () => {
+  it('a run goes from its start through a call to its result', async () => {
+    const x = await processes.start(message('result = f(x=1) + 1'), never);
+    expect(x.first).toEqual({ type: 'call', seq: 1, function: 'f', arguments: { x: 1 }, line: 1 });
+    expect(await x.resume(1, { ok: true, value: 41 })).toEqual({ type: 'done', result: 42 });
+    await x.cancel();
+    expect(alive(x.pid)).toBe(false);
+  });
+
+  it('integers past 2^53 cross the process exactly both ways', async () => {
+    const x = await processes.start(message('result = [f(), 2**60]'), never);
+    const step = await x.resume(1, { ok: true, value: 9007199254740993n });
+    expect(JSON.stringify(step)).toBe(
+      '{"type":"done","result":[9007199254740993,1152921504606846976]}',
+    );
+    await x.cancel();
+  });
+
+  it('starts at once, while the spare is not ready, each get a process of their own', async () => {
+    const fresh = await Processes.create();
+    try {
+      // The first start takes the spare; the others find the next one still starting.
+      const runs = await Promise.all(
+        [1, 2, 3, 4].map((i) => fresh.start(message(`result = ${i} * 10`), never)),
+      );
+      expect(runs.map((x) => x.first)).toEqual(
+        [10, 20, 30, 40].map((r) => ({ type: 'done', result: r })),
+      );
+      expect(new Set(runs.map((x) => x.pid)).size).toBe(4);
+      await Promise.all(runs.map((x) => x.cancel()));
+    } finally {
+      await fresh.close();
+    }
+  }, 20000);
+});
+
+// Monty hands a huge integer over on the thread that holds the session, for seconds, and no
+// signal short of SIGKILL interrupts it.
+describe('a run past its deadline', () => {
+  it.each([
+    ['as its result', 'result = 2**60000000'],
+    ['as a call argument', 'f(x=2**60000000)\nresult = 1'],
+  ])(
+    '%s: ends at its deadline with its processes, and another run goes on',
+    async (_n, code) => {
+      const t0 = Date.now();
+      const stalled = processes.start(message(code, { cpuMs: 500 }), never);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const t1 = Date.now();
+      const quick = await processes.start(message('result = 1'), never);
+      expect(quick.first).toEqual({ type: 'done', result: 1 });
+      expect(Date.now() - t1).toBeLessThan(500);
+      await quick.cancel();
+      const x = await stalled;
+      expect(x.first).toMatchObject({ type: 'failed', kind: 'limit', limit: 'cpu_time' });
+      const ended = Date.now();
+      expect(ended - t0).toBeLessThan(500 + 2000 + 1000);
+      // The host and its Monty worker are gone within 1 s: nothing burns CPU afterwards.
+      expect(await within(1000, () => !groupAlive(x.pid))).toBe(true);
+      await x.cancel();
+    },
+    20000,
+  );
+});
+
+describe('ending a run', () => {
+  it('aborting ends a step at once, and its processes', async () => {
+    const abort = new AbortController();
+    const x = await processes.start(message('result = f()'), abort.signal);
+    const resumed = x.resume(1, { ok: true, value: 'a' });
+    abort.abort();
+    expect(await resumed).toMatchObject({ type: 'failed' });
+    await x.cancel();
+    expect(groupAlive(x.pid)).toBe(false);
+  });
+
+  it('a run holds its slot until its process has exited', async () => {
+    const stuck = await Processes.create({ entry: host('stuck') });
+    try {
+      const runs = new Runs(stuck, { workers: 1 });
+      const m = message('result = f()');
+      expect(await runs.start(m)).toMatchObject({ type: 'call' });
+      const cancelled = runs.cancel(m.runId);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      // The host does not close: until it is killed, it holds the slot.
+      expect(runs.busy).toBe(1);
+      expect(await runs.start(message('result = 1'))).toBe('busy');
+      await cancelled;
+      expect(runs.busy).toBe(0);
+    } finally {
+      await stuck.close();
+    }
+  }, 20000);
+
+  it('kill ends every process at once', async () => {
+    const own = await Processes.create();
+    const x = await own.start(message('result = f()'), never);
+    own.kill();
+    expect(await within(1000, () => !groupAlive(x.pid))).toBe(true);
+    await own.close();
+  });
+});
+
+describe('hosts that fail', () => {
+  it('a host that fails ends its run as stopped, with the error class reported', async () => {
+    const broken = await Processes.create({
+      entry: host('crash'),
+      onUnexpected: (id, cls) => unexpected.push([id, cls]),
+    });
+    try {
+      const m = message('result = 1');
+      const x = await broken.start(m, never);
+      expect(x.first).toEqual({
+        type: 'failed',
+        kind: 'runtime',
+        message: "The script's process stopped.",
+      });
+      expect(unexpected).toContainEqual([m.runId, 'HostBroke']);
+      await x.cancel();
+    } finally {
+      await broken.close();
+    }
+  });
+
+  it('a host with no free Monty worker gives NoFreeWorker, so the start is a 429', async () => {
+    const busy = await Processes.create({ entry: host('busy') });
+    try {
+      await expect(busy.start(message('result = 1'), never)).rejects.toThrow(NoFreeWorker);
+      const runs = new Runs(busy, { workers: 2 });
+      expect(await runs.start(message('result = 1'))).toBe('busy');
+      expect(runs.busy).toBe(0);
+    } finally {
+      await busy.close();
+    }
+  });
+});
+
+// ready forks a bare run host and waits until it is ready.
+async function ready(): Promise<ChildProcess> {
+  const child = fork(fileURLToPath(new URL('./host.ts', import.meta.url)), [], {
+    serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  await new Promise((resolve) => child.once('message', resolve));
+  return child;
+}
+
+const exitCode = (child: ChildProcess) =>
+  new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+
+describe('the run host', () => {
+  it('refuses a second start', async () => {
+    const child = await ready();
+    const m = message('result = f()');
+    child.send({ type: 'start', runId: m.runId, run: m });
+    await new Promise((resolve) => child.once('message', resolve));
+    const exited = exitCode(child);
+    child.send({ type: 'start', runId: m.runId, run: m });
+    expect(await exited).not.toBe(0);
+  });
+
+  it('refuses a message for another run', async () => {
+    const child = await ready();
+    const m = message('result = f()');
+    child.send({ type: 'start', runId: m.runId, run: m });
+    await new Promise((resolve) => child.once('message', resolve));
+    const exited = exitCode(child);
+    child.send({
+      type: 'resume',
+      runId: message('x').runId,
+      seq: 1,
+      outcome: { ok: true, value: 1 },
+    });
+    expect(await exited).not.toBe(0);
+  });
+});

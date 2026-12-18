@@ -33,7 +33,7 @@ const ok = (seq: number): Resume => ({ seq, outcome: { ok: true, value: 1 } });
 
 const killed: Step = { type: 'failed', kind: 'runtime', message: 'killed' };
 
-// aborted settles when signal aborts, as a run thread ends when it is terminated.
+// aborted settles when signal aborts, as a run host ends when it is killed.
 function aborted(signal: AbortSignal): Promise<'aborted'> {
   return new Promise((resolve) => {
     if (signal.aborted) {

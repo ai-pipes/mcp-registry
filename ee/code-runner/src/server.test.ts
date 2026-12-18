@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
-// The HTTP service on run threads with the real engine, on a free port: tokens, licences, bodies, the protocol,
+// The HTTP service on run hosts with the real engine, on a free port: tokens, licences, bodies, the protocol,
 // the load header, metrics and timeouts.
 import http from 'node:http';
 import { connect } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { day, foreignKey, issue, now, testKeys } from '../test/licences.ts';
-import { Threads } from './threads.ts';
+import { Processes } from './processes.ts';
 import { Metrics } from './metrics.ts';
 import type { Log } from './metrics.ts';
 import type { StartRun } from './protocol.ts';
@@ -35,7 +35,7 @@ interface Answer {
   text: string;
 }
 
-let engine: Threads;
+let engine: Processes;
 let runs: Runs;
 let server: http.Server;
 let port: number;
@@ -77,7 +77,7 @@ const resume = (runId: string, body: unknown) =>
   request('POST', `/v1/runs/${runId}/resume`, { body: JSON.stringify(body) });
 
 beforeAll(async () => {
-  engine = await Threads.create();
+  engine = await Processes.create();
 });
 afterAll(async () => {
   await engine.close();
@@ -266,7 +266,7 @@ describe('requests', () => {
     );
   });
 
-  it('a run that stalls its thread holds up no other run', async () => {
+  it('a run that stalls its host holds up no other run', async () => {
     const m = start('result = 2**20000000');
     m.limits.cpuMs = 500;
     const t0 = Date.now();

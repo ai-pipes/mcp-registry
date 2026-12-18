@@ -2,8 +2,10 @@
 
 The code runner executes the Python scripts of code mode for the mcp-registry gateway, in
 [Monty](https://github.com/pydantic/monty) sandboxes, one fresh worker process per run. Each run
-also has a thread of its own, so a run that keeps its thread busy holds up no other run; a step
-that takes longer than the run's CPU time plus 2 s ends the run with a `cpu_time` limit. It is an
+also has a host process of its own, so a run that keeps its host busy holds up no other run; a
+step that takes longer than the run's CPU time plus 2 s kills the host with its Monty worker and
+ends the run with a `cpu_time` limit. A run holds its worker until its host has exited. Nothing a
+host prints reaches the runner's output. It is an
 Enterprise Edition component (see `ee/LICENSE`) and serves only gateways with a licence that
 includes `code_mode`.
 
@@ -60,8 +62,8 @@ Scale on `code_runner_workers_busy` against `code_runner_workers_total`, and on
 `code_runner_runs_refused_total{reason="licence"}` and `code_runner_run_duration_seconds{kind}`.
 
 On SIGTERM the runner refuses new runs (429, and 503 on `/readyz`), waits up to 130 s for the runs
-it holds, ends the rest at once and exits 0; if that has not happened 5 s later, it exits 1. A
-second SIGTERM exits at once. Give the container a stop
+it holds, ends the rest at once and exits 0; if that has not happened 5 s later, it kills every
+run host and exits 1. A second SIGTERM kills every run host and exits at once. Give the container a stop
 grace period longer than 130 s.
 
 ## Logs
