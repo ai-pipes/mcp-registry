@@ -4,6 +4,19 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { generate, renderLicenceKeys } from '../scripts/protocol-gen.ts';
+import {
+  aBoolean,
+  aRecord,
+  aString,
+  anArray,
+  anInteger,
+  anObject,
+  anyJSON,
+  isJSON,
+  literal,
+  notRequired,
+  union,
+} from '../scripts/protocol-runtime.ts';
 import { gracePeriodMs, issuerKeys } from '../src/licence-keys.ts';
 import { parseResume, parseStartRun, parseStep } from '../src/protocol.ts';
 
@@ -33,6 +46,51 @@ describe('generated files', () => {
   it('refuses a type it does not know', () => {
     const schema = JSON.stringify({ $defs: { A: { description: 'is a.', type: 'number' } } });
     expect(() => generate(schema)).toThrow(/number/);
+  });
+});
+
+// The checks protocol-gen.ts copies into src/protocol.ts, tested where they are written.
+describe('protocol runtime', () => {
+  it('names where a value breaks the schema, never the value', () => {
+    const check = anObject({
+      n: anInteger({ minimum: 1, maximum: 3 }),
+      s: notRequired(aString({ maxLength: 2, pattern: '^[a-z😀]*$' })),
+      list: notRequired(anArray(aBoolean, { maxItems: 1 })),
+      map: notRequired(aRecord(literal('a', 'b'))),
+    });
+    expect(check({ n: 2 }, '')).toBeUndefined();
+    expect(check({ n: 2, s: '😀😀', list: [true], map: { 'x/y~': 'a' } }, '')).toBeUndefined();
+    expect(check({}, '')).toBe('/n: missing');
+    expect(check({ n: 4 }, '')).toBe('/n: expected an integer from 1 to 3');
+    expect(check({ n: 1, s: 'abc' }, '')).toBe(
+      '/s: expected a string of at most 2 characters matching ^[a-z😀]*$',
+    );
+    expect(check({ n: 1, list: [true, false] }, '')).toBe(
+      '/list: expected an array of at most 1 items',
+    );
+    expect(check({ n: 1, map: { 'x/y~': 'c' } }, '')).toBe('/map/x~1y~0: expected one of "a", "b"');
+    expect(check({ n: 1, other: 1 }, '')).toBe('/other: not allowed');
+    expect(check([], '')).toBe('(root): expected an object');
+  });
+
+  it('picks the variant of a union by its tag', () => {
+    const check = union('type', {
+      a: anObject({ type: literal('a') }),
+      b: anObject({ type: literal('b'), v: anyJSON }),
+    });
+    expect(check({ type: 'b', v: [1, { x: null }] }, '')).toBeUndefined();
+    expect(check({ type: 'c' }, '')).toBe('/type: expected one of a, b');
+    expect(check({ type: 'b', v: Number.NaN }, '')).toBe('/v: expected a JSON value');
+  });
+
+  it('takes as JSON only what JSON.parse returns', () => {
+    const cycle: unknown[] = [];
+    cycle.push(cycle);
+    expect(isJSON(JSON.parse('{"a":[1,"s",true,null,{}]}'))).toBe(true);
+    expect(isJSON(Object.create(null))).toBe(true);
+    for (const x of [cycle, new Date(), undefined, Infinity, 1n, () => {}]) {
+      expect(isJSON(x)).toBe(false);
+    }
   });
 });
 
