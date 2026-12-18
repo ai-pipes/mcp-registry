@@ -375,7 +375,7 @@ class Run implements Execution {
         typeName === 'RuntimeError' &&
         this.#toolError !== undefined &&
         message === this.#toolError &&
-        !raisedAnew(frame)
+        !raisedAnew(frame, this.#source.split('\n'))
       ) {
         return failed('tool', message, at);
       }
@@ -455,21 +455,45 @@ function lineCount(script: string): number {
 
 // raisedAnew is true when the error ended the script at a raise statement that made a new error:
 // `raise RuntimeError(str(e))`, `raise X from e`. The error a failed answer raised ends it at the
-// call that got the answer (or at the call of the function that made it), or, raised again as it
-// is, at `raise e` or, for a bare `raise`, at its except clause. Monty keeps no chain of causes, so
-// the frame's source line is all that tells them apart.
-function raisedAnew(frame: Frame | undefined): boolean {
-  const source = frame?.sourceLine;
-  if (frame === undefined || source === undefined || frame.line !== frame.endLine) {
+// call that got the answer (or at the call of the function that made it, also inside the argument
+// of a raise), or, raised again as it is, at `raise e` (`from` or not) or, for a bare `raise`, at
+// its except clause. Monty keeps no chain of causes, so the source just before the innermost
+// frame is all that tells them apart: a new error starts right after `raise` or `from`. An error
+// made earlier and raised by name (`err = RuntimeError(str(e)); raise err`) reads as one raised
+// again.
+function raisedAnew(frame: Frame | undefined, lines: readonly string[]): boolean {
+  // The frame's line from the script: Monty's sourceLine of a frame over several lines is
+  // dedented, while its columns count from the line's start (in characters).
+  const line = lines[frame === undefined ? -1 : frame.line - 1];
+  if (frame === undefined || line === undefined) {
     return false;
   }
-  const before = source.slice(0, frame.column - 1);
-  if (!/(^|[\s;:])raise\s/u.test(before)) {
+  // Code points, as Monty counts columns (the test with é and an emoji checks it).
+  const chars = Array.from(line);
+  // The statement up to the frame, over the lines it continues (`\` or an open bracket).
+  let before = chars.slice(0, frame.column - 1).join('');
+  for (let n = frame.line - 1; n >= 1 && /^[\s(]*$/u.test(before); n--) {
+    const previous = (lines[n - 1] ?? '').trimEnd();
+    if (!previous.endsWith('\\') && !previous.endsWith('(')) {
+      break;
+    }
+    before = `${previous.replace(/\\$/u, '')} ${before}`;
+  }
+  const head = before.replace(/[\s(]+$/u, '');
+  const name = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
+  if (new RegExp(String.raw`(^|[\s;:])raise\s+${name}\s+from$`, 'u').test(head)) {
+    return false; // `raise e from None`
+  }
+  if (/(^|[\s;:)])from$/u.test(head)) {
+    return true;
+  }
+  if (!/(^|[\s;:])raise$/u.test(head)) {
     return false;
   }
   // `raise e`: the frame is the name alone, right after the keyword.
-  const raised = source.slice(frame.column - 1, frame.endColumn - 1);
-  return !(/(^|[\s;:])raise\s+$/u.test(before) && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(raised));
+  const raised =
+    frame.line === frame.endLine ? chars.slice(frame.column - 1, frame.endColumn - 1).join('') : '';
+  return !new RegExp(String.raw`^${name}$`, 'u').test(raised);
 }
 
 function failed(kind: Failed['kind'], message: string, line?: number, limit?: LimitName): Failed {

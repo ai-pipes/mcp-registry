@@ -109,6 +109,12 @@ describe('steps', () => {
   });
 });
 
+// failedCase is the failure of a run whose tool call failed with 'upstream said no'.
+const failedCase = (kind: 'tool' | 'runtime', line: number) =>
+  kind === 'tool'
+    ? { type: 'failed', kind, message: 'upstream said no', line }
+    : { type: 'failed', kind, message: 'RuntimeError: upstream said no', line };
+
 describe('host failures', () => {
   // Probe: how Monty raises a JS error in the sandbox. FunctionSnapshot.resumeError maps the error's
   // name to the Python class of that name when Python has one, else to RuntimeError: a plain Error
@@ -159,6 +165,7 @@ describe('host failures', () => {
     ['raise RuntimeError("upstream said no") from e', 'RuntimeError: upstream said no'],
     ['raise RuntimeError(str(e)) from None', 'RuntimeError: upstream said no'],
     ['x = 1; raise RuntimeError(str(e))', 'RuntimeError: upstream said no'],
+    ['x = "é😀"; raise RuntimeError(str(e))', 'RuntimeError: upstream said no'],
   ])('`%s` after a tool failure is a runtime failure', async (raise, text) => {
     const code = `try:\n    ${list}\nexcept RuntimeError as e:\n    ${raise}\nresult = 1`;
     const x = await engine.start(message(code));
@@ -183,6 +190,60 @@ describe('host failures', () => {
       step = await x.resume(2, { ok: false, message: 'upstream said no' });
     }
     expect(step).toEqual({ type: 'failed', kind: 'tool', message: 'upstream said no', line });
+  });
+
+  // The class goes by the source of the innermost frame (Monty keeps no chain of causes).
+  it.each([
+    // The failed call is inside the raise's argument: its error never reached the raise.
+    [
+      'a tool call in the argument of a raise',
+      `def f():\n    return ${list}\nraise ValueError(f())\nresult = 1`,
+      failedCase('tool', 2),
+    ],
+    [
+      'a tool call in the argument of a raise, directly',
+      `raise ValueError(${list})\nresult = 1`,
+      failedCase('tool', 1),
+    ],
+    [
+      'a string with " raise " before the call',
+      `result = [" raise ", ${list}]`,
+      failedCase('tool', 1),
+    ],
+    [
+      'a comment ending in raise above the call',
+      `# then raise\nresult = ${list}`,
+      failedCase('tool', 2),
+    ],
+    [
+      'a raise over two lines',
+      `try:\n    ${list}\nexcept RuntimeError as e:\n    raise RuntimeError(\n        str(e))\nresult = 1`,
+      failedCase('runtime', 4),
+    ],
+    [
+      'a raise continued on the next line',
+      `try:\n    ${list}\nexcept RuntimeError as e:\n    raise (\n        RuntimeError(str(e)))\nresult = 1`,
+      failedCase('runtime', 5),
+    ],
+    [
+      'the caught error raised again with from None',
+      `try:\n    ${list}\nexcept RuntimeError as e:\n    raise e from None\nresult = 1`,
+      failedCase('tool', 4),
+    ],
+    // Known misclassification: an error made earlier and raised by name reads as the caught one
+    // raised again.
+    [
+      'a new error raised by name',
+      `try:\n    ${list}\nexcept RuntimeError as e:\n    err = RuntimeError(str(e)); raise err\nresult = 1`,
+      failedCase('tool', 4),
+    ],
+  ])('%s', async (_, code, want) => {
+    const x = await engine.start(message(code));
+    let step = await x.resume(1, { ok: false, message: 'upstream said no' });
+    if (step.type === 'call') {
+      step = await x.resume(2, { ok: false, message: 'upstream said no' });
+    }
+    expect(step).toEqual(want);
   });
 
   it('a RuntimeError the script raises itself is a runtime failure', async () => {
