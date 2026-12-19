@@ -115,6 +115,35 @@ Set `CODE_RUNNER_WORKERS` explicitly: its default, the CPU count, says nothing a
 container that is still too small fails runs, not the runner: when it runs out of memory, the
 kernel's OOM killer takes run hosts first, and their runs fail.
 
+### Sizing for load
+
+A runner takes exactly `CODE_RUNNER_WORKERS` runs at once. A run holds its worker from start to
+end, tool waits included, and a start beyond that gets 429 at once: the gateway tries another
+runner and, when all refuse, answers the agent `unavailable`. Nothing queues. Measured with the
+gateway's client against the hardened image (Docker Desktop, 10 CPUs; a script of three tool calls,
+the gateway answering each after the tool latency):
+
+| Tool latency | 1 runner × 8 workers | 3 runners × 8 (same 10 CPUs) | Limited by        |
+| ------------ | -------------------- | ---------------------------- | ----------------- |
+| 0 ms         | ~33 runs/s, 8 cores  | ~30 runs/s, 9 cores          | CPU               |
+| 100 ms       | ~18 runs/s, 4 cores  | ~30 runs/s, 8.5 cores        | workers, then CPU |
+| 500 ms       | ~5 runs/s, 2 cores   | ~15 runs/s, 6 cores          | workers           |
+
+Each run costs the runner about 0.25–0.35 CPU-seconds whatever its script does (a fresh run host
+and Monty worker, the type check), plus the script's own CPU time. Memory peaked at 530 MiB for 8
+workers, well under the rule above, which leaves room for 64 MiB scripts and 7 MiB answers. Size
+a fleet from the peak rate of runs and their duration (the tool waits plus 0.1–0.3 s):
+
+- workers in all ≥ peak runs per second × run duration, with headroom (a refusal reaches the agent);
+- CPU cores in all ≥ peak runs per second × 0.3, plus the scripts' own CPU time;
+- memory and tasks per runner by the rule above.
+
+Runners add up linearly when each has its own CPUs. Each person has at most 2 runs in progress
+(across gateway replicas), so N people running at once need at most 2N workers. A gateway replica
+is not the limit: its client spends 0.2–0.45 ms of CPU and a few KiB per run in flight (1000 runs
+in flight with 100 ms tools: about 3000 runs/s on one core, under 50 MiB of heap), and replicas
+spread their runs evenly over the runners.
+
 ### Third-party notices
 
 `third_party/npm/NOTICES` (the npm packages in `/app/node_modules`, for linux x64 and arm64),
