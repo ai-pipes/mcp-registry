@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+)
+
+// StoredContract is an imported contract of one tool (ee_codemode.contracts).
+type StoredContract struct {
+	Server, Tool string
+	// Contract is the canonical ToolContract. It is stored as jsonb: read back it is the same JSON
+	// value, not the same bytes, so its hash is SHA256, never recomputed from it.
+	Contract                                  json.RawMessage
+	SHA256, PackName, PackVersion, ImportedBy string
+	ImportedAt                                time.Time
+}
+
+// EnabledTool is the decision to enable a tool (ee_codemode.tools): the contract and the input
+// schema it was enabled against, and its recent contract violations, oldest first.
+type EnabledTool struct {
+	Server, Tool, ContractSHA256, InputSHA256 string
+	Paging                                    json.RawMessage // nil for a pinned contract; `"none"` or a Paging object for an upstream one
+	EnabledBy                                 string
+	EnabledAt                                 time.Time
+	Violations                                []time.Time
+}
+
+// RunRecord is one run in the run log (ee_codemode.runs). It never holds the script, its
+// arguments or its result: only the script's hash and size and the functions it called.
+type RunRecord struct {
+	ID, UserID, TokenID, RequestID string // TokenID, RequestID "" = NULL; ID "" = assigned by the store
+	StartedAt                      time.Time
+	Duration                       time.Duration
+	CodeSHA256                     string
+	CodeBytes                      int
+	Functions                      []string
+	Calls                          int
+	Outcome                        domain.Outcome
+}
+
+// ListRunsQuery is one page of the run log, newest first. Before (with BeforeID, the last row of
+// the previous page) is the cursor; without BeforeID every run started at Before is skipped too.
+type ListRunsQuery struct {
+	Before   *time.Time
+	BeforeID *string
+	Limit    int
+}
+
+// Registry keeps the imported contracts and the enabled tools. A write carries its audit records
+// in fx and stores them in its own transaction; it has no events.
+type Registry interface {
+	// Contracts are a server's contracts, by tool.
+	Contracts(ctx context.Context, server string) ([]StoredContract, error)
+	// Enabled are the enabled tools of server ("" = every server), by server and tool.
+	Enabled(ctx context.Context, server string) ([]EnabledTool, error)
+	// ReplaceContracts makes rows a server's whole set of contracts.
+	ReplaceContracts(ctx context.Context, server string, rows []StoredContract, fx kernel.Effects) error
+	// Enable stores t, replacing an earlier decision; violations start empty.
+	Enable(ctx context.Context, t EnabledTool, fx kernel.Effects) error
+	// Disable removes a tool's decision; false (and no audit) when it had none.
+	Disable(ctx context.Context, server, tool string, fx kernel.Effects) (bool, error)
+	// AddViolation records a contract violation of an enabled tool, keeping the last
+	// domain.ViolationsToBlock (domain.AddViolation, in one UPDATE). A tool that is not enabled
+	// is left alone.
+	AddViolation(ctx context.Context, server, tool string, at time.Time) error
+}
+
+// RunLog keeps the run slots (the runs in progress, across every replica) and the run log.
+type RunLog interface {
+	// AcquireSlot counts the person's slots younger than domain.RunSlotWindow under a transaction-level
+	// advisory lock on the person and inserts one when fewer than MaxRunsInProgress: its run id
+	// (gen_random_uuid, lower case), ok false when the cap is reached.
+	AcquireSlot(ctx context.Context, userID string, now time.Time) (runID string, ok bool, err error)
+	// ReleaseSlot removes a run's slot; a slot already gone is not an error.
+	ReleaseSlot(ctx context.Context, runID string) error
+	// Record writes a finished run.
+	Record(ctx context.Context, r RunRecord) error
+	// List is one page of the run log, newest first.
+	List(ctx context.Context, q ListRunsQuery) ([]RunRecord, error)
+	// Prune deletes the runs started before before and the slots started before slotsBefore; runs
+	// is how many runs it deleted.
+	Prune(ctx context.Context, before, slotsBefore time.Time) (runs int64, err error)
+}

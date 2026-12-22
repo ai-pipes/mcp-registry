@@ -188,6 +188,8 @@ components:
     in: ee/modules/codemode
   ee-codemode-domain:
     in: ee/modules/codemode/domain/**
+  ee-codemode-app:
+    in: ee/modules/codemode/app/**
   ee-codemode-infra:
     in: ee/modules/codemode/infra/**
   kernel:
@@ -828,8 +830,8 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
-  # The enterprise module codemode: the same layer rules as auditexport's, without an app or http
-  # layer yet (the components are added with their directories).
+  # The enterprise module codemode: the same layer rules as scim's, without a http layer yet (the
+  # component is added with its directory).
   ee-codemode-root:
     mayDependOn:
       - ee-codemode-root
@@ -837,14 +839,27 @@ deps:
   ee-codemode-domain:
     mayDependOn:
       - ee-codemode-domain
+  ee-codemode-app:
+    mayDependOn:
+      - ee-codemode-app
+      - ee-codemode-domain
+      - ee-codemode-root
+      - identity-root
+      - catalog-root
+      - gateway-root
   ee-codemode-infra:
     mayDependOn:
       - ee-codemode-infra
       - ee-codemode-domain
+      - ee-codemode-app
       - ee-codemode-root
+      - platform-auditlog
+      - platform-db
+      - platform-logging
       # Only its integration tests sign licence keys for the code runner.
       - ee-licensetest
     # The JSON Schema library checks contract.schema.json against domain.ParsePack (and, later,
-    # validates tool answers). No other enterprise layer may use it.
+    # validates tool answers). No other enterprise layer may use it. pgx is for the stores.
     canUse:
       - jsonschema
+      - pgx
