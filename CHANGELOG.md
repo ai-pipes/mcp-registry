@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- **Updates without a stop.** From this release on, a 3.x version runs on the schema of the next one, so replicas can be replaced one at a time (OPERATIONS.md, "Rolling updates"); a release that needs a stop will say "Needs downtime" here. A check refuses migrations that would break the previous version.
+- **`mcp-registry migrate`** applies the pending migrations, checks `SECRETS_KEY` against the database and exits: a step to run before new replicas start.
+- **`DATABASE_MIGRATION_URL`**: a direct address for the migrations when `DATABASE_URL` names a pooler in transaction mode.
+- **`SECRETS_KEY_OLD_FILE`**: the second key of a rotation from a file. OPERATIONS.md describes how to change the key across several replicas without downtime.
+- **Several replicas in the Helm chart** (enterprise edition, licence feature `ha`): `cluster.enabled` runs 2-20 replicas spread over nodes, with a disruption budget, a pause that lets long calls finish, the migrations as a Job before each upgrade and an optional autoscaler. A licence that ends never stops a replica. Installs without it render as before.
+- **Chart values** `edition` (chooses the image), `database.migrationUrl`, `secretsKeyOld`, `topologySpreadConstraints` and `networkPolicy`.
+- **`EXPECT_EDITION`** (`core` or `ee`): the image of the other edition refuses to start before it touches the database.
+
+### Changed
+
+- A start with no pending migration only reads the list of applied ones and no longer waits for the migration lock.
+- A migration waits at most 5 seconds for a table in use and is tried up to 5 times, instead of waiting without a limit while the queries of running replicas queue behind it.
+
+### Fixed
+
+- OPERATIONS.md gave too low a number of database connections for several replicas: it left out the extra replica of a rolling update and the 4 connections per replica that `SCIM=on` adds ("Connections to Postgres").
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed

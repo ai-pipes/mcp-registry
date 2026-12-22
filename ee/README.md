@@ -6,7 +6,7 @@ The enterprise image `ghcr.io/ai-pipes/mcp-registry-ee` is the core gateway plus
 
 mcp-registry has the core edition (everything outside `ee/`, MIT) and an enterprise edition, `mcp-registry-ee`, which runs on the same database and adds its own migrations (files `ee_NNNN_*.sql`, recorded in the same table). Moving between them:
 
-- **Images:** from 2.6.0 on, every release publishes `ghcr.io/ai-pipes/mcp-registry-ee` next to `ghcr.io/ai-pipes/mcp-registry`, with the same tags, architectures, signature and attestations (see [Verifying the image](../UPGRADING.md#verifying-the-image)). The enterprise image takes the same configuration, plus `LICENSE_KEY` or `LICENSE_KEY_FILE` (see below), and its CLI is the same command, `mcp-registry <command>` (`docker compose exec app mcp-registry ...`): to switch an install, change the image name (`MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3` for the quick start, `image.repository` for the chart) and supply the key (see [Licence key](#licence-key-enterprise-edition)). Without a licence key it behaves as the core, apart from its own migrations, one `warn` record at start (`licence none: running as the core edition`) and the licence status it reports: the `license` command, `GET /api/license` and the licence badge in the admins' sidebar. Its `ee/` code is under the enterprise licence, shipped in the image as `/usr/share/licenses/mcp-registry/ee-LICENSE`.
+- **Images:** from 2.6.0 on, every release publishes `ghcr.io/ai-pipes/mcp-registry-ee` next to `ghcr.io/ai-pipes/mcp-registry`, with the same tags, architectures, signature and attestations (see [Verifying the image](../UPGRADING.md#verifying-the-image)). The enterprise image takes the same configuration, plus `LICENSE_KEY` or `LICENSE_KEY_FILE` (see below), and its CLI is the same command, `mcp-registry <command>` (`docker compose exec app mcp-registry ...`): to switch an install, change the image name (`MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3` for the quick start, `edition: ee` for the chart) and supply the key (see [Licence key](#licence-key-enterprise-edition)). Without a licence key it behaves as the core, apart from its own migrations, one `warn` record at start (`licence none: running as the core edition`) and the licence status it reports: the `license` command, `GET /api/license` and the licence badge in the admins' sidebar. Its `ee/` code is under the enterprise licence, shipped in the image as `/usr/share/licenses/mcp-registry/ee-LICENSE`.
 - **Core to enterprise:** start `mcp-registry-ee` on the core's database; it applies its own migrations on top.
 - **Enterprise to core:** needs core **2.6.0 or later**. The core skips the recorded migrations of a set it does not ship, so it starts on a database the enterprise edition migrated; 2.4.0 and earlier refuse such a database ("migrated by a newer version"; 2.5.0 was never published). The tables of the enterprise edition stay in the database, unused.
 - **Restrictions:** an enterprise feature may restrict what the data allows. While such restrictions are active, the core refuses to start, before it applies any migration (one `fatal` record, exit code 1; the CLI prints the same text and exits 1): `this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them`. Set `ALLOW_EE_DOWNGRADE=true` to start anyway; the restrictions are then not enforced, and each start logs one `warn` record. No feature sets restrictions yet, so this never triggers today.
@@ -17,11 +17,27 @@ mcp-registry has the core edition (everything outside `ee/`, MIT) and an enterpr
 
 - **Quick start:** `quickstart.compose.yml` passes `LICENSE_KEY` and `LICENSE_KEY_FILE` through from your shell or `--env-file` (`... | LICENSE_KEY='mrl1....' MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3 docker compose -f - up -d`, the variables on the `docker compose` side as for `PORT`). `LICENSE_KEY_FILE` names a path inside the container, so it needs a read-only mount of your own.
 - **`docker-compose.yml`:** put `LICENSE_KEY` (or `LICENSE_KEY_FILE` with a mount) into `.env`.
-- **Helm chart:** add the key `license-key` to the existing Secret and set `license.enabled=true`; the chart mounts it with the other secrets and sets `LICENSE_KEY_FILE`. The key never goes into the values or the pod's environment.
+- **Helm chart:** add the key `license-key` to the existing Secret and set `edition=ee` and `license.enabled=true`; the chart mounts it with the other secrets and sets `LICENSE_KEY_FILE`. The key never goes into the values or the pod's environment.
 
 - **Statuses:** `none` (no key), `invalid` (the key does not verify: malformed (non-canonical base64url included), unknown key id, bad signature or an unsupported version), `valid` (before its expiry), `grace` (up to 14 days after its expiry; a trial key has no grace) and `expired`. Without a valid key, or in `grace`, nothing stops: with `none`, `invalid` or `expired` the server runs as the core edition, and every status is reported once at start (`licence valid` with the customer and expiry at `info`; otherwise one `warn` record with the reason: `not_set`, `malformed`, `unknown_key_id`, `bad_signature`, `unsupported_version`, `in_grace` or `expired`, such as `licence invalid: running as the core edition`). The key itself is never logged.
 - **Seats:** enabled people who have signed in at least once; service accounts, disabled people and people who never signed in take none. A `local-admin` who signed in takes a seat: once an OIDC admin can sign in, disable it ([Moving from sign-in links to OIDC](../OPERATIONS.md#first-admin)). More people than seats logs `licence seats exceeded` at start and blocks nothing.
 - **See it:** `mcp-registry license` prints the edition, status, customer, seats in use of those granted, expiry, features and the reason when the licence is not valid (exit 0 whatever the status; the core binary does not know the command). Admins get the same as JSON from `GET /api/license`.
+
+### When a licence ends
+
+A paid key counts for 14 more days after its expiry, a trial key does not. After that, and with a key that lacks the feature:
+
+| Feature        | What happens                                                                        |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `ha`           | One warning from each process that becomes the leader; the replicas keep working    |
+| `scim`         | `/scim/v2` answers 403; people and groups stay as they are                          |
+| `audit_export` | Sealing and sending stop at their next run, with one warning; the audit log goes on |
+
+The gateway itself, sign-in and `/mcp` never depend on the licence.
+
+## Several replicas (enterprise edition)
+
+The Helm chart's cluster mode (`cluster.enabled`: several replicas, a disruption budget, a migration step before each upgrade, an autoscaler) belongs to the licence feature `ha`: [Several replicas](../deploy/helm/mcp-registry/README.md#several-replicas). The chart sets `CLUSTER_MODE=on`, whose only effect is the check of that feature. The server's own ability to run as several replicas is part of the core and free, with manifests of your own ([Running several replicas](../OPERATIONS.md#running-several-replicas)).
 
 ## SCIM provisioning (enterprise edition)
 

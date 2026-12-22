@@ -135,18 +135,54 @@ Agents follow what a skill or a subagent says, so a version can carry a prompt i
 
 ## Running several replicas
 
-The server can run as several processes on one database (from 2.6.0). Put them behind one address with any load balancer; no sticky sessions are needed, because `/mcp` keeps no state between requests (there is no MCP session id) and a session cookie works on every replica. The chart installs one replica; several replicas in the chart are planned for the enterprise edition, so until then you bring your own manifests.
+The server can run as several processes on one database (from 2.6.0). Put them behind one address with any load balancer; no sticky sessions are needed, because `/mcp` keeps no state between requests (there is no MCP session id) and a session cookie works on every replica. The database is the part that must not fail: with a single Postgres server the replicas protect only against the loss of a gateway process. Running replicas with your own manifests works with both editions; this section is what they need. The Helm chart does it for you with the enterprise edition ([Several replicas](deploy/helm/mcp-registry/README.md#several-replicas)).
 
 - **Shared by every replica** (kept in Postgres): sessions, API and OAuth tokens, connections, daily limits, the call log, the outbox, and the limits on failed attempts: failed `sk_` and `oat_` tokens at `/mcp` (30 per minute per address), failed sign-in links (10 per minute) and failed requests to `/oauth/token` (30 per minute). One address meets one limit whichever replica answers, and a lock (60 s) survives a restart.
 - **Per replica** (multiply by the number of replicas): `MCP_MAX_CONCURRENT_PER_USER`, the limit on `/oauth/register` (20 per minute per address), the cap on audited failed callbacks and token locks, and the metrics (scrape every replica). Every replica also loads the local embedding model (roughly half a gigabyte of memory per replica).
 - **One leader.** The scheduled jobs (catalog sync, retention), the outbox's repair sweeps and the first-start work (the `local-admin` sign-in link, the licence record, start-up warnings) run on one replica at a time, the leader. It holds a lease in the database (`platform.leases`): renewed every 5 seconds, taken over by another replica 15 seconds after the last renewal. A replica that stops cleanly releases it, so the next leader takes over within about 5 seconds; a killed one is replaced within about 20 (its lease lapses 15 seconds after the last renewal, and the others try every 5 seconds). The leader keeps renewing while it loads the model, so a slow start does not hand the lease over. The metric `mcp_registry_lease_held{name="leader"}` is 1 on the leader and 0 elsewhere. A new leader starts the jobs from scratch, so every change of leader costs one full catalog sync. The first-start work runs once per process, on its first lead, so a replica that starts while another leads logs its start-up records only when it first leads (an install without OIDC prints its first sign-in link on the replica that leads first; `mcp-registry login-link local-admin` always works).
 - **Clocks.** Keep the replicas' clocks synchronised (NTP, as any host or Kubernetes node normally is): the shared limits on failed attempts judge their windows and locks with each replica's own clock against the times stored in the database, so a replica whose clock is off counts windows too short or too long.
-- **Start and update.** Migrations run at every start under a database lock: one replica applies them, the others wait. A replica is ready (`/readyz`) only after it has loaded the model, up to 2 minutes, so give the probes the same patience as the chart's. When a replica stops, calls in flight get 5 seconds to finish (`/readyz` fails at once, so the balancer stops sending new ones).
+- **Start and update.** Migrations run at every start under a database lock: one replica applies them, the others wait; with none pending a replica takes no lock. A replica is ready (`/readyz`) only after it has loaded the model, up to 2 minutes, so give the probes the same patience as the chart's. When a replica stops, calls in flight get 5 seconds to finish (`/readyz` fails at once, so the balancer stops sending new ones). See [Rolling updates](#rolling-updates).
 - **Going back.** The migration `0020_replicas.sql` adds the lease and limit tables; after it has run, 2.5.x and 2.4.x refuse the database. Take a dump first (see [Going back](UPGRADING.md#going-back)).
 
 ### Autoscaling
 
-Size the database before the replicas: every replica opens up to `DB_POOL_MAX` connections (default 10), and the CLI and the migrations need 2 more, so `maxReplicas × DB_POOL_MAX + 2` must not exceed Postgres's `max_connections`. Each replica needs roughly half a gigabyte of memory for the local model and, under load, CPU for search; per-replica limits multiply, so `MCP_MAX_CONCURRENT_PER_USER=8` on four replicas allows up to 32 calls in flight for one person. Use at least two replicas as the minimum (`minReplicas: 2` in a HorizontalPodAutoscaler), scale on CPU, and scale down slowly (a stabilization window of several minutes): a replica that stops cuts off calls that outlast the 5 seconds, and a new one needs up to 2 minutes before it takes traffic.
+Each replica needs roughly half a gigabyte of memory for the local model and, under load, CPU for search; per-replica limits multiply, so `MCP_MAX_CONCURRENT_PER_USER=8` on four replicas allows up to 32 calls in flight for one person. Use at least two replicas as the minimum (`minReplicas: 2` in a HorizontalPodAutoscaler), scale on CPU, and scale down slowly (a stabilization window of several minutes): a replica that stops cuts off calls that outlast its grace (see below), and a new one needs up to 2 minutes before it takes traffic.
+
+### Connections to Postgres
+
+Size the database before the replicas. Every replica opens up to `DB_POOL_MAX` connections (default 10), 4 more with `SCIM=on` (enterprise edition), and a rolling update runs one more replica than usual (`maxSurge`). Keep
+
+```
+(maxReplicas + maxSurge) × (DB_POOL_MAX + 4 with SCIM) + 5
+```
+
+at or below what Postgres accepts (`max_connections` minus `superuser_reserved_connections`). The 5 are for the operator CLI and a separate migration step. Four replicas with SCIM need `(4 + 1) × 14 + 5 = 75`; Postgres accepts 97 by default.
+
+### Rolling updates
+
+The previous version keeps running on the schema of the next one (a rule of the 3.x line), so replicas can be replaced one at a time while the others serve. An exception is marked "Needs downtime" in the changelog and has a section in [UPGRADING.md](UPGRADING.md).
+
+1. Take a dump ([Upgrading](UPGRADING.md#upgrading), step 1).
+2. Optionally, apply the migrations as a step of their own: `mcp-registry migrate` with the new image and the same configuration. It changes nothing when `SECRETS_KEY` does not match the database, prints how many migrations it applied and exits 1 when one fails, before any replica is replaced. Without it the first new replica applies them.
+3. Replace the replicas one at a time: start a new one, wait for `/readyz`, stop an old one.
+
+A migration waits at most 5 seconds for a table that is in use and tries again a few times, so it does not hold up the replicas that serve. If one fails, those before it stay applied: fix the cause and repeat the update at once.
+
+**From the first migration until the last old replica is replaced, an old replica that restarts does not come back**: it refuses the newer database. Keep three replicas if you can, update off-peak, and do not leave an update half done.
+
+**Long calls.** A replica that is told to stop gives calls in flight 5 seconds. To let longer ones finish, take the replica out of the balancer first and send the signal later: in Kubernetes a `preStop` hook of `sleep 30` with `terminationGracePeriodSeconds: 45` covers calls of up to about 35 seconds, since the process keeps working while the hook runs.
+
+### Connection poolers
+
+With a few replicas direct connections are enough. Behind PgBouncer (or another pooler) in transaction mode set:
+
+- `prepare=false` in the query of `DATABASE_URL`;
+- `DATABASE_MIGRATION_URL` to the direct address of the same database: migrations hold a session lock, which such a pooler cannot keep;
+- `DB_STATEMENT_TIMEOUT_MS=0` (the default), or add `statement_timeout` to PgBouncer's `ignore_startup_parameters`.
+
+### Backup and restore
+
+A backup is the database dump **and** `SECRETS_KEY`; keep them in different places. To restore: stop every replica, restore the database ([Going back](UPGRADING.md#going-back)), set the key of that time, start one replica, check a sign-in and a call, then start the others. A restored database also brings back what was undone since: tokens revoked and people disabled after the dump work again until you repeat it.
 
 ## Probes
 
@@ -202,6 +238,7 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 | `reindex`                                                                                | Rebuild the search index of servers and artifacts (if search misses something that is there); prints `reindexed <N> tool(s)`, then `reindexed <M> artifact(s)` when there are artifacts.                                                                                                                                                                 |
 | `rotate-secrets-key`                                                                     | Re-encrypt every stored secret from `SECRETS_KEY_OLD` to `SECRETS_KEY`. Safe to repeat.                                                                                                                                                                                                                                                                  |
 | `reset-key-check --yes`                                                                  | Remove the stored key check so the next start records the configured `SECRETS_KEY` (see "Recovering from a key mismatch").                                                                                                                                                                                                                               |
+| `migrate`                                                                                | Apply the pending migrations, check `SECRETS_KEY` against the database and exit, for a step before new replicas start (see "Rolling updates"). Prints `migrations: <N> applied` and a `key check:` line. Exit 1, with nothing applied, when the key does not match or the database is newer; exit 1 when a migration fails.                              |
 | `import-skills-registry <url> [--dry-run] [--map-author <login>=<sub> ...]`              | Copy a skills-registry database (folders, skills, subagents, every version with its author, message and time) into the artifacts; read-only on the source; `--dry-run` writes nothing; one line per folder and artifact, then the authors and a summary; exit 1 when anything is refused or differs; see UPGRADING.md "From the skills-registry server". |
 | `license`                                                                                | Enterprise edition only: print the licence status, customer, seats in use, expiry and features (see "Licence key"); exit 0 whatever the status.                                                                                                                                                                                                          |
 | `create-scim-token --name <name>`                                                        | Enterprise edition, whatever `SCIM` says: create a bearer token for an identity provider's SCIM client and print it as the only stdout line (shown once; only its SHA-256 is kept; audit `scim.token_create`). A live token of that name: exit 1 `scim_token_exists`.                                                                                    |
@@ -218,6 +255,15 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 2. Set `SECRETS_KEY_OLD=<current key>`, `SECRETS_KEY=<new key>`, restart. Both keys open secrets meanwhile, so calls keep working; a warning is logged on each start.
 3. Run `mcp-registry rotate-secrets-key`. It reports how many server secrets and connections were re-sealed and a `key check:` line (`re-sealed`, `already current`, `none stored` or `cannot be read with either key`). Exit code 1 lists records that neither key opens (wrong old key?).
 4. Run it again: it should report `0 re-sealed` and `key check: already current`. Remove `SECRETS_KEY_OLD` and restart.
+
+**Without downtime** (several replicas behind one address). In the short procedure a replica still on the old key cannot open what a new one seals. Put one rollout in front, so that every replica knows the new key before any uses it:
+
+1. `SECRETS_KEY` = old key, `SECRETS_KEY_OLD` = **new** key; roll out. Every replica opens both and seals with the old one.
+2. Swap them, `SECRETS_KEY` = new key and `SECRETS_KEY_OLD` = old key; roll out.
+3. When every replica is replaced, run `mcp-registry rotate-secrets-key` twice; the second run reports `0 re-sealed`.
+4. Remove `SECRETS_KEY_OLD`; roll out. Handles of long-running tool tasks sealed with the old key stop working then; they live up to 7 days, so wait that long if your upstreams use tasks.
+
+`SECRETS_KEY_OLD_FILE` reads the second key from a file.
 
 **Quick start variant.** The key lives in the `secrets` volume (`SECRETS_KEY_FILE`), so the new key is written there and the old one is passed as `SECRETS_KEY_OLD`. Run from the directory with the saved `quickstart.compose.yml`; add `--env-file my.env` to every `docker compose -f ...` command if you use one. Every command below was run against a quick-start stack:
 
@@ -240,7 +286,7 @@ Back up `SECRETS_KEY` together with the database: a database restored without it
 
 At every start the server compares `SECRETS_KEY` with a check value kept in the database. The check proves that the key is the one that was recorded on the first start with the check; it does not test the stored secrets themselves. On the first start, and the first start after upgrading from 0.1.0, the value is created from whatever key is configured at that moment. If the key opens it, the server continues. If only `SECRETS_KEY_OLD` opens it, the server continues and logs a warning to run `rotate-secrets-key`. If neither opens it, the server logs one fatal record and exits with code 1. The server never generates or replaces the key itself.
 
-`SECRETS_KEY_FILE`, `PGPASSWORD_FILE` and `OIDC_CLIENT_SECRET_FILE` (and, in the enterprise image, `LICENSE_KEY_FILE`) read the key, the database password and the OIDC client secret (and the licence key) from files (for example Docker secrets, `OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_client_secret`); surrounding whitespace is trimmed. Set either the variable or its `_FILE` twin, not both: that is a startup error, as is an unreadable or empty file. Errors name the variable (`SECRETS_KEY_FILE` for a bad key read from a file) and the path, never the content.
+`SECRETS_KEY_FILE`, `SECRETS_KEY_OLD_FILE`, `PGPASSWORD_FILE` and `OIDC_CLIENT_SECRET_FILE` (and, in the enterprise image, `LICENSE_KEY_FILE`) read the key, the other key of a rotation, the database password and the OIDC client secret (and the licence key) from files (for example Docker secrets, `OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_client_secret`); surrounding whitespace is trimmed. Set either the variable or its `_FILE` twin, not both: that is a startup error, as is an unreadable or empty file. Errors name the variable (`SECRETS_KEY_FILE` for a bad key read from a file) and the path, never the content.
 
 CLI commands warn on stderr when the stored check does not match the configured key; `create-server`, which would seal a new secret with the wrong key, is refused (exit 1). `rotate-secrets-key` and `reset-key-check` run regardless.
 
