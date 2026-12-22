@@ -8,7 +8,8 @@
 //
 // Usage: SMOKE_TOKEN=sk_... cluster-load [-fast 6] [-slow 2] [-wait 20] [-stop /tmp/stop] <base-url> <server>
 // Output: `failure <time> <what> <reason> <kept|new>` per failed request (whether it went out on a
-// kept connection or a new one), then `total requests=N failures=N
+// kept connection or a new one) and `pause <time> <how long>` when this process itself stood still for
+// more than a second (the machine was too busy to judge by), then `total requests=N failures=N
 // slow=N slow_failures=N`. Exit codes: 0 (the script judges the numbers), 2 usage. The token is
 // never printed; a reason is a status, a JSON-RPC code or the kind of a network error.
 package main
@@ -74,7 +75,12 @@ func run(args []string, token string, stdout, stderr io.Writer) int {
 			}
 		})
 	}
+	done := make(chan struct{})
+	go l.watchPauses(done, 200*time.Millisecond, time.Second)
 	wg.Wait()
+	close(done)
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	_, _ = fmt.Fprintf(stdout, "total requests=%d failures=%d slow=%d slow_failures=%d\n", l.requests, l.failures, l.slow, l.slowFailures)
 	return 0
 }
@@ -90,6 +96,24 @@ type load struct {
 
 	mu                                     sync.Mutex
 	requests, failures, slow, slowFailures int
+}
+
+// watchPauses reports every time the process did not run for longer than limit.
+func (l *load) watchPauses(done <-chan struct{}, every, limit time.Duration) {
+	last := time.Now()
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(every):
+		}
+		if late := time.Since(last) - every; late > limit {
+			l.mu.Lock()
+			_, _ = fmt.Fprintf(l.out, "pause %s %s\n", time.Now().UTC().Format(time.RFC3339), late.Round(time.Millisecond))
+			l.mu.Unlock()
+		}
+		last = time.Now()
+	}
 }
 
 // do sends one request and counts it. want is a text every good answer has.

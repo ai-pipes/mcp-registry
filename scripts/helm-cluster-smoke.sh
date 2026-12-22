@@ -45,6 +45,7 @@ mkdir -p "$WORK/bin"
 export KUBECONFIG="$WORK/kubeconfig"
 CREATED_CLUSTER=""
 LOAD_PID=""
+LOGS_PID=""
 
 kubectl() { "$WORK/bin/kubectl" "$@"; }
 helm() { "$WORK/bin/helm" "$@"; }
@@ -58,10 +59,19 @@ fail() {
 cleanup() {
   local code=$?
   [ -z "$LOAD_PID" ] || kill "$LOAD_PID" >/dev/null 2>&1 || true
+  [ -z "$LOGS_PID" ] || kill "$LOGS_PID" >/dev/null 2>&1 || true
   if [ -n "$CREATED_CLUSTER" ]; then
     if [ "$code" -ne 0 ]; then
       k get pods -o wide 2>&1 || true
-      k get events --sort-by=.lastTimestamp 2>&1 | tail -n 30 || true
+      echo "--- failures of the load and pauses of the machine"
+      grep -E '^(failure|pause) ' "$WORK/load.log" 2>/dev/null || true
+      echo "--- events"
+      k get events --sort-by=.metadata.creationTimestamp --no-headers \
+        -o custom-columns=FIRST:.metadata.creationTimestamp,LAST:.lastTimestamp,COUNT:.count,OBJECT:.involvedObject.name,REASON:.reason,MESSAGE:.message 2>&1 | tail -n 80 || true
+      echo "--- the replicas that served when the load started: all but quick good answers"
+      grep -vE '"status":200,"ms":[0-9]{1,3},' "$WORK/serving.log" 2>/dev/null | tail -n 80 | sed -E 's/(ll|sk)_[A-Za-z0-9_-]+/\1_<redacted>/g' || true
+      echo "--- Postgres"
+      k logs deploy/postgres --tail 30 2>&1 || true
       k logs -l "$SELECTOR" --tail 40 --prefix 2>&1 | sed -E 's/(ll|sk)_[A-Za-z0-9_-]+/\1_<redacted>/g' || true
     fi
     "$WORK/bin/kind" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || echo "could not delete the kind cluster ${CLUSTER}" >&2
@@ -106,6 +116,9 @@ load_start() {
   # shellcheck disable=SC2016 # expanded by the pod's sh
   k exec deploy/upstream -- sh -c 'SMOKE_TOKEN="$(cat /tmp/token)" exec cluster-load -wait "$0" http://mcp-registry:3000 smoke' "$WAIT" >"$WORK/load.log" 2>&1 &
   LOAD_PID=$!
+  [ -z "$LOGS_PID" ] || kill "$LOGS_PID" >/dev/null 2>&1 || true
+  k logs -l "$SELECTOR" -f --prefix --tail 0 --max-log-requests 10 >"$WORK/serving.log" 2>&1 &
+  LOGS_PID=$!
   sleep 5
 }
 # Ends the load and sets requests, failures, slow and slow_failures.
