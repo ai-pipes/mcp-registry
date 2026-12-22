@@ -27,10 +27,12 @@ const (
 )
 
 // Enablement is the stored decision to enable a tool: the contract and the input schema it was
-// enabled against, and the recent contract violations.
+// enabled against, the recent contract violations, and whether the administrator confirmed that the
+// tool only reads (asked when the server did not claim readOnlyHint true).
 type Enablement struct {
 	ContractSHA256, InputSHA256 string
 	Violations                  []time.Time
+	ConfirmedReadsOnly          bool
 }
 
 // StateInput is everything StatusOf needs.
@@ -40,10 +42,17 @@ type StateInput struct {
 	ContractInputSHA256  string // the input schema hash the contract was written for (pinned); = installed for upstream
 	InstalledInputSHA256 string
 	Enabled              *Enablement // nil: no row
-	Now                  time.Time
+	// ClaimsReadOnly is true while the server's readOnlyHint is true. The hint is the server's
+	// claim, not a fact (design D7): an enablement made without confirmation lasts only while the
+	// claim does.
+	ClaimsReadOnly bool
+	Now            time.Time
 }
 
-const reasonSchemaChanged = "the input schema changed"
+const (
+	reasonSchemaChanged = "the input schema changed"
+	reasonUnconfirmed   = "the server no longer claims the tool only reads"
+)
 
 // StatusOf is the state of a tool and, for no_contract, stale and violated, the reason.
 func StatusOf(in StateInput) (ToolStatus, string) {
@@ -63,6 +72,9 @@ func StatusOf(in StateInput) (ToolStatus, string) {
 		return StatusViolated, "3 violations in 24 hours"
 	case e.InputSHA256 != in.InstalledInputSHA256:
 		return StatusStale, reasonSchemaChanged
+	case !in.ClaimsReadOnly && !e.ConfirmedReadsOnly:
+		// Enabled on the server's word, which it has taken back: enable it again, confirming.
+		return StatusStale, reasonUnconfirmed
 	}
 	return StatusEnabled, ""
 }

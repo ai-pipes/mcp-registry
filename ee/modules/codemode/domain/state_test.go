@@ -10,8 +10,13 @@ import (
 func TestStatusOf(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	v3 := []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)}
+	// row is an enablement the administrator confirmed as reads-only, so the server's hint does
+	// not matter; unconfirmed is one enabled while the server claimed readOnlyHint true.
 	row := func(contract, input string, v ...time.Time) *Enablement {
-		return &Enablement{ContractSHA256: contract, InputSHA256: input, Violations: v}
+		return &Enablement{ContractSHA256: contract, InputSHA256: input, Violations: v, ConfirmedReadsOnly: true}
+	}
+	unconfirmed := func(contract, input string) *Enablement {
+		return &Enablement{ContractSHA256: contract, InputSHA256: input}
 	}
 	cases := []struct {
 		name   string
@@ -31,6 +36,11 @@ func TestStatusOf(t *testing.T) {
 		{"enabled, installed schema changed", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "j", Enabled: row("c", "i")}, StatusStale, "the input schema changed"},
 		{"violated", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...)}, StatusViolated, "3 violations in 24 hours"},
 		{"violated stays violated 48 hours later", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...), Now: now.Add(48 * time.Hour)}, StatusViolated, "3 violations in 24 hours"},
+		{"unconfirmed, the server still claims reads-only", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", ClaimsReadOnly: true, Enabled: unconfirmed("c", "i")}, StatusEnabled, ""},
+		{"unconfirmed, the server no longer claims reads-only", StateInput{Source: SourceUpstream, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: unconfirmed("c", "i")}, StatusStale, "the server no longer claims the tool only reads"},
+		{"confirmed, the server no longer claims reads-only", StateInput{Source: SourceUpstream, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i")}, StatusEnabled, ""},
+		{"unconfirmed and violated is violated", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: &Enablement{ContractSHA256: "c", InputSHA256: "i", Violations: v3}}, StatusViolated, "3 violations in 24 hours"},
+		{"unconfirmed, another contract: ready", StateInput{Source: SourcePinned, ContractSHA256: "new", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: unconfirmed("old", "i")}, StatusReady, ""},
 		{"violations spread over more than 24 hours", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", now.Add(-30*time.Hour), now.Add(-29*time.Hour), now.Add(-time.Hour))}, StatusEnabled, ""},
 	}
 	for _, c := range cases {

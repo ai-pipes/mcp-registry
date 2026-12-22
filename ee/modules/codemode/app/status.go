@@ -117,13 +117,19 @@ type resolvedTool struct {
 	// contract is the current contract (zero without one); an upstream one without paging.
 	contract domain.Contract
 	enabled  *EnabledTool
+	// unfit is true for a pinned contract that does not fit the installed input schema (a when or
+	// a paging argument it lacks): stale whatever the hashes say, and it cannot be enabled.
+	unfit bool
 }
 
 // callContract is the contract a call of the tool goes by: an upstream contract gets the paging
 // stated when it was enabled.
 func (t resolvedTool) callContract() (domain.Contract, error) {
 	c := t.contract
-	if t.status.Source != domain.SourceUpstream || t.enabled == nil || len(t.enabled.Paging) == 0 {
+	// The paging was stated for the contract enabled then: a row of another contract (the upstream
+	// output schema changed since) says nothing about this one.
+	if t.status.Source != domain.SourceUpstream || t.enabled == nil || len(t.enabled.Paging) == 0 ||
+		t.enabled.ContractSHA256 != *t.status.ContractSHA256 {
 		return c, nil
 	}
 	v := c.Variants[0]
@@ -190,6 +196,9 @@ func resolveTool(dg Digester, server string, v catalog.ToolView, stored *StoredC
 		t.contract = c
 		// The stored hash: the contract is jsonb, its bytes are not kept.
 		in.Source, in.ContractSHA256, in.ContractInputSHA256 = domain.SourcePinned, stored.SHA256, c.InputSchemaSHA256
+		if unfit := c.CheckInput(v.InputSchema); len(unfit) > 0 {
+			t.unfit, reason = true, "the contract does not fit the installed input schema: "+formatIssues(unfit)
+		}
 	case v.OutputSchema != nil:
 		c, issues := domain.UpstreamContract(v.Name, inputSHA, v.OutputSchema, nil)
 		if len(issues) > 0 {
@@ -204,10 +213,17 @@ func resolveTool(dg Digester, server string, v catalog.ToolView, stored *StoredC
 		in.Source, in.ContractSHA256, in.ContractInputSHA256 = domain.SourceUpstream, sha, inputSHA
 	}
 	if en != nil {
-		in.Enabled = &domain.Enablement{ContractSHA256: en.ContractSHA256, InputSHA256: en.InputSHA256, Violations: en.Violations}
+		in.Enabled = &domain.Enablement{
+			ContractSHA256: en.ContractSHA256, InputSHA256: en.InputSHA256, Violations: en.Violations,
+			ConfirmedReadsOnly: en.ConfirmedReadsOnly,
+		}
 	}
+	in.ClaimsReadOnly = v.Annotations.ReadOnlyHint != nil && *v.Annotations.ReadOnlyHint
 	status, why := domain.StatusOf(in)
-	if reason == "" {
+	switch {
+	case t.unfit:
+		status = domain.StatusStale
+	case reason == "":
 		reason = why
 	}
 	t.status = ToolStatus{

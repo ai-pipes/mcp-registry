@@ -30,6 +30,7 @@ create table ee_codemode.tools (
   contract_sha256 text not null,        -- what was enabled; another contract needs enabling again
   input_sha256    text not null,
   paging          jsonb,                -- upstream contracts only: Paging or "none"
+  confirmed_reads_only boolean not null default false, -- the admin confirmed it only reads (readOnlyHint not true then)
   enabled_by      text not null,
   enabled_at      timestamptz not null,
   violations      timestamptz[] not null default '{}', -- at most the last 3

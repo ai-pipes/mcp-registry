@@ -155,9 +155,18 @@ func TestImportContractsMarksAContractThatDoesNotFitTheInputSchemaStale(t *testi
 	if got[0].Result != ImportStale {
 		t.Fatalf("got %+v, want stale: the when value is not allowed by the input schema", got)
 	}
-	if s := byTool(t, mustList(t, f))["get_repo"]; s.Status != domain.StatusReady {
-		// The hash matches, so the status is ready: the import report is what warns.
-		t.Errorf("status = %s", s.Status)
+	// The hash matches, but the contract cannot be called with this input schema: the list says
+	// stale too, with the issues, and the tool cannot be enabled.
+	s := byTool(t, mustList(t, f))["get_repo"]
+	if s.Status != domain.StatusStale || !strings.Contains(s.Reason, "/variants/0/when/method") {
+		t.Errorf("status = %s %q, want stale with the issue", s.Status, s.Reason)
+	}
+	_, err := EnableTool(context.Background(), f.d, admin, EnableCommand{
+		Server: "git", Tool: "get_repo", ContractSHA256: digestOf(t, getRepoContract(t, `{"method":"nope"}`)),
+		InputSchemaSHA256: digestOf(t, repoInput), ConfirmReadsOnly: true,
+	})
+	if codeOf(err) != CodeInvalidState || f.reg.writes != 1 {
+		t.Errorf("enable: err = %v, writes %d: a contract that does not fit cannot be enabled", err, f.reg.writes)
 	}
 }
 
@@ -381,7 +390,7 @@ func TestEnableToolEnablesAnUpstreamTool(t *testing.T) {
 				ActorID: strPtr(admin.UserID), Action: "codemode.tool_enable", Target: strPtr("git.list_repos"),
 				Meta: map[string]any{
 					"server": "git", "tool": "list_repos", "contractSha256": digestOf(t, reposOutput),
-					"inputSha256": digestOf(t, reposInput), "previousState": "ready",
+					"inputSha256": digestOf(t, reposInput), "previousState": "ready", "confirmedReadsOnly": false,
 				},
 			}}
 			if !reflect.DeepEqual(f.reg.audit, wantAudit) {
@@ -497,5 +506,37 @@ func TestDisableTool(t *testing.T) {
 	f.reg.errWrite = errStore
 	if err := DisableTool(context.Background(), f.d, admin, "git", "list_repos"); !errors.Is(err, errStore) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAToolEnabledOnTheServersReadOnlyClaimGoesStaleWhenTheClaimGoes(t *testing.T) {
+	f := newFixture()
+	// readOnlyHint is true: no confirmation is asked, and none is stored.
+	enable(t, f, reposCommand(t, `"none"`))
+	if row := f.reg.enabled["git.list_repos"]; row.ConfirmedReadsOnly {
+		t.Fatal("stored a confirmation nobody gave")
+	}
+	for _, hint := range []*bool{boolPtr(false), nil} {
+		f.cat.tools["git"][1].Annotations.ReadOnlyHint = hint
+		s := byTool(t, mustList(t, f))["list_repos"]
+		if s.Status != domain.StatusStale || s.Reason != "the server no longer claims the tool only reads" {
+			t.Fatalf("hint %v: status %s %q, want stale", hint, s.Status, s.Reason)
+		}
+		if _, err := EnableTool(context.Background(), f.d, admin, reposCommand(t, `"none"`)); codeOf(err) != CodeInvalidConfirmation {
+			t.Fatalf("enabling again without confirmation: err = %v", err)
+		}
+	}
+	c := reposCommand(t, `"none"`)
+	c.ConfirmReadsOnly = true
+	got := enable(t, f, c)
+	if got.Status != domain.StatusEnabled || !f.reg.enabled["git.list_repos"].ConfirmedReadsOnly {
+		t.Fatalf("got %s, row %+v", got.Status, f.reg.enabled["git.list_repos"])
+	}
+	last := f.reg.audit[len(f.reg.audit)-1].Meta
+	if last["confirmedReadsOnly"] != true || last["previousState"] != "stale" {
+		t.Errorf("meta = %v", last)
+	}
+	if s := byTool(t, mustList(t, f))["list_repos"]; s.Status != domain.StatusEnabled {
+		t.Errorf("listed as %s, want enabled: the administrator confirmed", s.Status)
 	}
 }

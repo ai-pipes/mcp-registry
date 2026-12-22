@@ -108,22 +108,23 @@ func TestEnableResetsViolationsAndDisableReportsAbsence(t *testing.T) {
 	reg := cminfra.NewPgRegistry(pool)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	enable := func(tool string, paging json.RawMessage) {
+	enable := func(tool string, paging json.RawMessage, confirmed bool) {
 		t.Helper()
 		target := "gitea/" + tool
 		if err := reg.Enable(ctx, cmapp.EnabledTool{
 			Server: "gitea", Tool: tool, ContractSHA256: "c-" + tool, InputSHA256: "i-" + tool, Paging: paging,
-			EnabledBy: "admin", EnabledAt: at,
+			ConfirmedReadsOnly: confirmed, EnabledBy: "admin", EnabledAt: at,
 		}, kernel.Effects{Audit: []kernel.AuditEntry{{Action: "codemode.tool_enable", Target: &target}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	enable("list_repos", json.RawMessage(`"none"`))
-	enable("get_issue", nil)
+	enable("list_repos", json.RawMessage(`"none"`), true)
+	enable("get_issue", nil, true)
 	if err := reg.AddViolation(ctx, "gitea", "list_repos", at); err != nil {
 		t.Fatal(err)
 	}
-	enable("list_repos", json.RawMessage(`{"kind":"offset"}`)) // again: the violations start empty
+	// Again: the violations start empty, and the confirmation is the new decision's.
+	enable("list_repos", json.RawMessage(`{"kind":"offset"}`), false)
 
 	all, err := reg.Enabled(ctx, "")
 	if err != nil {
@@ -133,12 +134,15 @@ func TestEnableResetsViolationsAndDisableReportsAbsence(t *testing.T) {
 		t.Fatalf("enabled = %+v", all)
 	}
 	if all[0].Paging != nil || all[0].ContractSHA256 != "c-get_issue" || all[0].InputSHA256 != "i-get_issue" ||
-		all[0].EnabledBy != "admin" || !all[0].EnabledAt.Equal(at) {
+		all[0].EnabledBy != "admin" || !all[0].EnabledAt.Equal(at) || !all[0].ConfirmedReadsOnly {
 		t.Fatalf("pinned row = %+v", all[0])
 	}
 	var paging map[string]string
 	if err := json.Unmarshal(all[1].Paging, &paging); err != nil || paging["kind"] != "offset" {
 		t.Fatalf("paging = %s (%v)", all[1].Paging, err)
+	}
+	if all[1].ConfirmedReadsOnly {
+		t.Fatal("enabling again without confirmation kept the old one")
 	}
 	if len(all[1].Violations) != 0 {
 		t.Fatalf("violations after enabling again = %v", all[1].Violations)

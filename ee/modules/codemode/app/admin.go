@@ -149,7 +149,7 @@ func EnableTool(ctx context.Context, d Deps, p Principal, c EnableCommand) (Tool
 	}
 	st := t.status
 	switch {
-	case st.Status == domain.StatusNoContract:
+	case st.Status == domain.StatusNoContract || t.unfit:
 		return ToolStatus{}, kernel.NewDomainError(CodeInvalidState, "the tool cannot be enabled: "+st.Reason)
 	case *st.ContractSHA256 != c.ContractSHA256 || st.InputSHA256 != c.InputSchemaSHA256:
 		return ToolStatus{}, kernel.NewDomainError(CodeVersionConflict, "the contract or the input schema changed meanwhile: reload and try again")
@@ -165,11 +165,11 @@ func EnableTool(ctx context.Context, d Deps, p Principal, c EnableCommand) (Tool
 	}
 	row := EnabledTool{
 		Server: c.Server, Tool: c.Tool, ContractSHA256: c.ContractSHA256, InputSHA256: c.InputSchemaSHA256,
-		Paging: paging, EnabledBy: p.UserID, EnabledAt: d.Clock.Now(),
+		Paging: paging, ConfirmedReadsOnly: c.ConfirmReadsOnly, EnabledBy: p.UserID, EnabledAt: d.Clock.Now(),
 	}
 	fx := kernel.Effects{Audit: []kernel.AuditEntry{auditOf(p, "codemode.tool_enable", c.Server+"."+c.Tool, map[string]any{
 		"server": c.Server, "tool": c.Tool, "contractSha256": c.ContractSHA256, "inputSha256": c.InputSchemaSHA256,
-		"previousState": string(st.Status),
+		"previousState": string(st.Status), "confirmedReadsOnly": c.ConfirmReadsOnly,
 	})}}
 	if err := d.Registry.Enable(ctx, row, fx); err != nil {
 		return ToolStatus{}, err

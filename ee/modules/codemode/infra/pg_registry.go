@@ -74,7 +74,7 @@ func (r *pgRegistry) Contracts(ctx context.Context, server string) ([]app.Stored
 }
 
 func (r *pgRegistry) Enabled(ctx context.Context, server string) ([]app.EnabledTool, error) {
-	rows, err := r.pool.Query(ctx, `select server_slug, tool, contract_sha256, input_sha256, paging, enabled_by, enabled_at, violations
+	rows, err := r.pool.Query(ctx, `select server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations
 		from ee_codemode.tools where $1 = '' or server_slug = $1 order by server_slug, tool`, server)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (r *pgRegistry) Enabled(ctx context.Context, server string) ([]app.EnabledT
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.EnabledTool, error) {
 		var t app.EnabledTool
 		var paging []byte
-		err := row.Scan(&t.Server, &t.Tool, &t.ContractSHA256, &t.InputSHA256, &paging, &t.EnabledBy, &t.EnabledAt, &t.Violations)
+		err := row.Scan(&t.Server, &t.Tool, &t.ContractSHA256, &t.InputSHA256, &paging, &t.ConfirmedReadsOnly, &t.EnabledBy, &t.EnabledAt, &t.Violations)
 		t.Paging = paging
 		return t, err
 	})
@@ -113,12 +113,13 @@ func (r *pgRegistry) ReplaceContracts(ctx context.Context, server string, rows [
 func (r *pgRegistry) Enable(ctx context.Context, t app.EnabledTool, fx kernel.Effects) error {
 	_, err := inTxWithAudit(ctx, r.pool, fx, func(tx pgx.Tx) (bool, error) {
 		_, err := tx.Exec(ctx, `insert into ee_codemode.tools
-			(server_slug, tool, contract_sha256, input_sha256, paging, enabled_by, enabled_at, violations)
-			values ($1, $2, $3, $4, $5, $6, $7, '{}')
+			(server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, '{}')
 			on conflict (server_slug, tool) do update set contract_sha256 = excluded.contract_sha256,
-				input_sha256 = excluded.input_sha256, paging = excluded.paging, enabled_by = excluded.enabled_by,
+				input_sha256 = excluded.input_sha256, paging = excluded.paging,
+				confirmed_reads_only = excluded.confirmed_reads_only, enabled_by = excluded.enabled_by,
 				enabled_at = excluded.enabled_at, violations = '{}'`,
-			t.Server, t.Tool, t.ContractSHA256, t.InputSHA256, nullJSON(t.Paging), t.EnabledBy, pgTime(t.EnabledAt))
+			t.Server, t.Tool, t.ContractSHA256, t.InputSHA256, nullJSON(t.Paging), t.ConfirmedReadsOnly, t.EnabledBy, pgTime(t.EnabledAt))
 		return true, err
 	})
 	return err

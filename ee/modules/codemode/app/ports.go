@@ -58,10 +58,12 @@ type StoredContract struct {
 }
 
 // EnabledTool is the decision to enable a tool (ee_codemode.tools): the contract and the input
-// schema it was enabled against, and its recent contract violations, oldest first.
+// schema it was enabled against, whether the administrator confirmed that it only reads, and its
+// recent contract violations, oldest first.
 type EnabledTool struct {
 	Server, Tool, ContractSHA256, InputSHA256 string
 	Paging                                    json.RawMessage // nil for a pinned contract; `"none"` or a Paging object for an upstream one
+	ConfirmedReadsOnly                        bool
 	EnabledBy                                 string
 	EnabledAt                                 time.Time
 	Violations                                []time.Time

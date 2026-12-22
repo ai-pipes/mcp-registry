@@ -273,3 +273,22 @@ func TestStubsReadAnUpstreamToolWithoutStoredPagingAsNotPaged(t *testing.T) {
 		t.Fatalf("stubs = %s", stubs)
 	}
 }
+
+func TestStubsIgnoreThePagingOfAnotherUpstreamContract(t *testing.T) {
+	f := newFixture()
+	enable(t, f, reposCommand(t, pageOfRepos))
+	// The server changes the output schema: /items no longer exists, the stored paging was stated
+	// for the old contract and must not be applied to the new one.
+	newOutput := `{"type":"object","properties":{"repos":{"type":"array","items":{"type":"string"}}}}`
+	f.cat.tools["git"][1].OutputSchema = json.RawMessage(newOutput)
+	if s := byTool(t, mustList(t, f))["list_repos"]; s.Status != domain.StatusReady {
+		t.Fatalf("status = %s, want ready", s.Status)
+	}
+	stubs, err := Stubs(context.Background(), f.d, admin, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stubs, "def git_list_repos(") || strings.Contains(stubs, "git_list_repos_all") {
+		t.Fatalf("stubs = %s", stubs)
+	}
+}
