@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
@@ -61,9 +63,15 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		s.BeforeServing == nil || len(s.Closers) != 1 {
 		t.Errorf("search module: %+v", s)
 	}
-	// The gateway is last: /mcp and the call list with identity's guards, the daily retention.
-	if p := paths(got[5]); !slices.Contains(p, "POST /mcp") || !slices.Contains(p, "GET /mcp") || !slices.Contains(p, "GET /api/calls") {
-		t.Errorf("gateway routes: %v", p)
+	// The gateway: /mcp and the call list with identity's guards (built by assemble once every
+	// module's MCP extensions are known), the daily retention.
+	if g := got[5]; len(g.Routes) != 0 || g.mcpRoutes == nil {
+		t.Errorf("gateway routes: %v, built after the modules: %v", paths(g), g.mcpRoutes != nil)
+	}
+	if a, err := assemble(got); err != nil {
+		t.Errorf("assemble: %v", err)
+	} else if p := paths(Module{Routes: a.routes}); !slices.Contains(p, "POST /mcp") || !slices.Contains(p, "GET /mcp") || !slices.Contains(p, "GET /api/calls") {
+		t.Errorf("assembled routes: %v", p)
 	}
 	if g := got[5]; len(g.Jobs) != 1 || g.Jobs[0].Name != "gateway-retention" || g.Jobs[0].Every != 24*time.Hour ||
 		len(g.Handlers) != 0 || len(g.Emits) != 0 || len(g.Closers) != 0 || len(g.Commands) != 0 {
@@ -499,5 +507,113 @@ func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
 	}
 	if got := a.eventKey("z.unknown", p); got != "" {
 		t.Errorf("an unhandled type: %q, want the empty key", got)
+	}
+}
+
+// stubMCP is an MCP extension with one tool: it records the principal of each call.
+type stubMCP struct {
+	tool  string
+	mu    sync.Mutex
+	calls []identity.Principal
+}
+
+func (s *stubMCP) MCPTools() []json.RawMessage {
+	return []json.RawMessage{json.RawMessage(`{"name":"` + s.tool + `","description":"Echo.","inputSchema":{"type":"object"}}`)}
+}
+
+func (s *stubMCP) MCPCallTool(_ context.Context, p identity.Principal, _ string, _ map[string]json.RawMessage) ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, p)
+	return []byte(`{"content":[{"type":"text","text":"echo"}]}`), true, nil
+}
+
+func (s *stubMCP) MCPMethods() []string { return nil }
+
+func (s *stubMCP) MCPServe(context.Context, identity.Principal, string, map[string]json.RawMessage) ([]byte, int, string, error) {
+	return nil, 0, "", nil
+}
+func (s *stubMCP) MCPCapabilities() map[string]json.RawMessage { return nil }
+func (s *stubMCP) MCPExtensions() map[string]json.RawMessage   { return nil }
+func (s *stubMCP) MCPInstructions() string                     { return "" }
+
+func (s *stubMCP) principals() []identity.Principal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+// The gateway's /mcp routes are built once every module is known: with the MCP extensions of all
+// modules in module order (those after the gateway included), and they stand at the gateway's place.
+func TestAssembleBuildsMCPRoutesWithEveryModulesExtensions(t *testing.T) {
+	extA, extB := &stubMCP{tool: "a"}, &stubMCP{tool: "b"}
+	var got []gwhttp.MCPExtension
+	built := 0
+	a, err := assemble([]Module{
+		{Routes: []httpx.Route{{Method: "GET", Path: "/before", Handler: say("before")}}},
+		{
+			Prefixes: []httpx.Prefix{{Path: "/own"}},
+			mcpRoutes: func(extra []gwhttp.MCPExtension) ([]httpx.Route, []httpx.Prefix) {
+				built++
+				got = extra
+				return []httpx.Route{{Method: "POST", Path: "/mcp", Handler: say("mcp")}}, []httpx.Prefix{{Path: "/mcp"}}
+			},
+		},
+		{MCPExtensions: []gwhttp.MCPExtension{extA}, Routes: []httpx.Route{{Method: "GET", Path: "/after", Handler: say("after")}}},
+		{MCPExtensions: []gwhttp.MCPExtension{extB}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if built != 1 || len(got) != 2 || got[0] != extA || got[1] != extB {
+		t.Fatalf("mcpRoutes built %d times with %v, want once with [A B]", built, got)
+	}
+	var paths []string
+	for _, r := range a.routes {
+		paths = append(paths, r.Path)
+	}
+	if !slices.Equal(paths, []string{"/before", "/mcp", "/after"}) {
+		t.Errorf("routes %v", paths)
+	}
+	var prefixes []string
+	for _, p := range a.prefixes {
+		prefixes = append(prefixes, p.Path)
+	}
+	if !slices.Equal(prefixes, []string{"/own", "/mcp"}) {
+		t.Errorf("prefixes %v", prefixes)
+	}
+}
+
+// The built routes go through the same repeat check as any other module's.
+func TestAssembleRefusesAnMCPRouteAnotherModuleHolds(t *testing.T) {
+	_, err := assemble([]Module{
+		{Routes: []httpx.Route{{Method: "POST", Path: "/mcp", Handler: say("x")}}},
+		{mcpRoutes: func([]gwhttp.MCPExtension) ([]httpx.Route, []httpx.Prefix) {
+			return []httpx.Route{{Method: "POST", Path: "/mcp", Handler: say("mcp")}}, nil
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "POST /mcp") {
+		t.Errorf("assemble: %v", err)
+	}
+}
+
+// Extensions without the gateway (a test seam of modules) would be lost silently: refused.
+func TestMCPExtensionsWithoutTheGatewayAreRefused(t *testing.T) {
+	_, err := assemble([]Module{{MCPExtensions: []gwhttp.MCPExtension{&stubMCP{tool: "a"}}}})
+	if err == nil || err.Error() != "MCP extensions need the gateway module" {
+		t.Errorf("assemble: %v", err)
+	}
+}
+
+// Without extensions the gateway's /mcp deps are exactly the core's: the artifacts extension only.
+func TestMCPDepsPutTheArtifactsExtensionFirst(t *testing.T) {
+	w := newWirings(bareRuntime(t))
+	ext := &stubMCP{tool: "a"}
+	core, with := w.gw.mcpDeps(), w.gw.mcpDeps(ext)
+	if len(core.Extensions) != 1 || len(with.Extensions) != 2 || with.Extensions[1] != ext {
+		t.Fatalf("extensions %v, %v", core.Extensions, with.Extensions)
+	}
+	if _, ok := with.Extensions[0].(*arthttp.MCP); !ok {
+		t.Errorf("the first extension is %T, want the artifacts'", with.Extensions[0])
 	}
 }
