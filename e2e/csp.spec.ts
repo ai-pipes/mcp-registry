@@ -510,6 +510,15 @@ test('the access panel, the move dialog and the baseline warning work under the 
   await expect(move).toBeEnabled();
   await checkCsp();
 
+  await page.goto('/folders');
+  await expect(page.getByText('Restricted', { exact: true })).toBeVisible();
+  await page.goto('/subagents/new');
+  const folderField = page.getByRole('combobox', { name: 'Folder' });
+  await folderField.click();
+  await page.getByRole('option', { name: 'Docs — Visible to everyone' }).click();
+  await expect(page.getByText(/^After publishing, everyone who can sign in/)).toBeVisible();
+  await checkCsp();
+
   await page.goto('/admin/baselines');
   await page.getByRole('button', { name: 'Edit' }).click();
   await expect(page.getByRole('dialog').getByText(/is not visible to everyone/)).toBeVisible();

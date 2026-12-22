@@ -6,6 +6,7 @@ import { expect, getStacks, newPerson, shellReady, signInWith, strings, test } f
 
 const t = strings.artifactAccess;
 const a = strings.accessField;
+const label = strings.folders.audience;
 
 /** Whether `who` can open the skill's page; hidden, it answers like one that does not exist. */
 async function skillShows(who: Page, base: string, slug: string, shown: boolean) {
@@ -18,6 +19,16 @@ async function skillShows(who: Page, base: string, slug: string, shown: boolean)
   }
   await expect(who.getByText(strings.artifacts.kinds.skill.notFound)).toBeVisible();
   await expect(heading).toHaveCount(0);
+}
+
+/** Picks a folder in the form of a new skill: the option, the value and the line under it agree. */
+async function chooseFolder(page: Page, name: string, audience: 'everyone' | 'restricted') {
+  const folder = page.getByRole('combobox', { name: strings.editor.folder });
+  const option = `${name} — ${label[audience]}`;
+  await folder.click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+  await expect(folder).toContainText(option);
+  await expect(page.getByText(strings.editor.folderAudience[audience]('skill'))).toBeVisible();
 }
 
 interface Names {
@@ -110,6 +121,20 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await signInWith(memberPage, member.link);
   await skillShows(memberPage, base, names.slug, true);
   await expect(memberPage.getByRole('region', { name: t.title })).toHaveCount(0);
+
+  // The member may publish there: the list and the form of a new skill say who will see it. The
+  // open folder says the opposite, and the choice is what the form shows.
+  await memberPage.goto(`${base}/folders`);
+  await expect(
+    memberPage.getByRole('row', { name: new RegExp(names.closed) }).getByText(label.restricted),
+  ).toBeVisible();
+  await expect(
+    memberPage.getByRole('row', { name: new RegExp(names.open) }).getByText(label.everyone),
+  ).toBeVisible();
+  await memberPage.goto(`${base}/skills/new`);
+  await chooseFolder(memberPage, names.closed, 'restricted');
+  await chooseFolder(memberPage, names.open, 'everyone');
+
   const outsiderPage = await guard.newPage();
   guard.excuseRefusal(
     404,
@@ -138,7 +163,9 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await page.getByRole('button', { name: strings.artifacts.actions.move, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: strings.artifacts.actions.moveFolder }).click();
-  await page.getByRole('option', { name: names.open, exact: true }).click();
+  await page
+    .getByRole('option', { name: `${names.open} — ${label.everyone}`, exact: true })
+    .click();
   await expect(dialog.getByText(t.move.opensTitle)).toBeVisible();
   const move = dialog.getByRole('button', { name: strings.artifacts.actions.move, exact: true });
   await expect(move).toBeDisabled();

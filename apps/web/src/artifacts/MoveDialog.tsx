@@ -13,17 +13,11 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
+import { FolderSelect } from './FolderSelect.tsx';
 import { MoveChanges, opensToEveryone } from './MoveChanges.tsx';
 import { useFolderRights, usePublishableFolders } from './rights.ts';
 
@@ -65,8 +59,8 @@ export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
     }
   }
 
-  function choose(slug: unknown) {
-    setChosen(String(slug));
+  function choose(slug: string) {
+    setChosen(slug);
     setConfirmedFor(null);
   }
 
@@ -82,7 +76,6 @@ export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
     }
   }
 
-  const items = targets.map((f) => ({ value: f.slug, label: f.name }));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger render={<Button variant="outline">{t.move}</Button>} />
@@ -94,18 +87,12 @@ export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
         {target !== undefined && (
           <div className="flex flex-col gap-2">
             <Label htmlFor="move-folder">{t.moveFolder}</Label>
-            <Select value={target.slug} onValueChange={choose} items={items}>
-              <SelectTrigger id="move-folder" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((i) => (
-                  <SelectItem key={i.value} value={i.value}>
-                    {i.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <FolderSelect
+              id="move-folder"
+              folders={targets}
+              value={target.slug}
+              onChange={choose}
+            />
             {target.review === 'required' && (
               <p className="text-sm text-muted-foreground">{t.moveNeedsReview}</p>
             )}

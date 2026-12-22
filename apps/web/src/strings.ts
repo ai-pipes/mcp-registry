@@ -170,6 +170,8 @@ export const strings = {
     empty: 'No folders',
     emptyArchived: 'No archived folders',
     reviewRequired: 'Review required',
+    /** Who sees a folder, as far as somebody who may publish into it is told. */
+    audience: { everyone: 'Visible to everyone', restricted: 'Restricted' },
     canPublish: 'You can publish',
     skills: (n: number) => `${n} ${plural(n, { one: 'skill', other: 'skills' })}`,
     subagents: (n: number) => `${n} ${plural(n, { one: 'subagent', other: 'subagents' })}`,
@@ -973,6 +975,13 @@ export const strings = {
     slugInvalid: 'Only lowercase Latin letters, digits and single hyphens between them, at most 64',
     slugTaken: 'A skill with this slug already exists',
     folder: 'Folder',
+    folderAudience: {
+      everyone: (kind: 'skill' | 'subagent') =>
+        `After publishing, everyone who can sign in will see this ${kind}.`,
+      restricted: (kind: 'skill' | 'subagent') =>
+        `After publishing, only some groups and people will see this ${kind}.`,
+    },
+    folderReview: 'A reviewer has to approve it first.',
     folderRequired: 'Select a folder',
     noFolders: 'There is no folder you can publish into',
     noFoldersHint: 'Ask an administrator for the right to publish into a folder.',

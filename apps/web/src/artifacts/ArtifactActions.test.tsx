@@ -181,7 +181,7 @@ describe('MoveDialog', () => {
     const { user, dialog } = await openMove();
     await user.click(dialog.getByRole('checkbox'));
     await user.click(dialog.getByRole('combobox', { name: 'Folder' }));
-    await user.click(await screen.findByRole('option', { name: 'Public' }));
+    await user.click(await screen.findByRole('option', { name: 'Public — Visible to everyone' }));
     expect(dialog.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
     expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
   });
