@@ -369,12 +369,15 @@ code-runner-verify:
 		&& cargo test --workspace --locked && cargo deny check
 
 # The same tests in a Linux container, for the Linux-only ones (the sandbox) on macOS. The image
-# carries the toolchain version of rust-toolchain.toml, pinned by digest; the cargo caches are volumes.
+# carries the toolchain version of rust-toolchain.toml, pinned by digest; the cargo caches (the registry
+# and the git checkouts, Monty's among them) are volumes. Two build jobs keep Docker Desktop's memory.
 CODE_RUNNER_RUST_IMAGE := rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
 code-runner-test-linux:
 	docker run --rm -v "$(CURDIR)/ee:/work/ee" -w /work/ee/code-runner \
 		-v mcp-registry-code-runner-cargo:/usr/local/cargo/registry \
+		-v mcp-registry-code-runner-git:/usr/local/cargo/git \
 		-v mcp-registry-code-runner-target:/work/ee/code-runner/target \
+		-e CARGO_BUILD_JOBS=2 \
 		$(CODE_RUNNER_RUST_IMAGE) cargo test --workspace --locked
 
 # The conformance suite against a runner image: the protocol of the design seen from outside, run on

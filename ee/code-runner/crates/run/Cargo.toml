@@ -9,5 +9,12 @@ license-file.workspace = true
 name = "code-runner-run"
 path = "src/main.rs"
 
+[dependencies]
+code-runner-engine.workspace = true
+code-runner-protocol.workspace = true
+serde_json.workspace = true
+monty-alloc.workspace = true
+monty-types.workspace = true
+
 [lints]
 workspace = true
