@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 //! Wire protocol of the code runner: messages, checks and limits shared by the service and the engine.
 
+pub mod check;
+pub mod line;
 mod messages;
 mod numbers;
+mod tree;
 
 pub use messages::{FailKind, LimitName, Limits, Outcome, Resume, StartRun, Step};
 pub use numbers::json_number;

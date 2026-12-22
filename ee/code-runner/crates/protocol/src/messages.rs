@@ -2,21 +2,15 @@
 //! The messages of protocol §8: a start, a resume and the steps the runner answers with.
 //!
 //! Field names and their order are the TypeScript runner's, so the JSON is byte for byte the same.
-//! Checking a message against the schema (and its 400 texts) is `check`'s job; serde here only
-//! reads and writes the shapes.
+//! Messages from outside are read and checked by `check` (never by serde: untrusted text does not go
+//! through `serde_json::Value`); serde here only writes them.
 
-use std::fmt;
-
-use serde::{
-    Deserialize, Deserializer, Serialize, Serializer,
-    de::{self, MapAccess, Visitor},
-    ser::SerializeStruct,
-};
-use serde_json::{Map, Value, value::RawValue};
+use serde::{Serialize, Serializer, ser::SerializeStruct};
+use serde_json::{Map, Value};
 
 /// `POST /v1/runs`: a script to start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StartRun {
     pub protocol: u8,
     pub run_id: String,
@@ -27,8 +21,8 @@ pub struct StartRun {
 }
 
 /// The limits of one run (§9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Limits {
     pub cpu_ms: u32,
     pub memory_bytes: u64,
@@ -37,18 +31,18 @@ pub struct Limits {
 }
 
 /// `POST /v1/runs/{runId}/resume`: the answer to call `seq`.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resume {
     pub seq: u32,
     pub outcome: Outcome,
 }
 
-/// The answer to a call: its value as JSON text (integers keep their digits), or the message of
-/// its failure. On the wire `{"ok":true,"value":...}` or `{"ok":false,"message":"..."}`.
-#[derive(Debug)]
+/// The answer to a call: its value as the JSON text it came as (one value, finite numbers, on one
+/// line; integers keep their digits and every key is data), or the message of its failure. On the
+/// wire `{"ok":true,"value":...}` or `{"ok":false,"message":"..."}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Ok(Box<RawValue>),
+    Ok(String),
     Err(String),
 }
 
@@ -62,8 +56,8 @@ pub enum Step {
         arguments: Map<String, Value>,
         line: u32,
     },
-    /// The script ended with its result (JSON text).
-    Done { result: Box<RawValue> },
+    /// The script ended with its result.
+    Done { result: Value },
     /// The script ended without a result.
     Failed {
         kind: FailKind,
@@ -74,7 +68,7 @@ pub enum Step {
 }
 
 /// How a failed run failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailKind {
     Syntax,
@@ -85,7 +79,7 @@ pub enum FailKind {
 }
 
 /// The limit a `limit` failure ran into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimitName {
     RunTime,
@@ -139,64 +133,6 @@ impl Serialize for Step {
                 }
                 st.end()
             }
-        }
-    }
-}
-
-impl Serialize for Outcome {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("Outcome", 2)?;
-        match self {
-            Self::Ok(value) => {
-                st.serialize_field("ok", &true)?;
-                st.serialize_field("value", value)?;
-            }
-            Self::Err(message) => {
-                st.serialize_field("ok", &false)?;
-                st.serialize_field("message", message)?;
-            }
-        }
-        st.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for Outcome {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_map(OutcomeVisitor)
-    }
-}
-
-struct OutcomeVisitor;
-
-impl<'de> Visitor<'de> for OutcomeVisitor {
-    type Value = Outcome;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an outcome object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Outcome, A::Error> {
-        let mut ok: Option<bool> = None;
-        let mut value: Option<Box<RawValue>> = None;
-        let mut message: Option<String> = None;
-        while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "ok" => ok = Some(map.next_value()?),
-                "value" => value = Some(map.next_value()?),
-                "message" => message = Some(map.next_value()?),
-                other => return Err(de::Error::unknown_field(other, &["ok", "value", "message"])),
-            }
-        }
-        match (ok, value, message) {
-            (Some(true), Some(value), None) => Ok(Outcome::Ok(value)),
-            (Some(false), None, Some(message)) => Ok(Outcome::Err(message)),
-            (None, ..) => Err(de::Error::missing_field("ok")),
-            (Some(true), ..) => Err(de::Error::custom(
-                "an ok outcome has a value and no message",
-            )),
-            (Some(false), ..) => Err(de::Error::custom(
-                "a failed outcome has a message and no value",
-            )),
         }
     }
 }

@@ -293,10 +293,10 @@ fn an_answer_integer_of_more_than_4300_digits_raises_runtime_error() {
     );
 }
 
-// The answer reader treats every key as data, also the name serde_json gives its number marker,
-// which `serde_json::Value` would read as a number. (Its raw-value marker name cannot reach the
-// engine: no `Outcome` holds an answer with it, see the protocol's tests.) Steps are compared as text:
-// read back into a `Value` with `arbitrary_precision` on, the key would turn into a number again.
+// The answer reader treats every key as data, also the names serde_json gives its number and
+// raw-value markers, which `serde_json::Value` would read as markers. The TypeScript runner handed
+// such keys to the script, and so does this. Steps are compared as text: read back into a `Value`
+// with `arbitrary_precision` on, the key would turn into a number again.
 #[test]
 fn marker_keys_in_an_answer_are_plain_keys() {
     let _e = engine();
@@ -308,8 +308,10 @@ fn marker_keys_in_an_answer_are_plain_keys() {
             _ => panic!("expected the end"),
         }
     };
-    {
-        let key = "$serde_json::private::Number";
+    for key in [
+        "$serde_json::private::Number",
+        "$serde_json::private::RawValue",
+    ] {
         let escaped = key.replace('$', "\\u0024").replace("::", "\\u003a:");
         for k in [key.to_owned(), escaped] {
             let top = format!("{{\"{k}\": \"1\"}}");

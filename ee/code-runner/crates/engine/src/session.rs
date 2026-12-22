@@ -156,7 +156,7 @@ impl Session {
         let progress = match outcome {
             Outcome::Ok(value) => {
                 run.tool_error = None;
-                match from_json(value.get()) {
+                match from_json(&value) {
                     Ok(value) => {
                         pending.resume(ExtFunctionResult::Return(value), PrintWriter::Disabled)
                     }
@@ -330,9 +330,11 @@ impl Run {
                 return failed(FailKind::Runtime, &message, None, None);
             }
         };
-        match serde_json::value::to_raw_value(&json) {
-            Ok(raw) if raw.get().len() as u64 > self.result_bytes => too_large(),
-            Ok(result) => Step::Done { result },
+        // Measured as written. Not through `RawValue`, whose check would refuse serde_json's
+        // marker names as keys: a result may hold any key.
+        match serde_json::to_string(&json) {
+            Ok(text) if text.len() as u64 > self.result_bytes => too_large(),
+            Ok(_) => Step::Done { result: json },
             Err(_) => failed(
                 FailKind::Runtime,
                 "result cannot be sent as JSON",

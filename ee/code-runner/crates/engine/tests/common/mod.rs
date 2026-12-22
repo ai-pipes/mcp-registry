@@ -7,7 +7,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use code_runner_engine::{Limits, Outcome, Session, StartRun, Started, Step};
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
 
 /// The allocator that lets Monty measure the memory of a run, as in the run process.
 #[global_allocator]
@@ -137,7 +137,7 @@ pub fn start_paused(script: &str, o: Opts) -> (Session, Value) {
 }
 
 pub fn ok(json: &str) -> Outcome {
-    Outcome::Ok(RawValue::from_string(json.to_owned()).expect("valid JSON"))
+    Outcome::Ok(json.to_owned())
 }
 
 #[allow(dead_code, reason = "not every test crate uses it")]
