@@ -74,10 +74,10 @@ describe('ServerPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Admin connection required');
   });
 
-  it('the "Hidden" switch of a tool PUTs …/hidden', async () => {
+  it('the "Hidden" switch of a tool changes that tool alone', async () => {
     let body: unknown;
     server.use(
-      http.put('/api/servers/gitea/tools/create_issue/hidden', async ({ request }) => {
+      http.put('/api/servers/gitea/tools/hidden', async ({ request }) => {
         body = await request.json();
         return new HttpResponse(null, { status: 204 });
       }),
@@ -85,7 +85,7 @@ describe('ServerPage', () => {
     const { user } = mount();
     const row = (await screen.findByText('create_issue')).closest('tr')!;
     await user.click(within(row).getByRole('checkbox', { name: 'Hidden: create_issue' }));
-    await waitFor(() => expect(body).toEqual({ hidden: true }));
+    await waitFor(() => expect(body).toEqual({ tools: ['create_issue'], hidden: true }));
   });
 
   it('shows what the content checks found in a tool, hidden characters as code points', async () => {
