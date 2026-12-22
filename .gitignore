@@ -7,3 +7,4 @@ docs/superpowers/
 coverage/
 /bin/
 /.cache/
+ee/code-runner/target/

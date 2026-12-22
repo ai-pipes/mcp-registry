@@ -17,3 +17,6 @@ pre-push:
       run: pnpm verify
     - name: go verify
       run: make go-verify
+    - name: code-runner verify
+      glob: 'ee/code-runner/**'
+      run: make code-runner-verify

@@ -168,3 +168,19 @@ lockfile.
 ## Tests
 
 From the repository root: `pnpm test` (project `code-runner`).
+
+## Rust workspace
+
+`Cargo.toml`, `crates/` and `deny.toml` in this directory are the Rust code runner that is replacing
+the TypeScript one (`src/`). Crates: `protocol` (wire messages and checks), `engine` (Monty, the
+only crate that links it), `run` (the process of one run), `service` (the HTTP service).
+
+Needed: [rustup](https://rustup.rs) (the toolchain is pinned in `rust-toolchain.toml`) and
+`cargo install --locked cargo-deny`. `make code-runner-verify` from the repository root runs
+rustfmt, clippy, the tests and `cargo deny check`; `make code-runner-test-linux` runs the tests in a
+Linux container.
+
+Bumping Monty: set the new commit as `rev` in the four `monty*` lines of `[workspace.dependencies]`
+in `Cargo.toml`, run `cargo update -p monty`, set `ENGINE_VERSION` in `crates/protocol/src/lib.rs`
+to the new version (the test `engine_version_matches_lock` checks it), and re-check the licence
+exceptions in `deny.toml` against the new `Cargo.lock`.

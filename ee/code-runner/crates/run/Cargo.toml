@@ -1,0 +1,13 @@
+[package]
+name = "code-runner-run"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "code-runner-run"
+path = "src/main.rs"
+
+[lints]
+workspace = true

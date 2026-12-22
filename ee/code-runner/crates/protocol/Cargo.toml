@@ -1,0 +1,13 @@
+[package]
+name = "code-runner-protocol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[lib]
+name = "code_runner_protocol"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

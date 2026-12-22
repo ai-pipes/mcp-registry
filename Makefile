@@ -12,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-verify code-runner-test-linux
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -360,3 +360,19 @@ go-test-onnx: native-libs native-model
 
 go-verify-onnx: go-vet-onnx go-lint-onnx go-test-onnx
 
+# The Rust workspace of the code runner (ee/code-runner, crates/): format, clippy, tests and the
+# dependency policy (deny.toml). The toolchain comes from ee/code-runner/rust-toolchain.toml.
+code-runner-verify:
+	@command -v cargo >/dev/null && command -v cargo-deny >/dev/null \
+		|| { echo "code-runner-verify: install rustup and cargo-deny (see ee/code-runner/README.md)"; exit 1; }
+	cd ee/code-runner && cargo fmt --check && cargo clippy --workspace --all-targets --locked -- -D warnings \
+		&& cargo test --workspace --locked && cargo deny check
+
+# The same tests in a Linux container, for the Linux-only ones (the sandbox) on macOS. The image
+# carries the toolchain version of rust-toolchain.toml, pinned by digest; the cargo caches are volumes.
+CODE_RUNNER_RUST_IMAGE := rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+code-runner-test-linux:
+	docker run --rm -v "$(CURDIR)/ee:/work/ee" -w /work/ee/code-runner \
+		-v mcp-registry-code-runner-cargo:/usr/local/cargo/registry \
+		-v mcp-registry-code-runner-target:/work/ee/code-runner/target \
+		$(CODE_RUNNER_RUST_IMAGE) cargo test --workspace --locked
