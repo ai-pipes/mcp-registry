@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
+
+package domain
+
+import "time"
+
+// State is where a tool stands for code mode (design 5.3). Only an enabled tool can be called.
+type State string
+
+// The states of a tool.
+const (
+	StateNoContract State = "no_contract"
+	StateReady      State = "ready"
+	StateEnabled    State = "enabled"
+	StateStale      State = "stale"
+	StateViolated   State = "violated"
+)
+
+// Source is where a tool's contract comes from.
+type Source string
+
+// The sources of a contract: a pinned contract file, the upstream output schema, or none.
+const (
+	SourcePinned   Source = "pinned"
+	SourceUpstream Source = "upstream"
+	SourceNone     Source = ""
+)
+
+// Enablement is the stored decision to enable a tool: the contract and the input schema it was
+// enabled against, and the recent contract violations.
+type Enablement struct {
+	ContractSHA256, InputSHA256 string
+	Violations                  []time.Time
+}
+
+// StateInput is everything StateOf needs.
+type StateInput struct {
+	Source               Source
+	ContractSHA256       string // of the current contract ("" without one)
+	ContractInputSHA256  string // the input schema hash the contract was written for (pinned); = installed for upstream
+	InstalledInputSHA256 string
+	Enabled              *Enablement // nil: no row
+	Now                  time.Time
+}
+
+const reasonSchemaChanged = "the input schema changed"
+
+// StateOf is the state of a tool and, for no_contract, stale and violated, the reason.
+func StateOf(in StateInput) (State, string) {
+	if in.Source == SourceNone || in.ContractSHA256 == "" {
+		return StateNoContract, "the tool has no contract"
+	}
+	e := in.Enabled
+	if e == nil || e.ContractSHA256 != in.ContractSHA256 {
+		// Never enabled, or enabled against another contract: it has to be enabled again.
+		if in.ContractInputSHA256 != in.InstalledInputSHA256 {
+			return StateStale, reasonSchemaChanged
+		}
+		return StateReady, ""
+	}
+	switch {
+	case Violated(e.Violations, in.Now):
+		return StateViolated, "3 violations in 24 hours"
+	case e.InputSHA256 != in.InstalledInputSHA256:
+		return StateStale, reasonSchemaChanged
+	}
+	return StateEnabled, ""
+}
+
+// AddViolation appends a violation and keeps the last ViolationsToBlock, oldest first. It does not
+// change v.
+func AddViolation(v []time.Time, at time.Time) []time.Time {
+	out := append(append(make([]time.Time, 0, len(v)+1), v...), at)
+	if len(out) > ViolationsToBlock {
+		out = out[len(out)-ViolationsToBlock:]
+	}
+	return out
+}
+
+// Violated is true when ViolationsToBlock violations are less than ViolationWindow old.
+func Violated(v []time.Time, now time.Time) bool {
+	recent := 0
+	for _, at := range v {
+		if now.Sub(at) < ViolationWindow {
+			recent++
+		}
+	}
+	return recent >= ViolationsToBlock
+}
