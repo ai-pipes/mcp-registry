@@ -59,6 +59,13 @@ type SnapshotResult struct {
 	RemovedRefs []string
 }
 
+// ToolRule is a visible tool that has an access rule of its own.
+type ToolRule struct {
+	Server string
+	Name   string
+	Access domain.Access
+}
+
 // ToolRepository stores tool snapshots.
 type ToolRepository interface {
 	// Find returns the stored tool, removed ones included (nil, nil when there is none).
@@ -69,6 +76,15 @@ type ToolRepository interface {
 	// use case) to the outbox and the audit records to the audit log, in one transaction.
 	// not_found (nothing written) when the tool is gone.
 	Save(ctx context.Context, tool *domain.Tool, eff kernel.Effects) error
+	// ListRules returns the access rule of every tool that has one and is visible (not hidden, not
+	// removed), of all servers, ordered by server and name.
+	ListRules(ctx context.Context) ([]ToolRule, error)
+	// EditTools changes several tools of one server in ONE transaction: it locks the server row
+	// (not_found when unknown) and the named tools (names holds no duplicates; not_found for the first
+	// name that has no stored tool), hands them to edit in the order of names, and writes the hidden
+	// flag and the access rule of the tools edit returns with its effects. An error of edit, or of the
+	// audit, writes nothing; no changed tool, nothing to write.
+	EditTools(ctx context.Context, server string, names []string, edit func(tools []*domain.Tool) (changed []*domain.Tool, eff kernel.Effects, err error)) error
 	// ApplySnapshot, in ONE transaction: locks the server row (not_found when unknown), reads
 	// its stored tools, reconciles them with the snapshot (domain.ReconcileTools), writes the
 	// result and appends the reconciliation's events to the outbox. The events are produced
@@ -176,8 +192,12 @@ type MemberServerView struct {
 	Slug        string
 	Name        string
 	Description string
-	ToolCount   int
-	AuthKind    domain.AuthKind
+	// ToolCount counts the visible tools this person may use.
+	ToolCount int
+	AuthKind  domain.AuthKind
+	// DeniedRefs are the visible tools their own rules close to this person. They are for the search
+	// filter only and must never leave the server: they name what the person may not know of.
+	DeniedRefs []string `json:"-"`
 }
 
 // ToolView is a stored tool as the gateway and the admin screens see it.
@@ -191,6 +211,8 @@ type ToolView struct {
 	OutputSchema json.RawMessage // nil: absent
 	Annotations  domain.ToolAnnotations
 	Hidden       bool
+	// Access is the tool's own rule (nil: the server's access applies).
+	Access *domain.Access
 	// Checks is what the content checks found; filled by ListServerTools only.
 	Checks domain.ToolChecks
 }

@@ -8,16 +8,28 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
 
-// ListServersFor returns the active servers the person may use, in the member's (reduced) view.
+// ListServersFor returns the active servers the person may use, in the member's (reduced) view, with
+// the tools closed to them by the tools' own rules left out of the count. A server whose every tool is
+// closed stays, with 0: the person may have a connection to it that they want to remove.
 func ListServersFor(ctx context.Context, deps Deps, p Principal) ([]MemberServerView, error) {
 	listing, err := deps.Servers.List(ctx)
 	if err != nil {
 		return nil, err
 	}
+	rules, err := deps.Tools.ListRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	denied := map[string][]string{}
+	for _, r := range rules {
+		if !domain.ToolRuleAllows(&r.Access, actorOf(p)) {
+			denied[r.Server] = append(denied[r.Server], domain.FormatToolRef(r.Server, r.Name))
+		}
+	}
 	out := []MemberServerView{}
 	for _, l := range listing {
 		if l.Server.CanBeUsedBy(actorOf(p)) {
-			out = append(out, toMemberServerView(l.Server, l.ToolCount))
+			out = append(out, toMemberServerView(l.Server, l.ToolCount, denied[l.Server.Slug()]))
 		}
 	}
 	return out, nil
@@ -109,7 +121,7 @@ func GetServerForUpstream(ctx context.Context, deps Deps, slug string) (*ServerC
 }
 
 // ListCatalogFor is what a person may browse: the active servers they can use and those servers'
-// visible tools (not hidden, not removed), by slug and tool name. No URL, no auth config.
+// tools they may use (not hidden, not removed, not closed by their own rule), by slug and tool name. No URL, no auth config.
 func ListCatalogFor(ctx context.Context, deps Deps, p Principal) ([]CatalogEntry, error) {
 	listing, err := deps.Servers.List(ctx)
 	if err != nil {
@@ -127,7 +139,7 @@ func ListCatalogFor(ctx context.Context, deps Deps, p Principal) ([]CatalogEntry
 		}
 		entry := CatalogEntry{Slug: server.Slug(), Name: server.Name(), Description: server.Description(), Tools: []CatalogTool{}}
 		for _, t := range tools {
-			if t.Visible() {
+			if t.CanBeUsedBy(actorOf(p)) {
 				entry.Tools = append(entry.Tools, CatalogTool{Ref: t.Ref(), Title: t.Title(), Description: t.Description(), Annotations: t.Annotations()})
 			}
 		}
@@ -137,7 +149,7 @@ func ListCatalogFor(ctx context.Context, deps Deps, p Principal) ([]CatalogEntry
 }
 
 // GetToolFor returns a tool the person may use right now. One not_found for everything else
-// (unknown, hidden, removed, server disabled or closed to the person), so presence is not
+// (unknown, hidden, removed, closed by its own rule, server disabled or closed to the person), so presence is not
 // revealed; a malformed ref is invalid_tool_ref.
 func GetToolFor(ctx context.Context, deps Deps, p Principal, ref string) (ToolView, error) {
 	serverSlug, name, err := domain.ParseToolRef(ref)
@@ -155,7 +167,7 @@ func GetToolFor(ctx context.Context, deps Deps, p Principal, ref string) (ToolVi
 	if err != nil {
 		return ToolView{}, err
 	}
-	if tool == nil || !tool.Visible() {
+	if tool == nil || !tool.CanBeUsedBy(actorOf(p)) {
 		return ToolView{}, toolNotFound(ref)
 	}
 	return toToolView(tool), nil

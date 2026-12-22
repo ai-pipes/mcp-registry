@@ -98,16 +98,16 @@ type fakeSearch struct {
 	calls []searchCall
 }
 
-func (f *fakeSearch) SearchTools(_ context.Context, query string, limit int, servers []string) ([]search.ToolHit, error) {
+func (f *fakeSearch) SearchTools(_ context.Context, query string, limit int, filter search.ToolFilter) ([]search.ToolHit, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, searchCall{query, limit, servers})
+	f.calls = append(f.calls, searchCall{query, limit, filter.Servers})
 	if f.err != nil {
 		return nil, f.err
 	}
 	var out []search.ToolHit
 	for _, h := range f.hits {
-		for _, s := range servers {
+		for _, s := range filter.Servers {
 			if h.Server == s && len(out) < limit {
 				out = append(out, h)
 			}

@@ -178,7 +178,7 @@ type Envelopes interface {
 }
 
 // PersonCatalog is what the meta-tools read of the catalog for a person: the servers the person may
-// use (with their visible tool counts) and a tool the person may use now. *catalog.Service
+// use (with the counts of tools they may use) and a tool the person may use now. *catalog.Service
 // implements it; GetToolFor's DomainError codes not_found and invalid_tool_ref mean "not offered".
 type PersonCatalog interface {
 	ListServersFor(ctx context.Context, p Principal) ([]catalog.MemberServerView, error)
@@ -193,7 +193,7 @@ type PersonConnections interface {
 
 // ToolSearch is the search over the tool index. *search.Service implements it.
 type ToolSearch interface {
-	SearchTools(ctx context.Context, query string, limit int, servers []string) ([]search.ToolHit, error)
+	SearchTools(ctx context.Context, query string, limit int, f search.ToolFilter) ([]search.ToolHit, error)
 }
 
 // MetaDeps is what list_servers, search_tools and describe_tool need: the other modules' public

@@ -16,15 +16,20 @@ func toServerView(s *domain.Server, toolCount int) ServerView {
 	}
 }
 
-func toMemberServerView(s *domain.Server, toolCount int) MemberServerView {
-	return MemberServerView{Slug: s.Slug(), Name: s.Name(), Description: s.Description(), ToolCount: toolCount, AuthKind: s.Auth().Kind}
+// toMemberServerView: denied are the visible tools of the server closed to the person; the count
+// leaves them out (never below 0: the two reads are not one snapshot).
+func toMemberServerView(s *domain.Server, toolCount int, denied []string) MemberServerView {
+	return MemberServerView{
+		Slug: s.Slug(), Name: s.Name(), Description: s.Description(),
+		ToolCount: max(0, toolCount-len(denied)), AuthKind: s.Auth().Kind, DeniedRefs: denied,
+	}
 }
 
 func toToolView(t *domain.Tool) ToolView {
 	return ToolView{
 		Server: t.Server(), Name: t.Name(), Ref: t.Ref(), Title: t.Title(), Description: t.Description(),
 		InputSchema: slices.Clone(t.InputSchema()), OutputSchema: slices.Clone(t.OutputSchema()),
-		Annotations: t.Annotations(), Hidden: t.Hidden(),
+		Annotations: t.Annotations(), Hidden: t.Hidden(), Access: t.Access(),
 	}
 }
 

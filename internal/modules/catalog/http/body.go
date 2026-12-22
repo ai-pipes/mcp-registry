@@ -639,12 +639,75 @@ func hiddenRequest(r *http.Request) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	n := root.member("hidden")
+	var s shape
+	hidden := s.boolean(root, "hidden")
+	return hidden, s.first()
+}
+
+// boolean is z.boolean() of a member of the body.
+func (s *shape) boolean(root *node, key string) bool {
+	n := root.member(key)
 	switch {
 	case n == nil:
-		return false, issue{"hidden", "is required"}.err()
+		s.add(key, "is required")
 	case n.kind != kindBool:
-		return false, issue{"hidden", "expected a boolean"}.err()
+		s.add(key, "expected a boolean")
+	default:
+		return n.str == "true"
 	}
-	return n.str == "true", nil
+	return false
+}
+
+// first is the refusal for the first issue found; nil when there is none.
+func (s *shape) first() error {
+	if len(s.issues) == 0 {
+		return nil
+	}
+	return s.issues[0].err()
+}
+
+// maxBatchTools is how many tools one request may change.
+const maxBatchTools = 500
+
+// toolNames is the member tools of a batch: 1..500 names. A NUL is refused by text.
+func (s *shape) toolNames(root *node) []string {
+	names := s.strList(root.member("tools"), "tools", maxBatchTools)
+	if len(s.issues) == 0 && (len(names) < 1 || len(names) > maxBatchTools) {
+		s.add("tools", "must have 1-"+strconv.Itoa(maxBatchTools)+" items")
+	}
+	return names
+}
+
+// toolsHiddenRequest is {"tools": [name, ...], "hidden": boolean}.
+func toolsHiddenRequest(r *http.Request) ([]string, bool, error) {
+	root, err := objectBody(r)
+	if err != nil {
+		return nil, false, err
+	}
+	var s shape
+	names := s.toolNames(root)
+	hidden := s.boolean(root, "hidden")
+	return names, hidden, s.first()
+}
+
+// toolsAccessRequest is {"tools": [name, ...], "access": access | null}; null (nil) removes the rule.
+// An absent access is refused: it must not open a tool by accident.
+func toolsAccessRequest(r *http.Request) ([]string, *domain.Access, error) {
+	root, err := objectBody(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	var s shape
+	names := s.toolNames(root)
+	if n := root.member("access"); n != nil && n.kind == kindNull {
+		return names, nil, s.first()
+	}
+	access := s.access(root)
+	if err := s.first(); err != nil {
+		return nil, nil, err
+	}
+	if issues := kernel.AccessRequestIssues("access", access); len(issues) > 0 {
+		return nil, nil, issue{issues[0].Path, issues[0].Message}.err()
+	}
+	return names, &access, nil
 }

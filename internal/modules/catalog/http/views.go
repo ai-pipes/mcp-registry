@@ -94,18 +94,23 @@ func marshal(v any) ([]byte, error) {
 // iso is JavaScript's Date.toISOString: milliseconds and a Z.
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
+func toAccessDTO(a domain.Access) accessDTO {
+	d := accessDTO{Kind: string(a.Kind)}
+	if a.Kind == domain.AccessGroups {
+		groups := append([]string{}, a.Groups...)
+		d.Groups = &groups
+		if len(a.Users) > 0 {
+			d.Users = append([]string{}, a.Users...)
+		}
+	}
+	return d
+}
+
 func toServerDTO(v app.ServerView) serverDTO {
 	d := serverDTO{
 		Slug: v.Slug, Name: v.Name, Description: v.Description, URL: v.URL, Auth: toAuthDTO(v.Auth),
-		SecretSet: v.SecretSet, Access: accessDTO{Kind: string(v.Access.Kind)}, TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit,
+		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit,
 		Status: string(v.Status), LastSyncError: v.LastSyncError, ToolCount: v.ToolCount,
-	}
-	if v.Access.Kind == domain.AccessGroups {
-		groups := append([]string{}, v.Access.Groups...)
-		d.Access.Groups = &groups
-		if len(v.Access.Users) > 0 {
-			d.Access.Users = append([]string{}, v.Access.Users...)
-		}
 	}
 	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {
 		p := *v.ProtocolVersion
@@ -182,6 +187,8 @@ type adminToolDTO struct {
 	InputSchema  json.RawMessage `json:"inputSchema"`
 	OutputSchema json.RawMessage `json:"outputSchema"`
 	Hidden       bool            `json:"hidden"`
+	// Access is the tool's own rule; absent when the server's access applies.
+	Access *accessDTO `json:"access,omitempty"`
 	// Checks is what the content checks found; absent when they found nothing.
 	Checks *checksDTO `json:"checks,omitempty"`
 }
@@ -219,6 +226,10 @@ func toAdminToolDTOs(tools []app.ToolView) []adminToolDTO {
 			Ref: t.Ref, Title: t.Title, Description: t.Description, Annotations: toAnnotationsDTO(t.Annotations),
 			Name: t.Name, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema, Hidden: t.Hidden,
 			Checks: toChecksDTO(t.Checks),
+		}
+		if t.Access != nil {
+			a := toAccessDTO(*t.Access)
+			d.Access = &a
 		}
 		if len(d.InputSchema) == 0 {
 			d.InputSchema = json.RawMessage(`{}`)

@@ -42,6 +42,8 @@ func RoutesWith(g Guards, d app.Deps) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "POST", Path: "/api/servers/{slug}/status", Handler: fn(h.setStatus)},
 		{Method: "POST", Path: "/api/servers/{slug}/sync", Handler: fn(h.syncServer)},
 		{Method: "GET", Path: "/api/servers/{slug}/tools", Handler: fn(h.listTools)},
+		{Method: "PUT", Path: "/api/servers/{slug}/tools/access", Handler: fn(h.setToolsAccess)},
+		{Method: "PUT", Path: "/api/servers/{slug}/tools/hidden", Handler: fn(h.setToolsHidden)},
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/{name}/hidden", Handler: fn(h.setHidden)},
 	}
 	prefixes := []httpx.Prefix{
@@ -272,6 +274,50 @@ func (h *handlers) setHidden(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := app.SetToolHidden(detached(r), h.d, app.SetToolHiddenCommand{Principal: p, Ref: ref, Hidden: hidden}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	noContent(w)
+}
+
+func (h *handlers) setToolsAccess(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	names, access, err := toolsAccessRequest(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	slug := httpx.PathParam(r, "slug")
+	if hasNUL(slug) {
+		notFound(w, `server "`+slug+`" not found`)
+		return
+	}
+	if err := app.SetToolsAccess(detached(r), h.d, app.SetToolsAccessCommand{Principal: p, Server: slug, Tools: names, Access: access}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	noContent(w)
+}
+
+func (h *handlers) setToolsHidden(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	names, hidden, err := toolsHiddenRequest(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	slug := httpx.PathParam(r, "slug")
+	if hasNUL(slug) {
+		notFound(w, `server "`+slug+`" not found`)
+		return
+	}
+	if err := app.SetToolsHidden(detached(r), h.d, app.SetToolsHiddenCommand{Principal: p, Server: slug, Tools: names, Hidden: hidden}); err != nil {
 		fail(w, r, err)
 		return
 	}

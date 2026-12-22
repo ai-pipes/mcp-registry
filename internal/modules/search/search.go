@@ -26,6 +26,8 @@ type (
 	Document = app.Document
 	// ArtifactDocument is one artifact row of the index.
 	ArtifactDocument = app.ArtifactDocument
+	// ToolFilter narrows a tool search to servers and leaves out the refs closed to the person.
+	ToolFilter = domain.ToolFilter
 	// ArtifactFilter narrows an artifact search to kinds and folders (both required).
 	ArtifactFilter = domain.ArtifactFilter
 	// ArtifactHit is one artifact search result: the id, its kind and folder and a score in (0, 1].
@@ -77,11 +79,11 @@ func New(d Deps) *Service {
 	return &Service{d: d}
 }
 
-// SearchTools ranks the tools of the given servers for a query (full text and vector, fused). The
-// caller decides which servers the person may use; no server means no hits. A hit's ref is
+// SearchTools ranks the tools of the filter's servers for a query (full text and vector, fused). The
+// caller decides which servers the person may use and which of their tools not; no server means no hits. A hit's ref is
 // not checked against the catalog here.
-func (s *Service) SearchTools(ctx context.Context, query string, limit int, servers []string) ([]ToolHit, error) {
-	return app.SearchTools(ctx, s.d, query, limit, servers)
+func (s *Service) SearchTools(ctx context.Context, query string, limit int, f ToolFilter) ([]ToolHit, error) {
+	return app.SearchTools(ctx, s.d, query, limit, f)
 }
 
 // SearchArtifacts ranks the artifacts of the filter's kinds and folders for a query (full text and

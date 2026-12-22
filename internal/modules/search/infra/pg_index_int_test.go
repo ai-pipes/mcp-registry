@@ -268,7 +268,7 @@ func TestUpsertRefusesAVectorThatIsNotFiniteWithoutTouchingTheRow(t *testing.T) 
 	if desc != "d a.x" {
 		t.Fatalf("row changed: %q", desc)
 	}
-	if _, err := idx.VectorCandidates(t.Context(), bad, 5, 0, []string{"a"}); err == nil {
+	if _, err := idx.VectorCandidates(t.Context(), bad, 5, 0, domain.ToolFilter{Servers: []string{"a"}}); err == nil {
 		t.Fatal("NaN query vector accepted")
 	}
 }
@@ -311,7 +311,7 @@ func TestRowsWrittenByHandAsTypeScriptWritesThemAreRead(t *testing.T) {
 	if got := must(idx.WithoutEmbedding(t.Context(), 10)); !reflect.DeepEqual(got, []domain.Candidate{{Ref: "ghost.x", Server: "ghost", Source: domain.SourceCatalog, Kind: domain.KindTool}}) {
 		t.Fatalf("without embedding %v", got)
 	}
-	got := must(idx.VectorCandidates(t.Context(), unit(7), 5, 0.5, []string{"ghost", "js"}))
+	got := must(idx.VectorCandidates(t.Context(), unit(7), 5, 0.5, domain.ToolFilter{Servers: []string{"ghost", "js"}}))
 	if !reflect.DeepEqual(got, []domain.Candidate{{Ref: "js.y", Server: "js"}}) {
 		t.Fatalf("vector candidates %v", got)
 	}
@@ -420,7 +420,7 @@ func TestMarkEmbedFailedSkipsTheDocumentForAnHour(t *testing.T) {
 
 func fts(t *testing.T, idx *PgIndex, query string, servers ...string) []string {
 	t.Helper()
-	return refsOf(must(idx.FTSCandidates(t.Context(), query, 50, servers)))
+	return refsOf(must(idx.FTSCandidates(t.Context(), query, 50, domain.ToolFilter{Servers: servers})))
 }
 
 func TestFTSNamesWithDotsDashesAndUnderscores(t *testing.T) {
@@ -487,7 +487,7 @@ func TestFTSTiesAreOrderedByRefAndLimited(t *testing.T) {
 	if got := fts(t, idx, "same words", "s"); !reflect.DeepEqual(got, []string{"s.a", "s.b", "s.c", "s.d"}) {
 		t.Fatalf("%v", got)
 	}
-	got := must(idx.FTSCandidates(t.Context(), "same words", 2, []string{"s"}))
+	got := must(idx.FTSCandidates(t.Context(), "same words", 2, domain.ToolFilter{Servers: []string{"s"}}))
 	if !reflect.DeepEqual(got, []domain.Candidate{{Ref: "s.a", Server: "s"}, {Ref: "s.b", Server: "s"}}) {
 		t.Fatalf("limit 2: %v", got)
 	}
@@ -501,11 +501,11 @@ func TestFTSServersFilterAppliesBeforeTheLimit(t *testing.T) {
 		mustOK(t, idx.Upsert(t.Context(), app.Document{Ref: fmt.Sprintf("other.widget%02d", i), Server: "other", Title: str("widget widget"), Description: "widget"}))
 	}
 	mustOK(t, idx.Upsert(t.Context(), app.Document{Ref: "mine.low", Server: "mine", Description: "a widget"}))
-	got := must(idx.FTSCandidates(t.Context(), "widget", 50, []string{"mine"}))
+	got := must(idx.FTSCandidates(t.Context(), "widget", 50, domain.ToolFilter{Servers: []string{"mine"}}))
 	if !reflect.DeepEqual(got, []domain.Candidate{{Ref: "mine.low", Server: "mine"}}) {
 		t.Fatalf("%v", got)
 	}
-	if got := must(idx.FTSCandidates(t.Context(), "widget", 50, []string{"mine", "other"})); len(got) != 50 {
+	if got := must(idx.FTSCandidates(t.Context(), "widget", 50, domain.ToolFilter{Servers: []string{"mine", "other"}})); len(got) != 50 {
 		t.Fatalf("two servers, limit 50: %d", len(got))
 	}
 }
@@ -513,7 +513,7 @@ func TestFTSServersFilterAppliesBeforeTheLimit(t *testing.T) {
 func TestFTSNoServersNoQueryAndRowsWithoutVectorsAreCandidates(t *testing.T) {
 	_, idx := setupIndex(t)
 	put(t, idx, "s.novec", "s", nil)
-	got := must(idx.FTSCandidates(t.Context(), "novec", 5, nil))
+	got := must(idx.FTSCandidates(t.Context(), "novec", 5, domain.ToolFilter{}))
 	if got == nil || len(got) != 0 {
 		t.Fatalf("no servers: %#v", got)
 	}
@@ -529,7 +529,7 @@ func TestFTSNoServersNoQueryAndRowsWithoutVectorsAreCandidates(t *testing.T) {
 
 func vec(t *testing.T, idx *PgIndex, query []float32, limit int, floor float64, servers ...string) []string {
 	t.Helper()
-	return refsOf(must(idx.VectorCandidates(t.Context(), query, limit, floor, servers)))
+	return refsOf(must(idx.VectorCandidates(t.Context(), query, limit, floor, domain.ToolFilter{Servers: servers})))
 }
 
 func TestVectorCandidatesOrderByDistanceAndNeverReturnRowsWithoutVectors(t *testing.T) {
@@ -538,7 +538,7 @@ func TestVectorCandidatesOrderByDistanceAndNeverReturnRowsWithoutVectors(t *test
 	put(t, idx, "s.best", "s", atCosine(0.99))
 	put(t, idx, "s.mid", "s", atCosine(0.9))
 	put(t, idx, "s.novec", "s", nil)
-	got := must(idx.VectorCandidates(t.Context(), unit(0), 10, 0, []string{"s"}))
+	got := must(idx.VectorCandidates(t.Context(), unit(0), 10, 0, domain.ToolFilter{Servers: []string{"s"}}))
 	if want := []string{"s.best", "s.mid", "s.far"}; !reflect.DeepEqual(refsOf(got), want) {
 		t.Fatalf("%v, want %v", refsOf(got), want)
 	}
@@ -590,7 +590,7 @@ func TestVectorServersFilterAppliesBeforeTheLimit(t *testing.T) {
 	}
 	put(t, idx, "mine.a", "mine", atCosine(0.8))
 	put(t, idx, "mine.b", "mine", atCosine(0.7))
-	got := must(idx.VectorCandidates(t.Context(), unit(0), 50, 0.5, []string{"mine"}))
+	got := must(idx.VectorCandidates(t.Context(), unit(0), 50, 0.5, domain.ToolFilter{Servers: []string{"mine"}}))
 	if want := []string{"mine.a", "mine.b"}; !reflect.DeepEqual(refsOf(got), want) {
 		t.Fatalf("%v, want %v", refsOf(got), want)
 	}
@@ -602,12 +602,12 @@ func TestVectorServersFilterAppliesBeforeTheLimit(t *testing.T) {
 func TestVectorNoServersNoQuery(t *testing.T) {
 	_, idx := setupIndex(t)
 	put(t, idx, "s.a", "s", unit(0))
-	got := must(idx.VectorCandidates(t.Context(), unit(0), 5, 0, nil))
+	got := must(idx.VectorCandidates(t.Context(), unit(0), 5, 0, domain.ToolFilter{}))
 	if got == nil || len(got) != 0 {
 		t.Fatalf("%#v", got)
 	}
 	// With no servers a bad vector is not even looked at: the answer is empty before any work.
-	if got := must(idx.VectorCandidates(t.Context(), []float32{float32(math.NaN())}, 5, 0, []string{})); len(got) != 0 {
+	if got := must(idx.VectorCandidates(t.Context(), []float32{float32(math.NaN())}, 5, 0, domain.ToolFilter{Servers: []string{}})); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
 }
@@ -689,7 +689,7 @@ func TestVectorIterativeScanSetLocalIsInTheQueryTransaction(t *testing.T) {
 	var wantSetting string
 	mustOK(t, one.QueryRow(ctx, `show hnsw.iterative_scan`).Scan(&wantSetting))
 
-	got, err := NewPgIndex(one).VectorCandidates(ctx, unit(0), 50, 0, []string{"far"})
+	got, err := NewPgIndex(one).VectorCandidates(ctx, unit(0), 50, 0, domain.ToolFilter{Servers: []string{"far"}})
 	mustOK(t, err)
 	if want := []string{"far.t4", "far.t3", "far.t2", "far.t1", "far.t0"}; !reflect.DeepEqual(refsOf(got), want) {
 		t.Fatalf("%v, want %v", refsOf(got), want)
@@ -1035,10 +1035,10 @@ func TestToolQueriesIgnoreArtifactDocuments(t *testing.T) {
 	putArtifact(t, idx, app.ArtifactDocument{ID: artifactID(1), Kind: kindSkill, FolderID: folderA, Name: "deploy", Description: "d deploy", Embedding: unit(0)})
 	servers := []string{"s", ""}
 	want := []domain.Candidate{{Ref: "s.deploy", Server: "s"}}
-	if got := must(idx.FTSCandidates(t.Context(), "deploy", 50, servers)); !reflect.DeepEqual(got, want) {
+	if got := must(idx.FTSCandidates(t.Context(), "deploy", 50, domain.ToolFilter{Servers: servers})); !reflect.DeepEqual(got, want) {
 		t.Fatalf("full text: %v", got)
 	}
-	if got := must(idx.VectorCandidates(t.Context(), unit(0), 50, 0, servers)); !reflect.DeepEqual(got, want) {
+	if got := must(idx.VectorCandidates(t.Context(), unit(0), 50, 0, domain.ToolFilter{Servers: servers})); !reflect.DeepEqual(got, want) {
 		t.Fatalf("vector: %v", got)
 	}
 	if n := must(idx.Count(t.Context())); n != 1 {

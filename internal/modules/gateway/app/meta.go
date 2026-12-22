@@ -8,6 +8,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 )
 
 // The use cases of the meta-tools list_servers, search_tools and describe_tool (call_tool is
@@ -29,6 +30,8 @@ type UsableServer struct {
 type usable struct {
 	list []UsableServer
 	by   map[string]domain.AgentConnection
+	// denied is, by server, the tools closed to the person: for the search filter only.
+	denied map[string][]string
 }
 
 // connectionOf is the state of a server; one that is not in the list (cannot normally happen for a
@@ -71,7 +74,7 @@ func usableServers(ctx context.Context, d MetaDeps, p Principal) (usable, error)
 		status[c.server] = c.status
 	}
 	link := domain.ConnectURL(d.PublicURL)
-	u := usable{list: make([]UsableServer, 0, len(servers)), by: map[string]domain.AgentConnection{}}
+	u := usable{list: make([]UsableServer, 0, len(servers)), by: map[string]domain.AgentConnection{}, denied: map[string][]string{}}
 	for _, s := range servers {
 		conn := domain.AgentConnectionOf(domain.AuthKind(s.AuthKind), status[s.Slug])
 		e := UsableServer{Slug: s.Slug, Name: s.Name, Description: s.Description, Tools: s.ToolCount, Connection: conn}
@@ -80,6 +83,7 @@ func usableServers(ctx context.Context, d MetaDeps, p Principal) (usable, error)
 		}
 		u.list = append(u.list, e)
 		u.by[s.Slug] = conn
+		u.denied[s.Slug] = s.DeniedRefs
 	}
 	return u, nil
 }
@@ -143,8 +147,9 @@ type SearchToolsResult struct {
 
 // SearchTools is search_tools: only servers the person may use are searched (a named one the person
 // may not use is refused, the first in argument order); the named servers are de-duplicated in
-// their order; the limit applies in the index, and then every hit is shown only while the catalog
-// still offers the tool to this person (the index may lag), so fewer than the limit is normal.
+// their order; the tools closed to the person and the limit apply in the index, and then every hit
+// is shown only while the catalog still offers the tool to this person (the index may lag), so fewer
+// than the limit is normal.
 func SearchTools(ctx context.Context, d MetaDeps, q SearchToolsQuery) (SearchToolsResult, error) {
 	u, err := usableServers(ctx, d, q.Principal)
 	if err != nil {
@@ -169,7 +174,11 @@ func SearchTools(ctx context.Context, d MetaDeps, q SearchToolsQuery) (SearchToo
 			servers = append(servers, s.Slug)
 		}
 	}
-	hits, err := d.Search.SearchTools(ctx, q.Query, q.Limit, servers)
+	filter := search.ToolFilter{Servers: servers}
+	for _, slug := range servers {
+		filter.DeniedRefs = append(filter.DeniedRefs, u.denied[slug]...)
+	}
+	hits, err := d.Search.SearchTools(ctx, q.Query, q.Limit, filter)
 	if err != nil {
 		return SearchToolsResult{}, err
 	}

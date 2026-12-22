@@ -124,11 +124,13 @@ type ToolState struct {
 	ToolSnapshot
 	Server    string
 	Hidden    bool       // set by an admin, survives synchronisation
+	Access    *Access    // the admin's rule, survives synchronisation; nil: the server's access
 	RemovedAt *time.Time // nil: upstream still offers the tool
 	SyncedAt  time.Time
 }
 
-// Tool is a tool snapshot plus the admin's hidden flag (which outlives synchronisation).
+// Tool is a tool snapshot plus the admin's hidden flag and access rule (which outlive
+// synchronisation, and are bound to the tool's name).
 type Tool struct {
 	s      ToolState
 	events []kernel.Event
@@ -138,6 +140,7 @@ type Tool struct {
 func RehydrateTool(s ToolState) *Tool {
 	s.ToolSnapshot = s.clone()
 	s.RemovedAt = copyTime(s.RemovedAt)
+	s.Access = cloneRule(s.Access)
 	return &Tool{s: s}
 }
 
@@ -165,6 +168,9 @@ func (t *Tool) Annotations() ToolAnnotations { return t.s.Annotations.clone() }
 // Hidden returns the tool's Hidden.
 func (t *Tool) Hidden() bool { return t.s.Hidden }
 
+// Access returns the tool's own access rule; nil when the server's access applies.
+func (t *Tool) Access() *Access { return cloneRule(t.s.Access) }
+
 // RemovedAt returns the tool's RemovedAt.
 func (t *Tool) RemovedAt() *time.Time { return copyTime(t.s.RemovedAt) }
 
@@ -183,6 +189,10 @@ func (t *Tool) IsRemoved() bool { return t.s.RemovedAt != nil }
 // Visible reports whether the tool is searchable and callable, i.e. not hidden by an admin and still offered by upstream.
 func (t *Tool) Visible() bool { return !t.s.Hidden && !t.IsRemoved() }
 
+// CanBeUsedBy reports whether the actor, who may use the tool's server, may use the tool: it is
+// visible and its rule, if any, allows them. A hidden tool is nobody's, admins included.
+func (t *Tool) CanBeUsedBy(a Actor) bool { return t.Visible() && ToolRuleAllows(t.s.Access, a) }
+
 // SetHidden reports false when nothing changed. A tool upstream no longer offers cannot be
 // hidden or unhidden (not_found). A change records one tools_changed event.
 func (t *Tool) SetHidden(hidden bool, _ time.Time) (bool, error) {
@@ -194,6 +204,20 @@ func (t *Tool) SetHidden(hidden bool, _ time.Time) (bool, error) {
 	}
 	t.s.Hidden = hidden
 	t.events = append(t.events, ToolsChangedEvent(t.s.Server, []string{t.Ref()}))
+	return true, nil
+}
+
+// SetAccess sets the tool's rule (one ParseToolRule returned; nil removes it) and reports false when
+// nothing changed. A tool upstream no longer offers is not_found. No event: the search index holds no
+// rights.
+func (t *Tool) SetAccess(rule *Access) (bool, error) {
+	if t.IsRemoved() {
+		return false, newError(CodeNotFound, `tool "`+t.Ref()+`" not found`)
+	}
+	if sameRule(t.s.Access, rule) {
+		return false, nil
+	}
+	t.s.Access = cloneRule(rule)
 	return true, nil
 }
 
@@ -290,7 +314,7 @@ type Reconciliation struct {
 
 // ReconcileTools merges an upstream tools/list snapshot into the stored tools of one server: new
 // and changed tools are upserted, vanished ones are marked removed, returned ones revived;
-// hidden is kept. Duplicate names in incoming: the first wins.
+// hidden and the access rule are kept. Duplicate names in incoming: the first wins.
 func ReconcileTools(server string, existing []*Tool, incoming []ToolSnapshot, now time.Time) Reconciliation {
 	byName := make(map[string]*Tool, len(existing))
 	for _, t := range existing {
@@ -307,7 +331,11 @@ func ReconcileTools(server string, existing []*Tool, incoming []ToolSnapshot, no
 		if old != nil && !old.IsRemoved() && sameContent(old.Snapshot(), snap) {
 			continue
 		}
-		next := RehydrateTool(ToolState{ToolSnapshot: snap, Server: server, Hidden: old != nil && old.Hidden(), SyncedAt: now})
+		st := ToolState{ToolSnapshot: snap, Server: server, SyncedAt: now}
+		if old != nil {
+			st.Hidden, st.Access = old.Hidden(), old.Access()
+		}
+		next := RehydrateTool(st)
 		r.Upserts = append(r.Upserts, next)
 		r.ChangedRefs = append(r.ChangedRefs, next.Ref())
 		if old == nil || old.IsRemoved() {
@@ -320,7 +348,7 @@ func ReconcileTools(server string, existing []*Tool, incoming []ToolSnapshot, no
 		}
 		removedAt := now
 		gone := RehydrateTool(ToolState{
-			ToolSnapshot: old.Snapshot(), Server: server, Hidden: old.Hidden(), RemovedAt: &removedAt, SyncedAt: old.SyncedAt(),
+			ToolSnapshot: old.Snapshot(), Server: server, Hidden: old.Hidden(), Access: old.Access(), RemovedAt: &removedAt, SyncedAt: old.SyncedAt(),
 		})
 		r.Upserts = append(r.Upserts, gone)
 		r.RemovedRefs = append(r.RemovedRefs, gone.Ref())

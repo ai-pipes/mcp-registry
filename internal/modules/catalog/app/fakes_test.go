@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -250,10 +251,12 @@ type fakeTools struct {
 	mu     sync.Mutex
 	rows   map[string]domain.ToolState
 	writes []toolWrite
+	// failRules, if set, makes ListRules fail.
+	failRules error
 }
 
 type toolWrite struct {
-	Op     string // "save" | "apply"
+	Op     string // "save" | "apply" | "edit"
 	Server string
 	Events []kernel.Event
 	Audit  []kernel.AuditEntry
@@ -262,7 +265,7 @@ type toolWrite struct {
 func toolKey(server, name string) string { return server + "\x00" + name }
 
 func toolState(t *domain.Tool) domain.ToolState {
-	return domain.ToolState{ToolSnapshot: t.Snapshot(), Server: t.Server(), Hidden: t.Hidden(), RemovedAt: t.RemovedAt(), SyncedAt: t.SyncedAt()}
+	return domain.ToolState{ToolSnapshot: t.Snapshot(), Server: t.Server(), Hidden: t.Hidden(), Access: t.Access(), RemovedAt: t.RemovedAt(), SyncedAt: t.SyncedAt()}
 }
 
 func (r *fakeTools) visibleCount(server string) int {
@@ -315,6 +318,51 @@ func (r *fakeTools) Save(_ context.Context, t *domain.Tool, eff kernel.Effects) 
 	r.rows[toolKey(t.Server(), t.Name())] = toolState(t)
 	*r.outbox = append(*r.outbox, eff.Events...)
 	r.writes = append(r.writes, toolWrite{Op: "save", Server: t.Server(), Events: eff.Events, Audit: eff.Audit})
+	r.audit.add(eff.Audit)
+	return nil
+}
+
+func (r *fakeTools) ListRules(context.Context) ([]app.ToolRule, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failRules != nil {
+		return nil, r.failRules
+	}
+	var out []app.ToolRule
+	for _, key := range slices.Sorted(maps.Keys(r.rows)) {
+		if t := domain.RehydrateTool(r.rows[key]); t.Visible() && t.Access() != nil {
+			out = append(out, app.ToolRule{Server: t.Server(), Name: t.Name(), Access: *t.Access()})
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeTools) EditTools(_ context.Context, server string, names []string, edit func([]*domain.Tool) ([]*domain.Tool, kernel.Effects, error)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.exists != nil && !r.exists(server) {
+		return kernel.NewDomainError(domain.CodeNotFound, `server "`+server+`" not found`)
+	}
+	tools := make([]*domain.Tool, len(names))
+	for i, name := range names {
+		st, ok := r.rows[toolKey(server, name)]
+		if !ok {
+			return kernel.NewDomainError(domain.CodeNotFound, `tool "`+server+"."+name+`" not found`)
+		}
+		tools[i] = domain.RehydrateTool(st)
+	}
+	changed, eff, err := edit(tools)
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	if err := r.audit.failure(eff.Audit); err != nil {
+		return err
+	}
+	for _, t := range changed {
+		r.rows[toolKey(server, t.Name())] = toolState(t)
+	}
+	*r.outbox = append(*r.outbox, eff.Events...)
+	r.writes = append(r.writes, toolWrite{Op: "edit", Server: server, Events: eff.Events, Audit: eff.Audit})
 	r.audit.add(eff.Audit)
 	return nil
 }

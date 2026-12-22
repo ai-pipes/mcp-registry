@@ -33,6 +33,13 @@ func PrepareQuery(query string, limit int, servers []string) (trimmed string, ok
 // a longer one is searched by text only, without a warning.
 func QueryFitsTheEmbedder(query string) bool { return UTF16Len(query) <= MaxPassageChars }
 
+// ToolFilter narrows a tool search: only tools of Servers (required to be non-empty), and none of
+// DeniedRefs, the tools of those servers the person may not use.
+type ToolFilter struct {
+	Servers    []string
+	DeniedRefs []string
+}
+
 // ArtifactFilter narrows an artifact search; both lists are required to be non-empty.
 type ArtifactFilter struct {
 	Kinds     []string

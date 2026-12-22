@@ -50,6 +50,8 @@ export {
   CatalogServer,
   CatalogTool,
   SetHiddenRequest,
+  SetToolsAccessRequest,
+  SetToolsHiddenRequest,
   ToolAnnotations,
 } from './tools.ts';
 export {
