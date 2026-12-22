@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "gets": {
+              "type": "boolean"
+            },
+            "mode": {
+              "enum": [
+                "default",
+                "required"
+              ],
+              "type": "string"
+            },
+            "reasons": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "admin",
+                      "everyone",
+                      "named",
+                      "group"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "mode",
+            "reasons",
+            "gets"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "denied": {
+      "anyOf": [
+        {
+          "enum": [
+            "disabled",
+            "suspended",
+            "folder",
+            "unpublished"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "person",
+        "service"
+      ],
+      "type": "string"
+    },
+    "lastLoginAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "managed": {
+      "type": "boolean"
+    },
+    "name": {
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "admin",
+              "everyone",
+              "named",
+              "group"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "sees": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "managed",
+    "lastLoginAt",
+    "sees",
+    "denied",
+    "reasons",
+    "baseline"
+  ],
+  "type": "object"
+}

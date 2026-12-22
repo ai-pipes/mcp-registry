@@ -70,6 +70,10 @@ func seedListing(t *testing.T, r Repos, folders []string) []string {
 	return slugs
 }
 
+func (noNames) Subjects(context.Context, app.Principal, []string) (map[string]app.AccessSubject, error) {
+	return map[string]app.AccessSubject{}, nil
+}
+
 // TestListingIsWhatCanBeRead: for every viewer, folder filter, status and page size, the pages of
 // a listing hold exactly the artifacts GetArtifact gives that viewer (its rules run over loaded
 // aggregates, the listing's in SQL), as GetArtifact shows them, in byte order, every page but the

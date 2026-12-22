@@ -65,6 +65,39 @@ func ParsePolicy(p Policy) (Policy, error) {
 // CanSee reports whether the actor may see the folder and what is in it.
 func (p Policy) CanSee(a kernel.Actor) bool { return p.Visibility.Allows(a) }
 
+// Unreached is the part of an access whose folder is not visible to it: a baseline names them, yet
+// they do not get the skill, since a baseline gives no access.
+type Unreached struct {
+	// Everyone: the access is open to all and the folder is not.
+	Everyone bool
+	// Groups are the groups that do not open the folder by themselves; a member may still see it for
+	// another reason (another group, their name, being an administrator).
+	Groups []string
+	// Users are the people named who do not see the folder at all.
+	Users []string
+}
+
+// Unreached judges each party of the access by CanSee: a group as somebody with that group alone, a
+// person by who they are (people, by user id; one missing there is left out).
+func (p Policy) Unreached(access kernel.Access, people map[string]kernel.Actor) Unreached {
+	var out Unreached
+	if access.Kind == kernel.AccessAll {
+		out.Everyone = !p.CanSee(kernel.Actor{})
+		return out
+	}
+	for _, g := range access.Groups {
+		if !p.CanSee(kernel.Actor{Groups: []string{g}}) {
+			out.Groups = append(out.Groups, g)
+		}
+	}
+	for _, id := range access.Users {
+		if actor, known := people[id]; known && !p.CanSee(actor) {
+			out.Users = append(out.Users, id)
+		}
+	}
+	return out
+}
+
 // CanPublish reports whether the actor may publish into the folder; publishers must also see it.
 func (p Policy) CanPublish(a kernel.Actor) bool { return p.CanSee(a) && p.Publishers.Allows(a) }
 

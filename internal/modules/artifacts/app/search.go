@@ -116,6 +116,12 @@ func SearchArtifacts(ctx context.Context, deps Deps, q SearchQuery) (SearchResul
 	return out, nil
 }
 
+// offered reports whether an artifact is given to the agents of those who see its folder: active,
+// with a published version, in an active folder.
+func offered(a *domain.Artifact, f *domain.Folder) bool {
+	return a.Status() == domain.StatusActive && a.Current() != nil && f.Status() == domain.FolderActive
+}
+
 // ServedSkill is the skill an agent may be served: an active skill with a current version in an
 // active folder the principal may see, without its pending version. It is nil (and no error) when
 // the slug is not a valid one or the skill is unknown, hidden, archived or unpublished, so callers
@@ -125,11 +131,11 @@ func ServedSkill(ctx context.Context, deps Deps, p Principal, slug string) (*Art
 		return nil, nil // an invalid slug names no skill
 	}
 	a, err := deps.Artifacts.FindBySlug(ctx, domain.KindSkill, slug)
-	if err != nil || a == nil || a.Status() != domain.StatusActive || a.Current() == nil {
+	if err != nil || a == nil {
 		return nil, err
 	}
 	f, err := deps.Folders.FindByID(ctx, a.FolderID())
-	if err != nil || f == nil || f.Status() != domain.FolderActive || !f.Policy().CanSee(actorOf(p)) {
+	if err != nil || f == nil || !offered(a, f) || !f.Policy().CanSee(actorOf(p)) {
 		return nil, err
 	}
 	v := toArtifactView(a, f, p)

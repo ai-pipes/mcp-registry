@@ -13,6 +13,9 @@ import (
 // its UserID, Role and Groups.
 type Principal = identity.Principal
 
+// AccessSubject is a person or service account as access rules see them, whether signed in or not.
+type AccessSubject = identity.AccessSubject
+
 // ArtifactRepository stores artifacts. Every write takes its effects (outbox events and audit
 // records) and writes them in ONE transaction with the change. FindBy* return nil, nil when the
 // artifact is absent.
@@ -141,6 +144,9 @@ type FrontmatterDecoder interface {
 type People interface {
 	Existing(ctx context.Context, ids []string) ([]string, error)
 	Names(ctx context.Context, ids []string) (map[string]string, error)
+	// Subjects maps the ids of the known ones to how access rules see them now (unknown ids absent).
+	// Only an administrator may ask (forbidden otherwise): it tells people's groups.
+	Subjects(ctx context.Context, by Principal, ids []string) (map[string]AccessSubject, error)
 }
 
 // SearchHit is one artifact the search index found: its id and a score in (0, 1].

@@ -72,6 +72,8 @@ export {
 export { VersionResponse } from './version.ts';
 export { LicenseStatus, LicenseView } from './license.ts';
 export {
+  AccessReason,
+  ArtifactAccess,
   ArtifactKind,
   ArtifactList,
   ArtifactSource,
@@ -80,6 +82,8 @@ export {
   ArtifactVersionResponse,
   ArtifactView,
   Baseline,
+  BaselineCheck,
+  CheckBaselineRequest,
   ContentChecks,
   ContentFinding,
   CreateArtifactFields,
@@ -94,6 +98,7 @@ export {
   MAX_ARTIFACTS_LIMIT,
   ManifestFile,
   MoveArtifactRequest,
+  PersonAccess,
   PublishVersionFields,
   RestoreVersionRequest,
   ReviewItem,
@@ -103,6 +108,7 @@ export {
   SkillSetChoices,
   SkillSetEntry,
   SubscriptionRequest,
+  Unreached,
   UpdateFolderRequest,
   VersionState,
   VersionView,

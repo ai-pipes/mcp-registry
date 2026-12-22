@@ -101,19 +101,44 @@ func (a Access) Clone() Access {
 	return a
 }
 
-// Allows reports whether the actor may use what the access guards: an admin always; anyone when
-// the access is open to all; otherwise a listed person or a member of a listed group.
-func (a Access) Allows(actor Actor) bool {
-	if actor.Admin || a.Kind == AccessAll {
-		return true
+// AccessReasonKind is one way an access lets an actor in.
+type AccessReasonKind string
+
+// The ways an access lets an actor in.
+const (
+	ReasonAdmin    AccessReasonKind = "admin"    // administrators may use everything
+	ReasonEveryone AccessReasonKind = "everyone" // the access is open to all
+	ReasonNamed    AccessReasonKind = "named"    // the person is listed by id
+	ReasonGroup    AccessReasonKind = "group"    // a group of theirs is listed
+)
+
+// AccessReason is why an access lets an actor in. Group is set for ReasonGroup only.
+type AccessReason struct {
+	Kind  AccessReasonKind
+	Group string
+}
+
+// Reasons is every reason the access lets the actor in, none when it does not: an admin always;
+// anyone when the access is open to all; otherwise a listed person and each listed group they are a
+// member of. This is the rule itself (Allows asks it), so an explanation cannot differ from it.
+func (a Access) Reasons(actor Actor) []AccessReason {
+	var out []AccessReason
+	if actor.Admin {
+		out = append(out, AccessReason{Kind: ReasonAdmin})
+	}
+	if a.Kind == AccessAll {
+		return append(out, AccessReason{Kind: ReasonEveryone})
 	}
 	if actor.UserID != "" && slices.Contains(a.Users, actor.UserID) {
-		return true
+		out = append(out, AccessReason{Kind: ReasonNamed})
 	}
-	for _, g := range actor.Groups {
-		if slices.Contains(a.Groups, g) {
-			return true
+	for i, g := range actor.Groups {
+		if slices.Contains(a.Groups, g) && !slices.Contains(actor.Groups[:i], g) {
+			out = append(out, AccessReason{Kind: ReasonGroup, Group: g})
 		}
 	}
-	return false
+	return out
 }
+
+// Allows reports whether the actor may use what the access guards: whether Reasons names any.
+func (a Access) Allows(actor Actor) bool { return len(a.Reasons(actor)) > 0 }

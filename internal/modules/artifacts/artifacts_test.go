@@ -216,6 +216,12 @@ func TestServiceFolderAndSkillSetMethodsDelegate(t *testing.T) {
 	if b, err := s.ListBaselines(ctx, admin); err != nil || len(b) != 1 || b[0].Mode != artifacts.BaselineDefault {
 		t.Fatalf("baselines = %+v, %v", b, err)
 	}
+	if c, err := s.CheckBaseline(ctx, artifacts.BaselineCheckQuery{Principal: admin, Slug: "alpha", Access: all}); err != nil || c.FolderSlug != "general" || c.Unreached.Everyone {
+		t.Fatalf("baseline check = %+v, %v", c, err)
+	}
+	if a, err := s.ExplainAccess(ctx, artifacts.AccessQuery{Principal: admin, Kind: artifacts.KindSkill, Slug: "alpha"}); err != nil || !a.Published || a.Baseline == nil {
+		t.Fatalf("access = %+v, %v", a, err)
+	}
 	if set, err := s.SkillSetFor(ctx, user); err != nil || len(set) != 1 || set[0].Required {
 		t.Fatalf("skill set = %+v, %v", set, err)
 	}
