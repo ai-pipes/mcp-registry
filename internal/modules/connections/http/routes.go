@@ -18,7 +18,7 @@ import (
 
 // Guards are what the routes take from the identity module: the middleware that demands a
 // session, the way to read the principal it stored and the way to read the session without
-// demanding it (the callback answers a missing session with a redirect, not a 401).
+// demanding it (the callback answers a missing session with a page or a redirect, not a 401).
 type Guards struct {
 	Session          httpx.Middleware
 	Principal        func(*http.Request) (identity.Principal, bool)
@@ -36,7 +36,7 @@ type Options struct {
 // The /api/connections prefix puts the session guard in front of every path at or under it, so an
 // unknown path there is answered by the guard, not by a 404; only GET /api/connections/callback is
 // outside it (an unguarded exact route), because the provider sends the browser back there and the
-// answer must be a redirect to the UI page, never JSON. The /api/users routes declare no prefix:
+// answer must lead to the UI page, never be JSON. The /api/users routes declare no prefix:
 // identity's prefix guard of /api/users (session, then admin) is in front of them in the server,
 // and their use case refuses a member again (app.ServiceAccountFor). The guards are identity's.
 func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
@@ -51,7 +51,7 @@ func RoutesWith(g Guards, d app.Deps, o Options) ([]httpx.Route, []httpx.Prefix)
 	h := &handlers{g: g, d: d, log: o.Logger}
 	fn := func(f func(http.ResponseWriter, *http.Request)) http.Handler { return http.HandlerFunc(f) }
 	routes := []httpx.Route{
-		{Method: "GET", Path: "/api/connections/callback", Handler: fn(h.callback), Unguarded: true},
+		{Method: "GET", Path: callbackPath, Handler: fn(h.callback), Unguarded: true},
 		{Method: "GET", Path: "/api/connections", Handler: fn(h.on(h.self, h.list))},
 		{Method: "POST", Path: "/api/connections/{server}/start", Handler: fn(h.on(h.self, h.start))},
 		{Method: "PUT", Path: "/api/connections/{server}/pat", Handler: fn(h.on(h.self, h.savePAT))},
@@ -237,9 +237,11 @@ var callbackCodes = map[string]bool{
 
 // callback is where the provider sends the browser back. Every outcome is a 302 to the UI page
 // (/connections, or for an admin's connect of a service account that account's page once the
-// attempt is known to be theirs), so the session is read here instead of demanded by a guard. The query string (the authorization
-// code and the state) is never logged: the access log records the path only, and the one error
-// record has no message.
+// attempt is known to be theirs), so the session is read here instead of demanded by a guard. A
+// browser that comes from another site brings no session: the first such request gets the page of
+// resume, which opens the callback once more. The query string (the authorization code and the
+// state) is never logged: the access log records the path only, and the one error record has no
+// message.
 func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 	p, ok, err := h.g.SessionPrincipal(r)
 	if err != nil {
@@ -247,6 +249,10 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		if mayResume(r) {
+			resume(w, r)
+			return
+		}
 		toPage(w, connectionsPage, "error="+errUnauthenticated)
 		return
 	}
@@ -255,8 +261,8 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 	rawState, _ := httpx.QueryParam(r.URL.RawQuery, "state")
 	rawCode, _ := httpx.QueryParam(r.URL.RawQuery, "code")
 	var f httpx.Fields
-	state := f.String("state", rawState, 1, 256)
-	code := f.String("code", rawCode, 1, 4096)
+	state := f.String("state", rawState, 1, maxStateLength)
+	code := f.String("code", rawCode, 1, maxCodeLength)
 	// No code: the person declined at the provider, or the answer is broken.
 	if f.Err() != nil {
 		toPage(w, connectionsPage, "error="+errDenied)
