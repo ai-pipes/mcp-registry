@@ -8,7 +8,7 @@ template action dropped, so each action that shapes the checked values stays on 
     load (at most 2 minutes), and the livenessProbe takes over only then;
   - readinessProbe on /readyz: 503 when the database does not answer (traffic is taken away, the
     pod is not restarted) and from the first instant of a shutdown;
-  - preStop sleeps 5 s before the server gets SIGTERM: the server closes its listener at once, and
+  - preStop sleeps 5 s before the server gets SIGTERM: the server closes its listener within 2 s, and
     Kubernetes takes a terminating pod out of the Service's endpoints concurrently, not before, so
     without the pause a request routed to the old pod in that moment of a rollout is refused
     (scripts/helm-smoke.sh saw it); the server then stops within 10 s, so

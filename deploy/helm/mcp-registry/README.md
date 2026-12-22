@@ -123,7 +123,7 @@ It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) a
 
 ## Several replicas
 
-**Without a database that survives the loss of a server, several gateways are not high availability**: they protect against the loss of a gateway pod or its node, and let you update without a stop. Start with the database ([below](#a-highly-available-database)).
+**Without a database that survives the loss of a server, several gateways are not high availability**: they protect against the loss of a gateway pod or its node, and let you update while the others serve. Start with the database ([below](#a-highly-available-database)).
 
 The chart runs several replicas with the enterprise edition and a licence with the feature `ha`. The same server runs several replicas in the core edition too: [Running several replicas](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#running-several-replicas) lists what your own manifests need.
 
@@ -145,7 +145,7 @@ resources:
 It adds to the ordinary install:
 
 - `cluster.replicas` pods (2-20), spread over nodes and zones where there is room, and a PodDisruptionBudget that lets a node drain take one at a time. Three replicas keep two while one is being replaced.
-- A pause of `cluster.drainSeconds` (30) before a pod gets its stop signal. The Service sends it nothing new meanwhile, and calls of up to `drainSeconds` + 5 seconds finish. Raise it if your tools take longer.
+- A pause of `cluster.drainSeconds` (30) before a pod gets its stop signal. The Service sends it nothing new meanwhile, and calls of up to `drainSeconds` + 5 seconds finish. Raise it if your tools take longer. In rare cases a request on a kept connection unused for 2 seconds is still cut off, and an update from 3.0.1 can cut off a few ([What can still fail](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#rolling-updates)).
 - Before every upgrade a Job runs `mcp-registry migrate` with the new image. If it fails, the upgrade stops, the running replicas stay as they are and the Job keeps its log: `kubectl -n mcp logs job/mcp-registry-migrate`. **Fix the cause and repeat the upgrade at once**: the migrations before the failed one stay applied, and from then on an old replica that restarts refuses the newer database.
 - Optionally a HorizontalPodAutoscaler on CPU (`cluster.autoscaling`): it needs `resources.requests.cpu` and a metrics server, adds at most one replica a minute and takes one away after ten quiet minutes. Upgrades keep the number of replicas it has set, which the chart reads from the cluster; tools that only render the chart (`helm template`, Argo CD) cannot do that, so tell them to ignore `spec.replicas`, and turn the autoscaler on in a quiet hour.
 

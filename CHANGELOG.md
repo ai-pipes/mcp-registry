@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- **Updates without a stop.** From this release on, a 3.x version runs on the schema of the next one, so replicas can be replaced one at a time (OPERATIONS.md, "Rolling updates"); a release that needs a stop will say "Needs downtime" here. A check refuses migrations that would break the previous version.
+- **Rolling updates.** From this release on, a 3.x version runs on the schema of the next one, so replicas can be replaced one at a time (OPERATIONS.md, "Rolling updates"); a release that needs a stop will say "Needs downtime" here. A check refuses migrations that would break the previous version.
 - **`mcp-registry migrate`** applies the pending migrations, checks `SECRETS_KEY` against the database and exits: a step to run before new replicas start.
 - **`DATABASE_MIGRATION_URL`**: a direct address for the migrations when `DATABASE_URL` names a pooler in transaction mode.
 - **`SECRETS_KEY_OLD_FILE`**: the second key of a rotation from a file. OPERATIONS.md describes how to change the key across several replicas without downtime.
@@ -21,6 +21,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **A stopping server no longer cuts off requests of busy clients.** It closed every kept connection at once, also when a request was already on its way on it, and clients do not repeat a `POST`. Now it lets the connections retire first: for up to 2 seconds it goes on answering with `Connection: close`. The replicas being replaced need this version, so an update from 3.0.1 can still cut off a few requests.
 - OPERATIONS.md gave too low a number of database connections for several replicas: it left out the extra replica of a rolling update and the 4 connections per replica that `SCIM=on` adds ("Connections to Postgres").
 
 ## [3.0.1] - 2026-12-19

@@ -108,11 +108,11 @@ func signalName(ctx context.Context) string {
 // shutdown has begun (/readyz answers 503 from then on), nil is never draining. paths are the
 // merged modules' path lists: the reserved paths (Module.Reserved) are kept from the shell like
 // /oauth, the token prefixes go to httpx.CSRF and the upload prefixes get the upload cap.
-func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining func() bool, paths modulePaths) http.Handler {
+func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining *drain, paths modulePaths) http.Handler {
 	reserved := paths.reserved
 	probes := map[string]http.Handler{
 		"/healthz": httpx.Healthz(pool),
-		"/readyz":  httpx.Readyz(pool, draining),
+		"/readyz":  httpx.Readyz(pool, draining.started),
 		"/livez":   httpx.Livez(),
 	}
 	extra := append(oauthReserved(cfg), reserved...)
@@ -130,6 +130,7 @@ func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot
 		modulesRouter.ServeHTTP(w, r)
 	})
 	return httpx.Chain(mux,
+		draining.lastAnswer,
 		httpx.RequestID(logger),
 		httpx.SecurityHeaders(),
 		bodyLimits(int64(cfg.MCPMaxBodyBytes), paths.uploadPrefixes),
@@ -146,12 +147,13 @@ type modulePaths struct {
 
 // newHTTPServer is the main listener's server: the header and idle timeouts, Node's header limit,
 // `OPTIONS *` through the chain and net/http's own messages as records of the platform logger.
-func newHTTPServer(h http.Handler, logger *slog.Logger) *http.Server {
+func newHTTPServer(h http.Handler, draining *drain, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+		ConnState:         draining.count,
 		// `OPTIONS *` goes through the chain like every request instead of net/http's bare 200
 		// without the security headers and request id.
 		DisableGeneralOptionsHandler: true,

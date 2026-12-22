@@ -34,7 +34,7 @@ import (
 //   - one replica unless cluster.enabled (TestTheChartsClusterValues; the rendered cluster is judged by
 //     scripts/helm-smoke.sh --lint, which has helm), rolled out one at a time without taking the old pod away first (maxSurge 1,
 //     maxUnavailable 0); a preStop pause before SIGTERM (the Service drops a terminating pod
-//     concurrently, and the server closes its listener at once) and a grace period that covers the
+//     concurrently, and the server closes its listener within 2 s) and a grace period that covers the
 //     pause and the server's 10 s.
 //
 // A template is read as YAML after its template actions are dropped: a line that is only actions
@@ -201,7 +201,7 @@ func securityProblems(src string) []string {
 		_, _ = fmt.Sscan(fmt.Sprint(cmd[1]), &pauseSeconds)
 	}
 	if pauseSeconds < 3 {
-		add("the container's preStop is %v, want [sleep N] with N >= 3 (the Service drops a terminating pod concurrently with SIGTERM, and the server closes its listener at once)", pause)
+		add("the container's preStop is %v, want [sleep N] with N >= 3 (the Service drops a terminating pod concurrently with SIGTERM, and the server closes its listener within 2 s)", pause)
 	}
 	grace, _ := asInt(yamlAt(doc, "spec", "template", "spec", "terminationGracePeriodSeconds"))
 	if grace < pauseSeconds+15 {
