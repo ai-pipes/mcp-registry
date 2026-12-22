@@ -5,11 +5,47 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
+
+// Principal is who is acting: the identity module's principal.
+type Principal = identity.Principal
+
+// Catalog is the catalog module's service as code mode uses it.
+type Catalog interface {
+	// GetToolFor is a tool the person may use right now.
+	GetToolFor(ctx context.Context, p Principal, ref string) (catalog.ToolView, error)
+	// ListServerTools is the admin list of a server's tools (admins only, hidden ones included,
+	// with output schema, annotations and the content checks' findings); an unknown server is
+	// not_found.
+	ListServerTools(ctx context.Context, p Principal, slug string) ([]catalog.ToolView, error)
+}
+
+// Digester hashes behind a port (crypto lives in infra).
+type Digester interface {
+	// DigestJSON is the lower-case hex SHA-256 of the canonical JSON of raw.
+	DigestJSON(raw []byte) (string, error)
+	// DigestBytes is the lower-case hex SHA-256 of b as it is (a script).
+	DigestBytes(b []byte) string
+}
+
+// Deps is what the use cases need. The composition fills it.
+type Deps struct {
+	Catalog  Catalog
+	Registry Registry
+	Runs     RunLog
+	Digest   Digester
+	Clock    kernel.Clock
+	Logger   *slog.Logger
+	// Licensed is true while the licence counts and lists code_mode.
+	Licensed func() bool
+}
 
 // StoredContract is an imported contract of one tool (ee_codemode.contracts).
 type StoredContract struct {
