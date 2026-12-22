@@ -5,12 +5,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
@@ -35,16 +37,107 @@ type Digester interface {
 	DigestBytes(b []byte) string
 }
 
+// Gateway is the gateway module's service as code mode uses it: every tool call of a script is a
+// call_tool of the person.
+type Gateway interface {
+	CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error)
+}
+
+// ErrRunnerUnavailable wraps every failure of the code runner: none free, refused, gone.
+var ErrRunnerUnavailable = errors.New("codemode: code runner unavailable")
+
+// ErrAnswerTooLarge is a tool answer over domain.MaxAnswerBytes: a limit, not a contract violation.
+var ErrAnswerTooLarge = errors.New("codemode: the answer is too large")
+
+// AnswerViolation is a tool answer that does not match its contract: where and what was expected,
+// never the value.
+type AnswerViolation struct{ Pointer, Expected string }
+
+func (e *AnswerViolation) Error() string {
+	return "codemode: the answer does not match its contract at " + pointerText(e.Pointer) + ": expected " + e.Expected
+}
+
+// pointerText is a JSON Pointer for a message: "(root)" for the whole value.
+func pointerText(p string) string {
+	if p == "" {
+		return "(root)"
+	}
+	return p
+}
+
+// AnswerDecoder takes a tool's value out of its answer and validates it against the variant's
+// output schema, failing closed (design 7.2 steps 5 and 6).
+type AnswerDecoder interface {
+	// Decode is the value of an answer: decode is the contract's (structured or json-text), output
+	// the variant's output schema, content and structured the answer's. An answer over
+	// domain.MaxAnswerBytes is ErrAnswerTooLarge, one that does not match is *AnswerViolation.
+	Decode(decode string, output []byte, content, structured json.RawMessage) (json.RawMessage, error)
+}
+
+// StartRequest starts a run on the code runner (design 8).
+type StartRequest struct {
+	RunID, Script, Stubs string
+	// Functions are the names the script may call.
+	Functions []string
+}
+
+// Reply is the outcome of a tool call the script made: a value, or a failure the script sees as a
+// RuntimeError with Message.
+type Reply struct {
+	OK      bool
+	Value   json.RawMessage
+	Message string
+}
+
+// The types of a Step.
+const (
+	StepCall   = "call"
+	StepDone   = "done"
+	StepFailed = "failed"
+)
+
+// Step is what the runner answers: a tool call the script waits on, its result, or why it failed.
+type Step struct {
+	Type      string // StepCall, StepDone or StepFailed
+	Seq       int64
+	Function  string
+	Arguments map[string]json.RawMessage
+	Line      int
+	Result    json.RawMessage
+	// Kind, Message and Limit of a failed step.
+	Kind, Message, Limit string
+}
+
+// Runner starts runs on the code runner. Its errors wrap ErrRunnerUnavailable.
+type Runner interface {
+	Start(ctx context.Context, r StartRequest) (Run, Step, error)
+}
+
+// Run is a started run, paused at a call.
+type Run interface {
+	// Resume answers the call with seq. An error is final (a 409 too): it is never retried.
+	Resume(ctx context.Context, seq int64, r Reply) (Step, error)
+	// Cancel drops the run (DELETE), bounded and best effort.
+	Cancel(ctx context.Context)
+}
+
 // Deps is what the use cases need. The composition fills it.
 type Deps struct {
 	Catalog  Catalog
+	Gateway  Gateway
 	Registry Registry
 	Runs     RunLog
+	Runner   Runner
+	Answers  AnswerDecoder
 	Digest   Digester
 	Clock    kernel.Clock
 	Logger   *slog.Logger
 	// Licensed is true while the licence counts and lists code_mode.
 	Licensed func() bool
+	// Stopping is closed when the server shuts down; nil for the CLI.
+	Stopping <-chan struct{}
+	// RunTimeout bounds a whole run; 0 is domain.RunTimeout (tests set less).
+	RunTimeout time.Duration
 }
 
 // StoredContract is an imported contract of one tool (ee_codemode.contracts).
