@@ -23,7 +23,6 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
-	"github.com/ai-pipes/mcp-registry/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -373,19 +372,14 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	case v == eeWarn:
 		logger.Warn(msgEEDowngradeAllowed)
 	}
-	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...)
+	applied, err := applyMigrations(ctx, o.Config, pool, o.MigrationSets)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return startCancelled
 		}
-		var newer *migrate.NewerDatabaseError
-		var failed *migrate.MigrationError
-		var badSet *migrate.SetError
-		switch {
-		case errors.As(err, &newer), errors.As(err, &failed), errors.As(err, &badSet):
-			// These texts are written for the operator and carry no data.
-			logging.Fatal(logger, err.Error())
-		default:
+		if text, ok := migrationFailure(err); ok {
+			logging.Fatal(logger, text)
+		} else {
 			logging.Fatal(logger, "migrations failed", logging.ErrAttr(err))
 		}
 		return startRefused

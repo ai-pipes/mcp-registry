@@ -155,6 +155,18 @@ func TestLoadEmptyMeansUnset(t *testing.T) {
 	}
 }
 
+// DATABASE_MIGRATION_URL and EXPECT_EDITION change nothing until they are set.
+func TestLoadMigrationURLAndExpectedEdition(t *testing.T) {
+	c, err := config.Load(baseEnv(t).with("DATABASE_MIGRATION_URL", "", "EXPECT_EDITION", ""), noFiles)
+	if err != nil || c.DatabaseMigrationURL.IsSet() || c.ExpectEdition != "" {
+		t.Fatalf("unset: %v %q %v", c.DatabaseMigrationURL.IsSet(), c.ExpectEdition, err)
+	}
+	c, err = config.Load(baseEnv(t).with("DATABASE_MIGRATION_URL", "postgres://u@direct/db", "EXPECT_EDITION", "ee"), noFiles)
+	if err != nil || c.DatabaseMigrationURL.Reveal() != "postgres://u@direct/db" || c.ExpectEdition != "ee" {
+		t.Fatalf("set: %q %v", c.ExpectEdition, err)
+	}
+}
+
 func TestLoadFiles(t *testing.T) {
 	key := b64(t, 32)
 	noKey := baseEnv(t).without("SECRETS_KEY")
@@ -165,6 +177,11 @@ func TestLoadFiles(t *testing.T) {
 	c, err = config.Load(baseEnv(t).with("PGPASSWORD_FILE", "/p"), files(map[string]string{"/p": "pw\n"}))
 	if err != nil || c.DatabasePassword.Reveal() != "pw" {
 		t.Fatalf("password from file: %v", err)
+	}
+	old := b64(t, 32)
+	c, err = config.Load(baseEnv(t).with("SECRETS_KEY_OLD_FILE", "/o"), files(map[string]string{"/o": old + "\n"}))
+	if err != nil || base64.StdEncoding.EncodeToString(c.SecretsKeyOld.Reveal()) != old {
+		t.Fatalf("old key from file: %v", err)
 	}
 	// PGPASSWORD alone is the client's business: Config does not carry it.
 	c, err = config.Load(baseEnv(t).with("PGPASSWORD", "x"), noFiles)
@@ -237,6 +254,12 @@ func TestLoadRefused(t *testing.T) {
 		{name: "SECRETS_KEY_OLD with non-zero trailing bits", env: set("SECRETS_KEY_OLD", trailingBits), vars: []string{"SECRETS_KEY_OLD"}, values: []string{trailingBits}},
 		{name: "SECRETS_KEY_OLD with an embedded newline", env: set("SECRETS_KEY_OLD", other[:20]+"\n"+other[20:]), vars: []string{"SECRETS_KEY_OLD"}, values: []string{other[:20]}},
 		{name: "SECRETS_KEY_OLD equals SECRETS_KEY", env: set("SECRETS_KEY", key, "SECRETS_KEY_OLD", key), vars: []string{"SECRETS_KEY_OLD"}, values: []string{key}},
+		{name: "SECRETS_KEY_OLD together with SECRETS_KEY_OLD_FILE", env: set("SECRETS_KEY_OLD", other, "SECRETS_KEY_OLD_FILE", "/o"), files: map[string]string{"/o": other}, vars: []string{"SECRETS_KEY_OLD_FILE"}, paths: []string{"/o"}, values: []string{other}},
+		{name: "SECRETS_KEY_OLD_FILE unreadable", env: set("SECRETS_KEY_OLD_FILE", "/run/ZZ-missing/old"), vars: []string{"SECRETS_KEY_OLD_FILE"}, paths: []string{"/run/ZZ-missing/old"}},
+		{name: "SECRETS_KEY_OLD_FILE empty", env: set("SECRETS_KEY_OLD_FILE", "/o"), files: map[string]string{"/o": " \n"}, vars: []string{"SECRETS_KEY_OLD_FILE"}, paths: []string{"/o"}},
+		{name: "SECRETS_KEY_OLD_FILE is not a key", env: set("SECRETS_KEY_OLD_FILE", "/o"), files: map[string]string{"/o": "ZZ-old-key"}, vars: []string{"SECRETS_KEY_OLD_FILE"}, paths: []string{"/o"}, values: []string{"ZZ-old-key"}},
+		{name: "SECRETS_KEY_OLD_FILE equals SECRETS_KEY", env: set("SECRETS_KEY", key, "SECRETS_KEY_OLD_FILE", "/o"), files: map[string]string{"/o": key + "\n"}, vars: []string{"SECRETS_KEY_OLD_FILE"}, paths: []string{"/o"}, values: []string{key}},
+		{name: "EXPECT_EDITION is not an edition", env: set("EXPECT_EDITION", "ZZ-pro"), vars: []string{"EXPECT_EDITION"}, values: []string{"ZZ-pro"}},
 		{name: "SECRETS_KEY_OLD is not a key", env: set("SECRETS_KEY_OLD", "ZZ-old-key"), vars: []string{"SECRETS_KEY_OLD"}, values: []string{"ZZ-old-key"}},
 
 		// URLs: not a url, relative, scheme without host, and the accepted https://ok.example below.

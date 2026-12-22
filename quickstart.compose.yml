@@ -113,6 +113,7 @@ services:
       DATABASE_URL: postgres://mcp@db:5432/mcp
       SECRETS_KEY_FILE: /secrets/secrets_key
       SECRETS_KEY_OLD: ${SECRETS_KEY_OLD:-}
+      SECRETS_KEY_OLD_FILE: ${SECRETS_KEY_OLD_FILE:-}
       PGPASSWORD_FILE: /secrets/pg_password
       # Optional settings; empty means unset (the server drops empty values before validation).
       OIDC_ISSUER: ${OIDC_ISSUER:-}
@@ -129,6 +130,7 @@ services:
       OAUTH_MAX_SESSION_DAYS: ${OAUTH_MAX_SESSION_DAYS:-}
       MCP_OAUTH_CIMD: ${MCP_OAUTH_CIMD:-}
       ALLOW_EE_DOWNGRADE: ${ALLOW_EE_DOWNGRADE:-}
+      EXPECT_EDITION: ${EXPECT_EDITION:-}
       # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3);
       # the core image never reads them. LICENSE_KEY_FILE names a file inside the container.
       LICENSE_KEY: ${LICENSE_KEY:-}
