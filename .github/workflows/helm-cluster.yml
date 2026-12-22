@@ -1,0 +1,41 @@
+# The chart's cluster mode in a kind cluster with two workers (scripts/helm-cluster-smoke.sh): several
+# replicas, a killed leader, upgrades and a drain under load, on images built from this tree. For the
+# changes that can break it, and every night. Not a required check: a run takes about 15 minutes and
+# judges timing. amd64 only.
+name: helm-cluster
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/helm-cluster.yml
+      - deploy/helm/**
+      - scripts/helm-smoke.sh
+      - scripts/helm-cluster-smoke.sh
+      - compat/cmd/cluster-load/**
+      - compat/cmd/smoke-upstream/**
+      - migrations/**
+      - ee/migrations/**
+      - ee/platform/**
+      - internal/platform/**
+      - cmd/internal/**
+      - Dockerfile
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helm-cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/helm-cluster-smoke.sh
