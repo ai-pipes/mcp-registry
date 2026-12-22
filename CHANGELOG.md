@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- Documentation: how to connect an MCP server that speaks only stdio (CONFIGURATION.md, "Connecting a stdio server"), with two Compose examples: Grafana's server in its own HTTP mode, and a bridge in front of a stdio program. The gateway itself does not change: it still starts no programs.
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed
