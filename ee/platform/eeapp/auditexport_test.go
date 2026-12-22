@@ -117,7 +117,7 @@ func buildAudit(t *testing.T, env map[string]string, key string, clock kernel.Cl
 		env["LICENSE_KEY"] = key
 	}
 	ext, err := extensionsWith(env, testKeys(t))
-	if err != nil || len(ext) != 3 {
+	if err != nil || len(ext) != 4 {
 		t.Fatalf("%d (%v)", len(ext), err)
 	}
 	rt := app.Runtime{
