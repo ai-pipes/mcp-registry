@@ -12,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-verify code-runner-test-linux
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-verify code-runner-test-linux code-runner-conformance
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -376,3 +376,10 @@ code-runner-test-linux:
 		-v mcp-registry-code-runner-cargo:/usr/local/cargo/registry \
 		-v mcp-registry-code-runner-target:/work/ee/code-runner/target \
 		$(CODE_RUNNER_RUST_IMAGE) cargo test --workspace --locked
+
+# The conformance suite against a runner image: the protocol of the design seen from outside, run on
+# the images built from DOCKERFILE (the same targets, test and runtime, as ee/code-runner/Dockerfile).
+# CODE_RUNNER_INT_BUILD_ARGS and CODE_RUNNER_INT_PREBUILT=1 are read by the tests (fixture_int_test.go).
+DOCKERFILE ?= ee/code-runner/Dockerfile
+code-runner-conformance:
+	CODE_RUNNER_INT_DOCKERFILE=$(DOCKERFILE) go test -tags integration -count=1 -run 'TestConformance|TestContainer|TestFresh|TestStarts|TestScaling' ./ee/modules/codemode/infra/runner/

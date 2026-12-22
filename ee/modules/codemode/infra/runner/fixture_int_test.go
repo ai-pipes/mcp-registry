@@ -69,19 +69,37 @@ const (
 // runner, sized for its CODE_RUNNER_WORKERS.
 var hardened = []string{"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534"}
 
+// TestMain builds the runner's two images, unless the environment says otherwise:
+//
+//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile)
+//	CODE_RUNNER_INT_BUILD_ARGS   build arguments, "--build-arg A=1 --build-arg B=2"
+//	CODE_RUNNER_INT_PREBUILT=1   build nothing: use the images testImage and runtimeImage as they are
+//	CODE_RUNNER_INT_SKIP=1       skip the whole package (another job tests the images)
 func TestMain(m *testing.M) {
 	if port := os.Getenv(relayEnv); port != "" {
 		serveRelay(port)
 		return
 	}
-	for _, b := range [][]string{
-		{"--target", "test", "-t", testImage},
-		{"--target", "runtime", "-t", runtimeImage},
-	} {
-		args := append([]string{"build", "-q", "-f", repoRoot + "/ee/code-runner/Dockerfile"}, b...)
-		if out, err := docker(nil, append(args, repoRoot)...); err != nil {
-			fmt.Fprintf(os.Stderr, "build the code runner image (is Docker running?): %v\n%s\n", err, out)
-			os.Exit(1)
+	if os.Getenv("CODE_RUNNER_INT_SKIP") == "1" {
+		fmt.Println("code runner images are tested by the code-runner job")
+		return
+	}
+	if os.Getenv("CODE_RUNNER_INT_PREBUILT") != "1" {
+		dockerfile := os.Getenv("CODE_RUNNER_INT_DOCKERFILE")
+		if dockerfile == "" {
+			dockerfile = "ee/code-runner/Dockerfile"
+		}
+		buildArgs := strings.Fields(os.Getenv("CODE_RUNNER_INT_BUILD_ARGS"))
+		for _, b := range [][]string{
+			{"--target", "test", "-t", testImage},
+			{"--target", "runtime", "-t", runtimeImage},
+		} {
+			args := append([]string{"build", "-q", "-f", repoRoot + "/" + dockerfile}, buildArgs...)
+			args = append(args, b...)
+			if out, err := docker(nil, append(args, repoRoot)...); err != nil {
+				fmt.Fprintf(os.Stderr, "build the code runner image (is Docker running?): %v\n%s\n", err, out)
+				os.Exit(1)
+			}
 		}
 	}
 	code := m.Run()
@@ -193,6 +211,14 @@ func newFixture(t *testing.T, what string) *fixture {
 	}
 }
 
+// runnerOf is runner for the given image.
+func (f *fixture) runnerOf(t *testing.T, image, name, alias string, workers int, memory, pids string) runnerContainer {
+	t.Helper()
+	r := f.startRunnerOf(t, image, name, alias, workers, memory, pids)
+	f.awaitHealthy(t, r)
+	return r
+}
+
 // runner starts a hardened runner container on the internal network under alias, with workers
 // workers and the given memory and process limits, and waits for its /healthz.
 func (f *fixture) runner(t *testing.T, name, alias string, workers int, memory, pids string) runnerContainer {
@@ -205,6 +231,12 @@ func (f *fixture) runner(t *testing.T, name, alias string, workers int, memory, 
 // startRunner starts the container without waiting for it.
 func (f *fixture) startRunner(t *testing.T, name, alias string, workers int, memory, pids string) runnerContainer {
 	t.Helper()
+	return f.startRunnerOf(t, testImage, name, alias, workers, memory, pids)
+}
+
+// startRunnerOf is startRunner for the given image.
+func (f *fixture) startRunnerOf(t *testing.T, image, name, alias string, workers int, memory, pids string) runnerContainer {
+	t.Helper()
 	full := f.name + "-" + name
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -216,7 +248,7 @@ func (f *fixture) startRunner(t *testing.T, name, alias string, workers int, mem
 	args := append(append([]string{"run", "-d", "--name", full}, f.label...), hardened...)
 	args = append(args, "--memory", memory, "--pids-limit", pids, "--stop-timeout", "140",
 		"--network", f.name, "--network-alias", alias,
-		"-e", "CODE_RUNNER_TOKEN", "-e", "CODE_RUNNER_WORKERS="+strconv.Itoa(workers), testImage)
+		"-e", "CODE_RUNNER_TOKEN", "-e", "CODE_RUNNER_WORKERS="+strconv.Itoa(workers), image)
 	// The token goes through the docker CLI's environment, not its arguments.
 	if _, err := docker([]string{"CODE_RUNNER_TOKEN=" + intToken}, args...); err != nil {
 		t.Fatal(err)

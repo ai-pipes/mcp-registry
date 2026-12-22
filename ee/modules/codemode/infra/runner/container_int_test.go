@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,19 +138,18 @@ func TestContainerProbes(t *testing.T) {
 		}
 	})
 
+	// The published target carries the issuer's keys, the test target the test pair's: a key signed
+	// with the test pair is taken by the one and refused by the other.
 	t.Run("the published target holds the production keys", func(t *testing.T) {
-		want, err := os.ReadFile(repoRoot + "/ee/code-runner/src/licence-keys.ts")
-		if err != nil {
-			t.Fatal(err)
+		prod := f.runnerOf(t, runtimeImage, "prod", "code-runner-prod", 1, "256m", "128")
+		pc := f.client(t, "http://code-runner-prod:8080", licenceKey(t))
+		_, _, err := pc.Start(ctx, startMessage("result = 1", "", nil, DefaultLimits))
+		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "status 403") {
+			t.Fatalf("%s: err = %v, want ErrUnavailable with status 403", prod.name, err)
 		}
-		for image, same := range map[string]bool{runtimeImage: true, testImage: false} {
-			got, err := docker(nil, "run", "--rm", "--entrypoint", "cat", image, "/app/src/licence-keys.ts")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (got == strings.TrimSpace(string(want))) != same {
-				t.Fatalf("%s: the keys equal the committed ones: %v, want %v", image, !same, same)
-			}
+		step, _ := run(t, "result = 1", DefaultLimits)
+		if step.Type != "done" || string(step.Result) != "1" {
+			t.Fatalf("the test target: step = %+v, want done 1", step)
 		}
 	})
 }
@@ -261,26 +259,35 @@ func TestStartsBeyondTheWorkers(t *testing.T) {
 	// Every run has ended; its host and Monty worker are gone within a second or two.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		z, err := docker(nil, "exec", r.name, "node", "-e", zombies)
+		z, err := zombies(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if z == "0" {
+		if z == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s zombie processes in the runner's container after the runs ended", z)
+			t.Fatalf("%d zombie processes in the runner's container after the runs ended", z)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 }
 
-// zombies is a Node script that prints how many processes of its container are zombies.
-const zombies = `const fs = require('fs'); let n = 0;
-for (const p of fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
-  try { if (/\) Z /.test(fs.readFileSync('/proc/' + p + '/stat', 'utf8'))) n++; } catch {}
+// zombies counts the zombie processes of the runner's container, as the host sees them: the image
+// has no ps, and none is needed.
+func zombies(r runnerContainer) (int, error) {
+	out, err := docker(nil, "top", r.name, "-eo", "pid,stat")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, line := range strings.Split(out, "\n")[1:] {
+		if fields := strings.Fields(line); len(fields) == 2 && strings.Contains(fields[1], "Z") {
+			n++
+		}
+	}
+	return n, nil
 }
-console.log(n);`
 
 func percentile(ds []time.Duration, p int) time.Duration {
 	s := slices.Clone(ds)
