@@ -8,6 +8,12 @@ const t = strings.artifactAccess;
 const a = strings.accessField;
 const label = strings.folders.audience;
 
+/**
+ * The page has read what it asked for. The guard scans every answer, so a page must not be left for
+ * another while one is still being read.
+ */
+const settled = (page: Page) => page.waitForLoadState('networkidle');
+
 /** Whether `who` can open the skill's page; hidden, it answers like one that does not exist. */
 async function skillShows(who: Page, base: string, slug: string, shown: boolean) {
   await who.goto(`${base}/skills/${slug}`);
@@ -15,6 +21,7 @@ async function skillShows(who: Page, base: string, slug: string, shown: boolean)
   const heading = who.getByRole('heading', { level: 1, name: slug });
   if (shown) {
     await expect(heading).toBeVisible();
+    await settled(who);
     return;
   }
   await expect(who.getByText(strings.artifacts.kinds.skill.notFound)).toBeVisible();
@@ -81,7 +88,8 @@ async function prepare(page: Page, names: Names, member: string) {
       const md = `---\nname: ${slug}\ndescription: a flow skill\n---\nbody\n`;
       form.append('SKILL.md', new Blob([md]), 'SKILL.md');
       const res = await fetch('/api/artifacts/skill', { method: 'POST', body: form });
-      if (!res.ok) throw new Error(`the skill: ${res.status} ${await res.text()}`);
+      const text = await res.text();
+      if (!res.ok) throw new Error(`the skill: ${res.status} ${text}`);
     },
     { slug: names.slug, folder: names.closed },
   );
@@ -131,6 +139,7 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await expect(
     memberPage.getByRole('row', { name: new RegExp(names.open) }).getByText(label.everyone),
   ).toBeVisible();
+  await settled(memberPage);
   await memberPage.goto(`${base}/skills/new`);
   await chooseFolder(memberPage, names.closed, 'restricted');
   await chooseFolder(memberPage, names.open, 'everyone');
