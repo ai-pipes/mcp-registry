@@ -314,8 +314,9 @@ type Reconciliation struct {
 
 // ReconcileTools merges an upstream tools/list snapshot into the stored tools of one server: new
 // and changed tools are upserted, vanished ones are marked removed, returned ones revived;
-// hidden and the access rule are kept. Duplicate names in incoming: the first wins.
-func ReconcileTools(server string, existing []*Tool, incoming []ToolSnapshot, now time.Time) Reconciliation {
+// hidden and the access rule are kept. A name the server never had is stored hidden when newTools
+// says so. Duplicate names in incoming: the first wins.
+func ReconcileTools(server string, newTools NewTools, existing []*Tool, incoming []ToolSnapshot, now time.Time) Reconciliation {
 	byName := make(map[string]*Tool, len(existing))
 	for _, t := range existing {
 		byName[t.Name()] = t // a later stored row wins, as with a Map built from entries
@@ -331,7 +332,7 @@ func ReconcileTools(server string, existing []*Tool, incoming []ToolSnapshot, no
 		if old != nil && !old.IsRemoved() && sameContent(old.Snapshot(), snap) {
 			continue
 		}
-		st := ToolState{ToolSnapshot: snap, Server: server, SyncedAt: now}
+		st := ToolState{ToolSnapshot: snap, Server: server, Hidden: newTools == HideNewTools, SyncedAt: now}
 		if old != nil {
 			st.Hidden, st.Access = old.Hidden(), old.Access()
 		}

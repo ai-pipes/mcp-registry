@@ -1,4 +1,4 @@
-import type { AccessInput, AdminTool } from '@mcp/contracts';
+import type { AccessInput, AdminTool, NewTools } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
@@ -25,7 +25,7 @@ const TOOLS = [
   tool('repo_secret', { hidden: true }),
 ];
 
-function mount(tools = TOOLS, access: AccessInput = { kind: 'all' }) {
+function mount(tools = TOOLS, access: AccessInput = { kind: 'all' }, newTools?: NewTools) {
   const sent: { route: string; body: unknown }[] = [];
   server.use(
     http.get('/api/groups/known', () => HttpResponse.json(['dev', 'ops'])),
@@ -36,7 +36,7 @@ function mount(tools = TOOLS, access: AccessInput = { kind: 'all' }) {
     }),
   );
   return {
-    ...renderWithApp(<ToolsTable slug="gitea" tools={tools} serverAccess={access} />),
+    ...renderWithApp(<ToolsTable slug="gitea" tools={tools} server={{ access, newTools }} />),
     sent,
   };
 }
@@ -157,5 +157,17 @@ describe('ToolsTable', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Access to 1 tool' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await dialog.findByText('unknown user 1')).toBeTruthy();
+  });
+
+  it('advises to hide new tools while a rule can be lost with a renamed tool', () => {
+    const advice = /A rule belongs to the name of a tool/;
+    const { unmount } = mount();
+    expect(screen.getByText(advice)).toBeTruthy();
+    unmount();
+    const hiding = mount(TOOLS, { kind: 'all' }, 'hide');
+    expect(screen.queryByText(advice)).toBeNull();
+    hiding.unmount();
+    mount([tool('a')]);
+    expect(screen.queryByText(advice)).toBeNull();
   });
 });

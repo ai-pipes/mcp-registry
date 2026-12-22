@@ -12,7 +12,7 @@ func toServerView(s *domain.Server, toolCount int) ServerView {
 	return ServerView{
 		Slug: s.Slug(), Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
 		SecretSet: s.SecretSet(), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(),
-		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), ProtocolVersion: s.ProtocolVersion(), ToolCount: toolCount,
+		NewTools: s.NewTools(), Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), ProtocolVersion: s.ProtocolVersion(), ToolCount: toolCount,
 	}
 }
 

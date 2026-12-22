@@ -94,7 +94,7 @@ func TestRemovedToolRefusesHiding(t *testing.T) {
 func refs(rs ...string) []string { return append([]string{}, rs...) }
 
 func TestReconcileAddsNewTools(t *testing.T) {
-	r := domain.ReconcileTools("gitea", nil, []domain.ToolSnapshot{snap("a"), snap("b")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, []domain.ToolSnapshot{snap("a"), snap("b")}, t1)
 	if names(r.Upserts) != "a,b" || !reflect.DeepEqual(r.ChangedRefs, refs("gitea.a", "gitea.b")) ||
 		!reflect.DeepEqual(r.AddedRefs, refs("gitea.a", "gitea.b")) || len(r.RemovedRefs) != 0 {
 		t.Fatalf("%+v", r)
@@ -119,14 +119,14 @@ func names(ts []*domain.Tool) string {
 }
 
 func TestReconcileLeavesUnchangedAlone(t *testing.T) {
-	r := domain.ReconcileTools("gitea", []*domain.Tool{stored("a")}, []domain.ToolSnapshot{snap("a")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("a")}, []domain.ToolSnapshot{snap("a")}, t1)
 	if len(r.Upserts) != 0 || len(r.Events) != 0 || len(r.ChangedRefs) != 0 {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestReconcileChangedKeepsHidden(t *testing.T) {
-	r := domain.ReconcileTools("gitea", []*domain.Tool{stored("a", hiddenState(true))},
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("a", hiddenState(true))},
 		[]domain.ToolSnapshot{snap("a", func(s *domain.ToolSnapshot) { s.Description = "new" })}, t1)
 	if len(r.Upserts) != 1 {
 		t.Fatalf("%+v", r)
@@ -141,7 +141,7 @@ func TestReconcileChangedKeepsHidden(t *testing.T) {
 }
 
 func TestReconcileRemovesVanishedOnce(t *testing.T) {
-	r := domain.ReconcileTools("gitea", []*domain.Tool{stored("a"), stored("b", hiddenState(true))}, []domain.ToolSnapshot{snap("a")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("a"), stored("b", hiddenState(true))}, []domain.ToolSnapshot{snap("a")}, t1)
 	if len(r.Upserts) != 1 || r.Upserts[0].Name() != "b" || r.Upserts[0].RemovedAt() == nil || !r.Upserts[0].RemovedAt().Equal(t1) {
 		t.Fatalf("%+v", r)
 	}
@@ -155,7 +155,7 @@ func TestReconcileRemovesVanishedOnce(t *testing.T) {
 		t.Fatalf("%#v", r.Events)
 	}
 	removed := func(s *domain.ToolState) { s.RemovedAt = &t0 }
-	again := domain.ReconcileTools("gitea", []*domain.Tool{stored("b", removed)}, nil, t1)
+	again := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("b", removed)}, nil, t1)
 	if len(again.Upserts) != 0 || len(again.Events) != 0 {
 		t.Fatal("already removed")
 	}
@@ -163,7 +163,7 @@ func TestReconcileRemovesVanishedOnce(t *testing.T) {
 
 func TestReconcileRevivesKeepingHidden(t *testing.T) {
 	removed := func(s *domain.ToolState) { s.RemovedAt = &t0; s.Hidden = true }
-	r := domain.ReconcileTools("gitea", []*domain.Tool{stored("a", removed)}, []domain.ToolSnapshot{snap("a")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("a", removed)}, []domain.ToolSnapshot{snap("a")}, t1)
 	if len(r.Upserts) != 1 || r.Upserts[0].RemovedAt() != nil || !r.Upserts[0].Hidden() {
 		t.Fatalf("%+v", r)
 	}
@@ -173,14 +173,14 @@ func TestReconcileRevivesKeepingHidden(t *testing.T) {
 }
 
 func TestReconcileDuplicateNamesFirstWins(t *testing.T) {
-	r := domain.ReconcileTools("gitea", nil, []domain.ToolSnapshot{snap("a"), snap("a", func(s *domain.ToolSnapshot) { s.Description = "dup" })}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, []domain.ToolSnapshot{snap("a"), snap("a", func(s *domain.ToolSnapshot) { s.Description = "dup" })}, t1)
 	if len(r.Upserts) != 1 || r.Upserts[0].Description() != "does a" {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestReconcileEventOrderAndResultOrder(t *testing.T) {
-	r := domain.ReconcileTools("gitea",
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools,
 		[]*domain.Tool{stored("old1"), stored("keep"), stored("old2")},
 		[]domain.ToolSnapshot{snap("z"), snap("keep"), snap("a")}, t1)
 	if names(r.Upserts) != "z,a,old1,old2" {
@@ -198,7 +198,7 @@ func TestReconcileDuplicateStoredNames(t *testing.T) {
 	// a Map built from entries: the later stored row wins, as in the TypeScript code
 	a1 := stored("a", func(s *domain.ToolState) { s.Description = "first" })
 	a2 := stored("a")
-	r := domain.ReconcileTools("gitea", []*domain.Tool{a1, a2}, []domain.ToolSnapshot{snap("a")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{a1, a2}, []domain.ToolSnapshot{snap("a")}, t1)
 	if len(r.Upserts) != 0 {
 		t.Fatalf("compared against the last stored row: %+v", r)
 	}
@@ -213,7 +213,7 @@ func TestReconcileSameContentIgnoresJSONFormattingAndKeyOrder(t *testing.T) {
 		s.InputSchema = json.RawMessage("{\n  \"required\": [\"x\"],\n  \"properties\": {\"y\": {\"type\": \"string\"}, \"x\": {\"minimum\": 1.0, \"type\": \"integer\"}},\n  \"type\": \"object\"\n}")
 		s.OutputSchema = json.RawMessage(`{"a":[1,2,{"c":2,"d":1}],"b":1e0}`)
 	})
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
 		t.Fatal("key order, whitespace and 1 vs 1.0 are not changes (deep-equal on parsed JSON)")
 	}
 }
@@ -246,7 +246,7 @@ func TestReconcileDetectsEveryChangedField(t *testing.T) {
 			OutputSchema: json.RawMessage(`{"type":"object"}`), Annotations: domain.ToolAnnotations{ReadOnlyHint: ptr(true)},
 		}
 		mut(&next)
-		if r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 1 {
+		if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 1 {
 			t.Errorf("%s: not detected", name)
 		}
 	}
@@ -255,7 +255,7 @@ func TestReconcileDetectsEveryChangedField(t *testing.T) {
 		Name: "a", Title: ptr("T"), Description: "does a", InputSchema: json.RawMessage(`{"type":"object"}`),
 		OutputSchema: json.RawMessage(`{"type":"object"}`), Annotations: domain.ToolAnnotations{ReadOnlyHint: ptr(true)},
 	}
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
 		t.Fatal("identical")
 	}
 }
@@ -264,7 +264,7 @@ func TestReconcileNumbersCompareAsFloat64(t *testing.T) {
 	// the TypeScript code compares JS-parsed values: these two collapse to one double
 	a := stored("a", func(s *domain.ToolState) { s.InputSchema = json.RawMessage(`{"n":9007199254740993}`) })
 	b := snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = json.RawMessage(`{"n":9007199254740992}`) })
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{a}, []domain.ToolSnapshot{b}, t1); len(r.Upserts) != 0 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{a}, []domain.ToolSnapshot{b}, t1); len(r.Upserts) != 0 {
 		t.Fatal("float64 semantics, as in the TypeScript canonical()")
 	}
 }
@@ -294,7 +294,7 @@ func TestReconcileNumbersOutOfRangeAreJavaScriptNumbers(t *testing.T) {
 	for _, c := range cases {
 		old := stored("a", func(s *domain.ToolState) { s.InputSchema = json.RawMessage(c.a) })
 		next := snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = json.RawMessage(c.b) })
-		r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1)
+		r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1)
 		if (len(r.Upserts) == 0) != c.same {
 			t.Errorf("%s vs %s: same=%v want %v", c.a, c.b, len(r.Upserts) == 0, c.same)
 		}
@@ -305,10 +305,10 @@ func TestReconcileSyntacticallyInvalidJSONComparesAsText(t *testing.T) {
 	a := stored("a", func(s *domain.ToolState) { s.InputSchema = json.RawMessage(`{"n":`) })
 	same := snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = json.RawMessage(`{"n":`) })
 	other := snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = json.RawMessage(`{"m":`) })
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{a}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{a}, []domain.ToolSnapshot{same}, t1); len(r.Upserts) != 0 {
 		t.Fatal("identical bytes")
 	}
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{a}, []domain.ToolSnapshot{other}, t1); len(r.Upserts) != 1 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{a}, []domain.ToolSnapshot{other}, t1); len(r.Upserts) != 1 {
 		t.Fatal("different bytes")
 	}
 }
@@ -318,13 +318,13 @@ func TestReconcileTitleNilAndEmptyDiffer(t *testing.T) {
 	for _, c := range []struct{ old, next *string }{{nil, ptr("")}, {ptr(""), nil}, {ptr(""), ptr("x")}} {
 		old := stored("a", func(s *domain.ToolState) { s.Title = c.old })
 		next := snap("a", func(s *domain.ToolSnapshot) { s.Title = c.next })
-		if r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 1 {
+		if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 1 {
 			t.Errorf("%v vs %v not detected", c.old, c.next)
 		}
 	}
 	old := stored("a", func(s *domain.ToolState) { s.Title = ptr("") })
 	next := snap("a", func(s *domain.ToolSnapshot) { s.Title = ptr("") })
-	if r := domain.ReconcileTools("gitea", []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 0 {
+	if r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{old}, []domain.ToolSnapshot{next}, t1); len(r.Upserts) != 0 {
 		t.Fatal("equal empty titles")
 	}
 }
@@ -369,7 +369,7 @@ func TestToolGettersReturnCopies(t *testing.T) {
 
 func TestReconcileResultDoesNotShareMemory(t *testing.T) {
 	in := snap("a")
-	r := domain.ReconcileTools("gitea", nil, []domain.ToolSnapshot{in}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, []domain.ToolSnapshot{in}, t1)
 	in.InputSchema[2] = 'X'
 	if string(r.Upserts[0].InputSchema()) != `{"type":"object"}` {
 		t.Fatal("upsert shares the incoming bytes")
@@ -379,7 +379,7 @@ func TestReconcileResultDoesNotShareMemory(t *testing.T) {
 	if r.Upserts[0].Ref() != "gitea.a" {
 		t.Fatal("ref")
 	}
-	r2 := domain.ReconcileTools("gitea", nil, []domain.ToolSnapshot{snap("a")}, t1)
+	r2 := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, []domain.ToolSnapshot{snap("a")}, t1)
 	if r2.Events[0].Payload["refs"].([]string)[0] != "gitea.a" {
 		t.Fatal("setup")
 	}
@@ -387,7 +387,7 @@ func TestReconcileResultDoesNotShareMemory(t *testing.T) {
 	if r2.Events[0].Payload["refs"].([]string)[0] != "gitea.a" {
 		t.Fatal("the event payload shares its slice with ChangedRefs")
 	}
-	removed := domain.ReconcileTools("gitea", []*domain.Tool{stored("b")}, nil, t1)
+	removed := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{stored("b")}, nil, t1)
 	removed.RemovedRefs[0] = "changed"
 	if removed.Events[0].Payload["refs"].([]string)[0] != "gitea.b" {
 		t.Fatal("the event payload shares its slice with RemovedRefs")
@@ -396,14 +396,14 @@ func TestReconcileResultDoesNotShareMemory(t *testing.T) {
 
 func TestReconcileStoredSchemasKeepRawBytes(t *testing.T) {
 	raw := json.RawMessage(`{"b":1.0,  "a":99999999999999999999}`)
-	r := domain.ReconcileTools("gitea", nil, []domain.ToolSnapshot{snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = raw })}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, []domain.ToolSnapshot{snap("a", func(s *domain.ToolSnapshot) { s.InputSchema = raw })}, t1)
 	if string(r.Upserts[0].InputSchema()) != string(raw) {
 		t.Fatalf("the upstream bytes must be kept without loss: %s", r.Upserts[0].InputSchema())
 	}
 }
 
 func TestReconcileResultIsNeverNil(t *testing.T) {
-	r := domain.ReconcileTools("gitea", nil, nil, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, nil, nil, t1)
 	if r.Upserts == nil || r.ChangedRefs == nil || r.AddedRefs == nil || r.RemovedRefs == nil || r.Events == nil {
 		t.Fatal("empty slices, not nil, so JSON and counts are stable")
 	}

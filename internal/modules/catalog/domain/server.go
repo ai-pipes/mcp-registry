@@ -15,6 +15,16 @@ const (
 	maxSecret        = 4096
 )
 
+// NewTools says what a synchronisation does with a tool name it has never seen on the server.
+type NewTools string
+
+const (
+	// ShowNewTools lets everyone the server is open to use the tool at once.
+	ShowNewTools NewTools = "show"
+	// HideNewTools stores the tool hidden, until an admin shows it.
+	HideNewTools NewTools = "hide"
+)
+
 // editable is the part of a server an admin edits; validate is the one place that checks it.
 type editable struct {
 	name        string
@@ -24,11 +34,12 @@ type editable struct {
 	access      Access
 	timeoutMs   int
 	dailyLimit  *int
+	newTools    NewTools
 }
 
 func invalidServer(message string) error { return newError(CodeInvalidServer, message) }
 
-// validate checks the fields in the order name, description, URL, timeout, daily limit, auth,
+// validate checks the fields in the order name, description, URL, timeout, daily limit, new tools, auth,
 // access and returns them normalised (name and description trimmed; the URL exactly as given).
 func validate(f editable) (editable, error) {
 	return validateFrom(f, "")
@@ -54,6 +65,13 @@ func validateFrom(f editable, storedHeader string) (editable, error) {
 	if f.dailyLimit != nil && *f.dailyLimit < 1 {
 		return editable{}, invalidServer("daily limit must be a positive integer or empty")
 	}
+	newTools := f.newTools
+	if newTools == "" {
+		newTools = ShowNewTools
+	}
+	if newTools != ShowNewTools && newTools != HideNewTools {
+		return editable{}, invalidServer("new tools must be show or hide")
+	}
 	auth, err := ParseAuthMode(f.auth)
 	if err != nil {
 		return editable{}, err
@@ -69,7 +87,7 @@ func validateFrom(f editable, storedHeader string) (editable, error) {
 	}
 	return editable{
 		name: name, description: description, url: f.url, auth: auth, access: access,
-		timeoutMs: f.timeoutMs, dailyLimit: copyInt(f.dailyLimit),
+		timeoutMs: f.timeoutMs, dailyLimit: copyInt(f.dailyLimit), newTools: newTools,
 	}, nil
 }
 
@@ -117,6 +135,7 @@ type ServerState struct {
 	Access       Access
 	TimeoutMs    int
 	DailyLimit   *int
+	NewTools     NewTools // empty: ShowNewTools
 	Status       ServerStatus
 	LastSyncAt   *time.Time
 	// LastSyncError is the text of the last failure; nil after a success.
@@ -148,7 +167,7 @@ type Server struct {
 }
 
 // NewServerParams are the values of a new server. TimeoutMs nil means the default (120 s);
-// DailyLimit nil means no limit.
+// DailyLimit nil means no limit; NewTools empty means ShowNewTools.
 type NewServerParams struct {
 	Slug        string
 	Name        string
@@ -158,6 +177,7 @@ type NewServerParams struct {
 	Access      Access
 	TimeoutMs   *int
 	DailyLimit  *int
+	NewTools    NewTools
 	Now         time.Time
 }
 
@@ -174,7 +194,7 @@ func NewServer(p NewServerParams) (*Server, error) {
 	}
 	v, err := validate(editable{
 		name: p.Name, description: p.Description, url: p.URL, auth: p.Auth, access: p.Access,
-		timeoutMs: timeout, dailyLimit: p.DailyLimit,
+		timeoutMs: timeout, dailyLimit: p.DailyLimit, newTools: p.NewTools,
 	})
 	if err != nil {
 		return nil, err
@@ -182,7 +202,7 @@ func NewServer(p NewServerParams) (*Server, error) {
 	s := &Server{
 		s: ServerState{
 			Slug: slug, Name: v.name, Description: v.description, URL: v.url, Auth: v.auth, Access: v.access,
-			TimeoutMs: v.timeoutMs, DailyLimit: v.dailyLimit, Status: StatusActive, CreatedAt: p.Now, UpdatedAt: p.Now,
+			TimeoutMs: v.timeoutMs, DailyLimit: v.dailyLimit, NewTools: v.newTools, Status: StatusActive, CreatedAt: p.Now, UpdatedAt: p.Now,
 		},
 		secretDirty: true,
 	}
@@ -253,6 +273,14 @@ func (s *Server) TimeoutMs() int { return s.s.TimeoutMs }
 
 // DailyLimit returns the server's DailyLimit.
 func (s *Server) DailyLimit() *int { return copyInt(s.s.DailyLimit) }
+
+// NewTools is what a synchronisation does with tools it has never seen.
+func (s *Server) NewTools() NewTools {
+	if s.s.NewTools == "" {
+		return ShowNewTools
+	}
+	return s.s.NewTools
+}
 
 // Status returns the server's Status.
 func (s *Server) Status() ServerStatus { return s.s.Status }
@@ -334,6 +362,7 @@ type Changes struct {
 	Access      Opt[Access]
 	TimeoutMs   Opt[int]
 	DailyLimit  Opt[*int] // Some[*int](nil) clears the limit
+	NewTools    Opt[NewTools]
 }
 
 // Update is an all-or-nothing edit of the given fields. A change of name, description or access
@@ -342,12 +371,13 @@ type Changes struct {
 func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error) {
 	current := editable{
 		name: s.s.Name, description: s.s.Description, url: s.s.URL, auth: s.s.Auth, access: s.s.Access,
-		timeoutMs: s.s.TimeoutMs, dailyLimit: s.s.DailyLimit,
+		timeoutMs: s.s.TimeoutMs, dailyLimit: s.s.DailyLimit, newTools: s.NewTools(),
 	}
 	v, err := validateFrom(editable{
 		name: c.Name.or(current.name), description: c.Description.or(current.description), url: c.URL.or(current.url),
 		auth: c.Auth.or(current.auth), access: c.Access.or(current.access),
 		timeoutMs: c.TimeoutMs.or(current.timeoutMs), dailyLimit: c.DailyLimit.or(current.dailyLimit),
+		newTools: c.NewTools.or(current.newTools),
 	}, current.auth.Header)
 	if err != nil {
 		return false, err
@@ -363,7 +393,7 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 		s.protocolCleared = true
 	}
 	s.s.Name, s.s.Description, s.s.URL, s.s.Auth, s.s.Access = v.name, v.description, v.url, v.auth, v.access
-	s.s.TimeoutMs, s.s.DailyLimit, s.s.UpdatedAt = v.timeoutMs, v.dailyLimit, now
+	s.s.TimeoutMs, s.s.DailyLimit, s.s.NewTools, s.s.UpdatedAt = v.timeoutMs, v.dailyLimit, v.newTools, now
 	if secretCleared {
 		s.s.SealedSecret = kernel.SecretBytes{}
 		s.secretDirty = true

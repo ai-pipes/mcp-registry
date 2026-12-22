@@ -196,3 +196,38 @@ func TestTheStatementsOf30RunOnThisSchema(t *testing.T) {
 		t.Fatalf("the closed tool as 3.0 reads it: %v", err)
 	}
 }
+
+func TestNewToolsIsStoredAndReadUnderTheServerLock(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	create(t, r, newServer(t, "gitea"))
+	s := must(r.Servers.FindBySlug(ctx, "gitea"))
+	if s.NewTools() != domain.ShowNewTools {
+		t.Fatalf("default %q", s.NewTools())
+	}
+	_, err := s.Update(domain.Changes{NewTools: domain.Some(domain.HideNewTools)}, t1)
+	mustOK(t, err)
+	mustOK(t, r.Servers.Save(ctx, s, kernel.Effects{}))
+	if list := must(r.Servers.List(ctx)); list[0].Server.NewTools() != domain.HideNewTools {
+		t.Fatalf("listed %q", list[0].Server.NewTools())
+	}
+	exec(t, pool, `update catalog.servers set new_tools = 'show'`)
+
+	// An edit that is not committed yet: the synchronisation waits and then follows it.
+	other, err := pool.Begin(ctx)
+	mustOK(t, err)
+	defer func() { _ = other.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = other.Exec(ctx, `update catalog.servers set new_tools = 'hide' where slug = 'gitea'`)
+	mustOK(t, err)
+	result := make(chan error, 1)
+	go func() {
+		_, err := r.Tools.ApplySnapshot(ctx, "gitea", []domain.ToolSnapshot{snap("x")}, t1)
+		result <- err
+	}()
+	eventually(t, "the snapshot to block on the server row", func() bool { return blockedBackends(pool) >= 1 })
+	mustOK(t, other.Commit(ctx))
+	mustOK(t, <-result)
+	if !mustTool(t, r, "gitea", "x").Hidden() {
+		t.Fatal("a new tool is visible although the setting was changed first")
+	}
+}

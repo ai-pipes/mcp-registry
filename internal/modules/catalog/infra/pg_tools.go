@@ -138,14 +138,15 @@ func (r *pgTools) ListRules(ctx context.Context) ([]app.ToolRule, error) {
 }
 
 // lockServer takes the server's row lock first in every transaction that writes several tools of a
-// server, so two of them never wait for each other's tools.
-func lockServer(ctx context.Context, tx pgx.Tx, server string) error {
-	var locked string
-	err := tx.QueryRow(ctx, `select slug from catalog.servers where slug = $1 for update`, server).Scan(&locked)
+// server, so two of them never wait for each other's tools. It returns the server's new_tools as of
+// the lock: an edit of the setting is committed before it or waits.
+func lockServer(ctx context.Context, tx pgx.Tx, server string) (domain.NewTools, error) {
+	var newTools string
+	err := tx.QueryRow(ctx, `select new_tools from catalog.servers where slug = $1 for update`, server).Scan(&newTools)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domainErr(domain.CodeNotFound, "server %q not found", server)
+		return "", domainErr(domain.CodeNotFound, "server %q not found", server)
 	}
-	return err
+	return domain.NewTools(newTools), err
 }
 
 // editRow is one element of the jsonb batch of EditTools. A nil Access becomes SQL NULL.
@@ -158,7 +159,7 @@ type editRow struct {
 // EditTools locks the tool rows too: Save writes a hidden flag without the server's lock.
 func (r *pgTools) EditTools(ctx context.Context, server string, names []string, edit func([]*domain.Tool) ([]*domain.Tool, kernel.Effects, error)) error {
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockServer(ctx, tx, server); err != nil {
+		if _, err := lockServer(ctx, tx, server); err != nil {
 			return err
 		}
 		stored, err := listTools(ctx, tx, `select `+toolColumns+` from catalog.tools
@@ -223,20 +224,21 @@ type upsertRow struct {
 
 // ApplySnapshot, in ONE transaction: locks the server row (this serialises concurrent
 // synchronisations of one server and fails early for an unknown one), reads its tools,
-// reconciles them with the snapshot, upserts the result without touching hidden or access, and appends the
-// events. The stored tools are read in name order (the TypeScript query has no ORDER BY, so its
-// order is the heap's; the domain's "newly removed in stored order" is then deterministic here).
+// reconciles them with the snapshot, upserts the result without touching the hidden flag or the rule
+// of a stored tool, and appends the events. The stored tools are read in name order (the TypeScript
+// query has no ORDER BY, so its order is the heap's; the domain's "newly removed in stored order" is then deterministic here).
 func (r *pgTools) ApplySnapshot(ctx context.Context, server string, snapshot []domain.ToolSnapshot, now time.Time) (app.SnapshotResult, error) {
 	var res app.SnapshotResult
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockServer(ctx, tx, server); err != nil {
+		newTools, err := lockServer(ctx, tx, server)
+		if err != nil {
 			return err
 		}
 		existing, err := listTools(ctx, tx, `select `+toolColumns+` from catalog.tools where server = $1 order by name`, server)
 		if err != nil {
 			return err
 		}
-		rec := domain.ReconcileTools(server, existing, snapshot, now)
+		rec := domain.ReconcileTools(server, newTools, existing, snapshot, now)
 		if len(rec.Upserts) > 0 {
 			batch := make([]upsertRow, len(rec.Upserts))
 			for i, t := range rec.Upserts {

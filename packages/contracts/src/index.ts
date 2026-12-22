@@ -33,6 +33,7 @@ export {
   AccessInput,
   AuthInput,
   CreateServerRequest,
+  NewTools,
   OAuthConfig,
   ServerInput,
   ServerList,

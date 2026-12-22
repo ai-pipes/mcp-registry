@@ -88,7 +88,7 @@ type fakeServers struct {
 func state(s *domain.Server, version int64) domain.ServerState {
 	return domain.ServerState{
 		Slug: s.Slug(), Version: version, Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
-		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(),
+		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(), NewTools: s.NewTools(),
 		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(), ProtocolVersion: s.ProtocolVersion(),
 		ToolsListChanged: boolPtr(s.ToolsListChanged()), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
 	}
@@ -247,6 +247,8 @@ type fakeTools struct {
 	outbox *[]kernel.Event
 	audit  *fakeAudit
 	exists func(slug string) bool
+	// newTools is the setting of a stored server.
+	newTools func(slug string) domain.NewTools
 
 	mu     sync.Mutex
 	rows   map[string]domain.ToolState
@@ -376,7 +378,7 @@ func (r *fakeTools) ApplySnapshot(ctx context.Context, server string, snaps []do
 	if r.exists != nil && !r.exists(server) {
 		return app.SnapshotResult{}, kernel.NewDomainError(domain.CodeNotFound, `server "`+server+`" not found`)
 	}
-	rec := domain.ReconcileTools(server, r.list(server), snaps, now)
+	rec := domain.ReconcileTools(server, r.newTools(server), r.list(server), snaps, now)
 	r.j.add("tools.apply:" + server)
 	for _, t := range rec.Upserts {
 		r.rows[toolKey(t.Server(), t.Name())] = toolState(t)
@@ -517,6 +519,11 @@ func newHarness() *harness {
 		defer servers.mu.Unlock()
 		_, ok := servers.rows[slug]
 		return ok
+	}
+	tools.newTools = func(slug string) domain.NewTools {
+		servers.mu.Lock()
+		defer servers.mu.Unlock()
+		return servers.rows[slug].NewTools
 	}
 	clk := &clock{t: t0}
 	people := &fakePeople{known: map[string]bool{}}

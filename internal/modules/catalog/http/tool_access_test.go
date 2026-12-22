@@ -96,3 +96,25 @@ func TestToolAccessNamesAnUnknownPerson(t *testing.T) {
 	wantReply(t, e.admin("PUT", "/api/servers/gitea/tools/access", `{"tools":["a"],"access":{"kind":"groups","groups":[],"users":["`+id+`"]}}`),
 		422, errBody(domain.CodeInvalidAccess, "unknown user "+id))
 }
+
+func TestNewToolsOverREST(t *testing.T) {
+	e := newEnv(t)
+	const fields = `"name":"Gitea","description":"","url":"https://x.example","auth":{"kind":"none"},"access":{"kind":"all"}`
+	view := func(r reply, status int, want string) {
+		t.Helper()
+		if r.Status != status || !strings.Contains(r.Body, `"newTools":"`+want+`"`) {
+			t.Fatalf("%d %s, want %s", r.Status, r.Body, want)
+		}
+	}
+	view(e.admin("POST", "/api/servers", `{"slug":"plain",`+fields+`}`), 201, "show")
+	view(e.admin("POST", "/api/servers", `{"slug":"gitea","newTools":"hide",`+fields+`}`), 201, "hide")
+	view(e.admin("PUT", "/api/servers/gitea", `{`+fields+`}`), 200, "hide")
+	view(e.admin("PUT", "/api/servers/gitea", `{"newTools":"show",`+fields+`}`), 200, "show")
+	for value, msg := range map[string]string{
+		`"ask"`: "newTools: must be one of show, hide",
+		`""`:    "newTools: must be one of show, hide",
+		`null`:  "newTools: expected a string",
+	} {
+		wantReply(t, e.admin("PUT", "/api/servers/gitea", `{"newTools":`+value+`,`+fields+`}`), 422, errBody("invalid_request", msg))
+	}
+}

@@ -59,7 +59,7 @@ type fakeServers struct {
 func stateOf(s *domain.Server, version int64) domain.ServerState {
 	return domain.ServerState{
 		Slug: s.Slug(), Version: version, Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
-		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(),
+		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(), NewTools: s.NewTools(),
 		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(),
 		CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
 	}
@@ -288,7 +288,7 @@ func (r *fakeTools) ApplySnapshot(_ context.Context, server string, snaps []doma
 	if r.exists != nil && !r.exists(server) {
 		return app.SnapshotResult{}, kernel.NewDomainError(domain.CodeNotFound, `server "`+server+`" not found`)
 	}
-	rec := domain.ReconcileTools(server, r.list(server), snaps, now)
+	rec := domain.ReconcileTools(server, domain.ShowNewTools, r.list(server), snaps, now)
 	for _, t := range rec.Upserts {
 		r.rows[toolKey(t.Server(), t.Name())] = toolStateOf(t)
 	}

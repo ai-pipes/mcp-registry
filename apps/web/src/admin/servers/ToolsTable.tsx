@@ -1,4 +1,4 @@
-import type { AccessInput, AdminTool } from '@mcp/contracts';
+import type { AccessInput, AdminTool, ServerView } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlertIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -87,11 +87,11 @@ function RuleSummary({ access }: { access: AdminTool['access'] }) {
 export function ToolsTable({
   slug,
   tools,
-  serverAccess,
+  server,
 }: {
   slug: string;
   tools: AdminTool[];
-  serverAccess: AccessInput;
+  server: Pick<ServerView, 'access' | 'newTools'>;
 }) {
   const change = useChangeTools(slug);
   const [query, setQuery] = useState('');
@@ -122,6 +122,11 @@ export function ToolsTable({
         >
           <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
           {t.flagged(flagged)}
+        </p>
+      )}
+      {server.newTools !== 'hide' && tools.some((tool) => tool.access !== undefined) && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t.newToolsAdvice}
         </p>
       )}
       {change.isError && editing === null && <ErrorAlert error={change.error} />}
@@ -251,7 +256,7 @@ export function ToolsTable({
       {editing !== null && (
         <ToolAccessDialog
           tools={editing}
-          serverAccess={serverAccess}
+          serverAccess={server.access}
           onSave={(access) =>
             change.mutateAsync({ names: namesOf(editing), route: 'access', body: { access } })
           }

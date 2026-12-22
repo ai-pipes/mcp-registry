@@ -178,6 +178,7 @@ type ServerView struct {
 	Access        domain.Access
 	TimeoutMs     int
 	DailyLimit    *int
+	NewTools      domain.NewTools
 	Status        domain.ServerStatus
 	LastSyncAt    *time.Time
 	LastSyncError *string

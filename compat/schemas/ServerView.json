@@ -226,6 +226,13 @@
     "name": {
       "type": "string"
     },
+    "newTools": {
+      "enum": [
+        "show",
+        "hide"
+      ],
+      "type": "string"
+    },
     "protocolVersion": {
       "type": "string"
     },

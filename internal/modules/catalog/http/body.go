@@ -401,13 +401,20 @@ func (s *shape) fields(root *node) app.ServerFields {
 			f.DailyLimit = &v
 		}
 	}
+	if n := root.member("newTools"); n != nil {
+		// Any other string is refused by the use case.
+		if v, ok := s.text(n, "newTools"); ok {
+			newTools := domain.NewTools(v)
+			f.NewTools = &newTools
+		}
+	}
 	return f
 }
 
 // Where a path stands in the schema, for ordering issues the way zod reports them (object
 // members in schema order, array elements before the array's own check).
 var (
-	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "slug", "secret"}
+	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "slug", "secret"}
 	authOrder   = []string{"kind", "oauth", "header", "template"}
 	oauthOrder  = []string{"authorizeUrl", "tokenUrl", "revokeUrl", "clientId", "scopes", "extraAuthorizeParams"}
 	accessOrder = []string{"kind", "groups", "users"}

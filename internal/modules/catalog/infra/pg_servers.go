@@ -35,17 +35,17 @@ func domainErr(code, format string, args ...any) error {
 }
 
 const serverColumns = `slug, name, description, url, auth, secret, version, access, timeout_ms,
-  daily_limit, status, last_sync_at, last_sync_error, sync_user_id::text, protocol_version, tools_list_changed, created_at, updated_at`
+  daily_limit, new_tools, status, last_sync_at, last_sync_error, sync_user_id::text, protocol_version, tools_list_changed, created_at, updated_at`
 
 func scanServer(row pgx.Row, extra ...any) (*domain.Server, error) {
 	var st domain.ServerState
 	var auth, access, sealed []byte
-	var status string
+	var newTools, status string
 	var created, updated time.Time
 	var last *time.Time
 	dest := append([]any{
 		&st.Slug, &st.Name, &st.Description, &st.URL, &auth, &sealed, &st.Version, &access, &st.TimeoutMs,
-		&st.DailyLimit, &status, &last, &st.LastSyncError, &st.SyncUserID, &st.ProtocolVersion, &st.ToolsListChanged, &created, &updated,
+		&st.DailyLimit, &newTools, &status, &last, &st.LastSyncError, &st.SyncUserID, &st.ProtocolVersion, &st.ToolsListChanged, &created, &updated,
 	}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -58,6 +58,7 @@ func scanServer(row pgx.Row, extra ...any) (*domain.Server, error) {
 		return nil, fmt.Errorf("catalog server %q: %w", st.Slug, err)
 	}
 	st.SealedSecret = domain.SealedSecretOf(sealed)
+	st.NewTools = domain.NewTools(newTools)
 	st.Status = domain.ServerStatus(status)
 	st.LastSyncAt = utcPtr(last)
 	st.CreatedAt, st.UpdatedAt = created.UTC(), updated.UTC()
@@ -74,7 +75,7 @@ func (r *pgServers) FindBySlug(ctx context.Context, slug string) (*domain.Server
 
 func (r *pgServers) List(ctx context.Context) ([]app.ServerListing, error) {
 	rows, err := r.pool.Query(ctx, `select s.slug, s.name, s.description, s.url, s.auth, s.secret, s.version, s.access, s.timeout_ms,
-        s.daily_limit, s.status, s.last_sync_at, s.last_sync_error, s.sync_user_id::text, s.protocol_version, s.tools_list_changed, s.created_at, s.updated_at,
+        s.daily_limit, s.new_tools, s.status, s.last_sync_at, s.last_sync_error, s.sync_user_id::text, s.protocol_version, s.tools_list_changed, s.created_at, s.updated_at,
         count(t.name)::int as tool_count
       from catalog.servers s
       left join catalog.tools t on t.server = s.slug and not t.hidden and t.removed_at is null
@@ -108,11 +109,11 @@ func (r *pgServers) Create(ctx context.Context, s *domain.Server, eff kernel.Eff
 	}
 	err = db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `insert into catalog.servers (slug, name, description, url, auth, secret, access,
-            timeout_ms, daily_limit, status, last_sync_at, last_sync_error, sync_user_id, created_at, updated_at)
-          values ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9, $10, $11, $12, $13::uuid, $14, $15)`,
+            timeout_ms, daily_limit, status, last_sync_at, last_sync_error, sync_user_id, created_at, updated_at, new_tools)
+          values ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9, $10, $11, $12, $13::uuid, $14, $15, $16)`,
 			s.Slug(), s.Name(), s.Description(), s.URL(), string(auth), s.SealedSecret(), string(access),
 			s.TimeoutMs(), s.DailyLimit(), string(s.Status()), usPtr(s.LastSyncAt()), s.LastSyncError(), s.SyncUserID(),
-			us(s.CreatedAt()), us(s.UpdatedAt())); err != nil {
+			us(s.CreatedAt()), us(s.UpdatedAt()), string(s.NewTools())); err != nil {
 			return err
 		}
 		return r.appendEffects(ctx, tx, eff)
@@ -163,10 +164,10 @@ func (r *pgServers) Save(ctx context.Context, s *domain.Server, eff kernel.Effec
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `update catalog.servers set
           name = $2, description = $3, url = $4, auth = $5::text::jsonb, access = $6::text::jsonb, timeout_ms = $7,
-          daily_limit = $8, status = $9, updated_at = $10, version = version + 1
+          daily_limit = $8, status = $9, updated_at = $10, new_tools = $12, version = version + 1
         where slug = $1 and version = $11`,
 			s.Slug(), s.Name(), s.Description(), s.URL(), string(auth), string(access), s.TimeoutMs(),
-			s.DailyLimit(), string(s.Status()), us(s.UpdatedAt()), s.Version())
+			s.DailyLimit(), string(s.Status()), us(s.UpdatedAt()), s.Version(), string(s.NewTools()))
 		if err != nil {
 			return err
 		}

@@ -121,7 +121,8 @@ func GetServerForUpstream(ctx context.Context, deps Deps, slug string) (*ServerC
 }
 
 // ListCatalogFor is what a person may browse: the active servers they can use and those servers'
-// tools they may use (not hidden, not removed, not closed by their own rule), by slug and tool name. No URL, no auth config.
+// tools they may use (not hidden, not removed, not closed by their own rule), by slug and tool name.
+// No URL, no auth config.
 func ListCatalogFor(ctx context.Context, deps Deps, p Principal) ([]CatalogEntry, error) {
 	listing, err := deps.Servers.List(ctx)
 	if err != nil {

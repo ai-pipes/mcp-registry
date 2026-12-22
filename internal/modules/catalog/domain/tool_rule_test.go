@@ -92,7 +92,7 @@ func TestReconcileKeepsTheRule(t *testing.T) {
 	tool := stored("a", ruled(&rule))
 	step := func(name string, snaps ...domain.ToolSnapshot) {
 		t.Helper()
-		r := domain.ReconcileTools("gitea", []*domain.Tool{tool}, snaps, t1)
+		r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{tool}, snaps, t1)
 		if len(r.Upserts) != 1 || r.Upserts[0].Access() == nil || !r.Upserts[0].Access().Equal(rule) {
 			t.Fatalf("%s: %+v", name, r.Upserts)
 		}
@@ -101,7 +101,7 @@ func TestReconcileKeepsTheRule(t *testing.T) {
 	step("changed", snap("a", func(s *domain.ToolSnapshot) { s.Description = "other" }))
 	step("removed")
 	step("returned", snap("a"))
-	r := domain.ReconcileTools("gitea", []*domain.Tool{tool}, []domain.ToolSnapshot{snap("a2")}, t1)
+	r := domain.ReconcileTools("gitea", domain.ShowNewTools, []*domain.Tool{tool}, []domain.ToolSnapshot{snap("a2")}, t1)
 	for _, u := range r.Upserts {
 		if u.Name() == "a2" && u.Access() != nil {
 			t.Fatal("a renamed tool is a new one: it has no rule")

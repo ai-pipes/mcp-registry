@@ -25,6 +25,7 @@ type serverDTO struct {
 	Access        accessDTO `json:"access"`
 	TimeoutMs     int       `json:"timeoutMs"`
 	DailyLimit    *int      `json:"dailyLimit"`
+	NewTools      string    `json:"newTools"`
 	Status        string    `json:"status"`
 	LastSyncAt    *string   `json:"lastSyncAt"`
 	LastSyncError *string   `json:"lastSyncError"`
@@ -109,7 +110,7 @@ func toAccessDTO(a domain.Access) accessDTO {
 func toServerDTO(v app.ServerView) serverDTO {
 	d := serverDTO{
 		Slug: v.Slug, Name: v.Name, Description: v.Description, URL: v.URL, Auth: toAuthDTO(v.Auth),
-		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit,
+		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit, NewTools: string(v.NewTools),
 		Status: string(v.Status), LastSyncError: v.LastSyncError, ToolCount: v.ToolCount,
 	}
 	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {

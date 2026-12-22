@@ -39,6 +39,8 @@ export interface FormState {
   users: string[];
   timeoutMs: string;
   dailyLimit: string;
+  /** Keep a tool the server adds later hidden until an admin shows it. */
+  hideNewTools: boolean;
 }
 
 export type FieldName =
@@ -115,6 +117,7 @@ export function initialState(server?: ServerView): FormState {
     users: access.users,
     timeoutMs: String(server?.timeoutMs ?? 120_000),
     dailyLimit: server?.dailyLimit === null || !server ? '' : String(server.dailyLimit),
+    hideNewTools: server?.newTools === 'hide',
   };
 }
 
@@ -209,6 +212,7 @@ export function build(f: FormState, mode: 'create' | 'edit'): Built {
     access: accessInputOf(accessOf(f)),
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
+    newTools: f.hideNewTools ? 'hide' : 'show',
   };
   const secret = f.secret === '' ? undefined : f.secret;
   const schema = mode === 'create' ? CreateServerRequest : UpdateServerRequest;

@@ -80,7 +80,8 @@ func New(d Deps) *Service {
 }
 
 // SearchTools ranks the tools of the filter's servers for a query (full text and vector, fused). The
-// caller decides which servers the person may use and which of their tools not; no server means no hits. A hit's ref is
+// caller decides which servers the person may use and which of their tools not; no server means no
+// hits. A hit's ref is
 // not checked against the catalog here.
 func (s *Service) SearchTools(ctx context.Context, query string, limit int, f ToolFilter) ([]ToolHit, error) {
 	return app.SearchTools(ctx, s.d, query, limit, f)

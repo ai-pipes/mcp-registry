@@ -635,6 +635,8 @@ export const strings = {
     accessOutside: (groups: string[]) =>
       `The server is not open to ${groups.join(', ')}. Its access is not widened here: people of ${plural(groups.length, { one: 'this group', other: 'these groups' })} get the tools only if something else opens the server to them.`,
     accessSaved: 'Tool access updated',
+    newToolsAdvice:
+      'A rule belongs to the name of a tool. If the server renames the tool, the new name has no rule and everyone the server is open to can use it. To prevent that, turn on "Hide new tools" in the settings.',
     flagged: (n: number) =>
       `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
@@ -681,6 +683,10 @@ export const strings = {
     timeoutMs: 'Call timeout, ms',
     dailyLimit: 'Daily call limit per person',
     dailyLimitHint: 'Empty means no limit.',
+    newTools: 'Hide new tools',
+    newToolsHint: 'A tool the server adds later stays hidden until you show it.',
+    newToolsHintCreate:
+      'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     invalidNumber: 'Enter a whole number',
     errorTitle: 'Could not save the server',
     required: 'Required field',
