@@ -119,6 +119,8 @@ For all modes except `none` you set a header name and a template containing `{se
 
 **Order matters:** add the server, then connect your own account in **Connections**, then press **Sync**. For `oauth_user` and `pat_user` servers the first sync right after creation reports that an admin connection is needed; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press Sync once.
 
+An OAuth provider may be on any site. Register the callback URL the server form shows, `https://<host>/api/connections/callback` (the origin of `PUBLIC_URL`), as the redirect URI of an OAuth application there; the gateway authenticates at the token endpoint with the client ID and secret in HTTP Basic.
+
 ### Gitea (`oauth_user`)
 
 1. Run `gitea-mcp` in HTTP mode, with no global token (each request carries the person's token), reachable from the gateway and not published:
@@ -163,6 +165,26 @@ YouTrack has a built-in MCP endpoint at `/mcp`. OAuth goes through Hub (built in
    | Scopes                     | the YouTrack service ID from step 2                                                                                   |
    | Extra authorize parameters | `access_type=offline` (**required**: without it Hub issues no refresh token and the connection expires after an hour) |
    | Header / template          | `Authorization` / `Bearer {secret}`                                                                                   |
+
+### GitHub (`oauth_user`)
+
+GitHub hosts an MCP server at `https://api.githubcopilot.com/mcp/` that accepts the token of a GitHub App or OAuth App.
+
+1. GitHub -> Settings -> Developer settings -> OAuth Apps -> New OAuth App: authorization callback URL `https://<host>/api/connections/callback`. Save the client ID and generate a client secret. An organization may have to approve the app before it reaches the organization's repositories.
+2. Add the server:
+
+   | Field             | Value                                                                            |
+   | ----------------- | -------------------------------------------------------------------------------- |
+   | URL               | `https://api.githubcopilot.com/mcp/`                                             |
+   | Auth mode         | `oauth_user`                                                                     |
+   | Authorize URL     | `https://github.com/login/oauth/authorize`                                       |
+   | Token URL         | `https://github.com/login/oauth/access_token`                                    |
+   | Revoke URL        | empty (GitHub has no RFC 7009 endpoint; people revoke the app in their settings) |
+   | Client ID, secret | from step 1                                                                      |
+   | Scopes            | what your people need, e.g. `repo read:org` (a GitHub App ignores them)          |
+   | Header / template | `Authorization` / `Bearer {secret}`                                              |
+
+A token that expires comes with a refresh token and is renewed; when GitHub refuses the refresh token, the connection becomes "expired" and the person connects again.
 
 ### A server with a shared key (`shared_secret`)
 

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Changed
+
+- **People can connect an upstream account whose OAuth provider is on any site**, GitHub for example, not only on the gateway's own registrable domain. A browser coming back from another site does not send the `SameSite=Strict` session cookie, which ended in `error=unauthenticated`; the callback now answers such a request once with a page of the gateway that opens the callback again, and that request carries the session. The cookie stays `SameSite=Strict`, there is no new cookie and nothing to configure. Service accounts connected by an admin work the same way.
+- The server form shows the callback URL to register at the OAuth provider, with a copy button; CONFIGURATION.md has a recipe for GitHub.
+
+### Fixed
+
+- A token endpoint that refuses with HTTP 200 and an `error` in the body, as GitHub does, is understood as a refusal. A refused refresh token (`invalid_grant`, or GitHub's `bad_refresh_token`) now expires the connection, so the person is asked to connect again; before, every call answered "unavailable".
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed
