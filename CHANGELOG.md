@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Upgrade notes
+
+1. **The migration `0030_tool_access.sql` ends the cheap rollback.** It adds the columns `access` of `catalog.tools` and `new_tools` of `catalog.servers`; once this version has started on a database, 3.0.x refuses it. Take a dump before upgrading and restore it to go back.
+2. **With several replicas, set the first access rule of a tool after every replica runs this version.** A 3.0.x replica keeps working on the new schema but does not know the rules: it shows and calls a restricted tool like any other, and stores new tools as visible on a server that hides them (UPGRADING.md, "Upgrading").
+
+### Added
+
+- **Access rules of single tools.** An administrator narrows tools of a server to groups and people. To anyone else, administrators excepted, the tool is missing: in the catalog, the tool counts, `search_tools`, `describe_tool`, `call_tool`, input rounds and tasks. A rule never opens a server and belongs to the tool's name: a tool the upstream renames has no rule. Without rules nothing changes. See CONFIGURATION.md, "Adding upstream servers". Audited as `tool.access`.
+- **Editing many tools at once.** The tool list of a server has a search, filters (with their own access, hidden, claimed read-only, claimed destructive, without either claim) and a selection to restrict, hide or show; badges show what the server claims about a tool.
+- **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed
