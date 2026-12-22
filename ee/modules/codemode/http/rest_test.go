@@ -213,6 +213,10 @@ func TestStubsArePlainText(t *testing.T) {
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("%d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
 	}
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		w.Header().Get("Content-Security-Policy") != "sandbox; default-src 'none'; frame-ancestors 'none'" {
+		t.Errorf("headers %v", w.Header())
+	}
 	if !strings.Contains(w.Body.String(), "git_list_repos") {
 		t.Errorf("stubs: %s", w.Body)
 	}

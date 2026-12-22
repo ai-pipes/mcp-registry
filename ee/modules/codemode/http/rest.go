@@ -223,13 +223,15 @@ func (h *rest) stubs(w http.ResponseWriter, r *http.Request, p identity.Principa
 		httpx.WriteDomainError(w, r, err)
 		return
 	}
-	// Plain text, never sniffed into markup (set here too, not only by SecurityHeaders): the stubs
-	// quote the server's tool names and schemas.
+	// Set here too, not only by SecurityHeaders: the stubs quote the server's tool names and
+	// schemas and must never be sniffed into markup, and should a browser render them anyway, they
+	// run sandboxed with nothing allowed and may not be framed.
 	hd := w.Header()
 	hd.Set("Content-Type", "text/plain; charset=utf-8")
 	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
 	w.WriteHeader(http.StatusOK)
-	_, _ = bytes.NewBufferString(text).WriteTo(w)
+	_, _ = w.Write([]byte(text)) //nolint:gosec // G705: generated stubs served as text/plain with nosniff and a sandbox CSP; never as HTML
 }
 
 // enableRequest is EnableTool of design 11.
