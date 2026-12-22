@@ -185,6 +185,9 @@ async fn connection(
         });
     let http = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
+        // hyper's own header timer (30 s by default) also runs while a kept-alive connection is
+        // idle, and would close it at the gateway's own idle timeout: the watchdog keeps time.
+        .header_read_timeout(None)
         .keep_alive(true)
         .serve_connection(io, service);
     tokio::pin!(http);

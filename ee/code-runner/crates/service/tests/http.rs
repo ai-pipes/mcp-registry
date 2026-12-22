@@ -611,3 +611,40 @@ async fn the_defaults_are_the_typescript_runners() {
     let s = code_runner::drain::Stopping::default();
     assert_eq!(s.drain, Duration::from_secs(130));
 }
+
+// hyper starts its own header timer, 30 s by default, on every idle kept-alive connection: that
+// is the gateway's idle timeout, the race the runner's 65 s avoids. The clock is tokio's, paused,
+// and moved only by `advance`: a task that always yields keeps the runtime from moving it on its
+// own while sockets are waited on. No run processes are needed.
+#[tokio::test(start_paused = true)]
+async fn an_idle_connection_outlives_hypers_own_header_timer() {
+    let busy = tokio::spawn(async {
+        loop {
+            tokio::task::yield_now().await;
+        }
+    });
+    let r = runner_with(|o| o.run_bin = "/nonexistent/code-runner-run".into()).await;
+    let mut s = TcpStream::connect(r.addr()).await.expect("connect");
+    let get = b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n";
+    for n in 0..3 {
+        s.write_all(get).await.expect("write");
+        let mut buf = vec![0u8; 4096];
+        let got = s.read(&mut buf).await.expect("read");
+        assert!(
+            buf[..got].starts_with(b"HTTP/1.1 200"),
+            "request {n}: {:?}",
+            String::from_utf8_lossy(&buf[..got])
+        );
+        // Past hyper's 30 s, short of the runner's 65 s.
+        tokio::time::advance(Duration::from_secs(40)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    }
+    // And the runner's own keep-alive still closes it.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let mut buf = [0u8; 16];
+    assert_eq!(s.read(&mut buf).await.expect("read"), 0);
+    busy.abort();
+    r.stop().await;
+}
