@@ -268,6 +268,13 @@ func responseClasses() []answerCase {
 		{"200 empty refresh_token", jsonAt(200, j, `{"access_token":"a","token_type":"bearer","refresh_token":""}`), "none"},
 		{"200 numeric refresh_token", jsonAt(200, j, `{"access_token":"a","token_type":"bearer","refresh_token":1}`), "none"},
 		{"200 numeric scope", jsonAt(200, j, `{"access_token":"a","token_type":"bearer","scope":1}`), "none"},
+		// GitHub refuses with HTTP 200.
+		{"200 with an error and no token", jsonAt(200, j, `{"error":"bad_refresh_token","error_description":"gone"}`), "HTTP 200 bad_refresh_token"},
+		{"200 with an error in any content type", jsonAt(200, "text/plain", `{"error":"invalid_grant"}`), "HTTP 200 invalid_grant"},
+		{"200 with an error next to a token", jsonAt(200, j, `{"error":"x","access_token":"a","token_type":"bearer"}`), "ok"},
+		{"200 with an error next to an unusable token", jsonAt(200, j, `{"error":"invalid_grant","access_token":5}`), "none"},
+		{"200 empty error", jsonAt(200, j, `{"error":""}`), "none"},
+		{"200 numeric error", jsonAt(200, j, `{"error":7}`), "none"},
 		{"200 array body", jsonAt(200, j, `[]`), "none"},
 		{"200 null body", jsonAt(200, j, `null`), "none"},
 		{"200 empty body", jsonAt(200, j, ``), "none"},

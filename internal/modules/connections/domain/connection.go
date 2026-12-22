@@ -83,7 +83,8 @@ type RefreshFailure struct {
 }
 
 // IsRefreshRejected reports whether a failed refresh means the person's grant is gone: the token
-// endpoint answered with an OAuth error (invalid_grant, or HTTP 400/401). No answer, a timeout, a
+// endpoint answered with an OAuth error (invalid_grant, GitHub's bad_refresh_token for the same,
+// which it sends with HTTP 200, or HTTP 400/401). No answer, a timeout, a
 // network error or another 5xx says nothing about the grant. The gateway's own client credentials
 // failing (invalid_client, or unauthorized_client with 401) is the admin's to fix and is not a
 // refusal of the grant either; unauthorized_client with 400 (Gitea's unparseable refresh token) is.
@@ -97,7 +98,7 @@ func IsRefreshRejected(f *RefreshFailure) bool {
 	if f.Error == "unauthorized_client" && f.Status == 401 {
 		return false
 	}
-	return f.Error == "invalid_grant" || f.Status == 400 || f.Status == 401
+	return f.Error == "invalid_grant" || f.Error == "bad_refresh_token" || f.Status == 400 || f.Status == 401
 }
 
 // SealedTokens are token material sealed outside the domain. A Refresh of length zero means none;
