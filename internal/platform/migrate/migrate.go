@@ -4,6 +4,7 @@ package migrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -13,12 +14,26 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // lockKey is the advisory lock key the TypeScript server uses too, so two servers of different
 // versions on one database still take turns.
 const lockKey = 727002
+
+// A file that waits longer than lockTimeout for one of its table locks gives up and is run again, up
+// to lockAttempts times, lockPause longer after every attempt. While a file waits for a lock, every
+// later query on that table queues behind it: without the limit one long transaction would stop the
+// replicas that still serve.
+const (
+	lockTimeout  = 5 * time.Second
+	lockAttempts = 5
+	lockPause    = time.Second
+)
+
+// lockNotAvailable is the SQLSTATE of a statement cancelled by lock_timeout.
+const lockNotAvailable = "55P03"
 
 // CoreSet is the name of the set every build ships first.
 const CoreSet = "core"
@@ -110,72 +125,185 @@ type MigrationError struct {
 }
 
 func (e *MigrationError) Error() string {
-	return "migration " + e.File + " failed (" + kernel.ErrorLabel(e.Err) + ")"
+	text := "migration " + e.File + " failed (" + kernel.ErrorLabel(e.Err) + ")"
+	if isLockTimeout(e.Err) {
+		text += fmt.Sprintf(": another session kept a lock it needs through %d attempts; end that session or start again later", lockAttempts)
+	}
+	return text
 }
 
 func (e *MigrationError) Unwrap() error { return e.Err }
 
-// Run applies every migration file of the sets (each read at its root, in the order given, the
-// first being core) that platform.schema_migrations does not list, in name order, and returns
-// the names it applied. A session advisory lock on one dedicated connection spans the whole run;
-// each file runs in its own transaction together with its bookkeeping row, so a failed file
-// leaves nothing behind. When the run fails, applied lists the files that were committed before
-// it.
-//
-// ctx cancels the wait for a connection and for the advisory lock (another server is migrating):
-// Run then returns an error that wraps ctx's, having applied nothing. Once the lock is held the
-// run is not interrupted by ctx, so a file is never cut off half way and the lock is always
-// released; it ends when the files are applied.
-func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) (applied []string, err error) {
+func isLockTimeout(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable
+}
+
+// plan is the files of the sets of one run: each set's in name order.
+type plan struct {
+	sets  []Set
+	lists [][]string
+}
+
+// planOf reads the sets; a set that cannot be applied is a SetError.
+func planOf(sets []Set) (plan, error) {
 	if len(sets) == 0 || sets[0].Name != CoreSet {
 		first := ""
 		if len(sets) > 0 {
 			first = sets[0].Name
 		}
-		return nil, &SetError{Set: first}
+		return plan{}, &SetError{Set: first}
 	}
+	p := plan{sets: sets, lists: make([][]string, len(sets))}
 	seen := map[string]bool{}
-	lists := make([][]string, len(sets))
-	shipped := map[string][]string{}
 	for i, s := range sets {
 		if seen[s.Name] || (s.Name != CoreSet && !setNameRe.MatchString(s.Name)) {
-			return nil, &SetError{Set: s.Name}
+			return plan{}, &SetError{Set: s.Name}
 		}
 		seen[s.Name] = true
-		if lists[i], err = filesOf(s); err != nil {
-			return nil, err
+		var err error
+		if p.lists[i], err = filesOf(s); err != nil {
+			return plan{}, err
 		}
-		shipped[s.Name] = lists[i]
 	}
+	return p, nil
+}
 
+// step is one file to apply.
+type step struct {
+	set  Set
+	name string
+}
+
+// pending is the files that the journal (the names recorded in the database) lacks, in the order they
+// are applied. A recorded name of a shipped set that is not one of its files, or of no known shape,
+// is a NewerDatabaseError; one of another edition's set is skipped.
+func (p plan) pending(journal []string) ([]step, error) {
+	// Sorted here, not by the database: its collation is not byte order.
+	slices.Sort(journal)
+	for _, name := range journal {
+		set, ok := setOf(name)
+		if !ok {
+			// Of no known shape: it may come from a version that names its files differently.
+			return nil, &NewerDatabaseError{Migration: name}
+		}
+		i := slices.IndexFunc(p.sets, func(s Set) bool { return s.Name == set })
+		if i >= 0 && !slices.Contains(p.lists[i], name) {
+			return nil, &NewerDatabaseError{Migration: name}
+		}
+	}
+	var steps []step
+	for i, s := range p.sets {
+		for _, name := range p.lists[i] {
+			if !slices.Contains(journal, name) {
+				steps = append(steps, step{s, name})
+			}
+		}
+	}
+	return steps, nil
+}
+
+// querier is a pool or one of its connections.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// journalOf reads the recorded names; a database without the journal has none.
+func journalOf(ctx context.Context, q querier) ([]string, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `select to_regclass('platform.schema_migrations') is not null`).Scan(&exists); err != nil {
+		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
+	}
+	if !exists {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `select name from platform.schema_migrations`)
+	if err != nil {
+		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
+	}
+	return names, nil
+}
+
+// Pending lists the files of the sets that the database does not have yet, in the order Run applies
+// them, and refuses a newer database as Run does. It only reads, takes no lock and keeps no session
+// state, so it also works through a pooler in transaction mode.
+func Pending(ctx context.Context, pool *pgxpool.Pool, sets ...Set) ([]string, error) {
+	p, err := planOf(sets)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := pendingIn(ctx, pool, p)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, s := range steps {
+		names = append(names, s.name)
+	}
+	return names, nil
+}
+
+func pendingIn(ctx context.Context, q querier, p plan) ([]step, error) {
+	journal, err := journalOf(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return p.pending(journal)
+}
+
+// Run applies every migration file of the sets (each read at its root, in the order given, the
+// first being core) that platform.schema_migrations does not list, in name order, and returns
+// the names it applied. When the journal lists them all, which is the ordinary start, Run only reads
+// it: no lock is taken and nothing is written. Otherwise a session advisory lock on one dedicated
+// connection spans the whole run;
+// each file runs in its own transaction together with its bookkeeping row, so a failed file
+// leaves nothing behind. A file waits at most lockTimeout for each table lock and is run again when
+// that was not enough (lockAttempts). When the run fails, applied lists the files that were committed
+// before it.
+//
+// ctx cancels the wait for a connection and for the advisory lock (another server is migrating):
+// Run then returns an error that wraps ctx's, having applied nothing. Once the lock is held a file is
+// never cut off half way and the lock is always released: ctx ends the run only in the pause before a
+// file is run again.
+func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) (applied []string, err error) {
+	p, err := planOf(sets)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, &MigrationError{File: "(connection)", Err: err}
 	}
+	release := conn.Release
+	defer func() { release() }()
+
+	if steps, err := pendingIn(ctx, conn, p); err != nil || len(steps) == 0 {
+		return nil, err
+	}
+
 	// A migration, and the wait for another server's migration, may take longer than the pool's
 	// statement timeout (DB_STATEMENT_TIMEOUT_MS): when the pool carries one, this connection runs
 	// without it and gets the setting back before it is returned (a connection that cannot be
 	// reset is closed). Without one nothing is sent: a session SET must not reach a pooler.
-	limited := hasStatementTimeout(pool)
-	if limited {
+	if hasStatementTimeout(pool) {
 		if _, err := conn.Exec(ctx, `set statement_timeout = 0`); err != nil {
-			conn.Release()
 			return nil, &MigrationError{File: "(connection)", Err: err}
 		}
-	}
-	// A connection whose lock could not be released must not go back to the pool still holding it.
-	release := func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if limited {
+		release = func() {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
 			if _, err := conn.Exec(rctx, `reset statement_timeout`); err != nil {
 				_ = conn.Hijack().Close(rctx)
 				return
 			}
+			conn.Release()
 		}
-		conn.Release()
 	}
-	defer func() { release() }()
 
 	if _, err := conn.Exec(ctx, `select pg_advisory_lock($1)`, int64(lockKey)); err != nil {
 		// An interrupted wait may still have been granted the lock on the server's side: closing
@@ -183,12 +311,14 @@ func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) (applied []string
 		release = func() { _ = conn.Hijack().Close(context.WithoutCancel(ctx)) }
 		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
 	}
-	// From here on the run is not cancellable.
+	// From here on no statement is cancelled with the caller's context.
+	caller := ctx
 	ctx = context.WithoutCancel(ctx)
 	defer func() {
 		uctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if _, uerr := conn.Exec(uctx, `select pg_advisory_unlock($1)`, int64(lockKey)); uerr != nil {
+			// A connection whose lock could not be released must not go back to the pool still holding it.
 			release = func() { _ = conn.Hijack().Close(ctx) }
 		}
 	}()
@@ -203,54 +333,50 @@ func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) (applied []string
 		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
 	}
 
-	rows, err := conn.Query(ctx, `select name from platform.schema_migrations`)
+	// Read again under the lock: another server may have applied files while this one waited.
+	steps, err := pendingIn(ctx, conn, p)
 	if err != nil {
-		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
+		return nil, err
 	}
-	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, &MigrationError{File: "(bookkeeping)", Err: err}
-	}
-	// Sorted here, not by the database: its collation is not byte order.
-	slices.Sort(done)
-	for _, name := range done {
-		set, ok := setOf(name)
-		if !ok {
-			// Of no known shape: it may come from a version that names its files differently.
-			return nil, &NewerDatabaseError{Migration: name}
+	for _, s := range steps {
+		text, err := fs.ReadFile(s.set.Files, s.name)
+		if err != nil {
+			return applied, fmt.Errorf("read migration %s: %w", s.name, err)
 		}
-		names, isShipped := shipped[set]
-		if !isShipped {
-			continue // another edition's set, which this build does not ship
+		if err := applyWithRetry(ctx, caller, conn, s.name, string(text)); err != nil {
+			return applied, err
 		}
-		if !slices.Contains(names, name) {
-			return nil, &NewerDatabaseError{Migration: name}
-		}
-	}
-
-	for i, s := range sets {
-		for _, name := range lists[i] {
-			if slices.Contains(done, name) {
-				continue
-			}
-			text, err := fs.ReadFile(s.Files, name)
-			if err != nil {
-				return applied, fmt.Errorf("read migration %s: %w", name, err)
-			}
-			if err := apply(ctx, conn, name, string(text)); err != nil {
-				return applied, err
-			}
-			applied = append(applied, name)
-		}
+		applied = append(applied, s.name)
 	}
 	return applied, nil
 }
 
+// applyWithRetry applies one file, again after a pause while it fails only because a lock was not
+// free within lockTimeout. The end of the caller's context ends the pause.
+func applyWithRetry(ctx, caller context.Context, conn *pgxpool.Conn, name, text string) error {
+	for attempt := 1; ; attempt++ {
+		err := apply(ctx, conn, name, text)
+		if err == nil || !isLockTimeout(err) || attempt == lockAttempts {
+			return err
+		}
+		select {
+		case <-caller.Done():
+			return &MigrationError{File: name, Err: caller.Err()}
+		case <-time.After(time.Duration(attempt) * lockPause):
+		}
+	}
+}
+
 // apply runs one file as a single multi-statement query (pgx uses the simple protocol when a
-// query has no arguments, like conn.unsafe in the Node client) plus its bookkeeping row.
+// query has no arguments, like conn.unsafe in the Node client) plus its bookkeeping row. The
+// lock_timeout ends with the transaction.
 func apply(ctx context.Context, conn *pgxpool.Conn, name, text string) error {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
+		return &MigrationError{File: name, Err: err}
+	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`set local lock_timeout = %d`, lockTimeout.Milliseconds())); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return &MigrationError{File: name, Err: err}
 	}
 	if _, err := tx.Exec(ctx, text); err != nil {
