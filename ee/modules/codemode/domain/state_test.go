@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestStateOf(t *testing.T) {
+func TestStatusOf(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	v3 := []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)}
 	row := func(contract, input string, v ...time.Time) *Enablement {
@@ -16,29 +16,29 @@ func TestStateOf(t *testing.T) {
 	cases := []struct {
 		name   string
 		in     StateInput
-		state  State
+		status ToolStatus
 		reason string
 	}{
-		{"no contract", StateInput{Source: SourceNone, InstalledInputSHA256: "i"}, StateNoContract, "the tool has no contract"},
-		{"no contract ignores a row", StateInput{Enabled: row("c", "i"), InstalledInputSHA256: "i"}, StateNoContract, "the tool has no contract"},
-		{"pinned, no row", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i"}, StateReady, ""},
-		{"pinned, schema moved", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "old", InstalledInputSHA256: "i"}, StateStale, "the input schema changed"},
-		{"upstream, no row", StateInput{Source: SourceUpstream, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i"}, StateReady, ""},
-		{"another contract imported, same schema", StateInput{Source: SourcePinned, ContractSHA256: "new", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("old", "i")}, StateReady, ""},
-		{"another contract imported, schema moved", StateInput{Source: SourcePinned, ContractSHA256: "new", ContractInputSHA256: "x", InstalledInputSHA256: "i", Enabled: row("old", "i")}, StateStale, "the input schema changed"},
-		{"enabled", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i")}, StateEnabled, ""},
-		{"enabled, pin moved but stored schema equals installed", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "old", InstalledInputSHA256: "i", Enabled: row("c", "i")}, StateEnabled, ""},
-		{"enabled, installed schema changed", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "j", Enabled: row("c", "i")}, StateStale, "the input schema changed"},
-		{"violated", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...)}, StateViolated, "3 violations in 24 hours"},
-		{"violated stays violated 48 hours later", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...), Now: now.Add(48 * time.Hour)}, StateViolated, "3 violations in 24 hours"},
-		{"violations spread over more than 24 hours", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", now.Add(-30*time.Hour), now.Add(-29*time.Hour), now.Add(-time.Hour))}, StateEnabled, ""},
+		{"no contract", StateInput{Source: SourceNone, InstalledInputSHA256: "i"}, StatusNoContract, "the tool has no contract"},
+		{"no contract ignores a row", StateInput{Enabled: row("c", "i"), InstalledInputSHA256: "i"}, StatusNoContract, "the tool has no contract"},
+		{"pinned, no row", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i"}, StatusReady, ""},
+		{"pinned, schema moved", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "old", InstalledInputSHA256: "i"}, StatusStale, "the input schema changed"},
+		{"upstream, no row", StateInput{Source: SourceUpstream, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i"}, StatusReady, ""},
+		{"another contract imported, same schema", StateInput{Source: SourcePinned, ContractSHA256: "new", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("old", "i")}, StatusReady, ""},
+		{"another contract imported, schema moved", StateInput{Source: SourcePinned, ContractSHA256: "new", ContractInputSHA256: "x", InstalledInputSHA256: "i", Enabled: row("old", "i")}, StatusStale, "the input schema changed"},
+		{"enabled", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i")}, StatusEnabled, ""},
+		{"enabled, pin moved but stored schema equals installed", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "old", InstalledInputSHA256: "i", Enabled: row("c", "i")}, StatusEnabled, ""},
+		{"enabled, installed schema changed", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "j", Enabled: row("c", "i")}, StatusStale, "the input schema changed"},
+		{"violated", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...)}, StatusViolated, "3 violations in 24 hours"},
+		{"violated stays violated 48 hours later", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", v3...), Now: now.Add(48 * time.Hour)}, StatusViolated, "3 violations in 24 hours"},
+		{"violations spread over more than 24 hours", StateInput{Source: SourcePinned, ContractSHA256: "c", ContractInputSHA256: "i", InstalledInputSHA256: "i", Enabled: row("c", "i", now.Add(-30*time.Hour), now.Add(-29*time.Hour), now.Add(-time.Hour))}, StatusEnabled, ""},
 	}
 	for _, c := range cases {
 		if c.in.Now.IsZero() {
 			c.in.Now = now
 		}
-		if s, r := StateOf(c.in); s != c.state || r != c.reason {
-			t.Errorf("%s: got %s %q, want %s %q", c.name, s, r, c.state, c.reason)
+		if s, r := StatusOf(c.in); s != c.status || r != c.reason {
+			t.Errorf("%s: got %s %q, want %s %q", c.name, s, r, c.status, c.reason)
 		}
 	}
 }

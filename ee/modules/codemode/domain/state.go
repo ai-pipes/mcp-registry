@@ -4,16 +4,16 @@ package domain
 
 import "time"
 
-// State is where a tool stands for code mode (design 5.3). Only an enabled tool can be called.
-type State string
+// ToolStatus is where a tool stands for code mode (design 5.3). Only an enabled tool can be called.
+type ToolStatus string
 
 // The states of a tool.
 const (
-	StateNoContract State = "no_contract"
-	StateReady      State = "ready"
-	StateEnabled    State = "enabled"
-	StateStale      State = "stale"
-	StateViolated   State = "violated"
+	StatusNoContract ToolStatus = "no_contract"
+	StatusReady      ToolStatus = "ready"
+	StatusEnabled    ToolStatus = "enabled"
+	StatusStale      ToolStatus = "stale"
+	StatusViolated   ToolStatus = "violated"
 )
 
 // Source is where a tool's contract comes from.
@@ -33,7 +33,7 @@ type Enablement struct {
 	Violations                  []time.Time
 }
 
-// StateInput is everything StateOf needs.
+// StateInput is everything StatusOf needs.
 type StateInput struct {
 	Source               Source
 	ContractSHA256       string // of the current contract ("" without one)
@@ -45,26 +45,26 @@ type StateInput struct {
 
 const reasonSchemaChanged = "the input schema changed"
 
-// StateOf is the state of a tool and, for no_contract, stale and violated, the reason.
-func StateOf(in StateInput) (State, string) {
+// StatusOf is the state of a tool and, for no_contract, stale and violated, the reason.
+func StatusOf(in StateInput) (ToolStatus, string) {
 	if in.Source == SourceNone || in.ContractSHA256 == "" {
-		return StateNoContract, "the tool has no contract"
+		return StatusNoContract, "the tool has no contract"
 	}
 	e := in.Enabled
 	if e == nil || e.ContractSHA256 != in.ContractSHA256 {
 		// Never enabled, or enabled against another contract: it has to be enabled again.
 		if in.ContractInputSHA256 != in.InstalledInputSHA256 {
-			return StateStale, reasonSchemaChanged
+			return StatusStale, reasonSchemaChanged
 		}
-		return StateReady, ""
+		return StatusReady, ""
 	}
 	switch {
 	case Violated(e.Violations):
-		return StateViolated, "3 violations in 24 hours"
+		return StatusViolated, "3 violations in 24 hours"
 	case e.InputSHA256 != in.InstalledInputSHA256:
-		return StateStale, reasonSchemaChanged
+		return StatusStale, reasonSchemaChanged
 	}
-	return StateEnabled, ""
+	return StatusEnabled, ""
 }
 
 // AddViolation appends a violation and keeps the last ViolationsToBlock, oldest first. It does not
