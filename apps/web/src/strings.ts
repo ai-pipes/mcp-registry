@@ -224,6 +224,8 @@ export const strings = {
     reviewRequired: 'Review required',
     reviewHint:
       'With review required, a new version is published only after one of the reviewers approves it. Choose who reviews.',
+    openPublishers:
+      'Everyone who sees this folder can publish into it, and archive and move the skills and subagents in it: Publishers is still “Everyone”.',
     groupNul: 'Group names must not contain a NUL character',
     save: 'Save policy',
     saving: 'Saving…',
@@ -233,6 +235,84 @@ export const strings = {
     useDefaultDescription:
       "The folder's own policy is removed: everyone sees the folder and can publish into it, without review.",
     cleared: 'Default policy restored',
+  },
+  /** Who may see a skill or subagent and why (`artifacts/AccessPanel.tsx`), and what a move changes. */
+  artifactAccess: {
+    title: 'Who can see this',
+    admins: 'Administrators see everything.',
+    visibleTo: 'Visible to',
+    publishers: 'Can publish',
+    review: 'Review',
+    baseline: 'Baseline',
+    everyone: 'Everyone',
+    everyoneInFolder: 'Everyone who sees the folder',
+    restricted: 'Only some groups and people',
+    groups: (names: string) => `Groups: ${names}`,
+    people: (names: string) => `People: ${names}`,
+    reviewRequired: 'Required',
+    reviewNone: 'Not required',
+    reviewBy: (who: string) => `Required. ${who}`,
+    noBaseline: 'None',
+    baselineOf: (mode: 'default' | 'required', who: string) =>
+      `${mode === 'required' ? 'Required' : 'Default'}. ${who}`,
+    fromPolicy: (folder: string) => `Set by the policy of the folder “${folder}”.`,
+    fromDefault: (folder: string) =>
+      `The folder “${folder}” has no policy of its own, so it is open to everyone.`,
+    openPolicy: 'Folder policy',
+    folderArchived: 'The folder is archived: agents do not get what is in it.',
+    archived: 'It is archived: agents do not get it.',
+    unpublished:
+      'Nothing is published yet: only its authors, the reviewers of the folder and administrators know about it.',
+    unreachedEveryone: (folder: string) =>
+      `The baseline is for everyone, but the folder “${folder}” is not visible to everyone: those who do not see it will not get the skill.`,
+    unreachedGroups: (folder: string, groups: string[]) =>
+      `The folder “${folder}” is not visible to the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}: ${plural(groups.length, { one: 'its', other: 'their' })} members will not get the skill, unless they see the folder for another reason.`,
+    unreachedPeople: (folder: string, people: string[]) =>
+      `The folder “${folder}” is not visible to ${people.join(', ')}: they will not get the skill.`,
+    check: 'Check a person',
+    checkHint: 'Pick a person or a service account to see whether they see it, and why.',
+    sees: (name: string, reasons: string) => `${name} sees it: ${reasons}.`,
+    reasons: {
+      admin: 'administrator',
+      everyone: 'the folder is open to everyone',
+      named: 'named in the folder policy',
+      group: (name: string) => `group ${name}`,
+    },
+    denied: {
+      disabled: (name: string) => `${name} does not see it: the account is disabled.`,
+      suspended: (name: string) =>
+        `${name} does not see it: the identity provider refused their last sign-in, so their access is suspended until they sign in again.`,
+      folder: (name: string, folder: string) =>
+        `${name} does not see it: the folder “${folder}” is not visible to them.`,
+      unpublished: (name: string) =>
+        `${name} does not see it: nothing is published yet, and they are neither its author nor a reviewer.`,
+    },
+    baselineReasons: { everyone: 'for everyone', named: 'named', admin: 'administrator' },
+    getsRequired: (reasons: string) => `The baseline gives them the skill, required: ${reasons}.`,
+    getsDefault: (reasons: string) =>
+      `The baseline gives them the skill by default: ${reasons}. They may have hidden it.`,
+    getsNothing: 'The baseline names them, but they do not get the skill.',
+    notInBaseline: 'The baseline does not name them.',
+    groupsAsOf: (date: string) =>
+      `Groups from the identity provider are those of their last sign-in, ${date}.`,
+    neverSignedIn: 'They have never signed in: their groups may change at the first sign-in.',
+    managed:
+      'Managed by the identity provider: only its groups count, not local groups or a grant by name.',
+    move: {
+      change: 'What changes',
+      now: 'Now',
+      after: 'After the move',
+      opensTitle: 'Everyone will see it',
+      opens: (kind: 'skill' | 'subagent', from: string, to: string) =>
+        `Now only some groups and people see this ${kind}, in the folder “${from}”. The folder “${to}” is open to everyone who can sign in.`,
+      confirm: (kind: 'skill' | 'subagent') => `I understand that everyone will see this ${kind}`,
+      widens: (who: string) => `The move also makes it visible to new groups or people. ${who}`,
+      otherAudience:
+        'Both folders are open only to some groups and people, not necessarily the same ones. An administrator can tell who sees them.',
+      subscribers: (from: string, to: string) =>
+        `People subscribed to the folder “${from}” will no longer get this skill from it; those subscribed to “${to}” will.`,
+      installed: 'Copies already installed on computers stay there.',
+    },
   },
   history: {
     title: (name: string) => `History: ${name}`,

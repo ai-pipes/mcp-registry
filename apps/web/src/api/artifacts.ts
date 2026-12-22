@@ -1,7 +1,9 @@
 import {
+  ArtifactAccess,
   ArtifactList,
   ArtifactView,
   Baseline,
+  BaselineCheck,
   ContentChecks,
   FileDiff,
   FolderView,
@@ -10,6 +12,7 @@ import {
   SkillSetEntry,
   MAX_ARTIFACTS_LIMIT,
   VersionView,
+  type AccessInput,
   type ArtifactKind,
   type ArtifactSummary,
 } from '@mcp/contracts';
@@ -104,7 +107,17 @@ export const artifactKeys = {
   skillSet: ['skill-set'] as const,
   choices: ['skill-set', 'choices'] as const,
   baselines: ['baselines'] as const,
+  access: (kind: ArtifactKind, slug: string, q: AccessQuery) =>
+    ['artifacts', kind, slug, 'access', q.folder ?? null, q.user ?? null] as const,
+  baselineCheck: (skill: string | null, access: AccessInput) =>
+    ['baselines', 'check', skill, access] as const,
 };
+
+/** `folder`: as if the artifact were in that folder; `user`: also about one person. */
+interface AccessQuery {
+  folder?: string | undefined;
+  user?: string | undefined;
+}
 
 interface Enabled {
   enabled?: boolean;
@@ -231,4 +244,39 @@ export const useBaselines = ({ enabled = true }: Enabled = {}) =>
     queryKey: artifactKeys.baselines,
     enabled,
     queryFn: () => api.get('/api/baselines', z.array(Baseline)),
+  });
+
+/**
+ * Who may see an artifact and why (admins only). Always read again when shown: people, groups and
+ * baselines change without any change of the artifact.
+ */
+export const useArtifactAccess = (
+  kind: ArtifactKind,
+  slug: string,
+  q: AccessQuery = {},
+  { enabled = true }: Enabled = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.access(kind, slug, q),
+    enabled,
+    staleTime: 0,
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (q.folder !== undefined) params.set('folder', q.folder);
+      if (q.user !== undefined) params.set('user', q.user);
+      const qs = params.toString();
+      const path = `${artifactPath(kind, slug)}/access`;
+      return api.get(qs ? `${path}?${qs}` : path, ArtifactAccess);
+    },
+  });
+
+/** Whom a baseline with this access would not reach (admins only); nothing is saved. */
+export const useBaselineCheck = (skill: string | null, access: AccessInput) =>
+  useQuery({
+    queryKey: artifactKeys.baselineCheck(skill, access),
+    enabled:
+      skill !== null &&
+      (access.kind === 'all' || access.groups.length + (access.users?.length ?? 0) > 0),
+    staleTime: 0,
+    queryFn: () => api.post(`/api/baselines/${seg(skill ?? '')}/check`, { access }, BaselineCheck),
   });
