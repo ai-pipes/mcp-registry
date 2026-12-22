@@ -16,5 +16,19 @@ serde_json.workspace = true
 monty-alloc.workspace = true
 monty-types.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+seccompiler.workspace = true
+landlock.workspace = true
+
+[dev-dependencies]
+# The engine corpus's stand-in engine writes its steps through serde (tests/sandbox_corpus.rs).
+serde.workspace = true
+
+[features]
+# `--probe <name>` and the CODE_RUNNER_TEST_* variables that leave a sandbox layer out or make it
+# fail: for the sandbox's tests and `code-runner bench-run` only. Never in a published build.
+probes = []
+
 [lints]
 workspace = true

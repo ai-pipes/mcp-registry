@@ -2,12 +2,11 @@
 //! The engine on the real Monty: steps, host answers, errors and results as the protocol has them.
 //! A port of the TypeScript runner's `src/engine.test.ts`, with its expectations unchanged.
 
-mod common;
-
 use std::time::{Duration, Instant};
 
-use common::{
-    LIST, Opts, assert_matches, engine, err, message, message_of, ok, resume, run, start_paused,
+use super::common::{
+    self, LIST, Opts, assert_matches, engine, err, message, message_of, ok, resume, run,
+    start_paused,
 };
 use serde_json::json;
 

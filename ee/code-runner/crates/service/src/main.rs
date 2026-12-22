@@ -24,6 +24,8 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => serve(),
         Some("health") => health(),
+        #[cfg(feature = "probes")]
+        Some("bench-run") => code_runner::bench::main(std::env::args().nth(2).as_deref()),
         Some("licence-keys") => {
             print!("{}", licence::BUILT_IN_KEYS);
             ExitCode::SUCCESS
@@ -69,6 +71,7 @@ fn serve() -> ExitCode {
             log: Log::stdout(),
             run_bin,
             ready: READY,
+            require_landlock: c.require_landlock,
             timeouts: Timeouts::default(),
             stopping: Stopping::default(),
         };

@@ -12,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-keys code-runner-verify code-runner-test-linux code-runner-conformance
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-keys code-runner-verify code-runner-test-linux code-runner-syscalls code-runner-conformance
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -373,14 +373,19 @@ code-runner-keys:
 # The Rust workspace of the code runner (ee/code-runner, crates/): format, clippy, tests and the
 # dependency policy (deny.toml). The toolchain comes from ee/code-runner/rust-toolchain.toml. The
 # service is linted and tested a second time built with the test pair's keys (feature test-keys),
-# for its process tests that start runs.
+# for its process tests that start runs. The tests run with feature probes (the sandbox's probes
+# and their CODE_RUNNER_TEST_* variables, `code-runner bench-run`), which no published build has;
+# the workspace is linted with and without it.
 CODE_RUNNER_TEST_KEYS := -p code-runner --all-targets --locked --features test-keys
+CODE_RUNNER_PROBES := --features code-runner-run/probes,code-runner/probes
 code-runner-verify:
 	@command -v cargo >/dev/null && command -v cargo-deny >/dev/null \
 		|| { echo "code-runner-verify: install rustup and cargo-deny (see ee/code-runner/README.md)"; exit 1; }
 	cd ee/code-runner && cargo fmt --check && cargo clippy --workspace --all-targets --locked -- -D warnings \
+		&& cargo clippy --workspace --all-targets --locked $(CODE_RUNNER_PROBES) -- -D warnings \
 		&& cargo clippy $(CODE_RUNNER_TEST_KEYS) -- -D warnings \
-		&& cargo test --workspace --locked && cargo test $(CODE_RUNNER_TEST_KEYS) && cargo deny check
+		&& cargo test --workspace --locked $(CODE_RUNNER_PROBES) && cargo test $(CODE_RUNNER_TEST_KEYS) \
+		&& cargo deny check
 
 # The same tests in a Linux container, for the Linux-only ones (the sandbox) on macOS. The image
 # carries the toolchain version of rust-toolchain.toml, pinned by digest; the cargo caches (the registry
@@ -392,7 +397,39 @@ code-runner-test-linux:
 		-v mcp-registry-code-runner-git:/usr/local/cargo/git \
 		-v mcp-registry-code-runner-target:/work/ee/code-runner/target \
 		-e CARGO_BUILD_JOBS=2 \
-		$(CODE_RUNNER_RUST_IMAGE) sh -c 'cargo test --workspace --locked && cargo test $(CODE_RUNNER_TEST_KEYS)'
+		$(CODE_RUNNER_RUST_IMAGE) sh -c 'cargo test --workspace --locked $(CODE_RUNNER_PROBES) && cargo test $(CODE_RUNNER_TEST_KEYS)'
+
+# The system calls a run process makes once it has closed itself, for its seccomp allow-list
+# (ee/code-runner/crates/run/src/sandbox/syscalls_*.rs): the engine's test corpus runs through
+# code-runner-run under strace (tests/sandbox_corpus.rs, CODE_RUNNER_SYSCALLS_TRACE) with the filter
+# left off, and every call after the point where the filter goes on is counted, with the file
+# descriptors of read and write and any executable mapping. CODE_RUNNER_ARCH is arm64 or amd64
+# (emulated on a host of the other kind); each has its own target volume (CODE_RUNNER_SYSCALLS_VOLUME
+# may name code-runner-test-linux's to reuse its build on a host of that architecture). strace needs
+# ptrace: this container, and no other, runs with SYS_PTRACE and without Docker's seccomp profile.
+CODE_RUNNER_ARCH ?= arm64
+CODE_RUNNER_SYSCALLS_VOLUME ?= mcp-registry-code-runner-target-$(CODE_RUNNER_ARCH)
+code-runner-syscalls:
+	docker run --rm --platform linux/$(CODE_RUNNER_ARCH) --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
+		-v "$(CURDIR)/ee:/work/ee" -w /work/ee/code-runner \
+		-v mcp-registry-code-runner-cargo:/usr/local/cargo/registry \
+		-v mcp-registry-code-runner-git:/usr/local/cargo/git \
+		-v $(CODE_RUNNER_SYSCALLS_VOLUME):/work/ee/code-runner/target \
+		-e CARGO_BUILD_JOBS=2 \
+		$(CODE_RUNNER_RUST_IMAGE) sh -c '\
+			apt-get update -qq && apt-get install -y -qq --no-install-recommends strace >/dev/null \
+			&& rm -rf /tmp/trace && mkdir /tmp/trace \
+			&& { CODE_RUNNER_SYSCALLS_TRACE=/tmp/trace cargo test --locked -p code-runner-run --features probes \
+				--test sandbox_corpus -- --test-threads 1 \
+				|| echo "(tests failed under strace, which slows them past some time bounds)"; } \
+			&& cd /tmp/trace && n=$$(ls | wc -l) && echo "runs traced: $$n" && test $$n -gt 0 \
+			&& for f in run-*; do sed -n "/getppid(/,\$$p" $$f | sed 1d | grep -v "<\.\.\. getppid resumed>"; done > after \
+			&& echo "system calls after the filter point ($$(uname -m)):" \
+			&& sed -E "s/^[0-9]+ +//; s/^<\.\.\. ([a-z0-9_]+) resumed>/\1(/" after \
+				| grep -oE "^[a-z0-9_]+\(" | tr -d "(" | sort | uniq -c | sort -rn \
+			&& echo "read and write, by file descriptor:" \
+			&& sed -E "s/^[0-9]+ +//" after | grep -oE "^(read|write)\([0-9]+" | sort | uniq -c \
+			&& echo "executable mappings: $$(grep -cE "(mmap|mprotect)\(.*PROT_EXEC" after)"'
 
 # The conformance suite against a runner image: the protocol of the design seen from outside, run on
 # the images built from DOCKERFILE (the same targets, test and runtime, as ee/code-runner/Dockerfile).

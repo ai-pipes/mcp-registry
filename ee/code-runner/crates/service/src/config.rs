@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 //! The runner's configuration, from the environment only. A bad value ends the process with
 //! `code-runner: <message>` on stderr and status 1; the first bad value, in the order PORT, the
-//! token, CODE_RUNNER_WORKERS, is the one reported.
+//! token, CODE_RUNNER_WORKERS, CODE_RUNNER_REQUIRE_LANDLOCK, is the one reported.
 
 /// The runner's configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +9,8 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub workers: usize,
+    /// Landlock is a required sandbox layer of the run processes (`CODE_RUNNER_REQUIRE_LANDLOCK=1`).
+    pub require_landlock: bool,
 }
 
 /// The most runs a runner takes at once.
@@ -51,10 +53,16 @@ pub fn read(env: &impl Env) -> Result<Config, String> {
         MAX_WORKERS,
         default_workers(),
     )?;
+    let require_landlock = match env.var("CODE_RUNNER_REQUIRE_LANDLOCK").as_deref() {
+        None | Some("" | "0") => false,
+        Some("1") => true,
+        Some(_) => return Err("CODE_RUNNER_REQUIRE_LANDLOCK must be 0 or 1".to_owned()),
+    };
     Ok(Config {
         port: u16::try_from(port).unwrap_or(8080),
         token,
         workers,
+        require_landlock,
     })
 }
 
@@ -169,6 +177,7 @@ mod tests {
                 port: 8080,
                 token: TOKEN.to_owned(),
                 workers: default_workers(),
+                require_landlock: false,
             })
         );
         let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -268,6 +277,31 @@ mod tests {
             read(&env(&[("CODE_RUNNER_TOKEN", " ééééééééééééééé ")])).map(|c| c.token),
             Ok(" ééééééééééééééé ".to_owned())
         );
+    }
+
+    #[test]
+    fn landlock_is_required_only_with_1() {
+        let require = |v: &'static str| {
+            read(&env(&[
+                ("CODE_RUNNER_TOKEN", TOKEN),
+                ("CODE_RUNNER_REQUIRE_LANDLOCK", v),
+            ]))
+            .map(|c| c.require_landlock)
+        };
+        assert_eq!(
+            read(&env(&[("CODE_RUNNER_TOKEN", TOKEN)])).map(|c| c.require_landlock),
+            Ok(false)
+        );
+        assert_eq!(require(""), Ok(false));
+        assert_eq!(require("0"), Ok(false));
+        assert_eq!(require("1"), Ok(true));
+        for bad in ["true", "yes", "01", " 1", "2"] {
+            assert_eq!(
+                require(bad),
+                Err("CODE_RUNNER_REQUIRE_LANDLOCK must be 0 or 1".to_owned()),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

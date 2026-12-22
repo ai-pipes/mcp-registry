@@ -8,10 +8,21 @@
 //! `{"error":"panic"}` and ends it with 1. Its memory is bounded twice: Monty's own limit raises
 //! MemoryError in the script, and the allocator's hard ceiling, armed once the start is read, ends
 //! the process with 65 (`monty_types::OOM_EXIT_CODE`) whatever allocates past it.
+//!
+//! Before its ready line it closes itself in its sandbox (`sandbox`, design 13): rlimits,
+//! `no_new_privs` and Landlock on the main thread; then the engine thread, the only other thread it
+//! will ever have; then the seccomp filter on both. Without a required layer it sends
+//! `{"error":"sandbox"}` and exits 70, before it reads anything.
+
+mod sandbox;
+
+#[cfg(feature = "probes")]
+mod probes;
 
 use std::{
     io::{self, BufRead, Write},
     process::ExitCode,
+    sync::mpsc,
     thread,
 };
 
@@ -25,6 +36,9 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 /// The engine's thread stack: Monty and its type checker recurse on deep code.
 const STACK_BYTES: usize = 16 << 20;
 
+/// The exit of a process without a required sandbox layer.
+const NO_SANDBOX: u8 = 70;
+
 /// Ends the process: the run is over or the service broke the protocol.
 enum End {
     Done,
@@ -33,16 +47,41 @@ enum End {
 }
 
 fn main() -> ExitCode {
-    // Created at once, before any script: the whole run lives on it.
+    let closing = sandbox::close();
+    // Created before the filter, which forbids new threads, and waiting until it is on: the whole
+    // run lives on it.
+    let (parked, is_parked) = mpsc::channel::<()>();
+    let (go, gone) = mpsc::channel::<Layers>();
     let engine = thread::Builder::new()
         .name("engine".to_owned())
         .stack_size(STACK_BYTES)
-        .spawn(serve);
-    let ended = match engine {
-        Ok(thread) => thread.join(),
-        Err(_) => return ExitCode::from(1),
+        .spawn(move || {
+            let _ = parked.send(());
+            match gone.recv() {
+                Ok(layers) => work(&layers),
+                Err(_) => End::Gone,
+            }
+        });
+    let Ok(engine) = engine else {
+        return ExitCode::from(1);
     };
-    match ended {
+    // The thread has made its own start-up calls (its signal stack among them) by now.
+    if is_parked.recv().is_err() {
+        return ExitCode::from(1);
+    }
+    let layers = match closing.seal() {
+        Ok(layers) => layers,
+        Err(_) => {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(out, "{}", FromRun::error_line("sandbox"));
+            let _ = out.flush();
+            return ExitCode::from(NO_SANDBOX);
+        }
+    };
+    if go.send(layers).is_err() {
+        return ExitCode::from(1);
+    }
+    match engine.join() {
         Ok(End::Done | End::Gone) => ExitCode::SUCCESS,
         Ok(End::Refused) => ExitCode::from(2),
         Err(_) => {
@@ -54,12 +93,27 @@ fn main() -> ExitCode {
     }
 }
 
+/// What the engine thread does once the sandbox is on: the run, or a probe.
+fn work(layers: &Layers) -> End {
+    #[cfg(feature = "probes")]
+    if let Some(name) = probes::named() {
+        let mut out = io::stdout().lock();
+        if send(&mut out, &FromRun::ready_line(layers)).is_err() {
+            return End::Gone;
+        }
+        return match probes::run(&name, &mut out) {
+            Ok(()) => End::Done,
+            Err(_) => End::Gone,
+        };
+    }
+    serve(layers)
+}
+
 /// The run, from the ready line to its end.
-fn serve() -> End {
+fn serve(layers: &Layers) -> End {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
-    // Task 6 turns the sandbox layers on before this line.
-    if send(&mut out, &FromRun::ready_line(&Layers::OFF)).is_err() {
+    if send(&mut out, &FromRun::ready_line(layers)).is_err() {
         return End::Gone;
     }
     let m = match read(&mut input) {

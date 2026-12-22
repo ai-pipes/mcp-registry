@@ -3,6 +3,8 @@
 //! It links no Monty: each run lives in a `code-runner-run` process of its own.
 
 pub mod auth;
+#[cfg(feature = "probes")]
+pub mod bench;
 pub mod config;
 mod conn;
 pub mod drain;
@@ -50,6 +52,8 @@ pub struct Options {
     pub run_bin: PathBuf,
     /// How long a run process may take to get ready.
     pub ready: Duration,
+    /// Landlock is a required sandbox layer of the run processes.
+    pub require_landlock: bool,
     pub timeouts: Timeouts,
     pub stopping: Stopping,
 }
@@ -97,7 +101,14 @@ impl Service {
 /// Starts a runner: its run processes, then its port.
 pub async fn serve(o: Options) -> std::io::Result<Service> {
     let metrics = Arc::new(Metrics::default());
-    let procs = Procs::new(o.run_bin, o.ready, o.log.clone(), Arc::clone(&metrics)).await;
+    let procs = Procs::new(
+        o.run_bin,
+        o.ready,
+        o.require_landlock,
+        o.log.clone(),
+        Arc::clone(&metrics),
+    )
+    .await;
     let ended = (Arc::clone(&metrics), o.log.clone());
     let runs = Runs::new(
         procs,

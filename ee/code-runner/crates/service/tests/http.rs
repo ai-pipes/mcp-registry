@@ -510,13 +510,18 @@ async fn health_metrics_and_readiness() {
         a.text
             .contains(r#"code_runner_run_duration_seconds_bucket{kind="done",le="130"} 0"#)
     );
-    assert!(
-        a.text
-            .contains(r#"code_runner_sandbox_layer{layer="seccomp"} 0"#)
-    );
-    assert!(r.logs().contains(
-        r#""event":"sandbox","layers":{"no_new_privs":"off","seccomp":"off","landlock":"off","rlimits":"off"}"#
-    ));
+    // The required layers are on on Linux (Landlock is as the kernel has it), off elsewhere.
+    let (on, n) = if cfg!(target_os = "linux") {
+        ("on", 1)
+    } else {
+        ("off", 0)
+    };
+    assert!(a.text.contains(&format!(
+        r#"code_runner_sandbox_layer{{layer="seccomp"}} {n}"#
+    )));
+    assert!(r.logs().contains(&format!(
+        r#""event":"sandbox","layers":{{"no_new_privs":"{on}","seccomp":"{on}","landlock":"#
+    )));
     let (m, id) = start("result = f()");
     r.post(&m).await;
     let ready = r.request("GET", "/readyz", Req::new().no_auth()).await;

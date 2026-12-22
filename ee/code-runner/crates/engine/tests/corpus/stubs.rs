@@ -3,9 +3,7 @@
 //! must run the right scripts and refuse the wrong ones before any host function is called.
 //! A port of the TypeScript runner's `test/stubs.test.ts`.
 
-mod common;
-
-use common::{DEFAULTS, Opts, engine, message, ok, resume, split, testdata};
+use super::common::{DEFAULTS, Opts, engine, message, ok, resume, split, testdata};
 use serde_json::{Value, json};
 
 /// How a script ended and how many host calls it made.

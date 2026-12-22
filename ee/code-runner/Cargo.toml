@@ -31,7 +31,12 @@ serde = { version = "1", features = ["derive"] }
 # arbitrary_precision keeps integers past 2^53 exact both ways; unbounded_depth lifts the 128-level
 # recursion cap (the service bounds depth itself, without recursion); preserve_order keeps the keys
 # of an object in the order they came (a dict's insertion order, a tool answer's key order).
-serde_json = { version = "1", features = ["arbitrary_precision", "raw_value", "unbounded_depth", "preserve_order"] }
+serde_json = { version = "1", features = [
+  "arbitrary_precision",
+  "raw_value",
+  "unbounded_depth",
+  "preserve_order",
+] }
 ryu-js = "1"
 # Unicode letters and numbers as JavaScript's \p{L} and \p{N} see them (the engine's source checks).
 unicode-general-category = "1"

@@ -2,12 +2,10 @@
 //! Values between Monty and JSON: sizes and integers too large to convert, numbers written as the
 //! TypeScript runner writes them, and tool answers nested too deep.
 
-mod common;
-
 use std::time::{Duration, Instant};
 
+use super::common::{self, Opts, engine, message, ok, resume, run, start_paused, text};
 use code_runner_engine::json_number;
-use common::{Opts, engine, message, ok, resume, run, start_paused, text};
 use serde_json::json;
 
 /// A list of one 1 MB string n times: 1 MB in the sandbox, n MB as JSON.

@@ -108,6 +108,7 @@ pub fn options() -> (Options, Arc<Mutex<Vec<String>>>) {
         log,
         run_bin: run_bin(),
         ready: Duration::from_secs(10),
+        require_landlock: false,
         timeouts: Timeouts::default(),
         stopping: Stopping::default(),
     };
@@ -342,6 +343,7 @@ pub fn fake(body: &str) -> PathBuf {
     path
 }
 
-pub const READY: &str = r#"echo '{"ready":{"layers":{"no_new_privs":"off","seccomp":"off","landlock":"off","rlimits":"off"}}}'"#;
+/// A ready line with every layer on: on Linux the runner takes no process without its required ones.
+pub const READY: &str = r#"echo '{"ready":{"layers":{"no_new_privs":"on","seccomp":"on","landlock":"on","rlimits":"on"}}}'"#;
 pub const CALL: &str = r#"echo '{"type":"call","seq":1,"function":"f","arguments":{},"line":1}'"#;
 pub const DONE: &str = r#"echo '{"type":"done","result":1}'"#;

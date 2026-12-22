@@ -23,7 +23,7 @@ fn a_bad_configuration_is_one_line_on_stderr_and_exit_1() {
     let file = std::env::temp_dir().join(format!("code-runner-token-{}", std::process::id()));
     std::fs::write(&file, format!("{}\n", common::TOKEN)).expect("token file");
     let file = file.to_string_lossy().into_owned();
-    let cases: [(&[(&str, &str)], &str); 5] = [
+    let cases: [(&[(&str, &str)], &str); 6] = [
         (
             &[],
             "code-runner: set exactly one of CODE_RUNNER_TOKEN and CODE_RUNNER_TOKEN_FILE",
@@ -49,6 +49,13 @@ fn a_bad_configuration_is_one_line_on_stderr_and_exit_1() {
                 ("CODE_RUNNER_WORKERS", "4097"),
             ],
             "code-runner: CODE_RUNNER_WORKERS must be an integer from 1 to 4096",
+        ),
+        (
+            &[
+                ("CODE_RUNNER_TOKEN", common::TOKEN),
+                ("CODE_RUNNER_REQUIRE_LANDLOCK", "yes"),
+            ],
+            "code-runner: CODE_RUNNER_REQUIRE_LANDLOCK must be 0 or 1",
         ),
     ];
     for (env, want) in cases {
@@ -97,4 +104,24 @@ fn health_is_0_with_a_runner_on_port_and_1_without() {
     assert_eq!(run(&["health"], &[("PORT", &port)]).status.code(), Some(0));
     common::signal(child.id(), "TERM");
     assert_eq!(child.wait().expect("wait").code(), Some(0));
+}
+
+// The cost of the sandbox (a build with feature `probes` only): N runs one after another, the time
+// to ready and the CPU of each.
+#[cfg(feature = "probes")]
+#[test]
+fn bench_run_measures_runs() {
+    let out = run(&["bench-run", "3"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    assert_eq!(report["runs"], 3);
+    for field in ["readyP50Ms", "readyP95Ms", "cpuMsPerRun"] {
+        assert!(report[field].as_f64().is_some(), "{field}: {report}");
+    }
+}
+
+#[cfg(not(feature = "probes"))]
+#[test]
+fn bench_run_is_not_in_a_build_without_probes() {
+    assert_eq!(run(&["bench-run", "1"], &[]).status.code(), Some(2));
 }

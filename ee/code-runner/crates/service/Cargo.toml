@@ -31,6 +31,9 @@ base64.workspace = true
 # Builds in the test pair's public key (licence-keys.test.json) in place of the issuer's keys, so
 # that tests can sign licences the runner takes. Never for a published build.
 test-keys = []
+# `code-runner bench-run N` and the tests that need a run process built with its own feature
+# `probes`. Never in a published build.
+probes = []
 
 [lints]
 workspace = true

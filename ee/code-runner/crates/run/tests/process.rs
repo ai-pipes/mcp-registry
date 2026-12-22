@@ -8,7 +8,25 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
-const READY: &str = r#"{"ready":{"layers":{"no_new_privs":"off","seccomp":"off","landlock":"off","rlimits":"off"}}}"#;
+use code_runner_protocol::line::{FromRun, Layer, Layers};
+
+/// The layers a ready process reports: on Linux the required ones on (Landlock as the kernel has
+/// it, `sandbox.rs`), elsewhere none.
+fn ready(line: Option<&str>) {
+    let line = line.expect("a ready line");
+    let Ok(FromRun::Ready(layers)) = FromRun::read(line) else {
+        panic!("not ready: {line}");
+    };
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            (layers.no_new_privs, layers.seccomp, layers.rlimits),
+            (Layer::On, Layer::On, Layer::On),
+            "{line}"
+        );
+    } else {
+        assert_eq!(layers, Layers::OFF, "{line}");
+    }
+}
 
 struct Run {
     child: Child,
@@ -32,7 +50,7 @@ impl Run {
             stdin,
             stdout,
         };
-        assert_eq!(run.line().as_deref(), Some(READY));
+        ready(run.line().as_deref());
         run
     }
 

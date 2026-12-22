@@ -4,6 +4,12 @@
 //! processes are kept ready ahead of the runs. Every step has a deadline of cpuMs + 2 s, past which
 //! the group is killed and the step fails as cpu_time. A run holds its slot until its process has
 //! exited, and every process is waited for, so none is left a zombie.
+//!
+//! A process is given runs only with its required sandbox layers on (design 13): one that cannot
+//! turn them on says `{"error":"sandbox"}` and exits 70, and the runner checks the layers a ready
+//! process reports too (on Linux; elsewhere every layer is off, which is allowed unless
+//! CODE_RUNNER_REQUIRE_LANDLOCK asks for Landlock). Either way the
+//! process counts as never started: `run process failed`, class `Sandbox`.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -19,7 +25,7 @@ use std::{
 
 use code_runner_protocol::{
     Resume, StartRun,
-    line::{FromRun, ToRun},
+    line::{FromRun, Layer, Layers, ToRun},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -46,6 +52,8 @@ const CLOSE: Duration = Duration::from_secs(2);
 const MAX_LINE: usize = 16 << 20;
 /// Monty's allocator ends a process past its hard ceiling with this (`OOM_EXIT_CODE`).
 const OUT_OF_MEMORY: i32 = 65;
+/// A run process without a required sandbox layer exits with this.
+const NO_SANDBOX: i32 = 70;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -89,6 +97,7 @@ struct Proc {
 struct Inner {
     bin: PathBuf,
     ready: Duration,
+    require_landlock: bool,
     spares: Mutex<VecDeque<JoinHandle<Option<Proc>>>>,
     /// Every process started and not yet waited for.
     live: Mutex<HashSet<u32>>,
@@ -104,10 +113,17 @@ pub struct Procs(Arc<Inner>);
 
 impl Procs {
     /// Starts the spares and waits until the first is ready (or has failed).
-    pub async fn new(bin: PathBuf, ready: Duration, log: Log, metrics: Arc<Metrics>) -> Self {
+    pub async fn new(
+        bin: PathBuf,
+        ready: Duration,
+        require_landlock: bool,
+        log: Log,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         let procs = Self(Arc::new(Inner {
             bin,
             ready,
+            require_landlock,
             spares: Mutex::new(VecDeque::new()),
             live: Mutex::new(HashSet::new()),
             closed: AtomicBool::new(false),
@@ -238,21 +254,42 @@ async fn spawn(inner: Arc<Inner>, ready: Duration) -> Option<Proc> {
                     let named = layers.named().map(|(name, layer)| (name, layer.as_str()));
                     inner.log.event("sandbox", &[("layers", Val::Obj(&named))]);
                 }
-                return Some(proc);
+                if sandboxed(layers, inner.require_landlock) {
+                    return Some(proc);
+                }
+                SANDBOX
             }
+            Ok(FromRun::Error(class)) if class == "sandbox" => SANDBOX,
             _ => "NotReady",
         },
         Ok(_) => "ExitBeforeReady",
         Err(_) => "ReadyTimeout",
     };
     kill_group(proc.pid);
-    reap(&inner, proc).await;
+    let status = reap(&inner, proc).await;
+    let failure = if status.and_then(|s| s.code()) == Some(NO_SANDBOX) {
+        SANDBOX
+    } else {
+        failure
+    };
     if !inner.closed.load(Ordering::SeqCst) {
         inner
             .log
             .event("run process failed", &[("error", Val::Str(failure))]);
     }
     None
+}
+
+/// The class of a process refused for its sandbox.
+const SANDBOX: &str = "Sandbox";
+
+/// Whether a process with `layers` may take runs: on Linux its required layers on, and everywhere
+/// Landlock on (or partly, with an older ABI) when it is required too. Elsewhere than Linux
+/// (development) the layers are off, and only a Landlock asked for is required.
+fn sandboxed(layers: Layers, require_landlock: bool) -> bool {
+    let required = [layers.no_new_privs, layers.seccomp, layers.rlimits];
+    (!cfg!(target_os = "linux") || required.iter().all(|l| *l == Layer::On))
+        && (!require_landlock || matches!(layers.landlock, Layer::On | Layer::Partial))
 }
 
 /// Waits for a process that has ended or been killed, and forgets it.
