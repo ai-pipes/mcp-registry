@@ -79,11 +79,11 @@ func TestEveryBadAnswerIsAFailure(t *testing.T) {
 	} {
 		srv := gateway(t, 3, spoil)
 		out := loadFor(t, srv.URL, testToken, 200*time.Millisecond)
-		if !strings.Contains(out, " "+reason+"\n") || strings.Contains(out, " failures=0 ") {
+		if !strings.Contains(out, " "+reason+" ") || strings.Contains(out, " failures=0 ") {
 			t.Errorf("%s: %s", reason, out)
 		}
 	}
-	if out := loadFor(t, "http://127.0.0.1:1", testToken, 50*time.Millisecond); !strings.Contains(out, " refused\n") {
+	if out := loadFor(t, "http://127.0.0.1:1", testToken, 50*time.Millisecond); !strings.Contains(out, " refused new\n") {
 		t.Errorf("nothing listens: %s", out)
 	}
 }

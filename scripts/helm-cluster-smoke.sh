@@ -9,7 +9,7 @@
 #      the Service has dropped the dead replica;
 #   3. what the chart refuses, and an upgrade whose migration Job fails: the replicas stay untouched;
 #   4. an upgrade to this tree's image, with a migration, to three replicas under load: no failed
-#      request, no more database connections than the documented formula; the old version then refuses
+#      request but those the old version cuts off itself, no more database connections than the documented formula; the old version then refuses
 #      the database; the licence key of the Secret is not valid, which is a warn record and nothing else;
 #   5. a rollout under load on the new version: no failed request;
 #   6. a drain of the worker with the most replicas under load: two replicas stay ready, no failed request;
@@ -120,7 +120,22 @@ load_stop() {
 }
 no_failures() {
   [ "$requests" -ge 100 ] && [ "$slow" -ge 2 ] || fail "too little load to judge: ${requests} requests, ${slow} long calls"
-  [ "$failures" = 0 ] || { grep '^failure ' "$WORK/load.log" | cut -d' ' -f3- | sort | uniq -c >&2; fail "${failures} of ${requests} requests failed: $1"; }
+  show_failures
+  [ "$failures" = 0 ] || fail "${failures} of ${requests} requests failed: $1"
+}
+show_failures() { grep '^failure ' "$WORK/load.log" || true; }
+# only_known_losses <what>: 3.0.1 closes its kept connections at the moment it stops, so a request
+# just sent on one is cut off; later versions let the connections retire first. At most one per
+# keep-alive worker (3) and replaced replica (2). REMOVE this, and judge step 4 with no_failures, once
+# OLD_IMAGE is a release with that fix ("retire" in the changelog of the release after 3.0.1).
+only_known_losses() {
+  local cut
+  show_failures
+  cut="$(grep -cE '^failure [^ ]+ (tools/list|tools/call) cut_off kept$' "$WORK/load.log" || true)"
+  [ "$requests" -ge 100 ] && [ "$slow" -ge 2 ] || fail "too little load to judge: ${requests} requests, ${slow} long calls"
+  [ "$failures" = "$cut" ] || fail "$((failures - cut)) of ${requests} requests failed for another reason than a kept connection of the old version: $1"
+  [ "$cut" -le 6 ] || fail "${cut} requests were cut off on kept connections of the old version, at most 6 are explained: $1"
+  [ "$cut" = 0 ] || echo "tolerated: ${cut} request(s) cut off on kept connections of ${OLD_IMAGE}"
 }
 
 [ -n "$KIND_NODE_IMAGE" ] || fail "scripts/helm-smoke.sh pins no KIND_NODE_IMAGE"
@@ -286,7 +301,7 @@ until_ok 90 "three replicas are not ready" settled 3
 load_stop
 k exec deploy/postgres -- touch /tmp/stop
 wait "$watch_pid" || true
-no_failures "the upgrade"
+only_known_losses "the upgrade"
 peak="$(tr -d '\r' <"$WORK/connections")"
 [ "$peak" -gt 0 ] && [ "$peak" -le 45 ] || fail "${peak} database connections, the formula allows (3 + 1) x 10 + 5 = 45"
 echo "database connections: at most ${peak} of the formula's 45"

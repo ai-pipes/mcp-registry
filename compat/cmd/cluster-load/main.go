@@ -7,7 +7,8 @@
 // answers after the given seconds.
 //
 // Usage: SMOKE_TOKEN=sk_... cluster-load [-fast 6] [-slow 2] [-wait 20] [-stop /tmp/stop] <base-url> <server>
-// Output: `failure <time> <what> <reason>` per failed request, then `total requests=N failures=N
+// Output: `failure <time> <what> <reason> <kept|new>` per failed request (whether it went out on a
+// kept connection or a new one), then `total requests=N failures=N
 // slow=N slow_failures=N`. Exit codes: 0 (the script judges the numbers), 2 usage. The token is
 // never printed; a reason is a status, a JSON-RPC code or the kind of a network error.
 package main
@@ -22,6 +23,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"strings"
 	"sync"
@@ -92,7 +94,7 @@ type load struct {
 
 // do sends one request and counts it. want is a text every good answer has.
 func (l *load) do(client *http.Client, method string, params map[string]any, want string, slow bool) {
-	reason := l.send(client, method, params, want)
+	reason, conn := l.send(client, method, params, want)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.requests++
@@ -108,16 +110,26 @@ func (l *load) do(client *http.Client, method string, params map[string]any, wan
 	if slow {
 		l.slowFailures++
 	}
-	_, _ = fmt.Fprintf(l.out, "failure %s %s %s\n", time.Now().UTC().Format(time.RFC3339), what, reason)
+	_, _ = fmt.Fprintf(l.out, "failure %s %s %s %s\n", time.Now().UTC().Format(time.RFC3339), what, reason, conn)
 }
 
-// send is the reason a request failed, "" when it did not.
-func (l *load) send(client *http.Client, method string, params map[string]any, want string) string {
+// send is the reason a request failed, "" when it did not, and the kind of its connection.
+func (l *load) send(client *http.Client, method string, params map[string]any, want string) (reason, conn string) {
+	conn = "new"
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
+		if c.Reused {
+			conn = "kept"
+		}
+	}})
+	return l.answer(ctx, client, method, params, want), conn
+}
+
+func (l *load) answer(ctx context.Context, client *http.Client, method string, params map[string]any, want string) string {
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return "encode"
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, l.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.url, bytes.NewReader(body))
 	if err != nil {
 		return "address"
 	}
@@ -148,7 +160,8 @@ func kindOf(err error) string {
 	switch {
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "refused"
-	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
+		strings.Contains(err.Error(), "server closed idle connection"): // net/http does not export this one
 		return "cut_off"
 	case errors.As(err, &timeout) && timeout.Timeout():
 		return "timeout"
