@@ -363,10 +363,12 @@ go-verify-onnx: go-vet-onnx go-lint-onnx go-test-onnx
 # The licence issuer's public keys and grace period the Rust code runner builds in
 # (ee/code-runner/licence-keys.json), and the test pair's for its test build (licence-keys.test.json,
 # cargo feature test-keys), both from ee/platform/license; TestRunnerKeysMatch and TestKeysgen keep
-# the committed files equal to it.
+# the committed files equal to it (as JSON). The files are laid out by the repository's formatter, as the
+# pre-commit hook would.
 code-runner-keys:
 	go run ./ee/platform/license/cmd/keysgen > ee/code-runner/licence-keys.json
 	go run ./ee/platform/license/cmd/keysgen -test > ee/code-runner/licence-keys.test.json
+	pnpm vp check --fix ee/code-runner/licence-keys.json ee/code-runner/licence-keys.test.json
 
 # The Rust workspace of the code runner (ee/code-runner, crates/): format, clippy, tests and the
 # dependency policy (deny.toml). The toolchain comes from ee/code-runner/rust-toolchain.toml. The

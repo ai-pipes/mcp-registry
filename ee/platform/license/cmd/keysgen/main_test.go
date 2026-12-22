@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/ee/platform/license/licensetest"
@@ -25,12 +27,21 @@ func TestKeysgen(t *testing.T) {
 		if code := run(c.args, &out, &errs); code != 0 {
 			t.Fatalf("keysgen %v: exit %d: %s", c.args, code, errs.String())
 		}
-		want, err := os.ReadFile(c.file)
+		raw, err := os.ReadFile(c.file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.String() != string(want) {
-			t.Errorf("keysgen %v printed %q, %s holds %q: run make code-runner-keys", c.args, out.String(), c.file, want)
+		// The committed file is keysgen's output as the repository's formatter lays it out: the
+		// JSON is compared, not the bytes (TestKeysgenTest checks the bytes keysgen prints).
+		var got, want any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("keysgen %v printed no JSON: %v", c.args, err)
+		}
+		if err := json.Unmarshal(raw, &want); err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("keysgen %v printed %s, %s holds %s: run make code-runner-keys", c.args, out.String(), c.file, raw)
 		}
 	}
 }
