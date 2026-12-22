@@ -987,6 +987,10 @@ func TestOAuthProviderConsentPageHasAnApproveLinkToTheRedirectTarget(t *testing.
 		target.Query().Get("state") != "s-7" || target.Query().Get("code") == "" {
 		t.Fatalf("approve target %q (%v)", m[1], err)
 	}
+	deny := regexp.MustCompile(`<a id="deny" href="([^"]+)">Deny</a>`).FindStringSubmatch(body)
+	if deny == nil || html.UnescapeString(deny[1]) != "http://localhost:3000/api/connections/callback?error=access_denied&state=s-7" {
+		t.Fatalf("deny link %q", deny)
+	}
 	// The code it carries is good for the exchange, as after a redirect.
 	status, tokBody := tokenCall(t, p, url.Values{
 		"grant_type": {"authorization_code"}, "code": {target.Query().Get("code")},

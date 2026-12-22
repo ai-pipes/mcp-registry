@@ -22,9 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds seven deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp and security-headers. The earlier ones are
-// the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
+// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
 // oidc-binding-kept, vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four
@@ -76,6 +76,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevSecurityHeaders,
 		Description: "the security headers of every response (owner decision of 2026-12-16): the reference sends Strict-Transport-Security max-age=15552000; includeSubDomains and a Content-Security-Policy without object-src -> the image under test sends max-age=31536000; includeSubDomains and adds object-src 'none' before form-action, and answers of /api/** carry Cache-Control: no-store",
 	},
+	{
+		ID:          DevConnectAnySite,
+		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -114,6 +118,11 @@ const (
 	// that wants its answer cached sets its own value). Judged by assertSecurityHeaders in every
 	// TestPlatform* scenario that calls it, and by TestPlatformSecurityHeaders for no-store.
 	DevSecurityHeaders Deviation = "security-headers"
+	// DevConnectAnySite: owner decision of 2026-12-22: an upstream's OAuth provider may be on any
+	// site. The session cookie stays SameSite=Strict; the callback without a session answers once
+	// with the gateway's own page, whose navigation brings the cookie. Judged by
+	// TestConnectionsConnectCallbackRefusals.
+	DevConnectAnySite Deviation = "connect-any-site"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
