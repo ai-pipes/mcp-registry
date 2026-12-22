@@ -622,6 +622,9 @@ export const strings = {
     secretSet: 'set',
     secretKeepHint: 'Leave empty to keep it unchanged.',
     clientSecret: 'Client secret',
+    callbackUrl: 'Callback URL',
+    callbackUrlHint:
+      'Register it at the provider as the redirect URI of the OAuth application, exactly as written.',
     authorizeUrl: 'Authorize URL',
     tokenUrl: 'Token URL',
     revokeUrl: 'Revoke URL (optional)',

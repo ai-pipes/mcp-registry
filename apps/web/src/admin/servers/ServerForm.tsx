@@ -5,6 +5,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
+import { CopyField } from '@/components/CopyField.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,6 +31,9 @@ import {
 } from './formModel.ts';
 
 const t = strings.form;
+
+/** Where an OAuth provider sends the browser back (the server's redirect_uri). */
+const callbackUrl = () => `${window.location.origin}/api/connections/callback`;
 
 export interface ServerFormProps {
   /** Present when editing; absent when creating. */
@@ -200,6 +204,10 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
 
       {f.kind === 'oauth_user' && (
         <>
+          <div className="flex flex-col gap-1.5">
+            <CopyField label={t.callbackUrl} value={callbackUrl()} />
+            <p className="text-sm text-muted-foreground">{t.callbackUrlHint}</p>
+          </div>
           {text('authorizeUrl', t.authorizeUrl)}
           {text('tokenUrl', t.tokenUrl)}
           {text('revokeUrl', t.revokeUrl)}
