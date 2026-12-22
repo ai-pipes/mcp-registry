@@ -192,6 +192,8 @@ components:
     in: ee/modules/codemode/app/**
   ee-codemode-infra:
     in: ee/modules/codemode/infra/**
+  ee-codemode-http:
+    in: ee/modules/codemode/http/**
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
@@ -830,8 +832,7 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
-  # The enterprise module codemode: the same layer rules as scim's, without a http layer yet (the
-  # component is added with its directory).
+  # The enterprise module codemode: the same layer rules as scim's.
   ee-codemode-root:
     mayDependOn:
       - ee-codemode-root
@@ -863,3 +864,14 @@ deps:
     canUse:
       - jsonschema
       - pgx
+  # Its http layer: ee-scim-http's set without the other modules' roots and without the MCP SDK
+  # (the MCP extension names only standard-library and identity types).
+  ee-codemode-http:
+    mayDependOn:
+      - ee-codemode-http
+      - ee-codemode-domain
+      - ee-codemode-app
+      - ee-codemode-root
+      - identity-root
+      - platform-httpx
+      - platform-logging

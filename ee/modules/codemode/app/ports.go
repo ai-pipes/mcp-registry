@@ -19,6 +19,10 @@ import (
 // Principal is who is acting: the identity module's principal.
 type Principal = identity.Principal
 
+// ToolView is a tool of the catalog as Catalog answers it. The http layer may not import the
+// catalog module; its tests fake Catalog through this name.
+type ToolView = catalog.ToolView
+
 // Catalog is the catalog module's service as code mode uses it.
 type Catalog interface {
 	// GetToolFor is a tool the person may use right now.
