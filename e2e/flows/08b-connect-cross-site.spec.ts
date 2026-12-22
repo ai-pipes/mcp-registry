@@ -1,4 +1,4 @@
-// The documented limitation of the OAuth callback (CLAUDE.md, "Callback limitation"): the session
+// The documented limitation of the OAuth callback (internal/modules/connections/CLAUDE.md, "Callback limitation"): the session
 // cookie is SameSite=Strict, so when the provider is not the same site as the gateway the browser
 // does not send it on the way back, and the callback answers `?error=unauthenticated`.
 // The ordinary setup here: gateway on localhost, provider on host.docker.internal.

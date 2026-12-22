@@ -29,10 +29,11 @@ const (
 	// defaultEmbedConcurrencyCap; more runs than cores only queue inside ONNX Runtime and add memory.
 	defaultEmbedConcurrencyCap = 4
 	maxEmbedConcurrency        = 16
-	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
+	// DefaultSearchMinSimilarity is the calibrated cosine floor (see
+	// internal/modules/search/CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// DefaultSearchSkillsMinSimilarity is the floor of artifact search (skills and subagents), the
-	// skills-registry server's (see CLAUDE.md, "Search threshold").
+	// skills-registry server's (see internal/modules/search/CLAUDE.md, "Search threshold").
 	defaultSearchSkillsMinSimilarity = 0.80
 	// A year: a longer synchronisation period is a typo.
 	maxSyncIntervalHours  = 24 * 365

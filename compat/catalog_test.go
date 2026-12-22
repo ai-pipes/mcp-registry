@@ -450,8 +450,9 @@ func catalogNotAvailable(ref string) string {
 // admin's change commits in between. A transaction of the test holds the row lock; the request
 // is held at its write, recognised by the fact that some backend is blocked by the test's
 // transaction (pg_blocking_pids), not by any SQL text. Then the other change commits, bumping
-// the version column the optimistic check compares (catalog.servers.version, see CLAUDE.md
-// "Catalog and admin REST"), and the lock is released. It returns the request's answer.
+// the version column the optimistic check compares (catalog.servers.version, see
+// internal/modules/catalog/CLAUDE.md, "Rules that surprise"), and the lock is released. It returns
+// the request's answer.
 func catalogRaceWrite(t *testing.T, s *harness.Stack, slug string, send func() harness.Response) harness.Response {
 	t.Helper()
 	ctx := t.Context()
@@ -1304,9 +1305,9 @@ func TestCatalogServers(t *testing.T) {
 
 // ---- optimistic concurrency ----
 
-// TestCatalogOptimisticConcurrency enforces optimistic concurrency as CLAUDE.md prescribes: a
-// write that was prepared from an older state of the server is refused with 409 server_conflict
-// and nothing of it is stored, never merged over the other change. Only the observable outcome
+// TestCatalogOptimisticConcurrency enforces optimistic concurrency as the catalog's CLAUDE.md
+// prescribes: a write that was prepared from an older state of the server is refused with 409
+// server_conflict and nothing of it is stored, never merged over the other change. Only the observable outcome
 // is asserted (the loser's status and error, the winner's data kept, no lost update).
 func TestCatalogOptimisticConcurrency(t *testing.T) {
 	s := harness.Shared(t)
