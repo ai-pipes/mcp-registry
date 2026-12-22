@@ -215,6 +215,12 @@ func (s *Service) GetToolFor(ctx context.Context, p Principal, ref string) (Tool
 	return app.GetToolFor(ctx, s.d, p, ref)
 }
 
+// ListServerTools is the admin screen of a server's tools (app.ListServerTools): hidden ones
+// included, removed ones not, with output schema, annotations and the content checks' findings.
+func (s *Service) ListServerTools(ctx context.Context, p Principal, slug string) ([]ToolView, error) {
+	return app.ListServerTools(ctx, s.d, p, slug)
+}
+
 // ListCatalogFor is what a person may browse.
 func (s *Service) ListCatalogFor(ctx context.Context, p Principal) ([]Entry, error) {
 	return app.ListCatalogFor(ctx, s.d, p)

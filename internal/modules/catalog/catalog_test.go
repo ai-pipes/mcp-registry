@@ -112,6 +112,20 @@ func TestServiceAnswersWhatOtherModulesAsk(t *testing.T) {
 	} else if de, _ := kernel.AsDomainError(err); de == nil || de.Code != catalog.CodeInvalidToolRef {
 		t.Fatalf("GetToolFor: %v", err)
 	}
+	if _, err := svc.ListServerTools(ctx, member, "alpha"); err == nil {
+		t.Fatal("a member must not list a server's tools for the admin screen")
+	} else if de, _ := kernel.AsDomainError(err); de == nil || de.Code != catalog.CodeForbidden {
+		t.Fatalf("ListServerTools, member: %v", err)
+	}
+	admin := catalog.Principal{UserID: "a", Role: "admin", Groups: []string{}}
+	if views, err := svc.ListServerTools(ctx, admin, "alpha"); err != nil || views == nil || len(views) != 0 {
+		t.Fatalf("ListServerTools: %+v %v", views, err)
+	}
+	if _, err := svc.ListServerTools(ctx, admin, "nope"); err == nil {
+		t.Fatal("an unknown server must be refused")
+	} else if de, _ := kernel.AsDomainError(err); de == nil || de.Code != catalog.CodeNotFound {
+		t.Fatalf("ListServerTools, unknown: %v", err)
+	}
 }
 
 func TestHelpersOfTheDomainAreReachable(t *testing.T) {
