@@ -12,7 +12,7 @@ VERSION := $(strip $(shell cat VERSION 2>/dev/null))
 check-version:
 	@echo '$(VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "check-version: VERSION must hold MAJOR.MINOR.PATCH, got '$(VERSION)'"; exit 1; }
 
-.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-verify code-runner-test-linux code-runner-conformance
+.PHONY: go-vuln workflow-audit native-libs native-model go-test-onnx go-vet-onnx go-lint-onnx go-verify-onnx compat compat-ee compat-selfcheck compat-schemas compat-reference print-reference-image compat-image compat-image-ee compat-reference-run load-compare e2e-flows helm-lint helm-smoke go-lint go-lint-new go-fmt-check go-arch-lint go-cover go-verify go-test-int go-build go-build-ee go-build-cli cli-dist print-go-arch-lint print-golangci-lint code-runner-image code-runner-notices code-runner-keys code-runner-verify code-runner-test-linux code-runner-conformance
 
 go-lint:
 	go run $(GOLANGCI_LINT) run
@@ -360,13 +360,25 @@ go-test-onnx: native-libs native-model
 
 go-verify-onnx: go-vet-onnx go-lint-onnx go-test-onnx
 
+# The licence issuer's public keys and grace period the Rust code runner builds in
+# (ee/code-runner/licence-keys.json), and the test pair's for its test build (licence-keys.test.json,
+# cargo feature test-keys), both from ee/platform/license; TestRunnerKeysMatch and TestKeysgen keep
+# the committed files equal to it.
+code-runner-keys:
+	go run ./ee/platform/license/cmd/keysgen > ee/code-runner/licence-keys.json
+	go run ./ee/platform/license/cmd/keysgen -test > ee/code-runner/licence-keys.test.json
+
 # The Rust workspace of the code runner (ee/code-runner, crates/): format, clippy, tests and the
-# dependency policy (deny.toml). The toolchain comes from ee/code-runner/rust-toolchain.toml.
+# dependency policy (deny.toml). The toolchain comes from ee/code-runner/rust-toolchain.toml. The
+# service is linted and tested a second time built with the test pair's keys (feature test-keys),
+# for its process tests that start runs.
+CODE_RUNNER_TEST_KEYS := -p code-runner --all-targets --locked --features test-keys
 code-runner-verify:
 	@command -v cargo >/dev/null && command -v cargo-deny >/dev/null \
 		|| { echo "code-runner-verify: install rustup and cargo-deny (see ee/code-runner/README.md)"; exit 1; }
 	cd ee/code-runner && cargo fmt --check && cargo clippy --workspace --all-targets --locked -- -D warnings \
-		&& cargo test --workspace --locked && cargo deny check
+		&& cargo clippy $(CODE_RUNNER_TEST_KEYS) -- -D warnings \
+		&& cargo test --workspace --locked && cargo test $(CODE_RUNNER_TEST_KEYS) && cargo deny check
 
 # The same tests in a Linux container, for the Linux-only ones (the sandbox) on macOS. The image
 # carries the toolchain version of rust-toolchain.toml, pinned by digest; the cargo caches (the registry
@@ -378,7 +390,7 @@ code-runner-test-linux:
 		-v mcp-registry-code-runner-git:/usr/local/cargo/git \
 		-v mcp-registry-code-runner-target:/work/ee/code-runner/target \
 		-e CARGO_BUILD_JOBS=2 \
-		$(CODE_RUNNER_RUST_IMAGE) cargo test --workspace --locked
+		$(CODE_RUNNER_RUST_IMAGE) sh -c 'cargo test --workspace --locked && cargo test $(CODE_RUNNER_TEST_KEYS)'
 
 # The conformance suite against a runner image: the protocol of the design seen from outside, run on
 # the images built from DOCKERFILE (the same targets, test and runtime, as ee/code-runner/Dockerfile).

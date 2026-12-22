@@ -6,6 +6,7 @@ pub mod auth;
 pub mod config;
 mod conn;
 pub mod drain;
+pub mod licence;
 pub mod log;
 pub mod metrics;
 pub mod procs;

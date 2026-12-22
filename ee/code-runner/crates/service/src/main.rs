@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
-//! `code-runner`: the code runner's service (`serve`, the default) and the image's health check
-//! (`health`). Configuration comes from the environment only (`config`).
+//! `code-runner`: the code runner's service (`serve`, the default), the image's health check
+//! (`health`) and the licence keys it builds in (`licence-keys`, as `licence-keys.json`).
+//! Configuration comes from the environment only (`config`).
 
 use std::{
     io::{Read, Write},
@@ -10,9 +11,10 @@ use std::{
 };
 
 use code_runner::{
-    Options, auth,
+    Options,
     config::{self, Process},
     drain::Stopping,
+    licence::{self, Keys, LicenceCache},
     log::Log,
     procs::{self, READY},
     server::Timeouts,
@@ -22,8 +24,12 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => serve(),
         Some("health") => health(),
+        Some("licence-keys") => {
+            print!("{}", licence::BUILT_IN_KEYS);
+            ExitCode::SUCCESS
+        }
         Some(_) => {
-            eprintln!("code-runner: the commands are serve and health");
+            eprintln!("code-runner: the commands are serve, health and licence-keys");
             ExitCode::from(2)
         }
     }
@@ -59,7 +65,7 @@ fn serve() -> ExitCode {
             port: c.port,
             workers: c.workers,
             token: c.token,
-            licence: auth::no_keys(),
+            licence: LicenceCache::new(Keys::built_in()).into_licence(),
             log: Log::stdout(),
             run_bin,
             ready: READY,

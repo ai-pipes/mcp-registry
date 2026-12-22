@@ -4,6 +4,8 @@
 
 #![allow(dead_code, reason = "each test binary uses a part of these helpers")]
 
+pub mod licences;
+
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,

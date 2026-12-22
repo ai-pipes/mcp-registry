@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 //! Stopping: a drain that lets runs end, refuses new ones and reports itself full; runs cut at the
 //! end of the drain; a late stop and a second signal that end it at once (the TypeScript runner's
-//! service.test.ts, in process and as a process).
+//! service.test.ts, in process and as a process). The process tests that start runs need a key it
+//! takes: they run in the build with the test keys (cargo test --features test-keys).
 
 mod common;
 
@@ -239,29 +240,119 @@ fn as_a_process_one_sigterm_with_nothing_running_exits_0() {
     );
 }
 
-// The licence keys are not built in yet: the process refuses every start, with no key or with one.
-// (The second signal of a process with a run stuck is checked in process above.)
-#[test]
-fn as_a_process_it_refuses_every_licence_for_now() {
-    let (mut child, port, _out) = spawn_runner();
+/// A start as the process answers it, with the licence header `key` when there is one.
+fn start_as_a_process(port: u16, key: Option<&str>) -> common::Answer {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let (m, _) = start("result = 1");
+    let mut req = Req::new().body(m);
+    if let Some(key) = key {
+        req = req.licence(key);
+    }
     let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(common::request(addr, "POST", "/v1/runs", req))
+}
+
+// Built with the issuer's keys, the process refuses a key the test pair signed.
+#[cfg(not(feature = "test-keys"))]
+#[test]
+fn as_a_process_it_takes_only_the_issuers_keys() {
+    let (mut child, port, _out) = spawn_runner();
+    let test_signed = common::licences::issue(&[]);
     for (key, reason) in [
         (None, "missing"),
         (Some(""), "missing"),
-        (Some(common::GOOD_KEY), "invalid"),
+        (Some(test_signed.as_str()), "invalid"),
     ] {
-        let (m, _) = start("result = 1");
-        let mut req = Req::new().body(m);
-        if let Some(key) = key {
-            req = req.licence(key);
-        }
-        let a = rt.block_on(common::request(addr, "POST", "/v1/runs", req));
+        let a = start_as_a_process(port, key);
         assert_eq!(a.status, 403);
         assert_eq!(a.json(), json!({ "error": format!("licence: {reason}") }));
     }
     common::signal(child.id(), "TERM");
     assert_eq!(child.wait().expect("wait").code(), Some(0));
+}
+
+// Built with the test keys (the feature test-keys), the process takes a key the test pair signed
+// while it is good, and refuses it past its grace.
+#[cfg(feature = "test-keys")]
+#[test]
+fn as_a_process_built_with_test_keys_it_takes_a_test_licence() {
+    use common::licences::{DAY, issue};
+    let (mut child, port, _out) = spawn_runner();
+    let a = start_as_a_process(
+        port,
+        Some(&issue(&[("exp", Some(json!("2099-01-01T00:00:00Z")))])),
+    );
+    assert_eq!(a.status, 200, "{}", a.text);
+    assert_eq!(a.json(), json!({"type": "done", "result": 1}));
+    let old = issue(&[
+        ("iat", Some(json!("2000-01-01T00:00:00Z"))),
+        ("exp", Some(json!(946_684_800_000_i64 + 365 * DAY))),
+    ]);
+    let a = start_as_a_process(port, Some(&old));
+    assert_eq!(a.status, 403);
+    assert_eq!(a.json(), json!({"error": "licence: expired"}));
+    common::signal(child.id(), "TERM");
+    assert_eq!(child.wait().expect("wait").code(), Some(0));
+}
+
+// A run stuck in a loop holds the drain the first SIGTERM starts; the second one ends the process
+// at once, with status 1.
+#[cfg(feature = "test-keys")]
+#[test]
+fn as_a_process_a_second_sigterm_stops_a_stuck_run_and_exits_1() {
+    use std::io::Write;
+    let (mut child, port, mut out) = spawn_runner();
+    let key = common::licences::issue(&[("exp", Some(json!("2099-01-01T00:00:00Z")))]);
+    let (m, _) = start("while True:\n    pass\n");
+    let r = Req::new().body(m).licence(&key);
+    // Sent, never read: the run holds its worker until the process ends.
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .write_all(common::head("POST", "/v1/runs", &r).as_bytes())
+        .expect("head");
+    stream.write_all(&r.body).expect("body");
+    std::thread::sleep(Duration::from_millis(300));
+    common::signal(child.id(), "TERM");
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(
+            out.read_line(&mut line).expect("read") > 0,
+            "the runner exited"
+        );
+        if line.contains(r#""event":"stopping""#) {
+            assert!(line.contains(r#""busy":1"#), "{line}");
+            break;
+        }
+    }
+    let t0 = Instant::now();
+    common::signal(child.id(), "TERM");
+    let status = child.wait().expect("wait");
+    assert_eq!(status.code(), Some(1));
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    let rest: Vec<String> = out.lines().map_while(Result::ok).collect();
+    assert!(
+        rest.iter()
+            .any(|l| l.contains(r#""event":"stopped at once"}"#)),
+        "{rest:?}"
+    );
+    drop(stream);
+}
+
+// `code-runner licence-keys` prints the keys it builds in, as licence-keys.json holds them.
+#[test]
+fn as_a_process_it_prints_its_licence_keys() {
+    let out = Command::new(env!("CARGO_BIN_EXE_code-runner"))
+        .arg("licence-keys")
+        .env_clear()
+        .output()
+        .expect("run");
+    assert!(out.status.success());
+    #[cfg(not(feature = "test-keys"))]
+    let want = include_str!("../../../licence-keys.json");
+    #[cfg(feature = "test-keys")]
+    let want = include_str!("../../../licence-keys.test.json");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), want);
 }
 
 #[test]

@@ -24,6 +24,13 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 libc.workspace = true
+ed25519-dalek.workspace = true
+base64.workspace = true
+
+[features]
+# Builds in the test pair's public key (licence-keys.test.json) in place of the issuer's keys, so
+# that tests can sign licences the runner takes. Never for a published build.
+test-keys = []
 
 [lints]
 workspace = true

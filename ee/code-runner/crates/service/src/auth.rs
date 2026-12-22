@@ -74,21 +74,11 @@ impl Verdict {
 /// Judges the licence header of a start (`None` when there is none).
 pub type Licence = Arc<dyn Fn(Option<&str>) -> Verdict + Send + Sync>;
 
-/// The check until the issuer's keys are built in (Task 5): no key is `missing`, any other is
-/// `invalid`, so nothing runs unlicensed.
-#[must_use]
-pub fn no_keys() -> Licence {
-    Arc::new(|key| match key {
-        None | Some("") => Verdict::Missing,
-        Some(_) => Verdict::Invalid,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
 
-    use super::{Token, Verdict, licence_header, no_keys};
+    use super::{Token, licence_header};
 
     #[test]
     fn the_token_is_bearer_exactly() {
@@ -116,13 +106,5 @@ mod tests {
         h.append("X-MCP-Registry-Licence", HeaderValue::from_static("a"));
         h.append("x-mcp-registry-licence", HeaderValue::from_static("b"));
         assert_eq!(licence_header(&h).as_deref(), Some("a, b"));
-    }
-
-    #[test]
-    fn without_keys_nothing_is_licensed() {
-        let judge = no_keys();
-        assert_eq!(judge(None), Verdict::Missing);
-        assert_eq!(judge(Some("")), Verdict::Missing);
-        assert_eq!(judge(Some("mrl1.e30.AAAA")), Verdict::Invalid);
     }
 }
