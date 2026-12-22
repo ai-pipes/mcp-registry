@@ -651,6 +651,7 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION holds '$version'"; exit 1; }
           helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml
+          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml -f deploy/helm/ci/values-cluster.yaml
           helm package deploy/helm/mcp-registry --version "$version" --app-version "$version" --destination "$RUNNER_TEMP/chart"
           file="$RUNNER_TEMP/chart/mcp-registry-$version.tgz"
           [ -s "$file" ] || { echo "::error::helm package wrote no $file"; exit 1; }
@@ -936,6 +937,7 @@ jobs:
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
           helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml
+          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml -f deploy/helm/ci/values-cluster.yaml
           helm package deploy/helm/mcp-registry --version "$version" --app-version "$version" --destination "$RUNNER_TEMP/chart"
           meta="$(helm show chart "$RUNNER_TEMP/chart/mcp-registry-$version.tgz")"
           grep -qx "version: $version" <<<"$meta" && grep -qxE "appVersion: \"?$version\"?" <<<"$meta" ||

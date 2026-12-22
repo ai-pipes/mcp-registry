@@ -13,6 +13,8 @@
 #
 #   bash scripts/helm-smoke.sh           the whole smoke (needs docker, curl, openssl)
 #   bash scripts/helm-smoke.sh --lint    only helm lint and the schema checks (make helm-lint; curl)
+#   bash scripts/helm-smoke.sh --tools <dir>   only put the pinned kind, helm and kubectl into <dir>
+#                                        (scripts/helm-cluster-smoke.sh)
 #
 # HELM_SMOKE_IMAGE (default mcp-registry:compat, make compat-image) is the image under test, a
 # local `name:tag`; HELM_SMOKE_CLI how the operator CLI is invoked inside it (default
@@ -59,8 +61,13 @@ MODE=smoke
 case "${1:-}" in
   '') ;;
   --lint) MODE=lint ;;
+  --tools)
+    MODE=tools
+    [ -d "${2:-}" ] || { echo "usage: bash scripts/helm-smoke.sh --tools <existing directory>" >&2; exit 2; }
+    TOOLS_DIR="$(cd "$2" && pwd)"
+    ;;
   *)
-    echo "usage: bash scripts/helm-smoke.sh [--lint]" >&2
+    echo "usage: bash scripts/helm-smoke.sh [--lint | --tools <dir>]" >&2
     exit 2
     ;;
 esac
@@ -87,7 +94,7 @@ if [ "$MODE" = smoke ] && { [ "$image_repo" = "$IMAGE" ] || [[ "$image_tag" == *
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mcp-helm-smoke.XXXXXX")"
-TOOLS="$WORK/bin"
+TOOLS="${TOOLS_DIR:-$WORK/bin}"
 mkdir -p "$TOOLS"
 export KUBECONFIG="$WORK/kubeconfig"
 CREATED_CLUSTER=""
@@ -192,6 +199,55 @@ refused() {
   grep -qE -- "$want" <<<"$out" || fail "helm template $* was refused without naming '${want}': ${out}"
 }
 
+# The cluster mode: what it refuses, by the schema and (--skip-schema-validation) by the templates in
+# words, and what it renders.
+lint_cluster() {
+  step "the cluster mode: lint, refusals and the rendered objects"
+  local on=(-f "$SMOKE_VALUES" --set edition=ee --set license.enabled=true --set cluster.enabled=true)
+  local all=("${on[@]}" --set cluster.replicas=3 --set networkPolicy.enabled=true --set secretsKeyOld=true
+    --set database.migrationUrl=postgres://mcp@direct:6432/mcp)
+  local hpa=("${on[@]}" --set cluster.autoscaling.enabled=true --set resources.requests.cpu=500m)
+  helm lint --strict "$CHART" "${all[@]}"
+  helm lint --strict "$CHART" "${hpa[@]}"
+
+  # refused_both <schema's reason> <the template's reason> <arguments...>
+  refused_both() {
+    local schema="$1" words="$2"
+    shift 2
+    refused "$schema" "$@"
+    refused "$words" --skip-schema-validation "$@"
+  }
+  refused_both edition 'cluster.enabled needs edition: ee' "${on[@]}" --set edition=core
+  refused_both 'license[./]enabled' 'cluster.enabled needs license.enabled' "${on[@]}" --set license.enabled=false
+  refused_both 'strategy[./]type' 'needs strategy.type RollingUpdate' "${on[@]}" --set strategy.type=Recreate --set strategy.rollingUpdate=null
+  refused_both maxUnavailable 'needs strategy.rollingUpdate.maxUnavailable 0' "${on[@]}" --set strategy.rollingUpdate.maxUnavailable=1
+  refused_both 'cluster[./]replicas' 'cluster.replicas must be at least 2' "${on[@]}" --set cluster.replicas=1
+  refused_both requests 'needs resources.requests.cpu' "${on[@]}" --set cluster.autoscaling.enabled=true
+  refused_both minReplicas 'minReplicas must be at least 2' "${hpa[@]}" --set cluster.autoscaling.minReplicas=1
+  refused_both minReplicas 'minReplicas must not exceed maxReplicas' "${hpa[@]}" --set cluster.autoscaling.minReplicas=5
+  refused_both 'cluster[./]enabled' 'autoscaling.enabled needs cluster.enabled' "${hpa[@]}" --set cluster.enabled=false
+
+  local out
+  # has <text>... : each is a line of $out (leading blanks aside).
+  has() { for line in "$@"; do grep -qE -- "^[ -]*${line}\$" <<<"$out" || fail "the rendered cluster has no line '${line}'"; done; }
+  out="$(helm template "$RELEASE" "$CHART" "${all[@]}" --is-upgrade)"
+  has 'replicas: 3' 'terminationGracePeriodSeconds: 45' "command: \\[sleep, '30'\\]" 'name: CLUSTER_MODE' 'name: EXPECT_EDITION' \
+    'name: DATABASE_MIGRATION_URL' 'key: secrets-key-old' 'kind: PodDisruptionBudget' 'unhealthyPodEvictionPolicy: AlwaysAllow' \
+    'kind: Job' 'helm.sh/hook: pre-upgrade' 'command: \[mcp-registry, migrate\]' 'kind: NetworkPolicy' 'port: 6432' \
+    'topologyKey: kubernetes.io/hostname' 'image: "?ghcr.io/ai-pipes/mcp-registry-ee:[0-9.]+"?'
+  grep -q 'kind: HorizontalPodAutoscaler' <<<"$out" && fail "an autoscaler without cluster.autoscaling.enabled"
+  out="$(helm template "$RELEASE" "$CHART" "${hpa[@]}")"
+  has 'kind: HorizontalPodAutoscaler' 'minReplicas: 2' 'maxReplicas: 4'
+  grep -qE '^  replicas:' <<<"$out" && fail "the Deployment sets replicas next to an autoscaler"
+
+  # Without the switch: one replica of the core image and none of the cluster's objects.
+  out="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set license.enabled=true --is-upgrade)"
+  has 'replicas: 1' 'terminationGracePeriodSeconds: 20' 'image: "?ghcr.io/ai-pipes/mcp-registry:[0-9.]+"?'
+  grep -qE 'CLUSTER_MODE|EXPECT_EDITION|topologySpread|kind: (Job|PodDisruptionBudget|HorizontalPodAutoscaler|NetworkPolicy)' <<<"$out" &&
+    fail "an install without cluster.enabled renders a part of the cluster mode"
+  echo "cluster mode: refusals by the schema and by the templates; objects as documented"
+}
+
 lint() {
   step "helm lint --strict (smoke values; with OIDC, licence key, ingress and ServiceMonitor)"
   helm lint --strict "$CHART" -f "$SMOKE_VALUES"
@@ -219,8 +275,14 @@ lint() {
   refused "['\"]AUDIT_SYSLOG_CA_FILE['\"]" -f "$SMOKE_VALUES" --set env.AUDIT_SYSLOG_CA_FILE=/x
   refused "['\"]PUBLIC_URL['\"]" -f "$SMOKE_VALUES" --set env.PUBLIC_URL=http://other
   refused oidc -f "$SMOKE_VALUES" --set oidc.enabled=true
+  refused "['\"]SECRETS_KEY_OLD_FILE['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY_OLD_FILE=/x
+  refused "['\"]CLUSTER_MODE['\"]" -f "$SMOKE_VALUES" --set env.CLUSTER_MODE=on
+  refused "['\"]EXPECT_EDITION['\"]" -f "$SMOKE_VALUES" --set env.EXPECT_EDITION=core
+  refused "database[./]migrationUrl" -f "$SMOKE_VALUES" --set database.migrationUrl=postgres://mcp:password@postgres/mcp
   refused replicaCount -f "$SMOKE_VALUES" --set replicaCount=2
   refused 'metrics.enabled needs service.type ClusterIP' -f "$SMOKE_VALUES" --set service.type=LoadBalancer
+
+  lint_cluster
 
   step "the rendered chart passes no secret through the environment"
   local rendered
@@ -243,6 +305,10 @@ lint() {
 }
 
 install_helm
+if [ "$MODE" = tools ]; then
+  install_kind_kubectl
+  exit 0
+fi
 lint
 [ "$MODE" = smoke ] || exit 0
 

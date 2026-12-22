@@ -1,7 +1,8 @@
 {{- /*
 The gateway. Kept on purpose (compat/helm_chart_test.go reads this file without helm, with every
 template action dropped, so each action that shapes the checked values stays on a line of its own):
-  - one replica: the chart runs one replica (several replicas: README; the chart for several replicas is planned for the enterprise edition);
+  - one replica unless cluster.enabled (README, "Several replicas"); the values of a cluster are
+    printed whole by an action, so the ones written here are those of the ordinary install;
   - secrets only as files of the mounted existingSecret, never in the environment;
   - startupProbe on /livez for up to 180 s: the port opens only after the migrations and the model
     load (at most 2 minutes), and the livenessProbe takes over only then;
@@ -11,8 +12,10 @@ template action dropped, so each action that shapes the checked values stays on 
     Kubernetes takes a terminating pod out of the Service's endpoints concurrently, not before, so
     without the pause a request routed to the old pod in that moment of a rollout is refused
     (scripts/helm-smoke.sh saw it); the server then stops within 10 s, so
-    terminationGracePeriodSeconds is 5 + 10 + 5 s of margin = 20.
+    terminationGracePeriodSeconds is 5 + 10 + 5 s of margin = 20. With a cluster the pause is
+    cluster.drainSeconds: the process keeps working while it lasts, so calls in flight finish.
 */ -}}
+{{- include "mcp-registry.validate" . }}
 {{- if and .Values.metrics.enabled (ne .Values.service.type "ClusterIP") }}
 {{- fail "metrics.enabled needs service.type ClusterIP: /metrics has no authentication and must not be published" }}
 {{- end }}
@@ -23,7 +26,15 @@ metadata:
   labels:
     {{- include "mcp-registry.labels" . | nindent 4 }}
 spec:
+  {{- if not (include "mcp-registry.clustered" .) }}
   replicas: 1
+  {{- else if not .Values.cluster.autoscaling.enabled }}
+  {{ printf "replicas: %d" (int .Values.cluster.replicas) }}
+  {{- else if (lookup "apps/v1" "Deployment" .Release.Namespace (include "mcp-registry.fullname" .)) }}
+  {{- /* The number the autoscaler holds now. Without it the upgrade that turns the autoscaler on
+       takes the field away, and Kubernetes falls back to one replica. */}}
+  {{ printf "replicas: %d" (max 2 (int (lookup "apps/v1" "Deployment" .Release.Namespace (include "mcp-registry.fullname" .)).spec.replicas)) }}
+  {{- end }}
   strategy:
     {{- toYaml .Values.strategy | nindent 4 }}
   selector:
@@ -45,7 +56,11 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if include "mcp-registry.clustered" . }}
+      {{ printf "terminationGracePeriodSeconds: %d" (add (int .Values.cluster.drainSeconds) 15) }}
+      {{- else }}
       terminationGracePeriodSeconds: 20
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -75,8 +90,24 @@ spec:
               value: {{ required "publicUrl is required (the address people and agents use)" .Values.publicUrl | quote }}
             - name: DATABASE_URL
               value: {{ required "database.url is required (postgres://user@host:5432/db, without a password)" .Values.database.url | quote }}
+            {{- with .Values.database.migrationUrl }}
+            - name: DATABASE_MIGRATION_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq (include "mcp-registry.edition" .) "ee" }}
+            - name: EXPECT_EDITION
+              value: ee
+            {{- end }}
+            {{- if include "mcp-registry.clustered" . }}
+            - name: CLUSTER_MODE
+              value: 'on'
+            {{- end }}
             - name: SECRETS_KEY_FILE
               value: /run/secrets/mcp-registry/secrets-key
+            {{- if .Values.secretsKeyOld }}
+            - name: SECRETS_KEY_OLD_FILE
+              value: /run/secrets/mcp-registry/secrets-key-old
+            {{- end }}
             - name: PGPASSWORD_FILE
               value: /run/secrets/mcp-registry/pg-password
             {{- if .Values.oidc.enabled }}
@@ -122,7 +153,11 @@ spec:
           lifecycle:
             preStop:
               exec:
+                {{- if include "mcp-registry.clustered" . }}
+                {{ printf "command: [sleep, '%d']" (int .Values.cluster.drainSeconds) }}
+                {{- else }}
                 command: [sleep, '5']
+                {{- end }}
           volumeMounts:
             - name: secrets
               mountPath: /run/secrets/mcp-registry
@@ -161,6 +196,10 @@ spec:
             items:
               - key: secrets-key
                 path: secrets-key
+              {{- if .Values.secretsKeyOld }}
+              - key: secrets-key-old
+                path: secrets-key-old
+              {{- end }}
               - key: pg-password
                 path: pg-password
               {{- if .Values.oidc.enabled }}
@@ -198,6 +237,10 @@ spec:
       {{- with .Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "mcp-registry.topologySpread" . }}
+      topologySpreadConstraints:
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

@@ -1,9 +1,14 @@
 # Values of the mcp-registry chart. Required: publicUrl, database.url, existingSecret (README.md).
-# The chart runs one replica, so there is no replicaCount. Several replicas: see the project's OPERATIONS.md
-# ("Running several replicas"); the chart for them is planned for the enterprise edition.
+# The chart runs one replica, or several with cluster.enabled (enterprise edition); there is no
+# replicaCount.
+
+# core or ee: which published image runs when image.repository is empty. ee also sets
+# EXPECT_EDITION=ee, so another image given by mistake refuses to start.
+edition: core
 
 image:
-  repository: ghcr.io/ai-pipes/mcp-registry
+  # Default: the edition's published image. A value here (a mirror, for example) wins.
+  repository: ''
   # Default: the chart's appVersion (the release the chart was published with).
   tag: ''
   # sha256:<64 hex>; when set it is used instead of the tag.
@@ -20,9 +25,13 @@ database:
   # postgres://mcp@postgres.db.svc:5432/mcp?sslmode=require. The password is the existingSecret's
   # key pg-password (PGPASSWORD_FILE). Required.
   url: ''
+  # DATABASE_MIGRATION_URL: the direct address of the same database, also without a password, when
+  # url names a pooler in transaction mode (OPERATIONS.md, "Connection poolers").
+  migrationUrl: ''
 
 # Name of a Secret in the release's namespace, created by you, with the keys:
 #   secrets-key         base64 of 32 bytes (openssl rand -base64 32); back it up with the database
+#   secrets-key-old     only with secretsKeyOld
 #   pg-password         the database password
 #   oidc-client-secret  only with oidc.enabled
 #   license-key         only with license.enabled
@@ -30,9 +39,14 @@ database:
 #   audit-webhook-authorization, audit-syslog-ca
 #                       only with the matching auditExport.* switch
 # It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
-# SECRETS_KEY_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE and the AUDIT_*_FILE
-# variables. Required.
+# SECRETS_KEY_FILE, SECRETS_KEY_OLD_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE
+# and the AUDIT_*_FILE variables. The files are read at the start: after a change of the Secret alone
+# run `kubectl rollout restart`. Required.
 existingSecret: ''
+
+# The other key of a SECRETS_KEY rotation: the existingSecret's key secrets-key-old, read through
+# SECRETS_KEY_OLD_FILE (README.md, "Changing SECRETS_KEY").
+secretsKeyOld: false
 
 # Sign-in through an OIDC provider (OIDC_ISSUER, OIDC_CLIENT_ID; the client secret is the
 # existingSecret's key oidc-client-secret). Off: sign-in links only (OPERATIONS.md, "First admin").
@@ -41,10 +55,32 @@ oidc:
   issuer: ''
   clientId: ''
 
-# The licence key of the enterprise image (image.repository: ghcr.io/ai-pipes/mcp-registry-ee):
-# the existingSecret's key license-key, read through LICENSE_KEY_FILE. The core image ignores it.
+# The licence key of the enterprise image (edition: ee): the existingSecret's key license-key, read
+# through LICENSE_KEY_FILE. The core image ignores it, and this switch alone does not change the image.
 license:
   enabled: false
+
+# Several replicas (README.md, "Several replicas"): needs edition: ee and license.enabled. The licence
+# feature `ha` covers it; without it the server warns at the start and works on.
+cluster:
+  enabled: false
+  # Not used with autoscaling.
+  replicas: 2
+  # A stopping replica finishes its calls this long after it left the Service, plus 5 seconds.
+  drainSeconds: 30
+  autoscaling:
+    # A HorizontalPodAutoscaler on CPU; needs resources.requests.cpu and the cluster's metrics server.
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  # The migrations as a Job before an upgrade replaces any replica (mcp-registry migrate).
+  migrationJob:
+    enabled: true
+    activeDeadlineSeconds: 600
 
 # The enterprise image's audit export (ee/README.md, "Audit export"; needs the licence feature
 # audit_export). Each switch mounts one key of the existingSecret and sets its variable:
@@ -96,8 +132,8 @@ serviceAccount:
   name: ''
   annotations: {}
 
-# A new pod becomes ready before the old one is taken away. Migrations are additive and run under
-# an advisory lock, so two versions may overlap for the length of a rollout.
+# A new pod becomes ready before the old one is taken away. The previous version runs on the schema of
+# the next one (CONTRIBUTING.md, "Migrations"), so two versions may overlap for the length of a rollout.
 strategy:
   type: RollingUpdate
   rollingUpdate:
@@ -110,3 +146,17 @@ resources: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# Default: none for one replica; with cluster.enabled a soft spread over nodes and zones.
+topologySpreadConstraints: []
+
+# A NetworkPolicy for the pods (needs a network plugin that enforces it). It lets in the http port and,
+# from anywhere in the cluster unless metricsIngress says otherwise, the metrics port; it lets out DNS,
+# HTTPS (443) and the ports of the database addresses.
+networkPolicy:
+  enabled: false
+  # Who may reach the http port: a list of NetworkPolicy peers (from); empty means anyone.
+  ingress: []
+  # Who may reach the metrics port: the same.
+  metricsIngress: []
+  # More egress rules: MCP servers, a sign-in or audit receiver on another port.
+  egress: []
