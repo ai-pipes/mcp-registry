@@ -257,11 +257,20 @@ dependencies = [
  "monty-alloc",
  "monty-type-checking",
  "monty-types",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "unicode-general-category",
 ]
 
 [[package]]
 name = "code-runner-protocol"
 version = "0.0.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "code-runner-run"
@@ -1897,6 +1906,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
+
+[[package]]
 name = "safe_arch"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2010,6 +2025,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

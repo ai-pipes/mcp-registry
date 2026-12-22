@@ -11,11 +11,17 @@ path = "src/lib.rs"
 
 [dependencies]
 code-runner-protocol.workspace = true
-# Monty is declared now so that Cargo.lock pins it (the engine uses it from the next task on).
+serde.workspace = true
+serde_json.workspace = true
+num-bigint.workspace = true
+unicode-general-category.workspace = true
 monty.workspace = true
 monty-types.workspace = true
-monty-alloc.workspace = true
 monty-type-checking.workspace = true
+
+[dev-dependencies]
+# The tests' global allocator: Monty's soft memory limit counts what it allocates.
+monty-alloc.workspace = true
 
 [lints]
 workspace = true

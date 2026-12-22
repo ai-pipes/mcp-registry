@@ -25,9 +25,12 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 hyper-util = { version = "0.1", features = ["tokio", "server"] }
 serde = { version = "1", features = ["derive"] }
 # arbitrary_precision keeps integers past 2^53 exact both ways; unbounded_depth lifts the 128-level
-# recursion cap (the service bounds depth itself, without recursion).
-serde_json = { version = "1", features = ["arbitrary_precision", "raw_value", "unbounded_depth"] }
+# recursion cap (the service bounds depth itself, without recursion); preserve_order keeps the keys
+# of an object in the order they came (a dict's insertion order, a tool answer's key order).
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value", "unbounded_depth", "preserve_order"] }
 ryu-js = "1"
+# Unicode letters and numbers as JavaScript's \p{L} and \p{N} see them (the engine's source checks).
+unicode-general-category = "1"
 sha2 = "0.11"
 subtle = "2"
 ed25519-dalek = "2"
@@ -51,6 +54,11 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
+
+# Monty and its type checker run tests and runs in milliseconds only when optimized: tests keep the
+# TypeScript runner's time bounds, so dependencies build optimized in the dev profile too.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = "fat"
