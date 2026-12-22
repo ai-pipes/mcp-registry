@@ -102,9 +102,13 @@ func (c *conformance) send(t *testing.T, method, path string, body []byte, opts 
 // and the load header.
 func (a answer) wantError(t *testing.T, status int, text string) {
 	t.Helper()
-	enc, _ := json.Marshal(map[string]string{"error": text})
-	if a.status != status || a.body != string(enc) {
-		t.Fatalf("answer = %d %q, want %d %s", a.status, a.body, status, enc)
+	var enc bytes.Buffer
+	e := json.NewEncoder(&enc)
+	e.SetEscapeHTML(false) // the runner's texts are not escaped: "<", ">" and "&" stay as they are
+	_ = e.Encode(map[string]string{"error": text})
+	want := strings.TrimSuffix(enc.String(), "\n")
+	if a.status != status || a.body != want {
+		t.Fatalf("answer = %d %q, want %d %s", a.status, a.body, status, want)
 	}
 	if a.header.Get(loadHeader) == "" {
 		t.Fatalf("no %s header", loadHeader)
@@ -442,15 +446,19 @@ func conformHTTP(t *testing.T, c *conformance) {
 		c.cancelAll(t, m.RunID)
 	})
 	t.Run("full runner", func(t *testing.T) {
+		c.awaitIdle(t)
 		ids := []string{c.pause(t), c.pause(t)}
 		c.send(t, post, runs, validStart(t)).wantError(t, 429, "no free worker")
 		c.send(t, post, runs, []byte("garbage")).wantError(t, 429, "no free worker")
 		c.cancelAll(t, ids...)
 	})
 	t.Run("licence missing / invalid / no_feature / expired", func(t *testing.T) {
+		// A malformed key long enough that its parts can be looked for: a 40-character payload and a
+		// 40-character signature, neither valid.
+		long := "mrl1." + strings.Repeat("Qk", 20) + "." + strings.Repeat("Zm", 20)
 		for _, k := range []struct{ check, key string }{
 			{"missing", ""},
-			{"invalid", "mrl1.e30.AAAA"},
+			{"invalid", long},
 			{"no_feature", signed(t, []string{"scim"}, -365*24*time.Hour, 30*24*time.Hour)},
 			{"expired", signed(t, []string{"code_mode"}, -365*24*time.Hour, -15*24*time.Hour)},
 		} {
@@ -461,9 +469,11 @@ func conformHTTP(t *testing.T, c *conformance) {
 				}
 				a := c.send(t, post, runs, validStart(t), opt)
 				a.wantError(t, 403, "licence: "+k.check)
+				// The payload and the signature of the key are nowhere in the answer or the log. The
+				// log may be written a moment after the answer: look again after it has settled.
+				time.Sleep(300 * time.Millisecond)
 				logs := logsOf(t, c.r)
-				// The payload and the signature of the key are nowhere in the answer or the log.
-				for _, part := range strings.Split(k.key, ".")[1:] {
+				for _, part := range strings.Split(k.key, ".")[min(1, len(strings.Split(k.key, "."))-1):] {
 					if len(part) > 8 && (strings.Contains(a.body, part) || strings.Contains(logs, part)) {
 						t.Fatal("the key is in the answer or the log")
 					}
@@ -472,6 +482,7 @@ func conformHTTP(t *testing.T, c *conformance) {
 		}
 	})
 	t.Run("licence checked before busy", func(t *testing.T) {
+		c.awaitIdle(t)
 		ids := []string{c.pause(t), c.pause(t)}
 		c.send(t, post, runs, validStart(t), noLicence()).wantError(t, 403, "licence: missing")
 		c.cancelAll(t, ids...)

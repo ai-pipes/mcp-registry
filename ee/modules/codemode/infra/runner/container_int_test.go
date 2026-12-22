@@ -147,6 +147,9 @@ func TestContainerProbes(t *testing.T) {
 		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "status 403") {
 			t.Fatalf("%s: err = %v, want ErrUnavailable with status 403", prod.name, err)
 		}
+		// The client's error holds the status only; the text is read raw: the key is invalid here.
+		(&conformance{f: f, r: prod, key: licenceKey(t)}).send(t, http.MethodPost, "/v1/runs",
+			startBody(t, scriptRun{script: "result = 1"}.message())).wantError(t, 403, "licence: invalid")
 		step, _ := run(t, "result = 1", DefaultLimits)
 		if step.Type != "done" || string(step.Result) != "1" {
 			t.Fatalf("the test target: step = %+v, want done 1", step)

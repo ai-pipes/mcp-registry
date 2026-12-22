@@ -44,7 +44,8 @@ func (c *conformance) resumeFailed(t *testing.T, id string, seq int, message str
 }
 
 // failure is what a failed step must be: its kind, its limit, its line (0 for none) and its
-// message, an exact text or a regular expression when it starts with "^".
+// message, an exact text or a regular expression when it starts with "^". A line of 0 means the
+// step has no line: that is asserted, not optional (limit and not-JSON failures carry none).
 type failure struct {
 	kind, limit string
 	line        int64
@@ -190,7 +191,7 @@ func conformEngine(t *testing.T, c *conformance) {
 	t.Run("message cut", func(t *testing.T) {
 		step, _ := c.run(t, scriptRun{script: `raise ValueError("é" * 5000)`})
 		if step.Type != "failed" || step.Kind != "runtime" || utf8.RuneCountInString(step.Message) != 2000 {
-			t.Fatalf("step = %d code points, %+v", utf8.RuneCountInString(step.Message), step.Kind)
+			t.Fatalf("step = %+v (%d code points), want failed runtime of 2000", step, utf8.RuneCountInString(step.Message))
 		}
 	})
 	t.Run("os calls", func(t *testing.T) {

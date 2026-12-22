@@ -55,6 +55,13 @@ func TestConformanceMetrics(t *testing.T) {
 			`code_runner_run_duration_seconds_count{kind="cancelled"} 2`,
 			`code_runner_workers_busy 0`,
 			`code_runner_workers_total 2`,
+			// Buckets are cumulative: the run that expired (after at least 300 ms) is in none up to
+			// 0.1 s and in every one from 5 s (with slack for a slow host); no run was done.
+			`code_runner_run_duration_seconds_bucket{kind="expired",le="0.1"} 0`,
+			`code_runner_run_duration_seconds_bucket{kind="expired",le="5"} 1`,
+			`code_runner_run_duration_seconds_bucket{kind="expired",le="130"} 1`,
+			`code_runner_run_duration_seconds_bucket{kind="expired",le="+Inf"} 1`,
+			`code_runner_run_duration_seconds_bucket{kind="done",le="130"} 0`,
 		} {
 			if !regexp.MustCompile("(?m)^" + regexp.QuoteMeta(line) + "$").MatchString(text) {
 				t.Errorf("no line %q in\n%s", line, text)
