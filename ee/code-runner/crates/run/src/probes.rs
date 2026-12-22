@@ -2,8 +2,9 @@
 //! The sandbox's probes (feature `probes` only, never in a published build): `--probe <name>`
 //! closes the process as for a run, sends the ready line, then tries one forbidden thing on the
 //! engine thread and prints what came of it, `{"probe":"<name>","result":"<errno name|allowed>"}`,
-//! unless the filter kills the process first (SIGSYS). Only safe calls of std: each forbidden thing
-//! is the system call std makes for it.
+//! unless the filter kills the process first (SIGSYS). Each forbidden thing is the system call std
+//! makes for it, except a memory fault and a `sigaction`, which safe Rust cannot make
+//! (`sandbox/faults.rs`).
 
 use std::{
     io::{self, Write},
@@ -43,6 +44,11 @@ pub fn run(name: &str, out: &mut impl Write) -> io::Result<()> {
         // socket, then connect to an abstract unix socket outside the sandbox (Landlock scopes
         // them from ABI 6)
         "abstract" => abstract_socket(),
+        // a real memory fault: std's SIGSEGV handler sets the default action back with
+        // rt_sigaction, and the fault ends the process by SIGSEGV
+        "fault" => memory_fault(),
+        // rt_sigaction for a signal other than SIGSEGV and SIGBUS
+        "sigaction" => sigaction_usr1(),
         _ => Err(io::Error::other("no such probe")),
     };
     let result = match result {
@@ -63,6 +69,27 @@ fn abstract_socket() -> io::Result<()> {
 
 #[cfg(not(target_os = "linux"))]
 fn abstract_socket() -> io::Result<()> {
+    Err(io::Error::other("Linux only"))
+}
+
+#[cfg(target_os = "linux")]
+fn memory_fault() -> io::Result<()> {
+    crate::sandbox::faults::memory_fault();
+    Err(io::Error::other("the read did not fault"))
+}
+
+#[cfg(target_os = "linux")]
+fn sigaction_usr1() -> io::Result<()> {
+    crate::sandbox::faults::sigaction_usr1()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory_fault() -> io::Result<()> {
+    Err(io::Error::other("Linux only"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sigaction_usr1() -> io::Result<()> {
     Err(io::Error::other("Linux only"))
 }
 

@@ -3,8 +3,8 @@
 //! call of an emulated x86_64 process on an arm64 host, so this list is the aarch64 one
 //! (`syscalls_aarch64.rs`, traced) by name, plus the x86_64-only calls the runtime may make in
 //! their place; CI on x86_64 runs the whole corpus under the filter (`tests/sandbox_corpus.rs`).
-//! `read`, `write`, `mmap`, `mprotect` and `tgkill` are allowed with narrowed arguments
-//! (`seccomp.rs`), so they are not listed.
+//! `read`, `write`, `mmap`, `mprotect`, `tgkill` and `rt_sigaction` are allowed with narrowed
+//! arguments (`seccomp.rs`), so they are not listed.
 
 use seccompiler::TargetArch;
 

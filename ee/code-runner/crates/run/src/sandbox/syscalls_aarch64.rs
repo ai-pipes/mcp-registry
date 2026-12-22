@@ -2,8 +2,8 @@
 //! The system calls a run process makes on aarch64 once its filter is on: traced on the engine's
 //! whole test corpus (`make code-runner-syscalls`, 109 run processes), every call after the point
 //! where the filter goes on. The ones the trace did not show are marked, with why they are here.
-//! `read`, `write`, `mmap`, `mprotect` and `tgkill` are allowed with narrowed arguments
-//! (`seccomp.rs`), so they are not listed.
+//! `read`, `write`, `mmap`, `mprotect`, `tgkill` and `rt_sigaction` are allowed with narrowed
+//! arguments (`seccomp.rs`), so they are not listed.
 
 use seccompiler::TargetArch;
 

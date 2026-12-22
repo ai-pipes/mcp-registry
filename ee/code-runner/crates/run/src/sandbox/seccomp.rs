@@ -53,6 +53,17 @@ fn narrowed() -> Result<BTreeMap<i64, Vec<SeccompRule>>, seccompiler::Error> {
         (libc::SYS_mmap, vec![no_exec()?]),
         (libc::SYS_mprotect, vec![no_exec()?]),
         (libc::SYS_tgkill, vec![when(0, SeccompCmpOp::Eq, pid)?]),
+        // std's SIGSEGV/SIGBUS handler, on a fault outside a stack guard page, sets the default
+        // action back with sigaction() and returns, so the fault ends the process by SIGSEGV or
+        // SIGBUS. Without this a real memory fault in Monty (the likeliest sign of an escape
+        // attempt) would end it by SIGSYS, which says "a call outside the list". No other signal.
+        (
+            libc::SYS_rt_sigaction,
+            vec![
+                when(0, SeccompCmpOp::Eq, libc::SIGSEGV as u64)?,
+                when(0, SeccompCmpOp::Eq, libc::SIGBUS as u64)?,
+            ],
+        ),
     ]))
 }
 

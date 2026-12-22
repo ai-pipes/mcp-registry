@@ -8,6 +8,8 @@
 //! The required layers are `no_new_privs`, the rlimits and the filter; Landlock is best effort.
 //! Off Linux (development) every layer is off, and that is allowed there only.
 
+#[cfg(all(target_os = "linux", feature = "probes"))]
+pub mod faults;
 #[cfg(target_os = "linux")]
 mod landlock;
 #[cfg(target_os = "linux")]

@@ -5,7 +5,8 @@
 //! run, says it is ready, then tries one forbidden thing on its engine thread (the thread every
 //! script runs on) and prints what came of it, `{"probe":"<name>","result":"<errno name|allowed>"}`,
 //! unless the filter kills it first (SIGSYS). ptrace and process_vm_readv have no safe call in std
-//! to probe them with (the run process allows `unsafe` only for prctl and setrlimit): the filter's
+//! to probe them with (the run process allows `unsafe` only for prctl, setrlimit and the two probes of
+//! `sandbox/faults.rs`): the filter's
 //! own tests check that no call of design 13's never-list is allowed (`sandbox/seccomp.rs`). The `CODE_RUNNER_TEST_*` variables, read only by a
 //! build with `probes`, leave a layer out or make it fail.
 
@@ -109,7 +110,7 @@ fn every_required_layer_is_on() {
 // the filter kills the process at the first forbidden call, before Landlock is asked.
 #[test]
 fn forbidden_calls_on_the_engine_thread_kill_the_process() {
-    for name in ["socket", "fork", "thread", "execve"] {
+    for name in ["socket", "fork", "thread", "execve", "sigaction"] {
         let ran = probe(name, &[]);
         assert_eq!(ran.layers().seccomp, Layer::On, "{name}");
         assert_eq!(
@@ -121,6 +122,22 @@ fn forbidden_calls_on_the_engine_thread_kill_the_process() {
         );
         assert_eq!(ran.result(), None, "{name}");
     }
+}
+
+// A real memory fault (outside any stack guard page) ends the process by SIGSEGV, not SIGSYS: std's
+// handler sets the default action back with rt_sigaction, which the filter allows for SIGSEGV and
+// SIGBUS only (a sigaction of SIGUSR1 is killed, above).
+#[test]
+fn a_memory_fault_on_the_engine_thread_is_a_segfault() {
+    let ran = probe("fault", &[]);
+    assert_eq!(ran.layers().seccomp, Layer::On);
+    assert!(
+        matches!(ran.status.signal(), Some(libc::SIGSEGV | libc::SIGBUS)),
+        "{:?}, {:?}",
+        ran.lines,
+        ran.status
+    );
+    assert_eq!(ran.result(), None);
 }
 
 // Opening a file is refused, not fatal: std and glibc try to read a file of /proc now and then
