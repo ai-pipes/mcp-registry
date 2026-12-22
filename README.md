@@ -320,7 +320,7 @@ Both compose files (`docker-compose.yml` and `quickstart.compose.yml`) harden th
 
 If you add mounts of your own to the app (for example a file to read with `create-server --json`), mount them read-only; pass a file to the CLI on stdin instead (`--json /dev/stdin`, see [A server with a shared key](CONFIGURATION.md#a-server-with-a-shared-key-shared_secret)).
 
-**Kubernetes:** use the [Helm chart](deploy/helm/mcp-registry/README.md) (`oci://ghcr.io/ai-pipes/charts/mcp-registry`). **Several replicas** on one database behind a load balancer: see [Running several replicas](OPERATIONS.md#running-several-replicas). Every setting is in [CONFIGURATION.md](CONFIGURATION.md).
+**Kubernetes:** use the [Helm chart](deploy/helm/mcp-registry/README.md) (`oci://ghcr.io/ai-pipes/charts/mcp-registry`). **Several replicas** on one database behind a load balancer: see [Running several replicas](OPERATIONS.md#running-several-replicas); the chart's ready-made cluster mode is in the [enterprise edition](ee/README.md#several-replicas-enterprise-edition). Every setting is in [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Documentation
 

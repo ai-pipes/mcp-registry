@@ -37,7 +37,7 @@ The gateway itself, sign-in and `/mcp` never depend on the licence.
 
 ## Several replicas (enterprise edition)
 
-The Helm chart's cluster mode (`cluster.enabled`: several replicas, a disruption budget, a migration step before each upgrade, an autoscaler) belongs to the licence feature `ha`: [Several replicas](../deploy/helm/mcp-registry/README.md#several-replicas). The chart sets `CLUSTER_MODE=on`, whose only effect is the check of that feature. The server's own ability to run as several replicas is part of the core and free, with manifests of your own ([Running several replicas](../OPERATIONS.md#running-several-replicas)).
+The Helm chart's cluster mode (`cluster.enabled`: several replicas, a disruption budget, a migration step before each upgrade, an autoscaler) belongs to the licence feature `ha`, which every enterprise licence includes: [Several replicas](../deploy/helm/mcp-registry/README.md#several-replicas). The chart sets `CLUSTER_MODE=on`, whose only effect is the check of that feature. The server's own ability to run as several replicas is part of the core and free, with manifests you write and maintain yourself, without support ([Running several replicas](../OPERATIONS.md#running-several-replicas)).
 
 ## SCIM provisioning (enterprise edition)
 
