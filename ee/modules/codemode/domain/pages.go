@@ -20,8 +20,9 @@ type Page struct {
 	Next  map[string]json.RawMessage
 }
 
-// ParsePaging reads the paging of a variant given as JSON: the paging object, or "none" (or null)
-// for a tool that does not page, which gives nil. The pointers are checked against output when it
+// ParsePaging reads the paging of a variant given as JSON: the paging object, or the string "none"
+// for a tool that does not page, which gives nil. null is an issue: whoever enables a tool states
+// its paging. The pointers are checked against output when it
 // is not nil. The issues' pointers are relative to the paging object.
 func ParsePaging(raw []byte, output *Type) (*Paging, []Issue) {
 	if len(raw) > maxPackBytes {
@@ -32,8 +33,6 @@ func ParsePaging(raw []byte, output *Type) (*Paging, []Issue) {
 		return nil, []Issue{{"", "the paging is not valid JSON"}}
 	}
 	switch v := doc.(type) {
-	case nil:
-		return nil, nil
 	case string:
 		if v == "none" {
 			return nil, nil

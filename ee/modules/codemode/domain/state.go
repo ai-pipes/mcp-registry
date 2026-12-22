@@ -59,7 +59,7 @@ func StateOf(in StateInput) (State, string) {
 		return StateReady, ""
 	}
 	switch {
-	case Violated(e.Violations, in.Now):
+	case Violated(e.Violations):
 		return StateViolated, "3 violations in 24 hours"
 	case e.InputSHA256 != in.InstalledInputSHA256:
 		return StateStale, reasonSchemaChanged
@@ -77,13 +77,14 @@ func AddViolation(v []time.Time, at time.Time) []time.Time {
 	return out
 }
 
-// Violated is true when ViolationsToBlock violations are less than ViolationWindow old.
-func Violated(v []time.Time, now time.Time) bool {
-	recent := 0
-	for _, at := range v {
-		if now.Sub(at) < ViolationWindow {
-			recent++
-		}
+// Violated is true when the last ViolationsToBlock violations lie within ViolationWindow of each
+// other, measured from the first of them to the last (exactly ViolationWindow apart still counts).
+// It does not depend on the current time: a violated tool stays violated until an admin enables it
+// again or a new contract is imported (design 5.3).
+func Violated(v []time.Time) bool {
+	if len(v) < ViolationsToBlock {
+		return false
 	}
-	return recent >= ViolationsToBlock
+	last := v[len(v)-ViolationsToBlock:]
+	return last[len(last)-1].Sub(last[0]) <= ViolationWindow
 }

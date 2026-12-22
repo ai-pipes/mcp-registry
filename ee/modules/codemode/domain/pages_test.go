@@ -115,12 +115,13 @@ func TestParsePaging(t *testing.T) {
 	if len(issues) > 0 || p == nil || *p != offsetPaging {
 		t.Fatalf("%+v %v", p, issues)
 	}
-	for _, none := range []string{`"none"`, `null`} {
+	for _, none := range []string{`"none"`} {
 		if p, issues := ParsePaging([]byte(none), out); p != nil || len(issues) > 0 {
 			t.Fatalf("%s: %+v %v", none, p, issues)
 		}
 	}
 	bad := map[string]string{
+		`null`:    `the paging must be an object or "none"`,
 		`"other"`: `the paging must be an object or "none"`,
 		`{"kind":"page","pageParam":"p","sizeParam":"s","maxSize":5,"items":"/nope"}`:        "items points to no field of the output",
 		`{"kind":"page","pageParam":"p","sizeParam":"s","maxSize":0,"items":"/items"}`:       "maxSize must be at least 1",
