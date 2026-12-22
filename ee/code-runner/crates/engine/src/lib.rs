@@ -6,6 +6,7 @@
 //! (§8) and behave as the TypeScript runner's did. Monty's soft memory limit (`max_memory`) needs
 //! `monty-alloc` as the process's global allocator, armed by the process (`set_hard_limit`).
 
+mod answer;
 mod classify;
 mod convert;
 mod lines;

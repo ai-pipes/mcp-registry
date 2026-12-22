@@ -20,12 +20,20 @@ const DOUBLED: &str = "a = [1]\nfor _ in range(60):\n    a = [a, a]\n";
 /// Runs a script that must end at once, without building its whole value in the runner.
 fn bounded(code: &str, o: Opts) -> serde_json::Value {
     let t0 = Instant::now();
-    let step = run(code, o);
+    let (step, growth) = common::peak_growth(|| run(code, o));
     assert!(
         t0.elapsed() < Duration::from_millis(2000),
         "{:?}",
         t0.elapsed()
     );
+    // Unbounded, the 1 MB string 200 times took 719 MB in the TypeScript runner. Measured on Linux
+    // only (see `peak_growth`).
+    if let Some(growth) = growth {
+        assert!(
+            growth < 256 << 20,
+            "the resident memory grew by {growth} bytes"
+        );
+    }
     step
 }
 
@@ -240,5 +248,135 @@ fn deep_answer_is_runtime_error() {
     assert_eq!(
         resume(x, 1, ok(&deep)).1,
         json!({"type": "done", "result": "the answer is nested deeper than 512 levels"})
+    );
+}
+
+/// Answers the first call of `code` (loose stubs) with `answer` and returns the next step.
+fn answered(code: &str, answer: &str) -> serde_json::Value {
+    let (x, _) = start_paused(code, Opts::loose());
+    resume(x, 1, ok(answer)).1
+}
+
+const CAUGHT: &str = "try:\n    x = anything()\n    result = [type(x).__name__, len(str(x))]\nexcept RuntimeError as e:\n    result = str(e)";
+
+// Converting decimal digits takes time that grows faster than their number, outside Monty's clock:
+// an integer literal of more than 4300 digits in an answer is refused before it is converted, as
+// RuntimeError in the script (a ruling: the TypeScript runner converted it, 3 million digits in 19 s).
+#[test]
+fn an_answer_integer_of_more_than_4300_digits_raises_runtime_error() {
+    let _e = engine();
+    for answer in [
+        "1".repeat(3_000_000),
+        format!("[1, {{\"a\": -{}}}]", "9".repeat(3_000_000)),
+        "1".repeat(4301),
+    ] {
+        let (x, _) = start_paused(CAUGHT, Opts::loose());
+        let t0 = Instant::now();
+        let step = resume(x, 1, ok(&answer)).1;
+        assert!(
+            t0.elapsed() < Duration::from_millis(100),
+            "{:?}",
+            t0.elapsed()
+        );
+        assert_eq!(
+            step,
+            json!({"type": "done", "result": "the answer has an integer with more than 4300 digits"})
+        );
+    }
+    assert_eq!(
+        answered(CAUGHT, &"9".repeat(4300)),
+        json!({"type": "done", "result": ["int", 4300]})
+    );
+    assert_eq!(
+        answered(CAUGHT, &format!("-{}", "9".repeat(4300))),
+        json!({"type": "done", "result": ["int", 4301]})
+    );
+}
+
+// The answer reader treats every key as data, also the name serde_json gives its number marker,
+// which `serde_json::Value` would read as a number. (Its raw-value marker name cannot reach the
+// engine: no `Outcome` holds an answer with it, see the protocol's tests.) Steps are compared as text:
+// read back into a `Value` with `arbitrary_precision` on, the key would turn into a number again.
+#[test]
+fn marker_keys_in_an_answer_are_plain_keys() {
+    let _e = engine();
+    let code = "x = anything()\nresult = [type(x).__name__, x]";
+    let answered_text = |answer: &str| {
+        let (x, _) = start_paused(code, Opts::loose());
+        match x.resume(1, ok(answer)) {
+            Ok(code_runner_engine::Started::Ended(step)) => text(&step),
+            _ => panic!("expected the end"),
+        }
+    };
+    {
+        let key = "$serde_json::private::Number";
+        let escaped = key.replace('$', "\\u0024").replace("::", "\\u003a:");
+        for k in [key.to_owned(), escaped] {
+            let top = format!("{{\"{k}\": \"1\"}}");
+            assert_eq!(
+                answered_text(&top),
+                format!(r#"{{"type":"done","result":["dict",{{"{key}":"1"}}]}}"#),
+                "{top}"
+            );
+            let inner = format!("[{{\"a\": {{\"{k}\": [1]}}}}]");
+            assert_eq!(
+                answered_text(&inner),
+                format!(r#"{{"type":"done","result":["list",[{{"a":{{"{key}":[1]}}}}]]}}"#),
+                "{inner}"
+            );
+        }
+        // A result with the key leaves as it is.
+        let code_runner_engine::Started::Ended(step) = code_runner_engine::start(message(
+            &format!("result = {{\"{key}\": \"1\"}}"),
+            Opts::default(),
+        )) else {
+            panic!("expected the end");
+        };
+        assert_eq!(
+            text(&step),
+            format!(r#"{{"type":"done","result":{{"{key}":"1"}}}}"#)
+        );
+    }
+}
+
+// Integer literals arrive exact; other numbers as int when integral and within the 64-bit range,
+// else as float (checked against the TypeScript runner).
+#[test]
+fn answer_numbers_as_ts_read_them() {
+    let _e = engine();
+    let code = "x = anything()\nresult = [[type(v).__name__, repr(v)] for v in x]";
+    let step = answered(
+        code,
+        "[1e16, 1e18, 1e19, 1.5, 9007199254740994, 99999999999999999999, -0, 1E2, 2.0e0, -9.223372036854775808e18, 1e400]",
+    );
+    assert_eq!(
+        step,
+        json!({"type": "done", "result": [
+            ["int", "10000000000000000"],
+            ["int", "1000000000000000000"],
+            ["float", "1e+19"],
+            ["float", "1.5"],
+            ["int", "9007199254740994"],
+            ["int", "99999999999999999999"],
+            ["int", "0"],
+            ["int", "100"],
+            ["int", "2"],
+            ["int", "-9223372036854775808"],
+            ["float", "inf"],
+        ]})
+    );
+}
+
+// JavaScript keeps a lone surrogate in a string; it reaches Python as U+FFFD.
+#[test]
+fn a_lone_surrogate_in_an_answer_is_a_replacement_character() {
+    let _e = engine();
+    let code = "x = anything()\nresult = x";
+    assert_eq!(
+        answered(
+            code,
+            r#"["\ud800", "a\udc00b", "\ud83d\ude00", {"\udbff": 1}]"#
+        ),
+        json!({"type": "done", "result": ["\u{fffd}", "a\u{fffd}b", "😀", {"\u{fffd}": 1}]})
     );
 }

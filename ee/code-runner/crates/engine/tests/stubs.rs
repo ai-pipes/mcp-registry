@@ -214,3 +214,25 @@ fn scripts_that_contradict_the_types_are_refused_before_any_call() {
         );
     }
 }
+
+// The type checker walks the stubs without a depth guard, so stubs nested too deep would overflow
+// its stack and end the process: they are refused before the script, as Monty's worker refuses them.
+#[test]
+fn stubs_nested_too_deep_end_the_run_before_the_script() {
+    let _e = engine();
+    for stubs in [
+        format!("x: {}int{}\n", "list[".repeat(5000), "]".repeat(5000)),
+        format!("y = {}1{}\n", "(".repeat(20000), ")".repeat(20000)),
+        format!("z = 1{}\n", "+1".repeat(400_000)),
+    ] {
+        let o = Opts {
+            stubs,
+            functions: Vec::new(),
+            limits: DEFAULTS,
+        };
+        assert_eq!(
+            split(code_runner_engine::start(message("result = 1", o))).1,
+            json!({"type": "failed", "kind": "runtime", "message": "The script's process stopped."})
+        );
+    }
+}

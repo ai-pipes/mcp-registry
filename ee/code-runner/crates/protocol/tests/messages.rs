@@ -90,3 +90,31 @@ fn messages_read_and_write_the_wire_names() {
         assert!(serde_json::from_str::<Resume>(bad).is_err(), "{bad}");
     }
 }
+
+// An answer is kept as its text: serde_json's number marker name is data there, plain or escaped.
+// Its raw-value marker name cannot be: serde_json refuses that key (plain or escaped) anywhere in a
+// value it keeps as text, so such a resume is refused whole. The TypeScript runner passed the key to
+// the script; the protocol check (Task 4) owns this gap.
+#[test]
+fn an_answer_with_marker_keys_is_kept_as_text_or_refused_whole() {
+    let resume = |value: &str| {
+        serde_json::from_str::<Resume>(&format!(
+            r#"{{"seq":1,"outcome":{{"ok":true,"value":{value}}}}}"#
+        ))
+    };
+    for value in [
+        r#"{"$serde_json::private::Number":"1"}"#,
+        r#"[{"a":{"\u0024serde_json\u003a:private\u003a:Number":[1]}}]"#,
+    ] {
+        match resume(value).expect("a resume").outcome {
+            Outcome::Ok(raw) => assert_eq!(raw.get(), value),
+            Outcome::Err(_) => panic!("expected an answer"),
+        }
+    }
+    for value in [
+        r#"{"$serde_json::private::RawValue":"1"}"#,
+        r#"[{"a":{"\u0024serde_json\u003a:private\u003a:RawValue":[1]}}]"#,
+    ] {
+        assert!(resume(value).is_err(), "{value}");
+    }
+}

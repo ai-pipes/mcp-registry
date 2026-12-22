@@ -11,7 +11,6 @@ path = "src/lib.rs"
 
 [dependencies]
 code-runner-protocol.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 num-bigint.workspace = true
 unicode-general-category.workspace = true

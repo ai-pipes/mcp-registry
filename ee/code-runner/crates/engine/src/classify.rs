@@ -162,10 +162,9 @@ fn raised_anew(frame: Option<&StackFrame>, source: &str) -> bool {
         if !previous.ends_with('\\') && !previous.ends_with('(') {
             break;
         }
-        before = format!(
-            "{} {before}",
-            previous.strip_suffix('\\').unwrap_or(previous)
-        );
+        // What `before` held is only whitespace and `(`, which neither the loop's test nor `head`
+        // looks past, so the previous line replaces it: each line is read once.
+        before = format!("{} ", previous.strip_suffix('\\').unwrap_or(previous));
         n -= 1;
     }
     let head = before.trim_end_matches(|c| js_space(c) || c == '(');

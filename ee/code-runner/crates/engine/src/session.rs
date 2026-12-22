@@ -15,14 +15,15 @@ use monty::{
 use monty_type_checking::{SourceFile, TypeChecker};
 use monty_types::{
     CompileOptions, ExcType, ExtFunctionResult, MontyException, MontyObject, NameLookupResult,
-    NamedValues, PrintWriter, ResourceLimits, ResourceTracker, TypeCheckingConfig,
-    TypeCheckingFormat,
+    NamedValues, PrintWriter, ResourceLimits, ResourceTracker, SOURCE_SCAN_THRESHOLD,
+    TypeCheckingConfig, TypeCheckingFormat,
 };
 use serde_json::Map;
 
 use crate::{
+    answer::{AnswerRefusal, from_json},
     classify::{STOPPED, failed, failure, typing},
-    convert::{AnswerRefusal, Budget, MAX_DEPTH, MAX_INT_DIGITS, Refusal, from_json},
+    convert::{Budget, MAX_DEPTH, MAX_INT_DIGITS, Refusal},
     lines::Lines,
 };
 
@@ -83,6 +84,11 @@ struct Run {
 /// Type-checks the script and runs it up to its first step.
 #[must_use]
 pub fn start(m: StartRun) -> Started {
+    // The checker walks the stubs without a depth guard, and a stack overflow would end the process:
+    // Monty's worker refuses deeply nested stubs before a session, so does this.
+    if type_check_nesting_exception(&m.stubs, STUBS, SOURCE_SCAN_THRESHOLD).is_err() {
+        return Started::Ended(failed(FailKind::Runtime, STOPPED, None, None));
+    }
     let run = Run {
         functions: m.functions.iter().cloned().collect(),
         source: format!("{}\nresult\n", m.script),
@@ -157,6 +163,12 @@ impl Session {
                     Err(AnswerRefusal::TooDeep) => {
                         let message =
                             format!("the answer is nested deeper than {MAX_DEPTH} levels");
+                        pending.resume(raise(ExcType::RuntimeError, message), PrintWriter::Disabled)
+                    }
+                    Err(AnswerRefusal::TooManyDigits) => {
+                        let message = format!(
+                            "the answer has an integer with more than {MAX_INT_DIGITS} digits"
+                        );
                         pending.resume(raise(ExcType::RuntimeError, message), PrintWriter::Disabled)
                     }
                     Err(AnswerRefusal::Invalid) => {
