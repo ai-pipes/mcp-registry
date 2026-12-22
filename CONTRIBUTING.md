@@ -33,6 +33,24 @@ bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the bui
 - **Changelog.** A change an operator can see (a setting, a CLI command, an upgrade step, a changed default, a fix they would notice) adds a line to `CHANGELOG.md` in the same pull request.
 - Keep docs in step: a new module, term, command or environment variable updates `CLAUDE.md`, the user documentation (`README.md`, `CONFIGURATION.md`, `OPERATIONS.md`, `MCP.md`, `UPGRADING.md`, `ee/README.md`, the chart's README) and `.env.example` in the same PR.
 
+## Migrations
+
+**The previous version must run on the new schema.** During a rolling upgrade the first new process migrates the database while processes of the previous version still serve, so within 3.x every release works on the schema of the next one. Expand first, contract later:
+
+- A new column is nullable or has a default; a new table or index is free.
+- Removing or renaming a column or table, `SET NOT NULL`, changing a column's type and narrowing a check wait for the minor release after the one whose code stopped relying on the old form.
+
+`TestNoMigrationBreaksThePreviousVersion` (`internal/archtest`) refuses `DROP TABLE`, `DROP SCHEMA`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN ... TYPE` and `SET NOT NULL` in `migrations/` from `0030` and in `ee/migrations/` from `ee_0005`. It reads the text only: a narrowed check, a new `NOT NULL` column without a default or a change of what a value means is for the review to catch, and `scripts/helm-cluster-smoke.sh` upgrades a running cluster from the last release.
+
+A statement whose release already followed the rule (the previous version no longer uses the column), or an agreed exception, carries its reason on the line before it:
+
+```sql
+-- breaks-previous: 3.1 stopped reading the column
+alter table demo.a drop column unread;
+```
+
+An exception that does break the previous version needs all three, in the same pull request: the owner's decision, an entry in `CHANGELOG.md` that starts with "Needs downtime", and a section in `UPGRADING.md` that says to stop every replica before the upgrade.
+
 ## Fuzzing
 
 The parsers of untrusted input have Go fuzz targets: `FuzzMCPPost` (`internal/modules/gateway/http`, the `/mcp` JSON-RPC handler), `FuzzRedirectURI` and `FuzzClientRegistration` (`internal/modules/identity/domain`, MCP OAuth's redirect addresses) and `FuzzParse` (`ee/platform/license`, the licence key). Their seed inputs run in every `go test`; `.github/workflows/fuzz.yml` fuzzes each for three minutes every night. To fuzz one locally:
@@ -206,7 +224,7 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `build`, `perf`
 - [ ] No architecture, lint or coverage rule was weakened.
 - [ ] No secrets, tokens or call payloads are logged or returned to clients.
 - [ ] `CLAUDE.md`, the user documentation (README and the files it lists under "Documentation") and `.env.example` are updated if behaviour, configuration or vocabulary changed.
-- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema. A new migration ends the cheap way back within 2.0.x (UPGRADING.md, "Going back"): say so in the changelog.
+- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema, and the previous version runs on the new schema (see [Migrations](#migrations)). A new migration ends the cheap way back within 2.0.x (UPGRADING.md, "Going back"): say so in the changelog.
 - [ ] The [Contributor License Agreement](./CLA.md) is signed (CLA Assistant asks on your first pull request).
 
 ## Contributor License Agreement
