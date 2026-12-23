@@ -155,15 +155,17 @@ type StoredContract struct {
 }
 
 // EnabledTool is the decision to enable a tool (ee_codemode.tools): the contract and the input
-// schema it was enabled against, whether the administrator confirmed that it only reads, and its
-// recent contract violations, oldest first.
+// schema it was enabled against, whether the administrator confirmed that it only reads, its
+// recent contract violations (oldest first, each with the person whose run met it), and when it
+// became violated (nil: it is not).
 type EnabledTool struct {
 	Server, Tool, ContractSHA256, InputSHA256 string
 	Paging                                    json.RawMessage // nil for a pinned contract; `"none"` or a Paging object for an upstream one
 	ConfirmedReadsOnly                        bool
 	EnabledBy                                 string
 	EnabledAt                                 time.Time
-	Violations                                []time.Time
+	Violations                                []domain.Violation
+	ViolatedAt                                *time.Time
 }
 
 // RunRecord is one run in the run log (ee_codemode.runs). It never holds the script, its
@@ -196,29 +198,31 @@ type Registry interface {
 	Enabled(ctx context.Context, server string) ([]EnabledTool, error)
 	// ReplaceContracts makes rows a server's whole set of contracts.
 	ReplaceContracts(ctx context.Context, server string, rows []StoredContract, fx kernel.Effects) error
-	// Enable stores t, replacing an earlier decision; violations start empty.
+	// Enable stores t, replacing an earlier decision; violations start empty and the tool is not
+	// violated.
 	Enable(ctx context.Context, t EnabledTool, fx kernel.Effects) error
 	// Disable removes a tool's decision; false (and no audit) when it had none.
 	Disable(ctx context.Context, server, tool string, fx kernel.Effects) (bool, error)
-	// AddViolation records a contract violation of an enabled tool, keeping the last
-	// domain.ViolationsToBlock (domain.AddViolation, in one UPDATE). A tool that is not enabled
-	// is left alone.
-	AddViolation(ctx context.Context, server, tool string, at time.Time) error
+	// AddViolation records the contract violation v of an enabled tool by domain.AddViolation, in
+	// one transaction, and sets ViolatedAt to v.At when the tool becomes violated. A tool that is
+	// not enabled is left alone.
+	AddViolation(ctx context.Context, server, tool string, v domain.Violation) error
 }
 
 // RunLog keeps the run slots (the runs in progress, across every replica) and the run log.
 type RunLog interface {
 	// AcquireSlot counts the person's slots younger than domain.RunSlotWindow under a transaction-level
 	// advisory lock on the person and inserts one when fewer than MaxRunsInProgress: its run id
-	// (gen_random_uuid, lower case), ok false when the cap is reached.
-	AcquireSlot(ctx context.Context, userID string, now time.Time) (runID string, ok bool, err error)
+	// (gen_random_uuid, lower case), ok false when the cap is reached. The slot's time and the
+	// window come from the store's clock, one for every replica, never from a replica's.
+	AcquireSlot(ctx context.Context, userID string) (runID string, ok bool, err error)
 	// ReleaseSlot removes a run's slot; a slot already gone is not an error.
 	ReleaseSlot(ctx context.Context, runID string) error
 	// Record writes a finished run.
 	Record(ctx context.Context, r RunRecord) error
 	// List is one page of the run log, newest first.
 	List(ctx context.Context, q ListRunsQuery) ([]RunRecord, error)
-	// Prune deletes the runs started before before and the slots started before slotsBefore; runs
-	// is how many runs it deleted.
-	Prune(ctx context.Context, before, slotsBefore time.Time) (runs int64, err error)
+	// Prune deletes the runs started before before and the slots older than domain.RunSlotWindow
+	// by the store's clock; runs is how many runs it deleted.
+	Prune(ctx context.Context, before time.Time) (runs int64, err error)
 }

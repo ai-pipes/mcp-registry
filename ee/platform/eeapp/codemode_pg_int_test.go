@@ -120,10 +120,16 @@ func TestEnableResetsViolationsAndDisableReportsAbsence(t *testing.T) {
 	}
 	enable("list_repos", json.RawMessage(`"none"`), true)
 	enable("get_issue", nil, true)
-	if err := reg.AddViolation(ctx, "gitea", "list_repos", at); err != nil {
-		t.Fatal(err)
+	for i := range cmdomain.ViolationsToBlock {
+		v := cmdomain.Violation{At: at, Person: fmt.Sprintf("00000000-0000-0000-0000-00000000000%d", i)}
+		if err := reg.AddViolation(ctx, "gitea", "list_repos", v); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Again: the violations start empty, and the confirmation is the new decision's.
+	if got, _ := reg.Enabled(ctx, "gitea"); got[1].ViolatedAt == nil {
+		t.Fatalf("not violated: %+v", got[1])
+	}
+	// Again: the violations start empty, the tool is no longer violated, and the confirmation is the new decision's.
 	enable("list_repos", json.RawMessage(`{"kind":"offset"}`), false)
 
 	all, err := reg.Enabled(ctx, "")
@@ -144,8 +150,8 @@ func TestEnableResetsViolationsAndDisableReportsAbsence(t *testing.T) {
 	if all[1].ConfirmedReadsOnly {
 		t.Fatal("enabling again without confirmation kept the old one")
 	}
-	if len(all[1].Violations) != 0 {
-		t.Fatalf("violations after enabling again = %v", all[1].Violations)
+	if len(all[1].Violations) != 0 || all[1].ViolatedAt != nil {
+		t.Fatalf("violations after enabling again = %v, violated at %v", all[1].Violations, all[1].ViolatedAt)
 	}
 	if none, err := reg.Enabled(ctx, "jira"); err != nil || len(none) != 0 {
 		t.Fatalf("jira = %+v, %v", none, err)
@@ -171,7 +177,9 @@ func TestEnableResetsViolationsAndDisableReportsAbsence(t *testing.T) {
 	}
 }
 
-func TestAddViolationKeepsTheLastThree(t *testing.T) {
+// The store follows domain.AddViolation: one person's violations never make a tool violated and
+// are kept bounded; a second person's makes it violated, with the people recorded, and it stays so.
+func TestAddViolationNeedsTwoPeople(t *testing.T) {
 	pool := codeModePool(t, pgtestURLMigrated(t))
 	reg := cminfra.NewPgRegistry(pool)
 	ctx := context.Background()
@@ -182,29 +190,43 @@ func TestAddViolationKeepsTheLastThree(t *testing.T) {
 	}, kernel.Effects{}); err != nil {
 		t.Fatal(err)
 	}
-	var want []time.Time
-	for i := range 4 {
-		at := t0.Add(time.Duration(i) * time.Minute)
-		want = cmdomain.AddViolation(want, at)
-		if err := reg.AddViolation(ctx, "gitea", "t", at); err != nil {
+	const alice, bob = "00000000-0000-0000-0000-00000000000a", "00000000-0000-0000-0000-00000000000b"
+	add := func(person string, at time.Time) cmapp.EnabledTool {
+		t.Helper()
+		if err := reg.AddViolation(ctx, "gitea", "t", cmdomain.Violation{At: at, Person: person}); err != nil {
 			t.Fatal(err)
 		}
+		got, err := reg.Enabled(ctx, "gitea")
+		if err != nil || len(got) != 1 {
+			t.Fatalf("enabled = %+v, %v", got, err)
+		}
+		return got[0]
+	}
+	var row cmapp.EnabledTool
+	for i := range 5 {
+		row = add(alice, t0.Add(time.Duration(i)*time.Minute))
+	}
+	if row.ViolatedAt != nil {
+		t.Fatalf("5 violations of one person made the tool violated: %+v", row)
+	}
+	if len(row.Violations) != 2 || !row.Violations[1].At.Equal(t0.Add(4*time.Minute)) || row.Violations[1].Person != alice {
+		t.Fatalf("violations = %+v", row.Violations)
+	}
+	at := t0.Add(time.Hour)
+	row = add(bob, at)
+	if row.ViolatedAt == nil || !row.ViolatedAt.Equal(at) {
+		t.Fatalf("violated at = %v, want %v", row.ViolatedAt, at)
+	}
+	if len(row.Violations) != 3 || row.Violations[2].Person != bob {
+		t.Fatalf("violations = %+v", row.Violations)
+	}
+	// Sticky: later violations change nothing.
+	if later := add(alice, t0.Add(72*time.Hour)); !later.ViolatedAt.Equal(at) || len(later.Violations) != 3 {
+		t.Fatalf("after a later violation: %+v", later)
 	}
 	// A tool that is not enabled has nowhere to keep a violation: nothing happens.
-	if err := reg.AddViolation(ctx, "gitea", "absent", t0); err != nil {
+	if err := reg.AddViolation(ctx, "gitea", "absent", cmdomain.Violation{At: t0, Person: alice}); err != nil {
 		t.Fatal(err)
-	}
-	got, err := reg.Enabled(ctx, "gitea")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || len(got[0].Violations) != 3 {
-		t.Fatalf("enabled = %+v", got)
-	}
-	for i, at := range got[0].Violations {
-		if !at.Equal(want[i]) || !at.Equal(t0.Add(time.Duration(i+1)*time.Minute)) {
-			t.Fatalf("violations = %v, want %v", got[0].Violations, want)
-		}
 	}
 }
 
@@ -213,12 +235,11 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 	// Two replicas of the gateway: two pools, no connection in common.
 	logs := []cmapp.RunLog{cminfra.NewPgRunLog(codeModePool(t, url)), cminfra.NewPgRunLog(codeModePool(t, url))}
 	ctx := context.Background()
-	now := time.Now().UTC()
 
 	// Several rounds, each with a fresh person, so a lost race has several chances to show.
 	for round := range 10 {
 		user := fmt.Sprintf("00000000-0000-4000-8000-%012d", round)
-		if _, ok, err := logs[0].AcquireSlot(ctx, user, now); err != nil || !ok {
+		if _, ok, err := logs[0].AcquireSlot(ctx, user); err != nil || !ok {
 			t.Fatalf("round %d: the run already in progress: %v, %v", round, ok, err)
 		}
 		start := make(chan struct{})
@@ -230,7 +251,7 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, ok, err := logs[i%2].AcquireSlot(ctx, user, now)
+				_, ok, err := logs[i%2].AcquireSlot(ctx, user)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -253,10 +274,10 @@ func TestRunSlotsReleaseFreesASlot(t *testing.T) {
 	pool := codeModePool(t, pgtestURLMigrated(t))
 	runs := cminfra.NewPgRunLog(pool)
 	ctx := context.Background()
-	user, now := "00000000-0000-4000-8000-000000000001", time.Now().UTC()
-	first, ok1, err1 := runs.AcquireSlot(ctx, user, now)
-	_, ok2, err2 := runs.AcquireSlot(ctx, user, now)
-	_, ok3, err3 := runs.AcquireSlot(ctx, user, now)
+	user := "00000000-0000-4000-8000-000000000001"
+	first, ok1, err1 := runs.AcquireSlot(ctx, user)
+	_, ok2, err2 := runs.AcquireSlot(ctx, user)
+	_, ok3, err3 := runs.AcquireSlot(ctx, user)
 	if err1 != nil || err2 != nil || err3 != nil || !ok1 || !ok2 || ok3 {
 		t.Fatalf("acquire: %v %v %v / %v %v %v", ok1, ok2, ok3, err1, err2, err3)
 	}
@@ -264,37 +285,54 @@ func TestRunSlotsReleaseFreesASlot(t *testing.T) {
 		t.Fatalf("run id = %q", first)
 	}
 	// Another person has slots of their own.
-	if _, ok, err := runs.AcquireSlot(ctx, "00000000-0000-4000-8000-000000000002", now); err != nil || !ok {
+	if _, ok, err := runs.AcquireSlot(ctx, "00000000-0000-4000-8000-000000000002"); err != nil || !ok {
 		t.Fatalf("another person: %v, %v", ok, err)
 	}
 	if err := runs.ReleaseSlot(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := runs.AcquireSlot(ctx, user, now); err != nil || !ok {
+	if _, ok, err := runs.AcquireSlot(ctx, user); err != nil || !ok {
 		t.Fatalf("after release: %v, %v", ok, err)
 	}
 }
 
+// Slot times come from the database's clock, not the replica's: a dead replica's slots just past
+// the window count no more, and the retention job prunes them.
 func TestRunSlotsIgnoreSlotsOlderThanTheWindow(t *testing.T) {
 	pool := codeModePool(t, pgtestURLMigrated(t))
 	runs := cminfra.NewPgRunLog(pool)
 	ctx := context.Background()
-	user, now := "00000000-0000-4000-8000-000000000001", time.Now().UTC().Truncate(time.Microsecond)
-	old := now.Add(-130*time.Second - time.Millisecond) // a dead replica's slots, just past the window
+	user := "00000000-0000-4000-8000-000000000001"
+	// A dead replica's two slots, just past the window by the database's clock.
 	for range 2 {
-		if _, ok, err := runs.AcquireSlot(ctx, user, old); err != nil || !ok {
-			t.Fatalf("old slot: %v, %v", ok, err)
+		if _, err := pool.Exec(ctx, `insert into ee_codemode.run_slots (user_id, started_at)
+			values ($1, now() - interval '130 seconds' - interval '1 millisecond')`, user); err != nil {
+			t.Fatal(err)
 		}
 	}
-	fresh, ok, err := runs.AcquireSlot(ctx, user, now)
+	fresh, ok, err := runs.AcquireSlot(ctx, user)
 	if err != nil || !ok {
 		t.Fatalf("a slot past the window still counts: %v, %v", ok, err)
 	}
-	if n, err := runs.Prune(ctx, now.Add(-time.Hour), now.Add(-cmdomain.RunSlotWindow)); err != nil || n != 0 {
+	// The slot's time is the database's.
+	var skew float64
+	if err := pool.QueryRow(ctx, `select abs(extract(epoch from (now() - started_at))) from ee_codemode.run_slots where run_id = $1`,
+		fresh).Scan(&skew); err != nil || skew > 5 {
+		t.Fatalf("slot time %v s from the database's clock (%v)", skew, err)
+	}
+	// A slot inside the window counts: with the fresh one, the cap is reached.
+	if _, err := pool.Exec(ctx, `insert into ee_codemode.run_slots (user_id, started_at)
+		values ($1, now() - interval '125 seconds')`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := runs.AcquireSlot(ctx, user); err != nil || ok {
+		t.Fatalf("a slot inside the window did not count: %v, %v", ok, err)
+	}
+	if n, err := runs.Prune(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
 		t.Fatalf("prune = %d, %v", n, err)
 	}
-	if n := countRows(t, pool, `select count(*) from ee_codemode.run_slots`); n != 1 {
-		t.Fatalf("slots left = %d, want 1", n)
+	if n := countRows(t, pool, `select count(*) from ee_codemode.run_slots`); n != 2 {
+		t.Fatalf("slots left = %d, want 2", n)
 	}
 	if n := countRows(t, pool, `select count(*) from ee_codemode.run_slots where run_id = $1`, fresh); n != 1 {
 		t.Fatal("the fresh slot was pruned")
@@ -313,9 +351,9 @@ func TestRunsAreListedNewestFirstWithACursor(t *testing.T) {
 	runs := cminfra.NewPgRunLog(pool)
 	ctx := context.Background()
 	user := "00000000-0000-4000-8000-000000000001"
-	t0 := time.Now().UTC().Truncate(time.Microsecond)
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
 
-	slotID, _, err := runs.AcquireSlot(ctx, user, t0)
+	slotID, _, err := runs.AcquireSlot(ctx, user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,11 +421,48 @@ func TestRunsAreListedNewestFirstWithACursor(t *testing.T) {
 	}
 
 	// Prune drops the runs that started before the cut and reports how many.
-	if n, err := runs.Prune(ctx, t0.Add(1500*time.Millisecond), t0.Add(-time.Hour)); err != nil || n != 3 {
+	if n, err := runs.Prune(ctx, t0.Add(1500*time.Millisecond)); err != nil || n != 3 {
 		t.Fatalf("prune = %d, %v", n, err)
 	}
 	if n := countRows(t, pool, `select count(*) from ee_codemode.runs`); n != 2 {
 		t.Fatalf("runs left = %d", n)
+	}
+}
+
+// The API writes a run's start to the millisecond and pages with it as the cursor: two runs 300 µs
+// apart within one millisecond, on either side of a page boundary, are both listed.
+func TestRunsPageAcrossRunsWithinOneMillisecond(t *testing.T) {
+	pool := codeModePool(t, pgtestURLMigrated(t))
+	runs := cminfra.NewPgRunLog(pool)
+	ctx := context.Background()
+	user := "00000000-0000-4000-8000-000000000001"
+	ms := time.Now().UTC().Truncate(time.Millisecond)
+	for _, at := range []time.Time{ms.Add(200 * time.Microsecond), ms.Add(500 * time.Microsecond)} {
+		if err := runs.Record(ctx, runAt(user, at, cmdomain.OutcomeOK)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	q := cmapp.ListRunsQuery{Limit: 1}
+	for range 3 {
+		page, err := runs.List(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		r := page[0]
+		seen[r.ID] = true
+		// The cursor as the API hands it back: its startedAt to the millisecond.
+		before, err := time.Parse(time.RFC3339Nano, r.StartedAt.UTC().Format("2006-01-02T15:04:05.000Z"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q = cmapp.ListRunsQuery{Before: &before, BeforeID: &r.ID, Limit: 1}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("listed %d of 2 runs", len(seen))
 	}
 }
 

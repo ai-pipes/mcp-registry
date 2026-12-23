@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
@@ -152,8 +151,8 @@ func TestListToolsStatusFollowsTheEnablement(t *testing.T) {
 		{"schema changed", EnabledTool{ContractSHA256: contractSHA, InputSHA256: "old"}, domain.StatusStale, "the input schema changed"},
 		{"violated", EnabledTool{
 			ContractSHA256: contractSHA, InputSHA256: inputSHA,
-			Violations: []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)},
-		}, domain.StatusViolated, "3 violations in 24 hours"},
+			ViolatedAt: &now,
+		}, domain.StatusViolated, "3 violations in 24 hours from at least 2 people"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := tc.row

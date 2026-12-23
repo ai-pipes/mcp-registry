@@ -214,7 +214,7 @@ func resolveTool(dg Digester, server string, v catalog.ToolView, stored *StoredC
 	}
 	if en != nil {
 		in.Enabled = &domain.Enablement{
-			ContractSHA256: en.ContractSHA256, InputSHA256: en.InputSHA256, Violations: en.Violations,
+			ContractSHA256: en.ContractSHA256, InputSHA256: en.InputSHA256, Violated: en.ViolatedAt != nil,
 			ConfirmedReadsOnly: en.ConfirmedReadsOnly,
 		}
 	}

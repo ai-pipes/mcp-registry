@@ -4,6 +4,7 @@ package infra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -74,16 +75,20 @@ func (r *pgRegistry) Contracts(ctx context.Context, server string) ([]app.Stored
 }
 
 func (r *pgRegistry) Enabled(ctx context.Context, server string) ([]app.EnabledTool, error) {
-	rows, err := r.pool.Query(ctx, `select server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations
+	rows, err := r.pool.Query(ctx, `select server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations, violated_at
 		from ee_codemode.tools where $1 = '' or server_slug = $1 order by server_slug, tool`, server)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.EnabledTool, error) {
 		var t app.EnabledTool
-		var paging []byte
-		err := row.Scan(&t.Server, &t.Tool, &t.ContractSHA256, &t.InputSHA256, &paging, &t.ConfirmedReadsOnly, &t.EnabledBy, &t.EnabledAt, &t.Violations)
+		var paging, violations []byte
+		err := row.Scan(&t.Server, &t.Tool, &t.ContractSHA256, &t.InputSHA256, &paging, &t.ConfirmedReadsOnly, &t.EnabledBy, &t.EnabledAt, &violations, &t.ViolatedAt)
+		if err != nil {
+			return t, err
+		}
 		t.Paging = paging
+		t.Violations, err = decodeViolations(violations)
 		return t, err
 	})
 }
@@ -113,12 +118,12 @@ func (r *pgRegistry) ReplaceContracts(ctx context.Context, server string, rows [
 func (r *pgRegistry) Enable(ctx context.Context, t app.EnabledTool, fx kernel.Effects) error {
 	_, err := inTxWithAudit(ctx, r.pool, fx, func(tx pgx.Tx) (bool, error) {
 		_, err := tx.Exec(ctx, `insert into ee_codemode.tools
-			(server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, '{}')
+			(server_slug, tool, contract_sha256, input_sha256, paging, confirmed_reads_only, enabled_by, enabled_at, violations, violated_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, '[]', null)
 			on conflict (server_slug, tool) do update set contract_sha256 = excluded.contract_sha256,
 				input_sha256 = excluded.input_sha256, paging = excluded.paging,
 				confirmed_reads_only = excluded.confirmed_reads_only, enabled_by = excluded.enabled_by,
-				enabled_at = excluded.enabled_at, violations = '{}'`,
+				enabled_at = excluded.enabled_at, violations = '[]', violated_at = null`,
 			t.Server, t.Tool, t.ContractSHA256, t.InputSHA256, nullJSON(t.Paging), t.ConfirmedReadsOnly, t.EnabledBy, pgTime(t.EnabledAt))
 		return true, err
 	})
@@ -132,10 +137,66 @@ func (r *pgRegistry) Disable(ctx context.Context, server, tool string, fx kernel
 	})
 }
 
-// AddViolation is domain.AddViolation in SQL: append, then keep the last ViolationsToBlock.
-func (r *pgRegistry) AddViolation(ctx context.Context, server, tool string, at time.Time) error {
-	_, err := r.pool.Exec(ctx, `update ee_codemode.tools
-		set violations = (array_append(violations, $3::timestamptz))[greatest(cardinality(violations) + 2 - $4::int, 1):]
-		where server_slug = $1 and tool = $2`, server, tool, pgTime(at), domain.ViolationsToBlock)
-	return err
+// storedViolation is a domain.Violation in the violations column.
+type storedViolation struct {
+	At   time.Time `json:"at"`
+	User string    `json:"user"`
+}
+
+func decodeViolations(raw []byte) ([]domain.Violation, error) {
+	var stored []storedViolation
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, err
+	}
+	out := make([]domain.Violation, len(stored))
+	for i, s := range stored {
+		out[i] = domain.Violation{At: pgTime(s.At), Person: s.User}
+	}
+	return out, nil
+}
+
+func encodeViolations(v []domain.Violation) (string, error) {
+	stored := make([]storedViolation, len(v))
+	for i, x := range v {
+		stored[i] = storedViolation{At: pgTime(x.At), User: x.Person}
+	}
+	b, err := json.Marshal(stored)
+	return string(b), err
+}
+
+// AddViolation is domain.AddViolation on the row, locked for the update: two replicas recording a
+// violation of one tool at once both count.
+func (r *pgRegistry) AddViolation(ctx context.Context, server, tool string, v domain.Violation) error {
+	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var raw []byte
+		var violatedAt *time.Time
+		err := tx.QueryRow(ctx, `select violations, violated_at from ee_codemode.tools
+			where server_slug = $1 and tool = $2 for update`, server, tool).Scan(&raw, &violatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // not enabled: nowhere to keep it
+		}
+		if err != nil {
+			return err
+		}
+		if violatedAt != nil {
+			return nil // violated already, and it stays so
+		}
+		kept, err := decodeViolations(raw)
+		if err != nil {
+			return err
+		}
+		kept, violated := domain.AddViolation(kept, false, v)
+		enc, err := encodeViolations(kept)
+		if err != nil {
+			return err
+		}
+		var at *time.Time
+		if violated {
+			t := pgTime(v.At)
+			at = &t
+		}
+		_, err = tx.Exec(ctx, `update ee_codemode.tools set violations = $3::jsonb, violated_at = $4
+			where server_slug = $1 and tool = $2`, server, tool, enc, at)
+		return err
+	})
 }

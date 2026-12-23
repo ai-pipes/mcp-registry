@@ -102,7 +102,15 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 	case closed(d.Stopping):
 		res = x.failure(ending(domain.ErrUnavailable, msgShuttingDown))
 	default:
-		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID, row.StartedAt)
+		// The table first: the slot counts only for RunSlotWindow, so the time the table takes must
+		// not eat into the run's share of it.
+		stubs, tableErr := x.buildTable(ctx, script)
+		if tableErr != nil {
+			x.outcome = domain.OutcomeUnavailable
+			err = tableErr
+			break
+		}
+		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID)
 		if slotErr != nil {
 			return Executed{}, slotErr
 		}
@@ -112,7 +120,7 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 		}
 		row.ID, x.runID = runID, runID
 		defer x.releaseSlot(ctx)
-		res, err = x.run(ctx, script)
+		res, err = x.run(ctx, script, stubs)
 	}
 	row.Calls, row.Functions = x.calls, x.functions()
 	row.Outcome = x.outcome
@@ -196,13 +204,8 @@ func (x *execution) functions() []string {
 	return out
 }
 
-// run builds the table, starts the run and answers its calls until it ends.
-func (x *execution) run(ctx context.Context, script string) (Executed, error) {
-	stubs, err := x.buildTable(ctx, script)
-	if err != nil {
-		x.outcome = domain.OutcomeUnavailable
-		return Executed{}, err
-	}
+// run starts the run with the table built for it and answers its calls until it ends.
+func (x *execution) run(ctx context.Context, script, stubs string) (Executed, error) {
 	timeout := x.d.RunTimeout
 	if timeout == 0 {
 		timeout = domain.RunTimeout
@@ -234,6 +237,7 @@ func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 		x.d.Logger.Warn("codemode: runner unavailable", "run", x.runID, "err", kernel.ErrorLabel(err))
 		return x.failure(ending(domain.ErrUnavailable, msgRunnerDown)), nil
 	}
+	defer x.cancelOnPanic(ctx, run)
 	for {
 		switch step.Type {
 		case StepDone:
@@ -264,6 +268,20 @@ func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 			return x.stop(ctx, run, x.fault("", "unknown step"))
 		}
 	}
+}
+
+// cancelOnPanic drops a run the runner still holds when the gateway panics while answering it, then
+// panics on: the runner's worker, and the gateway's count of open runs that shutdown waits on, are
+// not left held.
+func (x *execution) cancelOnPanic(ctx context.Context, run Run) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelBound)
+	defer cancel()
+	run.Cancel(cctx)
+	panic(r)
 }
 
 // stop ends a run the runner still holds: it is dropped in the background.
@@ -299,10 +317,19 @@ func contextEnd(runCtx context.Context) *runEnd {
 	return &runEnd{cancelled: true}
 }
 
-// fault ends a run whose runner broke the protocol. Only the function's name is logged: it is an
-// identifier of the protocol, never a value.
+// maxLoggedFunction bounds a function name the runner sent that a log record may hold.
+const maxLoggedFunction = 128
+
+// fault ends a run whose runner broke the protocol. Only the function's name is logged: the
+// protocol makes it an identifier, never a value. A name over maxLoggedFunction bytes is logged by
+// its length only: a runner that broke the protocol could otherwise write a person's data, or
+// megabytes, into the log as a name.
 func (x *execution) fault(function, what string) *runEnd {
-	x.d.Logger.Error("codemode: runner fault", "run", x.runID, "function", function, "what", what)
+	if len(function) > maxLoggedFunction {
+		x.d.Logger.Error("codemode: runner fault", "run", x.runID, "function_len", len(function), "what", what)
+	} else {
+		x.d.Logger.Error("codemode: runner fault", "run", x.runID, "function", function, "what", what)
+	}
 	return ending(domain.ErrUnavailable, msgRunnerFault)
 }
 
@@ -344,6 +371,10 @@ func (x *execution) scriptError(step Step) (domain.ScriptError, bool) {
 		se.Limit = l
 	}
 	if kind == domain.ErrTool {
+		// A tool error is a failed call the script left uncaught: without one, the runner made it up.
+		if x.lastFailed == "" {
+			return domain.ScriptError{}, false
+		}
 		se.Tool = x.lastFailed
 	}
 	return se, true
@@ -547,11 +578,13 @@ func (x *execution) fail(e entry, message string) (json.RawMessage, *Reply, *run
 	return nil, &r, nil
 }
 
-// violation records a contract violation of e's tool and ends the run with kind contract.
+// violation records a contract violation of e's tool, by the person of the run, and ends the run
+// with kind contract.
 func (x *execution) violation(e entry, message string) *runEnd {
 	wctx, cancel := context.WithTimeout(context.Background(), writeBound)
 	defer cancel()
-	if err := x.d.Registry.AddViolation(wctx, e.fn.Server, e.fn.Tool, x.d.Clock.Now()); err != nil {
+	v := domain.Violation{At: x.d.Clock.Now(), Person: x.p.UserID}
+	if err := x.d.Registry.AddViolation(wctx, e.fn.Server, e.fn.Tool, v); err != nil {
 		x.d.Logger.Error("codemode: violation not recorded", "tool", e.ref, "err", kernel.ErrorLabel(err))
 	}
 	out := ending(domain.ErrContract, message)

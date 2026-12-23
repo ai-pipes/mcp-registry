@@ -1,8 +1,8 @@
 -- Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
 
 -- The code mode module's schema (ee_codemode: the module owns ee_<module>). contracts holds the
--- imported contracts, one per tool; tools the decisions to enable a tool, with its last contract
--- violations; runs the run log. A run row never holds the script, its arguments or its result:
+-- imported contracts, one per tool; tools the decisions to enable a tool, with its recent contract
+-- violations and the people behind them; runs the run log. A run row never holds the script, its arguments or its result:
 -- only the script's hash and size, the functions it called and how it ended. Ids of people and
 -- tokens are uuids as in the core's call log, without a foreign key into the core's tables.
 -- run_slots are the runs in progress, counted against the cap of runs per person across every
@@ -33,7 +33,10 @@ create table ee_codemode.tools (
   confirmed_reads_only boolean not null default false, -- the admin confirmed it only reads (readOnlyHint not true then)
   enabled_by      text not null,
   enabled_at      timestamptz not null,
-  violations      timestamptz[] not null default '{}', -- at most the last 3
+  -- the recent violations, [{"at": timestamptz, "user": user id}], oldest first: within 24 hours of
+  -- the latest, at most 2 per person (the rule of domain.AddViolation)
+  violations      jsonb not null default '[]',
+  violated_at     timestamptz,          -- when 3 violations from at least 2 people made it violated; sticky until enabled again
   primary key (server_slug, tool)
 );
 

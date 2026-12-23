@@ -134,7 +134,9 @@ func (r *fakeRegistry) Disable(_ context.Context, server, tool string, _ kernel.
 	return true, nil
 }
 
-func (r *fakeRegistry) AddViolation(context.Context, string, string, time.Time) error { return nil }
+func (r *fakeRegistry) AddViolation(context.Context, string, string, domain.Violation) error {
+	return nil
+}
 
 // fakeRunLog keeps slots and run rows in memory.
 type fakeRunLog struct {
@@ -145,7 +147,7 @@ type fakeRunLog struct {
 	page   []app.RunRecord
 }
 
-func (l *fakeRunLog) AcquireSlot(context.Context, string, time.Time) (string, bool, error) {
+func (l *fakeRunLog) AcquireSlot(context.Context, string) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.slots++
@@ -168,7 +170,7 @@ func (l *fakeRunLog) List(_ context.Context, q app.ListRunsQuery) ([]app.RunReco
 	return l.page, nil
 }
 
-func (l *fakeRunLog) Prune(context.Context, time.Time, time.Time) (int64, error) { return 0, nil }
+func (l *fakeRunLog) Prune(context.Context, time.Time) (int64, error) { return 0, nil }
 
 func (l *fakeRunLog) recorded() []app.RunRecord {
 	l.mu.Lock()

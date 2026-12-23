@@ -24,22 +24,25 @@ func NewPgRunLog(pool *pgxpool.Pool) app.RunLog { return &pgRunLog{pool: pool} }
 
 // AcquireSlot takes a run slot of userID. The transaction-level advisory lock on the person makes
 // the count and the insert one step for every replica: two replicas never both see one free slot.
-func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string, now time.Time) (string, bool, error) {
+// The slot's time and the window come from the database's clock (now(), the transaction's start),
+// so replicas whose clocks drift apart still count each other's slots.
+func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string) (string, bool, error) {
 	var runID string
 	err := db.InTx(ctx, l.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('ee_codemode.run_slots'), hashtext($1::text))`, userID); err != nil {
 			return err
 		}
 		var held int
-		if err := tx.QueryRow(ctx, `select count(*) from ee_codemode.run_slots where user_id = $1 and started_at > $2`,
-			userID, pgTime(now.Add(-domain.RunSlotWindow))).Scan(&held); err != nil {
+		if err := tx.QueryRow(ctx, `select count(*) from ee_codemode.run_slots
+			where user_id = $1 and started_at > now() - make_interval(secs => $2)`,
+			userID, domain.RunSlotWindow.Seconds()).Scan(&held); err != nil {
 			return err
 		}
 		if held >= domain.MaxRunsInProgress {
 			return nil
 		}
-		return tx.QueryRow(ctx, `insert into ee_codemode.run_slots (user_id, started_at) values ($1, $2) returning run_id::text`,
-			userID, pgTime(now)).Scan(&runID)
+		return tx.QueryRow(ctx, `insert into ee_codemode.run_slots (user_id, started_at) values ($1, now()) returning run_id::text`,
+			userID).Scan(&runID)
 	})
 	if err != nil {
 		return "", false, err
@@ -52,6 +55,9 @@ func (l *pgRunLog) ReleaseSlot(ctx context.Context, runID string) error {
 	return err
 }
 
+// Record writes r with its start time truncated to the millisecond, the precision of the run log
+// API's cursor (as the core's call log): a cursor read back from the API then never skips a run
+// that started within the same millisecond.
 func (l *pgRunLog) Record(ctx context.Context, r app.RunRecord) error {
 	functions := r.Functions
 	if functions == nil {
@@ -60,7 +66,7 @@ func (l *pgRunLog) Record(ctx context.Context, r app.RunRecord) error {
 	_, err := l.pool.Exec(ctx, `insert into ee_codemode.runs
 		(id, user_id, token_id, request_id, started_at, duration_ms, code_sha256, code_bytes, functions, calls, outcome)
 		values (coalesce(nullif($1, '')::uuid, gen_random_uuid()), $2, nullif($3, '')::uuid, nullif($4, ''), $5, $6, $7, $8, $9, $10, $11)`,
-		r.ID, r.UserID, r.TokenID, r.RequestID, pgTime(r.StartedAt), r.Duration.Milliseconds(), r.CodeSHA256, r.CodeBytes,
+		r.ID, r.UserID, r.TokenID, r.RequestID, r.StartedAt.UTC().Truncate(time.Millisecond), r.Duration.Milliseconds(), r.CodeSHA256, r.CodeBytes,
 		functions, r.Calls, string(r.Outcome))
 	return err
 }
@@ -96,7 +102,7 @@ func (l *pgRunLog) List(ctx context.Context, q app.ListRunsQuery) ([]app.RunReco
 	})
 }
 
-func (l *pgRunLog) Prune(ctx context.Context, before, slotsBefore time.Time) (int64, error) {
+func (l *pgRunLog) Prune(ctx context.Context, before time.Time) (int64, error) {
 	var runs int64
 	err := db.InTx(ctx, l.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `delete from ee_codemode.runs where started_at < $1`, pgTime(before))
@@ -104,7 +110,8 @@ func (l *pgRunLog) Prune(ctx context.Context, before, slotsBefore time.Time) (in
 			return err
 		}
 		runs = tag.RowsAffected()
-		_, err = tx.Exec(ctx, `delete from ee_codemode.run_slots where started_at < $1`, pgTime(slotsBefore))
+		_, err = tx.Exec(ctx, `delete from ee_codemode.run_slots where started_at <= now() - make_interval(secs => $1)`,
+			domain.RunSlotWindow.Seconds())
 		return err
 	})
 	if err != nil {

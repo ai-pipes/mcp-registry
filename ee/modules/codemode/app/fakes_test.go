@@ -155,7 +155,7 @@ func (r *fakeRegistry) Enable(_ context.Context, t EnabledTool, fx kernel.Effect
 		return r.errWrite
 	}
 	r.writes++
-	t.Violations = nil
+	t.Violations, t.ViolatedAt = nil, nil
 	r.enabled[t.Server+"."+t.Tool] = t
 	r.audit = append(r.audit, fx.Audit...)
 	return nil
@@ -174,13 +174,25 @@ func (r *fakeRegistry) Disable(_ context.Context, server, tool string, fx kernel
 	return true, nil
 }
 
-func (r *fakeRegistry) AddViolation(_ context.Context, server, tool string, at time.Time) error {
+func (r *fakeRegistry) AddViolation(_ context.Context, server, tool string, v domain.Violation) error {
 	t, ok := r.enabled[server+"."+tool]
 	if ok {
-		t.Violations = domain.AddViolation(t.Violations, at)
+		var violated bool
+		t.Violations, violated = domain.AddViolation(t.Violations, t.ViolatedAt != nil, v)
+		if violated && t.ViolatedAt == nil {
+			at := v.At
+			t.ViolatedAt = &at
+		}
 		r.enabled[server+"."+tool] = t
 	}
 	return nil
+}
+
+// violateAll makes a tool violated as two people meeting its contract violations would.
+func (r *fakeRegistry) violateAll(server, tool string) {
+	for i := range domain.ViolationsToBlock {
+		_ = r.AddViolation(context.Background(), server, tool, domain.Violation{At: now, Person: fmt.Sprintf("u-%d", i)})
+	}
 }
 
 // The tools of the server "git".
@@ -411,14 +423,14 @@ type fakeRunLog struct {
 	errSlot  error
 	errWrite error
 	listed   []ListRunsQuery
-	pruned   [][2]time.Time
+	pruned   []time.Time
 }
 
 func newRunLog() *fakeRunLog {
 	return &fakeRunLog{slots: map[string]bool{}, cap: domain.MaxRunsInProgress}
 }
 
-func (l *fakeRunLog) AcquireSlot(context.Context, string, time.Time) (string, bool, error) {
+func (l *fakeRunLog) AcquireSlot(context.Context, string) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.errSlot != nil {
@@ -456,8 +468,8 @@ func (l *fakeRunLog) List(_ context.Context, q ListRunsQuery) ([]RunRecord, erro
 	return l.rows, l.errWrite
 }
 
-func (l *fakeRunLog) Prune(_ context.Context, before, slotsBefore time.Time) (int64, error) {
-	l.pruned = append(l.pruned, [2]time.Time{before, slotsBefore})
+func (l *fakeRunLog) Prune(_ context.Context, before time.Time) (int64, error) {
+	l.pruned = append(l.pruned, before)
 	return 7, l.errWrite
 }
 

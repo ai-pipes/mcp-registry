@@ -2,7 +2,10 @@
 
 package domain
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // ToolStatus is where a tool stands for code mode (design 5.3). Only an enabled tool can be called.
 type ToolStatus string
@@ -26,13 +29,22 @@ const (
 	SourceNone     Source = ""
 )
 
+// Violation is one contract violation of a tool: when it happened and the person whose run met it
+// (a user id, never a name).
+type Violation struct {
+	At     time.Time
+	Person string
+}
+
 // Enablement is the stored decision to enable a tool: the contract and the input schema it was
-// enabled against, the recent contract violations, and whether the administrator confirmed that the
-// tool only reads (asked when the server did not claim readOnlyHint true).
+// enabled against, whether the tool became violated, and whether the administrator confirmed that
+// the tool only reads (asked when the server did not claim readOnlyHint true).
 type Enablement struct {
 	ContractSHA256, InputSHA256 string
-	Violations                  []time.Time
-	ConfirmedReadsOnly          bool
+	// Violated is set once the tool's violations met the rule of AddViolation. It is sticky: only an
+	// administrator enabling the tool again clears it.
+	Violated           bool
+	ConfirmedReadsOnly bool
 }
 
 // StateInput is everything StatusOf needs.
@@ -52,6 +64,7 @@ type StateInput struct {
 const (
 	reasonSchemaChanged = "the input schema changed"
 	reasonUnconfirmed   = "the server no longer claims the tool only reads"
+	reasonViolated      = "3 violations in 24 hours from at least 2 people"
 )
 
 // StatusOf is the state of a tool and, for no_contract, stale and violated, the reason.
@@ -68,8 +81,8 @@ func StatusOf(in StateInput) (ToolStatus, string) {
 		return StatusReady, ""
 	}
 	switch {
-	case Violated(e.Violations):
-		return StatusViolated, "3 violations in 24 hours"
+	case e.Violated:
+		return StatusViolated, reasonViolated
 	case e.InputSHA256 != in.InstalledInputSHA256:
 		return StatusStale, reasonSchemaChanged
 	case !in.ClaimsReadOnly && !e.ConfirmedReadsOnly:
@@ -79,24 +92,35 @@ func StatusOf(in StateInput) (ToolStatus, string) {
 	return StatusEnabled, ""
 }
 
-// AddViolation appends a violation and keeps the last ViolationsToBlock, oldest first. It does not
-// change v.
-func AddViolation(v []time.Time, at time.Time) []time.Time {
-	out := append(append(make([]time.Time, 0, len(v)+1), v...), at)
-	if len(out) > ViolationsToBlock {
-		out = out[len(out)-ViolationsToBlock:]
+// AddViolation records the violation nv of a tool whose recent violations are v (violated: the tool
+// is violated already). It returns the violations to keep and whether the tool is now violated: when
+// ViolationsToBlock violations within ViolationWindow of each other come from at least
+// ViolationPeople distinct people (design 5.3: one odd record, or one person, does not switch a
+// tool off for everyone). The kept violations are those within ViolationWindow of the latest, at most
+// ViolationsToBlock-1 per person: enough to tell, and bounded. A violated tool keeps the violations
+// that made it so, and stays violated. It does not change v.
+func AddViolation(v []Violation, violated bool, nv Violation) ([]Violation, bool) {
+	if violated {
+		return append([]Violation(nil), v...), true
 	}
-	return out
-}
-
-// Violated is true when the last ViolationsToBlock violations lie within ViolationWindow of each
-// other, measured from the first of them to the last (exactly ViolationWindow apart still counts).
-// It does not depend on the current time: a violated tool stays violated until an admin enables it
-// again or a new contract is imported (design 5.3).
-func Violated(v []time.Time) bool {
-	if len(v) < ViolationsToBlock {
-		return false
+	all := append(append(make([]Violation, 0, len(v)+1), v...), nv)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].At.Before(all[j].At) })
+	latest := all[len(all)-1].At
+	perPerson := map[string]int{}
+	kept := make([]Violation, 0, len(all))
+	for i := len(all) - 1; i >= 0; i-- {
+		x := all[i]
+		if latest.Sub(x.At) > ViolationWindow || perPerson[x.Person] >= ViolationsToBlock-1 {
+			continue
+		}
+		perPerson[x.Person]++
+		kept = append(kept, x)
 	}
-	last := v[len(v)-ViolationsToBlock:]
-	return last[len(last)-1].Sub(last[0]) <= ViolationWindow
+	// Oldest first.
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	// Every kept violation lies within ViolationWindow of the latest, so any ViolationsToBlock of
+	// them lie within it of each other.
+	return kept, len(kept) >= ViolationsToBlock && len(perPerson) >= ViolationPeople
 }

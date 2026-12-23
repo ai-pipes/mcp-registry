@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 )
 
 func TestListRunsIsForAdministrators(t *testing.T) {
@@ -33,8 +31,8 @@ func TestPruneRunsDeletesOldRunsAndDeadSlots(t *testing.T) {
 	if err != nil || n != 7 {
 		t.Fatalf("n %d, err %v", n, err)
 	}
-	want := [2]time.Time{now.Add(-30 * 24 * time.Hour), now.Add(-domain.RunSlotWindow)}
-	if len(x.runs.pruned) != 1 || x.runs.pruned[0] != want {
+	want := now.Add(-30 * 24 * time.Hour)
+	if len(x.runs.pruned) != 1 || !x.runs.pruned[0].Equal(want) {
 		t.Errorf("pruned %v, want %v", x.runs.pruned, want)
 	}
 }

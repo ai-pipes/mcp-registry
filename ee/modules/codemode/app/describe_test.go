@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 )
 
@@ -32,9 +31,7 @@ func TestDescribeReasons(t *testing.T) {
 	enableAs(t, x.fixture, "docs", "get", `"none"`, false)
 	x.cat.tools["docs"][1].InputSchema = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`)
 	// violated
-	for i := 0; i < domain.ViolationsToBlock; i++ {
-		_ = x.reg.AddViolation(context.Background(), "docs", "search", now)
-	}
+	x.reg.violateAll("docs", "search")
 	// ready: list_repos is not enabled
 	delete(x.reg.enabled, "git.list_repos")
 	x.cat.hidden["git.secret"] = true

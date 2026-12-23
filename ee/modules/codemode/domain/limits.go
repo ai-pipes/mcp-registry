@@ -34,8 +34,13 @@ const (
 	MaxMessage = 2000
 	// MaxDescribeTools bounds the tools of one describe call.
 	MaxDescribeTools = 20
-	// ViolationsToBlock contract violations within ViolationWindow block a tool.
+	// ViolationsToBlock contract violations within ViolationWindow of each other, from at least
+	// ViolationPeople people, block a tool.
 	ViolationsToBlock = 3
-	// ViolationWindow is how long a violation counts.
+	// ViolationPeople is how many distinct people the blocking violations must come from: one person
+	// alone never blocks a tool for everyone.
+	ViolationPeople = 2
+	// ViolationWindow is how close together the blocking violations must be, first to last. A
+	// blocked tool stays blocked: the window does not expire it.
 	ViolationWindow = 24 * time.Hour
 )

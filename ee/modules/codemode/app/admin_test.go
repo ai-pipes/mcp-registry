@@ -313,14 +313,14 @@ func TestEnableToolRefuses(t *testing.T) {
 			c := reposCommand(t, `"none"`)
 			c.ContractSHA256 = digestOf(t, listReposContract(t))
 			return c
-		}, CodeInvalidPaging, "pinned"},
+		}, CodeInvalidPaging, "omit paging"},
 		{"null paging for a pinned contract", func(t *testing.T, f *fixture) {
 			importPack(t, f, pack(listReposContract(t)))
 		}, func(t *testing.T) EnableCommand {
 			c := reposCommand(t, `null`)
 			c.ContractSHA256 = digestOf(t, listReposContract(t))
 			return c
-		}, CodeInvalidPaging, "pinned"},
+		}, CodeInvalidPaging, "omit paging"},
 		{"a function another enabled tool defines", func(_ *testing.T, f *fixture) {
 			f.reg.enabled["git-list.repos"] = EnabledTool{Server: "git-list", Tool: "repos"}
 		}, func(t *testing.T) EnableCommand { return reposCommand(t, `"none"`) }, CodeExists, "git-list.repos"},
@@ -421,7 +421,8 @@ func TestEnablingAViolatedToolMakesItEnabled(t *testing.T) {
 	f.reg.enabled["git.list_repos"] = EnabledTool{
 		Server: "git", Tool: "list_repos", ContractSHA256: digestOf(t, reposOutput), InputSHA256: digestOf(t, reposInput),
 		Paging:     json.RawMessage(`"none"`),
-		Violations: []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)},
+		Violations: []domain.Violation{{At: now.Add(-3 * time.Hour), Person: "u-a"}, {At: now.Add(-2 * time.Hour), Person: "u-b"}},
+		ViolatedAt: &now,
 	}
 	got := enable(t, f, reposCommand(t, `"none"`))
 	if got.Status != domain.StatusEnabled {
@@ -432,6 +433,9 @@ func TestEnablingAViolatedToolMakesItEnabled(t *testing.T) {
 	}
 	if s := byTool(t, mustList(t, f))["list_repos"]; s.Status != domain.StatusEnabled {
 		t.Errorf("listed as %s", s.Status)
+	}
+	if row := f.reg.enabled["git.list_repos"]; row.ViolatedAt != nil || len(row.Violations) != 0 {
+		t.Errorf("enabling again kept the violations: %+v", row)
 	}
 }
 

@@ -192,7 +192,7 @@ func findTool(tools []resolvedTool, name string) (resolvedTool, bool) {
 func enablePaging(t resolvedTool, raw json.RawMessage) (json.RawMessage, error) {
 	if t.status.Source == domain.SourcePinned {
 		if len(raw) != 0 {
-			return nil, kernel.NewDomainError(CodeInvalidPaging, "a pinned contract states its own paging: send none")
+			return nil, kernel.NewDomainError(CodeInvalidPaging, "a pinned contract states its own paging: omit paging")
 		}
 		return nil, nil
 	}

@@ -321,11 +321,50 @@ func TestContractViolationEndsTheRunAndIsCounted(t *testing.T) {
 		t.Error("a contract error is not resumed")
 	}
 	x.rn.run.waitCancelled(t)
-	if v := x.reg.enabled["git.get_repo"].Violations; len(v) != 1 || !v[0].Equal(now) {
-		t.Errorf("violations = %v, want one now", v)
+	if v := x.reg.enabled["git.get_repo"].Violations; len(v) != 1 || !v[0].At.Equal(now) || v[0].Person != member.UserID {
+		t.Errorf("violations = %v, want one now by the member", v)
 	}
 	if row := x.runs.only(t); row.Outcome != domain.OutcomeContract || row.Calls != 1 {
 		t.Errorf("row = %+v", row)
+	}
+}
+
+// One person's violations never switch a tool off for everyone; three within 24 hours from two
+// people do, and it stays so.
+func TestViolationsNeedTwoPeopleToViolateATool(t *testing.T) {
+	x := newExec(t)
+	x.gw.answer = func(gateway.CallToolCommand, int) (gateway.CallToolAnswer, error) {
+		return textAnswer(`{"x":"violate"}`, false), nil
+	}
+	runAs := func(p Principal) Executed {
+		t.Helper()
+		x.rn.steps = []Step{callStep(t, 1, "git_get_repo", `{"method":"get"}`), doneStep(`1`)}
+		got, err := ExecuteCode(context.Background(), x.d, p, getRepoScript)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.rn.run.waitCancelled(t)
+		return got
+	}
+	status := func() domain.ToolStatus {
+		t.Helper()
+		return byTool(t, mustList(t, x.fixture))["get_repo"].Status
+	}
+	for range 5 {
+		if got := runAs(member); got.Error == nil || got.Error.Kind != domain.ErrContract {
+			t.Fatalf("got %+v", got)
+		}
+	}
+	if s := status(); s != domain.StatusEnabled {
+		t.Fatalf("after 5 violations of one person: %s, want enabled", s)
+	}
+	other := Principal{UserID: "u-other", Name: "Other", Role: identity.RoleMember}
+	runAs(other)
+	if s := status(); s != domain.StatusViolated {
+		t.Fatalf("after a second person's violation: %s, want violated", s)
+	}
+	if got := runAs(member); got.Error == nil || got.Error.Kind == domain.ErrContract {
+		t.Errorf("a violated tool was called: %+v", got)
 	}
 }
 
@@ -456,13 +495,67 @@ func TestARunnerCallOutsideTheTableIsARunnerFault(t *testing.T) {
 	}
 }
 
+// A function name over 128 bytes, which only a runner that broke the protocol sends, is logged by
+// its length: it could carry a person's data, or flood the log.
+func TestALongRunnerFunctionNameIsLoggedByItsLength(t *testing.T) {
+	x := newExec(t)
+	long := "f" + strings.Repeat("x", 10<<10)
+	got := x.exec(t, "git_get_repo", Step{Type: StepCall, Seq: 1, Function: long}, doneStep(`1`))
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrUnavailable, Message: msgRunnerFault})
+	x.rn.run.waitCancelled(t)
+	logs := x.logs.String()
+	if strings.Contains(logs, long[:maxLoggedFunction+1]) {
+		t.Fatal("the log holds the long name")
+	}
+	if !strings.Contains(logs, "codemode: runner fault") || !strings.Contains(logs, fmt.Sprintf("function_len=%d", len(long))) {
+		t.Errorf("logs = %.300s", logs)
+	}
+	// A name of exactly the bound is still logged.
+	x = newExec(t)
+	edge := strings.Repeat("y", maxLoggedFunction)
+	x.exec(t, "git_get_repo", Step{Type: StepCall, Seq: 1, Function: edge}, doneStep(`1`))
+	x.rn.run.waitCancelled(t)
+	if !strings.Contains(x.logs.String(), "function="+edge) {
+		t.Errorf("logs = %s", x.logs.String())
+	}
+}
+
+// panickingAnswers panics on every answer, as a bug in the gateway would.
+type panickingAnswers struct{}
+
+func (panickingAnswers) Decode(string, []byte, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
+	panic("decoder bug")
+}
+
+// A run handler that panics still drops the run it started and frees its slot, then panics on.
+func TestAPanicCancelsTheRunAndFreesTheSlot(t *testing.T) {
+	x := newExec(t)
+	x.d.Answers = panickingAnswers{}
+	x.rn.steps = []Step{callStep(t, 1, "git_get_repo", `{"method":"get"}`), doneStep(`1`)}
+	func() {
+		defer func() {
+			if r := recover(); r != "decoder bug" {
+				t.Errorf("recovered %v, want the panic passed on", r)
+			}
+		}()
+		_, _ = ExecuteCode(context.Background(), x.d, member, getRepoScript)
+	}()
+	if !x.rn.run.wasCancelled() {
+		t.Error("the run was not cancelled")
+	}
+	if x.runs.inUse() != 0 {
+		t.Error("the slot is still held")
+	}
+}
+
 func TestOtherRunnerFaults(t *testing.T) {
 	cases := map[string]Step{
-		"unknown step":      {Type: "think"},
-		"unknown kind":      failedStep("boom", "x", 0, ""),
-		"unknown limit":     failedStep("limit", "x", 0, "disk"),
-		"result not JSON":   {Type: StepDone, Result: json.RawMessage(`{`)},
-		"contract from run": failedStep("contract", "x", 0, ""),
+		"unknown step":         {Type: "think"},
+		"unknown kind":         failedStep("boom", "x", 0, ""),
+		"unknown limit":        failedStep("limit", "x", 0, "disk"),
+		"result not JSON":      {Type: StepDone, Result: json.RawMessage(`{`)},
+		"contract from run":    failedStep("contract", "x", 0, ""),
+		"tool, no call failed": failedStep("tool", "x", 0, ""),
 	}
 	for name, step := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -618,9 +711,7 @@ func TestAnInvisibleToolGetsNoStub(t *testing.T) {
 func TestStaleOrViolatedToolGetsNoStub(t *testing.T) {
 	cases := map[string]func(x *execFixture){
 		"violated": func(x *execFixture) {
-			for i := 0; i < domain.ViolationsToBlock; i++ {
-				_ = x.reg.AddViolation(context.Background(), "git", "get_repo", now)
-			}
+			x.reg.violateAll("git", "get_repo")
 		},
 		"stale input": func(x *execFixture) {
 			x.cat.tools["git"][0].InputSchema = json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"},"method":{"type":"string","enum":["get","files"]},"x":{"type":"string"}}}`)
@@ -726,8 +817,9 @@ func TestATableErrorIsAnError(t *testing.T) {
 			if _, err := ExecuteCode(context.Background(), x.d, member, getRepoScript); err == nil {
 				t.Fatal("want the error")
 			}
-			if x.runs.inUse() != 0 {
-				t.Error("the slot is still held")
+			// The slot is taken after the table is built: a table that cannot be built takes none.
+			if x.runs.next != 0 || x.runs.inUse() != 0 {
+				t.Errorf("slots taken %d, held %d; want none", x.runs.next, x.runs.inUse())
 			}
 			if row := x.runs.only(t); row.Outcome != domain.OutcomeUnavailable {
 				t.Errorf("row = %+v", row)

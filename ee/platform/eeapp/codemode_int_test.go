@@ -591,7 +591,7 @@ func TestCodeModeStale(t *testing.T) {
 	}
 	before := c.up.calls()
 	got := c.execute("result = fake_get_item(id=1)")
-	t.Logf("a stale function in a script: %s: %s", got.kind(), got.Error.Message)
+	t.Logf("a stale function in a script: %s: %+v", got.kind(), got.Error)
 	// The script names a function the run defines no stub for: the runner's type check refuses it
 	// before any call.
 	if got.OK || got.kind() != staleKind || got.Calls != 0 || c.up.calls() != before {
@@ -603,8 +603,8 @@ func TestCodeModeStale(t *testing.T) {
 // the runner found it: its type check reports the name as unresolved (error[unresolved-reference]).
 const staleKind = "type"
 
-// Three contract violations make a tool violated, which lasts until an administrator enables it
-// again.
+// Contract violations make a tool violated once three within 24 hours come from at least two
+// people; one person's alone never do. Violated lasts until an administrator enables it again.
 func TestCodeModeViolated(t *testing.T) {
 	c := newCodeModeFixture(t, cmOptions{runner: true})
 	c.up.setTool("get_item", getItemInput, "", func(map[string]any) string { return textResult(`{"id":1}`) })
@@ -613,8 +613,15 @@ func TestCodeModeViolated(t *testing.T) {
 			t.Fatalf("run %d: %+v %+v", i, got, got.Error)
 		}
 	}
+	if st := c.tools()["get_item"]; st.State != "enabled" {
+		t.Fatalf("after three violations of one person: %+v", st)
+	}
+	got, err := c.tryExecute(c.adminToken, "result = fake_get_item(id=1)")
+	if err != nil || got.kind() != "contract" {
+		t.Fatalf("the second person's run: %+v %v", got, err)
+	}
 	if d := c.describe(c.agent, cmServer+".get_item"); !slices.Equal(d.unavailable(), []string{"fake.get_item:violated"}) {
-		t.Fatalf("after three violations: %+v", d)
+		t.Fatalf("after a second person's violation: %+v", d)
 	}
 	if st := c.tools()["get_item"]; st.State != "violated" {
 		t.Fatalf("state %+v", st)
