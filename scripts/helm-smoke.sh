@@ -240,6 +240,19 @@ lint_cluster() {
   has 'kind: HorizontalPodAutoscaler' 'minReplicas: 2' 'maxReplicas: 4'
   grep -qE '^  replicas:' <<<"$out" && fail "the Deployment sets replicas next to an autoscaler"
 
+  # The spread over nodes must not name the zone: the scheduler ignores every such constraint on a node without
+  # one of their labels, and both replicas landed on one node. The zone is a preference of its own.
+  spread_of() { sed -n '/^      topologySpreadConstraints:/,/^      [a-z]/p' <<<"$out"; }
+  out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --show-only templates/deployment.yaml)"
+  [ "$(spread_of | grep -c 'topologyKey: ')" = 1 ] && spread_of | grep -q 'topologyKey: kubernetes.io/hostname' || fail "the replicas' spread is not over nodes alone"
+  has 'preferredDuringSchedulingIgnoredDuringExecution:' 'topologyKey: topology.kubernetes.io/zone'
+  # The operator's own rules replace the chart's.
+  out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --show-only templates/deployment.yaml --set affinity.podAffinity.marker=x)"
+  grep -q 'topology.kubernetes.io/zone' <<<"$out" && fail "the chart adds the zone to the operator's affinity"
+  out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --show-only templates/deployment.yaml --set 'topologySpreadConstraints[0].topologyKey=rack')"
+  has 'topologyKey: rack'
+  grep -qE 'topology.kubernetes.io/zone|kubernetes.io/hostname' <<<"$out" && fail "the chart adds its spread to the operator's"
+
   # The migration Job runs where the replicas may run and pulls as they do; every database host has its port open.
   out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --is-upgrade --show-only templates/migration-job.yaml \
     --set serviceAccount.create=false --set serviceAccount.name=puller --set affinity.podAffinity.marker=x)"

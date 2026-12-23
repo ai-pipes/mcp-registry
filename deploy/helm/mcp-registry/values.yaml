@@ -146,7 +146,8 @@ resources: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
-# Default: none for one replica; with cluster.enabled a soft spread over nodes and zones.
+# Default: none for one replica; with cluster.enabled a soft spread over nodes (and, unless affinity is
+# set, a preference for different zones). A value here replaces both.
 topologySpreadConstraints: []
 
 # A NetworkPolicy for the pods (needs a network plugin that enforces it). It lets in the http port and,

@@ -99,24 +99,38 @@ in words, and for a helm run that skips the schema.
 {{- end -}}
 
 {{/*
-The topology spread constraints: the operator's, else in cluster mode a soft spread over nodes and
-zones, counted per revision so that a rollout does not lean on the old pods.
+The topology spread constraints: the operator's, else in cluster mode a soft spread over nodes, counted
+per revision so that a rollout does not lean on the old pods. Only the node: a second constraint for the
+zone would switch both off on nodes without a zone label (the scheduler skips such nodes when it scores),
+so the zone is in mcp-registry.affinity.
 */}}
 {{- define "mcp-registry.topologySpread" -}}
 {{- if .Values.topologySpreadConstraints -}}
 {{- toYaml .Values.topologySpreadConstraints -}}
 {{- else if include "mcp-registry.clustered" . -}}
-{{- range $i, $key := list "kubernetes.io/hostname" "topology.kubernetes.io/zone" -}}
-{{- if $i }}
-{{ end -}}
 - maxSkew: 1
-  topologyKey: {{ $key }}
+  topologyKey: kubernetes.io/hostname
   whenUnsatisfiable: ScheduleAnyway
   matchLabelKeys: [pod-template-hash]
   labelSelector:
     matchLabels:
-      {{- include "mcp-registry.selectorLabels" $ | nindent 6 }}
+      {{- include "mcp-registry.selectorLabels" . | nindent 6 }}
 {{- end -}}
+{{- end -}}
+
+{{/* The affinity: the operator's, else in cluster mode (with the chart's own spread) a preference for zones without a replica. */}}
+{{- define "mcp-registry.affinity" -}}
+{{- if .Values.affinity -}}
+{{- toYaml .Values.affinity -}}
+{{- else if and (include "mcp-registry.clustered" .) (not .Values.topologySpreadConstraints) -}}
+podAntiAffinity:
+  preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      podAffinityTerm:
+        topologyKey: topology.kubernetes.io/zone
+        labelSelector:
+          matchLabels:
+            {{- include "mcp-registry.selectorLabels" . | nindent 12 }}
 {{- end -}}
 {{- end -}}
 
