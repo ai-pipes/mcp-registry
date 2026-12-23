@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
-## [Unreleased]
+## [3.1.0] - 2026-12-24
 
 ### Upgrade notes
 
@@ -494,7 +494,8 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.2...v3.0.0
 [2.6.2]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...v2.6.2

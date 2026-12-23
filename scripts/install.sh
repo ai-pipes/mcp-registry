@@ -1,7 +1,7 @@
 #!/bin/sh
 # mcp-registry: install on this machine and connect Claude Code, in one command.
 #
-#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --port 8080 --example deepwiki
 #
 # What it does, in order: checks Docker and Compose; starts the quick start
@@ -27,7 +27,7 @@
 # (default mcp-registry); both for testing.
 set -eu
 
-RELEASE=3.0.1
+RELEASE=3.1.0
 COMPOSE_SRC=${MCP_REGISTRY_COMPOSE:-https://raw.githubusercontent.com/ai-pipes/mcp-registry/v${RELEASE}/quickstart.compose.yml}
 PROJECT=${MCP_REGISTRY_PROJECT:-mcp-registry}
 PORT=${PORT:-3000}

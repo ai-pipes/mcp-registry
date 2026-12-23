@@ -140,12 +140,12 @@ From 3.0.0 the client CLI is `skills-registry`, a single static binary attached 
 
 ```sh
 # macOS and Linux (~/.local/bin; --dir <path> for another, --version <x.y.z> for one release)
-curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install-cli.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell 5.1 or 7; %LOCALAPPDATA%\Programs\skills-registry, added to your user PATH)
-irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.ps1 | iex
+irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install-cli.ps1 | iex
 ```
 
 Later, `skills-registry self-update` (or the same command again) updates it within 3.x; `self-update --check` only reports. The alternative is a manual download: the binary for your platform and `SHA256SUMS` from the release page, checked with `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c ...`) and, if you have the GitHub CLI, `gh attestation verify <binary> -R ai-pipes/mcp-registry` (README, "Client CLI"). On macOS a binary downloaded with a browser is quarantined by Gatekeeper and refused; the installer downloads with `curl`, which avoids that (after a browser download: `xattr -d com.apple.quarantine <binary>`).

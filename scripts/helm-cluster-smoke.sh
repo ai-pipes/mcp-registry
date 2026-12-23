@@ -140,7 +140,7 @@ show_failures() { grep '^failure ' "$WORK/load.log" || true; }
 # only_known_losses <what>: 3.0.1 closes its kept connections at the moment it stops, so a request
 # just sent on one is cut off; later versions let the connections retire first. At most one per
 # keep-alive worker (3) and replaced replica (2). REMOVE this, and judge step 4 with no_failures, once
-# OLD_IMAGE is a release with that fix ("retire" in the changelog of the release after 3.0.1).
+# OLD_IMAGE is a release with that fix ("retire" in the changelog of 3.1.0).
 only_known_losses() {
   local cut
   show_failures
