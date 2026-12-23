@@ -47,7 +47,6 @@ ed25519-dalek = "3"
 base64 = "0.22"
 libc = "0.2"
 num-bigint = "0.4"
-num-traits = "0.2"
 seccompiler = "0.5"
 landlock = "0.4"
 # Monty v1.7.0, pinned to one commit (see CLAUDE.md, "Code runner").
@@ -80,7 +79,3 @@ panic = "unwind"
 inherits = "release"
 lto = "thin"
 codegen-units = 16
-
-# Later tasks pick the workspace dependencies up one by one.
-[workspace.lints.cargo]
-unused_workspace_dependencies = "allow"

@@ -4,9 +4,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- **The code runner (`ee/code-runner`, image `mcp-registry-code-runner`) is written in Rust; the TypeScript runner is gone.** The image is distroless, without Node, a shell or a package manager: its entrypoint is `/app/code-runner`, its health check `/app/code-runner health`, and each run is a `code-runner-run` process closed by rlimits, `no_new_privs`, Landlock and seccomp. The protocol, the environment variables and the port stay; `CODE_RUNNER_WORKERS` now takes 1 to 4096 and defaults to 16 per CPU (at most 1024), and the sizing rule is new (`ee/code-runner/README.md`).
+- **Code mode (Enterprise).** An agent can write a short Python script that calls the gateway's tools as functions (`describe_functions`, then `execute_code`); the gateway runs it on the code runner (`ee/code-runner`, image `mcp-registry-code-runner`), a Rust service that runs each script in a `code-runner-run` process closed by rlimits, `no_new_privs`, Landlock and seccomp. The image is distroless, without a shell or a package manager: its entrypoint is `/app/code-runner` and its health check `/app/code-runner health`. `CODE_RUNNER_WORKERS` takes 1 to 4096 and defaults to 16 per CPU (at most 1024); the sizing rule, the open-files limit and the limits a run may ask for are in `ee/code-runner/README.md`.
 
 ## [3.0.0] - 2026-12-18
 
