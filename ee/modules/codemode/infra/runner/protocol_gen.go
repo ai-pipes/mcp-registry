@@ -28,15 +28,15 @@ const protocolSchema = `{
       ]
     },
     "Limits": {
-      "description": "holds the limits of one run that the runner enforces.",
+      "description": "holds the limits of one run that the runner enforces, each at most its ceiling (the runner refuses more).",
       "type": "object",
       "additionalProperties": false,
       "required": ["cpuMs", "memoryBytes", "idleMs", "resultBytes"],
       "properties": {
-        "cpuMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
-        "memoryBytes": { "type": "integer", "minimum": 1 },
-        "idleMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
-        "resultBytes": { "type": "integer", "minimum": 1 }
+        "cpuMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+        "memoryBytes": { "type": "integer", "minimum": 1, "maximum": 268435456 },
+        "idleMs": { "type": "integer", "minimum": 1, "maximum": 600000 },
+        "resultBytes": { "type": "integer", "minimum": 1, "maximum": 100000 }
       }
     },
     "StartRun": {
@@ -151,7 +151,7 @@ const protocolSchema = `{
 }
 `
 
-// Limits holds the limits of one run that the runner enforces.
+// Limits holds the limits of one run that the runner enforces, each at most its ceiling (the runner refuses more).
 type Limits struct {
 	CPUMs       int64 `json:"cpuMs"`
 	MemoryBytes int64 `json:"memoryBytes"`

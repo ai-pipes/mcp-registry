@@ -355,12 +355,24 @@ func conformHTTP(t *testing.T, c *conformance) {
 		body := fmt.Sprintf(`{"protocol":1,"runId":%q,"code":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":1000,"memoryBytes":67108864,"idleMs":1000,"resultBytes":24000}}`, newRunID())
 		c.send(t, post, runs, []byte(body)).wantError(t, 400, "invalid message: /script: missing")
 	})
-	t.Run("cpuMs past 2^31-1", func(t *testing.T) {
-		l := DefaultLimits
-		l.CPUMs = 1 << 31
-		body := startBody(t, scriptRun{script: "result = 1", limits: &l}.message())
-		c.send(t, post, runs, body).wantError(t, 400, "invalid message: /limits/cpuMs: expected an integer from 1 to 2147483647")
-	})
+	// Each limit is refused past its ceiling (the runner's own bound, whatever the gateway asks).
+	for _, lim := range []struct {
+		name string
+		set  func(*Limits)
+		want string
+	}{
+		{"cpuMs", func(l *Limits) { l.CPUMs = 60_001 }, "cpuMs: expected an integer from 1 to 60000"},
+		{"memoryBytes", func(l *Limits) { l.MemoryBytes = 256<<20 + 1 }, "memoryBytes: expected an integer from 1 to 268435456"},
+		{"idleMs", func(l *Limits) { l.IdleMs = 600_001 }, "idleMs: expected an integer from 1 to 600000"},
+		{"resultBytes", func(l *Limits) { l.ResultBytes = 100_001 }, "resultBytes: expected an integer from 1 to 100000"},
+	} {
+		t.Run(lim.name+" past its ceiling", func(t *testing.T) {
+			l := DefaultLimits
+			lim.set(&l)
+			body := startBody(t, scriptRun{script: "result = 1", limits: &l}.message())
+			c.send(t, post, runs, body).wantError(t, 400, "invalid message: /limits/"+lim.want)
+		})
+	}
 	t.Run("function name of 129 bytes", func(t *testing.T) {
 		long := strings.Repeat("f", 129)
 		body := startBody(t, scriptRun{script: "result = 1", functions: []string{"ok", long}}.message())

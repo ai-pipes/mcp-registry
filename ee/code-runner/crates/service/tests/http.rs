@@ -101,22 +101,22 @@ async fn an_invalid_body_is_400_with_the_pointer_its_segments_cut_to_64_characte
     let a = r.post(&bad).await;
     assert_eq!(
         a.json(),
-        json!({"error": "invalid message: /limits/cpuMs: expected an integer from 1 to 2147483647"})
+        json!({"error": "invalid message: /limits/cpuMs: expected an integer from 1 to 60000"})
     );
-    for name in ["cpuMs", "idleMs"] {
+    for (name, ceiling) in [("cpuMs", 60000), ("idleMs", 600000)] {
         let (m, _) = start_with("result = 1", 10000, 130000);
         let m = m
             .replace(r#""cpuMs":10000"#, r#""cpuMs":CPU"#)
             .replace(r#""idleMs":130000"#, r#""idleMs":IDLE"#);
         let m = if name == "cpuMs" {
-            m.replace("CPU", "2147483648").replace("IDLE", "130000")
+            m.replace("CPU", "60001").replace("IDLE", "130000")
         } else {
-            m.replace("CPU", "10000").replace("IDLE", "2147483648")
+            m.replace("CPU", "10000").replace("IDLE", "600001")
         };
         let a = r.post(&m).await;
         assert_eq!(a.status, 400);
         let want =
-            format!("invalid message: /limits/{name}: expected an integer from 1 to 2147483647");
+            format!("invalid message: /limits/{name}: expected an integer from 1 to {ceiling}");
         assert_eq!(a.json(), json!({ "error": want }));
     }
     assert_eq!(r.service.busy(), 0);

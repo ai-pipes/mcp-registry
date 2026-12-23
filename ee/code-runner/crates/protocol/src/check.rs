@@ -15,8 +15,16 @@ use crate::{
 
 /// The most functions a start may name.
 pub const MAX_FUNCTIONS: usize = 1000;
-/// The longest time limit, in ms (the TypeScript runner's timers took no longer).
-pub const MAX_TIME_MS: u32 = 2_147_483_647;
+/// The ceilings of a start's limits: the highest value a gateway may set, whatever it is configured
+/// with (design 9 has the defaults, which are lower). They bound what one run may hold of a worker,
+/// should the token leak or the gateway err. cpuMs matches the run process's RLIMIT_CPU of 60 s.
+pub const CEILING_CPU_MS: u32 = 60_000;
+/// The ceiling of idleMs.
+pub const CEILING_IDLE_MS: u32 = 600_000;
+/// The ceiling of memoryBytes: 256 MiB.
+pub const CEILING_MEMORY_BYTES: u32 = 256 << 20;
+/// The ceiling of resultBytes.
+pub const CEILING_RESULT_BYTES: u32 = 100_000;
 /// The highest seq of a call.
 pub const MAX_SEQ: u32 = 1000;
 /// The longest failure message, in characters.
@@ -196,15 +204,11 @@ fn integer(
     }
 }
 
-fn time_ms(tree: &Tree<'_>, i: usize, at: &str) -> Result<u32, Issue> {
-    let what = format!("an integer from 1 to {MAX_TIME_MS}");
-    // Within 1..=2^31 - 1, so the cast is exact.
-    integer(tree, i, at, 1.0, f64::from(MAX_TIME_MS), &what).map(|x| x as u32)
-}
-
-fn at_least_one(tree: &Tree<'_>, i: usize, at: &str) -> Result<u64, Issue> {
-    // A safe integer of at least 1, so the cast is exact.
-    integer(tree, i, at, 1.0, MAX_SAFE_INTEGER, "an integer >= 1").map(|x| x as u64)
+/// A limit: an integer from 1 to its ceiling.
+fn limit(tree: &Tree<'_>, i: usize, at: &str, ceiling: u32) -> Result<u32, Issue> {
+    let what = format!("an integer from 1 to {ceiling}");
+    // Within 1..=ceiling, so the cast is exact.
+    integer(tree, i, at, 1.0, f64::from(ceiling), &what).map(|x| x as u32)
 }
 
 fn string(
@@ -335,10 +339,12 @@ fn limits_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<Limits, Issue> {
     ];
     object(tree, i, at, &props, |name, v, here| {
         match name {
-            "cpuMs" => limits.cpu_ms = time_ms(tree, v, here)?,
-            "memoryBytes" => limits.memory_bytes = at_least_one(tree, v, here)?,
-            "idleMs" => limits.idle_ms = time_ms(tree, v, here)?,
-            _ => limits.result_bytes = at_least_one(tree, v, here)?,
+            "cpuMs" => limits.cpu_ms = limit(tree, v, here, CEILING_CPU_MS)?,
+            "memoryBytes" => {
+                limits.memory_bytes = u64::from(limit(tree, v, here, CEILING_MEMORY_BYTES)?);
+            }
+            "idleMs" => limits.idle_ms = limit(tree, v, here, CEILING_IDLE_MS)?,
+            _ => limits.result_bytes = u64::from(limit(tree, v, here, CEILING_RESULT_BYTES)?),
         }
         Ok(())
     })?;
@@ -576,8 +582,9 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FUNCTION_PATTERN, MAX_FUNCTION_NAME, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, MAX_TIME_MS,
-        RUN_ID_PATTERN, StepKind, parse_resume, parse_start, parse_step,
+        CEILING_CPU_MS, CEILING_IDLE_MS, CEILING_MEMORY_BYTES, CEILING_RESULT_BYTES,
+        FUNCTION_PATTERN, MAX_FUNCTION_NAME, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, RUN_ID_PATTERN,
+        StepKind, parse_resume, parse_start, parse_step,
     };
     use crate::{FailKind, Outcome};
 
@@ -673,31 +680,35 @@ mod tests {
             ),
             (
                 with(&["limits", "cpuMs"], Some("0")),
-                "/limits/cpuMs: expected an integer from 1 to 2147483647".to_owned(),
+                "/limits/cpuMs: expected an integer from 1 to 60000".to_owned(),
             ),
             (
                 with(&["limits", "cpuMs"], Some(r#""many""#)),
-                "/limits/cpuMs: expected an integer from 1 to 2147483647".to_owned(),
+                "/limits/cpuMs: expected an integer from 1 to 60000".to_owned(),
             ),
             (
-                with(&["limits", "cpuMs"], Some("2147483648")),
-                "/limits/cpuMs: expected an integer from 1 to 2147483647".to_owned(),
+                with(&["limits", "cpuMs"], Some("60001")),
+                "/limits/cpuMs: expected an integer from 1 to 60000".to_owned(),
             ),
             (
-                with(&["limits", "idleMs"], Some("2147483648")),
-                "/limits/idleMs: expected an integer from 1 to 2147483647".to_owned(),
+                with(&["limits", "idleMs"], Some("600001")),
+                "/limits/idleMs: expected an integer from 1 to 600000".to_owned(),
             ),
             (
                 with(&["limits", "idleMs"], Some("1.5")),
-                "/limits/idleMs: expected an integer from 1 to 2147483647".to_owned(),
+                "/limits/idleMs: expected an integer from 1 to 600000".to_owned(),
             ),
             (
-                with(&["limits", "memoryBytes"], Some("9007199254740992")),
-                "/limits/memoryBytes: expected an integer >= 1".to_owned(),
+                with(&["limits", "memoryBytes"], Some("268435457")),
+                "/limits/memoryBytes: expected an integer from 1 to 268435456".to_owned(),
             ),
             (
                 with(&["limits", "resultBytes"], Some("0")),
-                "/limits/resultBytes: expected an integer >= 1".to_owned(),
+                "/limits/resultBytes: expected an integer from 1 to 100000".to_owned(),
+            ),
+            (
+                with(&["limits", "resultBytes"], Some("100001")),
+                "/limits/resultBytes: expected an integer from 1 to 100000".to_owned(),
             ),
             (
                 with(&["limits"], Some("[]")),
@@ -799,23 +810,42 @@ mod tests {
     fn integers_are_javascript_safe_integers() {
         assert!(parse_start(with(&["limits", "cpuMs"], Some("1.0")).as_bytes()).is_ok());
         assert!(parse_start(with(&["limits", "cpuMs"], Some("1e3")).as_bytes()).is_ok());
-        let max = with(&["limits", "memoryBytes"], Some("9007199254740991"));
-        assert_eq!(
-            parse_start(max.as_bytes())
-                .expect("accepted")
-                .limits
-                .memory_bytes,
-            9_007_199_254_740_991
-        );
-        // 2^53 + 1 reads as 2^53, which is no safe integer.
         assert_eq!(
             start_issue(&with(&["limits", "memoryBytes"], Some("9007199254740993"))),
-            "invalid message: /limits/memoryBytes: expected an integer >= 1"
+            "invalid message: /limits/memoryBytes: expected an integer from 1 to 268435456"
         );
         assert_eq!(
             start_issue(&with(&["limits", "memoryBytes"], Some("-0"))),
-            "invalid message: /limits/memoryBytes: expected an integer >= 1"
+            "invalid message: /limits/memoryBytes: expected an integer from 1 to 268435456"
         );
+    }
+
+    // A start may ask for at most the ceilings (security review L6), and for each of them.
+    #[test]
+    fn limits_up_to_their_ceilings() {
+        let at = START
+            .replace(r#""cpuMs":10000"#, r#""cpuMs":60000"#)
+            .replace(r#""memoryBytes":67108864"#, r#""memoryBytes":268435456"#)
+            .replace(r#""idleMs":130000"#, r#""idleMs":600000"#)
+            .replace(r#""resultBytes":24000"#, r#""resultBytes":100000"#);
+        let m = parse_start(at.as_bytes()).expect("accepted");
+        assert_eq!(m.limits.cpu_ms, CEILING_CPU_MS);
+        assert_eq!(m.limits.memory_bytes, u64::from(CEILING_MEMORY_BYTES));
+        assert_eq!(m.limits.idle_ms, CEILING_IDLE_MS);
+        assert_eq!(m.limits.result_bytes, u64::from(CEILING_RESULT_BYTES));
+        for (name, over) in [
+            ("cpuMs", "60001"),
+            ("memoryBytes", "268435457"),
+            ("idleMs", "600001"),
+            ("resultBytes", "100001"),
+        ] {
+            assert!(
+                start_issue(&with(&["limits", name], Some(over))).starts_with(&format!(
+                    "invalid message: /limits/{name}: expected an integer from 1 to "
+                )),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1147,10 +1177,10 @@ mod tests {
         assert_eq!(start["functions"]["items"]["pattern"], FUNCTION_PATTERN);
         assert_eq!(start["functions"]["items"]["maxLength"], MAX_FUNCTION_NAME);
         let limits = &defs["Limits"]["properties"];
-        assert_eq!(limits["cpuMs"]["maximum"], MAX_TIME_MS);
-        assert_eq!(limits["idleMs"]["maximum"], MAX_TIME_MS);
-        assert_eq!(limits["memoryBytes"].get("maximum"), None);
-        assert_eq!(limits["resultBytes"].get("maximum"), None);
+        assert_eq!(limits["cpuMs"]["maximum"], CEILING_CPU_MS);
+        assert_eq!(limits["idleMs"]["maximum"], CEILING_IDLE_MS);
+        assert_eq!(limits["memoryBytes"]["maximum"], CEILING_MEMORY_BYTES);
+        assert_eq!(limits["resultBytes"]["maximum"], CEILING_RESULT_BYTES);
         let call = &defs["Step"]["oneOf"][0]["properties"]["function"];
         assert_eq!(call["maxLength"], MAX_FUNCTION_NAME);
         assert_eq!(call["pattern"], FUNCTION_PATTERN);
