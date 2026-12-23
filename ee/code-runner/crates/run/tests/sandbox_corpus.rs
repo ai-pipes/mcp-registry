@@ -104,24 +104,52 @@ static CLOSING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Run processes that are ready, as the service keeps them.
 static READY: Mutex<Vec<Proc>> = Mutex::new(Vec::new());
 
-/// Starts the next ready process on a thread that lives as long as the tests: a run process dies
-/// with the thread that started it (PR_SET_PDEATHSIG), as the service starts them on its runtime's
-/// threads.
-fn spawner() -> &'static Mutex<mpsc::Sender<()>> {
-    static SPAWNER: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
+/// What the spawner thread is asked for: a ready process kept for a later run, or one handed back
+/// at once to a run that found none ready.
+enum Spawn {
+    Ready,
+    Now(mpsc::Sender<Proc>),
+}
+
+/// Starts every run process on a thread that lives as long as the tests: a run process dies with
+/// the thread that started it (PR_SET_PDEATHSIG), as the service starts them on its runtime's
+/// threads. A test's own thread is short-lived, so no process is ever started on one.
+fn spawner() -> &'static Mutex<mpsc::Sender<Spawn>> {
+    static SPAWNER: OnceLock<Mutex<mpsc::Sender<Spawn>>> = OnceLock::new();
     SPAWNER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel::<Spawn>();
         std::thread::spawn(move || {
-            for () in rx {
+            for ask in rx {
                 let next = Proc::spawn();
-                READY
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(next);
+                match ask {
+                    Spawn::Ready => READY
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(next),
+                    // The run waits on the other end; had it gone, the process is dropped.
+                    Spawn::Now(reply) => drop(reply.send(next)),
+                }
             }
         });
         Mutex::new(tx)
     })
+}
+
+/// Asks the spawner thread for something.
+fn ask_spawner(ask: Spawn) {
+    spawner()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send(ask)
+        .expect("the spawner thread lives as long as the tests");
+}
+
+/// A process for a run that found none ready: started on the spawner thread too, never on the
+/// test's own thread, whose end would kill it by PR_SET_PDEATHSIG.
+fn spawn_now() -> Proc {
+    let (tx, rx) = mpsc::channel();
+    ask_spawner(Spawn::Now(tx));
+    rx.recv().expect("the spawner thread hands a process back")
 }
 
 #[must_use]
@@ -135,11 +163,9 @@ pub fn start(m: StartRun) -> Started {
         c.join().expect("a closed run process exits 0");
     }
     let ready = READY.lock().unwrap_or_else(PoisonError::into_inner).pop();
-    let _ = spawner()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .send(());
-    let mut proc = ready.unwrap_or_else(Proc::spawn);
+    // None ready: this run's process first, then the next ready one.
+    let mut proc = ready.unwrap_or_else(spawn_now);
+    ask_spawner(Spawn::Ready);
     proc.start = Some(m.clone());
     proc.send(&ToRun::Start(m).line());
     proc.step()
