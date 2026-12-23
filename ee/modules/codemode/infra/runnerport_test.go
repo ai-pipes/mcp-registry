@@ -95,7 +95,11 @@ func TestRunnerPortStartCallResumeDone(t *testing.T) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	port := NewRunnerPort(clientFor(t, srv.URL))
-	run, step, err := port.Start(context.Background(), app.StartRequest{RunID: portRunID, Script: "s", Stubs: "st", Functions: []string{"f"}})
+	snapshot := domain.DefaultLimits()
+	snapshot.CPUMs, snapshot.MemoryBytes, snapshot.ResultBytes, snapshot.RunTimeoutMs = 2500, 96<<20, 7000, 45_000
+	run, step, err := port.Start(context.Background(), app.StartRequest{
+		RunID: portRunID, Script: "s", Stubs: "st", Functions: []string{"f"}, Limits: snapshot,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +110,11 @@ func TestRunnerPortStartCallResumeDone(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.bodies["POST /v1/runs"]), &sent); err != nil {
 		t.Fatal(err)
 	}
-	want := runner.StartRun{Protocol: 1, RunID: portRunID, Script: "s", Stubs: "st", Functions: []string{"f"}, Limits: runner.DefaultLimits}
+	// The start carries the run's snapshot; the idle time is derived from its run timeout.
+	want := runner.StartRun{
+		Protocol: 1, RunID: portRunID, Script: "s", Stubs: "st", Functions: []string{"f"},
+		Limits: runner.Limits{CPUMs: 2500, MemoryBytes: 96 << 20, IdleMs: 55_000, ResultBytes: 7000},
+	}
 	if sent.Protocol != want.Protocol || sent.RunID != want.RunID || sent.Script != "s" || sent.Stubs != "st" || sent.Limits != want.Limits {
 		t.Fatalf("sent %+v", sent)
 	}
@@ -248,11 +256,14 @@ func TestRunnerPortConcurrentStartsBuildOneClient(t *testing.T) {
 	}
 }
 
-func TestRunnerPortLimitsAreTheDefaultLimits(t *testing.T) {
-	if got := portLimits(); got != runner.DefaultLimits {
+func TestRunnerPortLimitsOfTheDefaultsAreTheDefaultLimits(t *testing.T) {
+	if got := portLimits(domain.DefaultLimits()); got != runner.DefaultLimits {
 		t.Fatalf("%+v != %+v", got, runner.DefaultLimits)
 	}
-	if got := portLimits(); got.CPUMs != domain.CPUMs || got.MemoryBytes != domain.MemoryBytes || got.IdleMs != domain.IdleMs || got.ResultBytes != domain.MaxResultBytes {
-		t.Fatalf("%+v", got)
+	// The longest run's idle time is the runner's ceiling, not past it.
+	l := domain.DefaultLimits()
+	l.RunTimeoutMs = 600_000
+	if got := portLimits(l); got.IdleMs != 600_000 {
+		t.Fatalf("idle %d", got.IdleMs)
 	}
 }

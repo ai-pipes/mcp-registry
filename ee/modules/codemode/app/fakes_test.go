@@ -318,11 +318,11 @@ const (
 
 // fakeAnswers decodes as design 7.2 says, without a schema validator: a value holding markViolation
 // does not match its contract, one holding markBroken cannot be checked, one over
-// domain.MaxAnswerBytes is too large.
+// maxBytes is too large.
 type fakeAnswers struct{}
 
-func (fakeAnswers) Decode(decode string, _ []byte, content, structured json.RawMessage) (json.RawMessage, error) {
-	if len(content)+len(structured) > domain.MaxAnswerBytes {
+func (fakeAnswers) Decode(decode string, _ []byte, content, structured json.RawMessage, maxBytes int) (json.RawMessage, error) {
+	if len(content)+len(structured) > maxBytes {
 		return nil, ErrAnswerTooLarge
 	}
 	value := structured
@@ -420,7 +420,6 @@ type fakeRunLog struct {
 	mu       sync.Mutex
 	slots    map[string]bool
 	next     int
-	cap      int
 	released []string
 	// refreshed are the slots refreshed, in order; errRefresh fails RefreshSlot.
 	refreshed  []string
@@ -430,19 +429,29 @@ type fakeRunLog struct {
 	errWrite   error
 	listed     []ListRunsQuery
 	pruned     []time.Time
+	// acquired are the cap and window of each AcquireSlot; prunedWindow the window of each Prune.
+	acquired     []acquire
+	prunedWindow []time.Duration
+}
+
+type acquire struct {
+	limit  int
+	window time.Duration
 }
 
 func newRunLog() *fakeRunLog {
-	return &fakeRunLog{slots: map[string]bool{}, cap: domain.MaxRunsInProgress}
+	return &fakeRunLog{slots: map[string]bool{}}
 }
 
-func (l *fakeRunLog) AcquireSlot(context.Context, string) (string, bool, error) {
+// AcquireSlot counts every slot as the person's: limit 0 never refuses.
+func (l *fakeRunLog) AcquireSlot(_ context.Context, _ string, limit int, window time.Duration) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.acquired = append(l.acquired, acquire{limit, window})
 	if l.errSlot != nil {
 		return "", false, l.errSlot
 	}
-	if len(l.slots) >= l.cap {
+	if limit > 0 && len(l.slots) >= limit {
 		return "", false, nil
 	}
 	l.next++
@@ -481,8 +490,9 @@ func (l *fakeRunLog) List(_ context.Context, q ListRunsQuery) ([]RunRecord, erro
 	return l.rows, l.errWrite
 }
 
-func (l *fakeRunLog) Prune(_ context.Context, before time.Time) (int64, error) {
+func (l *fakeRunLog) Prune(_ context.Context, before time.Time, window time.Duration) (int64, error) {
 	l.pruned = append(l.pruned, before)
+	l.prunedWindow = append(l.prunedWindow, window)
 	return 7, l.errWrite
 }
 

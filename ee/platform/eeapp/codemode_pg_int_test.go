@@ -230,6 +230,12 @@ func TestAddViolationNeedsTwoPeople(t *testing.T) {
 	}
 }
 
+// The cap and window of the slot tests: a cap of 2 and the window of the default 120 s run.
+const (
+	slotCap    = 2
+	slotWindow = 130 * time.Second
+)
+
 func TestRunSlotsCapAcrossPools(t *testing.T) {
 	url := pgtestURLMigrated(t)
 	// Two replicas of the gateway: two pools, no connection in common.
@@ -239,7 +245,7 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 	// Several rounds, each with a fresh person, so a lost race has several chances to show.
 	for round := range 10 {
 		user := fmt.Sprintf("00000000-0000-4000-8000-%012d", round)
-		if _, ok, err := logs[0].AcquireSlot(ctx, user); err != nil || !ok {
+		if _, ok, err := logs[0].AcquireSlot(ctx, user, slotCap, slotWindow); err != nil || !ok {
 			t.Fatalf("round %d: the run already in progress: %v, %v", round, ok, err)
 		}
 		start := make(chan struct{})
@@ -251,7 +257,7 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, ok, err := logs[i%2].AcquireSlot(ctx, user)
+				_, ok, err := logs[i%2].AcquireSlot(ctx, user, slotCap, slotWindow)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -264,8 +270,8 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 		}
 		close(start) // all four at once
 		wg.Wait()
-		if len(errs) != 0 || granted != cmdomain.MaxRunsInProgress-1 {
-			t.Fatalf("round %d: granted %d, errors %v; want exactly %d", round, granted, errs, cmdomain.MaxRunsInProgress-1)
+		if len(errs) != 0 || granted != slotCap-1 {
+			t.Fatalf("round %d: granted %d, errors %v; want exactly %d", round, granted, errs, slotCap-1)
 		}
 	}
 }
@@ -275,9 +281,9 @@ func TestRunSlotsReleaseFreesASlot(t *testing.T) {
 	runs := cminfra.NewPgRunLog(pool)
 	ctx := context.Background()
 	user := "00000000-0000-4000-8000-000000000001"
-	first, ok1, err1 := runs.AcquireSlot(ctx, user)
-	_, ok2, err2 := runs.AcquireSlot(ctx, user)
-	_, ok3, err3 := runs.AcquireSlot(ctx, user)
+	first, ok1, err1 := runs.AcquireSlot(ctx, user, slotCap, slotWindow)
+	_, ok2, err2 := runs.AcquireSlot(ctx, user, slotCap, slotWindow)
+	_, ok3, err3 := runs.AcquireSlot(ctx, user, slotCap, slotWindow)
 	if err1 != nil || err2 != nil || err3 != nil || !ok1 || !ok2 || ok3 {
 		t.Fatalf("acquire: %v %v %v / %v %v %v", ok1, ok2, ok3, err1, err2, err3)
 	}
@@ -285,13 +291,13 @@ func TestRunSlotsReleaseFreesASlot(t *testing.T) {
 		t.Fatalf("run id = %q", first)
 	}
 	// Another person has slots of their own.
-	if _, ok, err := runs.AcquireSlot(ctx, "00000000-0000-4000-8000-000000000002"); err != nil || !ok {
+	if _, ok, err := runs.AcquireSlot(ctx, "00000000-0000-4000-8000-000000000002", slotCap, slotWindow); err != nil || !ok {
 		t.Fatalf("another person: %v, %v", ok, err)
 	}
 	if err := runs.ReleaseSlot(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := runs.AcquireSlot(ctx, user); err != nil || !ok {
+	if _, ok, err := runs.AcquireSlot(ctx, user, slotCap, slotWindow); err != nil || !ok {
 		t.Fatalf("after release: %v, %v", ok, err)
 	}
 }
@@ -310,7 +316,7 @@ func TestRunSlotsIgnoreSlotsOlderThanTheWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fresh, ok, err := runs.AcquireSlot(ctx, user)
+	fresh, ok, err := runs.AcquireSlot(ctx, user, slotCap, slotWindow)
 	if err != nil || !ok {
 		t.Fatalf("a slot past the window still counts: %v, %v", ok, err)
 	}
@@ -325,10 +331,10 @@ func TestRunSlotsIgnoreSlotsOlderThanTheWindow(t *testing.T) {
 		values ($1, now() - interval '125 seconds')`, user); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := runs.AcquireSlot(ctx, user); err != nil || ok {
+	if _, ok, err := runs.AcquireSlot(ctx, user, slotCap, slotWindow); err != nil || ok {
 		t.Fatalf("a slot inside the window did not count: %v, %v", ok, err)
 	}
-	if n, err := runs.Prune(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+	if n, err := runs.Prune(ctx, time.Now().Add(-time.Hour), slotWindow); err != nil || n != 0 {
 		t.Fatalf("prune = %d, %v", n, err)
 	}
 	if n := countRows(t, pool, `select count(*) from ee_codemode.run_slots`); n != 2 {
@@ -378,7 +384,7 @@ func TestRunsAreListedNewestFirstWithACursor(t *testing.T) {
 	user := "00000000-0000-4000-8000-000000000001"
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
 
-	slotID, _, err := runs.AcquireSlot(ctx, user)
+	slotID, _, err := runs.AcquireSlot(ctx, user, slotCap, slotWindow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +452,7 @@ func TestRunsAreListedNewestFirstWithACursor(t *testing.T) {
 	}
 
 	// Prune drops the runs that started before the cut and reports how many.
-	if n, err := runs.Prune(ctx, t0.Add(1500*time.Millisecond)); err != nil || n != 3 {
+	if n, err := runs.Prune(ctx, t0.Add(1500*time.Millisecond), slotWindow); err != nil || n != 3 {
 		t.Fatalf("prune = %d, %v", n, err)
 	}
 	if n := countRows(t, pool, `select count(*) from ee_codemode.runs`); n != 2 {

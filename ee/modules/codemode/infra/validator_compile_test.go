@@ -187,13 +187,13 @@ func TestUnsafeIntegerConstIsRefused(t *testing.T) {
 		`{"type":"object","properties":{"n":{"enum":[9007199254740993]}}}`,
 		`{"type":"integer","maximum":9007199254740993}`,
 	} {
-		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`9007199254740992`))
+		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`9007199254740992`), MaxAnswerBytes)
 		var vi Violation
 		if err == nil || errors.As(err, &vi) {
 			t.Errorf("%s: want a schema error, got %v", s, err)
 		}
 	}
-	if _, err := v.Decode("structured", []byte(`{"const":9007199254740992}`), nil, json.RawMessage(`9007199254740992`)); err != nil {
+	if _, err := v.Decode("structured", []byte(`{"const":9007199254740992}`), nil, json.RawMessage(`9007199254740992`), MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -202,7 +202,7 @@ func TestUnsafeIntegerConstIsRefused(t *testing.T) {
 func TestIllFormedCountsAreSchemaErrors(t *testing.T) {
 	v := NewAnswerValidator()
 	for _, s := range []string{`{"type":"string","minLength":-1}`, `{"type":"array","minItems":1.5}`, `{"type":"object","maxProperties":-3}`} {
-		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`))
+		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`), MaxAnswerBytes)
 		var vi Violation
 		if err == nil || errors.As(err, &vi) || !strings.Contains(err.Error(), "non-negative integer") {
 			t.Errorf("%s: want a schema error from domain, got %v", s, err)
@@ -237,15 +237,15 @@ func TestDecodeRefusesAmbiguousJSON(t *testing.T) {
 		"invalid UTF-8":        "{\"a\":1,\"b\":\"\xff\"}",
 		"lone surrogate":       `{"a":1,"b":"\ud800"}`,
 	} {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(answer))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(answer), MaxAnswerBytes)
 		wantViolation(t, err, "", "JSON")
-		_, err = v.Decode("json-text", s, textContent(answer), nil)
+		_, err = v.Decode("json-text", s, textContent(answer), nil, MaxAnswerBytes)
 		if name == "invalid UTF-8" { // json.Marshal of the text block already replaced the byte
 			continue
 		}
 		wantViolation(t, err, "", "JSON")
 	}
-	out, err := v.Decode("structured", s, nil, json.RawMessage(` {"b":1.50,"a":9007199254740993} `))
+	out, err := v.Decode("structured", s, nil, json.RawMessage(` {"b":1.50,"a":9007199254740993} `), MaxAnswerBytes)
 	if err != nil || string(out) != `{"b":1.50,"a":9007199254740993}` {
 		t.Fatalf("%s %v", out, err)
 	}

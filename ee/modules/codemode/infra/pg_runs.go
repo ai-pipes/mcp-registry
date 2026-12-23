@@ -22,24 +22,27 @@ type pgRunLog struct{ pool *pgxpool.Pool }
 // NewPgRunLog builds the run log on pool.
 func NewPgRunLog(pool *pgxpool.Pool) app.RunLog { return &pgRunLog{pool: pool} }
 
-// AcquireSlot takes a run slot of userID. The transaction-level advisory lock on the person makes
-// the count and the insert one step for every replica: two replicas never both see one free slot.
-// The slot's time and the window come from the database's clock (now(), the transaction's start),
-// so replicas whose clocks drift apart still count each other's slots.
-func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string) (string, bool, error) {
+// AcquireSlot takes a run slot of userID. With a cap (limit above 0) the transaction-level advisory
+// lock on the person makes the count and the insert one step for every replica: two replicas never
+// both see one free slot. With the cap off (limit 0) the slot is inserted without a lock or a
+// count. The slot's time and the window come from the database's clock (now(), the transaction's
+// start), so replicas whose clocks drift apart still count each other's slots.
+func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string, limit int, window time.Duration) (string, bool, error) {
 	var runID string
 	err := db.InTx(ctx, l.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('ee_codemode.run_slots'), hashtext($1::text))`, userID); err != nil {
-			return err
-		}
-		var held int
-		if err := tx.QueryRow(ctx, `select count(*) from ee_codemode.run_slots
-			where user_id = $1 and started_at > now() - make_interval(secs => $2)`,
-			userID, domain.RunSlotWindow.Seconds()).Scan(&held); err != nil {
-			return err
-		}
-		if held >= domain.MaxRunsInProgress {
-			return nil
+		if limit > 0 {
+			if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('ee_codemode.run_slots'), hashtext($1::text))`, userID); err != nil {
+				return err
+			}
+			var held int
+			if err := tx.QueryRow(ctx, `select count(*) from ee_codemode.run_slots
+				where user_id = $1 and started_at > now() - make_interval(secs => $2)`,
+				userID, window.Seconds()).Scan(&held); err != nil {
+				return err
+			}
+			if held >= limit {
+				return nil
+			}
 		}
 		return tx.QueryRow(ctx, `insert into ee_codemode.run_slots (user_id, started_at) values ($1, now()) returning run_id::text`,
 			userID).Scan(&runID)
@@ -107,7 +110,7 @@ func (l *pgRunLog) List(ctx context.Context, q app.ListRunsQuery) ([]app.RunReco
 	})
 }
 
-func (l *pgRunLog) Prune(ctx context.Context, before time.Time) (int64, error) {
+func (l *pgRunLog) Prune(ctx context.Context, before time.Time, window time.Duration) (int64, error) {
 	var runs int64
 	err := db.InTx(ctx, l.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `delete from ee_codemode.runs where started_at < $1`, pgTime(before))
@@ -116,7 +119,7 @@ func (l *pgRunLog) Prune(ctx context.Context, before time.Time) (int64, error) {
 		}
 		runs = tag.RowsAffected()
 		_, err = tx.Exec(ctx, `delete from ee_codemode.run_slots where started_at <= now() - make_interval(secs => $1)`,
-			domain.RunSlotWindow.Seconds())
+			window.Seconds())
 		return err
 	})
 	if err != nil {

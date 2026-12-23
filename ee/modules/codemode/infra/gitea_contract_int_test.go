@@ -182,7 +182,7 @@ func (v *verifier) call(tool string, args map[string]any) any {
 	if res.IsError {
 		v.t.Fatalf("%s %v: the tool failed: %s", label, args, res.Content)
 	}
-	value, err := v.validator.Decode(c.Decode, vr.Output, res.Content, res.StructuredContent)
+	value, err := v.validator.Decode(c.Decode, vr.Output, res.Content, res.StructuredContent, infra.MaxAnswerBytes)
 	if err != nil {
 		v.t.Fatalf("%s %v: %v", label, args, err)
 	}

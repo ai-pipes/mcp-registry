@@ -20,13 +20,15 @@ const cancelTimeout = 10 * time.Second
 // protocolVersion is the code runner protocol this gateway speaks.
 const protocolVersion = 1
 
-// portLimits are the limits of a run: domain's constants, which runner.DefaultLimits repeats.
-func portLimits() runner.Limits {
+// portLimits are the runner's limits of a run with the snapshot l: its cpuMs, memoryBytes and
+// resultBytes, and the idle time derived from its run timeout. For domain.DefaultLimits they are
+// runner.DefaultLimits.
+func portLimits(l domain.Limits) runner.Limits {
 	return runner.Limits{
-		CPUMs:       domain.CPUMs,
-		MemoryBytes: domain.MemoryBytes,
-		IdleMs:      domain.IdleMs,
-		ResultBytes: domain.MaxResultBytes,
+		CPUMs:       int64(l.CPUMs),
+		MemoryBytes: int64(l.MemoryBytes),
+		IdleMs:      int64(l.IdleMs()),
+		ResultBytes: int64(l.ResultBytes),
 	}
 }
 
@@ -74,7 +76,7 @@ func (p *runnerPort) Start(ctx context.Context, r app.StartRequest) (app.Run, ap
 		Script:    r.Script,
 		Stubs:     r.Stubs,
 		Functions: r.Functions,
-		Limits:    portLimits(),
+		Limits:    portLimits(r.Limits),
 	})
 	if err != nil {
 		return nil, app.Step{}, wrapUnavailable(err)

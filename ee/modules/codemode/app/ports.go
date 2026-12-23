@@ -50,7 +50,7 @@ type Gateway interface {
 // ErrRunnerUnavailable wraps every failure of the code runner: none free, refused, gone.
 var ErrRunnerUnavailable = errors.New("codemode: code runner unavailable")
 
-// ErrAnswerTooLarge is a tool answer over domain.MaxAnswerBytes: a limit, not a contract violation.
+// ErrAnswerTooLarge is a tool answer over the run's answerBytes: a limit, not a contract violation.
 var ErrAnswerTooLarge = errors.New("codemode: the answer is too large")
 
 // AnswerViolation is a tool answer that does not match its contract: where and what was expected,
@@ -73,9 +73,9 @@ func pointerText(p string) string {
 // output schema, failing closed (design 7.2 steps 5 and 6).
 type AnswerDecoder interface {
 	// Decode is the value of an answer: decode is the contract's (structured or json-text), output
-	// the variant's output schema, content and structured the answer's. An answer over
-	// domain.MaxAnswerBytes is ErrAnswerTooLarge, one that does not match is *AnswerViolation.
-	Decode(decode string, output []byte, content, structured json.RawMessage) (json.RawMessage, error)
+	// the variant's output schema, content and structured the answer's. An answer over maxBytes
+	// (the run's answerBytes) is ErrAnswerTooLarge, one that does not match is *AnswerViolation.
+	Decode(decode string, output []byte, content, structured json.RawMessage, maxBytes int) (json.RawMessage, error)
 }
 
 // StartRequest starts a run on the code runner (design 8).
@@ -83,6 +83,9 @@ type StartRequest struct {
 	RunID, Script, Stubs string
 	// Functions are the names the script may call.
 	Functions []string
+	// Limits are the run's snapshot: the runner enforces its cpuMs, memoryBytes and resultBytes,
+	// and an idle time derived from its runTimeoutMs.
+	Limits domain.Limits
 }
 
 // Reply is the outcome of a tool call the script made: a value, or a failure the script sees as a
@@ -142,7 +145,7 @@ type Deps struct {
 	Licensed func() bool
 	// Stopping is closed when the server shuts down; nil for the CLI.
 	Stopping <-chan struct{}
-	// RunTimeout bounds a whole run; 0 is domain.RunTimeout (tests set less).
+	// RunTimeout overrides how long a run may take; 0 is the run's runTimeoutMs (tests set less).
 	RunTimeout time.Duration
 }
 
@@ -213,11 +216,13 @@ type Registry interface {
 
 // RunLog keeps the run slots (the runs in progress, across every replica) and the run log.
 type RunLog interface {
-	// AcquireSlot counts the person's slots younger than domain.RunSlotWindow under a transaction-level
-	// advisory lock on the person and inserts one when fewer than MaxRunsInProgress: its run id
-	// (gen_random_uuid, lower case), ok false when the cap is reached. The slot's time and the
-	// window come from the store's clock, one for every replica, never from a replica's.
-	AcquireSlot(ctx context.Context, userID string) (runID string, ok bool, err error)
+	// AcquireSlot inserts a slot of the person and returns its run id (gen_random_uuid, lower
+	// case). With limit above 0 it first counts the person's slots younger than window under a
+	// transaction-level advisory lock on the person, and inserts none (ok false) when there are
+	// limit of them; with limit 0 (the cap off) nothing is counted and the slot is always inserted:
+	// it still tracks the run. The slot's time and the window come from the store's clock, one for
+	// every replica, never from a replica's.
+	AcquireSlot(ctx context.Context, userID string, limit int, window time.Duration) (runID string, ok bool, err error)
 	// RefreshSlot sets a run's slot time to the store's clock now (the run is about to start); a
 	// slot already gone is not an error.
 	RefreshSlot(ctx context.Context, runID string) error
@@ -227,7 +232,7 @@ type RunLog interface {
 	Record(ctx context.Context, r RunRecord) error
 	// List is one page of the run log, newest first.
 	List(ctx context.Context, q ListRunsQuery) ([]RunRecord, error)
-	// Prune deletes the runs started before before and the slots older than domain.RunSlotWindow
-	// by the store's clock; runs is how many runs it deleted.
-	Prune(ctx context.Context, before time.Time) (runs int64, err error)
+	// Prune deletes the runs started before before and the slots older than window by the store's
+	// clock; runs is how many runs it deleted.
+	Prune(ctx context.Context, before time.Time, window time.Duration) (runs int64, err error)
 }

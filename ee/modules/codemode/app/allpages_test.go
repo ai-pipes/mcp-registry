@@ -99,9 +99,9 @@ func TestAllNeverReturnsAPartialList(t *testing.T) {
 		return structured(`{"items":["r"]}`), nil
 	}
 	got := x.exec(t, "git_list_repos_all", callStep(t, 1, "git_list_repos_all", `{"owner":"o"}`), doneStep(`1`))
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitCalls, Message: msgCalls})
-	if got.Calls != domain.MaxCalls || x.gw.count() != domain.MaxCalls {
-		t.Errorf("calls %d (gateway %d), want the limit and no 201st", got.Calls, x.gw.count())
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitCalls, Message: "The script made more than 1000 tool calls."})
+	if got.Calls != 1000 || x.gw.count() != 1000 {
+		t.Errorf("calls %d (gateway %d), want the limit and no 1001st", got.Calls, x.gw.count())
 	}
 	if len(x.replies()) != 0 {
 		t.Error("a partial list reached the script")
@@ -111,7 +111,7 @@ func TestAllNeverReturnsAPartialList(t *testing.T) {
 
 func TestAllSumOfItemsIsBounded(t *testing.T) {
 	x := newExec(t)
-	half := `{"items":["` + strings.Repeat("a", domain.MaxAnswerBytes/2+1) + `"]}`
+	half := `{"items":["` + strings.Repeat("a", domain.AnswerBytesCeiling/2+1) + `"]}`
 	x.gw.answer = pages(half, half, `{"items":[]}`)
 	got := x.exec(t, "git_list_repos_all", callStep(t, 1, "git_list_repos_all", `{"owner":"o"}`), doneStep(`1`))
 	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitAnswerSize, Message: "git.list_repos answered more than 2 MiB."})

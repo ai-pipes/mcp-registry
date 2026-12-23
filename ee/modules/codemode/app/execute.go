@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,11 +26,12 @@ const (
 	msgRunnerDown     = "The code runner is unavailable. Try again later."
 	msgRunnerFault    = "The code runner broke the protocol; the run was stopped."
 	msgShuttingDown   = "The gateway is shutting down. Try again."
-	msgRunTime        = "The run took longer than 120 seconds."
-	msgCalls          = "The script made more than 200 tool calls."
-	msgAnswerSize     = "%s answered more than 2 MiB."
-	msgResultSize     = "The result is larger than 24000 bytes of JSON."
-	msgRunsInProgress = "You have 2 runs in progress. Wait for one to end."
+	msgRunTime        = "The run took longer than %s seconds."
+	msgCalls          = "The script made more than %d tool calls."
+	msgAnswerSize     = "%s answered more than %s."
+	msgResultSize     = "The result is larger than %d bytes of JSON."
+	msgRunsInProgress = "You have %d runs in progress. Wait for one to end."
+	msgRunInProgress  = "You have 1 run in progress. Wait for one to end."
 	msgContract       = "%s answered a value that does not match its contract at %s: expected %s."
 	msgPagingBroken   = "%s said there are more items but gave no next offset."
 	msgInputRequired  = "%s asked for input, which a script cannot give."
@@ -89,7 +91,8 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 	if !d.Licensed() {
 		return Executed{}, ErrNotLicensed
 	}
-	x := &execution{d: d, p: p, called: map[string]bool{}}
+	// The run's limits, once: a setting changed meanwhile never affects it.
+	x := &execution{d: d, p: p, lim: d.Settings.Limits(ctx), called: map[string]bool{}}
 	row := RunRecord{
 		UserID: p.UserID, TokenID: loggedTokenID(p), RequestID: kernel.AuditContextOf(ctx).RequestID,
 		StartedAt: d.Clock.Now(), CodeSHA256: d.Digest.DigestBytes([]byte(script)), CodeBytes: len(script),
@@ -103,12 +106,12 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 		res = x.failure(ending(domain.ErrUnavailable, msgShuttingDown))
 	default:
 		// The slot first: a person at the cap costs no table build.
-		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID)
+		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID, x.lim.RunCap(), x.lim.SlotWindow())
 		if slotErr != nil {
 			return Executed{}, slotErr
 		}
 		if !ok {
-			res = x.failure(limitEnding(domain.LimitRunsInProgress, msgRunsInProgress))
+			res = x.failure(limitEnding(domain.LimitRunsInProgress, runsInProgressText(x.lim.RunCap())))
 			break
 		}
 		row.ID, x.runID = runID, runID
@@ -120,6 +123,25 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 	row.Duration = d.Clock.Now().Sub(row.StartedAt)
 	x.record(ctx, row)
 	return res, err
+}
+
+// runsInProgressText is the refusal of a person at the cap of n runs.
+func runsInProgressText(n int) string {
+	if n == 1 {
+		return msgRunInProgress
+	}
+	return fmt.Sprintf(msgRunsInProgress, n)
+}
+
+// sizeText is a byte count as the agent reads it: in MiB or KiB when it is a whole number of them.
+func sizeText(n int) string {
+	switch {
+	case n%(1<<20) == 0:
+		return strconv.Itoa(n>>20) + " MiB"
+	case n%(1<<10) == 0:
+		return strconv.Itoa(n>>10) + " KiB"
+	}
+	return strconv.Itoa(n) + " bytes"
 }
 
 // loggedTokenID is the run log's token id: the sk_ token's, none for a session or an OAuth token
@@ -153,8 +175,10 @@ type entry struct {
 
 // execution is one run in progress.
 type execution struct {
-	d     Deps
-	p     Principal
+	d Deps
+	p Principal
+	// lim is the run's snapshot of the limits, taken at its start.
+	lim   domain.Limits
 	runID string
 	table map[string]entry
 	calls int
@@ -202,7 +226,7 @@ func (x *execution) functions() []string {
 func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 	timeout := x.d.RunTimeout
 	if timeout == 0 {
-		timeout = domain.RunTimeout
+		timeout = x.lim.RunTimeout()
 	}
 	base, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -220,7 +244,7 @@ func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 
 	stubs, err := x.buildTable(runCtx, script)
 	if err != nil {
-		if e := contextEnd(runCtx); e != nil {
+		if e := x.contextEnd(runCtx); e != nil {
 			return x.ended(ctx, e)
 		}
 		x.outcome = domain.OutcomeUnavailable
@@ -233,9 +257,9 @@ func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	run, step, err := x.d.Runner.Start(runCtx, StartRequest{RunID: x.runID, Script: script, Stubs: stubs, Functions: names})
+	run, step, err := x.d.Runner.Start(runCtx, StartRequest{RunID: x.runID, Script: script, Stubs: stubs, Functions: names, Limits: x.lim})
 	if err != nil {
-		if e := contextEnd(runCtx); e != nil {
+		if e := x.contextEnd(runCtx); e != nil {
 			return x.ended(ctx, e)
 		}
 		x.d.Logger.Warn("codemode: runner unavailable", "run", x.runID, "err", kernel.ErrorLabel(err))
@@ -262,7 +286,7 @@ func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 				return x.stop(ctx, run, e)
 			}
 			if step, err = run.Resume(runCtx, step.Seq, reply); err != nil {
-				if e := contextEnd(runCtx); e != nil {
+				if e := x.contextEnd(runCtx); e != nil {
 					return x.stop(ctx, run, e)
 				}
 				x.d.Logger.Warn("codemode: runner unavailable", "run", x.runID, "err", kernel.ErrorLabel(err))
@@ -308,13 +332,14 @@ func (x *execution) ended(ctx context.Context, e *runEnd) (Executed, error) {
 }
 
 // contextEnd is why the run's context ended, nil while it has not.
-func contextEnd(runCtx context.Context) *runEnd {
+func (x *execution) contextEnd(runCtx context.Context) *runEnd {
 	if runCtx.Err() == nil {
 		return nil
 	}
 	switch context.Cause(runCtx) {
 	case errRunTime:
-		return limitEnding(domain.LimitRunTime, msgRunTime)
+		secs := strconv.FormatFloat(float64(x.lim.RunTimeoutMs)/1000, 'f', -1, 64)
+		return limitEnding(domain.LimitRunTime, fmt.Sprintf(msgRunTime, secs))
 	case errStopping:
 		return ending(domain.ErrUnavailable, msgShuttingDown)
 	}
@@ -337,7 +362,7 @@ func (x *execution) fault(function, what string) *runEnd {
 	return ending(domain.ErrUnavailable, msgRunnerFault)
 }
 
-// done is the run's result, refused when its compact JSON is over domain.MaxResultBytes.
+// done is the run's result, refused when its compact JSON is over the run's resultBytes.
 func (x *execution) done(step Step) (Executed, *runEnd) {
 	raw := step.Result
 	if raw == nil {
@@ -347,8 +372,8 @@ func (x *execution) done(step Step) (Executed, *runEnd) {
 	if err := json.Compact(&b, raw); err != nil {
 		return Executed{}, x.fault("", "result is not JSON")
 	}
-	if b.Len() > domain.MaxResultBytes {
-		return Executed{}, limitEnding(domain.LimitResultSize, msgResultSize)
+	if b.Len() > x.lim.ResultBytes {
+		return Executed{}, limitEnding(domain.LimitResultSize, fmt.Sprintf(msgResultSize, x.lim.ResultBytes))
 	}
 	x.outcome = domain.OutcomeOK
 	return Executed{OK: true, Result: b.Bytes(), Calls: x.calls}, nil
@@ -477,8 +502,8 @@ func whenName(c domain.Contract) string {
 
 // call answers one call step: the reply to resume the script with, or why the run ends.
 func (x *execution) call(ctx context.Context, step Step) (Reply, *runEnd) {
-	if x.calls >= domain.MaxCalls {
-		return Reply{}, limitEnding(domain.LimitCalls, msgCalls)
+	if x.calls >= x.lim.MaxCalls {
+		return Reply{}, x.callsEnding()
 	}
 	e, ok := x.table[step.Function]
 	if !ok {
@@ -501,6 +526,16 @@ func (x *execution) call(ctx context.Context, step Step) (Reply, *runEnd) {
 		return deref(reply), stop
 	}
 	return Reply{OK: true, Value: value}, nil
+}
+
+// callsEnding ends a run past its maxCalls.
+func (x *execution) callsEnding() *runEnd {
+	return limitEnding(domain.LimitCalls, fmt.Sprintf(msgCalls, x.lim.MaxCalls))
+}
+
+// answerEnding ends a run whose call of e's tool answered more than its answerBytes.
+func (x *execution) answerEnding(e entry) *runEnd {
+	return limitEnding(domain.LimitAnswerSize, fmt.Sprintf(msgAnswerSize, e.ref, sizeText(x.lim.AnswerBytes)))
 }
 
 func deref(r *Reply) Reply {
@@ -526,8 +561,8 @@ type answer struct {
 // callOnce calls e's tool once with args and decodes the value of variant v. It returns the value,
 // or a failure reply for the script, or why the run ends.
 func (x *execution) callOnce(ctx context.Context, e entry, v domain.Variant, args map[string]json.RawMessage) (json.RawMessage, *Reply, *runEnd) {
-	if x.calls >= domain.MaxCalls {
-		return nil, nil, limitEnding(domain.LimitCalls, msgCalls)
+	if x.calls >= x.lim.MaxCalls {
+		return nil, nil, x.callsEnding()
 	}
 	x.calls++
 	raw, err := encodeArgs(args)
@@ -545,7 +580,7 @@ func (x *execution) callOnce(ctx context.Context, e entry, v domain.Variant, arg
 	select {
 	case got = <-done:
 	case <-ctx.Done():
-		return nil, nil, contextEnd(ctx)
+		return nil, nil, x.contextEnd(ctx)
 	}
 	switch {
 	case got.err != nil:
@@ -562,13 +597,13 @@ func (x *execution) callOnce(ctx context.Context, e entry, v domain.Variant, arg
 		}
 		return x.fail(e, text)
 	}
-	value, err := x.d.Answers.Decode(e.contract.Decode, v.Output, got.a.Result.Content, got.a.Result.StructuredContent)
+	value, err := x.d.Answers.Decode(e.contract.Decode, v.Output, got.a.Result.Content, got.a.Result.StructuredContent, x.lim.AnswerBytes)
 	var violation *AnswerViolation
 	switch {
 	case err == nil:
 		return value, nil, nil
 	case errors.Is(err, ErrAnswerTooLarge):
-		return nil, nil, limitEnding(domain.LimitAnswerSize, fmt.Sprintf(msgAnswerSize, e.ref))
+		return nil, nil, x.answerEnding(e)
 	case errors.As(err, &violation):
 		return nil, nil, x.violation(e, fmt.Sprintf(msgContract, e.ref, pointerText(violation.Pointer), violation.Expected))
 	}
@@ -626,7 +661,7 @@ func blocksText(content json.RawMessage) string {
 }
 
 // refreshSlot restarts the slot's time just before the runner starts, so the table build does not
-// eat into domain.RunSlotWindow. A failure is logged: the slot then counts from when it was taken,
+// eat into the slot window. A failure is logged: the slot then counts from when it was taken,
 // which only shortens how long it blocks.
 func (x *execution) refreshSlot(ctx context.Context) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeBound)

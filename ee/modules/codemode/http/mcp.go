@@ -7,9 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
-	"slices"
 	"strconv"
 
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/app"
@@ -43,12 +43,13 @@ type toolDefinition struct {
 	Annotations json.RawMessage `json:"annotations"`
 }
 
-// tools are the two definitions, rendered once.
-var tools = func() []json.RawMessage {
+// tools are the two definitions with the limits l: execute_code's names its resultBytes and
+// scriptBytes.
+func tools(l domain.Limits) []json.RawMessage {
 	var out []json.RawMessage
 	for _, t := range []toolDefinition{
 		{toolDescribe, describeText, json.RawMessage(describeSchema), json.RawMessage(readOnly)},
-		{toolExecute, executeText, json.RawMessage(executeSchema), json.RawMessage(readOnly)},
+		{toolExecute, fmt.Sprintf(executeText, l.ResultBytes), json.RawMessage(fmt.Sprintf(executeSchema, l.ScriptBytes)), json.RawMessage(readOnly)},
 	} {
 		raw, err := httpx.MarshalJS(t)
 		if err != nil {
@@ -57,10 +58,11 @@ var tools = func() []json.RawMessage {
 		out = append(out, raw)
 	}
 	return out
-}()
+}
 
-// MCPTools are describe_functions and execute_code.
-func (m *MCP) MCPTools() []json.RawMessage { return slices.Clone(tools) }
+// MCPTools are describe_functions and execute_code, with the current limits (the settings' cache:
+// a change shows within its TTL).
+func (m *MCP) MCPTools() []json.RawMessage { return tools(m.d.Settings.Limits(context.Background())) }
 
 // MCPMethods is empty: code mode serves no method of its own.
 func (m *MCP) MCPMethods() []string { return nil }
@@ -161,10 +163,11 @@ func (m *MCP) execute(ctx context.Context, p identity.Principal, args map[string
 		return failed(scriptError{Kind: domain.ErrUnavailable, Message: app.MessageNotLicensed}, 0)
 	}
 	var is httpx.ToolArgs
-	script, ok := is.Str("script", args["script"], 1, domain.MaxScriptBytes)
-	if ok && len(is) == 0 && len(script) > domain.MaxScriptBytes {
+	maxBytes := m.d.Settings.Limits(ctx).ScriptBytes
+	script, ok := is.Str("script", args["script"], 1, maxBytes)
+	if ok && len(is) == 0 && len(script) > maxBytes {
 		// The schema's maxLength counts characters; the limit is bytes (design 9).
-		is = append(is, "script: Too big: expected string to have <="+strconv.Itoa(domain.MaxScriptBytes)+" bytes")
+		is = append(is, "script: Too big: expected string to have <="+strconv.Itoa(maxBytes)+" bytes")
 	}
 	if len(is) > 0 {
 		return httpx.Failure(is.Text(toolExecute)), nil

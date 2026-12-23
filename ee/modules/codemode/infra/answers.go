@@ -15,8 +15,8 @@ type answers struct{ v *AnswerValidator }
 // NewAnswers makes v the app.AnswerDecoder: ErrAnswerTooLarge and Violation become app's.
 func NewAnswers(v *AnswerValidator) app.AnswerDecoder { return answers{v: v} }
 
-func (a answers) Decode(decode string, output []byte, content, structured json.RawMessage) (json.RawMessage, error) {
-	val, err := a.v.Decode(decode, output, content, structured)
+func (a answers) Decode(decode string, output []byte, content, structured json.RawMessage, maxBytes int) (json.RawMessage, error) {
+	val, err := a.v.Decode(decode, output, content, structured, maxBytes)
 	if err == nil {
 		return val, nil
 	}

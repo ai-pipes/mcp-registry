@@ -37,8 +37,8 @@ func (x *execution) readAll(ctx context.Context, e entry, v domain.Variant, args
 		for _, it := range page.Items {
 			size += len(it) + len(",")
 		}
-		if size > domain.MaxAnswerBytes {
-			return Reply{}, limitEnding(domain.LimitAnswerSize, fmt.Sprintf(msgAnswerSize, e.ref))
+		if size > x.lim.AnswerBytes {
+			return Reply{}, x.answerEnding(e)
 		}
 		items = append(items, page.Items...)
 		next = page.Next

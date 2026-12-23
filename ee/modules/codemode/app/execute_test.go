@@ -370,7 +370,7 @@ func TestViolationsNeedTwoPeopleToViolateATool(t *testing.T) {
 
 func TestAnswerSizeIsALimitNotAViolation(t *testing.T) {
 	x := newExec(t)
-	big := `{"items":["` + strings.Repeat("a", domain.MaxAnswerBytes) + `"]}`
+	big := `{"items":["` + strings.Repeat("a", domain.AnswerBytesCeiling) + `"]}`
 	x.gw.answer = func(gateway.CallToolCommand, int) (gateway.CallToolAnswer, error) { return structured(big), nil }
 	got := x.exec(t, "git_list_repos", callStep(t, 1, "git_list_repos", `{"owner":"o"}`), doneStep(`1`))
 	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitAnswerSize, Message: "git.list_repos answered more than 2 MiB."})
@@ -399,6 +399,7 @@ func TestAnAnswerThatCannotBeCheckedIsUnavailable(t *testing.T) {
 
 func TestCallsLimitCountsPages(t *testing.T) {
 	x := newExec(t)
+	x.withLimits(limitsWith(func(l *domain.Limits) { l.MaxCalls = 200 }))
 	x.gw.answer = func(c gateway.CallToolCommand, n int) (gateway.CallToolAnswer, error) {
 		if c.Ref == "git.list_repos" && n == 3 {
 			return structured(`{"items":[]}`), nil
@@ -411,22 +412,23 @@ func TestCallsLimitCountsPages(t *testing.T) {
 	}
 	steps = append(steps, callStep(t, 199, "git_list_repos", `{"owner":"o"}`), doneStep(`1`))
 	got := x.exec(t, "git_list_repos_all git_list_repos", steps...)
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitCalls, Message: msgCalls})
-	if got.Calls != domain.MaxCalls || x.gw.count() != domain.MaxCalls {
-		t.Errorf("calls %d (gateway %d), want %d", got.Calls, x.gw.count(), domain.MaxCalls)
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitCalls, Message: "The script made more than 200 tool calls."})
+	if got.Calls != 200 || x.gw.count() != 200 {
+		t.Errorf("calls %d (gateway %d), want 200", got.Calls, x.gw.count())
 	}
 	x.rn.run.waitCancelled(t)
-	if row := x.runs.only(t); row.Calls != domain.MaxCalls || row.Outcome != domain.OutcomeLimit {
+	if row := x.runs.only(t); row.Calls != 200 || row.Outcome != domain.OutcomeLimit {
 		t.Errorf("row = %+v", row)
 	}
 }
 
 func TestRunsInProgressLimit(t *testing.T) {
 	x := newExec(t)
-	x.runs.cap = 0
+	x.withLimits(limitsWith(func(l *domain.Limits) { l.RunsPerPerson = intPtr(1) }))
+	x.runs.slots["held"] = true
 	x.reg.enabledReads, x.cat.calls = 0, 0
 	got := x.exec(t, getRepoScript)
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunsInProgress, Message: msgRunsInProgress})
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunsInProgress, Message: "You have 1 run in progress. Wait for one to end."})
 	if len(x.rn.started) != 0 {
 		t.Error("the runner was asked")
 	}
@@ -481,7 +483,7 @@ func TestTheRunDeadlineBoundsTheTableBuild(t *testing.T) {
 	x.d.RunTimeout = 20 * time.Millisecond
 	x.d.Catalog = slowCatalog{Catalog: x.cat}
 	got := x.exec(t, getRepoScript, doneStep(`1`))
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: msgRunTime})
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: "The run took longer than 120 seconds."})
 	if len(x.rn.started) != 0 || x.runs.inUse() != 0 {
 		t.Errorf("started %d, slots held %d", len(x.rn.started), x.runs.inUse())
 	}
@@ -512,7 +514,7 @@ func TestRunTimeEndsTheRunWhileACallIsInFlight(t *testing.T) {
 	if took := time.Since(start); took > 200*time.Millisecond {
 		t.Errorf("answered after %v, want at once at the limit", took)
 	}
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: msgRunTime})
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: "The run took longer than 120 seconds."})
 	x.rn.run.waitCancelled(t)
 	if x.runs.inUse() != 0 {
 		t.Error("the slot is still held")
@@ -584,7 +586,7 @@ func TestALongRunnerFunctionNameIsLoggedByItsLength(t *testing.T) {
 // panickingAnswers panics on every answer, as a bug in the gateway would.
 type panickingAnswers struct{}
 
-func (panickingAnswers) Decode(string, []byte, json.RawMessage, json.RawMessage) (json.RawMessage, error) {
+func (panickingAnswers) Decode(string, []byte, json.RawMessage, json.RawMessage, int) (json.RawMessage, error) {
 	panic("decoder bug")
 }
 
@@ -722,17 +724,17 @@ func TestARunnerErrorAfterTheRunTimeIsTheLimit(t *testing.T) {
 	x.d.RunTimeout = time.Nanosecond
 	x.rn.startErr = ErrRunnerUnavailable
 	got := x.exec(t, getRepoScript)
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: msgRunTime})
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: "The run took longer than 120 seconds."})
 }
 
 func TestResultSizeIsCheckedAgain(t *testing.T) {
 	x := newExec(t)
-	over := `"` + strings.Repeat("x", domain.MaxResultBytes-1) + `"` // 24001 bytes
+	over := `"` + strings.Repeat("x", 24000-1) + `"` // 24001 bytes
 	got := x.exec(t, "x", doneStep(over))
-	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitResultSize, Message: msgResultSize})
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitResultSize, Message: "The result is larger than 24000 bytes of JSON."})
 
 	x = newExec(t)
-	at := `"` + strings.Repeat("x", domain.MaxResultBytes-2) + `"` // 24000 bytes
+	at := `"` + strings.Repeat("x", 24000-2) + `"` // 24000 bytes
 	if got := x.exec(t, "x", doneStep(at)); !got.OK {
 		t.Errorf("a result of exactly the limit: %+v", got.Error)
 	}

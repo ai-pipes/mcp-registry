@@ -147,7 +147,7 @@ type fakeRunLog struct {
 	page   []app.RunRecord
 }
 
-func (l *fakeRunLog) AcquireSlot(context.Context, string) (string, bool, error) {
+func (l *fakeRunLog) AcquireSlot(context.Context, string, int, time.Duration) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.slots++
@@ -170,7 +170,35 @@ func (l *fakeRunLog) List(_ context.Context, q app.ListRunsQuery) ([]app.RunReco
 	return l.page, nil
 }
 
-func (l *fakeRunLog) Prune(context.Context, time.Time) (int64, error) { return 0, nil }
+func (l *fakeRunLog) Prune(context.Context, time.Time, time.Duration) (int64, error) { return 0, nil }
+
+// fakeSettings keeps the stored limits in memory (nil: no row) and the audit of each save.
+type fakeSettings struct {
+	mu      sync.Mutex
+	stored  *domain.Limits
+	audit   []kernel.AuditEntry
+	errLoad error
+}
+
+func (s *fakeSettings) Load(context.Context) (domain.Limits, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.errLoad != nil {
+		return domain.Limits{}, false, s.errLoad
+	}
+	if s.stored == nil {
+		return domain.Limits{}, false, nil
+	}
+	return *s.stored, true, nil
+}
+
+func (s *fakeSettings) Save(_ context.Context, l domain.Limits, _ string, fx kernel.Effects) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stored = &l
+	s.audit = append(s.audit, fx.Audit...)
+	return nil
+}
 
 func (l *fakeRunLog) RefreshSlot(context.Context, string) error { return nil }
 
@@ -259,23 +287,31 @@ func gitTools() []app.ToolView {
 
 // fixture is app.Deps over the fakes.
 type fixture struct {
-	cat    *fakeCatalog
-	reg    *fakeRegistry
-	runs   *fakeRunLog
-	runner *fakeRunner
-	logs   *logSink
-	lic    bool
-	d      app.Deps
+	cat      *fakeCatalog
+	reg      *fakeRegistry
+	runs     *fakeRunLog
+	runner   *fakeRunner
+	settings *fakeSettings
+	logs     *logSink
+	lic      bool
+	d        app.Deps
+}
+
+// withLimits stores l as the settings, through a fresh cache.
+func (f *fixture) withLimits(l domain.Limits) {
+	f.settings.stored = &l
+	f.d.Settings = app.NewSettings(f.settings, f.d.Clock, f.d.Logger)
 }
 
 func newFixture() *fixture {
 	f := &fixture{
-		cat:    &fakeCatalog{tools: map[string][]app.ToolView{"git": gitTools()}},
-		reg:    newRegistry(),
-		runs:   &fakeRunLog{},
-		runner: &fakeRunner{step: app.Step{Type: app.StepDone, Result: json.RawMessage(`{"n": 1}`)}},
-		logs:   &logSink{},
-		lic:    true,
+		cat:      &fakeCatalog{tools: map[string][]app.ToolView{"git": gitTools()}},
+		reg:      newRegistry(),
+		runs:     &fakeRunLog{},
+		runner:   &fakeRunner{step: app.Step{Type: app.StepDone, Result: json.RawMessage(`{"n": 1}`)}},
+		settings: &fakeSettings{},
+		logs:     &logSink{},
+		lic:      true,
 	}
 	f.d = app.Deps{
 		Catalog: f.cat, Registry: f.reg, Runs: f.runs, Runner: f.runner,
@@ -283,5 +319,6 @@ func newFixture() *fixture {
 		Logger:   slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Licensed: func() bool { return f.lic },
 	}
+	f.d.Settings = app.NewSettings(f.settings, f.d.Clock, f.d.Logger)
 	return f
 }

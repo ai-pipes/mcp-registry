@@ -19,9 +19,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 )
 
-// MaxAnswerBytes is the size limit of one tool answer (design section 9): domain.MaxAnswerBytes, the
-// one source of truth.
-const MaxAnswerBytes = domain.MaxAnswerBytes
+// MaxAnswerBytes is the most one tool answer may be (design section 9): domain.AnswerBytesCeiling,
+// the one source of truth. A run's answerBytes may only be lower.
+const MaxAnswerBytes = domain.AnswerBytesCeiling
 
 // maxCachedSchemas bounds the compiled schemas an AnswerValidator keeps.
 const maxCachedSchemas = 2000
@@ -30,7 +30,7 @@ const maxCachedSchemas = 2000
 // (\u0000 is six bytes for one), so an oversize answer is refused before it is parsed.
 const maxEscapedFactor = 6
 
-// ErrAnswerTooLarge is returned for an answer over MaxAnswerBytes. It is a limit, not a Violation.
+// ErrAnswerTooLarge is returned for an answer over the run's answerBytes. It is a limit, not a Violation.
 var ErrAnswerTooLarge = errors.New("codemode: the answer is too large")
 
 // Violation says where an answer breaks the output schema and what was expected there. It never
@@ -71,10 +71,14 @@ func (noLoader) Load(url string) (any, error) {
 
 // Decode takes the value out of a CallToolResult by decode ("structured" or "json-text"), checks it
 // against outputSchema and returns it as it came, with exact digits and any extra fields. content
-// is the result's content array and structured its structuredContent.
-func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, structured json.RawMessage) (json.RawMessage, error) {
+// is the result's content array and structured its structuredContent. An answer over maxBytes (the
+// run's answerBytes; outside 1 to MaxAnswerBytes it is MaxAnswerBytes) is ErrAnswerTooLarge.
+func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, structured json.RawMessage, maxBytes int) (json.RawMessage, error) {
 	if decode != domain.DecodeStructured && decode != domain.DecodeJSONText {
 		return nil, fmt.Errorf("codemode: unknown decode %q", decode)
+	}
+	if maxBytes <= 0 || maxBytes > MaxAnswerBytes {
+		maxBytes = MaxAnswerBytes
 	}
 	// The schema first: an unusable one is a schema error, whatever the answer is.
 	schema, err := v.compiled(outputSchema)
@@ -83,7 +87,7 @@ func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, st
 	}
 	var raw []byte
 	if decode == domain.DecodeStructured {
-		if len(structured) > MaxAnswerBytes {
+		if len(structured) > maxBytes {
 			return nil, ErrAnswerTooLarge
 		}
 		if t := bytes.TrimSpace(structured); len(t) == 0 || string(t) == "null" {
@@ -91,11 +95,11 @@ func (v *AnswerValidator) Decode(decode string, outputSchema []byte, content, st
 		}
 		raw = structured
 	} else {
-		text, err := singleText(content)
+		text, err := singleText(content, maxBytes)
 		if err != nil {
 			return nil, err
 		}
-		if len(text) > MaxAnswerBytes {
+		if len(text) > maxBytes {
 			return nil, ErrAnswerTooLarge
 		}
 		raw = []byte(text)
@@ -163,8 +167,8 @@ func findBadNumber(v any, loc []string) ([]string, bool) {
 }
 
 // singleText returns the text of a content array that holds exactly one text block.
-func singleText(content json.RawMessage) (string, error) {
-	if len(content) > maxEscapedFactor*MaxAnswerBytes+1024 {
+func singleText(content json.RawMessage, maxBytes int) (string, error) {
+	if len(content) > maxEscapedFactor*maxBytes+1024 {
 		return "", ErrAnswerTooLarge
 	}
 	var blocks []struct {

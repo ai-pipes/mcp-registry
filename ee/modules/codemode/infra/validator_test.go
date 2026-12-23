@@ -35,7 +35,7 @@ func wantViolation(t *testing.T, err error, ptr, expected string) {
 
 func TestDecodeStructured(t *testing.T) {
 	v := NewAnswerValidator()
-	out, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":1,"state":"open","extra":true}]`))
+	out, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":1,"state":"open","extra":true}]`), MaxAnswerBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,30 +43,30 @@ func TestDecodeStructured(t *testing.T) {
 		t.Fatalf("extra field lost: %s", out)
 	}
 	for _, s := range []json.RawMessage{nil, json.RawMessage(`null`), json.RawMessage(` `)} {
-		_, err = v.Decode("structured", []byte(itemsSchema), textContent(`[]`), s)
+		_, err = v.Decode("structured", []byte(itemsSchema), textContent(`[]`), s, MaxAnswerBytes)
 		wantViolation(t, err, "", "structuredContent")
 	}
 }
 
 func TestDecodeJSONText(t *testing.T) {
 	v := NewAnswerValidator()
-	if _, err := v.Decode("json-text", []byte(itemsSchema), textContent(`[{"id":1,"state":"open"}]`), nil); err != nil {
+	if _, err := v.Decode("json-text", []byte(itemsSchema), textContent(`[{"id":1,"state":"open"}]`), nil, MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 	two := json.RawMessage(`[{"type":"text","text":"[]"},{"type":"text","text":"[]"}]`)
 	image := json.RawMessage(`[{"type":"image","data":"x","mimeType":"image/png"}]`)
 	for _, c := range []json.RawMessage{nil, json.RawMessage(`[]`), two, image, json.RawMessage(`{}`)} {
-		_, err := v.Decode("json-text", []byte(itemsSchema), c, nil)
+		_, err := v.Decode("json-text", []byte(itemsSchema), c, nil, MaxAnswerBytes)
 		var vi Violation
 		if !errors.As(err, &vi) {
 			t.Fatalf("content %s: want a Violation, got %v", c, err)
 		}
 	}
-	_, err := v.Decode("json-text", []byte(itemsSchema), textContent(`[1,2`), nil)
+	_, err := v.Decode("json-text", []byte(itemsSchema), textContent(`[1,2`), nil, MaxAnswerBytes)
 	wantViolation(t, err, "", "JSON")
-	_, err = v.Decode("json-text", []byte(itemsSchema), textContent(`[] []`), nil)
+	_, err = v.Decode("json-text", []byte(itemsSchema), textContent(`[] []`), nil, MaxAnswerBytes)
 	wantViolation(t, err, "", "JSON")
-	if _, err := v.Decode("other", []byte(itemsSchema), nil, nil); err == nil {
+	if _, err := v.Decode("other", []byte(itemsSchema), nil, nil, MaxAnswerBytes); err == nil {
 		t.Fatal("unknown decode passed")
 	}
 }
@@ -83,7 +83,7 @@ func TestDecodeViolations(t *testing.T) {
 	}
 	for _, c := range cases {
 		// json-text, so that a null answer is a value and not an absent structuredContent.
-		_, err := v.Decode("json-text", []byte(itemsSchema), textContent(c.answer), nil)
+		_, err := v.Decode("json-text", []byte(itemsSchema), textContent(c.answer), nil, MaxAnswerBytes)
 		wantViolation(t, err, c.ptr, c.expected)
 		for _, secret := range []string{"secret-id", "hunter2"} {
 			if strings.Contains(err.Error(), secret) {
@@ -95,14 +95,14 @@ func TestDecodeViolations(t *testing.T) {
 
 func TestDecodeNullable(t *testing.T) {
 	v := NewAnswerValidator()
-	if _, err := v.Decode("json-text", []byte(`{"type":["array","null"]}`), textContent(`null`), nil); err != nil {
+	if _, err := v.Decode("json-text", []byte(`{"type":["array","null"]}`), textContent(`null`), nil, MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDecodeKeepsBigIntegers(t *testing.T) {
 	v := NewAnswerValidator()
-	out, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":9007199254740993,"state":"open"}]`))
+	out, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":9007199254740993,"state":"open"}]`), MaxAnswerBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,14 +113,14 @@ func TestDecodeKeepsBigIntegers(t *testing.T) {
 
 func TestDecodeIgnoresPatternAndFormat(t *testing.T) {
 	v := NewAnswerValidator()
-	if _, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":1,"state":"open","tag":"NOT lower"}]`)); err != nil {
+	if _, err := v.Decode("structured", []byte(itemsSchema), nil, json.RawMessage(`[{"id":1,"state":"open","tag":"NOT lower"}]`), MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 	// A property named "pattern" is data, not the keyword: it still validates.
 	s := `{"type":"object","required":["pattern"],"properties":{"pattern":{"type":"string"}}}`
-	_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{}`))
+	_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{}`), MaxAnswerBytes)
 	wantViolation(t, err, "/pattern", "required")
-	_, err = v.Decode("structured", []byte(s), nil, json.RawMessage(`{"pattern":1}`))
+	_, err = v.Decode("structured", []byte(s), nil, json.RawMessage(`{"pattern":1}`), MaxAnswerBytes)
 	wantViolation(t, err, "/pattern", "string")
 }
 
@@ -128,21 +128,43 @@ func TestDecodeTooLarge(t *testing.T) {
 	v := NewAnswerValidator()
 	s := []byte(`{"type":"string"}`)
 	pad := func(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }
-	if _, err := v.Decode("structured", s, nil, json.RawMessage(pad(MaxAnswerBytes))); err != nil {
+	if _, err := v.Decode("structured", s, nil, json.RawMessage(pad(MaxAnswerBytes)), MaxAnswerBytes); err != nil {
 		t.Fatalf("exactly the limit: %v", err)
 	}
-	_, err := v.Decode("structured", s, nil, json.RawMessage(pad(MaxAnswerBytes+1)))
+	_, err := v.Decode("structured", s, nil, json.RawMessage(pad(MaxAnswerBytes+1)), MaxAnswerBytes)
 	var vi Violation
 	if !errors.Is(err, ErrAnswerTooLarge) || errors.As(err, &vi) {
 		t.Fatalf("structured: %v", err)
 	}
-	_, err = v.Decode("json-text", s, textContent(pad(MaxAnswerBytes+1)), nil)
+	_, err = v.Decode("json-text", s, textContent(pad(MaxAnswerBytes+1)), nil, MaxAnswerBytes)
 	if !errors.Is(err, ErrAnswerTooLarge) || errors.As(err, &vi) {
 		t.Fatalf("json-text: %v", err)
 	}
-	_, err = v.Decode("json-text", s, json.RawMessage(strings.Repeat(" ", 7*MaxAnswerBytes)), nil)
+	_, err = v.Decode("json-text", s, json.RawMessage(strings.Repeat(" ", 7*MaxAnswerBytes)), nil, MaxAnswerBytes)
 	if !errors.Is(err, ErrAnswerTooLarge) {
 		t.Fatalf("huge content: %v", err)
+	}
+}
+
+// The run's answerBytes bounds the answer; past the ceiling, or unset, the ceiling does.
+func TestDecodeTooLargeForTheRunsAnswerBytes(t *testing.T) {
+	v := NewAnswerValidator()
+	s := []byte(`{"type":"string"}`)
+	pad := func(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }
+	const lowered = 64 << 10
+	if _, err := v.Decode("structured", s, nil, json.RawMessage(pad(lowered)), lowered); err != nil {
+		t.Fatalf("exactly the lowered limit: %v", err)
+	}
+	if _, err := v.Decode("structured", s, nil, json.RawMessage(pad(lowered+1)), lowered); !errors.Is(err, ErrAnswerTooLarge) {
+		t.Fatalf("structured over the lowered limit: %v", err)
+	}
+	if _, err := v.Decode("json-text", s, textContent(pad(lowered+1)), nil, lowered); !errors.Is(err, ErrAnswerTooLarge) {
+		t.Fatalf("json-text over the lowered limit: %v", err)
+	}
+	for _, limit := range []int{0, MaxAnswerBytes + 1} {
+		if _, err := v.Decode("structured", s, nil, json.RawMessage(pad(MaxAnswerBytes+1)), limit); !errors.Is(err, ErrAnswerTooLarge) {
+			t.Fatalf("limit %d let more than the ceiling through: %v", limit, err)
+		}
 	}
 }
 
@@ -155,7 +177,7 @@ func TestDecodeUnusableSchema(t *testing.T) {
 		`{"type":"string","minLength":"x"}`,
 		`{"allOf":[{"type":"string"}]}`, // outside the supported subset
 	} {
-		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`))
+		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`), MaxAnswerBytes)
 		var vi Violation
 		if err == nil || errors.As(err, &vi) {
 			t.Fatalf("schema %q: want an error that is not a Violation, got %v", s, err)
@@ -168,7 +190,7 @@ func TestSchemaCache(t *testing.T) {
 	a := []byte(`{"type":"string"}`)
 	b := []byte(`{ "type" : "string" }`)
 	for _, s := range [][]byte{a, b} {
-		if _, err := v.Decode("structured", s, nil, json.RawMessage(`"x"`)); err != nil {
+		if _, err := v.Decode("structured", s, nil, json.RawMessage(`"x"`), MaxAnswerBytes); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -177,7 +199,7 @@ func TestSchemaCache(t *testing.T) {
 	}
 	for i := 0; i < maxCachedSchemas+50; i++ {
 		s := fmt.Sprintf(`{"type":"string","maxLength":%d}`, i+1)
-		if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`)); err != nil {
+		if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`), MaxAnswerBytes); err != nil {
 			t.Fatal(err)
 		}
 		if len(v.schemas) > maxCachedSchemas {
@@ -195,7 +217,7 @@ func TestDecodeConcurrent(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
 				s := fmt.Sprintf(`{"type":"string","maxLength":%d}`, 10+j%7)
-				if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`)); err != nil {
+				if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`"x"`), MaxAnswerBytes); err != nil {
 					t.Error(err)
 					return
 				}
@@ -220,7 +242,7 @@ func BenchmarkDecode2MiB(b *testing.B) {
 	b.SetBytes(int64(len(answer)))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := v.Decode("structured", []byte(itemsSchema), nil, answer); err != nil {
+		if _, err := v.Decode("structured", []byte(itemsSchema), nil, answer, MaxAnswerBytes); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -233,14 +255,14 @@ func TestDecodeRefusesHugeNumbers(t *testing.T) {
 		"1e999999999", "1e401", "1e-401", "1E+0000000000000401", "1e400", "-1e309",
 		strings.Repeat("9", 65), "0." + strings.Repeat("1", 65), "1" + strings.Repeat("0", 65) + ".5",
 	} {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`), MaxAnswerBytes)
 		wantViolation(t, err, "/n", "number within range")
 	}
 	for _, n := range []string{"1e308", "1e-400", "0.000", strings.Repeat("9", 64), "0e999", "12345.678e10", "-0"} {
 		if n == "0e999" {
 			continue // exponent 999 is out of bounds by design
 		}
-		if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`)); err != nil {
+		if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"n":`+n+`}`), MaxAnswerBytes); err != nil {
 			t.Fatalf("%s: %v", n, err)
 		}
 	}
@@ -255,7 +277,7 @@ func TestDecodeManyLargeExponentsFinishes(t *testing.T) {
 		sb.WriteString("1e999999,")
 	}
 	sb.WriteString("1]")
-	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()), MaxAnswerBytes)
 	wantViolation(t, err, "/0", "number within range")
 }
 
@@ -275,7 +297,7 @@ func TestDecodeRefusesWhatIsNotChecked(t *testing.T) {
 		"$id":           `{"type":"object","properties":{"x":{"$id":"http://o.example/","$defs":{"a":{"type":"integer"}},"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"string"}}}`,
 		"draft-07":      `{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}`,
 	} {
-		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"x":1}`))
+		_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"x":1}`), MaxAnswerBytes)
 		var vi Violation
 		if err == nil || errors.As(err, &vi) {
 			t.Fatalf("%s: want a schema error, got %v", name, err)
@@ -287,12 +309,12 @@ func TestDecodeRefsKeepWorking(t *testing.T) {
 	v := NewAnswerValidator()
 	s := []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"t","type":"object",
 	  "properties":{"a":{"$ref":"#/$defs/n"}},"$defs":{"n":{"type":"integer","minimum":1,"format":"x","pattern":"("}}}`)
-	if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":2}`)); err != nil {
+	if _, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":2}`), MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
-	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":0}`))
+	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"a":0}`), MaxAnswerBytes)
 	wantViolation(t, err, "/a", "minimum")
-	_, err = v.Decode("structured", s, nil, json.RawMessage(`{"a":"x"}`))
+	_, err = v.Decode("structured", s, nil, json.RawMessage(`{"a":"x"}`), MaxAnswerBytes)
 	wantViolation(t, err, "/a", "integer")
 }
 
@@ -300,7 +322,7 @@ func TestViolationIsDeterministic(t *testing.T) {
 	v := NewAnswerValidator()
 	s := []byte(`{"type":"object","properties":{"d":{"type":"string"},"b":{"type":"string"},"a":{"type":"string"},"c":{"type":"string"}}}`)
 	for i := 0; i < 200; i++ {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"d":1,"c":1,"b":1,"a":1}`))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(`{"d":1,"c":1,"b":1,"a":1}`), MaxAnswerBytes)
 		wantViolation(t, err, "/a", "string")
 	}
 }
@@ -309,7 +331,7 @@ func TestViolationPointerIsClipped(t *testing.T) {
 	v := NewAnswerValidator()
 	name := strings.Repeat("é", 2000)
 	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
-	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"`+name+`":1}`))
+	_, err := v.Decode("structured", s, nil, json.RawMessage(`{"`+name+`":1}`), MaxAnswerBytes)
 	var vi Violation
 	if !errors.As(err, &vi) || len(vi.Pointer) > 1024 || !utf8.ValidString(vi.Pointer) {
 		t.Fatalf("pointer not clipped: %d %v", len(vi.Pointer), err)
@@ -318,7 +340,7 @@ func TestViolationPointerIsClipped(t *testing.T) {
 
 func TestUnusableSchemaBeatsMissingStructured(t *testing.T) {
 	v := NewAnswerValidator()
-	_, err := v.Decode("structured", []byte(`{"contains":{}}`), nil, nil)
+	_, err := v.Decode("structured", []byte(`{"contains":{}}`), nil, nil, MaxAnswerBytes)
 	var vi Violation
 	if err == nil || errors.As(err, &vi) {
 		t.Fatalf("want a schema error, got %v", err)
@@ -330,7 +352,7 @@ func TestDecodeProbes(t *testing.T) {
 	v := NewAnswerValidator()
 	schemaErr := func(name, schema, answer string) {
 		t.Helper()
-		_, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer))
+		_, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer), MaxAnswerBytes)
 		var vi Violation
 		if err == nil || errors.As(err, &vi) {
 			t.Errorf("%s: want a schema error, got %v", name, err)
@@ -338,7 +360,7 @@ func TestDecodeProbes(t *testing.T) {
 	}
 	passes := func(name, schema, answer string) {
 		t.Helper()
-		if _, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer)); err != nil {
+		if _, err := v.Decode("structured", []byte(schema), nil, json.RawMessage(answer), MaxAnswerBytes); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -374,7 +396,7 @@ func TestDoublingRefsUnderClosedAdditionalProperties(t *testing.T) {
 	}
 	defs = append(defs, `"d40":{"type":"string"}`)
 	s := `{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":{"$ref":"#/$defs/d0"},"$defs":{` + strings.Join(defs, ",") + `}}`
-	if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"a":"x","b":1}`)); err != nil {
+	if _, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`{"a":"x","b":1}`), MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -383,11 +405,11 @@ func TestNumberBoundsByMagnitude(t *testing.T) {
 	v := NewAnswerValidator()
 	s := []byte(`{"type":"number"}`)
 	for _, n := range []string{"0." + strings.Repeat("0", 2<<20-100) + "1", "-0." + strings.Repeat("0", 500) + "1", "1" + strings.Repeat("0", 70), "0.0001e-398", "123e398"} {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(n))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(n), MaxAnswerBytes)
 		wantViolation(t, err, "", "number within range")
 	}
 	for _, n := range []string{"0." + strings.Repeat("0", 300) + "1", "0.00", "-0.0e5", "1e400"} {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(n))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(n), MaxAnswerBytes)
 		if n == "1e400" {
 			wantViolation(t, err, "", "number within range") // float64 overflow
 			continue
@@ -400,7 +422,7 @@ func TestNumberBoundsByMagnitude(t *testing.T) {
 
 func TestUniqueItemsIsNotValidated(t *testing.T) {
 	v := NewAnswerValidator()
-	if _, err := v.Decode("structured", []byte(`{"type":"array","uniqueItems":true}`), nil, json.RawMessage(`[1,1]`)); err != nil {
+	if _, err := v.Decode("structured", []byte(`{"type":"array","uniqueItems":true}`), nil, json.RawMessage(`[1,1]`), MaxAnswerBytes); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -418,7 +440,7 @@ func TestViolationManyLeavesLongKeys(t *testing.T) {
 	}
 	sb.WriteByte('}')
 	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
-	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+	_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()), MaxAnswerBytes)
 	var vi Violation
 	if !errors.As(err, &vi) || vi.Expected != "string" || len(vi.Pointer) > 1024 || !strings.HasPrefix(vi.Pointer, "/kkk") {
 		t.Fatalf("got %+v %v", vi, err)
@@ -428,7 +450,7 @@ func TestViolationManyLeavesLongKeys(t *testing.T) {
 func TestHugeMinimumIsRefusedAtImport(t *testing.T) {
 	v := NewAnswerValidator()
 	s := `{"type":"integer","minimum":` + strings.Repeat("9", 250_000) + `}`
-	_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`1`))
+	_, err := v.Decode("structured", []byte(s), nil, json.RawMessage(`1`), MaxAnswerBytes)
 	var vi Violation
 	if err == nil || errors.As(err, &vi) {
 		t.Fatalf("want a schema error, got %v", err)
@@ -449,7 +471,7 @@ func TestViolationDeterministicOverManyLeaves(t *testing.T) {
 	s := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
 	seen := map[Violation]bool{}
 	for i := 0; i < 50; i++ {
-		_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()))
+		_, err := v.Decode("structured", s, nil, json.RawMessage(sb.String()), MaxAnswerBytes)
 		var vi Violation
 		if !errors.As(err, &vi) {
 			t.Fatal(err)

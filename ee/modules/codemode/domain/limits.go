@@ -164,21 +164,6 @@ func (l Limits) RunCap() int {
 	return *l.RunsPerPerson
 }
 
-// The limits of design section 9 as they were before they became settings. They go once every
-// reader takes a Limits snapshot instead.
-const (
-	MaxScriptBytes    = 64 << 10
-	RunTimeout        = 120 * time.Second
-	MaxCalls          = 200
-	MaxResultBytes    = 24_000
-	MaxAnswerBytes    = 2 << 20
-	MaxRunsInProgress = 2
-	RunSlotWindow     = RunTimeout + 10*time.Second
-	CPUMs             = 10_000
-	MemoryBytes       = 64 << 20
-	IdleMs            = 130_000
-)
-
 const (
 	// MaxMessage bounds the message of a ScriptError, in code points.
 	MaxMessage = 2000

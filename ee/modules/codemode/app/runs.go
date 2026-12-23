@@ -16,7 +16,9 @@ func ListRuns(ctx context.Context, d Deps, p Principal, q ListRunsQuery) ([]RunR
 }
 
 // PruneRuns deletes the runs started more than retentionDays plain 24-hour days ago, and the run
-// slots older than domain.RunSlotWindow (a dead replica's); it is how many runs it deleted.
+// slots older than the current limits' slot window (a dead replica's); it is how many runs it
+// deleted.
 func PruneRuns(ctx context.Context, d Deps, retentionDays int) (int64, error) {
-	return d.Runs.Prune(ctx, d.Clock.Now().Add(-time.Duration(retentionDays)*24*time.Hour))
+	window := d.Settings.Limits(ctx).SlotWindow()
+	return d.Runs.Prune(ctx, d.Clock.Now().Add(-time.Duration(retentionDays)*24*time.Hour), window)
 }
