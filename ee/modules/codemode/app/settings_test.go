@@ -25,9 +25,23 @@ type fakeSettingsStore struct {
 	errSave error
 	by      []string
 	audit   []kernel.AuditEntry
+	// gate, when set, stalls each Load after it signals entered, until gate closes or the read's
+	// context ends.
+	gate, entered chan struct{}
 }
 
-func (s *fakeSettingsStore) Load(context.Context) (domain.Limits, bool, error) {
+func (s *fakeSettingsStore) Load(ctx context.Context) (domain.Limits, bool, error) {
+	s.mu.Lock()
+	gate, entered := s.gate, s.entered
+	s.mu.Unlock()
+	if gate != nil {
+		entered <- struct{}{}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return domain.Limits{}, false, ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loads++
@@ -183,6 +197,109 @@ func TestSettingsReadFailureWithNoGoodValueIsTheDefaults(t *testing.T) {
 	zero := &Settings{store: store, clock: clock, logger: slog.New(slog.DiscardHandler)}
 	if got := zero.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
 		t.Fatalf("zero cache: limits = %+v", got)
+	}
+}
+
+// stall makes the next Loads wait for the returned release.
+func (s *fakeSettingsStore) stall() (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gate, s.entered = make(chan struct{}), make(chan struct{}, 8)
+	gate := s.gate
+	return func() { close(gate) }
+}
+
+// within runs f and fails the test when it takes longer than d.
+func within(t *testing.T, d time.Duration, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("%s took longer than %v", what, d)
+	}
+}
+
+// One caller refreshes; a stalled store does not hold up a second caller, who gets the last good
+// value at once.
+func TestAStalledReadDoesNotBlockOtherCallers(t *testing.T) {
+	store := &fakeSettingsStore{}
+	store.put(limitsWith(func(l *domain.Limits) { l.MaxCalls = 7 }))
+	clock := &stepClock{t: now}
+	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	s.Limits(context.Background())
+	clock.add(SettingsTTL)
+	release := store.stall()
+	first := make(chan domain.Limits, 1)
+	go func() { first <- s.Limits(context.Background()) }()
+	<-store.entered
+	within(t, time.Second, "a second caller during a stalled read", func() {
+		if got := s.Limits(context.Background()); got.MaxCalls != 7 {
+			t.Errorf("second caller: maxCalls %d, want the last good 7", got.MaxCalls)
+		}
+	})
+	release()
+	if got := <-first; got.MaxCalls != 7 {
+		t.Fatalf("refreshing caller: maxCalls %d", got.MaxCalls)
+	}
+}
+
+// Before any good read, a second caller during the first read gets the defaults, not a wait.
+func TestAStalledFirstReadGivesOtherCallersTheDefaults(t *testing.T) {
+	store := &fakeSettingsStore{}
+	s := NewSettings(store, &stepClock{t: now}, slog.New(slog.DiscardHandler))
+	release := store.stall()
+	defer release()
+	go s.Limits(context.Background())
+	<-store.entered
+	within(t, time.Second, "a second caller during the first read", func() {
+		if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
+			t.Errorf("second caller: %+v, want the defaults", got)
+		}
+	})
+}
+
+// The read is bounded by the caller's context: a caller that leaves does not wait out the store,
+// and its cancelled read is not counted as a read (the next caller reads again).
+func TestTheReadEndsWithTheCallersContext(t *testing.T) {
+	store := &fakeSettingsStore{}
+	store.put(limitsWith(func(l *domain.Limits) { l.MaxCalls = 7 }))
+	clock := &stepClock{t: now}
+	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	s.Limits(context.Background())
+	clock.add(SettingsTTL)
+	release := store.stall()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-store.entered; cancel() }()
+	within(t, time.Second, "a read whose caller left", func() {
+		if got := s.Limits(ctx); got.MaxCalls != 7 {
+			t.Errorf("maxCalls %d, want the last good 7", got.MaxCalls)
+		}
+	})
+	release()
+	store.put(limitsWith(func(l *domain.Limits) { l.MaxCalls = 9 }))
+	if got := s.Limits(context.Background()); got.MaxCalls != 9 {
+		t.Fatalf("the next caller: maxCalls %d, want a fresh read (9)", got.MaxCalls)
+	}
+}
+
+// An update made while a read is in flight is not overwritten by that read's older value.
+func TestAnUpdateDuringAReadWins(t *testing.T) {
+	f, store := settingsFixture()
+	clock := &stepClock{t: now}
+	f.d.Settings = NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	f.d.Settings.Limits(context.Background())
+	clock.add(SettingsTTL)
+	release := store.stall()
+	done := make(chan struct{})
+	go func() { f.d.Settings.Limits(context.Background()); close(done) }()
+	<-store.entered
+	f.d.Settings.set(limitsWith(func(l *domain.Limits) { l.MaxCalls = 5 }))
+	release()
+	<-done
+	if got := f.d.Settings.Limits(context.Background()); got.MaxCalls != 5 {
+		t.Fatalf("maxCalls %d, want the update's 5", got.MaxCalls)
 	}
 }
 

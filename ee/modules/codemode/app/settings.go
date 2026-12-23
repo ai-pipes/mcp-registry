@@ -19,7 +19,8 @@ import (
 // made on another replica takes effect here within it.
 const SettingsTTL = 30 * time.Second
 
-// readBound bounds one read of the limits, so a stalled database delays a run by at most this.
+// readBound bounds one read of the limits, so a stalled database delays the caller that reads by
+// at most this (the others get the last good value meanwhile).
 const readBound = 5 * time.Second
 
 // SettingsStore keeps the administrator's limits (ee_codemode.settings, one row).
@@ -41,16 +42,21 @@ var ErrSettingsNotWired = errors.New("codemode: the settings are not wired")
 // that fails keeps the last good value and is logged: it never fails a run. Before any good read,
 // a failure is domain.DefaultLimits(), never a zero Limits (which would mean maxCalls 0 and no run
 // timeout). A nil *Settings is a wiring error: Limits panics.
+//
+// One caller at a time reads the store, outside the lock; the others meanwhile get the last good
+// value (the defaults before any), so a stalled database holds up only the caller that reads.
 type Settings struct {
 	store  SettingsStore
 	clock  kernel.Clock
 	logger *slog.Logger
 
-	mu     sync.Mutex
-	cur    domain.Limits
-	good   bool // cur was read from the store (or set by an update)
-	readAt time.Time
-	read   bool
+	mu         sync.Mutex
+	cur        domain.Limits
+	good       bool // cur was read from the store (or set by an update)
+	readAt     time.Time
+	read       bool
+	refreshing bool   // a caller is reading the store
+	gen        uint64 // counts set: a read that started before an update does not replace it
 }
 
 // NewSettings is the cache over store.
@@ -59,31 +65,48 @@ func NewSettings(store SettingsStore, clock kernel.Clock, logger *slog.Logger) *
 }
 
 // Limits is the current limits: the cached value while it is younger than SettingsTTL, else read
-// again. A run takes it once, at its start.
+// again, within readBound and the caller's ctx. A run takes it once, at its start.
 func (s *Settings) Limits(ctx context.Context) domain.Limits {
 	if s == nil {
 		panic(ErrSettingsNotWired)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.clock.Now()
-	if s.read && now.Sub(s.readAt) < SettingsTTL {
-		return s.lastGood()
+	if s.refreshing || (s.read && now.Sub(s.readAt) < SettingsTTL) {
+		l := s.lastGood()
+		s.mu.Unlock()
+		return l
 	}
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readBound)
-	defer cancel()
+	s.refreshing = true
+	gen := s.gen
+	s.mu.Unlock()
+
+	rctx, cancel := context.WithTimeout(ctx, readBound)
 	l, ok, err := s.store.Load(rctx)
-	// A failed read is tried again after the TTL too: a database that is down is not asked once
-	// per run.
-	s.read, s.readAt = true, now
+	cancel()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshing = false
 	if err != nil {
+		if ctx.Err() != nil {
+			// The caller left: not a failed read; the next caller reads again.
+			return s.lastGood()
+		}
+		// A failed read is tried again after the TTL too: a database that is down is not asked
+		// once per run.
+		s.read, s.readAt = true, now
 		s.logger.Error("codemode: settings not read; the last good limits apply", "err", kernel.ErrorLabel(err))
 		return s.lastGood()
+	}
+	if gen != s.gen {
+		// An update on this replica came while the store was read: it is newer.
+		return s.cur
 	}
 	if !ok {
 		l = domain.DefaultLimits()
 	}
-	s.cur, s.good = l, true
+	s.cur, s.good, s.read, s.readAt = l, true, true, now
 	return s.cur
 }
 
@@ -114,6 +137,7 @@ func (s *Settings) set(l domain.Limits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cur, s.good, s.readAt, s.read = l, true, s.clock.Now(), true
+	s.gen++
 }
 
 // SettingsView is the settings as the admin page shows them: the limits, their defaults and the
