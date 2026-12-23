@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - **Access rules of single tools.** An administrator narrows tools of a server to groups and people. To anyone else, administrators excepted, the tool is missing: in the catalog, the tool counts, `search_tools`, `describe_tool`, `call_tool`, input rounds and tasks. A rule never opens a server and belongs to the tool's name: a tool the upstream renames has no rule. Without rules nothing changes. See CONFIGURATION.md, "Adding upstream servers". Audited as `tool.access`.
 - **Editing many tools at once.** The tool list of a server has a search, filters (with their own access, hidden, claimed read-only, claimed destructive, without either claim) and a selection to restrict, hide or show; badges show what the server claims about a tool.
 - **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
+- Documentation: how to connect an MCP server that speaks only stdio (CONFIGURATION.md, "Connecting a stdio server"), with two Compose examples: Grafana's server in its own HTTP mode, and a bridge in front of a stdio program. The gateway itself does not change: it still starts no programs.
 
 ## [3.0.1] - 2026-12-19
 

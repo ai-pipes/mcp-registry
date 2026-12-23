@@ -186,3 +186,138 @@ docker compose exec -T -e UPSTREAM_KEY app mcp-registry create-server --json /de
 ```
 
 The app's filesystem is read-only, so the file arrives on stdin; `-e UPSTREAM_KEY` hands your shell's value of the variable to the command (and only to it).
+
+## Connecting a stdio server
+
+Many MCP servers are programs without an address. The client on a laptop starts such a program (`npx ...`, `uvx ...`) and talks to it through standard input and output: this is **stdio**. For example, your company database has no MCP address of its own: someone has to run a small program that holds the database password and turns an agent's request into a query.
+
+The gateway does not start programs. It serves many people, so it needs a server that is already running at a URL it can reach. You run the program in a container next to the gateway, and the gateway treats it as any other server.
+
+A server that works with one person's own files or browser belongs on that person's laptop. Leave it there, in the settings of their MCP client.
+
+The examples below extend the [quick start](README.md#quick-start). Save its `quickstart.compose.yml` and the example in one directory. Pass both files, and the same variables, to every later `docker compose` command too: an `up` without the second file takes the gateway off the server's network. With `docker-compose.yml` from this repository, replace the first file name.
+
+### First choice: the server's own HTTP mode
+
+Many stdio servers can also speak HTTP. Look in the server's documentation for "Streamable HTTP" (the older "SSE" transport does not work with the gateway). Grafana's official server can. Save this as `grafana.compose.yml`, with the address of your Grafana:
+
+```yaml
+services:
+  app:
+    networks: [default, grafana-mcp]
+
+  grafana-mcp:
+    image: grafana/mcp-grafana:2.10.0@sha256:9386f8f1779b6bdbe25e50b54754348bbea39f1e37894f4e1601c18e2cef983d
+    command: ['-t', 'streamable-http', '--allowed-hosts', 'grafana-mcp:8000', '--disable-write']
+    environment:
+      GRAFANA_URL: https://grafana.example.com
+      # A Grafana service account token; the Viewer role is enough for reading.
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: ${GRAFANA_TOKEN:?}
+      # The key the gateway must present to this server.
+      MCP_GRAFANA_SERVER_TOKEN: ${GRAFANA_MCP_KEY:?}
+      # The server reports anonymous usage counts to Grafana Labs unless this is set.
+      GRAFANA_USAGE_STATS: disabled
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    networks: [grafana-mcp]
+
+networks:
+  grafana-mcp:
+```
+
+`--allowed-hosts` is the name and port the gateway uses in the URL. Without it the server answers `403`. `--disable-write` leaves out the tools that change Grafana.
+
+```sh
+export GRAFANA_TOKEN=<service account token>
+export GRAFANA_MCP_KEY=$(openssl rand -hex 32)   # keep it: the gateway needs the same value
+docker compose -f quickstart.compose.yml -f grafana.compose.yml up -d
+```
+
+Then add the server in the gateway:
+
+| Field             | Value                               |
+| ----------------- | ----------------------------------- |
+| URL               | `http://grafana-mcp:8000/mcp`       |
+| Auth mode         | `shared_secret`                     |
+| Header / template | `Authorization` / `Bearer {secret}` |
+| Secret            | the value of `GRAFANA_MCP_KEY`      |
+
+**A personal key for each person.** This server also accepts a Grafana token with each request. Remove `GRAFANA_SERVICE_ACCOUNT_TOKEN` and `MCP_GRAFANA_SERVER_TOKEN`, add `'--require-user-credentials'` to `command`, and choose auth mode `pat_user` with header `X-Grafana-Service-Account-Token` and template `{secret}`. Each person then stores their own token in **Connections**, and Grafana applies that token's rights. In this mode the server asks for no key of the gateway's, so its private network is the only thing that keeps others out.
+
+### Otherwise: a bridge beside the program
+
+If the program speaks only stdio, put a bridge in the same container. The bridge listens on HTTP and passes each message to the program. This example uses [supergateway](https://github.com/supercorp-ai/supergateway), a third-party open-source bridge, and the reference filesystem server, which lets agents read a folder of company documents. Save it as `handbook.compose.yml` and put the documents in `./handbook`, readable by every user:
+
+```yaml
+services:
+  app:
+    networks: [default, handbook-mcp]
+
+  handbook-mcp:
+    build:
+      dockerfile_inline: |
+        FROM supercorp/supergateway:4.5.0@sha256:ad72be5e9fa6e12ca2b332cd63f4334a78374b95b7efc7229ff243d33b0b707f
+        RUN npm install -g --ignore-scripts @modelcontextprotocol/server-filesystem@2.5.0
+        COPY <<EOF /etc/supergateway.json
+        {
+          "port": 8000,
+          "logLevel": "none",
+          "mcpServers": {
+            "handbook": {
+              "command": "mcp-server-filesystem",
+              "args": ["/handbook"],
+              "outputTransport": "streamableHttp",
+              "path": "/",
+              "processSharing": "all"
+            }
+          }
+        }
+        EOF
+    command: ['--config', '/etc/supergateway.json']
+    environment:
+      # The key the gateway must present to the bridge.
+      SUPERGATEWAY_API_KEY: ${HANDBOOK_MCP_KEY:?}
+    volumes:
+      - ./handbook:/handbook:ro
+    user: '1000:1000'
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 100
+    networks: [handbook-mcp]
+
+networks:
+  handbook-mcp:
+    internal: true
+```
+
+```sh
+export HANDBOOK_MCP_KEY=$(openssl rand -hex 32)   # keep it: the gateway needs the same value
+docker compose -f quickstart.compose.yml -f handbook.compose.yml up -d --build
+```
+
+Add it with the URL `http://handbook-mcp:8000/mcp`, auth mode `shared_secret`, header `Authorization`, template `Bearer {secret}` and the value of `HANDBOOK_MCP_KEY` as the secret.
+
+To run another program, change the package, `command` and `args`, and drop the volume if it needs no files. Give the program its own key as one more variable under `environment`. Also check these settings:
+
+- `"logLevel": "none"` keeps call arguments out of the container's log. The bridge's default level may write them there.
+- `"processSharing": "all"` runs one process for everyone. It suits lookups and servers with one service account. Do not use it for a program that remembers its user, such as a browser. Without this line the bridge starts a new process for each request, which is slower and needs more memory.
+- `internal: true` cuts the container off from the internet. Remove it if the program has to reach another service.
+- A program that writes temporary files needs `tmpfs: [/tmp]`.
+
+### Limits and warnings
+
+- **One shared key.** Everyone who may use the server acts with the one account the program was given. The gateway's call log still shows who called what. Personal keys work only if the program itself accepts them over HTTP, as Grafana's does.
+- **Only the gateway may reach the bridge.** Without `SUPERGATEWAY_API_KEY` this bridge lets in anyone who can reach its port. Set the key, publish no `ports`, and give each server a network that holds only the gateway and that server.
+- **One container for each server.** Programs in one container can read each other's secrets, and the bridge's key.
+- **Pin versions.** Install a fixed version when the image is built and pin images by digest. Never use `latest`, and never start with a bare `npx` or `uvx`: they can download a new, unreviewed version at any start. A package's own dependencies are resolved at each build, so keep the image you tested.
+- **Compose does not filter outgoing traffic.** On a network without `internal: true` a program can send data to any address. Limit that with your firewall or a proxy, and give the program a key with the fewest rights that work.
+- **`UPSTREAM_DENY_PRIVATE=true` blocks these servers.** A container on a private network has a private address, and the setting has no exceptions.

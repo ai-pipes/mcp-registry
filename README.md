@@ -57,7 +57,7 @@ Search returns an empty list when nothing is relevant enough, rather than paddin
 
 Not a fit (yet):
 
-- Upstream servers that speak only stdio: the gateway reaches upstreams over Streamable HTTP.
+- Starting stdio servers for you: the gateway reaches upstreams over Streamable HTTP. You can run such a server yourself and give it a URL, see [Connecting a stdio server](CONFIGURATION.md#connecting-a-stdio-server).
 - Several organisations on one install: there is no multi-tenancy.
 - A hosted service: you run it on your own machine or cluster.
 
