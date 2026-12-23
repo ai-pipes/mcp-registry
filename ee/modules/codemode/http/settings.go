@@ -21,7 +21,7 @@ import (
 // settingsPath is the code mode limits (design 9 and 11).
 const settingsPath = "/api/codemode/settings"
 
-// codeInvalidLimits is the 400 of a PUT whose limits are refused, with every field's issue.
+// codeInvalidLimits is the 422 of a PUT whose limits are refused, with every field's issue.
 const codeInvalidLimits = "invalid_limits"
 
 // limitsJSON is Limits as the admin API writes it; runsPerPerson null is the cap off.
@@ -85,7 +85,7 @@ type fieldJSON struct {
 	Reason string `json:"reason"`
 }
 
-// limitsErrorJSON is the 400 of refused limits: every field's issue.
+// limitsErrorJSON is the 422 of refused limits: every field's issue.
 type limitsErrorJSON struct {
 	Error struct {
 		// Kind is the error's code (a field named Code would read as a secret to the archtest).
@@ -104,7 +104,8 @@ func writeLimitsError(w http.ResponseWriter, fields []fieldJSON) {
 	body.Error.Kind = codeInvalidLimits
 	body.Error.Message = "the limits are refused: " + strings.Join(parts, "; ")
 	body.Error.Fields = fields
-	writeJSON(w, http.StatusBadRequest, body)
+	// 422, as httpx.StatusFor answers an invalid_* code.
+	writeJSON(w, http.StatusUnprocessableEntity, body)
 }
 
 // getSettings is GET /api/codemode/settings.
@@ -122,11 +123,11 @@ type settingsRequest struct {
 	Limits map[string]json.RawMessage `json:"limits"`
 }
 
-// putSettings is PUT /api/codemode/settings: 200 and the settings, or 400 with every field's issue.
-// The administrator check comes first: a member learns nothing about the limits from a 400.
+// putSettings is PUT /api/codemode/settings: 200 and the settings, or 422 with every field's issue.
+// The administrator check comes first, before the body is read: a member learns nothing about the
+// limits from a 400 or a 422.
 func (h *rest) putSettings(w http.ResponseWriter, r *http.Request, p identity.Principal) {
-	if p.Role != identity.RoleAdmin {
-		_, err := app.UpdateSettings(r.Context(), h.d, p, domain.Limits{})
+	if err := app.RequireAdmin(p); err != nil {
 		httpx.WriteDomainError(w, r, err)
 		return
 	}

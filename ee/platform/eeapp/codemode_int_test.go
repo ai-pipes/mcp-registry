@@ -722,7 +722,11 @@ func TestCodeModeShutdownDeletesOpenRuns(t *testing.T) {
 }
 
 // The settings round-trip through the real stack: no row is the defaults, a PUT is stored, audited
-// and read back, a bad PUT is a 400 naming every field and stores nothing.
+// and read back, a bad PUT is a 422 naming every field and stores nothing.
+// memberTokenStatus is what a member's sk_ token gets on an admin route of /api/codemode: the
+// session guard refuses any token there ("tokens do not work on the web API").
+const memberTokenStatus = http.StatusUnauthorized
+
 func TestCodeModeSettingsAPI(t *testing.T) {
 	c := newCodeModeFixture(t, cmOptions{bare: true})
 	code, body := c.api(http.MethodGet, "/api/codemode/settings", "")
@@ -745,16 +749,25 @@ func TestCodeModeSettingsAPI(t *testing.T) {
 	}
 	code, body = c.api(http.MethodPut, "/api/codemode/settings", `{"limits":{"scriptBytes":1,"runTimeoutMs":120000,"cpuMs":10000,`+
 		`"memoryBytes":67108864,"maxCalls":0,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}}`)
-	if code != http.StatusBadRequest || !strings.Contains(body, `"field":"scriptBytes"`) || !strings.Contains(body, `"field":"maxCalls"`) {
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"code":"invalid_limits"`) || !strings.Contains(body, `"field":"scriptBytes"`) || !strings.Contains(body, `"field":"maxCalls"`) {
 		t.Fatalf("bad PUT: %d %s", code, body)
 	}
 	if n := c.count(`select count(*) from ee_codemode.settings where max_calls = 50`); n != 1 {
 		t.Fatal("a refused PUT changed the row")
 	}
-	// The agent's member token is not an administrator's session: refused as every admin route.
-	code, _, _ = c.request(http.MethodGet, "/api/codemode/settings", "", "Authorization", "Bearer "+c.agent)
-	if code != http.StatusUnauthorized && code != http.StatusForbidden {
-		t.Fatalf("a member's token: %d", code)
+	// The agent's member token is not an administrator's session: refused like every admin route,
+	// with the same status.
+	for _, r := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/codemode/runs", ""},
+		{http.MethodGet, "/api/codemode/settings", ""},
+		{http.MethodPut, "/api/codemode/settings", "{}"},
+	} {
+		// Same origin, so the PUT passes the CSRF check and meets the session guard.
+		code, body, _ := c.request(r.method, r.path, r.body, "Authorization", "Bearer "+c.agent, "Origin", c.base,
+			"Content-Type", "application/json")
+		if code != memberTokenStatus || !strings.Contains(body, `"code":"unauthenticated"`) {
+			t.Errorf("a member's token, %s %s: %d %s", r.method, r.path, code, body)
+		}
 	}
 }
 

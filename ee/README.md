@@ -78,7 +78,7 @@ These recipes follow the providers' documented settings, but the portals change:
 
 ## Code mode limits (enterprise edition)
 
-Code mode's limits are settings an administrator changes at run time, without a restart or an environment variable. `GET /api/codemode/settings` answers `{"limits": {...}, "defaults": {...}, "bounds": {"<field>": {"min", "max"}}}`; `PUT /api/codemode/settings` with a full `{"limits": {...}}` replaces them and answers the same shape, or 400 `invalid_limits` with every field that is missing, not an integer, out of its bounds or unknown (`"fields": [{"field", "reason"}]`). Both need an administrator's signed-in session, as the rest of `/api/codemode`, and a licence with `code_mode`. Each change writes the audit record `codemode.limits_update` with the old and the new values.
+Code mode's limits are settings an administrator changes at run time, without a restart or an environment variable. `GET /api/codemode/settings` answers `{"limits": {...}, "defaults": {...}, "bounds": {"<field>": {"min", "max"}}}`; `PUT /api/codemode/settings` with a full `{"limits": {...}}` replaces them and answers the same shape, or 422 `invalid_limits` with every field that is missing, not an integer, out of its bounds or unknown (`"fields": [{"field", "reason"}]`). Both need an administrator's signed-in session, as the rest of `/api/codemode`, and a licence with `code_mode`. Each change writes the audit record `codemode.limits_update` with the old and the new values.
 
 | Field           | Meaning                                                  | Default           | Bounds                                |
 | --------------- | -------------------------------------------------------- | ----------------- | ------------------------------------- |

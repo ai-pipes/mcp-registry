@@ -192,6 +192,13 @@ func (s *fakeSettings) Load(context.Context) (domain.Limits, bool, error) {
 	return *s.stored, true, nil
 }
 
+// saved is how many saves were made.
+func (s *fakeSettings) saved() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.audit)
+}
+
 func (s *fakeSettings) Save(_ context.Context, l domain.Limits, _ string, audit func(domain.Limits) kernel.Effects) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

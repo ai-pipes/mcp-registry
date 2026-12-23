@@ -151,7 +151,7 @@ func viewOf(l domain.Limits) SettingsView {
 	return SettingsView{Limits: l, Defaults: domain.DefaultLimits(), Bounds: domain.Bounds()}
 }
 
-// LimitsInvalid refuses limits outside their bounds, with every field's issue (answered 400).
+// LimitsInvalid refuses limits outside their bounds, with every field's issue (answered 422).
 type LimitsInvalid struct{ Issues []domain.LimitIssue }
 
 func (e *LimitsInvalid) Error() string {

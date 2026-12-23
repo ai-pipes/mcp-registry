@@ -259,6 +259,10 @@ func formatIssues(issues []domain.Issue) string {
 	return strings.Join(parts, "; ")
 }
 
+// RequireAdmin refuses anyone but an administrator (CodeForbidden), as every admin use case does:
+// for a handler that must refuse before it reads a request's body.
+func RequireAdmin(p Principal) error { return requireAdmin(p) }
+
 // requireAdmin refuses anyone but an administrator.
 func requireAdmin(p Principal) error {
 	if p.Role == identity.RoleAdmin {

@@ -99,6 +99,21 @@ func TestAMemberIsForbiddenEverywhere(t *testing.T) {
 	}
 }
 
+// A member's PUT is refused before its body is read: a body that is not JSON, or limits out of
+// bounds, still get the 403, never a 400 or a 422 that would describe the limits.
+func TestAMembersPutSettingsIsForbiddenWhateverItsBody(t *testing.T) {
+	f := newFixture()
+	for _, body := range []string{"not json", `{"limits":{"scriptBytes":1}}`, `{}`} {
+		w := serve(t, f.d, member, http.MethodPut, "/api/codemode/settings", body)
+		if w.Code != http.StatusForbidden || decodeError(t, w).Error.Kind != "forbidden" {
+			t.Errorf("%q: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if f.settings.saved() != 0 {
+		t.Fatal("a member's PUT was stored")
+	}
+}
+
 func TestWithoutAPrincipalIsUnauthenticated(t *testing.T) {
 	h := httpx.NewRouter(routes(newFixture().d, func(*http.Request) (identity.Principal, bool) { return identity.Principal{}, false }), nil, httpx.NotFound())
 	w := httptest.NewRecorder()
@@ -447,7 +462,7 @@ func TestPutSettingsStoresAndAudits(t *testing.T) {
 	}
 }
 
-// fieldErrors is the 400 of refused limits.
+// fieldErrors is the 422 of refused limits.
 type fieldErrors struct {
 	Error struct {
 		Kind    string `json:"code"`
@@ -479,7 +494,7 @@ func TestPutSettingsRefusesEveryBadField(t *testing.T) {
 		f := newFixture()
 		w := serve(t, f.d, admin, http.MethodPut, "/api/codemode/settings", c.body)
 		var e fieldErrors
-		if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || w.Code != http.StatusBadRequest || e.Error.Kind != "invalid_limits" {
+		if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || w.Code != http.StatusUnprocessableEntity || e.Error.Kind != "invalid_limits" {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 			continue
 		}
