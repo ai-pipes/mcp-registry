@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,8 +80,8 @@ func TestToolDefinitionsAreTheGatewaysShape(t *testing.T) {
 	want := []struct{ name, description, schema string }{
 		{toolDescribe, describeText, describeSchema},
 		{
-			toolExecute, "Run one Python script that calls tools as functions and returns only its answer. Get the functions' types from describe_functions first. Arguments are keyword-only; a function ending in _all reads every page. Assign the answer to result: JSON, at most 24000 bytes. A failed tool call raises RuntimeError, which the script may catch. The script is type-checked before it runs, so a type error costs no tool call.",
-			`{"type":"object","properties":{"script":{"type":"string","minLength":1,"maxLength":65536}},"required":["script"]}`,
+			toolExecute, "Run one Python script that calls tools as functions and returns only its answer. Get the functions' types from describe_functions first. Arguments are keyword-only; a function ending in _all reads every page. Assign the answer to result, as JSON. The result and the script are size-limited; an error from a limit states the exact limit. A failed tool call raises RuntimeError, which the script may catch. The script is type-checked before it runs, so a type error costs no tool call.",
+			`{"type":"object","properties":{"script":{"type":"string","minLength":1,"maxLength":262144}},"required":["script"]}`,
 		},
 	}
 	for i, def := range defs {
@@ -216,22 +217,38 @@ func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 }
 
 // The tool definition and the size check follow the current limits.
-func TestExecuteCodeFollowsTheCurrentLimits(t *testing.T) {
+// The gateway builds tools/list once, at start-up, so the definitions must not depend on the
+// settings: no limit number in the text, the schema's maxLength at scriptBytes' ceiling. The
+// per-call check follows the current scriptBytes.
+func TestTheToolDefinitionsDoNotDependOnTheSettings(t *testing.T) {
+	f := newFixture()
+	before := NewMCP(f.d, nil).MCPTools()
+	for _, l := range []domain.Limits{
+		{ScriptBytes: 1024, ResultBytes: 1000},
+		{ScriptBytes: 262144, ResultBytes: 100000},
+	} {
+		d := domain.DefaultLimits()
+		d.ScriptBytes, d.ResultBytes = l.ScriptBytes, l.ResultBytes
+		l = d
+		f.withLimits(l)
+		after := NewMCP(f.d, nil).MCPTools()
+		for i := range before {
+			if string(after[i]) != string(before[i]) {
+				t.Fatalf("definition %d changed with the limits:\n%s\n%s", i, before[i], after[i])
+			}
+		}
+	}
+	if ceiling := domain.Bounds()[domain.FieldScriptBytes].Max; !strings.Contains(string(before[1]), `"maxLength":`+strconv.Itoa(ceiling)+`}`) {
+		t.Fatalf("maxLength is not the ceiling: %s", before[1])
+	}
+}
+
+func TestExecuteCodeChecksTheCurrentScriptBytes(t *testing.T) {
 	f := newFixture()
 	l := domain.DefaultLimits()
 	l.ScriptBytes, l.ResultBytes = 2048, 5000
 	f.withLimits(l)
 	m := NewMCP(f.d, nil)
-	var def struct {
-		Description string          `json:"description"`
-		InputSchema json.RawMessage `json:"inputSchema"`
-	}
-	if err := json.Unmarshal(m.MCPTools()[1], &def); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(def.Description, "at most 5000 bytes.") || !strings.Contains(string(def.InputSchema), `"maxLength":2048}`) {
-		t.Fatalf("definition: %q %s", def.Description, def.InputSchema)
-	}
 	res, _ := call(t, m, toolExecute, scriptArgs(strings.Repeat("é", 1025)))
 	if r := decodeResult(t, res); !strings.HasSuffix(r.Content[0].Text, "script: Too big: expected string to have <=2048 bytes") {
 		t.Fatalf("2050 bytes: %s", res)

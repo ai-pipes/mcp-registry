@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"strconv"
@@ -43,13 +42,13 @@ type toolDefinition struct {
 	Annotations json.RawMessage `json:"annotations"`
 }
 
-// tools are the two definitions with the limits l: execute_code's names its resultBytes and
-// scriptBytes.
-func tools(l domain.Limits) []json.RawMessage {
+// tools are the two definitions. They hold no limit that the settings change: the gateway lists
+// them once, at start-up.
+func tools() []json.RawMessage {
 	var out []json.RawMessage
 	for _, t := range []toolDefinition{
 		{toolDescribe, describeText, json.RawMessage(describeSchema), json.RawMessage(readOnly)},
-		{toolExecute, fmt.Sprintf(executeText, l.ResultBytes), json.RawMessage(fmt.Sprintf(executeSchema, l.ScriptBytes)), json.RawMessage(readOnly)},
+		{toolExecute, executeText, json.RawMessage(executeSchema), json.RawMessage(readOnly)},
 	} {
 		raw, err := httpx.MarshalJS(t)
 		if err != nil {
@@ -60,9 +59,8 @@ func tools(l domain.Limits) []json.RawMessage {
 	return out
 }
 
-// MCPTools are describe_functions and execute_code, with the current limits (the settings' cache:
-// a change shows within its TTL).
-func (m *MCP) MCPTools() []json.RawMessage { return tools(m.d.Settings.Limits(context.Background())) }
+// MCPTools are describe_functions and execute_code: constant definitions (see tools).
+func (m *MCP) MCPTools() []json.RawMessage { return tools() }
 
 // MCPMethods is empty: code mode serves no method of its own.
 func (m *MCP) MCPMethods() []string { return nil }
