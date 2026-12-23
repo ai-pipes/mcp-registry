@@ -336,6 +336,47 @@ func TestAnUpdateDuringAReadWins(t *testing.T) {
 	}
 }
 
+// A failed read with no good value yet is not cached for the TTL: the read is tried again after
+// coldRetry, so the stored limits apply as soon as the database answers.
+func TestAColdFailedReadIsRetriedAfterASecond(t *testing.T) {
+	store := &fakeSettingsStore{errLoad: errStore}
+	store.put(limitsWith(func(l *domain.Limits) { l.MaxCalls = 3 }))
+	clock := &stepClock{t: now}
+	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
+		t.Fatalf("failed first read: %+v", got)
+	}
+	store.fail(nil)
+	clock.add(time.Second - time.Millisecond)
+	if got := s.Limits(context.Background()); got.MaxCalls != 1000 || store.loaded() != 1 {
+		t.Fatalf("within the backoff: maxCalls %d after %d loads, want the defaults and no new read", got.MaxCalls, store.loaded())
+	}
+	clock.add(time.Millisecond)
+	if got := s.Limits(context.Background()); got.MaxCalls != 3 {
+		t.Fatalf("1 s after the failed read: maxCalls %d, want the stored 3", got.MaxCalls)
+	}
+}
+
+// Warm tries a few times before it gives up, and stops at the first good read.
+func TestWarmRetriesAFailedColdRead(t *testing.T) {
+	store := &fakeSettingsStore{errLoad: errStore}
+	clock := &stepClock{t: now}
+	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	s.warmGap = func() { clock.add(coldRetry) }
+	s.Warm(context.Background())
+	if n := store.loaded(); n != warmTries {
+		t.Fatalf("loads = %d, want %d", n, warmTries)
+	}
+	store.fail(nil)
+	store.put(limitsWith(func(l *domain.Limits) { l.MaxCalls = 3 }))
+	cold := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	cold.warmGap = func() { t.Fatal("waited after a good read") }
+	cold.Warm(context.Background())
+	if got := cold.Limits(context.Background()); got.MaxCalls != 3 {
+		t.Fatalf("maxCalls %d", got.MaxCalls)
+	}
+}
+
 func settingsFixture() (*fixture, *fakeSettingsStore) {
 	f := newFixture()
 	store := &fakeSettingsStore{}

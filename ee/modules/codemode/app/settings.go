@@ -19,6 +19,13 @@ import (
 // made on another replica takes effect here within it.
 const SettingsTTL = 30 * time.Second
 
+// coldRetry is how long a failed read counts as fresh while no good value exists yet: the defaults
+// apply meanwhile, and the stored limits as soon as the database answers again.
+const coldRetry = time.Second
+
+// warmTries is how many reads Warm tries, coldRetry apart, before it gives up.
+const warmTries = 3
+
 // readBound bounds one read of the limits, so a stalled database delays the caller that reads by
 // at most this (the others get the last good value meanwhile).
 const readBound = 5 * time.Second
@@ -58,8 +65,10 @@ type Settings struct {
 	good     bool // cur was read from the store (or set by an update)
 	readAt   time.Time
 	read     bool
+	fresh    time.Duration // how long the last read counts: SettingsTTL, coldRetry after a cold failure
 	inflight chan struct{} // closed when the read in flight ends; nil when none is
 	gen      uint64        // counts set: a read that started before an update does not replace it
+	warmGap  func()        // Warm's wait between tries (a test's clock step); nil: coldRetry
 }
 
 // NewSettings is the cache over store.
@@ -67,9 +76,31 @@ func NewSettings(store SettingsStore, clock kernel.Clock, logger *slog.Logger) *
 	return &Settings{store: store, clock: clock, logger: logger}
 }
 
-// Warm reads the limits now, for a replica about to serve: a failure is logged (warn) and the
-// defaults apply until a read succeeds; it never stops the start.
-func (s *Settings) Warm(ctx context.Context) { s.Limits(ctx) }
+// Warm reads the limits now, for a replica about to serve: up to warmTries reads, coldRetry apart,
+// until one succeeds. Each failure is logged (warn) and the defaults apply until a read succeeds;
+// it never stops the start.
+func (s *Settings) Warm(ctx context.Context) {
+	for try := 1; ; try++ {
+		s.Limits(ctx)
+		s.mu.Lock()
+		good := s.good
+		s.mu.Unlock()
+		if good || try == warmTries || ctx.Err() != nil {
+			return
+		}
+		if s.warmGap != nil {
+			s.warmGap()
+			continue
+		}
+		t := time.NewTimer(coldRetry)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+	}
+}
 
 // Limits is the current limits: the cached value while it is younger than SettingsTTL, else read
 // again, within readBound and the caller's ctx. A run takes it once, at its start.
@@ -80,7 +111,7 @@ func (s *Settings) Limits(ctx context.Context) domain.Limits {
 	for {
 		s.mu.Lock()
 		now := s.clock.Now()
-		if s.read && now.Sub(s.readAt) < SettingsTTL {
+		if s.read && now.Sub(s.readAt) < s.fresh {
 			l := s.lastGood()
 			s.mu.Unlock()
 			return l
@@ -137,11 +168,13 @@ func (s *Settings) refresh(ctx context.Context, now time.Time) domain.Limits {
 			// The caller left: not a failed read; the next caller (or a waiter) reads again.
 			return s.lastGood()
 		}
-		// A failed read is tried again after the TTL too: a database that is down is not asked
-		// once per run.
-		s.read, s.readAt = true, now
+		// A failed read is tried again after the TTL too, so a database that is down is not asked
+		// once per run; with no good value yet after coldRetry, so the defaults do not stay a TTL
+		// past the database's recovery.
+		s.read, s.readAt, s.fresh = true, now, SettingsTTL
 		level := slog.LevelError
 		if !s.good {
+			s.fresh = coldRetry
 			level = slog.LevelWarn // the defaults apply: a settings outage never fails a run
 		}
 		s.logger.Log(ctx, level, "codemode: settings not read; the last good limits apply", "err", kernel.ErrorLabel(err))
@@ -154,7 +187,7 @@ func (s *Settings) refresh(ctx context.Context, now time.Time) domain.Limits {
 	if !ok {
 		l = domain.DefaultLimits()
 	}
-	s.cur, s.good, s.read, s.readAt = l, true, true, now
+	s.cur, s.good, s.read, s.readAt, s.fresh = l, true, true, now, SettingsTTL
 	return s.cur
 }
 
@@ -184,7 +217,7 @@ func (s *Settings) reload(ctx context.Context) (domain.Limits, error) {
 func (s *Settings) set(l domain.Limits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cur, s.good, s.readAt, s.read = l, true, s.clock.Now(), true
+	s.cur, s.good, s.readAt, s.read, s.fresh = l, true, s.clock.Now(), true, SettingsTTL
 	s.gen++
 }
 
