@@ -668,10 +668,12 @@ type Deps struct {
 	TokenEndpointLimiter RateLimiter
 	OIDC                 OIDCProvider
 	Policy               domain.GroupPolicy
-	Hasher               Hasher
-	Random               Random
-	TokenLimiter         RateLimiter
-	LinkLimiter          RateLimiter
+	// Google is set when OIDC is Google: its policy then gives the groups Policy judges.
+	Google       *domain.GooglePolicy
+	Hasher       Hasher
+	Random       Random
+	TokenLimiter RateLimiter
+	LinkLimiter  RateLimiter
 	// CallbackLimiter counts failed OIDC code exchanges per client IP; it only decides whether to audit one.
 	CallbackLimiter RateLimiter
 	// TokenLockAuditLimiter counts auth.token_ip_locked records over all addresses (one key): past

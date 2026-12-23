@@ -460,6 +460,10 @@ export const strings = {
     title: 'Sign in to MCP Registry',
     hint: "Sign-in uses your organization's single sign-on (OIDC).",
     submit: 'Sign in with SSO',
+    googleHint: 'Sign in with the Google account your administrator has allowed.',
+    googleSubmit: 'Sign in with Google',
+    googleNotAllowed:
+      'This Google account is not allowed to sign in here. Ask your administrator to give it access.',
     localHint:
       'Single sign-on is not configured. Sign in with a one-time link created on the server:',
     switchTitle: 'Sign in with this link?',

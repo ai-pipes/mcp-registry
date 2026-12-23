@@ -899,6 +899,24 @@ func TestRedirectEncodesLikeEncodeURI(t *testing.T) {
 	}
 }
 
+func TestMethodsNameGoogleOnlyWhenItIsTheProvider(t *testing.T) {
+	e := newEnv(t, true, true)
+	routes, _ := idhttp.Routes(identity.New(e.f.Deps, identity.Options{}), e.f.Deps, idhttp.Options{OIDCConfigured: true, Google: true})
+	for _, r := range routes {
+		if r.Path != "/api/auth/methods" {
+			continue
+		}
+		w := httptest.NewRecorder()
+		r.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, r.Path, nil))
+		if got := strings.TrimSpace(w.Body.String()); got != `{"google":true,"links":true,"oidc":true}` {
+			t.Fatalf("methods = %s", got)
+		}
+		schematest.Valid(t, "AuthMethods", w.Body.String())
+		return
+	}
+	t.Fatal("no route")
+}
+
 func TestLinksOff(t *testing.T) {
 	e := newEnv(t, true, true)
 	code := e.newLinkCode("alice")

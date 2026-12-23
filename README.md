@@ -21,7 +21,7 @@ Without a gateway, every agent on every laptop carries its own list of MCP serve
 
 - **One endpoint, seven tools.** The agent sees `list_servers`, `search_tools`, `describe_tool` and `call_tool` for the upstream servers, and `search_skills`, `list_folders` and `get_skill` for the skills your team keeps in the gateway. It finds what it needs with a hybrid full-text and vector search, so its context stays small however many servers and skills you add.
 - **Every call as the person.** Each person connects their own account to each service (OAuth with automatic token refresh, or a personal access token). A shared server secret is possible too and never leaves the gateway.
-- **Access from your identity provider.** Sign in with any OIDC provider, or with one-time links when there is none. Servers are visible to groups or named people, with per-person daily limits, a call log and an audit log.
+- **Access from your identity provider.** Sign in with any OIDC provider, with Google, or with one-time links when there is neither. Servers are visible to groups or named people, with per-person daily limits, a call log and an audit log.
 - **Yours to run, offline.** One container plus Postgres; the embedding model is in the image, so no external service is called. Signed multi-architecture images, a Helm chart, and a written promise of what stays stable within 3.x.
 
 ## How it works
@@ -71,7 +71,7 @@ Checked on 2026-12-12 against each project's own README and docs; corrections ar
 | Built for                          | a team, self-hosted                    | a team, self-hosted                      | Kubernetes, desktop                         | a team, self-hosted    | one developer, local         |
 | Runs stdio servers itself          | no: Streamable HTTP upstreams only     | yes                                      | yes, in containers                          | yes                    | yes, in containers           |
 | Each person's own upstream account | yes: OAuth with refresh, or a PAT      | yes                                      | yes, through your IdP (token exchange)      | no: gateway-wide only  | n/a (one user)               |
-| People sign in with                | OIDC or one-time links                 | password, passkeys, OIDC, GitHub, Google | your IdP's tokens                           | static tokens          | one shared token             |
+| People sign in with                | OIDC, Google or one-time links         | password, passkeys, OIDC, GitHub, Google | your IdP's tokens                           | static tokens          | one shared token             |
 | MCP clients sign in with OAuth     | yes                                    | yes                                      | yes, on Kubernetes                          | no                     | no                           |
 | Tool search instead of every tool  | yes: 4 tools, embedding model built in | yes: needs an OpenAI-compatible API      | yes: needs an embedding server you deploy   | no: tool groups        | no: finds servers, not tools |
 | Per-person daily limits            | yes                                    | not documented                           | not documented                              | no                     | no                           |

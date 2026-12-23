@@ -48,6 +48,9 @@ type OIDCClaims struct {
 	Name   string
 	Email  *string
 	Groups []string
+	// EmailVerified and HostedDomain (Google's hd) are what GoogleClaims judges; nothing else reads them.
+	EmailVerified bool
+	HostedDomain  string
 }
 
 // User is a person known to the gateway.

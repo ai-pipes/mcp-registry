@@ -4,9 +4,9 @@ The pod becomes ready after the migrations have run and the embedding model has 
 2 minutes):
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "mcp-registry.fullname" . }}
 
-{{- if not .Values.oidc.enabled }}
+{{- if not (or .Values.oidc.enabled .Values.google.enabled) }}
 
-Without OIDC the first start creates the admin local-admin and logs a one-time sign-in link:
+Without OIDC or Google the first start creates the admin local-admin and logs a one-time sign-in link:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "mcp-registry.fullname" . }} | grep "one-time link"
 A new link at any time:
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "mcp-registry.fullname" . }} -- mcp-registry login-link local-admin

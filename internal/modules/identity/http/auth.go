@@ -25,7 +25,11 @@ type linkLoginRequest struct {
 }
 
 func (h *handlers) methods(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"oidc": h.o.OIDCConfigured, "links": !h.d.LinksDisabled})
+	out := map[string]bool{"oidc": h.o.OIDCConfigured, "links": !h.d.LinksDisabled}
+	if h.o.Google {
+		out["google"] = true // only then: without Google the answer is the one it always was
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // linkStatus is the status of each way a link sign-in can fail; this route's own table (in the

@@ -51,7 +51,9 @@ type OIDCConfig struct {
 	GroupsClaim string
 	// SubjectClaim is the ID token claim stored as the person's subject; empty means "sub".
 	SubjectClaim string
-	Logger       *slog.Logger
+	// NoGroups is for a provider that has no groups (Google): none are read and UserInfo is not asked.
+	NoGroups bool
+	Logger   *slog.Logger
 	// HTTPClient is optional (tests); its Transport and Jar are used (never its redirect policy), and a
 	// request timeout of requestTimeout is applied when it has none.
 	HTTPClient *http.Client
@@ -325,7 +327,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	claim := p.cfg.GroupsClaim
 	profile := id
 	groups, ok := groupsOf(id[claim])
-	if !ok {
+	if !ok && !p.cfg.NoGroups {
 		// Some providers keep groups out of the ID token; ask UserInfo as a fallback.
 		info, err := p.userInfo(cctx, d, tok, idt.Subject)
 		if err != nil {
@@ -360,7 +362,17 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	case email != nil:
 		name = *email
 	}
-	return domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups}, nil
+	out := domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups, EmailVerified: isTrue(id["email_verified"])}
+	if hd := text(id["hd"]); hd != nil {
+		out.HostedDomain = *hd
+	}
+	return out, nil
+}
+
+// isTrue reads a boolean claim; some providers send it as a string (Google's documentation does).
+func isTrue(raw json.RawMessage) bool {
+	s := string(bytes.TrimSpace(raw))
+	return s == "true" || s == `"true"`
 }
 
 // userInfo reads the UserInfo claims; the answer must be about the same person.

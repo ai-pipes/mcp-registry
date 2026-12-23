@@ -49,6 +49,15 @@ type OIDCClient struct {
 	ClientSecret     Secret
 }
 
+// GoogleClient is the gateway's client at Google and who may sign in with it (lower case).
+type GoogleClient struct {
+	ClientID       string
+	ClientSecret   Secret
+	AllowedDomains []string // GOOGLE_ALLOWED_DOMAINS: Google Workspace domains
+	AllowedEmails  []string // GOOGLE_ALLOWED_EMAILS
+	AdminEmails    []string // GOOGLE_ADMIN_EMAILS; never empty
+}
+
 // Config is the validated configuration.
 type Config struct {
 	Port                      int
@@ -68,6 +77,7 @@ type Config struct {
 	SecretsKey                SecretBytes // 32 bytes
 	SecretsKeyOld             SecretBytes // the zero value when unset
 	OIDC                      *OIDCClient
+	Google                    *GoogleClient // never together with OIDC
 	OIDCLoginGroup            string
 	OIDCAdminGroup            string
 	OIDCMaxLoginAgeDays       int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
@@ -144,7 +154,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
-	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
+	loadGoogle(set, readFile, &cfg, &c)
+	cfg.LoginLinks = loginLinksVar(set, cfg.HasSignInProvider(), &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
 	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
 	cfg.AllowEEDowngrade = allowEEDowngradeVar(set, &c)
@@ -313,8 +324,77 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	}
 }
 
-// loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.
-func loginLinksVar(set map[string]string, hasOIDC bool, c *issues) string {
+// HasSignInProvider reports whether people sign in through a provider (OIDC or Google), so that
+// one-time links are not the only way in.
+func (c Config) HasSignInProvider() bool { return c.OIDC != nil || c.Google != nil }
+
+// googleVars are the variables of the Google sign-in, in the order they are reported.
+var googleVars = []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET_FILE", "GOOGLE_ADMIN_EMAILS", "GOOGLE_ALLOWED_DOMAINS", "GOOGLE_ALLOWED_EMAILS"}
+
+// loadGoogle: with any GOOGLE_* variable the client and GOOGLE_ADMIN_EMAILS are required, so an
+// install never starts without an admin or open to every Google account. An identity provider is the
+// only source of people (owner decision of 2026-12-23): OIDC_* and GOOGLE_* together are refused.
+func loadGoogle(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
+	if !slices.ContainsFunc(googleVars, func(n string) bool { _, ok := set[n]; return ok }) {
+		return
+	}
+	for _, n := range []string{"OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_CLIENT_SECRET_FILE"} {
+		if _, ok := set[n]; ok {
+			c.add("GOOGLE_CLIENT_ID", "cannot be used together with OIDC_*: with an identity provider it is the only way to sign in")
+			break
+		}
+	}
+	secret, fileOK := fromFile(set, "GOOGLE_CLIENT_SECRET", readFile, c)
+	if _, given := set["GOOGLE_CLIENT_SECRET_FILE"]; !given && !fileOK {
+		secret = requiredVar(set, "GOOGLE_CLIENT_SECRET", c)
+	}
+	google := &GoogleClient{
+		ClientID:       requiredVar(set, "GOOGLE_CLIENT_ID", c),
+		ClientSecret:   NewSecret(secret),
+		AdminEmails:    listVar(set, "GOOGLE_ADMIN_EMAILS", isEmail, "must be email addresses separated by commas", c),
+		AllowedDomains: listVar(set, "GOOGLE_ALLOWED_DOMAINS", isWorkspaceDomain, "must be Google Workspace domains separated by commas (company.com); name gmail.com people in GOOGLE_ALLOWED_EMAILS", c),
+		AllowedEmails:  listVar(set, "GOOGLE_ALLOWED_EMAILS", isEmail, "must be email addresses separated by commas", c),
+	}
+	if len(google.AdminEmails) == 0 && !hasIssue(c, "GOOGLE_ADMIN_EMAILS") {
+		c.add("GOOGLE_ADMIN_EMAILS", "required with the Google sign-in: the addresses of the admins")
+	}
+	cfg.Google = google
+}
+
+// listVar reads a list separated by commas or spaces, in lower case and without repeats; an entry
+// valid refuses is reported once, without its value.
+func listVar(set map[string]string, name string, valid func(string) bool, problem string, c *issues) []string {
+	var out []string
+	for _, s := range scopeSplit.Split(strings.ToLower(set[name]), -1) {
+		switch {
+		case s == "" || slices.Contains(out, s):
+		case !valid(s):
+			c.add(name, problem)
+			return nil
+		default:
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func isEmail(s string) bool {
+	user, host, ok := strings.Cut(s, "@")
+	return ok && user != "" && isDomain(host)
+}
+
+func isDomain(s string) bool {
+	return strings.Contains(s, ".") && !strings.ContainsAny(s, "@*/:") && !strings.HasPrefix(s, ".") && !strings.HasSuffix(s, ".")
+}
+
+// isWorkspaceDomain also refuses the domains of personal accounts, for which Google states no
+// hosted domain: the entry would let nobody in.
+func isWorkspaceDomain(s string) bool {
+	return isDomain(s) && s != "gmail.com" && s != "googlemail.com"
+}
+
+// loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs a provider, or nobody could sign in.
+func loginLinksVar(set map[string]string, hasProvider bool, c *issues) string {
 	v, ok := set["LOGIN_LINKS"]
 	if !ok || v == "auto" {
 		return "auto"
@@ -323,7 +403,8 @@ func loginLinksVar(set map[string]string, hasOIDC bool, c *issues) string {
 		c.add("LOGIN_LINKS", "must be auto or off")
 		return "auto"
 	}
-	if !hasOIDC {
+	if !hasProvider {
+		// The text is pinned by the compatibility suite; the Google sign-in serves as well.
 		c.add("LOGIN_LINKS", "LOGIN_LINKS=off needs OIDC: nobody could sign in")
 	}
 	return v

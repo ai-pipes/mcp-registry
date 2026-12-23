@@ -74,6 +74,30 @@ func oidcConfigFor(cfg config.Config, logger *slog.Logger) idinfra.OIDCConfig {
 	}
 }
 
+// googleIssuer is Google as an OIDC provider.
+const googleIssuer = "https://accounts.google.com"
+
+// googleConfigFor is the provider adapter for GOOGLE_*; the callback is the same as with OIDC_*.
+func googleConfigFor(cfg config.Config, logger *slog.Logger) idinfra.OIDCConfig {
+	return idinfra.OIDCConfig{
+		Issuer:       googleIssuer,
+		ClientID:     cfg.Google.ClientID,
+		ClientSecret: cfg.Google.ClientSecret,
+		RedirectURI:  resolveURL(cfg.PublicURL, "/api/auth/callback"),
+		Scopes:       "openid profile email",
+		NoGroups:     true,
+		Logger:       logger,
+	}
+}
+
+// googlePolicy is who may sign in with Google; nil without GOOGLE_*.
+func googlePolicy(cfg config.Config) *domain.GooglePolicy {
+	if cfg.Google == nil {
+		return nil
+	}
+	return &domain.GooglePolicy{Domains: cfg.Google.AllowedDomains, Emails: cfg.Google.AllowedEmails, Admins: cfg.Google.AdminEmails}
+}
+
 func newIdentityWiring(rt Runtime) identityWiring {
 	cfg := rt.Config
 	// The limiters count in wall-clock time, as the TypeScript ones do: the system clock.
@@ -81,6 +105,8 @@ func newIdentityWiring(rt Runtime) identityWiring {
 	var provider idapp.OIDCProvider = unconfiguredOIDC{}
 	if cfg.OIDC != nil {
 		provider = idinfra.NewOIDCProvider(oidcConfigFor(cfg, rt.Logger))
+	} else if cfg.Google != nil {
+		provider = idinfra.NewOIDCProvider(googleConfigFor(cfg, rt.Logger))
 	}
 	return identityWiringOver(rt, pg, provider)
 }
@@ -94,6 +120,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Users: pg.Users, Groups: pg.Groups, Directory: pg.Directory, DirectoryMode: &idapp.DirectoryMode{}, Tokens: pg.Tokens, Sessions: pg.Sessions, PendingLogins: pg.PendingLogins,
 		LoginLinks: pg.LoginLinks, OAuth: pg.OAuth, OIDC: provider,
 		Policy:       domain.GroupPolicy{LoginGroup: cfg.OIDCLoginGroup, AdminGroup: cfg.OIDCAdminGroup},
+		Google:       googlePolicy(cfg),
 		Hasher:       pg.Hasher,
 		Random:       pg.Random,
 		TokenLimiter: pg.TokenLimiter, LinkLimiter: pg.LinkLimiter, CallbackLimiter: pg.CallbackLimiter,
@@ -141,7 +168,7 @@ func oauthReserved(cfg config.Config) []string {
 // maxLoginAge is OIDC_MAX_LOGIN_AGE_DAYS as the use cases' rule; without OIDC the setting has no
 // effect (firstStart says so).
 func maxLoginAge(cfg config.Config) time.Duration {
-	if cfg.OIDC == nil {
+	if !cfg.HasSignInProvider() {
 		return 0
 	}
 	return time.Duration(cfg.OIDCMaxLoginAgeDays) * 24 * time.Hour
@@ -151,7 +178,8 @@ func maxLoginAge(cfg config.Config) time.Duration {
 // pruning job and the first-start admin.
 func (w identityWiring) module() Module {
 	routes, prefixes := idhttp.Routes(w.service, w.deps, idhttp.Options{
-		OIDCConfigured: w.rt.Config.OIDC != nil,
+		OIDCConfigured: w.rt.Config.HasSignInProvider(),
+		Google:         w.rt.Config.Google != nil,
 		Logger:         w.rt.Logger,
 	})
 	return Module{
@@ -176,10 +204,10 @@ func (w identityWiring) module() Module {
 // gets one warning. A failure is logged without its text and the server still starts; without
 // OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
-	if w.rt.Config.OIDC == nil && w.rt.Config.OIDCMaxLoginAgeDays != 0 {
+	if !w.rt.Config.HasSignInProvider() && w.rt.Config.OIDCMaxLoginAgeDays != 0 {
 		w.rt.Logger.Warn(msgMaxLoginAgeIgnored)
 	}
-	if w.rt.Config.OIDC != nil {
+	if w.rt.Config.HasSignInProvider() {
 		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
 		if err != nil {
 			w.rt.Logger.Error(msgLocalAdminCheckFailed, logging.ErrAttr(err))
