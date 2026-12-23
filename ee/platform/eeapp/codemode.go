@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	cmapp "github.com/ai-pipes/mcp-registry/ee/modules/codemode/app"
@@ -189,7 +188,10 @@ var errNoRunnerClient = errors.New("codemode: no code runner client")
 type codeRunner struct {
 	cfg    runner.Config
 	logger *slog.Logger
-	client atomic.Pointer[runner.Client]
+	// mu guards client. (Not an atomic.Pointer: the client holds the runner token, a kernel.Secret,
+	// and the secrets check refuses one passed through a type parameter.)
+	mu     sync.RWMutex
+	client *runner.Client
 	runs   *openRuns
 	port   cmapp.Runner
 }
@@ -212,7 +214,11 @@ func newCodeRunner(s codeModeSettings, key kernel.Secret, logger *slog.Logger) *
 }
 
 // current is the client, nil before BeforeServing or when it could not be made.
-func (h *codeRunner) current() *runner.Client { return h.client.Load() }
+func (h *codeRunner) current() *runner.Client {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.client
+}
 
 // beforeServing makes the client. Its error is not logged: it may name an address, which may hold
 // a password.
@@ -222,7 +228,9 @@ func (h *codeRunner) beforeServing(context.Context) {
 		h.logger.Warn(msgCodeModeClientFailed)
 		return
 	}
-	h.client.Store(c)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.client = c
 }
 
 // close waits for the runs the runners still hold to be cancelled (the shutdown's DELETEs; when ctx
