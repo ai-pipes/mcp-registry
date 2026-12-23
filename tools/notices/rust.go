@@ -205,7 +205,9 @@ func crateSections(b *bytes.Buffer, crates []crate, checkout string) error {
 
 // crateLicenceFiles finds a crate's licence files: in its own directory; else at the root of the
 // git workspace it comes from (tiktoken-rs keeps its licence one level up); else, for a member of
-// the checkout's own workspace, in the nearest directory up to the checkout's root.
+// the checkout's own workspace, in the nearest directory up to the checkout's root; else, for a
+// crate of a git dependency (Monty's, in the code runner), in the nearest directory up to the root
+// of cargo's checkout of that repository.
 func crateLicenceFiles(c crate, checkout string) (string, []string, error) {
 	files, err := licenceFiles(c.Dir)
 	if err != nil || len(files) > 0 {
@@ -227,7 +229,31 @@ func crateLicenceFiles(c crate, checkout string) (string, []string, error) {
 			return dir, up, nil
 		}
 	}
+	if top := cargoCheckoutRoot(c.Dir); top != "" {
+		for dir := c.Dir; dir != top; {
+			dir = filepath.Dir(dir)
+			if up, err := licenceFiles(dir); err == nil && len(up) > 0 {
+				return dir, up, nil
+			}
+		}
+	}
 	return c.Dir, nil, nil
+}
+
+// cargoCheckoutRoot is the directory, dir or above it, where cargo unpacked a source: it holds
+// .cargo-ok (a crate of a registry has its own; a git dependency's checkout has one at the
+// repository's root). Empty when there is none.
+func cargoCheckoutRoot(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".cargo-ok")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return ""
+		}
+		dir = up
+	}
 }
 
 func writeRust(root, checkout string) error {

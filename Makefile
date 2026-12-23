@@ -275,47 +275,50 @@ go-build-ee: check-version
 
 # --- The code runner (ee/code-runner, Enterprise Edition) -------------------------------------------
 #
-# Its image, mcp-registry-code-runner, is built from ee/code-runner/Dockerfile with the repository
-# root as the context, tagged mcp-registry-code-runner:dev, then checked: it runs as 1000:1000, holds
-# no package manager, carries the production licence keys (src/licence-keys.ts byte for byte; only
-# the test target has the test pair), and answers /healthz with a read-only root, no capabilities
-# and another user.
+# Its image, mcp-registry-code-runner, is built from DOCKERFILE (ee/code-runner/Dockerfile.rust, the
+# Rust runner) with the repository root as the context, tagged mcp-registry-code-runner:dev, then
+# checked: it runs as 1000:1000; its files hold no package manager and no shell (docker export of a
+# created container); its binaries were built without feature probes (neither holds --probe,
+# CODE_RUNNER_TEST_ or bench-run); its runner carries the issuer's licence keys (`code-runner
+# licence-keys` prints what it builds in, byte for byte as include_str! embeds the file:
+# ee/code-runner/licence-keys.json; only the test target has the test pair); and it answers /healthz
+# with a read-only root, no capabilities and another user, through a port published on the host's
+# loopback (curl on the host).
 CODE_RUNNER_IMAGE := mcp-registry-code-runner:dev
-CODE_RUNNER_MONTY := $(shell sed -n 's/^ *"@pydantic\/monty": "\(.*\)",*$$/\1/p' ee/code-runner/package.json)
+DOCKERFILE ?= ee/code-runner/Dockerfile.rust
+CODE_RUNNER_MONTY := $(shell sed -n 's/^pub const ENGINE_VERSION: &str = "\(.*\)";$$/\1/p' ee/code-runner/crates/protocol/src/lib.rs)
 code-runner-image:
-	docker build -f ee/code-runner/Dockerfile -t $(CODE_RUNNER_IMAGE) .
+	docker build -f $(DOCKERFILE) -t $(CODE_RUNNER_IMAGE) .
 	@user="$$(docker image inspect -f '{{.Config.User}}' $(CODE_RUNNER_IMAGE))"; \
 	if [ "$$user" != 1000:1000 ]; then echo "code-runner-image: the image runs as '$$user', not 1000:1000"; exit 1; fi
-	@docker run --rm --entrypoint sh $(CODE_RUNNER_IMAGE) -c \
-		'for c in npm npx corepack yarn yarnpkg pnpm apt apt-get apt-cache apt-config apt-mark dpkg dpkg-deb dpkg-query; do if command -v $$c; then exit 1; fi; done; test ! -e /usr/local/lib/node_modules' \
-		|| { echo "code-runner-image: the image holds a package manager"; exit 1; }
-	@docker run --rm --entrypoint cat $(CODE_RUNNER_IMAGE) /app/src/licence-keys.ts | cmp -s - ee/code-runner/src/licence-keys.ts \
-		|| { echo "code-runner-image: /app/src/licence-keys.ts is not ee/code-runner/src/licence-keys.ts"; exit 1; }
+	@id="$$(docker create $(CODE_RUNNER_IMAGE))" || { echo "code-runner-image: cannot create a container of the image"; exit 1; }; \
+	files="$$(docker export "$$id" | tar -t)"; status=$$?; \
+	docker cp "$$id":/app - | grep -aqE -- '--probe|CODE_RUNNER_TEST_|bench-run'; probes=$$?; \
+	docker rm "$$id" >/dev/null; \
+	if [ $$status -ne 0 ] || [ -z "$$files" ]; then echo "code-runner-image: cannot list the image's files"; exit 1; fi; \
+	if echo "$$files" | grep -Eq '(^|/)(apt|apt-get|apt-cache|apt-config|apt-mark|dpkg|dpkg-deb|dpkg-query|sh|bash|dash|ash|busybox|node|npm|npx|corepack|yarn|yarnpkg|pnpm)$$'; then \
+		echo "code-runner-image: the image holds a package manager or a shell"; exit 1; fi; \
+	if [ $$probes -eq 0 ]; then echo "code-runner-image: its binaries were built with feature probes"; exit 1; fi
+	@docker run --rm $(CODE_RUNNER_IMAGE) licence-keys | cmp -s - ee/code-runner/licence-keys.json \
+		|| { echo "code-runner-image: its licence keys are not ee/code-runner/licence-keys.json"; exit 1; }
 	@id="$$(docker run -d --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534 \
-		-e CODE_RUNNER_TOKEN="$$(openssl rand -hex 32)" $(CODE_RUNNER_IMAGE))"; \
+		-p 127.0.0.1::8080 -e CODE_RUNNER_TOKEN="$$(openssl rand -hex 32)" $(CODE_RUNNER_IMAGE))"; \
 	if [ -z "$$id" ]; then echo "code-runner-image: the container did not start"; exit 1; fi; \
 	trap 'docker stop -t 1 '"$$id"' >/dev/null' EXIT; \
+	addr="$$(docker port "$$id" 8080/tcp | head -n 1)"; \
 	want='{"protocol":1,"engine":"monty","engineVersion":"$(CODE_RUNNER_MONTY)"}'; \
 	for i in 1 2 3 4 5 6 7 8 9 10; do \
-		got="$$(docker exec $$id node -e "fetch('http://127.0.0.1:8080/healthz').then(r => r.text()).then(t => console.log(t))" 2>/dev/null)" && [ -n "$$got" ] && break; \
+		got="$$(curl -fsS --max-time 2 "http://$$addr/healthz" 2>/dev/null)" && [ -n "$$got" ] && break; \
 		sleep 1; \
 	done; \
 	if [ "$$got" != "$$want" ]; then echo "code-runner-image: /healthz answers '$$got', want '$$want'"; exit 1; fi; \
 	echo "code-runner-image: $(CODE_RUNNER_IMAGE) checked"
 
-# Its third-party notices, ee/code-runner/third_party/{npm,monty,jco-node-fs}/NOTICES (tools/notices;
-# the image ships them): MONTY is a checkout of github.com/pydantic/monty at the tag of the version
-# ee/code-runner/package.json pins, JCO one of github.com/bytecodealliance/jco at the tag
-# jco-node-fs-v<version> of the @bytecodealliance/jco-node-fs the lockfile resolves, both outside the
-# repository, e.g.
-#   git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty /tmp/monty
-#   git clone --depth 1 --branch jco-node-fs-v0.3.2 https://github.com/bytecodealliance/jco /tmp/jco
-#   make code-runner-notices MONTY=/tmp/monty JCO=/tmp/jco
-# Needs pnpm and cargo (both fetch what their caches lack).
+# Its third-party notices, ee/code-runner/third_party/cargo/NOTICES (tools/notices; the image ships
+# them): the crates compiled into its two binaries for linux/amd64 and linux/arm64, from
+# ee/code-runner/Cargo.lock. Needs cargo (it fetches the crate sources its cache lacks).
 code-runner-notices:
-	@test -n "$(MONTY)" || { echo "code-runner-notices: set MONTY to a checkout of github.com/pydantic/monty"; exit 1; }
-	@test -n "$(JCO)" || { echo "code-runner-notices: set JCO to a checkout of github.com/bytecodealliance/jco"; exit 1; }
-	go run ./tools/notices code-runner $(MONTY) $(JCO)
+	go run ./tools/notices code-runner
 
 # --- The local embedder (build tag onnx) ---------------------------------------------------------
 #
@@ -432,8 +435,8 @@ code-runner-syscalls:
 			&& echo "executable mappings: $$(grep -cE "(mmap|mprotect)\(.*PROT_EXEC" after)"'
 
 # The conformance suite against a runner image: the protocol of the design seen from outside, run on
-# the images built from DOCKERFILE (the same targets, test and runtime, as ee/code-runner/Dockerfile).
-# CODE_RUNNER_INT_BUILD_ARGS and CODE_RUNNER_INT_PREBUILT=1 are read by the tests (fixture_int_test.go).
-DOCKERFILE ?= ee/code-runner/Dockerfile
+# the images built from DOCKERFILE (its targets test and runtime; the TypeScript runner's
+# ee/code-runner/Dockerfile has the same). CODE_RUNNER_INT_BUILD_ARGS and CODE_RUNNER_INT_PREBUILT=1
+# are read by the tests (fixture_int_test.go).
 code-runner-conformance:
 	CODE_RUNNER_INT_DOCKERFILE=$(DOCKERFILE) go test -tags integration -count=1 -run 'TestConformance|TestContainer|TestFresh|TestStarts|TestScaling' ./ee/modules/codemode/infra/runner/

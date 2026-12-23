@@ -1,7 +1,8 @@
 # CI. Web tooling: verify (lint, format, types, architecture rules, knip, the web unit tests and the
 # web build: pnpm verify; pnpm audit; the JSON Schemas the suite derives from the zod contracts).
 # The server (Go): go (make go-verify: lint, architecture rules, the coverage gate, vet, unit and
-# integration tests on Testcontainers), security (make go-vuln and make workflow-audit), go-onnx (the local embedder behind the build tag onnx, both
+# integration tests on Testcontainers, but those of the code runner's images), code-runner (the code
+# runner's Rust workspace, its images and their integration tests), security (make go-vuln and make workflow-audit), go-onnx (the local embedder behind the build tag onnx, both
 # architectures), install-cli (the client CLI's installers on Linux, macOS and Windows). The image
 # built from this tree (the Dockerfile's default target, the image a release ships): smoke (the
 # docker compose box end to end), quickstart (quickstart.compose.yml from stdin; install.sh),
@@ -157,15 +158,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The integration tests of the code runner's images run in the code-runner job, which builds
+      # them; make go-verify locally (pre-push) runs them too.
       - run: make go-verify
+        env:
+          CODE_RUNNER_INT_SKIP: '1'
 
-  # The code runner's Rust workspace (ee/code-runner): rustfmt, clippy, the tests and cargo deny (the
-  # licence, advisory and source policy), make code-runner-verify. The toolchain is the one of
-  # ee/code-runner/rust-toolchain.toml; cargo-deny is pinned here. The images and their integration
-  # tests are added with the Rust runner's service.
+  # The code runner (ee/code-runner): its Rust workspace (rustfmt, clippy, the tests and cargo deny,
+  # the licence, advisory and source policy: make code-runner-verify), then its images and their
+  # integration tests. The toolchain is the one of ee/code-runner/rust-toolchain.toml; cargo-deny is
+  # pinned here. The runner is x86_64 Linux: the sandbox's tests (feature probes) run on it, which
+  # proves the x86_64 seccomp list (derived on arm64). The images, targets test and runtime of
+  # ee/code-runner/Dockerfile.rust, are built with the profile ci (thin LTO; the published image's
+  # release profile behaves the same) and loaded under the names the integration tests take
+  # (fixture_int_test.go, CODE_RUNNER_INT_PREBUILT=1).
   code-runner:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,6 +189,41 @@ jobs:
           save-if: ${{ github.event_name == 'pull_request' }}
       - run: cargo install --locked cargo-deny --version 0.22.3
       - run: make code-runner-verify
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Each target has its own cache scope, written on a pull request only (as rust-cache above). A
+      # cache-service error does not fail the build.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ee/code-runner/Dockerfile.rust
+          target: test
+          build-args: |
+            CARGO_PROFILE=ci
+            CARGO_BUILD_JOBS=4
+          load: true
+          push: false
+          tags: mcp-registry-code-runner:test
+          cache-from: type=gha,scope=code-runner-test
+          cache-to: ${{ github.event_name == 'pull_request' && 'type=gha,mode=max,scope=code-runner-test,ignore-error=true' || '' }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ee/code-runner/Dockerfile.rust
+          target: runtime
+          build-args: |
+            CARGO_PROFILE=ci
+            CARGO_BUILD_JOBS=4
+          load: true
+          push: false
+          tags: mcp-registry-code-runner:int-runtime
+          cache-from: type=gha,scope=code-runner-runtime
+          cache-to: ${{ github.event_name == 'pull_request' && 'type=gha,mode=max,scope=code-runner-runtime,ignore-error=true' || '' }}
+      - run: go test -tags integration -count=1 ./ee/modules/codemode/infra/runner/
+        env:
+          CODE_RUNNER_INT_PREBUILT: '1'
 
   # Known vulnerabilities: make go-vuln (govulncheck: only what the code can reach) and make
   # workflow-audit (zizmor on the workflows). A newly published vulnerability turns this red without

@@ -146,41 +146,101 @@ spread their runs evenly over the runners.
 
 ### Third-party notices
 
-`third_party/npm/NOTICES` (the npm packages in `/app/node_modules`, for linux x64 and arm64),
-`third_party/monty/NOTICES` (the Rust crates of Monty's worker binary and Node addon) and
-`third_party/jco-node-fs/NOTICES` (the Rust crates of the `@bytecodealliance/jco-node-fs` addon)
-are generated, never edited by hand. Regenerate them when a dependency or the lockfile changes,
-from the repository root, with checkouts of Monty at the pinned version and of jco at the tag of
-the jco-node-fs version the lockfile resolves, outside the repository:
+`third_party/cargo/NOTICES` lists the Rust crates compiled into the Rust runner's binaries (Monty's
+among them) for linux/amd64 and linux/arm64, from `Cargo.lock`; the Rust image ships it. It is
+generated, never edited by hand. Regenerate it when `Cargo.lock` changes, from the repository root:
 
 ```sh
-git clone --depth 1 --branch v1.7.0 https://github.com/pydantic/monty <monty>
-git clone --depth 1 --branch jco-node-fs-v0.3.2 https://github.com/bytecodealliance/jco <jco>
-make code-runner-notices MONTY=<monty> JCO=<jco>
+make code-runner-notices
 ```
 
 The tool judges every component with the code runner's licence policy (`codeRunnerPolicy` in
 `tools/notices/licences.go`: the enterprise list, without MPL-2.0, and exceptions by name and
-version, among them `colored` under MPL-2.0) and writes nothing when one is refused. The tests in
-`tools/notices` fail when the files no longer match the Monty pin, the jco-node-fs version or the
-lockfile.
+version: `colored` under MPL-2.0, `monty` under MIT AND Python-2.0.1, `minicbor` and
+`minicbor-serde` under BlueOak-1.0.0) and writes nothing when one is refused. The tests in
+`tools/notices` fail when the file was made from another `Cargo.lock`. The TypeScript runner's
+`third_party/{npm,monty,jco-node-fs}/NOTICES` are no longer generated and go with it.
 
 ## Tests
 
 From the repository root: `pnpm test` (project `code-runner`).
 
-## Rust workspace
+## Rust runner
 
 `Cargo.toml`, `crates/` and `deny.toml` in this directory are the Rust code runner that is replacing
 the TypeScript one (`src/`). Crates: `protocol` (wire messages and checks), `engine` (Monty, the
-only crate that links it), `run` (the process of one run), `service` (the HTTP service).
+only crate that links it), `run` (the binary `code-runner-run`, the process of one run), `service`
+(the binary `code-runner`, the HTTP service; `code-runner health` is the image's health check and
+`code-runner licence-keys` prints the licence issuer's keys it builds in). The engine's test
+corpus is `crates/engine/tests/corpus/`; the run process runs it again under its sandbox
+(`crates/run/tests/sandbox_corpus.rs`).
 
 Needed: [rustup](https://rustup.rs) (the toolchain is pinned in `rust-toolchain.toml`) and
-`cargo install --locked cargo-deny`. `make code-runner-verify` from the repository root runs
-rustfmt, clippy, the tests and `cargo deny check`; `make code-runner-test-linux` runs the tests in a
-Linux container.
+`cargo install --locked cargo-deny`. From the repository root:
 
-Bumping Monty: set the new commit as `rev` in the four `monty*` lines of `[workspace.dependencies]`
-in `Cargo.toml`, run `cargo update -p monty`, set `ENGINE_VERSION` in `crates/protocol/src/lib.rs`
-to the new version (the test `engine_version_matches_lock` checks it), and re-check the licence
-exceptions in `deny.toml` against the new `Cargo.lock`.
+| Target                                                                   | What it does                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `make code-runner-verify`                                                | rustfmt, clippy (with and without the features `probes` and `test-keys`), the tests and `cargo deny check`                                                                                                                           |
+| `make code-runner-test-linux`                                            | the tests in a Linux container (the sandbox's tests need Linux)                                                                                                                                                                      |
+| `make code-runner-image`                                                 | builds `Dockerfile.rust` as `mcp-registry-code-runner:dev` and checks it: user 1000:1000, no package manager or shell, no feature `probes`, the issuer's keys (`licence-keys.json`), `/healthz` when run hardened under another user |
+| `make code-runner-conformance DOCKERFILE=ee/code-runner/Dockerfile.rust` | the conformance suite and the container tests of `ee/modules/codemode/infra/runner` against the images                                                                                                                               |
+| `make code-runner-notices`                                               | regenerates `third_party/cargo/NOTICES`                                                                                                                                                                                              |
+| `make code-runner-syscalls CODE_RUNNER_ARCH=arm64`                       | the system calls a run process makes under its sandbox, for the seccomp lists (`crates/run/src/sandbox/syscalls_*.rs`)                                                                                                               |
+| `make code-runner-keys`                                                  | regenerates `licence-keys.json` and `licence-keys.test.json` from `ee/platform/license`                                                                                                                                              |
+
+### Image
+
+`Dockerfile.rust` (context: the repository root) builds `code-runner` and `code-runner-run` with
+`cargo build --locked` on the Rust image of the pinned toolchain and copies them to
+`gcr.io/distroless/cc-debian12` (glibc and libgcc; no shell, no package manager), both pinned by
+digest, for linux/amd64 and linux/arm64. Targets: `runtime` (the last, the default: the published
+image, the issuer's keys) and `test` (feature `test-keys`: the test pair's keys, for integration
+tests only). No image has the feature `probes` (the sandbox's test switches `CODE_RUNNER_TEST_*` and
+`code-runner bench-run`). Build arguments: `CARGO_PROFILE` (`release`, the default, fat LTO; `ci`,
+thin LTO, a few times faster to build and the same behaviour, for integration tests) and
+`CARGO_BUILD_JOBS` (2 by default: optimized builds of Monty run out of memory in a Docker VM of
+8 GiB with one job per CPU). The runner is the container's PID 1 and waits for every run process
+it starts; `HEALTHCHECK` runs `/app/code-runner health`. The variables are the TypeScript
+runner's (`PORT`, `CODE_RUNNER_TOKEN`, `CODE_RUNNER_TOKEN_FILE`, `CODE_RUNNER_WORKERS`) and
+`CODE_RUNNER_REQUIRE_LANDLOCK` (below).
+
+Sizing (`--memory`, `--pids-limit` and `CODE_RUNNER_WORKERS` for the Rust runner): to come from the
+load tests (Task 8 of the Rust runner's plan); until then the TypeScript runner's rule above.
+
+### OS layers of a run process
+
+Monty is a language-level sandbox, so each `code-runner-run` closes itself before it reads the
+script: rlimits (`RLIMIT_NOFILE` 8, `RLIMIT_FSIZE` 0, `RLIMIT_CORE` 0, `RLIMIT_CPU` 60 s),
+`no_new_privs`, Landlock (no file access; from ABI 4 no TCP bind or connect; from ABI 6 signals and
+abstract unix sockets scoped), then a seccomp allow-list per architecture (x86_64, aarch64) that
+kills the process on any other system call. Its environment is empty. rlimits, `no_new_privs` and
+seccomp are required: when one fails to turn on, the run process exits, the service logs `run
+process failed`, and starts answer 429 `no free worker`, so no run is ever served without them.
+Landlock is optional, for kernels without it (before 5.13, Docker Desktop's, RHEL 8): the runner
+logs one line at startup and `code_runner_sandbox_layer{layer="landlock"}` is 0.
+
+| Variable                       | Default | Meaning                                                                                                                             |
+| ------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `CODE_RUNNER_REQUIRE_LANDLOCK` | `0`     | `1` makes Landlock a required layer too: on a kernel without it (and off Linux) no run starts. Any value but `0` or `1` is refused. |
+
+A system call outside the list ends the run with a step `failed runtime "The script's process
+stopped."` and counts `code_runner_run_process_signals_total{signal="SIGSYS"}`. On macOS
+(development) every layer is off.
+
+### Monty
+
+Monty is pinned to one commit: `rev` in the four `monty*` lines of `[workspace.dependencies]` in
+`Cargo.toml` (v1.7.0). The update policy (design section 13): the `rev` is exact; security fixes go
+in at once, the rest in one batch every month to quarter; `rust-toolchain.toml` is raised once a
+quarter. A bump:
+
+1. set the new commit as `rev` in the four `monty*` lines of `Cargo.toml`;
+2. `cargo update -p monty --precise <commit>`;
+3. set `ENGINE_VERSION` in `crates/protocol/src/lib.rs` to the new version (the test
+   `engine_version_matches_lock` checks it against `Cargo.lock`);
+4. `make code-runner-notices`, and re-check the licence exceptions in `deny.toml` and
+   `codeRunnerPolicy` against the new `Cargo.lock`;
+5. `make code-runner-verify` and `make code-runner-test-linux` (the engine's corpus and the OS
+   layers' tests: a new system call shows as a SIGSYS failure; `make code-runner-syscalls` for both
+   architectures), then `make code-runner-conformance DOCKERFILE=ee/code-runner/Dockerfile.rust`
+   (the shared protocol suite).

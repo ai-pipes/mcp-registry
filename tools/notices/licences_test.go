@@ -240,11 +240,6 @@ func TestEveryCodeRunnerComponentHasAnAllowedLicence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, src := range []string{codeRunnerNPM, codeRunnerMonty, codeRunnerJco} {
-		if !slices.ContainsFunc(comps, func(c component) bool { return c.Source == src }) {
-			t.Errorf("no component read from %s", src)
-		}
-	}
 	for _, p := range codeRunnerPolicy.judge(comps) {
 		t.Error(p)
 	}

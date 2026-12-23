@@ -245,62 +245,69 @@ func TestLockHashSeesATransitiveChange(t *testing.T) {
 	}
 }
 
-// The code runner's notices were made from the Monty release ee/code-runner/package.json pins, for
-// both of the image's platforms, and the lockfile entries they were made from are unchanged (a
-// moved transitive dependency fails here until `make code-runner-notices MONTY=<checkout> JCO=<checkout>`).
-func TestCodeRunnerNoticesMatchTheMontyPin(t *testing.T) {
-	version, err := montyVersion(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	monty := read(t, codeRunnerMonty)
-	if !strings.Contains(monty, "\nSource: github.com/pydantic/monty v"+version+" (commit ") {
-		t.Errorf("%s was not made from Monty v%s", codeRunnerMonty, version)
-	}
-	for _, must := range []string{rule + "monty " + version + " - ", rule + "colored ", rule + "monty-js " + version + " - "} {
-		if !strings.Contains(monty, must) {
-			t.Errorf("%s lacks %q", codeRunnerMonty, must)
-		}
-	}
-	npm := read(t, codeRunnerNPM)
-	for _, p := range []string{"@pydantic/monty", "@pydantic/monty-linux-x64-gnu", "@pydantic/monty-linux-arm64-gnu"} {
-		if !strings.Contains(npm, rule+p+"@"+version+" - ") {
-			t.Errorf("%s does not name %s@%s", codeRunnerNPM, p, version)
-		}
-	}
-	if strings.Contains(npm, "-musl@") || strings.Contains(npm, "-darwin-") {
-		t.Errorf("%s names a package of a platform the image does not have", codeRunnerNPM)
-	}
-	recorded := lockInputsRe.FindStringSubmatch(npm)
+// The code runner's notices were made from its Cargo.lock as committed (a changed lockfile fails
+// here until `make code-runner-notices`), and every crate they list is one of its packages from
+// crates.io or Monty's git repository, at that version: Monty's own crates among them, never the
+// workspace's. No network: the lockfile is read as text.
+func TestCodeRunnerNoticesMatchTheCargoLock(t *testing.T) {
+	text := read(t, codeRunnerCargo)
+	recorded := cargoInputsRe.FindStringSubmatch(text)
 	if recorded == nil {
-		t.Fatalf("%s records no lockfile hash", codeRunnerNPM)
+		t.Fatalf("%s records no Cargo.lock hash", codeRunnerCargo)
 	}
-	got, err := lockHash([]byte(read(t, "pnpm-lock.yaml")), []string{"ee/code-runner"}, npmListed(npm))
+	got, err := cargoLockHash(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != recorded[1] {
-		t.Errorf("%s was made from another pnpm-lock.yaml: run `make code-runner-notices MONTY=<checkout> JCO=<checkout>`", codeRunnerNPM)
+		t.Errorf("%s was made from another Cargo.lock: run `make code-runner-notices`", codeRunnerCargo)
+	}
+	sources := cargoLockSources(t, read(t, codeRunnerLock))
+	listed := noticesComponents(codeRunnerCargo, text)
+	for _, c := range listed {
+		source, ok := sources[c.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s lists %s, which %s does not hold", codeRunnerCargo, c.Name, codeRunnerLock)
+		case source == "":
+			t.Errorf("%s lists %s, a crate of the workspace", codeRunnerCargo, c.Name)
+		case !strings.HasPrefix(source, "registry+https://github.com/rust-lang/crates.io-index") &&
+			!strings.HasPrefix(source, "git+https://github.com/pydantic/monty"):
+			t.Errorf("%s lists %s from %s", codeRunnerCargo, c.Name, source)
+		}
+	}
+	monty := ""
+	for nameVersion, source := range sources {
+		if strings.HasPrefix(nameVersion, "monty ") && strings.HasPrefix(source, "git+") {
+			monty = nameVersion
+		}
+	}
+	for _, must := range []string{monty, "colored 3.1.1"} {
+		if !slices.ContainsFunc(listed, func(c component) bool { return c.Name == must }) {
+			t.Errorf("%s does not list %q", codeRunnerCargo, must)
+		}
 	}
 }
 
-// The Rust crates of the native addon @bytecodealliance/jco-node-fs were listed from the jco
-// release of the version the npm notices name, so the addon's crates are covered as Monty's are.
-func TestCodeRunnerNoticesMatchTheJcoNodeFsPackage(t *testing.T) {
-	version, err := jcoNodeFsVersion(read(t, codeRunnerNPM))
-	if err != nil {
-		t.Fatal(err)
-	}
-	jco := read(t, codeRunnerJco)
-	if !strings.Contains(jco, "\nSource: github.com/bytecodealliance/jco jco-node-fs-v"+version+" (commit ") {
-		t.Errorf("%s was not made from jco-node-fs v%s", codeRunnerJco, version)
-	}
-	for _, must := range []string{rule + "napi ", rule + "napi-sys ", rule + "rustix "} {
-		if !strings.Contains(jco, must) {
-			t.Errorf("%s lacks %q", codeRunnerJco, must)
+// cargoLockSources reads a Cargo.lock's packages: "name version" to its source, empty for a
+// member of the workspace.
+func cargoLockSources(t *testing.T, lock string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, block := range strings.Split(lock, "[[package]]\n")[1:] {
+		fields := map[string]string{}
+		for _, line := range strings.Split(block, "\n") {
+			if k, v, ok := strings.Cut(line, " = "); ok && !strings.HasPrefix(v, "[") {
+				fields[k] = strings.Trim(v, `"`)
+			}
 		}
+		if fields["name"] == "" || fields["version"] == "" {
+			t.Fatalf("a package of Cargo.lock without a name or version: %q", block)
+		}
+		out[fields["name"]+" "+fields["version"]] = fields["source"]
 	}
-	if strings.Contains(jco, rule+"jco-node-fs ") {
-		t.Errorf("%s lists the addon's own crate, which npm/NOTICES covers", codeRunnerJco)
+	if len(out) == 0 {
+		t.Fatal("Cargo.lock holds no package")
 	}
+	return out
 }
