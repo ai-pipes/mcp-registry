@@ -91,6 +91,8 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const initialRef = useRef({ value, language, label });
+  // The texts reported through onChange that have not come back as `value` yet, oldest first.
+  const reportedRef = useRef<string[]>([]);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -114,7 +116,10 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       EditorView.contentAttributes.of({ 'aria-label': initial.label }),
       theme,
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) onChangeRef.current(update.state.doc.toString());
+        if (!update.docChanged) return;
+        const text = update.state.doc.toString();
+        reportedRef.current.push(text);
+        onChangeRef.current(text);
       }),
     ];
     if (initial.language === 'markdown') extensions.push(markdown());
@@ -133,9 +138,17 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    // React may render behind fast typing: an echo of the editor's own text is then older than the
+    // document, and applying it would delete the characters typed since.
+    const echo = reportedRef.current.indexOf(value);
+    if (echo !== -1) {
+      reportedRef.current.splice(0, echo + 1);
+      return;
+    }
     const current = view.state.doc.toString();
     if (current !== value) {
       view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+      reportedRef.current = []; // `value` is already the parent's: no echo will follow
     }
   }, [value]);
 

@@ -37,10 +37,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **The skill and subagent editors no longer lose characters typed quickly.** When the page rendered later than the next key press, seen in Firefox, the editor put back its own older text and deleted what was typed in between.
 - A token endpoint that refuses with HTTP 200 and an `error` in the body, as GitHub does, is understood as a refusal. A refused refresh token (`invalid_grant`, or GitHub's `bad_refresh_token`) now expires the connection, so the person is asked to connect again; before, every call answered "unavailable".
 - **A stopping server no longer cuts off requests of busy clients.** It closed every kept connection at once, also when a request was already on its way on it, and clients do not repeat a `POST`. Now it lets the connections retire first: for up to 2 seconds it goes on answering with `Connection: close`. The replicas being replaced need this version, so an update from 3.0.1 can still cut off a few requests.
 - **The gateway recovers from a database server that vanishes.** When the server's node failed or its network was cut, nothing closed the connections to it, and the gateway waited on them for about 15 minutes although the new primary was up: events were not delivered and most of the pool was taken. It now gives such connections up within about 20 seconds, and a new connection after 10 (or `connect_timeout` of the address). Statements still have no time limit of their own.
 - OPERATIONS.md gave too low a number of database connections for several replicas: it left out the extra replica of a rolling update and the 4 connections per replica that `SCIM=on` adds ("Connections to Postgres").
+
+### Security
+
+- `postcss-selector-parser` 7.1.8 or later in the web build's tooling (GHSA-67xj-gfww-g738, slow parsing of crafted selectors), through a pnpm override. It is not in the image.
 
 ## [3.0.1] - 2026-12-19
 
