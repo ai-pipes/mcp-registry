@@ -240,6 +240,17 @@ lint_cluster() {
   has 'kind: HorizontalPodAutoscaler' 'minReplicas: 2' 'maxReplicas: 4'
   grep -qE '^  replicas:' <<<"$out" && fail "the Deployment sets replicas next to an autoscaler"
 
+  # The migration Job runs where the replicas may run and pulls as they do; every database host has its port open.
+  out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --is-upgrade --show-only templates/migration-job.yaml \
+    --set serviceAccount.create=false --set serviceAccount.name=puller --set affinity.podAffinity.marker=x)"
+  has 'serviceAccountName: puller' 'marker: x'
+  # The account that the chart creates may not exist yet when the hook runs.
+  out="$(helm template "$RELEASE" "$CHART" "${on[@]}" --is-upgrade --show-only templates/migration-job.yaml --set serviceAccount.create=true)"
+  grep -q 'serviceAccountName' <<<"$out" && fail "the migration Job names an account of the same release"
+  out="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --show-only templates/networkpolicy.yaml --set networkPolicy.enabled=true \
+    --set 'database.url=postgres://mcp@one:6001\,two:6002\,three/mcp')"
+  has 'port: 6001' 'port: 6002' 'port: 5432'
+
   # Without the switch: one replica of the core image and none of the cluster's objects.
   out="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set license.enabled=true --is-upgrade)"
   has 'replicas: 1' 'terminationGracePeriodSeconds: 20' 'image: "?ghcr.io/ai-pipes/mcp-registry:[0-9.]+"?'

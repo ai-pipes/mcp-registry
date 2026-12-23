@@ -29,7 +29,11 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
-      {{- pick $pod "securityContext" "imagePullSecrets" "nodeSelector" "tolerations" "volumes" | toYaml | nindent 6 }}
+      {{- pick $pod "securityContext" "imagePullSecrets" "nodeSelector" "affinity" "tolerations" "volumes" | toYaml | nindent 6 }}
+      {{- if and (not .Values.serviceAccount.create) $pod.serviceAccountName }}
+      # Your own account may carry the pull secrets; one the chart creates may not exist yet.
+      serviceAccountName: {{ $pod.serviceAccountName }}
+      {{- end }}
       containers:
         - name: migrate
           command: [mcp-registry, migrate]

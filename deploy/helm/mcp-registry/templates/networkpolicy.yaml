@@ -2,7 +2,10 @@
 {{- $np := .Values.networkPolicy }}
 {{- $ports := list }}
 {{- range compact (list .Values.database.url (default "" .Values.database.migrationUrl)) }}
-{{- $ports = append $ports (default "5432" (trimPrefix ":" (regexFind ":[0-9]+$" (urlParse .).host))) }}
+{{- /* Not urlParse: it refuses a list of hosts. */}}
+{{- range splitList "," (regexReplaceAll "^[^/]*//([^/?@]*@)?([^/?]*).*$" . "${2}") }}
+{{- $ports = append $ports (default "5432" (trimPrefix ":" (regexFind ":[0-9]+$" .))) }}
+{{- end }}
 {{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
