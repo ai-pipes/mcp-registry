@@ -156,6 +156,9 @@ type Runtime struct {
 	// flight end then (and write their `transport_error` row, which needs the pool, so the pool
 	// is closed only after the requests have drained). Nil for the CLI, which runs no calls.
 	CallsContext context.Context
+	// Applied is the migrations the CLI applied before it runs a command (nil for the server, which
+	// logs them).
+	Applied []string
 }
 
 // newRuntime builds the Runtime for cfg over an open pool. The box seals with SECRETS_KEY and
@@ -282,6 +285,7 @@ func platformModule(rt Runtime, id identityWiring) Module {
 			{Path: "/api/version", Middleware: []httpx.Middleware{session}},
 			{Path: "/api/audit", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		},
+		Commands:  []CLICommand{migrateCommand(rt)},
 		Jobs:      platformJobs(rt),
 		auditJobs: func(p *AuditRetentionPolicy) []scheduler.Job { return auditRetentionJobs(rt, p) },
 	}

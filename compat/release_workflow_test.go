@@ -420,6 +420,18 @@ const coreLegOnly = "matrix.image == 'core'"
 // appVersion.
 const chartPackage = `helm package deploy/helm/mcp-registry --version "$version" --app-version "$version"`
 
+// chartLints are the lints before the packaging: the ordinary install and the cluster mode.
+var chartLints = []string{
+	"helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml\n",
+	"helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml -f deploy/helm/ci/values-cluster.yaml\n",
+}
+
+// lintsTheChart: run lints the chart with both sets of values before it packages it.
+func lintsTheChart(run string) bool {
+	before, _, _ := strings.Cut(run, "helm package")
+	return !slices.ContainsFunc(chartLints, func(lint string) bool { return !strings.Contains(before, lint) })
+}
+
 // chartProblems: only publish pushes the chart, after it verified the image's signature: it installs
 // helm, packages the chart at VERSION, pushes it to <registry>/<owner>/charts, signs the digest the
 // push reported and verifies that signature, in that order; no other job pushes a chart or logs in
@@ -465,6 +477,9 @@ func chartProblems(jobs map[string]any) []string {
 				!strings.Contains(run, `echo "repo=${IMAGE%/*}/charts"`) || env["IMAGE"] != "${{ steps.image.outputs.name }}" {
 				add("job %s packages the chart otherwise than %s with the version read from VERSION, recording repo=${IMAGE%%/*}/charts (IMAGE the lowercased image name) in a step with an id", chartJob, chartPackage)
 				continue
+			}
+			if !lintsTheChart(run) {
+				add("job %s packages the chart without linting it with the smoke and the cluster values", chartJob)
 			}
 			pkgID = id
 			note("package", i)
@@ -525,7 +540,7 @@ func chartProblems(jobs map[string]any) []string {
 		uses, _ := step["uses"].(string)
 		run, _ := step["run"].(string)
 		installs = installs || strings.HasPrefix(uses, "azure/setup-helm@")
-		packages = packages || (strings.Contains(run, "helm lint --strict deploy/helm/mcp-registry") && strings.Contains(run, chartPackage))
+		packages = packages || (lintsTheChart(run) && strings.Contains(run, chartPackage))
 	}
 	if !installs || !packages {
 		add("job assemble does not install helm, lint the chart and package it as publish does (%s)", chartPackage)
@@ -1468,6 +1483,18 @@ func TestReleaseWorkflowGuardRefusesBrokenCopies(t *testing.T) {
 			old:    "          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          meta=",
 			new:    "          helm package deploy/helm/mcp-registry --destination \"$RUNNER_TEMP/chart\"\n          meta=",
 			reason: "job assemble does not install helm, lint the chart and package it",
+		},
+		{
+			name:   "the rehearsal does not lint the cluster mode",
+			old:    "          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml -f deploy/helm/ci/values-cluster.yaml\n          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          meta=",
+			new:    "          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          meta=",
+			reason: "job assemble does not install helm, lint the chart and package it",
+		},
+		{
+			name:   "publish does not lint the cluster mode",
+			old:    "          helm lint --strict deploy/helm/mcp-registry -f deploy/helm/ci/values-smoke.yaml -f deploy/helm/ci/values-cluster.yaml\n          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          file=",
+			new:    "          helm package deploy/helm/mcp-registry --version \"$version\" --app-version \"$version\" --destination \"$RUNNER_TEMP/chart\"\n          file=",
+			reason: "job publish packages the chart without linting it",
 		},
 		{
 			name:   "the chart is packaged at another version",

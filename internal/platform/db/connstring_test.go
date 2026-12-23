@@ -185,3 +185,16 @@ func TestParseConfigLeavesOtherFormsAlone(t *testing.T) {
 		t.Errorf("got %q", out)
 	}
 }
+
+// A new connection is bounded even when the address says nothing; connect_timeout wins.
+func TestConnectTimeout(t *testing.T) {
+	for query, want := range map[string]time.Duration{"": defaultConnectTimeout, "?connect_timeout=3": 3 * time.Second, "?connect_timeout=60": time.Minute} {
+		cfg, err := parseConfig(base+query, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.ConnConfig.ConnectTimeout; got != want {
+			t.Errorf("%q: %v, want %v", query, got, want)
+		}
+	}
+}

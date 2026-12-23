@@ -8,6 +8,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -97,6 +98,9 @@ func settled(sealed []byte, k Keys) string {
 	return KeyCheckMismatch
 }
 
+// undefinedTable is the SQLSTATE of a query over a table that does not exist.
+const undefinedTable = "42P01"
+
 // readSealed returns the stored value, or nil when the table is empty.
 func readSealed(ctx context.Context, pool *pgxpool.Pool) ([]byte, error) {
 	var sealed []byte
@@ -140,9 +144,14 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, k Keys) (string, error) {
 	return settled(stored, k), nil
 }
 
-// Inspect is the read-only judgement: it never creates or changes the stored value.
+// Inspect is the read-only judgement: it never creates or changes the stored value. A database whose
+// migrations have not created the table yet has none.
 func Inspect(ctx context.Context, pool *pgxpool.Pool, k Keys) (string, error) {
 	sealed, err := readSealed(ctx, pool)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == undefinedTable {
+		return KeyCheckAbsent, nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("key check: %w", err)
 	}

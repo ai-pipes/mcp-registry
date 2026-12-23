@@ -5,11 +5,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -45,7 +47,7 @@ func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestARequestWithoutTheKeyIsRefusedAndLogged(t *testing.T) {
 	log := &lockedBuffer{}
-	srv := httptest.NewServer(newHandler("Key "+testKey, log))
+	srv := httptest.NewServer(newHandler("Key "+testKey, log, false))
 	t.Cleanup(srv.Close)
 	for _, key := range []string{"", "Key wrong", testKey} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
@@ -70,7 +72,7 @@ func TestARequestWithoutTheKeyIsRefusedAndLogged(t *testing.T) {
 
 func TestWithTheKeyEchoIsListedAndCalled(t *testing.T) {
 	log := &lockedBuffer{}
-	srv := httptest.NewServer(newHandler("Key "+testKey, log))
+	srv := httptest.NewServer(newHandler("Key "+testKey, log, false))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1.0.0"}, nil)
@@ -106,10 +108,34 @@ func TestWithTheKeyEchoIsListedAndCalled(t *testing.T) {
 	}
 }
 
+// The long call of the cluster smoke, only with SMOKE_WAIT_TOOL.
+func TestWaitEchoesAfterTheSeconds(t *testing.T) {
+	srv := httptest.NewServer(newHandler("Key "+testKey, io.Discard, true))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1.0.0"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             srv.URL + "/mcp",
+		HTTPClient:           &http.Client{Transport: headerTransport{keyHeader, "Key " + testKey}},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	start := time.Now()
+	r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "wait", Arguments: map[string]any{"seconds": 1}})
+	if err != nil || r.IsError || time.Since(start) < time.Second {
+		t.Fatalf("after %s: %v %+v", time.Since(start), err, r)
+	}
+	if text, ok := r.Content[0].(*mcp.TextContent); !ok || text.Text != `{"seconds":1}` {
+		t.Fatalf("content %+v", r.Content[0])
+	}
+}
+
 // A GET or DELETE (no JSON-RPC body) is logged with "-" as its method.
 func TestARequestWithoutABodyIsLoggedWithADash(t *testing.T) {
 	log := &lockedBuffer{}
-	srv := httptest.NewServer(newHandler("Key "+testKey, log))
+	srv := httptest.NewServer(newHandler("Key "+testKey, log, false))
 	t.Cleanup(srv.Close)
 	resp, err := http.Get(srv.URL + "/mcp")
 	if err != nil {

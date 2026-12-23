@@ -76,17 +76,18 @@ RUN v="$(tr -d '[:space:]' < VERSION)" \
     && { grep -q 'mcp-registry/ee/' /out/mcp-registry-ee || { echo "the enterprise binary links no package of ee/" >&2; exit 1; }; }
 
 # --- smoke-go: the test-only tools of scripts/smoke.sh in Go (compat/cmd/smoke-upstream, the fake
-#     upstream MCP server, and compat/cmd/smoke-client, the MCP client), built with -tags compat. Built
-#     only by scripts/smoke.compose.yml; nothing of it reaches an image people run. ------------------
+#     upstream MCP server, and compat/cmd/smoke-client, the MCP client) and of
+#     scripts/helm-cluster-smoke.sh (compat/cmd/cluster-load), built with -tags compat. Built only by
+#     scripts/smoke.compose.yml and that script; nothing of it reaches an image people run. ------------------
 FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS smoke-go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY compat/cmd compat/cmd
-RUN CGO_ENABLED=0 go build -tags compat -trimpath -ldflags "-s -w" -o /out/ ./compat/cmd/smoke-upstream ./compat/cmd/smoke-client
+RUN CGO_ENABLED=0 go build -tags compat -trimpath -ldflags "-s -w" -o /out/ ./compat/cmd/smoke-upstream ./compat/cmd/smoke-client ./compat/cmd/cluster-load
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS smoke-go
-COPY --from=smoke-go-build /out/smoke-upstream /out/smoke-client /usr/local/bin/
+COPY --from=smoke-go-build /out/smoke-upstream /out/smoke-client /out/cluster-load /usr/local/bin/
 USER 65534:65534
 EXPOSE 8080
 CMD ["smoke-upstream"]

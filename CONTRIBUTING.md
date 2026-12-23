@@ -19,6 +19,8 @@ bash scripts/smoke.sh             # builds the image, runs CLI -> MCP search -> 
 bash scripts/quickstart-smoke.sh  # quickstart.compose.yml from stdin against the image built from this tree
 make helm-lint                    # helm lint and the values schema of deploy/helm/mcp-registry (pinned helm)
 HELM_SMOKE_IMAGE=mcp-registry:compat bash scripts/helm-smoke.sh  # the chart in a throwaway kind cluster
+bash scripts/helm-cluster-smoke.sh  # its cluster mode under load, about 15 minutes; builds its own images
+bash scripts/helm-failover-smoke.sh # failovers of the database under load; needs about 8 GB of memory and of disk for Docker
 bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the built image (pnpm exec playwright install chromium)
 ```
 
@@ -32,6 +34,24 @@ bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the bui
 - **Never log secrets, tokens, or call arguments and results.** Hold a secret in `kernel.Secret`/`kernel.SecretBytes` (CLAUDE.md, "Secret-carrying types").
 - **Changelog.** A change an operator can see (a setting, a CLI command, an upgrade step, a changed default, a fix they would notice) adds a line to `CHANGELOG.md` in the same pull request.
 - Keep docs in step: a new module, term, command or environment variable updates `CLAUDE.md`, the user documentation (`README.md`, `CONFIGURATION.md`, `OPERATIONS.md`, `MCP.md`, `UPGRADING.md`, `ee/README.md`, the chart's README) and `.env.example` in the same PR.
+
+## Migrations
+
+**The previous version must run on the new schema.** During a rolling upgrade the first new process migrates the database while processes of the previous version still serve, so within 3.x every release works on the schema of the next one. Expand first, contract later:
+
+- A new column is nullable or has a default; a new table or index is free.
+- Removing or renaming a column or table, `SET NOT NULL`, changing a column's type and narrowing a check wait for the minor release after the one whose code stopped relying on the old form.
+
+`TestNoMigrationBreaksThePreviousVersion` (`internal/archtest`) refuses `DROP TABLE`, `DROP SCHEMA`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN ... TYPE` and `SET NOT NULL` in `migrations/` from `0030` and in `ee/migrations/` from `ee_0005`. It reads the text only: a narrowed check, a new `NOT NULL` column without a default or a change of what a value means is for the review to catch, and `scripts/helm-cluster-smoke.sh` upgrades a running cluster from the last release.
+
+A statement whose release already followed the rule (the previous version no longer uses the column), or an agreed exception, carries its reason on the line before it:
+
+```sql
+-- breaks-previous: 3.1 stopped reading the column
+alter table demo.a drop column unread;
+```
+
+An exception that does break the previous version needs all three, in the same pull request: the owner's decision, an entry in `CHANGELOG.md` that starts with "Needs downtime", and a section in `UPGRADING.md` that says to stop every replica before the upgrade.
 
 ## Fuzzing
 
@@ -157,7 +177,7 @@ When a new or updated dependency fails:
 6. Before tagging, go through the open Dependabot alerts (`gh api repos/ai-pipes/mcp-registry/dependabot/alerts?state=open`) and pull requests: merge the security updates into the release, or name in the release-prep pull request why one waits (for example `govulncheck` shows the code is not reached). The release's own checks (`govulncheck`, `pnpm audit --audit-level=high`) pass on a vulnerable version whose code is not reached or whose severity is moderate, so they do not replace this step.
 7. Merge to `main` (a release of an older line: to `release/<major>.x`, see below).
 8. Tag `v<version>` on `main` (or on `release/<major>.x`) and push the tag. The release workflow checks the tag, the changelog entry and that the commit is on `main` or on `release/<major>.x` of the tag's own major, builds the image natively on an amd64 and an arm64 runner and tests each (version printed by the image, quick-start smoke, compose smoke), and only then pushes each architecture by digest (refused unless its layers and its configuration, such as user, command, environment and healthcheck, are the tested ones) and merges the two into one manifest list under the tags, checked to hold exactly those two images: always `<major>.<minor>.<patch>`, and each of `<major>.<minor>`, `<major>` and `latest` only if no released `v*` tag in its series is higher (`scripts/release-tags.mjs`; a tag never moves back). It signs and attests that list, then packages the Helm chart at `VERSION`, pushes it to `oci://ghcr.io/ai-pipes/charts/mcp-registry` and signs it (the chart has only version tags), and attests the build provenance of the client CLI's binaries and `SHA256SUMS` (job `attest-cli`) before the GitHub Release attaches them. If the push step reports that the pushed image is not the tested one (the build cache was evicted), re-run all jobs, not only the failed ones.
-9. After the workflow finishes, confirm an anonymous pull works (`docker logout ghcr.io; docker pull ghcr.io/ai-pipes/mcp-registry:<version>`) and that the package is public and linked to the repository; the same for the chart (`helm pull oci://ghcr.io/ai-pipes/charts/mcp-registry --version <version>`, package `charts/mcp-registry`: the first release creates it private, make it public once).
+9. After the workflow finishes, confirm an anonymous pull works (`docker logout ghcr.io; docker pull ghcr.io/ai-pipes/mcp-registry:<version>`) and that the package is public and linked to the repository; the same for the chart (`helm pull oci://ghcr.io/ai-pipes/charts/mcp-registry --version <version>`, package `charts/mcp-registry`: the first release creates it private, make it public once). Then raise `OLD_IMAGE` in `scripts/helm-cluster-smoke.sh` to it on `main`: the next rolling upgrade starts from this release.
 
 Recovery and order:
 
@@ -206,7 +226,7 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `build`, `perf`
 - [ ] No architecture, lint or coverage rule was weakened.
 - [ ] No secrets, tokens or call payloads are logged or returned to clients.
 - [ ] `CLAUDE.md`, the user documentation (README and the files it lists under "Documentation") and `.env.example` are updated if behaviour, configuration or vocabulary changed.
-- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema. A new migration ends the cheap way back within 2.0.x (UPGRADING.md, "Going back"): say so in the changelog.
+- [ ] Database changes come as a new migration in `migrations/` (never edit an applied one) and stay inside the module's own schema, and the previous version runs on the new schema (see [Migrations](#migrations)). A new migration ends the cheap way back within 2.0.x (UPGRADING.md, "Going back"): say so in the changelog.
 - [ ] The [Contributor License Agreement](./CLA.md) is signed (CLA Assistant asks on your first pull request).
 
 ## Contributor License Agreement

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -23,7 +22,6 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
-	"github.com/ai-pipes/mcp-registry/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -188,8 +186,8 @@ func Run(ctx context.Context, o Options) int {
 	}
 
 	// draining turns /readyz to 503 as the first step of the shutdown.
-	var draining atomic.Bool
-	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, draining.Load, asm.paths()), logger)
+	var draining drain
+	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, &draining, asm.paths()), &draining, logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
@@ -373,19 +371,14 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	case v == eeWarn:
 		logger.Warn(msgEEDowngradeAllowed)
 	}
-	applied, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...)
+	applied, err := applyMigrations(ctx, o.Config, pool, o.MigrationSets)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			return startCancelled
 		}
-		var newer *migrate.NewerDatabaseError
-		var failed *migrate.MigrationError
-		var badSet *migrate.SetError
-		switch {
-		case errors.As(err, &newer), errors.As(err, &failed), errors.As(err, &badSet):
-			// These texts are written for the operator and carry no data.
-			logging.Fatal(logger, err.Error())
-		default:
+		if text, ok := migrationFailure(err); ok {
+			logging.Fatal(logger, text)
+		} else {
 			logging.Fatal(logger, "migrations failed", logging.ErrAttr(err))
 		}
 		return startRefused
@@ -444,24 +437,24 @@ func stopAllThenClose(ctx context.Context, stops, closers []func(context.Context
 	return errors.Join(errs...)
 }
 
-// shutdown stops accepting connections and drains requests while the worker and the scheduler
+// shutdown retires the connections, stops accepting new ones and drains requests while the worker and the scheduler
 // stop, all under one limit (the gateway's calls in flight are cancelled after callsGrace); then the closers of the modules run, then the pool is closed, only
 // after every one of them has returned (a request or a job in flight still uses it). exit is the
 // code to return when it all goes well. Its first step sets draining, so /readyz answers 503
 // before the listener closes and while requests drain.
-func shutdown(o Options, logger *slog.Logger, srv *http.Server, pool *pgxpool.Pool, draining *atomic.Bool, cancelCalls func(), stops []func(context.Context) error, closers []func(context.Context) error, exit int) int {
-	draining.Store(true)
-	// The listeners close at once (srv.Shutdown, below); the gateway's calls in flight get
+func shutdown(o Options, logger *slog.Logger, srv *http.Server, pool *pgxpool.Pool, draining *drain, cancelCalls func(), stops []func(context.Context) error, closers []func(context.Context) error, exit int) int {
+	draining.begun.Store(true)
+	// The listener answers a moment longer while its connections retire (drain.stop); the gateway's calls in flight get
 	// callsGrace to finish on their own, and the ones still running then are cancelled (an upstream
 	// call blocked for minutes would otherwise hold the drain until the limit). Each cancelled call
 	// still writes its log row, which needs the pool: the pool is closed below only after every
 	// request has returned. The timer is stopped when the shutdown ends earlier, and a shutdown
-	// with nothing in flight is not delayed: srv.Shutdown returns as soon as the server is idle.
+	// with no connection open is not delayed.
 	grace := time.AfterFunc(callsGraceOf(o), cancelCalls)
 	defer grace.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownLimitOf(o))
 	defer cancel()
-	err := stopAllThenClose(ctx, append(stops, srv.Shutdown), closers)
+	err := stopAllThenClose(ctx, append(stops, func(ctx context.Context) error { return draining.stop(ctx, srv) }), closers)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			logger.Error("shutdown timed out")

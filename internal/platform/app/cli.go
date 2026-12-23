@@ -15,7 +15,6 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
-	"github.com/ai-pipes/mcp-registry/migrations"
 )
 
 // usageOrder is the fixed order of the commands in the usage text (the order of USAGE in
@@ -23,7 +22,7 @@ import (
 // create-service-account of 2.2 after login-link); registered commands not listed follow by name.
 var usageOrder = []string{
 	"create-user", "rekey-user", "unlink-user", "create-token", "rotate-token", "login-link", "create-service-account", "create-server", "sync", "reindex",
-	"rotate-secrets-key", "reset-key-check",
+	"rotate-secrets-key", "reset-key-check", cmdMigrate,
 }
 
 // usageFor is the usage text of the registered commands: a header, then each command's Usage entry
@@ -237,12 +236,15 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		logger.Warn(msgEEDowngradeAllowed)
 	}
 
-	if _, err := migrate.Run(ctx, pool, append([]migrate.Set{{Name: migrate.CoreSet, Files: migrations.FS}}, o.MigrationSets...)...); err != nil {
-		var newer *migrate.NewerDatabaseError
-		var failed *migrate.MigrationError
-		var badSet *migrate.SetError
-		if errors.As(err, &newer) || errors.As(err, &failed) || errors.As(err, &badSet) {
-			return fail(err.Error()) // written for the operator, carries no data
+	if name == cmdMigrate {
+		if err := refuseMigrate(ctx, cfg, pool); err != nil {
+			return fail(err.Error())
+		}
+	}
+	applied, err := applyMigrations(ctx, cfg, pool, o.MigrationSets)
+	if err != nil {
+		if text, ok := migrationFailure(err); ok {
+			return fail(text)
 		}
 		return fail("migrations failed")
 	}
@@ -251,6 +253,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	if err != nil {
 		return fail("cannot build the runtime")
 	}
+	rt.Applied = applied
 	asm, err := assemble(modulesOf(o.modules, rt, o.Extensions))
 	if err != nil {
 		return fail(err.Error())
@@ -272,7 +275,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	}
 
 	if command.Guard != GuardNone {
-		verdict, err := crypto.Inspect(ctx, pool, crypto.NewKeys(cfg.SecretsKey.Reveal(), cfg.SecretsKeyOld.Reveal()))
+		verdict, err := inspectKey(ctx, cfg, pool)
 		if err != nil {
 			return fail("secrets key check failed")
 		}

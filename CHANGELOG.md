@@ -19,15 +19,27 @@ All notable changes to this project are documented in this file. The format foll
 - **Editing many tools at once.** The tool list of a server has a search, filters (with their own access, hidden, claimed read-only, claimed destructive, without either claim) and a selection to restrict, hide or show; badges show what the server claims about a tool.
 - **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
 - Documentation: how to connect an MCP server that speaks only stdio (CONFIGURATION.md, "Connecting a stdio server"), with two Compose examples: Grafana's server in its own HTTP mode, and a bridge in front of a stdio program. The gateway itself does not change: it still starts no programs.
+- **Rolling updates.** From this release on, a 3.x version runs on the schema of the next one, so replicas can be replaced one at a time (OPERATIONS.md, "Rolling updates"); a release that needs a stop will say "Needs downtime" here. A check refuses migrations that would break the previous version.
+- **`mcp-registry migrate`** applies the pending migrations, checks `SECRETS_KEY` against the database and exits: a step to run before new replicas start.
+- **`DATABASE_MIGRATION_URL`**: a direct address for the migrations when `DATABASE_URL` names a pooler in transaction mode.
+- **`SECRETS_KEY_OLD_FILE`**: the second key of a rotation from a file. OPERATIONS.md describes how to change the key across several replicas without downtime.
+- **Several replicas in the Helm chart** (enterprise edition, licence feature `ha`): `cluster.enabled` runs 2-20 replicas spread over nodes, with a disruption budget, a pause that lets long calls finish, the migrations as a Job before each upgrade and an optional autoscaler. A licence that ends never stops a replica. Installs without it render as before.
+- **Chart values** `edition` (chooses the image), `database.migrationUrl`, `secretsKeyOld`, `topologySpreadConstraints` and `networkPolicy`.
+- **`EXPECT_EDITION`** (`core` or `ee`): the image of the other edition refuses to start before it touches the database.
 
 ### Changed
 
 - **People can connect an upstream account whose OAuth provider is on any site**, GitHub for example, not only on the gateway's own registrable domain. A browser coming back from another site does not send the `SameSite=Strict` session cookie, which ended in `error=unauthenticated`; the callback now answers such a request once with a page of the gateway that opens the callback again, and that request carries the session. The cookie stays `SameSite=Strict`, there is no new cookie and nothing to configure. Service accounts connected by an admin work the same way.
 - The server form shows the callback URL to register at the OAuth provider, with a copy button; CONFIGURATION.md has a recipe for GitHub.
+- A start with no pending migration only reads the list of applied ones and no longer waits for the migration lock.
+- A migration waits at most 5 seconds for a table in use and is tried up to 5 times, instead of waiting without a limit while the queries of running replicas queue behind it.
 
 ### Fixed
 
 - A token endpoint that refuses with HTTP 200 and an `error` in the body, as GitHub does, is understood as a refusal. A refused refresh token (`invalid_grant`, or GitHub's `bad_refresh_token`) now expires the connection, so the person is asked to connect again; before, every call answered "unavailable".
+- **A stopping server no longer cuts off requests of busy clients.** It closed every kept connection at once, also when a request was already on its way on it, and clients do not repeat a `POST`. Now it lets the connections retire first: for up to 2 seconds it goes on answering with `Connection: close`. The replicas being replaced need this version, so an update from 3.0.1 can still cut off a few requests.
+- **The gateway recovers from a database server that vanishes.** When the server's node failed or its network was cut, nothing closed the connections to it, and the gateway waited on them for about 15 minutes although the new primary was up: events were not delivered and most of the pool was taken. It now gives such connections up within about 20 seconds, and a new connection after 10 (or `connect_timeout` of the address). Statements still have no time limit of their own.
+- OPERATIONS.md gave too low a number of database connections for several replicas: it left out the extra replica of a rolling update and the 4 connections per replica that `SCIM=on` adds ("Connections to Postgres").
 
 ## [3.0.1] - 2026-12-19
 

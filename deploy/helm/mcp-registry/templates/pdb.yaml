@@ -1,0 +1,15 @@
+{{- if and (include "mcp-registry.clustered" .) .Values.cluster.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "mcp-registry.fullname" . }}
+  labels:
+    {{- include "mcp-registry.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ int .Values.cluster.podDisruptionBudget.maxUnavailable }}
+  # A replica that is not ready serves nobody: it never blocks the drain of its node.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "mcp-registry.selectorLabels" . | nindent 6 }}
+{{- end }}

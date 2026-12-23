@@ -623,8 +623,10 @@ func TestTheJobsVouchOnlyForHeldKeys(t *testing.T) {
 		run(m, 0)
 		exec(s, `delete from platform.audit_log where id in ($1, $2)`, a, b)
 		exec(s, `insert into ee_auditexport.segments (from_seq, key_fingerprint, created_at) values (1000, 'x', now() - interval '1 day')`)
+		// The run is stamped with this process's clock, like the sealing before it: by the clock of a
+		// database that is behind, the run would come before the sealing and excuse nothing.
 		exec(s, `insert into ee_auditexport.prunings (prefix, cutoff, before_id, deleted, run_at, mac)
-			values ('', now() - interval '150 days', $1, 2, now(), '\x00')`, b+1)
+			values ('', now() - interval '150 days', $1, 2, $2, '\x00')`, b+1, time.Now())
 		run(m, 2)
 		if n := scalar(s, `select seq from ee_auditexport.anchor`); n != 0 {
 			t.Fatalf("the anchor moved to %d", n)
