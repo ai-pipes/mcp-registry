@@ -20,6 +20,7 @@ bash scripts/quickstart-smoke.sh  # quickstart.compose.yml from stdin against th
 make helm-lint                    # helm lint and the values schema of deploy/helm/mcp-registry (pinned helm)
 HELM_SMOKE_IMAGE=mcp-registry:compat bash scripts/helm-smoke.sh  # the chart in a throwaway kind cluster
 bash scripts/helm-cluster-smoke.sh  # its cluster mode under load, about 15 minutes; builds its own images
+bash scripts/helm-failover-smoke.sh # failovers of the database under load; needs about 8 GB of memory and of disk for Docker
 bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the built image (pnpm exec playwright install chromium)
 ```
 

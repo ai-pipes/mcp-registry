@@ -168,7 +168,7 @@ It adds to the ordinary install:
 
 ### A highly available database
 
-Any Postgres with [pgvector](https://github.com/pgvector/pgvector) and a failover of its own will do: a managed service, or an operator. The gateway reconnects by itself after a failover; requests that need the database fail while it lasts. An example for [CloudNativePG](https://cloudnative-pg.io) (1.26 or later):
+Any Postgres with [pgvector](https://github.com/pgvector/pgvector) and a failover of its own will do: a managed service, or an operator. The gateway reconnects by itself after a failover; requests that need the database fail while it lasts, and for up to about 30 seconds more when the old server vanished without closing its connections. An example for [CloudNativePG](https://cloudnative-pg.io) (1.28 or later):
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -183,6 +183,10 @@ spec:
   postgresql:
     parameters:
       max_connections: '100'
+    synchronous: # a commit waits for one standby: a failover loses nothing that was confirmed
+      method: any
+      number: 1
+      failoverQuorum: true # promote only a standby that is known to have every such commit
   bootstrap:
     initdb:
       database: mcp
@@ -203,6 +207,8 @@ spec:
     - name: vector
       ensure: present
 ```
+
+With three instances writes go on while one standby is away and wait while both are; `dataDurability: preferred` under `synchronous` lets them go on, at the price of that guarantee.
 
 `database.url` is then `postgres://mcp@mcp-pg-rw.<namespace>.svc:5432/mcp?sslmode=require`: the service `-rw` always leads to the primary. Behind a pooler in transaction mode also set `database.migrationUrl` to that address ([Connection poolers](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#connection-poolers)). Back up the database **and** the Secret's `secrets-key`, apart from each other ([Backup and restore](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#backup-and-restore)).
 
@@ -244,4 +250,4 @@ Not configurable on purpose: the probes (`startupProbe` on `/livez` for up to 18
 
 ## Development
 
-`make helm-lint` (helm lint and the schema's refusals), `bash scripts/helm-smoke.sh` (the chart in a kind cluster against `HELM_SMOKE_IMAGE`, default `mcp-registry:compat`), `bash scripts/helm-cluster-smoke.sh` (the cluster mode under load, in a kind cluster with two workers), and the Docker-free checks of `compat/helm_chart_test.go` in `make go-verify`. `version` and `appVersion` in `Chart.yaml` must equal the root `VERSION` file.
+`make helm-lint` (helm lint and the schema's refusals), `bash scripts/helm-smoke.sh` (the chart in a kind cluster against `HELM_SMOKE_IMAGE`, default `mcp-registry:compat`), `bash scripts/helm-cluster-smoke.sh` (the cluster mode under load, in a kind cluster with two workers), `bash scripts/helm-failover-smoke.sh` (the CloudNativePG example above and three failovers of it under load), and the Docker-free checks of `compat/helm_chart_test.go` in `make go-verify`. `version` and `appVersion` in `Chart.yaml` must equal the root `VERSION` file.

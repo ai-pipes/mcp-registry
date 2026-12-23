@@ -158,6 +158,8 @@ Size the database before the replicas. Every replica opens up to `DB_POOL_MAX` c
 
 at or below what Postgres accepts (`max_connections` minus `superuser_reserved_connections`). The 5 are for the operator CLI and a separate migration step. Four replicas with SCIM need `(4 + 1) × 14 + 5 = 75`; Postgres accepts 97 by default.
 
+**When the database fails over**, the gateway finds the new primary by itself: point `DATABASE_URL` at an address that follows it. Connections to a server that vanished without closing them are given up within about 20 seconds; a new connection is tried for 10 seconds unless the address has a `connect_timeout`. Meanwhile `/readyz` answers 503 and nothing restarts.
+
 ### Rolling updates
 
 The previous version keeps running on the schema of the next one (a rule of the 3.x line), so replicas can be replaced one at a time while the others serve. An exception is marked "Needs downtime" in the changelog and has a section in [UPGRADING.md](UPGRADING.md).
