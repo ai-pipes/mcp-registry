@@ -40,12 +40,17 @@ func (s *fakeSettingsStore) Load(context.Context) (domain.Limits, bool, error) {
 	return *s.stored, true, nil
 }
 
-func (s *fakeSettingsStore) Save(_ context.Context, l domain.Limits, by string, fx kernel.Effects) error {
+func (s *fakeSettingsStore) Save(_ context.Context, l domain.Limits, by string, audit func(old domain.Limits) kernel.Effects) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.errSave != nil {
 		return s.errSave
 	}
+	old := domain.DefaultLimits()
+	if s.stored != nil {
+		old = *s.stored
+	}
+	fx := audit(old)
 	s.stored = &l
 	s.by = append(s.by, by)
 	s.audit = append(s.audit, fx.Audit...)

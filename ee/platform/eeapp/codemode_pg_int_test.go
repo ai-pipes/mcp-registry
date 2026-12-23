@@ -21,6 +21,7 @@ import (
 	cmdomain "github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 	cminfra "github.com/ai-pipes/mcp-registry/ee/modules/codemode/infra"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -539,7 +540,9 @@ func TestSettingsSaveThenLoadRoundTripsAndAudits(t *testing.T) {
 	store := cminfra.NewPgSettings(pool)
 	ctx := context.Background()
 	target := "limits"
-	fx := kernel.Effects{Audit: []kernel.AuditEntry{{Action: "codemode.limits_update", Target: &target}}}
+	fx := func(cmdomain.Limits) kernel.Effects {
+		return kernel.Effects{Audit: []kernel.AuditEntry{{Action: "codemode.limits_update", Target: &target}}}
+	}
 	cap4 := 4
 	first := cmdomain.Limits{
 		ScriptBytes: 1024, RunTimeoutMs: 600_000, CPUMs: 60_000, MemoryBytes: 256 << 20, MaxCalls: 10_000,
@@ -585,6 +588,55 @@ func TestSettingsSaveThenLoadRoundTripsAndAudits(t *testing.T) {
 	}
 }
 
+// Updates racing on two replicas each audit the limits they replaced: every record's old values are
+// the new values of the record before it, the first's are the defaults.
+func TestConcurrentSettingsUpdatesAuditTheExactOldValues(t *testing.T) {
+	url := pgtestURLMigrated(t)
+	pool := codeModePool(t, url)
+	log := slog.New(slog.DiscardHandler)
+	replicas := []cmapp.Deps{
+		{Settings: cmapp.NewSettings(cminfra.NewPgSettings(pool), kernel.SystemClock{}, log)},
+		{Settings: cmapp.NewSettings(cminfra.NewPgSettings(codeModePool(t, url)), kernel.SystemClock{}, log)},
+	}
+	admin := cmapp.Principal{UserID: "00000000-0000-4000-8000-0000000000a1", Role: identity.RoleAdmin}
+	const updates = 16
+	var wg sync.WaitGroup
+	errs := make([]error, updates)
+	for i := range updates {
+		wg.Go(func() {
+			l := cmdomain.DefaultLimits()
+			l.MaxCalls = i + 1
+			_, errs[i] = cmapp.UpdateSettings(context.Background(), replicas[i%2], admin, l)
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("update %d: %v", i, err)
+		}
+	}
+	rows, err := pool.Query(context.Background(), `select (meta->'old'->>'maxCalls')::int, (meta->'new'->>'maxCalls')::int
+		from platform.audit_log where action = 'codemode.limits_update' order by id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	prev, n := 1000, 0
+	for rows.Next() {
+		var old, nw int
+		if err := rows.Scan(&old, &nw); err != nil {
+			t.Fatal(err)
+		}
+		if old != prev {
+			t.Errorf("record %d: old maxCalls %d, want %d (the record before's new)", n, old, prev)
+		}
+		prev, n = nw, n+1
+	}
+	if err := rows.Err(); err != nil || n != updates {
+		t.Fatalf("records = %d (%v), want %d", n, err, updates)
+	}
+}
+
 // The cache reads the store again once its TTL has passed, never before.
 func TestSettingsCacheTTLOverTheStore(t *testing.T) {
 	store := cminfra.NewPgSettings(codeModePool(t, pgtestURLMigrated(t)))
@@ -597,7 +649,7 @@ func TestSettingsCacheTTLOverTheStore(t *testing.T) {
 	// Another replica's change.
 	changed := cmdomain.DefaultLimits()
 	changed.MaxCalls = 42
-	if err := store.Save(ctx, changed, "admin", kernel.Effects{}); err != nil {
+	if err := store.Save(ctx, changed, "admin", func(cmdomain.Limits) kernel.Effects { return kernel.Effects{} }); err != nil {
 		t.Fatal(err)
 	}
 	start := clock.Now()

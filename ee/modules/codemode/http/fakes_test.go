@@ -192,9 +192,14 @@ func (s *fakeSettings) Load(context.Context) (domain.Limits, bool, error) {
 	return *s.stored, true, nil
 }
 
-func (s *fakeSettings) Save(_ context.Context, l domain.Limits, _ string, fx kernel.Effects) error {
+func (s *fakeSettings) Save(_ context.Context, l domain.Limits, _ string, audit func(domain.Limits) kernel.Effects) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	old := domain.DefaultLimits()
+	if s.stored != nil {
+		old = *s.stored
+	}
+	fx := audit(old)
 	s.stored = &l
 	s.audit = append(s.audit, fx.Audit...)
 	return nil

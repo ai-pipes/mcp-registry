@@ -26,9 +26,11 @@ const readBound = 5 * time.Second
 type SettingsStore interface {
 	// Load is the stored limits; ok false when none are stored (the defaults then apply).
 	Load(ctx context.Context) (l domain.Limits, ok bool, err error)
-	// Save replaces the stored limits, set by the person by, and stores fx's audit records in the
-	// same transaction. The row's time is the store's clock.
-	Save(ctx context.Context, l domain.Limits, by string, fx kernel.Effects) error
+	// Save replaces the stored limits, set by the person by, and stores the audit records that
+	// audit makes of the limits it replaces (the defaults when none are stored), in one
+	// transaction that no other Save interleaves with: the old values are exact. The row's time
+	// is the store's clock.
+	Save(ctx context.Context, l domain.Limits, by string, audit func(old domain.Limits) kernel.Effects) error
 }
 
 // ErrSettingsNotWired is a Deps without Settings: a wiring error. A run is refused rather than run
@@ -165,17 +167,12 @@ func UpdateSettings(ctx context.Context, d Deps, p Principal, l domain.Limits) (
 	if d.Settings == nil {
 		return SettingsView{}, ErrSettingsNotWired
 	}
-	old, ok, err := d.Settings.store.Load(ctx)
-	if err != nil {
-		return SettingsView{}, err
+	audit := func(old domain.Limits) kernel.Effects {
+		return kernel.Effects{Audit: []kernel.AuditEntry{auditOf(p, "codemode.limits_update", "limits", map[string]any{
+			"old": limitsMeta(old), "new": limitsMeta(l),
+		})}}
 	}
-	if !ok {
-		old = domain.DefaultLimits()
-	}
-	fx := kernel.Effects{Audit: []kernel.AuditEntry{auditOf(p, "codemode.limits_update", "limits", map[string]any{
-		"old": limitsMeta(old), "new": limitsMeta(l),
-	})}}
-	if err := d.Settings.store.Save(ctx, l, p.UserID, fx); err != nil {
+	if err := d.Settings.store.Save(ctx, l, p.UserID, audit); err != nil {
 		return SettingsView{}, err
 	}
 	d.Settings.set(l)
