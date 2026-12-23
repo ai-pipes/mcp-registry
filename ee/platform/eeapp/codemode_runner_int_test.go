@@ -53,7 +53,7 @@ var (
 // runnerImage builds the runner's test image once per package run, unless the environment says
 // otherwise (as the runner client's own integration tests read it):
 //
-//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile.rust)
+//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile)
 //	CODE_RUNNER_INT_BUILD_ARGS   build arguments, "--build-arg A=1 --build-arg B=2"
 //	CODE_RUNNER_INT_PREBUILT=1   build nothing: use the image codeRunnerImage as it is
 //	CODE_RUNNER_INT_SKIP=1       skip every test that needs a runner
@@ -68,7 +68,7 @@ func runnerImage(t *testing.T) {
 		}
 		dockerfile := os.Getenv("CODE_RUNNER_INT_DOCKERFILE")
 		if dockerfile == "" {
-			dockerfile = "ee/code-runner/Dockerfile.rust"
+			dockerfile = "ee/code-runner/Dockerfile"
 		}
 		args := append([]string{"build", "-q", "-f", eeRepoRoot + "/" + dockerfile}, strings.Fields(os.Getenv("CODE_RUNNER_INT_BUILD_ARGS"))...)
 		args = append(args, "--target", "test", "-t", codeRunnerImage, eeRepoRoot)

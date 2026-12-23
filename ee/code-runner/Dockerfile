@@ -4,106 +4,91 @@
 # a service and an image of its own, scaled apart from the gateway (design section 8). Build it from
 # the repository root: `make code-runner-image`, or
 #   docker build -f ee/code-runner/Dockerfile -t mcp-registry-code-runner:dev .
+# for linux/amd64 and linux/arm64 (each built natively, or under emulation with --platform).
 # Targets: runtime (the last stage, so the default: the published image) and test (the same image
-# with the licence issuer's keys replaced by the test pair, for integration tests only).
+# built with the test pair's licence keys, cargo feature test-keys, for integration tests only).
+# Neither has the cargo feature probes (the sandbox's test switches and `code-runner bench-run`).
 #
-# Run it hardened (design section 8). The root file system can be read-only: the runner, its run
-# hosts and Monty's worker binary write nothing to disk. For example:
+# Build arguments:
+#   CARGO_PROFILE      release (the default: fat LTO, for the published image) or ci (thin LTO, a
+#                      few times faster to build, the same behaviour: for integration tests)
+#   CARGO_BUILD_JOBS   parallel compiler jobs, 2 by default: optimized builds of Monty and its type
+#                      checker run out of memory in a Docker VM of 8 GiB with one job per CPU; give
+#                      more on a larger builder (CI passes 4)
+#
+# Run it hardened (design section 8). The root file system can be read-only: the runner and its run
+# processes write nothing to disk. For example:
 #   docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-#     --memory 1536m --pids-limit 190 -e CODE_RUNNER_WORKERS=8 \
+#     --memory 1152m --pids-limit 56 --stop-timeout 140 -e CODE_RUNNER_WORKERS=8 \
 #     -e CODE_RUNNER_TOKEN_FILE=/run/secrets/token ... mcp-registry-code-runner
-# (8 workers: memory at least workers x 176 MiB + 128 MiB, pids at least workers x 20 + 30; see
-# README.md.)
-# The user may be any uid (the files are root's and readable by all); the image's is 1000:1000.
+# (sizing: README.md). The user may be any uid (the files are root's and readable by all); the
+# image's is 1000:1000.
 
-# --- deps: the runner's production dependencies for the target platform (pnpm installs the Monty
-#     platform package of the build's architecture, @pydantic/monty-linux-{x64,arm64}-gnu, with the
-#     worker binary `monty`) and its sources, deployed to /out. Node 22 with the digest of the root
-#     Dockerfile's base stage (22.23.5, at least the 22.18 the runner needs for type stripping) and
-#     the pnpm version of package.json, in this stage only. -----------------------------------------
-FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS deps
-RUN npm install --global --no-fund --no-audit pnpm@11.16.0
-WORKDIR /src
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY ee/code-runner/package.json ee/code-runner/
-COPY ee/code-runner/src ee/code-runner/src
-# pnpm 10+ deploys only with injected workspace packages (the runner depends on none of them); it
-# installs from the frozen lockfile and runs no install scripts. The unit tests
-# (src/*.test.ts) and pnpm's own files stay out of the image, and the build fails unless the worker
-# binary of the target's architecture is there and executable.
-RUN pnpm deploy --config.inject-workspace-packages=true --frozen-lockfile --prod --ignore-scripts \
-        --filter @mcp/code-runner /out \
-    && rm /out/pnpm-lock.yaml /out/pnpm-workspace.yaml \
-    && find /out/src -name '*.test.ts' -delete \
-    && cd /out && node -e "const m = require('module').createRequire(require('fs').realpathSync('node_modules/@pydantic/monty/package.json')); \
-        require('fs').accessSync(m.resolve('@pydantic/monty-linux-' + process.arch + '-gnu/monty'), require('fs').constants.X_OK)"
-
-# --- test-keys: src/licence-keys.ts for the test pair of ee/platform/license (the committed test
-#     seed that ee/platform/license and ee/code-runner/test/licences.ts sign test licences with), made
-#     by the generator's own renderer with the production grace period. Only the test target takes
-#     it. ----------------------------------------------------------------------------------------------
-FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS test-keys
+# --- build: the two binaries, code-runner (the service) and code-runner-run (a run process), from
+#     the workspace's Cargo.lock (--locked; Monty comes from its git repository at the commit the
+#     lockfile records). The toolchain is the base image's, the version of rust-toolchain.toml
+#     (checked below; the file itself stays out of the workspace, so rustup installs nothing).
+#     cargo's registry, git checkouts and target directory are cache mounts: they never reach a
+#     layer. ---------------------------------------------------------------------------------------
+FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS build
+ARG CARGO_PROFILE=release
+ARG CARGO_BUILD_JOBS=2
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 WORKDIR /src/ee/code-runner
-COPY ee/platform/license/testdata/test-seed.b64 /src/ee/platform/license/testdata/
-COPY ee/code-runner/scripts/protocol-gen.ts scripts/
-COPY ee/code-runner/test/licences.ts test/
-COPY ee/code-runner/src/licence-keys.ts src/
-RUN node --input-type=module -e "\
-import { writeFileSync } from 'node:fs'; \
-import { renderLicenceKeys } from './scripts/protocol-gen.ts'; \
-import { testKeys } from './test/licences.ts'; \
-import { gracePeriodMs } from './src/licence-keys.ts'; \
-writeFileSync('/out-licence-keys.ts', renderLicenceKeys({ keys: { ...testKeys }, gracePeriodMs }));" \
-    && grep -q "^  test: '" /out-licence-keys.ts
+COPY ee/LICENSE /src/ee/LICENSE
+COPY ee/code-runner/rust-toolchain.toml /toolchain.toml
+RUN want="$(sed -n 's/^channel = "\(.*\)"$/\1/p' /toolchain.toml)" \
+    && rustc --version | grep -q "^rustc $want " \
+    || { echo "the base image's $(rustc --version) is not rust-toolchain.toml's $want"; exit 1; }
+COPY ee/code-runner/Cargo.toml ee/code-runner/Cargo.lock ee/code-runner/protocol.schema.json \
+     ee/code-runner/licence-keys.json ee/code-runner/licence-keys.test.json ./
+COPY ee/code-runner/crates crates
+RUN --mount=type=cache,id=code-runner-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=code-runner-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=code-runner-target,target=/src/ee/code-runner/target,sharing=locked \
+    cargo build --locked --profile "$CARGO_PROFILE" -p code-runner -p code-runner-run \
+    && mkdir /out \
+    && cp "target/$CARGO_PROFILE/code-runner" "target/$CARGO_PROFILE/code-runner-run" /out/
 
-# --- runtime-base: the image: the same Node with tini as PID 1, without npm, corepack, yarn, apt and dpkg (the package
-#     database stays, for image scanners), the runner in /app (owned by root, read-only for its
-#     user), its licence and third-party notices. The last step of the RUN removes the setuid and
-#     setgid bits Debian ships: nothing in the image changes user. The upgrade takes the fixes
-#     Debian published after the pinned base image was built. ---------------------------------------
-FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime-base
-RUN apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends tini \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
-              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-              /usr/local/bin/yarn /usr/local/bin/yarnpkg \
-    && rm -rf /usr/bin/apt /usr/bin/apt-* /usr/bin/dpkg /usr/bin/dpkg-* /usr/sbin/dpkg-* \
-              /usr/lib/apt /usr/lib/dpkg /etc/apt /var/lib/apt /var/cache/apt /var/log/apt \
-    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
-COPY --from=deps /out /app
-# The runner's licence and the generated notices (go run ./tools/notices code-runner): the npm
-# packages in /app/node_modules and the Rust crates compiled into Monty's binaries.
+# --- build-test: the service again with the test pair's keys (feature test-keys). Both packages are
+#     named again, so that their dependencies keep the features of the build above and only the
+#     service is compiled anew; the run process is the same binary. Only the test target takes it. -
+FROM build AS build-test
+ARG CARGO_PROFILE=release
+RUN --mount=type=cache,id=code-runner-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=code-runner-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=code-runner-target,target=/src/ee/code-runner/target,sharing=locked \
+    cargo build --locked --profile "$CARGO_PROFILE" -p code-runner -p code-runner-run \
+        --features code-runner/test-keys \
+    && cp "target/$CARGO_PROFILE/code-runner" "target/$CARGO_PROFILE/code-runner-run" /out/
+
+# --- runtime-base: distroless (glibc and libgcc, which Rust's standard library needs; no shell, no
+#     package manager, no setuid program), the runner's licence and the generated notices of the
+#     crates compiled into it (go run ./tools/notices code-runner). --------------------------------
+FROM gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa AS runtime-base
 COPY ee/LICENSE /usr/share/licenses/mcp-registry-code-runner/LICENSE
-COPY ee/code-runner/third_party /usr/share/licenses/mcp-registry-code-runner/third_party
+COPY ee/code-runner/third_party/cargo /usr/share/licenses/mcp-registry-code-runner/third_party/cargo
 LABEL org.opencontainers.image.title="mcp-registry-code-runner" \
       org.opencontainers.image.description="Code mode's Python sandbox runner for the mcp-registry gateway (Enterprise Edition)" \
       org.opencontainers.image.source="https://github.com/ai-pipes/mcp-registry" \
       org.opencontainers.image.licenses="LicenseRef-mcp-registry-ee"
-# One Tokio worker thread for the runner's own process: Monty's Node addon, which it loads, starts a
-# thread per CPU otherwise (run hosts get the same from the runner, src/processes.ts).
-ENV TOKIO_WORKER_THREADS=1
 WORKDIR /app
 USER 1000:1000
 EXPOSE 8080
 # SIGTERM drains: new runs get 429, the process exits when its runs have ended, at most after 130 s
-# (give the container a longer stop grace period, e.g. 140 s).
+# (give the container a longer stop grace period, e.g. 140 s); a second SIGTERM stops it at once.
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-# tini is PID 1 and reaps orphans: a Monty worker whose run host exited first is reparented to
-# PID 1, and Node as PID 1 never waits for it, so each such worker stayed a zombie holding a task
-# of the pids limit (about one run in twenty under load, until no run could start). It forwards
-# SIGTERM to the runner, which drains.
-ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "/app/src/main.ts"]
+# The image has no curl: the runner's own binary asks its /healthz.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 CMD ["/app/code-runner", "health"]
+# The runner is PID 1: it waits for every run process it starts, and a run process starts none.
+ENTRYPOINT ["/app/code-runner"]
 
-# --- test: the runtime image with the issuer's keys replaced by the test pair, so that tests can
-#     sign licences it accepts. Never published; integration tests build it by name. ---------------
+# --- test: built with the test pair's licence keys, so that tests can sign licences it accepts.
+#     Never published; integration tests build it by name. -----------------------------------------
 FROM runtime-base AS test
-COPY --from=test-keys /out-licence-keys.ts /app/src/licence-keys.ts
+COPY --from=build-test /out/code-runner /out/code-runner-run /app/
 
-# --- runtime: the published image, with the production keys (src/licence-keys.ts as committed;
-#     make code-runner-image checks it byte for byte). The last stage, so the default target. -------
+# --- runtime: the published image, with the issuer's keys (licence-keys.json; make
+#     code-runner-image checks them). The last stage, so the default target. ------------------------
 FROM runtime-base AS runtime
+COPY --from=build /out/code-runner /out/code-runner-run /app/

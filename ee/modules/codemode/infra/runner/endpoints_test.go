@@ -380,9 +380,9 @@ func TestNewRejectsDeprecatedDial(t *testing.T) {
 	}
 }
 
-// runnerKeepAlive is how long the runner keeps an idle connection open (keepAliveTimeout in
-// ee/code-runner/src/server.ts). The client must drop its idle connections sooner, or it may send
-// a request on one the runner has just closed.
+// runnerKeepAlive is how long the runner keeps an idle connection open (keep_alive in
+// ee/code-runner/crates/service/src/conn.rs). The client must drop its idle connections sooner, or
+// it may send a request on one the runner has just closed.
 const runnerKeepAlive = 65 * time.Second
 
 func TestIdleConnectionsClosedBeforeRunner(t *testing.T) {

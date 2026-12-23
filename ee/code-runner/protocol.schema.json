@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:mcp-registry:code-runner-protocol",
   "title": "Gateway and code runner protocol, version 1",
-  "description": "The messages between the gateway and the code runner (design section 8). ee/code-runner/scripts/protocol-gen.ts generates the TypeScript and Go types from this file; the description of each definition completes a sentence that starts with its name.",
+  "description": "The messages between the gateway and the code runner (design section 8). ee/code-runner/scripts/protocol-gen.ts generates the gateway's Go types from this file, and crates/protocol checks the messages against it; the description of each definition completes a sentence that starts with its name.",
   "$defs": {
     "JSONValue": {
       "description": "is any JSON value."

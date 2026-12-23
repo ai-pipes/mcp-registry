@@ -184,10 +184,11 @@ func (c *Client) newEndpoint(t *target, addr string) *endpoint {
 	hostPort := net.JoinHostPort(addr, t.port)
 	tr := c.transport.Clone()
 	tr.Proxy = nil
-	// The runner closes a connection idle for 65 s (keepAliveTimeout in ee/code-runner/src/
-	// server.ts). The client drops its own sooner, so it never sends a request on a connection the
-	// runner has just closed: such a POST fails without reaching the runner, yet not as a dial
-	// error, so a start would count as one that may have begun and a resume would lose its run.
+	// The runner closes a connection idle for 65 s (keep_alive in
+	// ee/code-runner/crates/service/src/conn.rs). The client drops its own sooner, so it never
+	// sends a request on a connection the runner has just closed: such a POST fails without
+	// reaching the runner, yet not as a dial error, so a start would count as one that may have
+	// begun and a resume would lose its run.
 	if tr.IdleConnTimeout <= 0 || tr.IdleConnTimeout > idleConnTimeout {
 		tr.IdleConnTimeout = idleConnTimeout
 	}

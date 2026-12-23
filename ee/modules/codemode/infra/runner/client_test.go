@@ -848,7 +848,7 @@ func TestResumeFailureSendsNoValue(t *testing.T) {
 // escapes U+2028 and U+2029, three bytes each, to six: an answer of 2 MiB (the gateway's limit of
 // one tool answer) of them, the worst case, fits the runner's 7 MiB body limit.
 func TestResumeValueNotEscaped(t *testing.T) {
-	const runnerResumeLimit = 7 << 20 // resumeLimit in ee/code-runner/src/server.ts
+	const runnerResumeLimit = 7 << 20 // RESUME_LIMIT in ee/code-runner/crates/service/src/server.rs
 	cases := map[string]struct{ value, sent string }{
 		"html": {value: `"` + strings.Repeat("<", 2<<20) + `&>"`, sent: `"` + strings.Repeat("<", 2<<20) + `&>"`},
 		"line separators": {

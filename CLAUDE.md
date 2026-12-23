@@ -215,11 +215,11 @@ Plan 03 (spec `docs/superpowers/specs/2026-12-13-go-rewrite-artifacts-design.md`
 
 ## Code runner (Rust, ee/code-runner)
 
-A Cargo workspace beside the TypeScript runner, which replaces it (the TS runner in `src/` stays the behaviour reference until the cut-over; do not touch it for Rust work). Spec: code mode design §8, §9, §13.
+The only code runner: a Cargo workspace, built into the image by `ee/code-runner/Dockerfile`. Spec: code mode design §8, §9, §13. `protocol.schema.json` is the protocol; `pnpm gen:code-runner-protocol` (`scripts/protocol-gen.ts`) regenerates the gateway's `protocol_gen.go` from it, and `crates/protocol` checks the messages by hand (`schema_and_checks_agree` holds the checks to the schema).
 
 - **Crates** (`crates/`): `protocol` (`code-runner-protocol`: wire messages, checks, `ENGINE_VERSION`; no I/O), `engine` (`code-runner-engine`: the only crate that links Monty), `run` (`code-runner-run`: one run process, the sandbox), `service` (`code-runner`: the HTTP service; it never links Monty, so it never depends on `engine`).
 - **`unsafe`** is denied for the workspace (`unsafe_code = "deny"`), allowed only in `crates/run/src/sandbox/` and `crates/service/src/procs.rs`, each block with a `// SAFETY:` comment (clippy `undocumented_unsafe_blocks`). Clippy warnings are not silenced; a `#[allow]` goes on one item with a comment saying why.
-- **Monty** is pinned to `rev = "46a2daa8a6273216bd3969d23576bfcfa998b460"` (tag v1.7.0) in `[workspace.dependencies]`, `Cargo.lock` is committed, builds use `--locked`. `ENGINE_VERSION` must equal the `monty` version in the lock (`crates/protocol/tests/version.rs`). To bump Monty: change the four `rev`s, `cargo update -p monty`, update `ENGINE_VERSION` and the `deny.toml` exceptions (README, "Rust workspace").
+- **Monty** is pinned to `rev = "46a2daa8a6273216bd3969d23576bfcfa998b460"` (tag v1.7.0) in `[workspace.dependencies]`, `Cargo.lock` is committed, builds use `--locked`. `ENGINE_VERSION` must equal the `monty` version in the lock (`crates/protocol/tests/version.rs`). To bump Monty: change the four `rev`s, `cargo update -p monty`, update `ENGINE_VERSION` and the `deny.toml` exceptions (README, "Monty").
 - **`make code-runner-verify`**: rustfmt, clippy, tests, `cargo deny check` (`deny.toml`: licences as `codeRunnerPolicy`, git source only `github.com/pydantic/monty`). `make code-runner-test-linux` runs the tests in a Linux container. Pre-push runs it for `ee/code-runner/**`; CI job `code-runner`.
 - Every `.rs` file starts with the enterprise licence header line.
 

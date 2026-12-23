@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["go", "make"],
+  "ignoreBinaries": ["make"],
   "workspaces": {
     ".": {
       "entry": [
@@ -9,7 +9,13 @@
         "e2e/**/*.spec.ts",
         "e2e/**/playwright.config.ts"
       ],
-      "project": ["scripts/**", "*.{ts,cjs,mjs}", "e2e/**/*.ts"],
+      "project": [
+        "scripts/**",
+        "*.{ts,cjs,mjs}",
+        "e2e/**/*.ts",
+        "ee/code-runner/scripts/*.ts",
+        "ee/code-runner/test/*.ts"
+      ],
       "ignoreDependencies": ["@swc/core"]
     },
     "apps/web": {
@@ -22,13 +28,6 @@
       "project": ["src/**/*.{ts,tsx,css}", "test/**/*.{ts,tsx}", "!test/architecture/fixtures/**"],
       "ignoreIssues": {
         "src/components/ui/**": ["exports", "types"]
-      }
-    },
-    "ee/code-runner": {
-      "entry": ["src/main.ts", "src/host.ts", "test/**/*.test.ts", "test/hosts/*.ts"],
-      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
-      "ignoreIssues": {
-        "src/protocol.ts": ["exports", "types"]
       }
     },
     "packages/contracts": {

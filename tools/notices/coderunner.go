@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// The code runner's image (ee/code-runner/Dockerfile.rust) ships its notices in
+// The code runner's image (ee/code-runner/Dockerfile) ships its notices in
 // /usr/share/licenses/mcp-registry-code-runner/, next to ee/LICENSE.
 const (
 	codeRunnerWorkspace = "ee/code-runner"

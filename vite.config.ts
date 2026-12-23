@@ -71,11 +71,11 @@ export default defineConfig({
         },
       },
       {
-        // The sandbox engine against the stubs the Go generator emits (ee/code-runner), in Node.
+        // The code runner's protocol generator (ee/code-runner/scripts), in Node.
         extends: true,
         test: {
           name: 'code-runner',
-          include: ['ee/code-runner/test/**/*.test.ts', 'ee/code-runner/src/**/*.test.ts'],
+          include: ['ee/code-runner/test/protocol.test.ts'],
           exclude: ['**/node_modules/**'],
         },
       },

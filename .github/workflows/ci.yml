@@ -169,7 +169,7 @@ jobs:
   # integration tests. The toolchain is the one of ee/code-runner/rust-toolchain.toml; cargo-deny is
   # pinned here. The runner is x86_64 Linux: the sandbox's tests (feature probes) run on it, which
   # proves the x86_64 seccomp list (derived on arm64). The images, targets test and runtime of
-  # ee/code-runner/Dockerfile.rust, are built with the profile ci (thin LTO; the published image's
+  # ee/code-runner/Dockerfile, are built with the profile ci (thin LTO; the published image's
   # release profile behaves the same) and loaded under the names the integration tests take
   # (fixture_int_test.go, CODE_RUNNER_INT_PREBUILT=1).
   code-runner:
@@ -198,7 +198,7 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ee/code-runner/Dockerfile.rust
+          file: ee/code-runner/Dockerfile
           target: test
           build-args: |
             CARGO_PROFILE=ci
@@ -211,7 +211,7 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ee/code-runner/Dockerfile.rust
+          file: ee/code-runner/Dockerfile
           target: runtime
           build-args: |
             CARGO_PROFILE=ci

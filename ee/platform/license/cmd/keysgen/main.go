@@ -2,9 +2,8 @@
 
 // Command keysgen prints the licence issuer's public keys (kid -> base64 of the raw key) and the
 // grace period in milliseconds as JSON. make code-runner-keys writes its output to
-// ee/code-runner/licence-keys.json, which the Rust code runner builds in, and the TypeScript
-// runner's generator (ee/code-runner/scripts/protocol-gen.ts) copies it into
-// ee/code-runner/src/licence-keys.ts; TestRunnerKeysMatch keeps both equal to this package.
+// ee/code-runner/licence-keys.json, which the code runner builds in; TestRunnerKeysMatch keeps it
+// equal to this package.
 //
 // With -test it prints the test pair's public key instead (the kid "test", from the seed in
 // ee/platform/license/testdata, which is used by tests only), for ee/code-runner/licence-keys.test.json:

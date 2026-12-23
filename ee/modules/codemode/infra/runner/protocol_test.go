@@ -19,7 +19,7 @@ func TestProtocolSchemaMatchesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if protocolSchema != string(raw) {
-		t.Fatal("protocolSchema differs from ee/code-runner/protocol.schema.json: run pnpm --filter @mcp/code-runner gen:protocol")
+		t.Fatal("protocolSchema differs from ee/code-runner/protocol.schema.json: run pnpm gen:code-runner-protocol")
 	}
 }
 
@@ -121,7 +121,7 @@ func TestProtocolSchemaCompiles(t *testing.T) {
 }
 
 // The script travels as "script": the name a Go field named Code could not take (internal/archtest
-// refuses it as secret-like) and the same one the TypeScript type and the execute_code input use.
+// refuses it as secret-like) and the same one the runner and the execute_code input use.
 func TestStartRunScriptWireName(t *testing.T) {
 	raw, err := json.Marshal(StartRun{Script: "result = 1"})
 	if err != nil {

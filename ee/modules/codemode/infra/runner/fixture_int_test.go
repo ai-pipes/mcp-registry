@@ -5,7 +5,7 @@
 package runner
 
 // The harness of the integration tests against the real code runner image
-// (ee/code-runner/Dockerfile.rust), run hardened with the docker CLI, as gitea_contract_int_test.go
+// (ee/code-runner/Dockerfile), run hardened with the docker CLI, as gitea_contract_int_test.go
 // does: this layer does not use Testcontainers.
 //
 // Every test has its own internal network, which only its runners and a relay join. The relay is
@@ -71,7 +71,7 @@ var hardened = []string{"--read-only", "--cap-drop", "ALL", "--security-opt", "n
 
 // TestMain builds the runner's two images, unless the environment says otherwise:
 //
-//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile.rust)
+//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile)
 //	CODE_RUNNER_INT_BUILD_ARGS   build arguments, "--build-arg A=1 --build-arg B=2"
 //	CODE_RUNNER_INT_PREBUILT=1   build nothing: use the images testImage and runtimeImage as they are
 //	CODE_RUNNER_INT_SKIP=1       skip the whole package (another job tests the images)
@@ -87,7 +87,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CODE_RUNNER_INT_PREBUILT") != "1" {
 		dockerfile := os.Getenv("CODE_RUNNER_INT_DOCKERFILE")
 		if dockerfile == "" {
-			dockerfile = "ee/code-runner/Dockerfile.rust"
+			dockerfile = "ee/code-runner/Dockerfile"
 		}
 		buildArgs := strings.Fields(os.Getenv("CODE_RUNNER_INT_BUILD_ARGS"))
 		for _, b := range [][]string{

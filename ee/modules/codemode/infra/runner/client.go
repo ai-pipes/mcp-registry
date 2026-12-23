@@ -34,7 +34,7 @@ const (
 	// defaultTimeout bounds one request when Config.HTTP is nil.
 	defaultTimeout = 30 * time.Second
 	// runnerReady is how long a runner may take to get a worker for a start before it answers 429
-	// (readyMs in ee/code-runner/src/processes.ts).
+	// (READY in ee/code-runner/crates/service/src/procs.rs).
 	runnerReady = 10 * time.Second
 	// startMargin is what a start request is given on top of runnerReady and the script's CPU time.
 	startMargin = 5 * time.Second

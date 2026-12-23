@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Changed
+
+- **The code runner (`ee/code-runner`, image `mcp-registry-code-runner`) is written in Rust; the TypeScript runner is gone.** The image is distroless, without Node, a shell or a package manager: its entrypoint is `/app/code-runner`, its health check `/app/code-runner health`, and each run is a `code-runner-run` process closed by rlimits, `no_new_privs`, Landlock and seccomp. The protocol, the environment variables and the port stay; `CODE_RUNNER_WORKERS` now takes 1 to 4096 and defaults to 16 per CPU (at most 1024), and the sizing rule is new (`ee/code-runner/README.md`).
+
 ## [3.0.0] - 2026-12-18
 
 ### Upgrade notes

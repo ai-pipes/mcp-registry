@@ -275,8 +275,8 @@ go-build-ee: check-version
 
 # --- The code runner (ee/code-runner, Enterprise Edition) -------------------------------------------
 #
-# Its image, mcp-registry-code-runner, is built from DOCKERFILE (ee/code-runner/Dockerfile.rust, the
-# Rust runner) with the repository root as the context, tagged mcp-registry-code-runner:dev, then
+# Its image, mcp-registry-code-runner, is built from DOCKERFILE (ee/code-runner/Dockerfile) with
+# the repository root as the context, tagged mcp-registry-code-runner:dev, then
 # checked: it runs as 1000:1000; its files hold no package manager and no shell (docker export of a
 # created container); its binaries were built without feature probes (neither holds --probe,
 # CODE_RUNNER_TEST_ or bench-run); its runner carries the issuer's licence keys (`code-runner
@@ -285,7 +285,7 @@ go-build-ee: check-version
 # with a read-only root, no capabilities and another user, through a port published on the host's
 # loopback (curl on the host).
 CODE_RUNNER_IMAGE := mcp-registry-code-runner:dev
-DOCKERFILE ?= ee/code-runner/Dockerfile.rust
+DOCKERFILE ?= ee/code-runner/Dockerfile
 CODE_RUNNER_MONTY := $(shell sed -n 's/^pub const ENGINE_VERSION: &str = "\(.*\)";$$/\1/p' ee/code-runner/crates/protocol/src/lib.rs)
 code-runner-image:
 	docker build -f $(DOCKERFILE) -t $(CODE_RUNNER_IMAGE) .
@@ -365,7 +365,7 @@ go-test-onnx: native-libs native-model
 
 go-verify-onnx: go-vet-onnx go-lint-onnx go-test-onnx
 
-# The licence issuer's public keys and grace period the Rust code runner builds in
+# The licence issuer's public keys and grace period the code runner builds in
 # (ee/code-runner/licence-keys.json), and the test pair's for its test build (licence-keys.test.json,
 # cargo feature test-keys), both from ee/platform/license; TestRunnerKeysMatch and TestKeysgen keep
 # the committed files equal to it (as JSON). The files are laid out by the repository's formatter, as the
@@ -437,8 +437,7 @@ code-runner-syscalls:
 			&& echo "executable mappings: $$(grep -cE "(mmap|mprotect)\(.*PROT_EXEC" after)"'
 
 # The conformance suite against a runner image: the protocol of the design seen from outside, run on
-# the images built from DOCKERFILE (its targets test and runtime; the TypeScript runner's
-# ee/code-runner/Dockerfile has the same). CODE_RUNNER_INT_BUILD_ARGS and CODE_RUNNER_INT_PREBUILT=1
-# are read by the tests (fixture_int_test.go).
+# the images built from DOCKERFILE (its targets test and runtime). CODE_RUNNER_INT_BUILD_ARGS and
+# CODE_RUNNER_INT_PREBUILT=1 are read by the tests (fixture_int_test.go).
 code-runner-conformance:
 	CODE_RUNNER_INT_DOCKERFILE=$(DOCKERFILE) go test -tags integration -count=1 -run 'TestConformance|TestContainer|TestFresh|TestStarts|TestScaling' ./ee/modules/codemode/infra/runner/

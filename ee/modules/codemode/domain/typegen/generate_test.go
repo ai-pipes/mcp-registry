@@ -16,7 +16,8 @@ import (
 
 const testDigest = "4f1c0a5e9b3d7c2a6e8f0b1d3c5a7e9f2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b"
 
-// The golden files are also what the sandbox's type checker is run against (ee/code-runner).
+// The golden files are also what the sandbox's type checker is run against
+// (ee/code-runner/crates/engine/tests/corpus/stubs.rs).
 func TestGenerateGolden(t *testing.T) {
 	for _, name := range []string{"plain", "variants", "paging", "nested"} {
 		t.Run(name, func(t *testing.T) {
