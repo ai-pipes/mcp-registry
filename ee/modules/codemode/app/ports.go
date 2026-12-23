@@ -134,6 +134,8 @@ type Deps struct {
 	Runner   Runner
 	Answers  AnswerDecoder
 	Digest   Digester
+	// Settings are the administrator's limits, cached; nil is the defaults.
+	Settings *Settings
 	Clock    kernel.Clock
 	Logger   *slog.Logger
 	// Licensed is true while the licence counts and lists code_mode.
