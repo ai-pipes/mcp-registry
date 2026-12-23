@@ -43,7 +43,6 @@ type payload struct {
 	V        int      `json:"v"`
 	KID      string   `json:"kid"`
 	Customer string   `json:"customer"`
-	Seats    int      `json:"seats"`
 	Features []string `json:"features"`
 	IAT      string   `json:"iat"`
 	EXP      string   `json:"exp"`
@@ -57,7 +56,7 @@ var (
 
 func validPayload() payload {
 	return payload{
-		V: 1, KID: testKID, Customer: "Acme Corp", Seats: 25, Features: []string{"scim", "audit-export"},
+		V: 1, KID: testKID, Customer: "Acme Corp", Features: []string{"scim", "audit-export"},
 		IAT: issued.Format(time.RFC3339), EXP: expires.Format(time.RFC3339),
 	}
 }

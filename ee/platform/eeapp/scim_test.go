@@ -127,11 +127,20 @@ func commandNames(m app.Module) []string {
 	return names
 }
 
-// A licence allowing scim at the start: the routes under /scim/v2 behind the licence and token
+// A licence allowing scim at the start, or a paid one that lapsed before it: the routes under /scim/v2 behind the licence and token
 // guards, /scim kept from the web UI, the three token commands, directory mode on, and the
 // module's own pool closed with it. Nothing is opened while building.
 func TestSCIMWithTheFeature(t *testing.T) {
-	m, id := buildSCIM(t, testLicence(t, time.Now().Add(time.Hour), false, "scim"), io.Discard)
+	for name, exp := range map[string]time.Time{
+		"valid": time.Now().Add(time.Hour), "paid, lapsed a year ago": time.Now().Add(-365 * 24 * time.Hour),
+	} {
+		t.Run(name, func(t *testing.T) { scimIsWhole(t, testLicence(t, exp, false, "scim")) })
+	}
+}
+
+func scimIsWhole(t *testing.T, key string) {
+	t.Helper()
+	m, id := buildSCIM(t, key, io.Discard)
 	if len(m.Routes) != 6+6+5 || len(m.Prefixes) != 1 || m.Prefixes[0].Path != "/scim/v2" || len(m.Prefixes[0].Middleware) != 2 {
 		t.Errorf("routes %d prefixes %+v", len(m.Routes), m.Prefixes)
 	}
@@ -149,14 +158,14 @@ func TestSCIMWithTheFeature(t *testing.T) {
 	}
 }
 
-// SCIM=on without the feature (no key, a licence without scim, one expired at the start): the
+// SCIM=on without the feature (no key, a licence without scim, a trial that ended before the start): the
 // token commands only, no route and no reserved path, directory mode off, and one warn record
 // when the server prepares to serve.
 func TestSCIMWithoutTheFeature(t *testing.T) {
 	for name, key := range map[string]string{
 		"no key":        "",
 		"other feature": testLicence(t, time.Now().Add(time.Hour), false, "audit-export"),
-		"expired":       testLicence(t, time.Now().Add(-time.Hour), true, "scim"),
+		"trial ended":   testLicence(t, time.Now().Add(-time.Hour), true, "scim"),
 	} {
 		var logs bytes.Buffer
 		m, id := buildSCIM(t, key, &logs)

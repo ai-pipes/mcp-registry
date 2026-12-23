@@ -38,3 +38,36 @@ func TestAllows(t *testing.T) {
 		}
 	}
 }
+
+// A paid licence keeps its features after it lapsed; a trial, an unlisted feature and a key that
+// does not verify keep nothing.
+func TestKeeps(t *testing.T) {
+	load := func(change func(*payload)) *License {
+		p := validPayload()
+		change(&p)
+		return Load(Config{Key: kernel.NewSecret(sign(t, p))}, testKeys(t))
+	}
+	paid := load(func(*payload) {})
+	trial := load(func(p *payload) { p.Trial = true })
+	past := expires.Add(10 * 365 * 24 * time.Hour)
+	for _, tc := range []struct {
+		name    string
+		l       *License
+		feature string
+		now     time.Time
+		want    bool
+	}{
+		{"paid, valid", paid, "scim", issued, true},
+		{"paid, grace", paid, "scim", expires, true},
+		{"paid, lapsed", paid, "scim", past, true},
+		{"paid, lapsed, unlisted", paid, "ha", past, false},
+		{"trial, valid", trial, "scim", issued, true},
+		{"trial, ended", trial, "scim", expires, false},
+		{"no key", Load(Config{}, testKeys(t)), "scim", past, false},
+		{"invalid key", Load(Config{Key: kernel.NewSecret("mrl1.x.y")}, testKeys(t)), "scim", past, false},
+	} {
+		if got := tc.l.Keeps(tc.feature, tc.now); got != tc.want {
+			t.Errorf("%s: Keeps = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

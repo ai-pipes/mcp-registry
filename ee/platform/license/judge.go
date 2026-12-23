@@ -19,12 +19,19 @@ const (
 	StatusValid Status = "valid"
 	// StatusGrace means after exp, within GracePeriod (never for a trial); the licence still counts.
 	StatusGrace Status = "grace"
-	// StatusExpired means past the grace (or past exp for a trial); the image runs as the core edition.
+	// StatusExpired means past the grace (or past exp for a trial). A trial's image then runs as the
+	// core edition; a paid licence's keeps the features License.Keeps names.
 	StatusExpired Status = "expired"
 )
 
 // GracePeriod is how long after exp a (non-trial) licence still counts.
 const GracePeriod = 14 * 24 * time.Hour
+
+// How long before exp administrators are told to renew.
+const (
+	renewalNotice = 30 * 24 * time.Hour
+	trialNotice   = 14 * 24 * time.Hour
+)
 
 // Judge is the licence's status at now: none without a key (set false), invalid when the key did
 // not parse (parseErr), else by the claims' times. Pure.
@@ -41,6 +48,15 @@ func Judge(c Claims, parseErr error, set bool, now time.Time) Status {
 	default:
 		return StatusExpired
 	}
+}
+
+// ExpiresSoon reports whether a licence still before its exp has reached its renewal notice.
+func ExpiresSoon(c Claims, now time.Time) bool {
+	notice := renewalNotice
+	if c.Trial {
+		notice = trialNotice
+	}
+	return now.Before(c.ExpiresAt) && !now.Before(c.ExpiresAt.Add(-notice))
 }
 
 // Counts reports whether a licence of this status is in force (valid, or in its grace).

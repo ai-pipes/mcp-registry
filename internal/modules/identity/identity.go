@@ -363,7 +363,7 @@ func (s *Service) IsUserEnabled(ctx context.Context, userID string) (bool, error
 }
 
 // CountEnabledPeople is the number of enabled people who signed in at least once (service accounts
-// left out): the seats the enterprise edition's licence counts.
+// left out), for the enterprise edition's `license` command.
 func (s *Service) CountEnabledPeople(ctx context.Context) (int, error) {
 	return app.CountEnabledPeople(ctx, s.d)
 }

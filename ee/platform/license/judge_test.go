@@ -10,7 +10,7 @@ import (
 
 func TestJudge(t *testing.T) {
 	day := 24 * time.Hour
-	c := Claims{Customer: "Acme Corp", Seats: 5, IssuedAt: issued, ExpiresAt: expires}
+	c := Claims{Customer: "Acme Corp", IssuedAt: issued, ExpiresAt: expires}
 	trial := c
 	trial.Trial = true
 	cases := []struct {
@@ -77,5 +77,26 @@ func TestGraceEnds(t *testing.T) {
 	c.Trial = true
 	if got := c.GraceEndsAt(); !got.Equal(expires) {
 		t.Fatalf("trial: %v", got)
+	}
+}
+
+// Administrators are told 30 days before a paid licence ends and 14 days before a trial does.
+func TestExpiresSoon(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		name  string
+		trial bool
+		now   time.Time
+		want  bool
+	}{
+		{"paid, 30 days and a second", false, expires.Add(-30*day - time.Second), false},
+		{"paid, 30 days", false, expires.Add(-30 * day), true},
+		{"paid, ended", false, expires, false},
+		{"trial, 15 days", true, expires.Add(-15 * day), false},
+		{"trial, 14 days", true, expires.Add(-14 * day), true},
+	} {
+		if got := ExpiresSoon(Claims{ExpiresAt: expires, Trial: c.trial}, c.now); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

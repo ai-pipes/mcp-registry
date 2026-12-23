@@ -140,7 +140,7 @@ func TestAuditExportWithoutTheFeature(t *testing.T) {
 	for name, key := range map[string]string{
 		"no key":        "",
 		"other feature": testLicence(t, time.Now().Add(time.Hour), false, "scim"),
-		"expired":       testLicence(t, time.Now().Add(-time.Hour), true, "audit_export"),
+		"trial ended":   testLicence(t, time.Now().Add(-time.Hour), true, "audit_export"),
 	} {
 		// Nothing of the feature set: no job and no warn; only the policy that records the runs of
 		// AUDIT_RETENTION_DAYS (no rules, no hold), so pruning while lapsed never looks like tampering.

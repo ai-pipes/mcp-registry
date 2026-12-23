@@ -39,7 +39,7 @@ func testLicence(t testing.TB, exp time.Time, trial bool, features ...string) st
 		features = []string{}
 	}
 	payload, err := json.Marshal(map[string]any{
-		"v": 1, "kid": "test", "customer": "Acme Corp", "seats": 25, "features": features, "trial": trial,
+		"v": 1, "kid": "test", "customer": "Acme Corp", "features": features, "trial": trial,
 		"iat": exp.Add(-365 * 24 * time.Hour).UTC().Format(time.RFC3339), "exp": exp.UTC().Format(time.RFC3339),
 	})
 	if err != nil {

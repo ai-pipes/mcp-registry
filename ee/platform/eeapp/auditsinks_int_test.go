@@ -25,7 +25,9 @@ import (
 // log of the server) as a process does at its start.
 func sinkModule(t *testing.T, pool *pgxpool.Pool, env map[string]string, logs *logSink) app.Module {
 	t.Helper()
-	env["LICENSE_KEY"] = testLicence(t, time.Now().Add(time.Hour), false, "audit_export")
+	if env["LICENSE_KEY"] == "" {
+		env["LICENSE_KEY"] = testLicence(t, time.Now().Add(time.Hour), false, "audit_export")
+	}
 	env["AUDIT_CHAIN_KEY"] = chainKey
 	ext, err := extensionsWith(env, testKeys(t))
 	if err != nil {
@@ -324,5 +326,50 @@ func TestSinkStoreStreakAndAdvance(t *testing.T) {
 	}
 	if _, err := s.Ensure(ctx, "other", false); err == nil {
 		t.Fatal("an unknown sink name is refused by the table")
+	}
+}
+
+// A paid licence lapsed: records are still sealed, nothing is sent, and retention keeps what no
+// sink got. After the renewal the sink sends all of it, in order and once.
+func TestALapsedPaidLicenceSealsAndSendsAfterTheRenewal(t *testing.T) {
+	pool := eeDatabase(t)
+	first := &logSink{}
+	insertAudit(t, pool, "x.before")
+	m := sinkModule(t, pool, map[string]string{"AUDIT_STDOUT": "on", "AUDIT_EXPORT_FROM": "start"}, first)
+	runJob(t, m, "audit-seal")
+	runJob(t, m, "audit-export-stdout")
+	if got := exported(t, first); len(got) != 1 {
+		t.Fatalf("before the lapse: %+v", got)
+	}
+
+	lapsed := &logSink{}
+	m = sinkModule(t, pool, map[string]string{
+		"AUDIT_STDOUT": "on", "AUDIT_EXPORT_FROM": "start",
+		"LICENSE_KEY": testLicence(t, time.Now().Add(-60*24*time.Hour), false, "audit_export"),
+	}, lapsed)
+	unsent := insertAudit(t, pool, "x.lapsed")
+	insertAudit(t, pool, "x.lapsed")
+	for range 2 {
+		runJob(t, m, "audit-seal")
+		runJob(t, m, "audit-export-stdout")
+	}
+	if n := checkChain(t, pool); n < 3 {
+		t.Fatalf("sealed %d records", n)
+	}
+	if got := exported(t, lapsed); len(got) != 0 {
+		t.Fatalf("sent while lapsed: %+v", got)
+	}
+	if hold, err := m.AuditRetention.Hold(context.Background()); err != nil || hold > unsent {
+		t.Fatalf("hold %d (%v): record %d was not sent", hold, err, unsent)
+	}
+	if n := strings.Count(lapsed.String(), msgAuditSendingStopped); n != 1 || strings.Contains(lapsed.String(), msgAuditLapsed) {
+		t.Fatalf("%d records of the stop: %s", n, lapsed.String())
+	}
+
+	renewed := &logSink{}
+	m = sinkModule(t, pool, map[string]string{"AUDIT_STDOUT": "on", "AUDIT_EXPORT_FROM": "start"}, renewed)
+	runJob(t, m, "audit-export-stdout")
+	if got, want := seqsOf(exported(t, renewed)), chainSeqs(t, pool, 1); !slices.Equal(got, want) {
+		t.Fatalf("after the renewal %v, want %v", got, want)
 	}
 }

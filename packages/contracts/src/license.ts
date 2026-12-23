@@ -11,12 +11,10 @@ export const LicenseView = z.object({
   edition: z.literal('ee'),
   status: LicenseStatus,
   customer: z.string().nullable(),
-  /** Seats the licence grants: enabled people, service accounts excluded. */
-  seats: z.number().int().nullable(),
-  /** Enabled people now; more than `seats` only warns. */
-  seatsUsed: z.number().int(),
   /** When the key expires (RFC 3339); the grace runs 14 days beyond it. */
   expiresAt: z.string().nullable(),
+  /** Still valid, but within 30 days of `expiresAt` (14 for a trial): time to renew. */
+  expiresSoon: z.boolean(),
   /** When the licence stops counting: 14 days after `expiresAt`, `expiresAt` itself for a trial. */
   graceEndsAt: z.string().nullable(),
   trial: z.boolean(),

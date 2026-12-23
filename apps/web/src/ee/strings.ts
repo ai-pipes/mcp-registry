@@ -7,5 +7,9 @@ export const licenseStrings = {
   valid: (customer: string | null) => `Enterprise licence${customer ? `: ${customer}` : ''}`,
   trial: 'Trial',
   grace: (until: string) => `Licence expired, grace period until ${until}`,
-  seats: (used: number, seats: number) => `${used} of ${seats} seats`,
+  renewBefore: (day: string) => `Ends on ${day}: renew it`,
+  trialEnds: (day: string) => `Trial ends on ${day}`,
+  graceAudit: 'Audit records stop being sent after that',
+  lapsed: 'Licence expired: renew it',
+  lapsedAudit: 'Audit records are kept and sent after the renewal',
 } as const;

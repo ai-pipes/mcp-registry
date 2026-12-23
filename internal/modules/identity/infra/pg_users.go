@@ -218,7 +218,7 @@ func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
-// CountEnabledPeople counts the rows domain.TakesASeat counts: enabled people who signed in.
+// CountEnabledPeople counts the rows domain.IsActivePerson counts: enabled people who signed in.
 func (r *pgUserRepository) CountEnabledPeople(ctx context.Context) (int, error) {
 	var n int
 	err := r.pool.QueryRow(ctx, `select count(*) from identity.users where kind = 'person' and not disabled and last_login_at is not null`).Scan(&n)

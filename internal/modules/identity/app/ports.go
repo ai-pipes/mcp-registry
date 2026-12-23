@@ -207,7 +207,7 @@ type UserRepository interface {
 	Rekey(ctx context.Context, from, to string, audit []kernel.AuditEntry) (found bool, err error)
 	// List returns everyone ordered by creation time, then name.
 	List(ctx context.Context) ([]domain.User, error)
-	// CountEnabledPeople counts the users domain.TakesASeat counts: enabled people who
+	// CountEnabledPeople counts the users domain.IsActivePerson counts: enabled people who
 	// signed in at least once, service accounts left out.
 	CountEnabledPeople(ctx context.Context) (int, error)
 	// SetDisabled reports whether the person exists; the audit records are written only when they

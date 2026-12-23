@@ -14,11 +14,24 @@ function statusText(view: LicenseView): string {
         ? licenseStrings.grace(view.graceEndsAt.slice(0, 10))
         : licenseStrings.coreOnly;
     case 'expired':
+      return view.trial ? licenseStrings.coreOnly : licenseStrings.lapsed;
     case 'none':
     case 'invalid':
       break;
   }
   return licenseStrings.coreOnly;
+}
+
+/** What the administrator should know next to the status: the end coming near, or audit export stopping. */
+function noticeText(view: LicenseView): string | null {
+  const exportsAudit = view.features.includes('audit_export');
+  if (view.expiresSoon && view.expiresAt) {
+    const day = view.expiresAt.slice(0, 10);
+    return view.trial ? licenseStrings.trialEnds(day) : licenseStrings.renewBefore(day);
+  }
+  if (view.status === 'grace' && exportsAudit) return licenseStrings.graceAudit;
+  if (view.status === 'expired' && !view.trial && exportsAudit) return licenseStrings.lapsedAudit;
+  return null;
 }
 
 /**
@@ -36,6 +49,7 @@ export function LicenseBadge() {
   });
   if (me?.role !== 'admin' || !license.data) return null;
   const view = license.data;
+  const notice = noticeText(view);
   return (
     <div className="px-2.5 text-xs text-muted-foreground">
       <div className="font-medium">{licenseStrings.title}</div>
@@ -43,9 +57,7 @@ export function LicenseBadge() {
         {statusText(view)}
         {view.trial && view.status === 'valid' ? ` (${licenseStrings.trial})` : ''}
       </div>
-      {view.status === 'valid' && view.seats !== null && (
-        <div>{licenseStrings.seats(view.seatsUsed, view.seats)}</div>
-      )}
+      {notice && <div className="font-medium text-foreground">{notice}</div>}
     </div>
   );
 }

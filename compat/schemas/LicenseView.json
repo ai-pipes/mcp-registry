@@ -18,6 +18,9 @@
         "null"
       ]
     },
+    "expiresSoon": {
+      "type": "boolean"
+    },
     "features": {
       "items": {
         "type": "string"
@@ -29,23 +32,6 @@
         "string",
         "null"
       ]
-    },
-    "seats": {
-      "anyOf": [
-        {
-          "maximum": 9007199254740991,
-          "minimum": -9007199254740991,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "seatsUsed": {
-      "maximum": 9007199254740991,
-      "minimum": -9007199254740991,
-      "type": "integer"
     },
     "status": {
       "enum": [
@@ -65,9 +51,8 @@
     "edition",
     "status",
     "customer",
-    "seats",
-    "seatsUsed",
     "expiresAt",
+    "expiresSoon",
     "graceEndsAt",
     "trial",
     "features"

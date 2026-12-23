@@ -134,9 +134,9 @@ func TestBootstrapIsNotDueForAServiceAccountAlone(t *testing.T) {
 	}
 }
 
-// A seat of the enterprise licence is a person who has signed in at least once and is enabled:
-// neither a service account, a disabled person nor one the directory pre-provisioned takes one.
-func TestANeverSignedInPersonTakesNoSeat(t *testing.T) {
+// An active person has signed in at least once and is enabled: neither a service account, a
+// disabled person nor one the directory pre-provisioned is.
+func TestANeverSignedInPersonIsNotActive(t *testing.T) {
 	at := time.Unix(100, 0)
 	cases := []struct {
 		name string
@@ -151,7 +151,7 @@ func TestANeverSignedInPersonTakesNoSeat(t *testing.T) {
 	for _, c := range cases {
 		u := baseUser()
 		c.mod(&u)
-		if got := domain.TakesASeat(u); got != c.want {
+		if got := domain.IsActivePerson(u); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

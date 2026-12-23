@@ -42,8 +42,8 @@ func FuzzParse(f *testing.F) {
 			}
 			return
 		}
-		if c.Customer == "" || c.Seats < 1 || !c.ExpiresAt.After(c.IssuedAt) {
-			t.Fatalf("Parse accepted claims that break the rules: customer %q, seats %d, iat %v, exp %v", c.Customer, c.Seats, c.IssuedAt, c.ExpiresAt)
+		if c.Customer == "" || !c.ExpiresAt.After(c.IssuedAt) {
+			t.Fatalf("Parse accepted claims that break the rules: customer %q, iat %v, exp %v", c.Customer, c.IssuedAt, c.ExpiresAt)
 		}
 		for _, feature := range c.Features {
 			if feature == "" {
