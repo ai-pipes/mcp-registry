@@ -45,6 +45,7 @@ func parseConfig(databaseURL string, opts Options) (*pgxpool.Config, error) {
 	if noPrepare {
 		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
+	leaveDeadConnections(cfg)
 	cfg.MaxConns = PoolMaxConns
 	if opts.MaxConns > 0 {
 		cfg.MaxConns = opts.MaxConns
