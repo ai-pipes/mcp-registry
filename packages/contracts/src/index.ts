@@ -41,6 +41,7 @@ export {
   ServerView,
   SetSecretRequest,
   SetStatusRequest,
+  SYNC_NEEDS_CONNECTION,
   SyncResult,
   UpdateServerRequest,
 } from './servers.ts';

@@ -88,7 +88,7 @@ describe('ConnectionsPage', () => {
       useList();
       renderWithApp(<ConnectionsPage />, { route: `/connections?error=${code}` });
       expect((await screen.findByRole('alert')).textContent).toContain(
-        'The provider did not accept',
+        'The provider refused the connection',
       );
     },
   );

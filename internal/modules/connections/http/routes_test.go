@@ -393,6 +393,13 @@ func TestCallbackRedirects(t *testing.T) {
 		if e.store.has("alice", "gitea") {
 			t.Fatal("stored after a failed exchange")
 		}
+		logged := e.logs.String()
+		if !strings.Contains(logged, `"level":"WARN"`) || !strings.Contains(logged, `"server":"gitea","status":0,"reason":"no_answer"`) {
+			t.Fatalf("log: %s", logged)
+		}
+		if strings.Contains(logged, "provider said no") || strings.Contains(logged, state) {
+			t.Fatalf("the log quotes the provider or the state: %s", logged)
+		}
 	})
 
 	t.Run("an unknown error code is exchange_failed", func(t *testing.T) {

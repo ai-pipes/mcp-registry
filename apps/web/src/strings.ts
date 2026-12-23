@@ -625,7 +625,8 @@ export const strings = {
       invalid_state: 'The connection attempt expired. Start the connection again.',
       not_found: 'Server not found or not available to you.',
       invalid_auth_kind: 'This server does not use an OAuth connection.',
-      exchange_failed: 'The provider did not accept the access code. Try again.',
+      exchange_failed:
+        'The provider refused the connection. Try again. If it fails again, an administrator should check the client ID and the client secret of this server.',
       internal: 'Internal gateway error. Try again later.',
     },
   },
@@ -670,6 +671,8 @@ export const strings = {
     syncResult: (added: number, changed: number, removed: number) =>
       `Added ${added}, changed ${changed}, removed ${removed}`,
     syncErrorTitle: 'Last sync error',
+    connectFirst: 'Connect your own account, then come back and press "Sync now".',
+    connectFirstLink: 'Open Connections',
     protocolLabel: 'MCP protocol',
     syncErrorFailed: 'Sync failed',
     enable: 'Enable',
@@ -737,6 +740,8 @@ export const strings = {
     secretSet: 'set',
     secretKeepHint: 'Leave empty to keep it unchanged.',
     clientSecret: 'Client secret',
+    clientSecretMissing:
+      'No client secret: GitHub and most other providers will refuse every connection. Leave it empty only when the provider gave you none.',
     callbackUrl: 'Callback URL',
     callbackUrlHint:
       'Register it at the provider as the redirect URI of the OAuth application, exactly as written.',

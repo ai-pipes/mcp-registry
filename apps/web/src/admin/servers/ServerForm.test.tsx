@@ -202,8 +202,11 @@ describe('ServerForm', () => {
     await user.click(screen.getByRole('radio', { name: 'User OAuth' }));
     await user.type(screen.getByLabelText('Authorize URL'), 'https://hub.example.com/authorize');
     await user.type(screen.getByLabelText('Token URL'), 'https://hub.example.com/token');
+    expect(screen.queryByText(/^No client secret/)).toBeNull();
     await user.type(screen.getByLabelText('Client ID'), 'cid');
+    expect(screen.getByText(/^No client secret/)).toBeTruthy();
     await user.type(screen.getByLabelText('Client secret'), 'csecret');
+    expect(screen.queryByText(/^No client secret/)).toBeNull();
     await user.type(screen.getByLabelText('Scopes'), 'YouTrack Hub');
     await user.click(screen.getByRole('button', { name: 'Add parameter' }));
     await user.type(screen.getByLabelText('Parameter key 1'), 'access_type');

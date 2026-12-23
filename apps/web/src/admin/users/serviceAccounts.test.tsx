@@ -366,9 +366,7 @@ describe('ServiceAccountPage connections', () => {
       route: '/admin/service-accounts/s1?error=exchange_failed',
       path: '/admin/service-accounts/:id',
     });
-    expect(
-      await screen.findByText('The provider did not accept the access code. Try again.'),
-    ).toBeTruthy();
+    expect(await screen.findByText(/^The provider refused the connection\./)).toBeTruthy();
     await waitFor(() => expect(router.state.location.search).toBe(''));
   });
 

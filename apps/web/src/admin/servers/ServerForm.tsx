@@ -295,6 +295,16 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
           )}
         </Field>
       )}
+      {f.kind === 'oauth_user' &&
+        f.clientId.trim() !== '' &&
+        f.secret === '' &&
+        !secretStored &&
+        !secretCleared && (
+          <p role="status" className="flex items-start gap-2 text-sm text-destructive">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {t.clientSecretMissing}
+          </p>
+        )}
       {hasSecret && resetReason !== null && (
         <p role="status" className="flex items-start gap-2 text-sm text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />

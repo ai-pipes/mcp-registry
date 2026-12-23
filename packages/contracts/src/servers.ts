@@ -90,6 +90,12 @@ export type SetSecretRequest = z.infer<typeof SetSecretRequest>;
 export const SetStatusRequest = z.object({ status: ServerStatus });
 export type SetStatusRequest = z.infer<typeof SetStatusRequest>;
 
+/**
+ * `lastSyncError` of a server whose synchronisation found no usable connection of an administrator
+ * (`SyncFailureText` in the catalog's domain).
+ */
+export const SYNC_NEEDS_CONNECTION = 'An administrator needs to connect this server';
+
 /** Admin view of a server. Holds `secretSet` only: no secret and no OAuth client secret. */
 export const ServerView = z.object({
   slug: z.string(),

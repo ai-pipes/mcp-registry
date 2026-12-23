@@ -240,8 +240,8 @@ var callbackCodes = map[string]bool{
 // attempt is known to be theirs), so the session is read here instead of demanded by a guard. A
 // browser that comes from another site brings no session: the first such request gets the page of
 // resume, which opens the callback once more. The query string (the authorization code and the
-// state) is never logged: the access log records the path only, and the one error record has no
-// message.
+// state) is never logged: the access log records the path only, the one error record has no message,
+// and a refused exchange is logged with a fixed label.
 func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 	p, ok, err := h.g.SessionPrincipal(r)
 	if err != nil {
@@ -278,6 +278,10 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 	page := connectionsPage
 	if res.Account != "" {
 		page = "/admin/service-accounts/" + encodeURIComponent(res.Account)
+	}
+	if res.Refusal != nil {
+		h.log.Warn("connections: the OAuth provider refused the code exchange", "reqId", httpx.RequestIDOf(r),
+			"server", res.Refusal.Server, "status", res.Refusal.Status, "reason", res.Refusal.Reason)
 	}
 	if err != nil {
 		if de, isDomain := kernel.AsDomainError(err); isDomain {

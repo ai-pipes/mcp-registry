@@ -239,6 +239,31 @@ func TestCompleteConnect(t *testing.T) {
 		}
 	})
 
+	t.Run("a refused exchange is reported with a fixed label", func(t *testing.T) {
+		for _, c := range []struct {
+			err    error
+			status int
+			reason string
+		}{
+			{&app.TokenEndpointError{Status: 200, Code: "incorrect_client_credentials"}, 200, "incorrect_client_credentials"},
+			{&app.TokenEndpointError{Status: 401, Code: "invalid_client"}, 401, "invalid_client"},
+			{&app.TokenEndpointError{Status: 400, Code: "text of the provider"}, 400, "other"},
+			{&app.TokenEndpointError{Status: 404}, 404, "other"},
+			{errors.New("timeout at https://provider.example.com"), 0, "no_answer"},
+		} {
+			h := newHarness(t)
+			state := stateOf(startURL(t, h, "gitea"))
+			h.oauth.exchangeErr = c.err
+			res, err := app.CompleteConnect(ctx, h.d, app.CompleteConnectCommand{Principal: alice, State: kernel.NewSecret(state), Code: kernel.NewSecret("c")})
+			if code(err) != "exchange_failed" || res.Refusal == nil {
+				t.Fatalf("%v, %+v", err, res)
+			}
+			if want := (app.ExchangeRefusal{Server: "gitea", Status: c.status, Reason: c.reason}); *res.Refusal != want {
+				t.Errorf("%+v, want %+v", *res.Refusal, want)
+			}
+		}
+	})
+
 	t.Run("a foreign state is refused even for a server the caller cannot use", func(t *testing.T) {
 		h := newHarness(t)
 		state := stateOf(startURL(t, h, "gitea"))
