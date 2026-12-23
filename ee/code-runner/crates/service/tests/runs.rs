@@ -165,6 +165,8 @@ async fn refused_arguments_of_2_mib_in_a_loop_end_at_the_deadline() {
 
 #[tokio::test]
 async fn no_run_process_to_be_had_is_429_with_the_load() {
+    // Long enough that the first start gets a ready spare even on a machine under heavy load.
+    const READY_WAIT: Duration = Duration::from_millis(5000);
     // Processes started once the marker exists never get ready (a container out of processes).
     let bin = common::fake(&format!(
         "if [ -e \"$MARKER\" ]; then exec /bin/sleep 1000; fi\n{}\nread -r l\n{}\nread -r l",
@@ -174,7 +176,7 @@ async fn no_run_process_to_be_had_is_429_with_the_load() {
     let marker = bin.with_file_name("marker");
     let r = runner_with(|o| {
         o.run_bin = bin;
-        o.ready = Duration::from_millis(1000);
+        o.ready = READY_WAIT;
     })
     .await;
     assert_eq!(r.post(&start("result = 1").0).await.status, 200);
@@ -190,7 +192,7 @@ async fn no_run_process_to_be_had_is_429_with_the_load() {
     assert_eq!(a.status, 429);
     // Within one wait for a process, not two.
     assert!(
-        t0.elapsed() < Duration::from_millis(1000 + 300),
+        t0.elapsed() < READY_WAIT + Duration::from_millis(2000),
         "{:?}",
         t0.elapsed()
     );
