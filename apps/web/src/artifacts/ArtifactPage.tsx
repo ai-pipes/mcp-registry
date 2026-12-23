@@ -13,6 +13,7 @@ import { SubscribeButton } from '@/skills/SubscribeButton.tsx';
 import { SkillFiles } from '@/skills/SkillFiles.tsx';
 import { SubagentBody } from '@/subagents/SubagentBody.tsx';
 import { strings } from '@/strings.ts';
+import { AccessPanel } from './AccessPanel.tsx';
 import { ArtifactActions } from './ArtifactActions.tsx';
 import { ChecksPanel } from './ChecksPanel.tsx';
 import { PendingBanner } from './PendingBanner.tsx';
@@ -107,6 +108,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
     return (
       <div className="flex flex-col gap-6">
         <Header view={view} version={null} />
+        <AccessPanel artifact={view} />
         <Card size="sm">
           <CardHeader>
             <CardTitle>{t.notPublished}</CardTitle>
@@ -120,6 +122,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
     return (
       <div className="flex flex-col gap-6">
         <Header view={view} version={current} />
+        <AccessPanel artifact={view} />
         <ChecksPanel kind={kind} slug={slug} version={current.number} />
         <Body kind={kind} slug={slug} version={current} entry={view.entry} old={false} />
       </div>

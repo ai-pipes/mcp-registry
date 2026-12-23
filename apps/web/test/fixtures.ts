@@ -1,4 +1,5 @@
 import type {
+  ArtifactAccess,
   ArtifactSummary,
   ArtifactView,
   Baseline,
@@ -133,6 +134,23 @@ export function baseline(overrides: Partial<Baseline> = {}): Baseline {
     folder: 'general',
     access: { kind: 'all' },
     mode: 'default',
+    ...overrides,
+  };
+}
+
+/** Who sees `deploy-docker` in `general` without a policy of its own: everyone. */
+export function artifactAccess(overrides: Partial<ArtifactAccess> = {}): ArtifactAccess {
+  return {
+    status: 'active',
+    published: true,
+    folder: {
+      ...general,
+      status: 'active',
+      policy: { visibility: { kind: 'all' }, publishers: { kind: 'all' }, review: 'none' },
+      ownPolicy: false,
+    },
+    baseline: null,
+    people: [],
     ...overrides,
   };
 }

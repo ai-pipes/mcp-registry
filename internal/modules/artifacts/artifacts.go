@@ -87,6 +87,19 @@ type (
 	// ArtifactHit is one search result: the artifact and its score.
 	ArtifactHit = app.ArtifactHit
 
+	// AccessSubject is a person or service account as access rules see them (the People port).
+	AccessSubject = app.AccessSubject
+	// AccessQuery asks who may see an artifact and why.
+	AccessQuery = app.AccessQuery
+	// ArtifactAccess is who may see an artifact and why.
+	ArtifactAccess = app.ArtifactAccess
+	// BaselineAccess is a skill's baseline and whom of it the folder leaves out.
+	BaselineAccess = app.BaselineAccess
+	// PersonAccess is whether one person sees an artifact.
+	PersonAccess = app.PersonAccess
+	// PersonBaseline is a baseline that names a person.
+	PersonBaseline = app.PersonBaseline
+
 	// FolderView is a folder as the interfaces show it.
 	FolderView = app.FolderView
 	// FolderListing is a folder with its counts and the principal's permissions.
@@ -120,6 +133,12 @@ type (
 	HideCommand = app.HideCommand
 	// SkillSetEntry is one skill of a user's set.
 	SkillSetEntry = app.SkillSetEntry
+	// BaselineCheckQuery asks whom a baseline would not reach.
+	BaselineCheckQuery = app.BaselineCheckQuery
+	// BaselineCheck is the skill's folder and whom of a baseline its visibility leaves out.
+	BaselineCheck = app.BaselineCheck
+	// Unreached is the part of an access whose folder is not visible to it.
+	Unreached = domain.Unreached
 	// BaselineView is a baseline as the interfaces show it.
 	BaselineView = app.BaselineView
 	// Choices is what the user chose for their own skill set.
@@ -402,6 +421,16 @@ func (s *Service) RemoveBaseline(ctx context.Context, cmd BaselineCommand) error
 // ListBaselines lists every baseline (admin only).
 func (s *Service) ListBaselines(ctx context.Context, p Principal) ([]BaselineView, error) {
 	return app.ListBaselines(ctx, s.d, p)
+}
+
+// CheckBaseline tells whom a baseline would not reach, before it is saved (admin only).
+func (s *Service) CheckBaseline(ctx context.Context, q BaselineCheckQuery) (BaselineCheck, error) {
+	return app.CheckBaseline(ctx, s.d, q)
+}
+
+// ExplainAccess tells who may see an artifact and why (admin only); see app.ExplainAccess.
+func (s *Service) ExplainAccess(ctx context.Context, q AccessQuery) (ArtifactAccess, error) {
+	return app.ExplainAccess(ctx, s.d, q)
 }
 
 // Subscribe adds a skill or a folder to the user's own skill set.

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "group": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "admin",
+        "everyone",
+        "named",
+        "group"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "type": "object"
+}

@@ -1,19 +1,13 @@
 import type { ArtifactKind, FolderView } from '@mcp/contracts';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { FolderSelect } from '@/artifacts/FolderSelect.tsx';
 import { artifactUrl } from '@/artifacts/kinds.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { codePoints } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
@@ -34,6 +28,16 @@ interface NewArtifactFieldsProps {
   slugHint: string;
 }
 
+/** What publishing into the folder leads to; nothing about an audience the server does not tell. */
+function folderHint(kind: ArtifactKind, folder: FolderView | undefined): string {
+  return [
+    folder?.audience === undefined ? '' : t.folderAudience[folder.audience](kind),
+    folder?.review === 'required' ? t.folderReview : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** Folder and slug of a new artifact, each with its refusal under it. */
 export function NewArtifactFields({
   kind,
@@ -46,33 +50,29 @@ export function NewArtifactFields({
   slugError,
   slugHint,
 }: NewArtifactFieldsProps) {
-  const items = folders.map((f) => ({ value: f.slug, label: f.name }));
+  const hint = folderHint(
+    kind,
+    folders.find((f) => f.slug === folder),
+  );
+  const describedBy = [folderError ? `${kind}-folder-error` : '', hint ? `${kind}-folder-hint` : '']
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className="flex max-w-md flex-col gap-2">
       <Label id={`${kind}-folder-label`}>{t.folder}</Label>
-      <Select
-        items={items}
+      <FolderSelect
+        folders={folders}
         value={folder}
-        onValueChange={(v) => {
-          if (typeof v === 'string') onFolderChange(v);
-        }}
-      >
-        <SelectTrigger
-          aria-labelledby={`${kind}-folder-label`}
-          aria-invalid={folderError !== null || undefined}
-          aria-describedby={folderError ? `${kind}-folder-error` : undefined}
-          className="w-full"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((f) => (
-            <SelectItem key={f.value} value={f.value}>
-              {f.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        onChange={onFolderChange}
+        labelledBy={`${kind}-folder-label`}
+        invalid={folderError !== null || undefined}
+        describedBy={describedBy || undefined}
+      />
+      {hint !== '' && (
+        <p id={`${kind}-folder-hint`} aria-live="polite" className="text-sm text-muted-foreground">
+          {hint}
+        </p>
+      )}
       {folderError && (
         <p id={`${kind}-folder-error`} role="alert" className="text-sm text-destructive">
           {folderError}

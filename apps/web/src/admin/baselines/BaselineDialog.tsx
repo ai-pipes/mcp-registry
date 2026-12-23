@@ -1,9 +1,10 @@
 import type { Baseline } from '@mcp/contracts';
 import { useState, type FormEvent } from 'react';
 import { useSetBaseline } from '@/api/artifactMutations.ts';
-import { useAllActiveArtifacts } from '@/api/artifacts.ts';
+import { useAllActiveArtifacts, useBaselineCheck } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
+import { UnreachedWarnings } from '@/artifacts/UnreachedWarnings.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,8 @@ function BaselineForm({
   const [access, setAccess] = useState(() => accessValueOf(baseline?.access));
   const [mode, setMode] = useState<Baseline['mode']>(baseline?.mode ?? 'default');
   const [errors, setErrors] = useState<Errors>({});
+  // A group still being typed is not judged yet. A failed check only leaves the warning out.
+  const check = useBaselineCheck(skill, accessInputOf({ ...access, groupsDraft: '' }));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -139,6 +142,9 @@ function BaselineForm({
         onChange={setAccess}
         errors={{ groups: errors.groups, users: errors.users }}
       />
+      {check.data !== undefined && (
+        <UnreachedWarnings folder={check.data.folder.name} unreached={check.data.unreached} />
+      )}
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-sm font-medium">{t.mode}</legend>
         <RadioGroup

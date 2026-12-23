@@ -324,6 +324,10 @@ func (people) Names(context.Context, []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
 
+func (people) Subjects(context.Context, artifacts.Principal, []string) (map[string]artifacts.AccessSubject, error) {
+	return map[string]artifacts.AccessSubject{}, nil
+}
+
 // search answers every id it holds, with score 1, whatever the query (artifacts.ArtifactSearch).
 type search struct{ ids []string }
 

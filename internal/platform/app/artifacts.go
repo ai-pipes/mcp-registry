@@ -70,7 +70,7 @@ func (l *lateArtifactSearch) Search(ctx context.Context, query string, limit int
 
 // artifactsPeople is the artifacts module's People port over identity's root: which user ids name
 // a stored person or service account (a policy or a baseline granted by name), and their names
-// (who wrote a version).
+// (who wrote a version), and how access rules see them (the access check of an administrator).
 type artifactsPeople struct{ svc *identity.Service }
 
 func (p artifactsPeople) Existing(ctx context.Context, ids []string) ([]string, error) {
@@ -79,6 +79,10 @@ func (p artifactsPeople) Existing(ctx context.Context, ids []string) ([]string, 
 
 func (p artifactsPeople) Names(ctx context.Context, ids []string) (map[string]string, error) {
 	return p.svc.UserNames(ctx, ids)
+}
+
+func (p artifactsPeople) Subjects(ctx context.Context, by artifacts.Principal, ids []string) (map[string]artifacts.AccessSubject, error) {
+	return p.svc.AccessSubjects(ctx, by, ids)
 }
 
 // module is what artifacts adds to the server: its REST API under the token prefixes (a session or

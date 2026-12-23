@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,30 @@ func TestPolicyPermissions(t *testing.T) {
 	q := Policy{Visibility: groups("dev"), Publishers: kernel.Access{Kind: kernel.AccessAll}, Review: ReviewNone}
 	if q.CanPublish(ops) {
 		t.Fatal("publish requires visibility")
+	}
+}
+
+func TestPolicyUnreached(t *testing.T) {
+	all := kernel.Access{Kind: kernel.AccessAll}
+	closed := Policy{Visibility: kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev"}, Users: []string{"named"}}, Publishers: all, Review: ReviewNone}
+	people := map[string]kernel.Actor{
+		"named":   {UserID: "named"},
+		"in-dev":  {UserID: "in-dev", Groups: []string{"dev"}},
+		"admin":   {UserID: "admin", Admin: true},
+		"outside": {UserID: "outside", Groups: []string{"ops"}},
+		"managed": {Groups: []string{"ops"}}, // a grant by name does not count for them
+	}
+	access := kernel.Access{Kind: kernel.AccessGroups, Groups: []string{"dev", "ops"}, Users: []string{"named", "in-dev", "admin", "outside", "managed", "unknown"}}
+	if got, want := closed.Unreached(access, people), (Unreached{Groups: []string{"ops"}, Users: []string{"outside", "managed"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	if got := closed.Unreached(all, nil); !got.Everyone {
+		t.Fatal("a baseline for everyone in a closed folder")
+	}
+	for _, a := range []kernel.Access{all, access} {
+		if got := DefaultPolicy().Unreached(a, people); !reflect.DeepEqual(got, Unreached{}) {
+			t.Fatalf("an open folder reaches everybody: %+v", got)
+		}
 	}
 }
 

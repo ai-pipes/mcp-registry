@@ -108,6 +108,10 @@ type fakeService struct {
 	hide         artifacts.HideCommand
 	skillSet     []artifacts.SkillSetEntry
 	choices      artifacts.Choices
+	accessQuery  artifacts.AccessQuery
+	access       artifacts.ArtifactAccess
+	checkQuery   artifacts.BaselineCheckQuery
+	check        artifacts.BaselineCheck
 	asked        artifacts.Principal // the principal of the last query
 
 	err         error
@@ -387,6 +391,8 @@ var parameterised = []struct{ method, path string }{
 	{"PUT", "/api/skill-set/hidden/{slug}"},
 	{"PUT", "/api/baselines/{slug}"},
 	{"DELETE", "/api/baselines/{slug}"},
+	{"POST", "/api/baselines/{slug}/check"},
+	{"GET", "/api/artifacts/{kind}/{slug}/access"},
 	{"GET", "/api/artifacts/{kind}"},
 	{"POST", "/api/artifacts/{kind}"},
 	{"GET", "/api/artifacts/{kind}/{slug}"},
@@ -411,7 +417,11 @@ func TestUnknownKindAndNUL(t *testing.T) {
 	for _, r := range parameterised {
 		t.Run(r.method+" "+r.path, func(t *testing.T) {
 			if strings.Contains(r.path, "{kind}") {
-				wantReply(t, e.do(r.method, fill(r.path, "rule", "deploy"), nil), 404, errBody("not_found", "unknown artifact kind"))
+				person := "member"
+				if strings.HasSuffix(r.path, "/access") { // the only administration route with a kind
+					person = "admin"
+				}
+				wantReply(t, e.do(r.method, fill(r.path, "rule", "deploy"), nil, who, person), 404, errBody("not_found", "unknown artifact kind"))
 			}
 			if strings.Contains(r.path, "{slug}") {
 				wantCode(t, e.do(r.method, fill(r.path, "skill", "a%00b"), nil, who, "admin"), 404, "not_found")
