@@ -186,12 +186,16 @@ func TestSettingsReadFailureKeepsTheLastGoodValue(t *testing.T) {
 func TestSettingsReadFailureWithNoGoodValueIsTheDefaults(t *testing.T) {
 	store := &fakeSettingsStore{errLoad: errStore}
 	clock := &stepClock{t: now}
-	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	logs := &logSink{}
+	s := NewSettings(store, clock, slog.New(slog.NewTextHandler(logs, nil)))
 	for _, step := range []time.Duration{0, time.Second, SettingsTTL} {
 		clock.add(step)
 		if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
 			t.Fatalf("after %v: limits = %+v", step, got)
 		}
+	}
+	if got := logs.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "codemode: settings not read") {
+		t.Fatalf("not logged at warn: %q", got)
 	}
 	// A Settings built without NewSettings (a zero cache) is the defaults too.
 	zero := &Settings{store: store, clock: clock, logger: slog.New(slog.DiscardHandler)}
@@ -245,17 +249,46 @@ func TestAStalledReadDoesNotBlockOtherCallers(t *testing.T) {
 	}
 }
 
-// Before any good read, a second caller during the first read gets the defaults, not a wait.
-func TestAStalledFirstReadGivesOtherCallersTheDefaults(t *testing.T) {
+// On a cold cache the callers who come during the first read wait for it and get the stored
+// limits, never the defaults (the most permissive values: the cap off, 1000 calls).
+func TestConcurrentColdCallersAllGetTheStoredValue(t *testing.T) {
+	store := &fakeSettingsStore{}
+	stored := limitsWith(func(l *domain.Limits) { l.MaxCalls, l.RunsPerPerson = 3, intPtr(1) })
+	store.put(stored)
+	s := NewSettings(store, &stepClock{t: now}, slog.New(slog.DiscardHandler))
+	release := store.stall()
+	const callers = 8
+	got := make(chan domain.Limits, callers)
+	for range callers {
+		go func() { got <- s.Limits(context.Background()) }()
+	}
+	<-store.entered
+	time.Sleep(20 * time.Millisecond) // the others reach the wait
+	release()
+	for range callers {
+		if l := <-got; !reflect.DeepEqual(l, stored) {
+			t.Fatalf("a cold caller got %+v, want the stored limits", l)
+		}
+	}
+	if n := store.loaded(); n != 1 {
+		t.Fatalf("loads = %d, want one for all callers", n)
+	}
+}
+
+// A waiter on a stalled first read is released when its own context ends, with the defaults (a
+// settings outage never fails a run).
+func TestAStalledFirstReadReleasesWaitersWhenTheirContextEnds(t *testing.T) {
 	store := &fakeSettingsStore{}
 	s := NewSettings(store, &stepClock{t: now}, slog.New(slog.DiscardHandler))
 	release := store.stall()
 	defer release()
 	go s.Limits(context.Background())
 	<-store.entered
-	within(t, time.Second, "a second caller during the first read", func() {
-		if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
-			t.Errorf("second caller: %+v, want the defaults", got)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	within(t, time.Second, "a waiter whose context ended", func() {
+		if got := s.Limits(ctx); !reflect.DeepEqual(got, domain.DefaultLimits()) {
+			t.Errorf("waiter: %+v, want the defaults", got)
 		}
 	})
 }

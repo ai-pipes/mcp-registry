@@ -43,20 +43,23 @@ var ErrSettingsNotWired = errors.New("codemode: the settings are not wired")
 // a failure is domain.DefaultLimits(), never a zero Limits (which would mean maxCalls 0 and no run
 // timeout). A nil *Settings is a wiring error: Limits panics.
 //
-// One caller at a time reads the store, outside the lock; the others meanwhile get the last good
-// value (the defaults before any), so a stalled database holds up only the caller that reads.
+// One caller at a time reads the store, outside the lock. While it does, the others get the last
+// good value at once when there is one; on a cold cache (no good value yet) they wait for that read
+// instead, within their own ctx and readBound: the defaults are the most permissive limits (the cap
+// off), so they are never handed out just because a read is in flight. Warm calls it before the
+// replica serves.
 type Settings struct {
 	store  SettingsStore
 	clock  kernel.Clock
 	logger *slog.Logger
 
-	mu         sync.Mutex
-	cur        domain.Limits
-	good       bool // cur was read from the store (or set by an update)
-	readAt     time.Time
-	read       bool
-	refreshing bool   // a caller is reading the store
-	gen        uint64 // counts set: a read that started before an update does not replace it
+	mu       sync.Mutex
+	cur      domain.Limits
+	good     bool // cur was read from the store (or set by an update)
+	readAt   time.Time
+	read     bool
+	inflight chan struct{} // closed when the read in flight ends; nil when none is
+	gen      uint64        // counts set: a read that started before an update does not replace it
 }
 
 // NewSettings is the cache over store.
@@ -64,20 +67,60 @@ func NewSettings(store SettingsStore, clock kernel.Clock, logger *slog.Logger) *
 	return &Settings{store: store, clock: clock, logger: logger}
 }
 
+// Warm reads the limits now, for a replica about to serve: a failure is logged (warn) and the
+// defaults apply until a read succeeds; it never stops the start.
+func (s *Settings) Warm(ctx context.Context) { s.Limits(ctx) }
+
 // Limits is the current limits: the cached value while it is younger than SettingsTTL, else read
 // again, within readBound and the caller's ctx. A run takes it once, at its start.
 func (s *Settings) Limits(ctx context.Context) domain.Limits {
 	if s == nil {
 		panic(ErrSettingsNotWired)
 	}
-	s.mu.Lock()
-	now := s.clock.Now()
-	if s.refreshing || (s.read && now.Sub(s.readAt) < SettingsTTL) {
-		l := s.lastGood()
+	for {
+		s.mu.Lock()
+		now := s.clock.Now()
+		if s.read && now.Sub(s.readAt) < SettingsTTL {
+			l := s.lastGood()
+			s.mu.Unlock()
+			return l
+		}
+		if s.inflight == nil {
+			return s.refresh(ctx, now) // unlocks s.mu
+		}
+		if s.good {
+			l := s.cur
+			s.mu.Unlock()
+			return l
+		}
+		// Cold: wait for the read in flight, then look again (it may have been the caller's who
+		// left, and then this one reads).
+		wait := s.inflight
 		s.mu.Unlock()
-		return l
+		timer := time.NewTimer(readBound)
+		select {
+		case <-wait:
+			timer.Stop()
+		case <-ctx.Done():
+			timer.Stop()
+			return s.fallback()
+		case <-timer.C:
+			return s.fallback()
+		}
 	}
-	s.refreshing = true
+}
+
+// fallback is the last good value, the defaults before any: for a waiter that could not wait.
+func (s *Settings) fallback() domain.Limits {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastGood()
+}
+
+// refresh reads the store as the one caller doing so. s.mu is held on entry and released here.
+func (s *Settings) refresh(ctx context.Context, now time.Time) domain.Limits {
+	done := make(chan struct{})
+	s.inflight = done
 	gen := s.gen
 	s.mu.Unlock()
 
@@ -87,16 +130,21 @@ func (s *Settings) Limits(ctx context.Context) domain.Limits {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refreshing = false
+	s.inflight = nil
+	close(done)
 	if err != nil {
 		if ctx.Err() != nil {
-			// The caller left: not a failed read; the next caller reads again.
+			// The caller left: not a failed read; the next caller (or a waiter) reads again.
 			return s.lastGood()
 		}
 		// A failed read is tried again after the TTL too: a database that is down is not asked
 		// once per run.
 		s.read, s.readAt = true, now
-		s.logger.Error("codemode: settings not read; the last good limits apply", "err", kernel.ErrorLabel(err))
+		level := slog.LevelError
+		if !s.good {
+			level = slog.LevelWarn // the defaults apply: a settings outage never fails a run
+		}
+		s.logger.Log(ctx, level, "codemode: settings not read; the last good limits apply", "err", kernel.ErrorLabel(err))
 		return s.lastGood()
 	}
 	if gen != s.gen {

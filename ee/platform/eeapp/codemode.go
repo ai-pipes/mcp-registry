@@ -115,7 +115,8 @@ var _ gwhttp.MCPExtension = (*cmhttp.MCP)(nil)
 //     the runs older than CALL_LOG_RETENTION_DAYS and the run slots older than their window (a dead
 //     replica's). The use cases judge the licence per run as well.
 //
-// The runner client (lookups and load polls: I/O and goroutines) is made in BeforeServing, so the
+// BeforeServing warms the settings' cache (a failed read is a warn record, never a failed start). The
+// runner client (lookups and load polls: I/O and goroutines) is made in BeforeServing too, so the
 // CLI never makes one, with key, the licence key, sent on every start; until then, or when it could
 // not be made (one warn record), execute_code answers unavailable. Stopping is the core's
 // CallsContext: on shutdown the listener closes at once, the runs in flight keep going for the
@@ -143,8 +144,13 @@ func codeModeExtension(s codeModeSettings, lic *license.License, key kernel.Secr
 				_, err := cmapp.PruneRuns(ctx, d, retentionDays)
 				return err
 			}}},
-			BeforeServing: client.beforeServing,
-			Closers:       []func(context.Context) error{client.close},
+			BeforeServing: func(ctx context.Context) {
+				// The limits are read before the replica takes traffic; a failure is a warn record
+				// and the defaults apply until a read succeeds.
+				d.Settings.Warm(ctx)
+				client.beforeServing(ctx)
+			},
+			Closers: []func(context.Context) error{client.close},
 		}
 	}
 }

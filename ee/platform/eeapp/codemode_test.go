@@ -258,6 +258,19 @@ func TestCodeModeWithTheFeature(t *testing.T) {
 	}
 }
 
+// BeforeServing warms the settings' cache, so a replica reads its limits before it takes traffic.
+// A failed warm-up (no database here) is a warn record and does not stop the start.
+func TestCodeModeBeforeServingWarmsTheSettings(t *testing.T) {
+	var logs bytes.Buffer
+	m := codeModeBuild{key: licensedKey(t), logs: &logs}.module(t)
+	m.BeforeServing(context.Background())
+	t.Cleanup(func() { _ = m.Closers[0](context.Background()) })
+	got := logs.String()
+	if !strings.Contains(got, "codemode: settings not read") || !strings.Contains(strings.ToLower(got), "warn") {
+		t.Fatalf("records: %s", got)
+	}
+}
+
 // The licence's gate on /api/codemode is judged per request: once the licence stops allowing
 // code_mode, 403 forbidden with the exact text; while it allows it, the request goes on.
 func TestCodeModeLicenceGate(t *testing.T) {
