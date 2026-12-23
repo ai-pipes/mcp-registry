@@ -50,6 +50,11 @@ func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string) (string, bool
 	return runID, runID != "", nil
 }
 
+func (l *pgRunLog) RefreshSlot(ctx context.Context, runID string) error {
+	_, err := l.pool.Exec(ctx, `update ee_codemode.run_slots set started_at = now() where run_id = $1`, runID)
+	return err
+}
+
 func (l *pgRunLog) ReleaseSlot(ctx context.Context, runID string) error {
 	_, err := l.pool.Exec(ctx, `delete from ee_codemode.run_slots where run_id = $1`, runID)
 	return err

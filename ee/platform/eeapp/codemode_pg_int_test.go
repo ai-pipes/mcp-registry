@@ -339,6 +339,31 @@ func TestRunSlotsIgnoreSlotsOlderThanTheWindow(t *testing.T) {
 	}
 }
 
+// RefreshSlot restarts a slot's time at the database's now: an old slot counts again.
+func TestRunSlotsRefreshRestartsTheTime(t *testing.T) {
+	pool := codeModePool(t, pgtestURLMigrated(t))
+	runs := cminfra.NewPgRunLog(pool)
+	ctx := context.Background()
+	user := "00000000-0000-4000-8000-000000000001"
+	var old string
+	if err := pool.QueryRow(ctx, `insert into ee_codemode.run_slots (user_id, started_at)
+		values ($1, now() - interval '100 seconds') returning run_id::text`, user).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.RefreshSlot(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	var age float64
+	if err := pool.QueryRow(ctx, `select extract(epoch from (now() - started_at)) from ee_codemode.run_slots where run_id = $1`,
+		old).Scan(&age); err != nil || age > 5 || age < -5 {
+		t.Fatalf("slot age after refresh = %v s (%v)", age, err)
+	}
+	// A slot already gone is not an error.
+	if err := runs.RefreshSlot(ctx, "00000000-0000-4000-8000-0000000000ff"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func runAt(user string, at time.Time, outcome cmdomain.Outcome) cmapp.RunRecord {
 	return cmapp.RunRecord{
 		UserID: user, StartedAt: at, Duration: 1500 * time.Millisecond, CodeSHA256: "h",

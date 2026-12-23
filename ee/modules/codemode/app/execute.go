@@ -102,14 +102,7 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 	case closed(d.Stopping):
 		res = x.failure(ending(domain.ErrUnavailable, msgShuttingDown))
 	default:
-		// The table first: the slot counts only for RunSlotWindow, so the time the table takes must
-		// not eat into the run's share of it.
-		stubs, tableErr := x.buildTable(ctx, script)
-		if tableErr != nil {
-			x.outcome = domain.OutcomeUnavailable
-			err = tableErr
-			break
-		}
+		// The slot first: a person at the cap costs no table build.
 		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID)
 		if slotErr != nil {
 			return Executed{}, slotErr
@@ -120,7 +113,7 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 		}
 		row.ID, x.runID = runID, runID
 		defer x.releaseSlot(ctx)
-		res, err = x.run(ctx, script, stubs)
+		res, err = x.run(ctx, script)
 	}
 	row.Calls, row.Functions = x.calls, x.functions()
 	row.Outcome = x.outcome
@@ -204,8 +197,9 @@ func (x *execution) functions() []string {
 	return out
 }
 
-// run starts the run with the table built for it and answers its calls until it ends.
-func (x *execution) run(ctx context.Context, script, stubs string) (Executed, error) {
+// run builds the table, starts the run and answers its calls until it ends. The run deadline
+// bounds the table build too.
+func (x *execution) run(ctx context.Context, script string) (Executed, error) {
 	timeout := x.d.RunTimeout
 	if timeout == 0 {
 		timeout = domain.RunTimeout
@@ -223,6 +217,16 @@ func (x *execution) run(ctx context.Context, script, stubs string) (Executed, er
 			}
 		}()
 	}
+
+	stubs, err := x.buildTable(runCtx, script)
+	if err != nil {
+		if e := contextEnd(runCtx); e != nil {
+			return x.ended(ctx, e)
+		}
+		x.outcome = domain.OutcomeUnavailable
+		return Executed{}, err
+	}
+	x.refreshSlot(ctx)
 
 	names := make([]string, 0, len(x.table))
 	for n := range x.table {
@@ -619,6 +623,17 @@ func blocksText(content json.RawMessage) string {
 		}
 	}
 	return strings.Join(texts, "\n")
+}
+
+// refreshSlot restarts the slot's time just before the runner starts, so the table build does not
+// eat into domain.RunSlotWindow. A failure is logged: the slot then counts from when it was taken,
+// which only shortens how long it blocks.
+func (x *execution) refreshSlot(ctx context.Context) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeBound)
+	defer cancel()
+	if err := x.d.Runs.RefreshSlot(wctx, x.runID); err != nil {
+		x.d.Logger.Error("codemode: run slot not refreshed", "run", x.runID, "err", kernel.ErrorLabel(err))
+	}
 }
 
 // releaseSlot frees the run's slot, even after the agent left.

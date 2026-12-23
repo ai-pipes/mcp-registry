@@ -172,6 +172,8 @@ func (l *fakeRunLog) List(_ context.Context, q app.ListRunsQuery) ([]app.RunReco
 
 func (l *fakeRunLog) Prune(context.Context, time.Time) (int64, error) { return 0, nil }
 
+func (l *fakeRunLog) RefreshSlot(context.Context, string) error { return nil }
+
 func (l *fakeRunLog) recorded() []app.RunRecord {
 	l.mu.Lock()
 	defer l.mu.Unlock()

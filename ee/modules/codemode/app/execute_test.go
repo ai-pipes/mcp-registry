@@ -424,14 +424,75 @@ func TestCallsLimitCountsPages(t *testing.T) {
 func TestRunsInProgressLimit(t *testing.T) {
 	x := newExec(t)
 	x.runs.cap = 0
+	x.reg.enabledReads, x.cat.calls = 0, 0
 	got := x.exec(t, getRepoScript)
 	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunsInProgress, Message: msgRunsInProgress})
 	if len(x.rn.started) != 0 {
 		t.Error("the runner was asked")
 	}
+	// The slot comes first: a person at the cap costs no table build.
+	if x.reg.enabledReads != 0 || x.cat.calls != 0 {
+		t.Errorf("table built at the cap: %d registry reads, %d catalog lists", x.reg.enabledReads, x.cat.calls)
+	}
 	if row := x.runs.only(t); row.Outcome != domain.OutcomeLimit || row.Calls != 0 || row.ID != "" {
 		t.Errorf("row = %+v", row)
 	}
+}
+
+// refreshCheckingRunner records, at Start, the slots refreshed so far.
+type refreshCheckingRunner struct {
+	*fakeRunner
+	runs          *fakeRunLog
+	refreshedThen []string
+}
+
+func (r *refreshCheckingRunner) Start(ctx context.Context, req StartRequest) (Run, Step, error) {
+	r.runs.mu.Lock()
+	r.refreshedThen = append([]string{}, r.runs.refreshed...)
+	r.runs.mu.Unlock()
+	return r.fakeRunner.Start(ctx, req)
+}
+
+// The slot is taken before the table is built and its time restarted just before the runner starts,
+// so the build does not eat into the slot window.
+func TestTheSlotIsRefreshedBeforeTheRunnerStarts(t *testing.T) {
+	x := newExec(t)
+	rn := &refreshCheckingRunner{fakeRunner: x.rn, runs: x.runs}
+	x.d.Runner = rn
+	x.exec(t, getRepoScript, doneStep(`1`))
+	id := x.rn.started[0].RunID
+	if len(rn.refreshedThen) != 1 || rn.refreshedThen[0] != id {
+		t.Errorf("refreshed at start %v, want [%s]", rn.refreshedThen, id)
+	}
+	// A refresh that fails is logged and the run goes on.
+	x = newExec(t)
+	x.runs.errRefresh = errStore
+	if got := x.exec(t, getRepoScript, doneStep(`1`)); !got.OK {
+		t.Errorf("got %+v", got)
+	}
+	if !strings.Contains(x.logs.String(), "codemode: run slot not refreshed") {
+		t.Errorf("logs = %s", x.logs.String())
+	}
+}
+
+// The run deadline bounds the table build: a build that outlasts it ends the run run_time.
+func TestTheRunDeadlineBoundsTheTableBuild(t *testing.T) {
+	x := newExec(t)
+	x.d.RunTimeout = 20 * time.Millisecond
+	x.d.Catalog = slowCatalog{Catalog: x.cat}
+	got := x.exec(t, getRepoScript, doneStep(`1`))
+	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunTime, Message: msgRunTime})
+	if len(x.rn.started) != 0 || x.runs.inUse() != 0 {
+		t.Errorf("started %d, slots held %d", len(x.rn.started), x.runs.inUse())
+	}
+}
+
+// slowCatalog answers GetToolFor only when the context ends, with its error.
+type slowCatalog struct{ Catalog }
+
+func (slowCatalog) GetToolFor(ctx context.Context, _ Principal, _ string) (catalog.ToolView, error) {
+	<-ctx.Done()
+	return catalog.ToolView{}, ctx.Err()
 }
 
 func TestASlotErrorIsAnError(t *testing.T) {
@@ -817,9 +878,9 @@ func TestATableErrorIsAnError(t *testing.T) {
 			if _, err := ExecuteCode(context.Background(), x.d, member, getRepoScript); err == nil {
 				t.Fatal("want the error")
 			}
-			// The slot is taken after the table is built: a table that cannot be built takes none.
-			if x.runs.next != 0 || x.runs.inUse() != 0 {
-				t.Errorf("slots taken %d, held %d; want none", x.runs.next, x.runs.inUse())
+			// The slot taken before the build is released; the runner never starts.
+			if x.runs.inUse() != 0 || len(x.runs.released) != 1 || len(x.rn.started) != 0 {
+				t.Errorf("slots held %d, released %v, started %d", x.runs.inUse(), x.runs.released, len(x.rn.started))
 			}
 			if row := x.runs.only(t); row.Outcome != domain.OutcomeUnavailable {
 				t.Errorf("row = %+v", row)

@@ -216,6 +216,9 @@ type RunLog interface {
 	// (gen_random_uuid, lower case), ok false when the cap is reached. The slot's time and the
 	// window come from the store's clock, one for every replica, never from a replica's.
 	AcquireSlot(ctx context.Context, userID string) (runID string, ok bool, err error)
+	// RefreshSlot sets a run's slot time to the store's clock now (the run is about to start); a
+	// slot already gone is not an error.
+	RefreshSlot(ctx context.Context, runID string) error
 	// ReleaseSlot removes a run's slot; a slot already gone is not an error.
 	ReleaseSlot(ctx context.Context, runID string) error
 	// Record writes a finished run.

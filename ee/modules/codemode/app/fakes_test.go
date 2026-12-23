@@ -106,6 +106,8 @@ type fakeRegistry struct {
 	enabled   map[string]EnabledTool      // by "<server>.<tool>"
 	audit     []kernel.AuditEntry
 	writes    int
+	// enabledReads counts the reads of Enabled (the first step of a run's table build).
+	enabledReads int
 	// errContracts, errEnabled and errWrite fail the reads and every write.
 	errContracts, errEnabled, errWrite error
 }
@@ -122,6 +124,7 @@ func (r *fakeRegistry) Contracts(_ context.Context, server string) ([]StoredCont
 }
 
 func (r *fakeRegistry) Enabled(_ context.Context, server string) ([]EnabledTool, error) {
+	r.enabledReads++
 	if r.errEnabled != nil {
 		return nil, r.errEnabled
 	}
@@ -419,11 +422,14 @@ type fakeRunLog struct {
 	next     int
 	cap      int
 	released []string
-	rows     []RunRecord
-	errSlot  error
-	errWrite error
-	listed   []ListRunsQuery
-	pruned   []time.Time
+	// refreshed are the slots refreshed, in order; errRefresh fails RefreshSlot.
+	refreshed  []string
+	errRefresh error
+	rows       []RunRecord
+	errSlot    error
+	errWrite   error
+	listed     []ListRunsQuery
+	pruned     []time.Time
 }
 
 func newRunLog() *fakeRunLog {
@@ -443,6 +449,13 @@ func (l *fakeRunLog) AcquireSlot(context.Context, string) (string, bool, error) 
 	id := fmt.Sprintf("run-%d", l.next)
 	l.slots[id] = true
 	return id, true, nil
+}
+
+func (l *fakeRunLog) RefreshSlot(_ context.Context, id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refreshed = append(l.refreshed, id)
+	return l.errRefresh
 }
 
 func (l *fakeRunLog) ReleaseSlot(_ context.Context, id string) error {
