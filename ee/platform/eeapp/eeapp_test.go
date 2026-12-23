@@ -9,14 +9,15 @@ import (
 	"testing"
 )
 
-// The edition is named ee, applies its migration set and adds the licence module and the scim
-// module (with SCIM off, only its token commands).
+// The edition is named ee, applies its migration set and adds the licence module, the scim
+// module (with SCIM off, only its token commands), audit export and code mode (with CODE_MODE off,
+// empty).
 func TestTheEditionIsEE(t *testing.T) {
 	ed := Edition()
 	if ed.Name != "ee" || len(ed.MigrationSets) != 1 || ed.MigrationSets[0].Name != "ee" {
 		t.Fatalf("edition %+v", ed)
 	}
-	if ext, err := ed.Extensions(nil); err != nil || len(ext) != 3 {
+	if ext, err := ed.Extensions(nil); err != nil || len(ext) != 4 {
 		t.Fatalf("extensions %d (%v)", len(ext), err)
 	}
 }
@@ -36,7 +37,7 @@ func TestTheLicenceKeyIsReadFromTheEnvironment(t *testing.T) {
 		{"LICENSE_KEY": "mrl1.ZZ-not-a-real-key.x"},
 		{"LICENSE_KEY_FILE": file},
 	} {
-		if ext, err := ed.Extensions(env); err != nil || len(ext) != 3 {
+		if ext, err := ed.Extensions(env); err != nil || len(ext) != 4 {
 			t.Fatalf("%v: %d (%v)", env, len(ext), err)
 		}
 	}

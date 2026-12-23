@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { VersionResponse } from '@mcp/contracts';
-import { SidebarFooter } from '@edition';
+import { SidebarFooter, adminNav } from '@edition';
 import { useState } from 'react';
 import { NavLink, Outlet, ScrollRestoration } from 'react-router';
 import { api } from '@/api/client.ts';
@@ -105,7 +105,7 @@ function Sidebar() {
             <div className="mt-3 px-2.5 text-xs font-medium text-muted-foreground uppercase">
               {strings.nav.admin}
             </div>
-            {ADMIN_LINKS.map((l) => (
+            {[...ADMIN_LINKS, ...adminNav].map((l) => (
               <NavItem key={l.to} {...l} />
             ))}
           </>

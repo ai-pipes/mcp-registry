@@ -468,3 +468,89 @@ func TestParsePackRefusesUnsafeIntegerConst(t *testing.T) {
 		t.Fatalf("issues = %v", issues)
 	}
 }
+
+// toolJSON is the first tool of a pack as the single contract stored in ee_codemode.contracts.
+func toolJSON(t *testing.T, name string) []byte {
+	t.Helper()
+	var doc struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(fixture(t, name), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Tools[0]
+}
+
+func TestParseContract(t *testing.T) {
+	c, issues := ParseContract(toolJSON(t, "valid-design-example"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	pack, _ := ParsePack(fixture(t, "valid-design-example"))
+	if !reflect.DeepEqual(c, pack.Tools[0]) {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestParseContractRefusals(t *testing.T) {
+	good := string(toolJSON(t, "valid-design-example"))
+	cases := map[string]struct {
+		raw    string
+		issues []Issue
+	}{
+		"unknown field": {strings.Replace(good, `"tool":`, `"owner":1,"tool":`, 1), []Issue{{"/owner", "unknown field"}}},
+		"missing field": {`{"tool":"a"}`, nil},
+		"not an object": {`[]`, []Issue{{"", "must be an object"}}},
+		"not json":      {`{`, []Issue{{"", "the contract is not valid JSON"}}},
+		"nul":           {`{"tool":"a\u0000"}`, nil},
+		"too large":     {`"` + strings.Repeat("a", maxPackBytes) + `"`, []Issue{{"", "the contract is larger than 1 MiB"}}},
+	}
+	for name, c := range cases {
+		got, issues := ParseContract([]byte(c.raw))
+		if len(issues) == 0 || !reflect.DeepEqual(got, Contract{}) {
+			t.Errorf("%s: %+v %v", name, got, issues)
+		}
+		if c.issues != nil && !reflect.DeepEqual(issues, c.issues) {
+			t.Errorf("%s: issues %v, want %v", name, issues, c.issues)
+		}
+	}
+}
+
+func TestVariantFor(t *testing.T) {
+	c := searchContract(t) // when kind: "issues" | "users"
+	pick := func(c Contract, s string) (Variant, bool) { return c.VariantFor(args(t, s)) }
+	if v, ok := pick(c, `{"kind":"users"}`); !ok || v.When.Value != "users" {
+		t.Fatalf("%+v %v", v, ok)
+	}
+	for _, s := range []string{`{"kind":"nope"}`, `{}`, `{"kind":1}`, `{"kind":null}`, `{"kind":["issues"]}`} {
+		if _, ok := pick(c, s); ok {
+			t.Errorf("%s matched", s)
+		}
+	}
+	num := Contract{Variants: []Variant{
+		{When: &Argument{"n", json.Number("1")}, Output: json.RawMessage(`1`)},
+		{When: &Argument{"n", json.Number("2")}},
+		{When: &Argument{"flag", true}},
+	}}
+	for _, s := range []string{`{"n":1}`, `{"n":1.0}`, `{"n":1e0}`} {
+		if v, ok := pick(num, s); !ok || string(v.Output) != "1" {
+			t.Errorf("%s: %+v %v", s, v, ok)
+		}
+	}
+	if _, ok := pick(num, `{"n":"1"}`); ok {
+		t.Error("a string is not a number")
+	}
+	if _, ok := pick(num, `{"flag":true}`); !ok {
+		t.Error("bool")
+	}
+	if _, ok := pick(num, `{"flag":"true"}`); ok {
+		t.Error("a string is not a bool")
+	}
+	always := Contract{Variants: []Variant{{Output: json.RawMessage(`{}`)}}}
+	if _, ok := pick(always, `{"x":1}`); !ok {
+		t.Error("a variant without when is always returned")
+	}
+	if _, ok := (Contract{}).VariantFor(nil); ok {
+		t.Error("no variants")
+	}
+}

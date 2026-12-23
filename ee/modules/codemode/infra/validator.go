@@ -19,8 +19,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/ee/modules/codemode/domain"
 )
 
-// MaxAnswerBytes is the size limit of one tool answer (design section 9).
-const MaxAnswerBytes = 2 << 20
+// MaxAnswerBytes is the size limit of one tool answer (design section 9): domain.MaxAnswerBytes, the
+// one source of truth.
+const MaxAnswerBytes = domain.MaxAnswerBytes
 
 // maxCachedSchemas bounds the compiled schemas an AnswerValidator keeps.
 const maxCachedSchemas = 2000

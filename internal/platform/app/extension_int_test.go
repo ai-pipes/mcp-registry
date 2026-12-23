@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
@@ -100,5 +103,46 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 			t.Fatalf("timed out: %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// An extension's module adds a tool to /mcp: listed after the core's (the artifacts' get_skill
+// last), and its tools/call reaches the extension with the principal of the caller's token.
+func TestAnExtensionAddsAnMCPTool(t *testing.T) {
+	cfg := baseConfig(pgtest.StartURL(t), newKey(t))
+	echo := &stubMCP{tool: "ext_echo"}
+	ext := func(Runtime, Core) Module { return Module{MCPExtensions: []gwhttp.MCPExtension{echo}} }
+	in := startInstance(t, cfg, func(o *Options) {
+		o.modules = nil // the default modules, then the extension
+		o.Extensions = []Extension{ext}
+	})
+	token := createToken(t, cfg)
+
+	code, body, _ := mcpPost(t, in.base, token, toolsList)
+	var list struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &list); code != http.StatusOK || err != nil {
+		t.Fatalf("tools/list: %d %s", code, body)
+	}
+	var names []string
+	for _, tl := range list.Result.Tools {
+		names = append(names, tl.Name)
+	}
+	if n := len(names); n < 2 || names[n-2] != "get_skill" || names[n-1] != "ext_echo" {
+		t.Fatalf("tools %v, want ext_echo right after get_skill", names)
+	}
+
+	code, body, _ = mcpPost(t, in.base, token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ext_echo","arguments":{}}}`)
+	if code != http.StatusOK || !strings.Contains(string(body), `"echo"`) {
+		t.Fatalf("tools/call ext_echo: %d %s", code, body)
+	}
+	calls := echo.principals()
+	if len(calls) != 1 || calls[0].Name != "Agent Owner" || calls[0].Via != identity.ViaToken || calls[0].TokenID == "" {
+		t.Fatalf("the extension saw %+v, want the token's principal", calls)
 	}
 }

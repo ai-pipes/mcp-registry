@@ -79,6 +79,64 @@ func ParsePack(raw []byte) (Pack, []Issue) {
 	return pack, nil
 }
 
+// maxContractBytes bounds one stored contract.
+const maxContractBytes = maxPackBytes
+
+// ParseContract reads one tool's contract as it is stored in ee_codemode.contracts: the members of
+// an entry of a contract file's tools. It returns the contract, or every issue (JSON Pointers into
+// it) and a zero Contract.
+func ParseContract(raw []byte) (Contract, []Issue) {
+	if len(raw) > maxContractBytes {
+		return Contract{}, []Issue{{"", "the contract is larger than 1 MiB"}}
+	}
+	doc, err := decodeJSON(raw)
+	if err != nil {
+		return Contract{}, []Issue{{"", "the contract is not valid JSON"}}
+	}
+	r := &packReader{}
+	r.nul(doc, "")
+	var c Contract
+	if m, ok := r.object(doc, "", []string{"tool", "inputSchemaSha256", "decode", "variants"}, nil); ok {
+		c = r.tool(m, "", &toolOrder{seen: map[string]bool{}})
+	}
+	if len(r.issues) > 0 {
+		return Contract{}, storable(r.issues)
+	}
+	return c, nil
+}
+
+// VariantFor is the variant a call with args gets: the one whose when argument has the value the
+// call passes (1 and 1.0 are the same value), or the one without a when. False when none matches.
+func (c Contract) VariantFor(args map[string]json.RawMessage) (Variant, bool) {
+	for _, v := range c.Variants {
+		if v.When == nil {
+			return v, true
+		}
+		if key, ok := argumentKey(args[v.When.Name]); ok && key == valueKey(v.When.Value) {
+			return v, true
+		}
+	}
+	return Variant{}, false
+}
+
+// argumentKey is valueKey of a call argument; false for a missing, null, array or object one.
+func argumentKey(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return "", false
+	}
+	switch v.(type) {
+	case string, bool, json.Number:
+		return valueKey(v), true
+	}
+	return "", false
+}
+
 // CheckInput checks the contract against the input schema of the installed tool: every when names
 // an argument and its value is one the argument takes, and every paging parameter is a numeric
 // argument. What the input schema leaves unknown (an argument or the whole input typed as

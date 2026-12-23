@@ -224,6 +224,11 @@ jobs:
       - run: go test -tags integration -count=1 ./ee/modules/codemode/infra/runner/
         env:
           CODE_RUNNER_INT_PREBUILT: '1'
+      # Code mode end to end on the assembled server against the same runner image; the go job skips
+      # these (CODE_RUNNER_INT_SKIP).
+      - run: go test -tags integration -count=1 -run TestCodeMode ./ee/platform/eeapp/
+        env:
+          CODE_RUNNER_INT_PREBUILT: '1'
 
   # Known vulnerabilities: make go-vuln (govulncheck: only what the code can reach) and make
   # workflow-audit (zizmor on the workflows). A newly published vulnerability turns this red without

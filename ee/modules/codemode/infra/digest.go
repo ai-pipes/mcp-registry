@@ -20,3 +20,15 @@ func DigestJSON(raw []byte) (string, error) {
 	sum := sha256.Sum256(c)
 	return hex.EncodeToString(sum[:]), nil
 }
+
+// Digests is the app.Digester over the functions of this package.
+type Digests struct{}
+
+// DigestJSON is DigestJSON.
+func (Digests) DigestJSON(raw []byte) (string, error) { return DigestJSON(raw) }
+
+// DigestBytes is the lower-case hex SHA-256 of b as it is.
+func (Digests) DigestBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

@@ -29,9 +29,7 @@ var GatedEEModules = []string{"scim", "auditexport", "codemode"}
 
 // GateExemptions are "<module>/<layer>" packages (an enterprise module's "ee/<m>/<layer>") that are
 // deliberately not gated, each with the reason. An entry needs a non-empty reason.
-var GateExemptions = map[string]string{
-	"ee/codemode/app": "no app layer until part 3 (execution)",
-}
+var GateExemptions = map[string]string{}
 
 // CLICoverageThreshold is the floor, in percent of statements, for every package of the client CLI
 // (cmd/skills-registry/internal/<pkg>, keyed "cli/<pkg>"): lower than the modules' because its OS

@@ -9,6 +9,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	gwinfra "github.com/ai-pipes/mcp-registry/internal/modules/gateway/infra"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 )
 
@@ -78,15 +79,17 @@ func (w gatewayWiring) httpOptions() gwhttp.Options {
 	}
 }
 
-// module is what the gateway adds to the server: `/mcp` (with the artifacts extension, mcpDeps)
-// and `GET /api/calls` with identity's guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
-// counters older than yesterday, at start and then every day). It emits no events and has no
-// closer: in-flight calls end through Runtime.CallsContext when the shutdown begins.
+// module is what the gateway adds to the server: `/mcp` (with the artifacts extension and every
+// module's Module.MCPExtensions, mcpDeps) and `GET /api/calls` with identity's guards, built by
+// assemble once all modules are known (mcpRoutes), and the retention job (the call log older than
+// CALL_LOG_RETENTION_DAYS and the quota counters older than yesterday, at start and then every
+// day). It emits no events and has no closer: in-flight calls end through Runtime.CallsContext
+// when the shutdown begins.
 func (w gatewayWiring) module() Module {
-	routes, prefixes := gwhttp.Routes(w.id.service, w.mcpDeps(), w.httpOptions())
 	return Module{
-		Routes:   routes,
-		Prefixes: prefixes,
+		mcpRoutes: func(extra []gwhttp.MCPExtension) ([]httpx.Route, []httpx.Prefix) {
+			return gwhttp.Routes(w.id.service, w.mcpDeps(extra...), w.httpOptions())
+		},
 		Jobs: []scheduler.Job{{
 			Name:  "gateway-retention",
 			Every: gateway.RetentionEvery,
@@ -95,11 +98,12 @@ func (w gatewayWiring) module() Module {
 	}
 }
 
-// mcpDeps are what the gateway's routes serve: the modules' services, and the artifacts' skill
-// tools and MCP Skills Extension as the one /mcp extension.
-func (w gatewayWiring) mcpDeps() gwhttp.Deps {
+// mcpDeps are what the gateway's routes serve: the modules' services, and the /mcp extensions:
+// the artifacts' skill tools and MCP Skills Extension first, then extra (the other modules'
+// Module.MCPExtensions) in order. Without extra it is exactly the core's.
+func (w gatewayWiring) mcpDeps(extra ...gwhttp.MCPExtension) gwhttp.Deps {
 	return gwhttp.Deps{
 		Catalog: w.cat.service, Connections: w.con.service, Search: w.srch.service, Gateway: w.service,
-		Extensions: []gwhttp.MCPExtension{arthttp.NewMCP(w.art.service, w.rt.Logger)},
+		Extensions: append([]gwhttp.MCPExtension{arthttp.NewMCP(w.art.service, w.rt.Logger)}, extra...),
 	}
 }

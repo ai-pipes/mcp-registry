@@ -188,8 +188,12 @@ components:
     in: ee/modules/codemode
   ee-codemode-domain:
     in: ee/modules/codemode/domain/**
+  ee-codemode-app:
+    in: ee/modules/codemode/app/**
   ee-codemode-infra:
     in: ee/modules/codemode/infra/**
+  ee-codemode-http:
+    in: ee/modules/codemode/http/**
   kernel:
     in: internal/kernel/**
   # The composition: wires modules and leaves, owns config, the lifecycle, the audit and secret
@@ -828,8 +832,7 @@ deps:
       - platform-pgtest
     canUse:
       - pgx
-  # The enterprise module codemode: the same layer rules as auditexport's, without an app or http
-  # layer yet (the components are added with their directories).
+  # The enterprise module codemode: the same layer rules as scim's.
   ee-codemode-root:
     mayDependOn:
       - ee-codemode-root
@@ -837,14 +840,38 @@ deps:
   ee-codemode-domain:
     mayDependOn:
       - ee-codemode-domain
+  ee-codemode-app:
+    mayDependOn:
+      - ee-codemode-app
+      - ee-codemode-domain
+      - ee-codemode-root
+      - identity-root
+      - catalog-root
+      - gateway-root
   ee-codemode-infra:
     mayDependOn:
       - ee-codemode-infra
       - ee-codemode-domain
+      - ee-codemode-app
       - ee-codemode-root
+      - platform-auditlog
+      - platform-db
+      - platform-logging
       # Only its integration tests sign licence keys for the code runner.
       - ee-licensetest
     # The JSON Schema library checks contract.schema.json against domain.ParsePack (and, later,
-    # validates tool answers). No other enterprise layer may use it.
+    # validates tool answers). No other enterprise layer may use it. pgx is for the stores.
     canUse:
       - jsonschema
+      - pgx
+  # Its http layer: ee-scim-http's set without the other modules' roots and without the MCP SDK
+  # (the MCP extension names only standard-library and identity types).
+  ee-codemode-http:
+    mayDependOn:
+      - ee-codemode-http
+      - ee-codemode-domain
+      - ee-codemode-app
+      - ee-codemode-root
+      - identity-root
+      - platform-httpx
+      - platform-logging

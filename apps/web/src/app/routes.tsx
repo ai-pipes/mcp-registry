@@ -1,3 +1,4 @@
+import { adminRoutes } from '@edition';
 import { Navigate, Outlet, type RouteObject } from 'react-router';
 import { RequireAdmin, RequireAuth } from '@/auth/RequireAuth.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
@@ -94,6 +95,7 @@ export const routes: RouteObject[] = [
                   { path: 'baselines', element: <BaselinesPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
+                  ...adminRoutes,
                 ],
               },
               { path: '*', element: <EmptyState title={strings.access.notFound} /> },

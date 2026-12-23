@@ -16,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
+	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	"github.com/ai-pipes/mcp-registry/internal/platform/audit"
@@ -130,9 +131,16 @@ type Module struct {
 	// across all modules: a second is the start-up error `audit retention policy is registered
 	// twice`). The platform's audit-retention job is built after the merge, so it sees it.
 	AuditRetention *AuditRetentionPolicy
+	// MCPExtensions are what the module adds to /mcp (tools, methods, capabilities), merged after the
+	// core's own (the artifacts extension) in module order. The /mcp routes are built once every
+	// module is known.
+	MCPExtensions []gwhttp.MCPExtension
 
 	// auditJobs, set by the platform module, builds the audit-retention job from the merged policy.
 	auditJobs func(policy *AuditRetentionPolicy) []scheduler.Job
+	// mcpRoutes, set by the gateway's wiring only, builds its routes and prefixes with the
+	// extensions of all modules; assemble merges them at the module's place.
+	mcpRoutes func(extra []gwhttp.MCPExtension) ([]httpx.Route, []httpx.Prefix)
 }
 
 // Runtime is what the per-module wiring inside internal/platform/app reads plain values from
@@ -371,8 +379,13 @@ func (a assembled) paths() modulePaths {
 }
 
 // assemble merges the modules in order. A second registration of an outbox event type or of a
-// command name is an error naming it (they are names, never data).
+// command name is an error naming it (they are names, never data). The gateway's routes are built
+// first, with the MCP extensions of every module (see withMCPRoutes).
 func assemble(mods []Module) (assembled, error) {
+	mods, err := withMCPRoutes(mods)
+	if err != nil {
+		return assembled{}, err
+	}
 	a := assembled{handlers: map[string]outbox.Handler{}, eventKeys: map[string]func(string, map[string]any) string{}, commands: map[string]CLICommand{}}
 	var emitted []string
 	var sweeps []outbox.Sweep
@@ -448,6 +461,31 @@ func assemble(mods []Module) (assembled, error) {
 	}
 	a.sweep = outbox.ComposeSweeps(sweeps...)
 	return a, nil
+}
+
+// withMCPRoutes collects the MCP extensions of all modules in order and builds the routes and
+// prefixes of the module that has mcpRoutes (the gateway) with them, appended to its own. The list
+// is a copy; the modules passed are not changed. Extensions without such a module are an error.
+func withMCPRoutes(mods []Module) ([]Module, error) {
+	var extra []gwhttp.MCPExtension
+	for _, m := range mods {
+		extra = append(extra, m.MCPExtensions...)
+	}
+	out := slices.Clone(mods)
+	built := false
+	for i, m := range out {
+		if m.mcpRoutes == nil {
+			continue
+		}
+		routes, prefixes := m.mcpRoutes(extra)
+		out[i].Routes = append(slices.Clip(m.Routes), routes...)
+		out[i].Prefixes = append(slices.Clip(m.Prefixes), prefixes...)
+		built = true
+	}
+	if len(extra) > 0 && !built {
+		return nil, errors.New("MCP extensions need the gateway module")
+	}
+	return out, nil
 }
 
 // checkHandlerTable refuses a non-empty table that lacks a handler for an emitted event type. The

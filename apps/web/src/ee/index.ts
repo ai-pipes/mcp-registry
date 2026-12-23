@@ -4,3 +4,5 @@ import { LicenseBadge } from './LicenseBadge.tsx';
 
 /** The enterprise edition's additions to the web app (`@edition` when built with VITE_EDITION=ee). */
 export const SidebarFooter: EditionModule['SidebarFooter'] = LicenseBadge;
+export const adminNav: EditionModule['adminNav'] = [];
+export const adminRoutes: EditionModule['adminRoutes'] = [];
