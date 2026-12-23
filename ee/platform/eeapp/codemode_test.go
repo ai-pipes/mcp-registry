@@ -231,12 +231,11 @@ func TestCodeModeWithTheFeature(t *testing.T) {
 	if !slices.Equal(names, []string{"describe_functions", "execute_code"}) {
 		t.Errorf("tools %v", names)
 	}
-	// Listing the tools reads the settings, which this module without a database cannot: the read
-	// is logged and the tools carry the defaults.
-	if got := logs.String(); !strings.Contains(got, "codemode: settings not read") {
-		t.Errorf("records after listing: %s", got)
+	// Listing the tools reads no settings (the definitions are constant): nothing is logged,
+	// although this module has no database.
+	if logs.Len() != 0 {
+		t.Errorf("records after listing: %s", logs.String())
 	}
-	logs.Reset()
 	if len(m.Routes) != 8 || len(m.Prefixes) != 1 || m.Prefixes[0].Path != "/api/codemode" || len(m.Prefixes[0].Middleware) != 3 {
 		t.Errorf("routes %d prefixes %+v", len(m.Routes), m.Prefixes)
 	}
