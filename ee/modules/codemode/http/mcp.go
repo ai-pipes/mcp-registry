@@ -161,7 +161,7 @@ func (m *MCP) execute(ctx context.Context, p identity.Principal, args map[string
 		return failed(scriptError{Kind: domain.ErrUnavailable, Message: app.MessageNotLicensed}, 0)
 	}
 	var is httpx.ToolArgs
-	maxBytes := m.d.Settings.Limits(ctx).ScriptBytes
+	maxBytes := m.d.Settings.Limits(ctx).CodeBytes
 	script, ok := is.Str("code", args["code"], 1, maxBytes)
 	if ok && len(is) == 0 && len(script) > maxBytes {
 		// The schema's maxLength counts characters; the limit is bytes (design 9).

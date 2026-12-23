@@ -292,7 +292,7 @@ func limitsMeta(l domain.Limits) map[string]any {
 		runCap = *l.RunsPerPerson
 	}
 	return map[string]any{
-		domain.FieldScriptBytes: l.ScriptBytes, domain.FieldRunTimeoutMs: l.RunTimeoutMs, domain.FieldCPUMs: l.CPUMs,
+		domain.FieldCodeBytes: l.CodeBytes, domain.FieldRunTimeoutMs: l.RunTimeoutMs, domain.FieldCPUMs: l.CPUMs,
 		domain.FieldMemoryBytes: l.MemoryBytes, domain.FieldMaxCalls: l.MaxCalls, domain.FieldResultBytes: l.ResultBytes,
 		domain.FieldAnswerBytes: l.AnswerBytes, domain.FieldRunsPerPerson: runCap,
 	}

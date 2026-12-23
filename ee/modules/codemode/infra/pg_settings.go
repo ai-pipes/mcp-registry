@@ -40,9 +40,9 @@ type rowQuerier interface {
 // loadLimits reads the row through q; ok false when there is none.
 func loadLimits(ctx context.Context, q rowQuerier) (domain.Limits, bool, error) {
 	var l domain.Limits
-	err := q.QueryRow(ctx, `select script_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls, result_bytes,
+	err := q.QueryRow(ctx, `select code_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls, result_bytes,
 		answer_bytes, runs_per_person from ee_codemode.settings where id`).Scan(
-		&l.ScriptBytes, &l.RunTimeoutMs, &l.CPUMs, &l.MemoryBytes, &l.MaxCalls, &l.ResultBytes, &l.AnswerBytes, &l.RunsPerPerson)
+		&l.CodeBytes, &l.RunTimeoutMs, &l.CPUMs, &l.MemoryBytes, &l.MaxCalls, &l.ResultBytes, &l.AnswerBytes, &l.RunsPerPerson)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Limits{}, false, nil
 	}
@@ -76,13 +76,13 @@ func (s *pgSettings) Save(ctx context.Context, l domain.Limits, by string, audit
 			return errEvents
 		}
 		if _, err := tx.Exec(ctx, `insert into ee_codemode.settings
-			(id, script_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls, result_bytes, answer_bytes, runs_per_person, updated_at, updated_by)
+			(id, code_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls, result_bytes, answer_bytes, runs_per_person, updated_at, updated_by)
 			values (true, $1, $2, $3, $4, $5, $6, $7, $8, now(), $9)
-			on conflict (id) do update set script_bytes = excluded.script_bytes, run_timeout_ms = excluded.run_timeout_ms,
+			on conflict (id) do update set code_bytes = excluded.code_bytes, run_timeout_ms = excluded.run_timeout_ms,
 				cpu_ms = excluded.cpu_ms, memory_bytes = excluded.memory_bytes, max_calls = excluded.max_calls,
 				result_bytes = excluded.result_bytes, answer_bytes = excluded.answer_bytes,
 				runs_per_person = excluded.runs_per_person, updated_at = now(), updated_by = excluded.updated_by`,
-			l.ScriptBytes, l.RunTimeoutMs, l.CPUMs, l.MemoryBytes, l.MaxCalls, l.ResultBytes, l.AnswerBytes, l.RunsPerPerson, by); err != nil {
+			l.CodeBytes, l.RunTimeoutMs, l.CPUMs, l.MemoryBytes, l.MaxCalls, l.ResultBytes, l.AnswerBytes, l.RunsPerPerson, by); err != nil {
 			return err
 		}
 		return auditlog.Append(ctx, tx, fx.Audit)

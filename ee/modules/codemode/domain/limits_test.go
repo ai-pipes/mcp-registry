@@ -17,7 +17,7 @@ func TestConstantsMatchDesign(t *testing.T) {
 
 func TestDefaultLimitsMatchDesign(t *testing.T) {
 	want := Limits{
-		ScriptBytes: 65536, RunTimeoutMs: 120000, CPUMs: 10000, MemoryBytes: 64 << 20, MaxCalls: 1000,
+		CodeBytes: 65536, RunTimeoutMs: 120000, CPUMs: 10000, MemoryBytes: 64 << 20, MaxCalls: 1000,
 		ResultBytes: 24000, AnswerBytes: 2 << 20, RunsPerPerson: nil,
 	}
 	if got := DefaultLimits(); !reflect.DeepEqual(got, want) {
@@ -30,7 +30,7 @@ func TestDefaultLimitsMatchDesign(t *testing.T) {
 
 func TestBoundsMatchDesignAndTheRunnerCeilings(t *testing.T) {
 	want := map[string]Bound{
-		"scriptBytes":   {1024, 262144},
+		"codeBytes":     {1024, 262144},
 		"runTimeoutMs":  {10000, 600000},
 		"cpuMs":         {1000, 60000},
 		"memoryBytes":   {16 << 20, 256 << 20},
@@ -42,7 +42,7 @@ func TestBoundsMatchDesignAndTheRunnerCeilings(t *testing.T) {
 	if got := Bounds(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Bounds() = %v, want %v", got, want)
 	}
-	if strings.Join(LimitFields, ",") != "scriptBytes,runTimeoutMs,cpuMs,memoryBytes,maxCalls,resultBytes,answerBytes,runsPerPerson" {
+	if strings.Join(LimitFields, ",") != "codeBytes,runTimeoutMs,cpuMs,memoryBytes,maxCalls,resultBytes,answerBytes,runsPerPerson" {
 		t.Fatalf("LimitFields = %v", LimitFields)
 	}
 }
@@ -53,8 +53,8 @@ func intp(n int) *int { return &n }
 func set(field string, v int) Limits {
 	l := DefaultLimits()
 	switch field {
-	case "scriptBytes":
-		l.ScriptBytes = v
+	case "codeBytes":
+		l.CodeBytes = v
 	case "runTimeoutMs":
 		l.RunTimeoutMs = v
 	case "cpuMs":

@@ -189,8 +189,8 @@ func TestExecuteCodeFailureCarriesIsErrorAndOmitsEmptyFields(t *testing.T) {
 
 func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 	for name, args := range map[string]string{
-		"too many bytes":                  scriptArgs(strings.Repeat("x", domain.DefaultLimits().ScriptBytes+1)),
-		"too many bytes, few code points": scriptArgs(strings.Repeat("é", domain.DefaultLimits().ScriptBytes/2+1)),
+		"too many bytes":                  scriptArgs(strings.Repeat("x", domain.DefaultLimits().CodeBytes+1)),
+		"too many bytes, few code points": scriptArgs(strings.Repeat("é", domain.DefaultLimits().CodeBytes/2+1)),
 		"empty":                           scriptArgs(""),
 		"absent":                          `{}`,
 		"not a string":                    `{"code":1}`,
@@ -211,7 +211,7 @@ func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 	}
 	// Exactly the limit runs.
 	f := newFixture()
-	res, _ := call(t, NewMCP(f.d, nil), toolExecute, scriptArgs(strings.Repeat("é", domain.DefaultLimits().ScriptBytes/2)))
+	res, _ := call(t, NewMCP(f.d, nil), toolExecute, scriptArgs(strings.Repeat("é", domain.DefaultLimits().CodeBytes/2)))
 	if r := decodeResult(t, res); r.IsError != nil {
 		t.Errorf("a script of 65536 bytes is refused: %s", res)
 	}
@@ -219,17 +219,17 @@ func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 
 // The tool definition and the size check follow the current limits.
 // The gateway builds tools/list once, at start-up, so the definitions must not depend on the
-// settings: no limit number in the text, the schema's maxLength at scriptBytes' ceiling. The
-// per-call check follows the current scriptBytes.
+// settings: no limit number in the text, the schema's maxLength at codeBytes' ceiling. The
+// per-call check follows the current codeBytes.
 func TestTheToolDefinitionsDoNotDependOnTheSettings(t *testing.T) {
 	f := newFixture()
 	before := NewMCP(f.d, nil).MCPTools()
 	for _, l := range []domain.Limits{
-		{ScriptBytes: 1024, ResultBytes: 1000},
-		{ScriptBytes: 262144, ResultBytes: 100000},
+		{CodeBytes: 1024, ResultBytes: 1000},
+		{CodeBytes: 262144, ResultBytes: 100000},
 	} {
 		d := domain.DefaultLimits()
-		d.ScriptBytes, d.ResultBytes = l.ScriptBytes, l.ResultBytes
+		d.CodeBytes, d.ResultBytes = l.CodeBytes, l.ResultBytes
 		l = d
 		f.withLimits(l)
 		after := NewMCP(f.d, nil).MCPTools()
@@ -239,15 +239,15 @@ func TestTheToolDefinitionsDoNotDependOnTheSettings(t *testing.T) {
 			}
 		}
 	}
-	if ceiling := domain.Bounds()[domain.FieldScriptBytes].Max; !strings.Contains(string(before[1]), `"maxLength":`+strconv.Itoa(ceiling)+`}`) {
+	if ceiling := domain.Bounds()[domain.FieldCodeBytes].Max; !strings.Contains(string(before[1]), `"maxLength":`+strconv.Itoa(ceiling)+`}`) {
 		t.Fatalf("maxLength is not the ceiling: %s", before[1])
 	}
 }
 
-func TestExecuteCodeChecksTheCurrentScriptBytes(t *testing.T) {
+func TestExecuteCodeChecksTheCurrentCodeBytes(t *testing.T) {
 	f := newFixture()
 	l := domain.DefaultLimits()
-	l.ScriptBytes, l.ResultBytes = 2048, 5000
+	l.CodeBytes, l.ResultBytes = 2048, 5000
 	f.withLimits(l)
 	m := NewMCP(f.d, nil)
 	res, _ := call(t, m, toolExecute, scriptArgs(strings.Repeat("é", 1025)))
@@ -265,7 +265,7 @@ func TestExecuteCodeChecksTheCurrentScriptBytes(t *testing.T) {
 
 func TestExecuteCodeUnlicensedIsUnavailableBeforeAnyCheck(t *testing.T) {
 	want := `{"ok":false,"error":{"kind":"unavailable","message":"` + app.MessageNotLicensed + `"},"calls":0}`
-	for _, args := range []string{scriptArgs("result = 1"), scriptArgs(strings.Repeat("x", domain.DefaultLimits().ScriptBytes+1)), `{}`} {
+	for _, args := range []string{scriptArgs("result = 1"), scriptArgs(strings.Repeat("x", domain.DefaultLimits().CodeBytes+1)), `{}`} {
 		f := newFixture()
 		f.lic = false
 		res, err := call(t, NewMCP(f.d, nil), toolExecute, args)

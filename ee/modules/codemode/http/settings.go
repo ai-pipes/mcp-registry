@@ -26,7 +26,7 @@ const codeInvalidLimits = "invalid_limits"
 
 // limitsJSON is Limits as the admin API writes it; runsPerPerson null is the cap off.
 type limitsJSON struct {
-	ScriptBytes   int  `json:"scriptBytes"`
+	CodeBytes     int  `json:"codeBytes"`
 	RunTimeoutMs  int  `json:"runTimeoutMs"`
 	CPUMs         int  `json:"cpuMs"`
 	MemoryBytes   int  `json:"memoryBytes"`
@@ -38,7 +38,7 @@ type limitsJSON struct {
 
 func limitsOf(l domain.Limits) limitsJSON {
 	return limitsJSON{
-		ScriptBytes: l.ScriptBytes, RunTimeoutMs: l.RunTimeoutMs, CPUMs: l.CPUMs, MemoryBytes: l.MemoryBytes,
+		CodeBytes: l.CodeBytes, RunTimeoutMs: l.RunTimeoutMs, CPUMs: l.CPUMs, MemoryBytes: l.MemoryBytes,
 		MaxCalls: l.MaxCalls, ResultBytes: l.ResultBytes, AnswerBytes: l.AnswerBytes, RunsPerPerson: l.RunsPerPerson,
 	}
 }
@@ -168,7 +168,7 @@ func parseLimits(raw map[string]json.RawMessage) (domain.Limits, []fieldJSON) {
 	var l domain.Limits
 	bad := map[string]string{}
 	targets := map[string]*int{
-		domain.FieldScriptBytes: &l.ScriptBytes, domain.FieldRunTimeoutMs: &l.RunTimeoutMs, domain.FieldCPUMs: &l.CPUMs,
+		domain.FieldCodeBytes: &l.CodeBytes, domain.FieldRunTimeoutMs: &l.RunTimeoutMs, domain.FieldCPUMs: &l.CPUMs,
 		domain.FieldMemoryBytes: &l.MemoryBytes, domain.FieldMaxCalls: &l.MaxCalls, domain.FieldResultBytes: &l.ResultBytes,
 		domain.FieldAnswerBytes: &l.AnswerBytes,
 	}

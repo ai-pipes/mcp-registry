@@ -10,8 +10,8 @@ import (
 // Limits are the limits of design section 9 that administrators set at run time. A run takes one
 // snapshot of them at its start and keeps it for its whole life.
 type Limits struct {
-	// ScriptBytes bounds a script (1 to ScriptBytes bytes).
-	ScriptBytes int
+	// CodeBytes bounds a script (1 to CodeBytes bytes).
+	CodeBytes int
 	// RunTimeoutMs bounds a whole run, tool calls included.
 	RunTimeoutMs int
 	// CPUMs bounds the script's execution time on the runner.
@@ -45,7 +45,7 @@ const slotMargin = 10 * time.Second
 // DefaultLimits are the limits with no setting stored.
 func DefaultLimits() Limits {
 	return Limits{
-		ScriptBytes: 64 << 10, RunTimeoutMs: 120_000, CPUMs: 10_000, MemoryBytes: 64 << 20,
+		CodeBytes: 64 << 10, RunTimeoutMs: 120_000, CPUMs: 10_000, MemoryBytes: 64 << 20,
 		MaxCalls: 1000, ResultBytes: 24_000, AnswerBytes: AnswerBytesCeiling, RunsPerPerson: nil,
 	}
 }
@@ -58,7 +58,7 @@ type LimitIssue struct{ Field, Reason string }
 
 // The limits' names, in the order the settings show them and Check reports them.
 const (
-	FieldScriptBytes   = "scriptBytes"
+	FieldCodeBytes     = "codeBytes"
 	FieldRunTimeoutMs  = "runTimeoutMs"
 	FieldCPUMs         = "cpuMs"
 	FieldMemoryBytes   = "memoryBytes"
@@ -70,7 +70,7 @@ const (
 
 // LimitFields are the limits' names in order.
 var LimitFields = []string{
-	FieldScriptBytes, FieldRunTimeoutMs, FieldCPUMs, FieldMemoryBytes, FieldMaxCalls, FieldResultBytes,
+	FieldCodeBytes, FieldRunTimeoutMs, FieldCPUMs, FieldMemoryBytes, FieldMaxCalls, FieldResultBytes,
 	FieldAnswerBytes, FieldRunsPerPerson,
 }
 
@@ -78,7 +78,7 @@ var LimitFields = []string{
 // the runner's hard ceilings (it refuses a start past them), as is the runner idle time the longest
 // run gives.
 var limitBounds = map[string]Bound{
-	FieldScriptBytes:   {1 << 10, 256 << 10},
+	FieldCodeBytes:     {1 << 10, 256 << 10},
 	FieldRunTimeoutMs:  {10_000, 600_000},
 	FieldCPUMs:         {1_000, 60_000},
 	FieldMemoryBytes:   {16 << 20, 256 << 20},
@@ -122,8 +122,8 @@ func (l Limits) Check() []LimitIssue {
 // value is the limit named f; on false for runsPerPerson when it is off.
 func (l Limits) value(f string) (int, bool) {
 	switch f {
-	case FieldScriptBytes:
-		return l.ScriptBytes, true
+	case FieldCodeBytes:
+		return l.CodeBytes, true
 	case FieldRunTimeoutMs:
 		return l.RunTimeoutMs, true
 	case FieldCPUMs:

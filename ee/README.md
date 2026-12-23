@@ -82,7 +82,7 @@ Code mode's limits are settings an administrator changes at run time, without a 
 
 | Field           | Meaning                                                  | Default           | Bounds                                |
 | --------------- | -------------------------------------------------------- | ----------------- | ------------------------------------- |
-| `scriptBytes`   | size of one script                                       | 65536             | 1024–262144                           |
+| `codeBytes`     | size of one script                                       | 65536             | 1024–262144                           |
 | `runTimeoutMs`  | a whole run, tool calls included                         | 120000            | 10000–600000                          |
 | `cpuMs`         | the script's execution time on the runner                | 10000             | 1000–60000                            |
 | `memoryBytes`   | the script's memory on the runner                        | 67108864 (64 MiB) | 16 MiB–256 MiB                        |

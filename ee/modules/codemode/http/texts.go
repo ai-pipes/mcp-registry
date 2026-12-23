@@ -17,8 +17,8 @@ const (
 	instructionsText = "For a task that needs many tool calls (reading every page of a list, joining two services), find the tools with search_tools, get their types with describe_functions and send one script to execute_code."
 )
 
-// The input schemas of the tools. execute_code's maxLength is scriptBytes' ceiling (262144, a
-// constant like the texts); each call is checked against the current scriptBytes.
+// The input schemas of the tools. execute_code's maxLength is codeBytes' ceiling (262144, a
+// constant like the texts); each call is checked against the current codeBytes.
 const (
 	describeSchema = `{"type":"object","properties":{"tools":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1}}},"required":["tools"]}`
 	executeSchema  = `{"type":"object","properties":{"code":{"type":"string","minLength":1,"maxLength":262144}},"required":["code"]}`

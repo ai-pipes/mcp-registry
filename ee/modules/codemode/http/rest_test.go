@@ -103,7 +103,7 @@ func TestAMemberIsForbiddenEverywhere(t *testing.T) {
 // bounds, still get the 403, never a 400 or a 422 that would describe the limits.
 func TestAMembersPutSettingsIsForbiddenWhateverItsBody(t *testing.T) {
 	f := newFixture()
-	for _, body := range []string{"not json", `{"limits":{"scriptBytes":1}}`, `{}`} {
+	for _, body := range []string{"not json", `{"limits":{"codeBytes":1}}`, `{}`} {
 		w := serve(t, f.d, member, http.MethodPut, "/api/codemode/settings", body)
 		if w.Code != http.StatusForbidden || decodeError(t, w).Error.Kind != "forbidden" {
 			t.Errorf("%q: %d %s", body, w.Code, w.Body)
@@ -415,13 +415,13 @@ func TestBodyOverTheLimitIs413(t *testing.T) {
 }
 
 // validLimitsBody is a PUT of the default limits with a cap of 3 and 50 calls.
-const validLimitsBody = `{"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
+const validLimitsBody = `{"limits":{"codeBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
 	`"maxCalls":50,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":3}}`
 
 const (
-	defaultLimitsJSON = `{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
+	defaultLimitsJSON = `{"codeBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
 		`"maxCalls":1000,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}`
-	boundsJSON = `{"scriptBytes":{"min":1024,"max":262144},"runTimeoutMs":{"min":10000,"max":600000},` +
+	boundsJSON = `{"codeBytes":{"min":1024,"max":262144},"runTimeoutMs":{"min":10000,"max":600000},` +
 		`"cpuMs":{"min":1000,"max":60000},"memoryBytes":{"min":16777216,"max":268435456},"maxCalls":{"min":1,"max":10000},` +
 		`"resultBytes":{"min":1000,"max":100000},"answerBytes":{"min":65536,"max":2097152},"runsPerPerson":{"min":1,"max":100}}`
 )
@@ -480,14 +480,14 @@ func TestPutSettingsRefusesEveryBadField(t *testing.T) {
 		fields string
 	}{
 		"out of bounds": {
-			`{"limits":{"scriptBytes":1,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":0,` +
+			`{"limits":{"codeBytes":1,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":0,` +
 				`"resultBytes":24000,"answerBytes":2097153,"runsPerPerson":101}}`,
-			"scriptBytes,maxCalls,answerBytes,runsPerPerson",
+			"codeBytes,maxCalls,answerBytes,runsPerPerson",
 		},
 		"missing, wrong type, unknown": {
-			`{"limits":{"scriptBytes":"big","runTimeoutMs":1.5,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":5,` +
+			`{"limits":{"codeBytes":"big","runTimeoutMs":1.5,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":5,` +
 				`"resultBytes":24000,"answerBytes":2097152,"extra":1}}`,
-			"scriptBytes,runTimeoutMs,runsPerPerson,extra",
+			"codeBytes,runTimeoutMs,runsPerPerson,extra",
 		},
 		"no limits": {`{}`, "limits"},
 	} {

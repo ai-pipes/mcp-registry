@@ -545,7 +545,7 @@ func TestSettingsSaveThenLoadRoundTripsAndAudits(t *testing.T) {
 	}
 	cap4 := 4
 	first := cmdomain.Limits{
-		ScriptBytes: 1024, RunTimeoutMs: 600_000, CPUMs: 60_000, MemoryBytes: 256 << 20, MaxCalls: 10_000,
+		CodeBytes: 1024, RunTimeoutMs: 600_000, CPUMs: 60_000, MemoryBytes: 256 << 20, MaxCalls: 10_000,
 		ResultBytes: 100_000, AnswerBytes: 64 << 10, RunsPerPerson: &cap4,
 	}
 	if err := store.Save(ctx, first, "admin-1", fx); err != nil {
@@ -576,7 +576,7 @@ func TestSettingsSaveThenLoadRoundTripsAndAudits(t *testing.T) {
 		t.Fatalf("audit records = %d, want 2", n)
 	}
 	// The table holds one row and the bounds, whatever a writer does.
-	if _, err := pool.Exec(ctx, `insert into ee_codemode.settings (id, script_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls,
+	if _, err := pool.Exec(ctx, `insert into ee_codemode.settings (id, code_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls,
 		result_bytes, answer_bytes, updated_by) values (false, 65536, 120000, 10000, 67108864, 1000, 24000, 2097152, 'x')`); err == nil {
 		t.Fatal("a second row was stored")
 	}

@@ -8,7 +8,7 @@
 -- administrator's user id, as imported_by and enabled_by.
 create table ee_codemode.settings (
   id              boolean primary key default true check (id),
-  script_bytes    integer not null check (script_bytes between 1024 and 262144),
+  code_bytes      integer not null check (code_bytes between 1024 and 262144),
   run_timeout_ms  integer not null check (run_timeout_ms between 10000 and 600000),
   cpu_ms          integer not null check (cpu_ms between 1000 and 60000),
   memory_bytes    bigint  not null check (memory_bytes between 16777216 and 268435456),

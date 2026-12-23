@@ -168,7 +168,7 @@ func (c *cmStack) api(method, path, body string) (int, string) {
 // runsPerPerson (a JSON value, "null" for off).
 func (c *cmStack) setLimits(maxCalls int, runsPerPerson string) {
 	c.t.Helper()
-	body := `{"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":` +
+	body := `{"limits":{"codeBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":` +
 		strconv.Itoa(maxCalls) + `,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":` + runsPerPerson + `}}`
 	if code, out := c.api(http.MethodPut, "/api/codemode/settings", body); code != http.StatusOK {
 		c.t.Fatalf("PUT settings: %d %s", code, out)
@@ -730,7 +730,7 @@ const memberTokenStatus = http.StatusUnauthorized
 func TestCodeModeSettingsAPI(t *testing.T) {
 	c := newCodeModeFixture(t, cmOptions{bare: true})
 	code, body := c.api(http.MethodGet, "/api/codemode/settings", "")
-	if code != http.StatusOK || !strings.Contains(body, `"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,`+
+	if code != http.StatusOK || !strings.Contains(body, `"limits":{"codeBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,`+
 		`"memoryBytes":67108864,"maxCalls":1000,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}`) {
 		t.Fatalf("GET: %d %s", code, body)
 	}
@@ -747,9 +747,9 @@ func TestCodeModeSettingsAPI(t *testing.T) {
 		and a.meta->'old'->>'maxCalls' = '1000' and a.meta->'new'->>'maxCalls' = '50'`); n != 1 {
 		t.Fatalf("audit records with old and new: %d", n)
 	}
-	code, body = c.api(http.MethodPut, "/api/codemode/settings", `{"limits":{"scriptBytes":1,"runTimeoutMs":120000,"cpuMs":10000,`+
+	code, body = c.api(http.MethodPut, "/api/codemode/settings", `{"limits":{"codeBytes":1,"runTimeoutMs":120000,"cpuMs":10000,`+
 		`"memoryBytes":67108864,"maxCalls":0,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}}`)
-	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"code":"invalid_limits"`) || !strings.Contains(body, `"field":"scriptBytes"`) || !strings.Contains(body, `"field":"maxCalls"`) {
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"code":"invalid_limits"`) || !strings.Contains(body, `"field":"codeBytes"`) || !strings.Contains(body, `"field":"maxCalls"`) {
 		t.Fatalf("bad PUT: %d %s", code, body)
 	}
 	if n := c.count(`select count(*) from ee_codemode.settings where max_calls = 50`); n != 1 {
