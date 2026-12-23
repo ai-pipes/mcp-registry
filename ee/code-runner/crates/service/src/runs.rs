@@ -253,7 +253,7 @@ impl<S: Starter> Runs<S> {
             let mut st = lock(&run.state);
             st.exec = Some(exec);
             st.started = true;
-            st.moving = false;
+            self.settle(&run, &mut st, &first);
             st.stop_as
         };
         if let Some(kind) = stop_as {
@@ -310,7 +310,7 @@ impl<S: Starter> Runs<S> {
         let stop_as = {
             let mut st = lock(&run.state);
             st.exec = Some(exec);
-            st.moving = false;
+            self.settle(&run, &mut st, &step);
             st.stop_as
         };
         if let Some(kind) = stop_as {
@@ -371,22 +371,33 @@ impl<S: Starter> Runs<S> {
         }
     }
 
-    /// Takes the step a run made: a call waits for its resume, anything else ends the run.
+    /// Ends the move of a run that made `step`, in the caller's critical section: a call that is
+    /// to wait for its resume (the run is not stopping) gets its seq and idle timer in the same
+    /// section that clears `moving`, so no resume can be taken in between against the old seq
+    /// (security review L3).
+    fn settle(self: &Arc<Self>, run: &Arc<Run<S::Exec>>, st: &mut State<S::Exec>, step: &StepText) {
+        st.moving = false;
+        if st.stop_as.is_some() {
+            return;
+        }
+        if let code_runner_protocol::check::StepKind::Call { seq } = step.kind {
+            let me = Arc::clone(self);
+            let expiring = Arc::clone(run);
+            let idle = run.idle;
+            let timer = tokio::spawn(async move {
+                tokio::time::sleep(idle).await;
+                // In a task of its own: stopping aborts this timer.
+                tokio::spawn(async move { me.stop(&expiring, EndKind::Expired).await });
+            });
+            st.waiting = seq;
+            st.idle = Some(timer.abort_handle());
+        }
+    }
+
+    /// Takes the step a run made: a call waits for its resume (`settle` armed it), anything else
+    /// ends the run.
     async fn after(self: &Arc<Self>, run: &Arc<Run<S::Exec>>, step: StepText) -> StepText {
         let Some(kind) = EndKind::of(step.kind) else {
-            if let code_runner_protocol::check::StepKind::Call { seq } = step.kind {
-                let me = Arc::clone(self);
-                let expiring = Arc::clone(run);
-                let idle = run.idle;
-                let timer = tokio::spawn(async move {
-                    tokio::time::sleep(idle).await;
-                    // In a task of its own: stopping aborts this timer.
-                    tokio::spawn(async move { me.stop(&expiring, EndKind::Expired).await });
-                });
-                let mut st = lock(&run.state);
-                st.waiting = seq;
-                st.idle = Some(timer.abort_handle());
-            }
             return step;
         };
         self.forget(run);

@@ -27,6 +27,10 @@ pub const ALLOWED: &[i64] = &[
     libc::SYS_clock_nanosleep,
     libc::SYS_sched_yield,
     libc::SYS_rt_sigreturn,
+    // not traced: a timed sleep or futex wait interrupted by a stop and a continue (SIGSTOP and
+    // SIGCONT, or a cgroup freeze, `docker pause`) resumes through restart_syscall; without it the
+    // run would end by SIGSYS, which reads as a call outside the list
+    libc::SYS_restart_syscall,
     libc::SYS_getpid,
     libc::SYS_gettid,
     // x86_64 only: the vDSO's fallback for gettimeofday

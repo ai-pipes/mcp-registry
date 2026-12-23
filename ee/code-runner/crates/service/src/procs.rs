@@ -48,8 +48,19 @@ pub const READY: Duration = Duration::from_secs(10);
 const GRACE: Duration = Duration::from_secs(2);
 /// How long a process may take to exit once asked to.
 const CLOSE: Duration = Duration::from_secs(2);
-/// The longest line a run process may send: a step is far shorter (the gateway takes 4 MiB).
-const MAX_LINE: usize = 16 << 20;
+/// The longest arguments of a call step, as the engine bounds them (`MAX_ARGUMENT_BYTES`).
+const MAX_ARGUMENTS: usize = 2 << 20;
+/// What a step line may hold besides its arguments or result: its type, seq, function name, line,
+/// a message of 2000 characters escaped.
+const ENVELOPE: usize = 64 << 10;
+
+/// The longest line a run may send: the longest step the engine makes for it, a call with the
+/// longest arguments or a result of `result_bytes`, plus its envelope (security review M1). The
+/// service builds a tree of every step, about 33 times its size, so the bound is kept tight.
+fn max_line(result_bytes: u64) -> usize {
+    let result = usize::try_from(result_bytes).unwrap_or(usize::MAX);
+    MAX_ARGUMENTS.max(result).saturating_add(ENVELOPE)
+}
 /// Monty's allocator ends a process past its hard ceiling with this (`OOM_EXIT_CODE`).
 const OUT_OF_MEMORY: i32 = 65;
 /// A run process without a required sandbox layer exits with this.
@@ -73,7 +84,58 @@ pub fn forget_env(names: &[&str]) {
     }
 }
 
-/// Kills the process group `pid` leads, its run process and anything it started, at once.
+/// Raises the soft limit on open files to the hard one (Rust, unlike Go, leaves it as it found
+/// it: 1024 in Docker), and checks it is at least `need`. The limit it has, or the most it could
+/// get when that is short of `need`.
+#[allow(
+    unsafe_code,
+    reason = "getrlimit(2) and setrlimit(2) have no safe wrapper in std"
+)]
+pub fn raise_open_files(need: u64) -> Result<u64, u64> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit(2) writes the rlimit passed by reference, which lives through the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+        return Err(0);
+    }
+    if limit.rlim_cur < limit.rlim_max {
+        let raised = libc::rlimit {
+            rlim_cur: limit.rlim_max,
+            rlim_max: limit.rlim_max,
+        };
+        // SAFETY: setrlimit(2) reads the rlimit passed by reference, which lives through the call.
+        // Raising the soft limit up to the hard one needs no privilege. Where the hard limit is
+        // unlimited and the kernel takes no such soft limit (macOS), the soft limit stays.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const raised) } == 0 {
+            limit.rlim_cur = limit.rlim_max;
+        }
+    }
+    let got = limit.rlim_cur;
+    if got >= need { Ok(got) } else { Err(got) }
+}
+
+/// The file descriptors a runner of `workers` may hold at once: two pipes per run process (the
+/// spares too), its connections (`connections`), and a margin for the listener, the runtime, the
+/// standard streams and a process being started.
+#[must_use]
+pub fn open_files(workers: usize) -> u64 {
+    let n = 2 * (workers + SPARES) + connections(workers) + 32;
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// The most connections a runner of `workers` keeps open at once (security review M2): the
+/// gateways need one per run in a step, and a few to spare. Past it, connections wait to be
+/// accepted.
+#[must_use]
+pub fn connections(workers: usize) -> usize {
+    workers.saturating_mul(2).saturating_add(64)
+}
+
+/// Kills the process group `pid` leads, its run process and anything it started, at once. Only
+/// for a process not yet reaped: call it through `Inner::kill_group`, which checks that under
+/// the lock every reap takes too, so a pid the kernel may have handed on is never signalled.
 #[allow(unsafe_code, reason = "kill(2) has no safe wrapper in std")]
 fn kill_group(pid: u32) {
     let Ok(pid) = i32::try_from(pid) else {
@@ -99,12 +161,23 @@ struct Inner {
     ready: Duration,
     require_landlock: bool,
     spares: Mutex<VecDeque<JoinHandle<Option<Proc>>>>,
-    /// Every process started and not yet waited for.
+    /// Every process started and not yet reaped. A pid leaves it in the same critical section that
+    /// reaps it (`try_reap`), and a group is signalled only while its pid is in it.
     live: Mutex<HashSet<u32>>,
     closed: AtomicBool,
     sandbox_logged: AtomicBool,
     log: Log,
     metrics: Arc<Metrics>,
+}
+
+impl Inner {
+    /// Kills the group `pid` leads unless it has been reaped.
+    fn kill_group(&self, pid: u32) {
+        let live = lock(&self.live);
+        if live.contains(&pid) {
+            kill_group(pid);
+        }
+    }
 }
 
 /// The run processes of a runner.
@@ -151,6 +224,7 @@ impl Procs {
     /// Kills every process at once: for a runner that must stop now.
     pub fn kill(&self) {
         self.0.closed.store(true, Ordering::SeqCst);
+        // Under the lock every reap takes: no pid in it has been reaped.
         for pid in lock(&self.0.live).iter() {
             kill_group(*pid);
         }
@@ -163,7 +237,7 @@ impl Procs {
         for spare in spares {
             // A spare may have started after the kill above.
             if let Ok(Some(p)) = spare.await {
-                kill_group(p.pid);
+                self.0.kill_group(p.pid);
                 reap(&self.0, p).await;
             }
         }
@@ -190,11 +264,20 @@ impl Procs {
             None => None,
         };
         if let Some(mut proc) = p.take() {
-            if matches!(proc.child.try_wait(), Ok(None)) {
-                return Some(proc);
+            match try_reap(&self.0, &mut proc) {
+                Reaped::Running => return Some(proc),
+                // Died while it waited, the OOM killer's doing, say: it is reaped, and its group
+                // (of one) is not signalled again.
+                Reaped::Exited(status) => {
+                    if let Some(signal) = status.signal() {
+                        self.0.metrics.signal(Signal::of(signal));
+                    }
+                }
+                Reaped::Unknown => {
+                    self.0.kill_group(proc.pid);
+                    reap(&self.0, proc).await;
+                }
             }
-            kill_group(proc.pid);
-            reap(&self.0, proc).await;
         }
         let left = deadline.checked_duration_since(Instant::now())?;
         if left.is_zero() {
@@ -209,6 +292,8 @@ async fn spawn(inner: Arc<Inner>, ready: Duration) -> Option<Proc> {
     if inner.closed.load(Ordering::SeqCst) {
         return None;
     }
+    // The process dies with the thread that starts it (PR_SET_PDEATHSIG, `code-runner-run`): this
+    // runs on a runtime worker thread, which lives as long as the runtime, never on a blocking one.
     let mut cmd = Command::new(&inner.bin);
     // Nothing of the runner's own (its token above all) reaches the process that runs a script,
     // and nothing it prints reaches the runner's logs: it could hold values of a run.
@@ -246,7 +331,7 @@ async fn spawn(inner: Arc<Inner>, ready: Duration) -> Option<Proc> {
         stdin,
         out: BufReader::new(stdout),
     };
-    let failure = match timeout(ready, read_line(&mut proc.out)).await {
+    let failure = match timeout(ready, read_line(&mut proc.out, max_line(0))).await {
         Ok(Ok(Some(line))) => match FromRun::read(&line) {
             Ok(FromRun::Ready(layers)) => {
                 inner.metrics.layers(layers);
@@ -265,7 +350,7 @@ async fn spawn(inner: Arc<Inner>, ready: Duration) -> Option<Proc> {
         Ok(_) => "ExitBeforeReady",
         Err(_) => "ReadyTimeout",
     };
-    kill_group(proc.pid);
+    inner.kill_group(proc.pid);
     let status = reap(&inner, proc).await;
     let failure = if status.and_then(|s| s.code()) == Some(NO_SANDBOX) {
         SANDBOX
@@ -292,32 +377,74 @@ fn sandboxed(layers: Layers, require_landlock: bool) -> bool {
         && (!require_landlock || matches!(layers.landlock, Layer::On | Layer::Partial))
 }
 
-/// Waits for a process that has ended or been killed, and forgets it.
-async fn reap(inner: &Inner, mut proc: Proc) -> Option<ExitStatus> {
-    let status = proc.child.wait().await.ok();
-    lock(&inner.live).remove(&proc.pid);
-    status
+/// What `try_reap` found.
+enum Reaped {
+    Running,
+    Exited(ExitStatus),
+    /// The process cannot be waited for; it counts as reaped.
+    Unknown,
 }
 
-/// Reads one line, without its line break; `None` at the end of the output. A line past
-/// `MAX_LINE` or not UTF-8 is an error.
-async fn read_line(r: &mut BufReader<ChildStdout>) -> std::io::Result<Option<String>> {
+/// Reaps the process if it has exited, and forgets it in the same critical section, so that no
+/// `Inner::kill_group` sees its pid once the kernel may hand it on.
+fn try_reap(inner: &Inner, proc: &mut Proc) -> Reaped {
+    let mut live = lock(&inner.live);
+    match proc.child.try_wait() {
+        Ok(None) => Reaped::Running,
+        Ok(Some(status)) => {
+            live.remove(&proc.pid);
+            Reaped::Exited(status)
+        }
+        Err(_) => {
+            live.remove(&proc.pid);
+            Reaped::Unknown
+        }
+    }
+}
+
+/// Waits until the process has exited, then reaps and forgets it (`try_reap`). tokio's own wait
+/// would reap it outside the lock, so this waits for SIGCHLD instead, looking every 50 ms too, as
+/// signals of several children may come as one.
+async fn wait_exit(inner: &Inner, proc: &mut Proc) -> Option<ExitStatus> {
+    let mut children = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
+    loop {
+        match try_reap(inner, proc) {
+            Reaped::Running => {}
+            Reaped::Exited(status) => return Some(status),
+            Reaped::Unknown => return None,
+        }
+        match children.as_mut() {
+            Some(children) => {
+                let _ = timeout(Duration::from_millis(50), children.recv()).await;
+            }
+            None => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+}
+
+/// Waits for a process that has ended or been killed, and forgets it.
+async fn reap(inner: &Inner, mut proc: Proc) -> Option<ExitStatus> {
+    wait_exit(inner, &mut proc).await
+}
+
+/// Reads one line, without its line break; `None` at the end of the output. A line past `max`
+/// bytes or not UTF-8 is an error.
+async fn read_line(r: &mut BufReader<ChildStdout>, max: usize) -> std::io::Result<Option<String>> {
     let mut line = Vec::new();
     loop {
         let buf = r.fill_buf().await?;
         if buf.is_empty() {
             return Ok(None);
         }
-        if let Some(end) = buf.iter().position(|b| *b == b'\n') {
-            line.extend_from_slice(&buf[..end]);
-            r.consume(end + 1);
-            break;
-        }
-        let n = buf.len();
-        line.extend_from_slice(buf);
-        r.consume(n);
-        if line.len() > MAX_LINE {
+        let end = buf.iter().position(|b| *b == b'\n');
+        let n = end.unwrap_or(buf.len());
+        if line.len() + n > max {
             return Err(std::io::Error::other("the line is too long"));
+        }
+        line.extend_from_slice(&buf[..n]);
+        r.consume(end.map_or(n, |end| end + 1));
+        if end.is_some() {
+            break;
         }
     }
     String::from_utf8(line)
@@ -332,6 +459,7 @@ impl Starter for Procs {
         let proc = self.take().await.ok_or(NoFreeWorker)?;
         let mut run = ProcRun {
             deadline: Duration::from_millis(u64::from(m.limits.cpu_ms)) + GRACE,
+            max_line: max_line(m.limits.result_bytes),
             run_id: m.run_id.clone(),
             proc: Some(proc),
             inner: Arc::clone(&self.0),
@@ -349,6 +477,8 @@ pub struct ProcRun {
     inner: Arc<Inner>,
     run_id: String,
     deadline: Duration,
+    /// The longest line this run's process may send.
+    max_line: usize,
     /// The process has ended or is being ended.
     gone: bool,
     /// The runner killed it.
@@ -357,6 +487,7 @@ pub struct ProcRun {
 
 impl ProcRun {
     async fn step(&mut self, line: String, mut abort: Abort) -> StepText {
+        let max = self.max_line;
         let Some(p) = self.proc.as_mut().filter(|_| !self.gone) else {
             return if *abort.borrow() {
                 StepText::cancelled()
@@ -368,7 +499,7 @@ impl ProcRun {
             p.stdin.write_all(line.as_bytes()).await?;
             p.stdin.write_all(b"\n").await?;
             p.stdin.flush().await?;
-            read_line(&mut p.out).await
+            read_line(&mut p.out, max).await
         };
         let aborted = aborted(&mut abort);
         let answer = tokio::select! {
@@ -385,16 +516,18 @@ impl ProcRun {
             }
             Ok(Ok(Some(line))) => match FromRun::read(&line) {
                 Ok(FromRun::Step(kind)) => StepText { text: line, kind },
-                Ok(FromRun::Error(class)) => self.died(&class),
+                Ok(FromRun::Error(class)) => self.died(child_class(&class)),
                 Ok(FromRun::Ready(_)) | Err(_) => self.died("ProtocolIssue"),
             },
             Ok(Ok(None)) => self.exited().await,
             Ok(Err(_)) => {
-                // Not a line of the protocol, or the pipe broke: see how the process ended.
+                // Not a line of the protocol (too long, say), or the pipe broke: see how the
+                // process ended.
+                let inner = Arc::clone(&self.inner);
                 if self
                     .proc
                     .as_mut()
-                    .is_some_and(|p| matches!(p.child.try_wait(), Ok(None)))
+                    .is_some_and(|p| matches!(try_reap(&inner, p), Reaped::Running))
                 {
                     self.died("ProtocolIssue")
                 } else {
@@ -404,8 +537,9 @@ impl ProcRun {
         }
     }
 
-    /// The process failed with an error of `class`: it is killed and its run stops.
-    fn died(&mut self, class: &str) -> StepText {
+    /// The process failed with an error of `class` (a fixed name, never text of the process): it
+    /// is killed and its run stops.
+    fn died(&mut self, class: &'static str) -> StepText {
         self.inner.log.event(
             "run stopped",
             &[
@@ -422,10 +556,10 @@ impl ProcRun {
     async fn exited(&mut self) -> StepText {
         self.gone = true;
         let status = match self.proc.as_mut() {
-            Some(p) => timeout(Duration::from_secs(1), p.child.wait())
+            Some(p) => timeout(Duration::from_secs(1), wait_exit(&self.inner, p))
                 .await
                 .ok()
-                .and_then(Result::ok),
+                .flatten(),
             None => None,
         };
         if let Some(status) = status {
@@ -452,8 +586,19 @@ impl ProcRun {
         self.gone = true;
         self.killed = true;
         if let Some(p) = &self.proc {
-            kill_group(p.pid);
+            self.inner.kill_group(p.pid);
         }
+    }
+}
+
+/// The class a run process names in `{"error":"<class>"}`, for the log: one of those it sends
+/// (`code-runner-run`), or "other". The text comes from a process that runs an untrusted script
+/// and is never logged as it is (security review L1).
+fn child_class(class: &str) -> &'static str {
+    match class {
+        "panic" => "panic",
+        "sandbox" => "sandbox",
+        _ => "other",
     }
 }
 
@@ -479,16 +624,16 @@ impl Execution for ProcRun {
             let close = format!("{}\n", ToRun::Close.line());
             let _ = p.stdin.write_all(close.as_bytes()).await;
             let _ = p.stdin.flush().await;
-            match timeout(CLOSE, p.child.wait()).await {
-                Ok(Ok(status)) => {
+            match timeout(CLOSE, wait_exit(&self.inner, &mut p)).await {
+                Ok(Some(status)) => {
                     if let Some(signal) = status.signal() {
                         self.inner.metrics.signal(Signal::of(signal));
                     }
                 }
-                _ => kill_group(p.pid),
+                _ => self.inner.kill_group(p.pid),
             }
         } else if self.killed {
-            kill_group(p.pid);
+            self.inner.kill_group(p.pid);
         }
         reap(&self.inner, p).await;
     }

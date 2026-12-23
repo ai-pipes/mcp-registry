@@ -256,3 +256,61 @@ fn missing_required_layer_refuses_runs() {
     assert_eq!(ran.lines, [r#"{"error":"sandbox"}"#]);
     assert_eq!(ran.status.code(), Some(70));
 }
+
+// Security review L4: a run process whose parent ends is killed by the kernel (PR_SET_PDEATHSIG),
+// even while its input stays open. Its parent here is a shell that starts it, waits until it is
+// ready (closed in its sandbox, the signal set), and is then killed.
+#[test]
+fn a_run_process_dies_with_its_parent() {
+    let mut shell = Command::new("/bin/sh")
+        // The input through fd 3: an asynchronous list gets /dev/null as its fd 0 first.
+        .args([
+            "-c",
+            "exec 3<&0; \"$0\" <&3 3<&- & echo $!; wait",
+            env!("CARGO_BIN_EXE_code-runner-run"),
+        ])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the shell starts");
+    // The run process inherits the shell's input, a pipe this test keeps open, and its output.
+    let _input = shell.stdin.take().expect("stdin");
+    let mut out = BufReader::new(shell.stdout.take().expect("stdout"));
+    let (mut pid, mut ready) = (None, false);
+    while pid.is_none() || !ready {
+        let mut line = String::new();
+        assert!(
+            out.read_line(&mut line).expect("reads") > 0,
+            "no pid or ready line"
+        );
+        match line.trim().parse::<u32>() {
+            Ok(n) => pid = Some(n),
+            Err(_) => ready = matches!(FromRun::read(line.trim()), Ok(FromRun::Ready(_))),
+        }
+    }
+    let pid = pid.expect("a pid");
+    shell.kill().expect("kills the shell");
+    shell.wait().expect("waits");
+    let state = || {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit(')')
+            .next()
+            .and_then(|rest| rest.split_whitespace().next())
+            .map(str::to_owned)
+    };
+    // A zombie of the run process counts as gone: it has ended.
+    let gone = (0..100).any(|_| {
+        let ended = matches!(state().as_deref(), None | Some("Z" | "X"));
+        if !ended {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        ended
+    });
+    assert!(
+        gone,
+        "the run process {pid} outlived its parent: {:?}",
+        state()
+    );
+}

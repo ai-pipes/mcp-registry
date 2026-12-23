@@ -21,7 +21,7 @@ use hyper_util::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
-    sync::{Notify, watch},
+    sync::{Notify, Semaphore, watch},
     task::JoinSet,
     time::Instant,
 };
@@ -55,19 +55,29 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// How long the connections of a stopping runner may take to finish the answers they owe.
 const CLOSING: Duration = Duration::from_secs(2);
 
-/// Serves `router` on the connections of `listener` until `shutdown` turns true. Then every
-/// connection finishes the answer it owes, if any, and closes, within `CLOSING`; those still open
-/// after it are dropped.
+/// Serves `router` on the connections of `listener` until `shutdown` turns true, at most `max` at
+/// once: past it, a connection is not accepted until another closes, and waits in the kernel's
+/// backlog (security review M2: file descriptors are bounded). Then every connection finishes the
+/// answer it owes, if any, and closes, within `CLOSING`; those still open after it are dropped.
 pub(crate) async fn accept(
     listener: TcpListener,
     router: Router,
     timeouts: Timeouts,
+    max: usize,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut connections = JoinSet::new();
+    let open = Arc::new(Semaphore::new(max));
     loop {
         // Ended connections are let go as they end.
         while connections.try_join_next().is_some() {}
+        let permit = tokio::select! {
+            permit = Arc::clone(&open).acquire_owned() => match permit {
+                Ok(permit) => permit,
+                Err(_) => break,
+            },
+            () = closed(&mut shutdown) => break,
+        };
         let stream = tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => stream,
@@ -80,12 +90,11 @@ pub(crate) async fn accept(
             () = closed(&mut shutdown) => break,
         };
         let _ = stream.set_nodelay(true);
-        connections.spawn(connection(
-            stream,
-            router.clone(),
-            timeouts,
-            shutdown.clone(),
-        ));
+        let serving = connection(stream, router.clone(), timeouts, shutdown.clone());
+        connections.spawn(async move {
+            serving.await;
+            drop(permit);
+        });
     }
     drop(listener);
     let _ = tokio::time::timeout(CLOSING, async {

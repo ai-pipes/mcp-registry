@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aleksandr Melnik. Licensed under the mcp-registry Enterprise License (ee/LICENSE).
-//! The OS layers a run process closes itself in before it reads a script (design 13): rlimits,
-//! `no_new_privs`, Landlock, then the seccomp filter.
+//! The OS layers a run process closes itself in before it reads a script (design 13): rlimits
+//! (with its death when the service ends, `PR_SET_PDEATHSIG`), `no_new_privs`, Landlock, then the
+//! seccomp filter.
 //!
 //! `no_new_privs` and Landlock bind the calling thread and the threads it creates afterwards, so
 //! they go on first ([`close`]); then the process creates every thread it will ever have; then the
@@ -46,8 +47,8 @@ mod linux {
         no_landlock: bool,
         /// The filter fails, as on a kernel without seccomp.
         fail_seccomp: bool,
-        /// The filter left out, for `strace` (`make code-runner-syscalls`); a `getppid` call marks
-        /// the point where it would go on.
+        /// The filter left out, for `strace` (`make code-runner-syscalls`); the last `getppid` call
+        /// marks the point where it would go on.
         trace: bool,
     }
 
@@ -73,6 +74,7 @@ mod linux {
     /// thread before any other thread exists.
     #[must_use]
     pub fn close() -> Closing {
+        let parent = std::os::unix::process::parent_id();
         let test = Test::from_env();
         if test.no_sandbox {
             return Closing {
@@ -80,7 +82,12 @@ mod linux {
                 test,
             };
         }
-        let rlimits = limits::rlimits();
+        // The process's bounds: its rlimits and its death with the service.
+        let rlimits = if limits::die_with_parent(parent) {
+            limits::rlimits()
+        } else {
+            Layer::Failed
+        };
         let no_new_privs = limits::no_new_privs();
         let landlock = if test.no_landlock {
             Layer::Off

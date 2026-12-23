@@ -36,6 +36,10 @@ pub const ALLOWED: &[i64] = &[
     // not traced: the return from a signal handler (std's stack overflow handler), and what
     // abort needs before its SIGABRT (`tgkill`, narrowed)
     libc::SYS_rt_sigreturn,
+    // not traced: a timed sleep or futex wait interrupted by a stop and a continue (SIGSTOP and
+    // SIGCONT, or a cgroup freeze, `docker pause`) resumes through restart_syscall; without it the
+    // run would end by SIGSYS, which reads as a call outside the list
+    libc::SYS_restart_syscall,
     libc::SYS_getpid,
     libc::SYS_gettid,
 ];

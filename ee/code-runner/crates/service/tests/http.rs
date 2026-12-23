@@ -682,3 +682,35 @@ async fn an_idle_connection_outlives_hypers_own_header_timer() {
     busy.abort();
     r.stop().await;
 }
+
+// Security review M2: at most workers × 2 + 64 connections are open at once; one past it waits to
+// be accepted until another closes.
+#[tokio::test]
+async fn connections_past_the_cap_wait_until_one_closes() {
+    let r = runner_with(|o| o.workers = 1).await;
+    let cap = code_runner::procs::connections(1);
+    assert_eq!(cap, 66);
+    let mut idle = Vec::new();
+    for _ in 0..cap {
+        idle.push(TcpStream::connect(r.addr()).await.expect("connect"));
+    }
+    // Every one of them is accepted before the next comes.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let addr = r.addr();
+    let waiting = tokio::spawn(async move {
+        common::request(addr, "GET", "/healthz", Req::new().no_auth()).await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !waiting.is_finished(),
+        "a connection past the cap was served"
+    );
+    drop(idle.pop());
+    let a = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("served once a connection closed")
+        .expect("request");
+    assert_eq!(a.status, 200);
+    drop(idle);
+    r.stop().await;
+}

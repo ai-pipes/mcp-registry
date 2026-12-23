@@ -46,7 +46,8 @@ pub(crate) async fn serve(listener: TcpListener, app: Arc<App>, shutdown: watch:
             with_load,
         ))
         .with_state(Arc::clone(&app));
-    conn::accept(listener, router, app.timeouts, shutdown).await;
+    let max = crate::procs::connections(app.runs.workers());
+    conn::accept(listener, router, app.timeouts, max, shutdown).await;
 }
 
 /// What every request handler shares.
@@ -81,11 +82,15 @@ async fn with_load(State(app): State<Arc<App>>, mut res: Response) -> Response {
     res
 }
 
-/// Runs the request in a task of its own and waits for it.
+/// Runs the request in a task of its own and waits for it. A task that panicked is logged, by its
+/// class only (the panic's text could hold a value of the request), and answered 500.
 async fn route(State(app): State<Arc<App>>, req: Request) -> Response {
-    tokio::spawn(answer(app, req))
-        .await
-        .unwrap_or_else(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
+    let log = app.log.clone();
+    tokio::spawn(answer(app, req)).await.unwrap_or_else(|e| {
+        let class = if e.is_panic() { "panic" } else { "cancelled" };
+        log.event("request failed", &[("error", Val::Str(class))]);
+        fail(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    })
 }
 
 fn json(status: StatusCode, body: String) -> Response {

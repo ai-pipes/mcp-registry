@@ -106,6 +106,63 @@ fn health_is_0_with_a_runner_on_port_and_1_without() {
     assert_eq!(child.wait().expect("wait").code(), Some(0));
 }
 
+/// The runner started by a shell that first sets the limit on open files, soft then hard.
+fn with_open_files(soft: u32, hard: u32, workers: &str, port: &str) -> Command {
+    let mut c = Command::new("/bin/sh");
+    c.args([
+        "-c",
+        &format!("ulimit -S -n {soft} && ulimit -H -n {hard} && exec \"$0\""),
+        env!("CARGO_BIN_EXE_code-runner"),
+    ])
+    .env_clear()
+    .env("CODE_RUNNER_TOKEN", common::TOKEN)
+    .env("CODE_RUNNER_WORKERS", workers)
+    .env("PORT", port)
+    .stdin(Stdio::null());
+    c
+}
+
+fn free_port() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .port()
+        .to_string()
+}
+
+// Security review M2: the runner raises its soft limit on open files to the hard one, and refuses
+// to start when even the hard one is short of what its workers need.
+#[test]
+fn the_limit_on_open_files_is_raised_or_the_runner_refuses_to_start() {
+    // 64 workers need 2 × 66 pipes + 192 connections + 32.
+    let out = with_open_files(100, 200, "64", &free_port())
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim_end(),
+        "code-runner: the limit on open files is 200, and 64 workers need 356: raise it (docker run --ulimit nofile=356)"
+    );
+    // 2 workers need 108, more than the soft 100: the runner starts only by raising it.
+    let mut child = with_open_files(100, 400, "2", &free_port())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut line = String::new();
+    while !line.contains(r#""event":"listening""#) {
+        line.clear();
+        assert!(
+            out.read_line(&mut line).expect("read") > 0,
+            "the runner exited: {:?}",
+            child.wait_with_output()
+        );
+    }
+    common::signal(child.id(), "TERM");
+    assert_eq!(child.wait().expect("wait").code(), Some(0));
+}
+
 // The cost of the sandbox (a build with feature `probes` only): N runs one after another, the time
 // to ready and the CPU of each.
 #[cfg(feature = "probes")]

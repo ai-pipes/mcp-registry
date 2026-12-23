@@ -45,6 +45,16 @@ fn serve() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Every run holds file descriptors (its process's pipes, its connection): with too few, runs
+    // would fail at half the workers (security review M2).
+    let need = procs::open_files(c.workers);
+    if let Err(got) = procs::raise_open_files(need) {
+        eprintln!(
+            "code-runner: the limit on open files is {got}, and {} workers need {need}: raise it (docker run --ulimit nofile={need})",
+            c.workers
+        );
+        return ExitCode::from(1);
+    }
     // Read once: no process the runner starts later could inherit it.
     procs::forget_env(&["CODE_RUNNER_TOKEN", "CODE_RUNNER_TOKEN_FILE"]);
     let run_bin = match std::env::current_exe() {

@@ -34,8 +34,9 @@ use std::{
     os::unix::process::ExitStatusExt,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        Mutex, PoisonError,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicU32, Ordering},
+        mpsc,
     },
     thread::JoinHandle,
 };
@@ -103,6 +104,26 @@ static CLOSING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Run processes that are ready, as the service keeps them.
 static READY: Mutex<Vec<Proc>> = Mutex::new(Vec::new());
 
+/// Starts the next ready process on a thread that lives as long as the tests: a run process dies
+/// with the thread that started it (PR_SET_PDEATHSIG), as the service starts them on its runtime's
+/// threads.
+fn spawner() -> &'static Mutex<mpsc::Sender<()>> {
+    static SPAWNER: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
+    SPAWNER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            for () in rx {
+                let next = Proc::spawn();
+                READY
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(next);
+            }
+        });
+        Mutex::new(tx)
+    })
+}
+
 #[must_use]
 pub fn start(m: StartRun) -> Started {
     let closing: Vec<_> = CLOSING
@@ -114,13 +135,10 @@ pub fn start(m: StartRun) -> Started {
         c.join().expect("a closed run process exits 0");
     }
     let ready = READY.lock().unwrap_or_else(PoisonError::into_inner).pop();
-    std::thread::spawn(|| {
-        let next = Proc::spawn();
-        READY
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(next);
-    });
+    let _ = spawner()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send(());
     let mut proc = ready.unwrap_or_else(Proc::spawn);
     proc.start = Some(m.clone());
     proc.send(&ToRun::Start(m).line());

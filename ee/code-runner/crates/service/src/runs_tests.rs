@@ -297,6 +297,49 @@ async fn a_run_that_calls_again_waits_for_the_next_seq() {
     );
 }
 
+// A duplicate of a resume, sent while the resume is answered, is refused and never reaches the
+// run's process: the run's next seq is set in the same critical section that ends its move
+// (security review L3). Raced on several threads, many times over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_duplicate_resume_is_refused_even_as_the_step_is_taken() {
+    for n in 0..300 {
+        let (runs, s, _) = table(1);
+        s.scripts
+            .lock()
+            .expect("scripts")
+            .push_back((call(1), vec![call(2), done(), done()]));
+        runs.start(message(n)).await;
+        let run = id(n);
+        let first = {
+            let (runs, run) = (Arc::clone(&runs), run.clone());
+            tokio::spawn(async move { runs.resume(&run, ok(1), false).await })
+        };
+        let duplicates = {
+            let (runs, run) = (Arc::clone(&runs), run.clone());
+            tokio::spawn(async move {
+                let mut taken = Vec::new();
+                for _ in 0..2000 {
+                    match runs.resume(&run, ok(1), false).await {
+                        Resumed::Conflict => {}
+                        other => taken.push(other),
+                    }
+                    tokio::task::yield_now().await;
+                }
+                taken
+            })
+        };
+        let first = first.await.expect("first");
+        let taken = duplicates.await.expect("duplicates");
+        let steps: Vec<_> = [first]
+            .into_iter()
+            .chain(taken)
+            .filter(|r| matches!(r, Resumed::Step(_)))
+            .collect();
+        assert_eq!(steps, [Resumed::Step(call(2))], "run {n}");
+        assert_eq!(runs.resume(&run, ok(2), false).await, Resumed::Step(done()));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_claimed_run_takes_only_the_claimed_resume_and_is_free_again_once_released() {
     let (runs, _, _) = table(1);

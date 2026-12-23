@@ -31,8 +31,9 @@ CODE_RUNNER_TOKEN=<at least 32 bytes> target/release/code-runner
 | `CODE_RUNNER_WORKERS`          | 16 per CPU, at most 1024 | Runs at once, from 1 to 4096; the default counts the container's CPU quota. A paused run holds its worker until it ends.            |
 | `CODE_RUNNER_REQUIRE_LANDLOCK` | `0`                      | `1` makes Landlock a required layer too: on a kernel without it (and off Linux) no run starts. Any value but `0` or `1` is refused. |
 
-A bad value ends the process with one line on stderr and exit status 1. The token is removed from
-the service's environment as soon as it is read. The gateway is pointed at the runner with its own
+A bad value ends the process with one line on stderr and exit status 1, and so does a limit on
+open files below what the workers need (see "Sizing"). The token is removed from the service's
+environment as soon as it is read. The gateway is pointed at the runner with its own
 `CODE_RUNNER_URL` and given the same token.
 
 ## Endpoints
@@ -57,6 +58,17 @@ runner reports `<workers>/<workers>`. An idle connection is kept 65 s, longer th
 its own (30 s).
 
 A paused run that gets no resume within its `idleMs` is cancelled and forgotten.
+
+A start's limits may not pass the runner's ceilings, whatever the gateway is configured with: a
+larger one is a 400 (`invalid message: /limits/cpuMs: expected an integer from 1 to 60000`). The
+ceilings bound what one run can hold of a worker should the token leak or the gateway err.
+
+| Limit         | Ceiling                                | Design 9 default |
+| ------------- | -------------------------------------- | ---------------- |
+| `cpuMs`       | 60 000 (`RLIMIT_CPU` of a run process) | 10 000           |
+| `idleMs`      | 600 000                                | 130 000          |
+| `memoryBytes` | 256 MiB                                | 64 MiB           |
+| `resultBytes` | 100 000                                | 24 000           |
 
 ## Licence
 
@@ -107,7 +119,7 @@ so run it hardened:
 
 ```sh
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1152m --pids-limit 56 --stop-timeout 140 \
+  --memory 1152m --pids-limit 56 --ulimit nofile=132 --stop-timeout 140 \
   -e CODE_RUNNER_WORKERS=8 \
   -e CODE_RUNNER_TOKEN_FILE=/run/secrets/code-runner-token ... mcp-registry-code-runner
 ```
@@ -119,16 +131,21 @@ token.
 
 Size the container from `CODE_RUNNER_WORKERS` (the example above is for 8 workers):
 
-| Limit          | At least                    | Why (measured in the hardened container, scripts' memory limit 64 MiB)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--memory`     | workers × 128 MiB + 128 MiB | A run's process holds at most its script's 64 MiB plus Monty's 32 MiB of headroom (past that it exits and the run fails with a memory limit) and about 9 MiB of its own; the service holds each resume body while it checks it, up to about 35 times its size for a list of small numbers. The worst measured is every run holding about 60 MiB and then answered with 2 MiB (the gateway's limit for one tool answer): 102–110 MiB per run with 8 runs, 83–92 with 32 (measured for 8 to 32 such runs; more, and fewer than 8, are extrapolated). A paused run of a small script takes about 8 MiB; the idle runner with its 2 spare processes about 10 MiB. |
-| `--pids-limit` | workers × 3 + 32            | A run's process has two tasks (its main thread and the engine's), paused or active; the service has one thread per CPU it may use plus one and keeps 2 spare processes; the health check is one more. Peaks while runs follow each other with twice as many starts as workers, 4 CPUs: 31 tasks for 8 workers, 143 for 64, 519 for 256. Above 16 CPUs add one task per further CPU.                                                                                                                                                                                                                                                                           |
+| Limit             | At least                    | Why (measured in the hardened container, scripts' memory limit 64 MiB)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--memory`        | workers × 128 MiB + 128 MiB | A run's process holds at most its script's 64 MiB plus Monty's 32 MiB of headroom (past that it exits and the run fails with a memory limit) and about 9 MiB of its own; the service holds each resume body while it checks it, up to about 35 times its size for a list of small numbers. The worst measured is every run holding about 60 MiB and then answered with 2 MiB (the gateway's limit for one tool answer): 102–110 MiB per run with 8 runs, 83–92 with 32 (measured for 8 to 32 such runs; more, and fewer than 8, are extrapolated). A paused run of a small script takes about 8 MiB; the idle runner with its 2 spare processes about 10 MiB. |
+| `--ulimit nofile` | workers × 4 + 100           | The service raises its soft limit on open files to the hard one at start, and refuses to start when the hard one is below this: each run process holds two pipes (2 spares too), and the service keeps at most workers × 2 + 64 connections open at once; one past that waits to be accepted until another closes. Docker's default (1024 soft, 524288 hard) is enough once raised.                                                                                                                                                                                                                                                                           |
+| `--pids-limit`    | workers × 3 + 32            | A run's process has two tasks (its main thread and the engine's), paused or active; the service has one thread per CPU it may use plus one and keeps 2 spare processes; the health check is one more. Peaks while runs follow each other with twice as many starts as workers, 4 CPUs: 31 tasks for 8 workers, 143 for 64, 519 for 256. Above 16 CPUs add one task per further CPU.                                                                                                                                                                                                                                                                           |
 
 Set `CODE_RUNNER_WORKERS` explicitly when the container's memory is the limit: its default counts
 only CPUs. A container smaller than that fails runs, not the runner: the kernel's OOM killer takes
 run processes first. The rule covers every run holding its full 64 MiB while it is answered with
 the largest answer the gateway passes (2 MiB); a resume body of 7 MiB of small numbers, which only
-a gateway past its own answer limit sends, takes up to 181 MiB per run.
+a gateway past its own answer limit sends, takes up to 181 MiB per run. The service also checks
+each step a run process prints, a line of at most max(2 MiB, resultBytes) + 64 KiB (a call's
+arguments are at most 2 MiB of JSON): a longer line ends the run as "The script's process
+stopped.", and while a 2 MiB call of small numbers is checked it takes about 63 MiB of the
+service's memory.
 
 A runner takes exactly `CODE_RUNNER_WORKERS` runs at once. A run holds its worker from start to
 end, tool waits included, and a start beyond that gets 429 at once: the gateway tries another
@@ -147,8 +164,7 @@ latency; 30 s steps, closed loop):
 | 500 ms       | 4.9 runs/s (8 / 1.6 s), under 0.6 cores | 40 runs/s (64 / 1.6 s)         | 28–41 runs/s, 4 cores  | workers, then CPU |
 
 A run costs the runner 0.016–0.018 CPU-seconds while the runner has CPU to spare (a fresh run
-process, the type check, three steps). A paused
-run costs no CPU. With more runs going than CPUs can serve, each run costs more and throughput
+process, the type check, three steps). A paused run costs no CPU. With more runs going than CPUs can serve, each run costs more and throughput
 falls (the 64- and 256-worker columns; the machine was also busy with other work then, so they are
 lower bounds), and a script's CPU time limit, which Monty measures as time spent running, can then
 end a run that was only waiting for a CPU (`limit` "The script ran past its time limit."; seen 4
@@ -177,10 +193,9 @@ seccomp are required: when one fails to turn on, the run process exits, the serv
 process failed`, and starts answer 429 `no free worker`, so no run is ever served without them.
 Landlock is optional, for kernels without it (before 5.13, Docker Desktop's, RHEL 8): the runner
 logs one line at startup and `code_runner_sandbox_layer{layer="landlock"}` is 0.
-
-| Variable                       | Default | Meaning                                                                                                                             |
-| ------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `CODE_RUNNER_REQUIRE_LANDLOCK` | `0`     | `1` makes Landlock a required layer too: on a kernel without it (and off Linux) no run starts. Any value but `0` or `1` is refused. |
+`CODE_RUNNER_REQUIRE_LANDLOCK=1` (see the variables above) makes it required. A run process is also
+killed by the kernel when the service ends (`PR_SET_PDEATHSIG`), so none outlives a service that is
+not PID 1.
 
 A system call outside the list ends the run with a step `failed runtime "The script's process
 stopped."` and counts `code_runner_run_process_signals_total{signal="SIGSYS"}`. On macOS

@@ -240,6 +240,14 @@ async fn a_process_that_fails_ends_its_run_as_stopped_with_its_class_logged() {
             format!("{}\nread -r l\necho 'not json'\nread -r l", common::READY),
             "ProtocolIssue",
         ),
+        // Security review L1: a class the run process does not send is never logged as it is.
+        (
+            format!(
+                "{}\nread -r l\necho '{{\"error\":\"the user data\"}}'\nread -r l",
+                common::READY
+            ),
+            "other",
+        ),
     ];
     for (body, class) in cases {
         let bin = common::fake(&body);
@@ -253,9 +261,46 @@ async fn a_process_that_fails_ends_its_run_as_stopped_with_its_class_logged() {
         );
         let logged = format!(r#""event":"run stopped","runId":"{id}","error":"{class}""#);
         assert!(r.logs().contains(&logged), "{class}: {}", r.logs());
+        assert!(!r.logs().contains("the user data"), "{}", r.logs());
         assert_eq!(r.service.busy(), 0);
         r.stop().await;
     }
+}
+
+/// A stand-in run process whose first step is a call of `bytes` bytes, line break excluded.
+fn call_of(bytes: usize) -> std::path::PathBuf {
+    let (head, tail) = (
+        r#"{"type":"call","seq":1,"function":"f","arguments":{"x":""#,
+        r#""},"line":1}"#,
+    );
+    let fill = bytes - head.len() - tail.len();
+    common::fake(&format!(
+        "{}\nread -r l\nprintf '%s' '{head}'\n/usr/bin/head -c {fill} /dev/zero | /usr/bin/tr '\\0' a\nprintf '%s\\n' '{tail}'\nread -r l",
+        common::READY
+    ))
+}
+
+// Security review M1: a step line is at most max(2 MiB, resultBytes) + 64 KiB. One past it ends the
+// run as any line that is no step does, and is never held whole.
+#[tokio::test]
+async fn a_step_line_past_its_bound_stops_the_run() {
+    let bound = (2 << 20) + (64 << 10);
+    let r = runner_with(|o| o.run_bin = call_of(bound)).await;
+    let a = r.post(&start("result = f()").0).await;
+    assert_eq!(a.json()["type"], "call", "a line of the bound is a step");
+    r.stop().await;
+
+    let r = runner_with(|o| o.run_bin = call_of(bound + 1)).await;
+    let (m, id) = start("result = f()");
+    let a = r.post(&m).await;
+    assert_eq!(
+        a.json(),
+        json!({"type": "failed", "kind": "runtime", "message": "The script's process stopped."})
+    );
+    let logged = format!(r#""event":"run stopped","runId":"{id}","error":"ProtocolIssue""#);
+    assert!(r.logs().contains(&logged), "{}", r.logs());
+    assert!(common::within(3000, || r.service.busy() == 0).await);
+    r.stop().await;
 }
 
 #[tokio::test]
@@ -275,6 +320,14 @@ async fn a_spare_that_died_is_replaced_and_the_next_run_gets_a_live_process() {
         t0.elapsed() < Duration::from_millis(1000),
         "{:?}",
         t0.elapsed()
+    );
+    // The spare it took was reaped as found (its group never signalled again) and counted.
+    assert!(
+        r.metrics()
+            .await
+            .contains(r#"code_runner_run_process_signals_total{signal="SIGKILL"} 1"#),
+        "{}",
+        r.metrics().await
     );
     r.stop().await;
 }

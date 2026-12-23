@@ -428,7 +428,7 @@ code-runner-syscalls:
 				--test sandbox_corpus -- --test-threads 1 \
 				|| echo "(tests failed under strace, which slows them past some time bounds)"; } \
 			&& cd /tmp/trace && n=$$(ls | wc -l) && echo "runs traced: $$n" && test $$n -gt 0 \
-			&& for f in run-*; do sed -n "/getppid(/,\$$p" $$f | sed 1d | grep -v "<\.\.\. getppid resumed>"; done > after \
+			&& for f in run-*; do tac $$f | sed "/getppid(/q" | tac | sed 1d | grep -v "<\.\.\. getppid resumed>"; done > after \
 			&& echo "system calls after the filter point ($$(uname -m)):" \
 			&& sed -E "s/^[0-9]+ +//; s/^<\.\.\. ([a-z0-9_]+) resumed>/\1(/" after \
 				| grep -oE "^[a-z0-9_]+\(" | tr -d "(" | sort | uniq -c | sort -rn \
