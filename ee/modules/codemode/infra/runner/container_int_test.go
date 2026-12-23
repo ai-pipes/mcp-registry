@@ -25,7 +25,7 @@ import (
 // runner of four workers in 256 MiB of memory.
 func TestContainerProbes(t *testing.T) {
 	f := newFixture(t, "probes")
-	// Tasks by the README's rule for 4 workers. Memory is below its 640 MiB on purpose: four bombs must exhaust it.
+	// Tasks by the README's rule for 4 workers. Memory is below its 832 MiB on purpose: four bombs must exhaust it.
 	r := f.runner(t, "probe", "code-runner", 4, sizing{memory: "256m", pids: sized(4).pids})
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()

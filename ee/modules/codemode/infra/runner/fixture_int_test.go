@@ -220,11 +220,14 @@ type sizing struct{ memory, pids string }
 const runnerCPUs = "2"
 
 // sized returns the sizing that ee/code-runner/README.md gives a runner of workers workers on
-// runnerCPUs CPUs: workers × 128 MiB + 128 MiB of memory and workers × 3 + 32 tasks (no per-CPU
-// term: runnerCPUs is at most 16).
+// runnerCPUs CPUs at the default memoryBytes of 64 MiB: workers × (64 + 112) MiB + 128 MiB of
+// memory and workers × 3 + 32 tasks (no per-CPU term: runnerCPUs is at most 16).
 func sized(workers int) sizing {
-	return sizing{memory: strconv.Itoa(workers*128+128) + "m", pids: strconv.Itoa(workers*3 + 32)}
+	return sizing{memory: strconv.Itoa(workers*sizedWorkerMiB+128) + "m", pids: strconv.Itoa(workers*3 + 32)}
 }
+
+// sizedWorkerMiB is the README's memory per worker at the default memoryBytes: 64 MiB + 112 MiB.
+const sizedWorkerMiB = 64 + 112
 
 // runnerOf is runner for the given image.
 func (f *fixture) runnerOf(t *testing.T, image, name, alias string, workers int, l sizing) runnerContainer {
