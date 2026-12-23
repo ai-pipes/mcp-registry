@@ -59,16 +59,18 @@ its own (30 s).
 
 A paused run that gets no resume within its `idleMs` is cancelled and forgotten.
 
+The gateway sends each run the limits its administrator set (`PUT /api/codemode/settings`, see
+`ee/README.md`, "Code mode limits"), with `idleMs` derived as `min(runTimeoutMs + 10 s, 600 s)`.
 A start's limits may not pass the runner's ceilings, whatever the gateway is configured with: a
 larger one is a 400 (`invalid message: /limits/cpuMs: expected an integer from 1 to 60000`). The
 ceilings bound what one run can hold of a worker should the token leak or the gateway err.
 
-| Limit         | Ceiling                                | Design 9 default |
-| ------------- | -------------------------------------- | ---------------- |
-| `cpuMs`       | 60 000 (`RLIMIT_CPU` of a run process) | 10 000           |
-| `idleMs`      | 600 000                                | 130 000          |
-| `memoryBytes` | 256 MiB                                | 64 MiB           |
-| `resultBytes` | 100 000                                | 24 000           |
+| Limit         | Ceiling                                | Gateway default |
+| ------------- | -------------------------------------- | --------------- |
+| `cpuMs`       | 60 000 (`RLIMIT_CPU` of a run process) | 10 000          |
+| `idleMs`      | 600 000                                | 130 000         |
+| `memoryBytes` | 256 MiB                                | 64 MiB          |
+| `resultBytes` | 100 000                                | 24 000          |
 
 ## Licence
 
@@ -149,9 +151,9 @@ service's memory.
 
 A runner takes exactly `CODE_RUNNER_WORKERS` runs at once. A run holds its worker from start to
 end, tool waits included, and a start beyond that gets 429 at once: the gateway tries another
-runner and, when all refuse, answers the agent `unavailable`. Nothing queues. Each person has at
-most 2 runs in progress (across gateway replicas), so N people running at once need at most 2N
-workers.
+runner and, when all refuse, answers the agent `unavailable`. Nothing queues. The gateway's cap of
+runs in progress per person (`runsPerPerson`, across gateway replicas) is off by default; with a
+cap of C, N people running at once need at most C × N workers.
 
 Measured with the gateway's client against the hardened image (Docker Desktop on arm64, runner
 limited to 4 CPUs; a script of three tool calls, the gateway answering each after the tool

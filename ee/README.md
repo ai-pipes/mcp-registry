@@ -76,6 +76,25 @@ Okta's `sub` is the user's Okta ID, which Okta's SCIM client sends as `externalI
 
 These recipes follow the providers' documented settings, but the portals change: before you rely on sign-ins, compare the sub of a provisioned person (under their name on Admin → Users) with the claim `OIDC_SUBJECT_CLAIM` names in the provider's ID token for them.
 
+## Code mode limits (enterprise edition)
+
+Code mode's limits are settings an administrator changes at run time, without a restart or an environment variable. `GET /api/codemode/settings` answers `{"limits": {...}, "defaults": {...}, "bounds": {"<field>": {"min", "max"}}}`; `PUT /api/codemode/settings` with a full `{"limits": {...}}` replaces them and answers the same shape, or 400 `invalid_limits` with every field that is missing, not an integer, out of its bounds or unknown (`"fields": [{"field", "reason"}]`). Both need an administrator's signed-in session, as the rest of `/api/codemode`, and a licence with `code_mode`. Each change writes the audit record `codemode.limits_update` with the old and the new values.
+
+| Field           | Meaning                                                  | Default           | Bounds                                |
+| --------------- | -------------------------------------------------------- | ----------------- | ------------------------------------- |
+| `scriptBytes`   | size of one script                                       | 65536             | 1024–262144                           |
+| `runTimeoutMs`  | a whole run, tool calls included                         | 120000            | 10000–600000                          |
+| `cpuMs`         | the script's execution time on the runner                | 10000             | 1000–60000                            |
+| `memoryBytes`   | the script's memory on the runner                        | 67108864 (64 MiB) | 16 MiB–256 MiB                        |
+| `maxCalls`      | tool calls per run, each page counted                    | 1000              | 1–10000                               |
+| `resultBytes`   | the JSON of a run's result                               | 24000             | 1000–100000                           |
+| `answerBytes`   | one upstream tool answer                                 | 2097152 (2 MiB)   | 65536–2097152: it may only be lowered |
+| `runsPerPerson` | runs in progress per person, across all gateway replicas | `null` (off)      | `null`, or 1–100                      |
+
+The maximums of `cpuMs`, `memoryBytes` and `resultBytes` are the code runner's own ceilings: it refuses a start past them. The runner's idle time is not a setting: it is `min(runTimeoutMs + 10 s, 600 s)`. No row in `ee_codemode.settings` means the defaults. Each replica reads the settings through a 30-second cache: a change applies at once on the replica that saved it and within 30 s on the others. A run reads them once, at its start, and keeps them to its end, so a change never affects a run already going. When the database cannot be read, a replica keeps the last limits it read (the defaults before any) and logs `codemode: settings not read`; runs go on.
+
+With `runsPerPerson` off (the default) nothing is counted or refused; with a number, a person's next run past it is refused (`limit` `runs_in_progress`, "You have N runs in progress. Wait for one to end."). Raising `memoryBytes` needs more memory in the code runner's container: see the sizing rule in `ee/code-runner/README.md`.
+
 ## Audit export (enterprise edition)
 
 The enterprise edition seals every audit record in a keyed hash chain, ships the records to your own collector as they happen, keeps them per event type and checks the chain from the CLI. It needs the enterprise image and a licence whose features include `audit_export` (`mcp-registry license` lists them); configuration is a few environment variables, with no UI and nothing else to run. Without the feature, and with any variable of this section set (`AUDIT_CHAIN_KEY`, `AUDIT_RETENTION`, a sink's...; the core's `AUDIT_RETENTION_DAYS` is not one of them), each replica logs one `warn` `audit export: the licence does not include audit_export; export and sealing are off`; nothing is sealed or exported (see "When the licence lapses" for retention).
