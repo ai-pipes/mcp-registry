@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,10 @@ func TestConformanceDrain(t *testing.T) {
 }
 
 // TestConformanceDrainTwice sends two SIGTERMs to a runner whose script does not end: the second
-// stops it at once, with a failure.
+// stops it at once, with a failure. "At once" is timed by the Docker daemon, from its kill event of
+// the second signal to the container's die event: timed here, around the docker CLI, it took in
+// the CLI's own latency, over 2 s on a loaded machine while the runner had exited 0.7 s after the
+// signal.
 func TestConformanceDrainTwice(t *testing.T) {
 	c := newConformance(t, "twice")
 	body := startBody(t, scriptRun{script: "while True:\n    pass"}.message())
@@ -174,14 +178,49 @@ func TestConformanceDrainTwice(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	since := time.Now().Add(-time.Second) // the daemon's clock may lag this one a little
 	term(t, c.r)
 	time.Sleep(300 * time.Millisecond)
 	t0 := time.Now()
 	term(t, c.r)
 	code := waitExit(t, c.r, 10*time.Second)
-	took := time.Since(t0)
-	t.Logf("exit code %s, %s after the second SIGTERM", code, took.Round(time.Millisecond))
+	seen := time.Since(t0)
+	took := stopTime(t, c.r, since)
+	t.Logf("exit code %s, %s after the second SIGTERM (%s as the test saw it)", code, took.Round(time.Millisecond), seen.Round(time.Millisecond))
 	if code == "0" || took >= 2*time.Second {
 		t.Fatalf("exit code %s after %s, want nonzero within 2 s", code, took)
 	}
+}
+
+// stopTime is how long the container took from its last signal to its exit, both as the Docker
+// daemon recorded them (its kill and die events since the given time).
+func stopTime(t *testing.T, r runnerContainer, since time.Time) time.Duration {
+	t.Helper()
+	out, err := docker(nil, "events", "--since", strconv.FormatInt(since.Unix(), 10),
+		"--until", strconv.FormatInt(time.Now().Add(time.Second).Unix(), 10),
+		"--filter", "container="+r.name, "--filter", "event=kill", "--filter", "event=die",
+		"--format", "{{.Action}} {{.TimeNano}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kill, die int64
+	for _, line := range strings.Split(out, "\n") {
+		action, at, _ := strings.Cut(line, " ")
+		n, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch action {
+		case "kill":
+			if die == 0 {
+				kill = n
+			}
+		case "die":
+			die = n
+		}
+	}
+	if kill == 0 || die == 0 {
+		t.Fatalf("no kill and die events of %s: %q", r.name, out)
+	}
+	return time.Duration(die - kill)
 }
