@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -108,7 +109,7 @@ func TestWithTheCapOffEveryRunOfAPersonStarts(t *testing.T) {
 	if got := x.exec(t, "x", doneStep(`1`)); !got.OK {
 		t.Fatalf("refused with the cap off: %+v", got.Error)
 	}
-	if a := x.runs.acquired[0]; a.limit != 0 || a.window != 130*time.Second {
+	if a := x.runs.acquired[0]; a.limit != nil || a.window != 130*time.Second {
 		t.Fatalf("acquire = %+v, want no cap and the default window", a)
 	}
 	if !reflect.DeepEqual(x.runs.refreshed, []string{"run-1"}) {
@@ -124,7 +125,7 @@ func TestWithACapRunNPlusOneIsRefusedNamingN(t *testing.T) {
 	}
 	got := x.exec(t, getRepoScript)
 	wantError(t, got, domain.ScriptError{Kind: domain.ErrLimit, Limit: domain.LimitRunsInProgress, Message: "You have 3 runs in progress. Wait for one to end."})
-	if a := x.runs.acquired[0]; a.limit != 3 || a.window != 70*time.Second {
+	if a := x.runs.acquired[0]; a.limit == nil || *a.limit != 3 || a.window != 70*time.Second {
 		t.Fatalf("acquire = %+v, want the cap 3 and the window of a 60 s run", a)
 	}
 	x.withLimits(limitsWith(func(l *domain.Limits) { l.RunsPerPerson = intPtr(1) }))
@@ -174,5 +175,30 @@ func TestPruneUsesTheCurrentSlotWindow(t *testing.T) {
 	}
 	if x.runs.prunedWindow[0] != 310*time.Second {
 		t.Fatalf("prune window = %v", x.runs.prunedWindow)
+	}
+}
+
+// A Deps without Settings refuses the run: it never runs without limits.
+func TestARunWithoutSettingsIsRefused(t *testing.T) {
+	x := newExec(t)
+	x.d.Settings = nil
+	_, err := ExecuteCode(context.Background(), x.d, member, "x")
+	if !errors.Is(err, ErrSettingsNotWired) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(x.rn.started) != 0 || len(x.runs.acquired) != 0 {
+		t.Fatal("a run started without settings")
+	}
+}
+
+// A zero cap is a cap: it refuses every run, it is never read as "off".
+func TestAZeroCapRefusesRatherThanUnlimits(t *testing.T) {
+	x := newExec(t)
+	l := domain.DefaultLimits()
+	l.RunsPerPerson = intPtr(0)
+	x.d.Settings = NewSettings(&fakeSettingsStore{stored: &l}, x.d.Clock, x.d.Logger)
+	got := x.exec(t, getRepoScript)
+	if got.Error == nil || got.Error.Limit != domain.LimitRunsInProgress || len(x.rn.started) != 0 {
+		t.Fatalf("a zero cap let a run start: %+v", got)
 	}
 }

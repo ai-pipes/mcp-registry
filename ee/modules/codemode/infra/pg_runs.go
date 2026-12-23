@@ -22,15 +22,15 @@ type pgRunLog struct{ pool *pgxpool.Pool }
 // NewPgRunLog builds the run log on pool.
 func NewPgRunLog(pool *pgxpool.Pool) app.RunLog { return &pgRunLog{pool: pool} }
 
-// AcquireSlot takes a run slot of userID. With a cap (limit above 0) the transaction-level advisory
+// AcquireSlot takes a run slot of userID. With a cap (limit not nil) the transaction-level advisory
 // lock on the person makes the count and the insert one step for every replica: two replicas never
-// both see one free slot. With the cap off (limit 0) the slot is inserted without a lock or a
-// count. The slot's time and the window come from the database's clock (now(), the transaction's
+// both see one free slot; a cap of 0 or less refuses. With the cap off (limit nil) the slot is
+// inserted without a lock or a count. The slot's time and the window come from the database's clock (now(), the transaction's
 // start), so replicas whose clocks drift apart still count each other's slots.
-func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string, limit int, window time.Duration) (string, bool, error) {
+func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string, limit *int, window time.Duration) (string, bool, error) {
 	var runID string
 	err := db.InTx(ctx, l.pool, func(tx pgx.Tx) error {
-		if limit > 0 {
+		if limit != nil {
 			if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('ee_codemode.run_slots'), hashtext($1::text))`, userID); err != nil {
 				return err
 			}
@@ -40,7 +40,7 @@ func (l *pgRunLog) AcquireSlot(ctx context.Context, userID string, limit int, wi
 				userID, window.Seconds()).Scan(&held); err != nil {
 				return err
 			}
-			if held >= limit {
+			if held >= *limit {
 				return nil
 			}
 		}

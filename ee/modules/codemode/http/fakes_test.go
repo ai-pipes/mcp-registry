@@ -147,7 +147,7 @@ type fakeRunLog struct {
 	page   []app.RunRecord
 }
 
-func (l *fakeRunLog) AcquireSlot(context.Context, string, int, time.Duration) (string, bool, error) {
+func (l *fakeRunLog) AcquireSlot(context.Context, string, *int, time.Duration) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.slots++

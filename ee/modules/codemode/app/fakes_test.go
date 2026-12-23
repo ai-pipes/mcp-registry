@@ -244,6 +244,7 @@ func newFixture() *fixture {
 		Clock:    kernel.FixedClock{T: now},
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Licensed: func() bool { return true },
+		Settings: NewSettings(&fakeSettingsStore{}, kernel.FixedClock{T: now}, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}}
 }
 
@@ -435,7 +436,7 @@ type fakeRunLog struct {
 }
 
 type acquire struct {
-	limit  int
+	limit  *int
 	window time.Duration
 }
 
@@ -443,15 +444,15 @@ func newRunLog() *fakeRunLog {
 	return &fakeRunLog{slots: map[string]bool{}}
 }
 
-// AcquireSlot counts every slot as the person's: limit 0 never refuses.
-func (l *fakeRunLog) AcquireSlot(_ context.Context, _ string, limit int, window time.Duration) (string, bool, error) {
+// AcquireSlot counts every slot as the person's: limit nil (off) never refuses.
+func (l *fakeRunLog) AcquireSlot(_ context.Context, _ string, limit *int, window time.Duration) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.acquired = append(l.acquired, acquire{limit, window})
 	if l.errSlot != nil {
 		return "", false, l.errSlot
 	}
-	if limit > 0 && len(l.slots) >= limit {
+	if limit != nil && len(l.slots) >= *limit {
 		return "", false, nil
 	}
 	l.next++

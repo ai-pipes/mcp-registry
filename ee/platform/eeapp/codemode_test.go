@@ -214,6 +214,9 @@ func TestCodeModeWithoutTheFeature(t *testing.T) {
 func TestCodeModeWithTheFeature(t *testing.T) {
 	var logs bytes.Buffer
 	m := codeModeBuild{key: licensedKey(t), logs: &logs}.module(t)
+	if logs.Len() != 0 {
+		t.Errorf("records while building: %s", logs.String())
+	}
 	if len(m.MCPExtensions) != 1 {
 		t.Fatalf("extensions %d", len(m.MCPExtensions))
 	}
@@ -228,6 +231,12 @@ func TestCodeModeWithTheFeature(t *testing.T) {
 	if !slices.Equal(names, []string{"describe_functions", "execute_code"}) {
 		t.Errorf("tools %v", names)
 	}
+	// Listing the tools reads the settings, which this module without a database cannot: the read
+	// is logged and the tools carry the defaults.
+	if got := logs.String(); !strings.Contains(got, "codemode: settings not read") {
+		t.Errorf("records after listing: %s", got)
+	}
+	logs.Reset()
 	if len(m.Routes) != 6 || len(m.Prefixes) != 1 || m.Prefixes[0].Path != "/api/codemode" || len(m.Prefixes[0].Middleware) != 3 {
 		t.Errorf("routes %d prefixes %+v", len(m.Routes), m.Prefixes)
 	}
@@ -307,6 +316,10 @@ func TestCodeModeDeps(t *testing.T) {
 	}
 	if d.RunTimeout != time.Second || d.Stopping == nil {
 		t.Fatalf("deps %+v", d)
+	}
+	// The settings are wired: a nil Settings is a wiring error, never "no limits".
+	if d.Settings == nil {
+		t.Fatal("codeModeDeps left Settings nil")
 	}
 	select {
 	case <-d.Stopping:

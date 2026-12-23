@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -231,10 +233,10 @@ func TestAddViolationNeedsTwoPeople(t *testing.T) {
 }
 
 // The cap and window of the slot tests: a cap of 2 and the window of the default 120 s run.
-const (
-	slotCap    = 2
-	slotWindow = 130 * time.Second
-)
+const slotWindow = 130 * time.Second
+
+// slotCap is a cap of 2.
+var slotCap = func() *int { n := 2; return &n }()
 
 func TestRunSlotsCapAcrossPools(t *testing.T) {
 	url := pgtestURLMigrated(t)
@@ -270,8 +272,8 @@ func TestRunSlotsCapAcrossPools(t *testing.T) {
 		}
 		close(start) // all four at once
 		wg.Wait()
-		if len(errs) != 0 || granted != slotCap-1 {
-			t.Fatalf("round %d: granted %d, errors %v; want exactly %d", round, granted, errs, slotCap-1)
+		if len(errs) != 0 || granted != *slotCap-1 {
+			t.Fatalf("round %d: granted %d, errors %v; want exactly %d", round, granted, errs, *slotCap-1)
 		}
 	}
 }
@@ -517,5 +519,127 @@ func TestRunRowHoldsNoCode(t *testing.T) {
 	}
 	if !strings.Contains(row, r.CodeSHA256) {
 		t.Fatalf("the run row lacks the code hash: %s", row)
+	}
+}
+
+func TestSettingsWithoutARowAreTheDefaults(t *testing.T) {
+	store := cminfra.NewPgSettings(codeModePool(t, pgtestURLMigrated(t)))
+	l, ok, err := store.Load(context.Background())
+	if err != nil || ok || l != (cmdomain.Limits{}) {
+		t.Fatalf("load = %+v, %v, %v; want no row", l, ok, err)
+	}
+	s := cmapp.NewSettings(store, kernel.SystemClock{}, slog.New(slog.DiscardHandler))
+	if got := s.Limits(context.Background()); !reflect.DeepEqual(got, cmdomain.DefaultLimits()) {
+		t.Fatalf("limits = %+v", got)
+	}
+}
+
+func TestSettingsSaveThenLoadRoundTripsAndAudits(t *testing.T) {
+	pool := codeModePool(t, pgtestURLMigrated(t))
+	store := cminfra.NewPgSettings(pool)
+	ctx := context.Background()
+	target := "limits"
+	fx := kernel.Effects{Audit: []kernel.AuditEntry{{Action: "codemode.limits_update", Target: &target}}}
+	cap4 := 4
+	first := cmdomain.Limits{
+		ScriptBytes: 1024, RunTimeoutMs: 600_000, CPUMs: 60_000, MemoryBytes: 256 << 20, MaxCalls: 10_000,
+		ResultBytes: 100_000, AnswerBytes: 64 << 10, RunsPerPerson: &cap4,
+	}
+	if err := store.Save(ctx, first, "admin-1", fx); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := store.Load(ctx)
+	if err != nil || !ok || !reflect.DeepEqual(got, first) {
+		t.Fatalf("load = %+v, %v, %v; want %+v", got, ok, err, first)
+	}
+	// Again: one row, replaced; the cap back off.
+	second := cmdomain.DefaultLimits()
+	if err := store.Save(ctx, second, "admin-2", fx); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := store.Load(ctx); err != nil || !ok || !reflect.DeepEqual(got, second) {
+		t.Fatalf("load = %+v, %v, %v; want %+v", got, ok, err, second)
+	}
+	if n := countRows(t, pool, `select count(*) from ee_codemode.settings`); n != 1 {
+		t.Fatalf("rows = %d, want 1", n)
+	}
+	var by string
+	var skew float64
+	if err := pool.QueryRow(ctx, `select updated_by, abs(extract(epoch from (now() - updated_at))) from ee_codemode.settings`).Scan(&by, &skew); err != nil ||
+		by != "admin-2" || skew > 5 {
+		t.Fatalf("updated by %q, %v s from the database's clock (%v)", by, skew, err)
+	}
+	if n := countRows(t, pool, `select count(*) from platform.audit_log where action = 'codemode.limits_update'`); n != 2 {
+		t.Fatalf("audit records = %d, want 2", n)
+	}
+	// The table holds one row and the bounds, whatever a writer does.
+	if _, err := pool.Exec(ctx, `insert into ee_codemode.settings (id, script_bytes, run_timeout_ms, cpu_ms, memory_bytes, max_calls,
+		result_bytes, answer_bytes, updated_by) values (false, 65536, 120000, 10000, 67108864, 1000, 24000, 2097152, 'x')`); err == nil {
+		t.Fatal("a second row was stored")
+	}
+	if _, err := pool.Exec(ctx, `update ee_codemode.settings set answer_bytes = 2097153`); err == nil {
+		t.Fatal("answer_bytes past its ceiling was stored")
+	}
+	if _, err := pool.Exec(ctx, `update ee_codemode.settings set runs_per_person = 0`); err == nil {
+		t.Fatal("a cap of 0 was stored")
+	}
+}
+
+// The cache reads the store again once its TTL has passed, never before.
+func TestSettingsCacheTTLOverTheStore(t *testing.T) {
+	store := cminfra.NewPgSettings(codeModePool(t, pgtestURLMigrated(t)))
+	ctx := context.Background()
+	clock := &stepClock{t: time.Now()}
+	s := cmapp.NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	if got := s.Limits(ctx); got.MaxCalls != 1000 {
+		t.Fatalf("maxCalls = %d", got.MaxCalls)
+	}
+	// Another replica's change.
+	changed := cmdomain.DefaultLimits()
+	changed.MaxCalls = 42
+	if err := store.Save(ctx, changed, "admin", kernel.Effects{}); err != nil {
+		t.Fatal(err)
+	}
+	start := clock.Now()
+	clock.set(start.Add(cmapp.SettingsTTL - time.Second))
+	if got := s.Limits(ctx); got.MaxCalls != 1000 {
+		t.Fatalf("within the TTL: maxCalls = %d, want the cached 1000", got.MaxCalls)
+	}
+	clock.set(start.Add(cmapp.SettingsTTL))
+	if got := s.Limits(ctx); got.MaxCalls != 42 {
+		t.Fatalf("after the TTL: maxCalls = %d, want 42", got.MaxCalls)
+	}
+}
+
+// With the cap off a person's slots are inserted and never refused, across replicas.
+func TestRunSlotsWithTheCapOffNeverRefuse(t *testing.T) {
+	url := pgtestURLMigrated(t)
+	pool := codeModePool(t, url)
+	logs := []cmapp.RunLog{cminfra.NewPgRunLog(pool), cminfra.NewPgRunLog(codeModePool(t, url))}
+	ctx := context.Background()
+	user := "00000000-0000-4000-8000-000000000009"
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	granted := 0
+	for i := range 20 {
+		wg.Go(func() {
+			_, ok, err := logs[i%2].AcquireSlot(ctx, user, nil, slotWindow)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if ok {
+				granted++
+			}
+		})
+	}
+	wg.Wait()
+	if len(errs) != 0 || granted != 20 {
+		t.Fatalf("granted %d of 20, errors %v", granted, errs)
+	}
+	if n := countRows(t, pool, `select count(*) from ee_codemode.run_slots where user_id = $1`, user); n != 20 {
+		t.Fatalf("slots = %d, want 20: each run is still tracked", n)
 	}
 }

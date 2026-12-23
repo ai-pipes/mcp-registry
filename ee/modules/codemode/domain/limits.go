@@ -156,12 +156,13 @@ func (l Limits) SlotWindow() time.Duration { return l.RunTimeout() + slotMargin 
 // ceiling. It is derived, never set.
 func (l Limits) IdleMs() int { return min(l.RunTimeoutMs+idleMarginMs, idleCeilingMs) }
 
-// RunCap is the cap of runs per person in progress; 0 when it is off.
-func (l Limits) RunCap() int {
+// RunCap is the cap of runs per person in progress, and on false when it is off. Off is never
+// written as a number: a zero cap is a cap that refuses every run, not "unlimited".
+func (l Limits) RunCap() (n int, on bool) {
 	if l.RunsPerPerson == nil {
-		return 0
+		return 0, false
 	}
-	return *l.RunsPerPerson
+	return *l.RunsPerPerson, true
 }
 
 const (

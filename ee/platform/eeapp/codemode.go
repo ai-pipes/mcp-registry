@@ -53,8 +53,9 @@ const (
 )
 
 // codeModeSettings are CODE_MODE (on or off, default off), CODE_RUNNER_URL (split on ",") and
-// CODE_RUNNER_TOKEN (or CODE_RUNNER_TOKEN_FILE). runTimeout is set by tests only (0 = the domain's
-// RunTimeout); no variable reads it, as every limit of design 9 is a constant.
+// CODE_RUNNER_TOKEN (or CODE_RUNNER_TOKEN_FILE). runTimeout is set by tests only (0 = the run's
+// runTimeoutMs); no variable reads it: the limits of design 9 are the administrator's settings
+// (ee_codemode.settings, PUT /api/codemode/settings), not environment variables.
 type codeModeSettings struct {
 	on         bool
 	urls       []string
@@ -157,7 +158,8 @@ func codeModeDeps(rt app.Runtime, core app.Core, lic *license.License, s codeMod
 		Catalog: core.Catalog, Gateway: core.Gateway,
 		Registry: cminfra.NewPgRegistry(rt.Pool), Runs: cminfra.NewPgRunLog(rt.Pool),
 		Runner: port, Answers: cminfra.NewAnswers(cminfra.NewAnswerValidator()), Digest: cminfra.Digests{},
-		Clock: clock, Logger: rt.Logger,
+		Settings: cmapp.NewSettings(cminfra.NewPgSettings(rt.Pool), clock, rt.Logger),
+		Clock:    clock, Logger: rt.Logger,
 		Licensed:   func() bool { return lic.Allows(codeModeFeature, clock.Now()) },
 		RunTimeout: s.runTimeout,
 	}

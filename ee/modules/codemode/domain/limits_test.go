@@ -121,11 +121,15 @@ func TestRunsPerPersonOffIsValid(t *testing.T) {
 	if issues := l.Check(); len(issues) != 0 {
 		t.Fatalf("off refused: %v", issues)
 	}
-	if l.RunCap() != 0 {
-		t.Fatalf("RunCap() = %d with the cap off, want 0", l.RunCap())
+	if n, on := l.RunCap(); on || n != 0 {
+		t.Fatalf("RunCap() = %d, %v with the cap off, want off", n, on)
 	}
-	if set("runsPerPerson", 3).RunCap() != 3 {
-		t.Fatal("RunCap() is not the cap")
+	if n, on := set("runsPerPerson", 3).RunCap(); !on || n != 3 {
+		t.Fatalf("RunCap() = %d, %v, want 3, on", n, on)
+	}
+	// A zero cap is a cap (it refuses every run), never "off".
+	if n, on := set("runsPerPerson", 0).RunCap(); !on || n != 0 {
+		t.Fatalf("RunCap() of a zero cap = %d, %v, want 0, on", n, on)
 	}
 }
 

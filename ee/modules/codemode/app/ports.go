@@ -137,7 +137,8 @@ type Deps struct {
 	Runner   Runner
 	Answers  AnswerDecoder
 	Digest   Digester
-	// Settings are the administrator's limits, cached; nil is the defaults.
+	// Settings are the administrator's limits, cached. Required: nil is a wiring error, never "no
+	// limits" (ExecuteCode refuses to run, Settings.Limits panics).
 	Settings *Settings
 	Clock    kernel.Clock
 	Logger   *slog.Logger
@@ -217,12 +218,13 @@ type Registry interface {
 // RunLog keeps the run slots (the runs in progress, across every replica) and the run log.
 type RunLog interface {
 	// AcquireSlot inserts a slot of the person and returns its run id (gen_random_uuid, lower
-	// case). With limit above 0 it first counts the person's slots younger than window under a
-	// transaction-level advisory lock on the person, and inserts none (ok false) when there are
-	// limit of them; with limit 0 (the cap off) nothing is counted and the slot is always inserted:
-	// it still tracks the run. The slot's time and the window come from the store's clock, one for
-	// every replica, never from a replica's.
-	AcquireSlot(ctx context.Context, userID string, limit int, window time.Duration) (runID string, ok bool, err error)
+	// case). With a cap (limit not nil) it first counts the person's slots younger than window
+	// under a transaction-level advisory lock on the person, and inserts none (ok false) when there
+	// are *limit of them or more (a cap of 0 or less refuses every run). With limit nil (the cap
+	// off) nothing is counted and the slot is always inserted: it still tracks the run. The slot's
+	// time and the window come from the store's clock, one for every replica, never from a
+	// replica's.
+	AcquireSlot(ctx context.Context, userID string, limit *int, window time.Duration) (runID string, ok bool, err error)
 	// RefreshSlot sets a run's slot time to the store's clock now (the run is about to start); a
 	// slot already gone is not an error.
 	RefreshSlot(ctx context.Context, runID string) error

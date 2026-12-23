@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -30,9 +31,14 @@ type SettingsStore interface {
 	Save(ctx context.Context, l domain.Limits, by string, fx kernel.Effects) error
 }
 
+// ErrSettingsNotWired is a Deps without Settings: a wiring error. A run is refused rather than run
+// without limits.
+var ErrSettingsNotWired = errors.New("codemode: the settings are not wired")
+
 // Settings are the limits as this replica sees them: read through a cache of SettingsTTL. A read
-// that fails keeps the last good value (the defaults before any) and is logged: it never fails a
-// run. A nil *Settings is the defaults (tests, and the CLI, which runs no script).
+// that fails keeps the last good value and is logged: it never fails a run. Before any good read,
+// a failure is domain.DefaultLimits(), never a zero Limits (which would mean maxCalls 0 and no run
+// timeout). A nil *Settings is a wiring error: Limits panics.
 type Settings struct {
 	store  SettingsStore
 	clock  kernel.Clock
@@ -40,26 +46,27 @@ type Settings struct {
 
 	mu     sync.Mutex
 	cur    domain.Limits
+	good   bool // cur was read from the store (or set by an update)
 	readAt time.Time
 	read   bool
 }
 
 // NewSettings is the cache over store.
 func NewSettings(store SettingsStore, clock kernel.Clock, logger *slog.Logger) *Settings {
-	return &Settings{store: store, clock: clock, logger: logger, cur: domain.DefaultLimits()}
+	return &Settings{store: store, clock: clock, logger: logger}
 }
 
 // Limits is the current limits: the cached value while it is younger than SettingsTTL, else read
 // again. A run takes it once, at its start.
 func (s *Settings) Limits(ctx context.Context) domain.Limits {
 	if s == nil {
-		return domain.DefaultLimits()
+		panic(ErrSettingsNotWired)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	if s.read && now.Sub(s.readAt) < SettingsTTL {
-		return s.cur
+		return s.lastGood()
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readBound)
 	defer cancel()
@@ -69,12 +76,20 @@ func (s *Settings) Limits(ctx context.Context) domain.Limits {
 	s.read, s.readAt = true, now
 	if err != nil {
 		s.logger.Error("codemode: settings not read; the last good limits apply", "err", kernel.ErrorLabel(err))
-		return s.cur
+		return s.lastGood()
 	}
 	if !ok {
 		l = domain.DefaultLimits()
 	}
-	s.cur = l
+	s.cur, s.good = l, true
+	return s.cur
+}
+
+// lastGood is the last value read or set, the defaults before any. s.mu is held.
+func (s *Settings) lastGood() domain.Limits {
+	if !s.good {
+		return domain.DefaultLimits()
+	}
 	return s.cur
 }
 
@@ -96,7 +111,7 @@ func (s *Settings) reload(ctx context.Context) (domain.Limits, error) {
 func (s *Settings) set(l domain.Limits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cur, s.readAt, s.read = l, s.clock.Now(), true
+	s.cur, s.good, s.readAt, s.read = l, true, s.clock.Now(), true
 }
 
 // SettingsView is the settings as the admin page shows them: the limits, their defaults and the
@@ -126,6 +141,9 @@ func GetSettings(ctx context.Context, d Deps, p Principal) (SettingsView, error)
 	if err := requireAdmin(p); err != nil {
 		return SettingsView{}, err
 	}
+	if d.Settings == nil {
+		return SettingsView{}, ErrSettingsNotWired
+	}
 	l, err := d.Settings.reload(ctx)
 	if err != nil {
 		return SettingsView{}, err
@@ -143,6 +161,9 @@ func UpdateSettings(ctx context.Context, d Deps, p Principal, l domain.Limits) (
 	}
 	if issues := l.Check(); len(issues) > 0 {
 		return SettingsView{}, &LimitsInvalid{Issues: issues}
+	}
+	if d.Settings == nil {
+		return SettingsView{}, ErrSettingsNotWired
 	}
 	old, ok, err := d.Settings.store.Load(ctx)
 	if err != nil {

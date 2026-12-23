@@ -91,6 +91,9 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 	if !d.Licensed() {
 		return Executed{}, ErrNotLicensed
 	}
+	if d.Settings == nil {
+		return Executed{}, ErrSettingsNotWired
+	}
 	// The run's limits, once: a setting changed meanwhile never affects it.
 	x := &execution{d: d, p: p, lim: d.Settings.Limits(ctx), called: map[string]bool{}}
 	row := RunRecord{
@@ -106,12 +109,13 @@ func ExecuteCode(ctx context.Context, d Deps, p Principal, script string) (Execu
 		res = x.failure(ending(domain.ErrUnavailable, msgShuttingDown))
 	default:
 		// The slot first: a person at the cap costs no table build.
-		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID, x.lim.RunCap(), x.lim.SlotWindow())
+		runID, ok, slotErr := d.Runs.AcquireSlot(ctx, p.UserID, x.lim.RunsPerPerson, x.lim.SlotWindow())
 		if slotErr != nil {
 			return Executed{}, slotErr
 		}
 		if !ok {
-			res = x.failure(limitEnding(domain.LimitRunsInProgress, runsInProgressText(x.lim.RunCap())))
+			n, _ := x.lim.RunCap()
+			res = x.failure(limitEnding(domain.LimitRunsInProgress, runsInProgressText(n)))
 			break
 		}
 		row.ID, x.runID = runID, runID

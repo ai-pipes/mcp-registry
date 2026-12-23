@@ -101,10 +101,29 @@ func TestSettingsWithoutARowAreTheDefaults(t *testing.T) {
 	if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
 		t.Fatalf("limits = %+v", got)
 	}
-	// No Settings at all (tests, the CLI) is the defaults too.
-	var none *Settings
-	if got := none.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
-		t.Fatalf("nil settings = %+v", got)
+}
+
+// No Settings is a wiring error, never "no limits": Limits panics, and the use cases refuse.
+func TestNilSettingsIsAWiringError(t *testing.T) {
+	func() {
+		defer func() {
+			if r := recover(); r != ErrSettingsNotWired {
+				t.Errorf("recovered %v, want ErrSettingsNotWired", r)
+			}
+		}()
+		var none *Settings
+		none.Limits(context.Background())
+	}()
+	f := newFixture()
+	f.d.Settings = nil
+	if _, err := GetSettings(context.Background(), f.d, admin); !errors.Is(err, ErrSettingsNotWired) {
+		t.Errorf("get: %v", err)
+	}
+	if _, err := UpdateSettings(context.Background(), f.d, admin, domain.DefaultLimits()); !errors.Is(err, ErrSettingsNotWired) {
+		t.Errorf("update: %v", err)
+	}
+	if _, err := PruneRuns(context.Background(), f.d, 30); !errors.Is(err, ErrSettingsNotWired) {
+		t.Errorf("prune: %v", err)
 	}
 }
 
@@ -143,11 +162,22 @@ func TestSettingsReadFailureKeepsTheLastGoodValue(t *testing.T) {
 	}
 }
 
+// A failed read before any good one is the defaults, never a zero Limits (maxCalls 0, no run
+// timeout): on the first read, within the TTL after it, and after the TTL.
 func TestSettingsReadFailureWithNoGoodValueIsTheDefaults(t *testing.T) {
 	store := &fakeSettingsStore{errLoad: errStore}
-	s := NewSettings(store, kernel.FixedClock{T: now}, slog.New(slog.DiscardHandler))
-	if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
-		t.Fatalf("limits = %+v", got)
+	clock := &stepClock{t: now}
+	s := NewSettings(store, clock, slog.New(slog.DiscardHandler))
+	for _, step := range []time.Duration{0, time.Second, SettingsTTL} {
+		clock.add(step)
+		if got := s.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
+			t.Fatalf("after %v: limits = %+v", step, got)
+		}
+	}
+	// A Settings built without NewSettings (a zero cache) is the defaults too.
+	zero := &Settings{store: store, clock: clock, logger: slog.New(slog.DiscardHandler)}
+	if got := zero.Limits(context.Background()); !reflect.DeepEqual(got, domain.DefaultLimits()) {
+		t.Fatalf("zero cache: limits = %+v", got)
 	}
 }
 
@@ -165,7 +195,7 @@ func TestGetSettingsShowsLimitsDefaultsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Limits.RunCap() != 3 || !reflect.DeepEqual(got.Defaults, domain.DefaultLimits()) || !reflect.DeepEqual(got.Bounds, domain.Bounds()) {
+	if n, on := got.Limits.RunCap(); !on || n != 3 || !reflect.DeepEqual(got.Defaults, domain.DefaultLimits()) || !reflect.DeepEqual(got.Bounds, domain.Bounds()) {
 		t.Fatalf("settings = %+v", got)
 	}
 	if _, err := GetSettings(context.Background(), f.d, member); codeOf(err) != CodeForbidden {
