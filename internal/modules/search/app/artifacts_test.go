@@ -342,7 +342,7 @@ func TestSearchArtifactsAndSearchToolsEachPassTheirOwnFloor(t *testing.T) {
 		if w.idx.lastFloor != c.skills {
 			t.Fatalf("artifact search got floor %v, want the skills floor %v", w.idx.lastFloor, c.skills)
 		}
-		if _, err := app.SearchTools(ctx, d, "deploy", 5, []string{"gitea"}); err != nil {
+		if _, err := app.SearchTools(ctx, d, "deploy", 5, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 			t.Fatal(err)
 		}
 		if w.idx.lastFloor != c.tools {

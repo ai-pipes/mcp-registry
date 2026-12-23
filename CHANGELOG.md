@@ -4,12 +4,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Upgrade notes
+
+1. **The migration `0030_tool_access.sql` ends the cheap rollback.** It adds the columns `access` of `catalog.tools` and `new_tools` of `catalog.servers`; once this version has started on a database, 3.0.x refuses it. Take a dump before upgrading and restore it to go back.
+2. **With several replicas, set the first access rule of a tool after every replica runs this version.** A 3.0.x replica keeps working on the new schema but does not know the rules: it shows and calls a restricted tool like any other, and stores new tools as visible on a server that hides them (UPGRADING.md, "Upgrading").
+
 ### Added
 
 - **Who can see a skill or subagent, and why.** An administrator's page of a skill or subagent shows the audience its folder gives it, who may publish, the review and the baseline, and checks one person or service account: whether they see it, for which reason, and as of which sign-in their groups are known. Over REST, for administrators in a signed-in session: `GET /api/artifacts/{kind}/{slug}/access` (OPERATIONS.md, "Skills and subagents"). Who is allowed what has not changed.
 - **The move dialog shows what a move changes**, and a move from a restricted folder to one open to everyone needs a separate confirmation. Administrators see the groups and people before and after. `GET /api/folders` tells those who may publish in a folder whether it is open to everyone or restricted (`audience`), without naming who sees it.
 - **A folder says who sees it where one is chosen.** The forms for a new skill or subagent and the move dialog show "Visible to everyone" or "Restricted" after each folder's name, the forms say who will see the result after publishing, and the list of folders carries the same label. Only those who may publish in the folder see it.
 - **Warnings where a setting does less, or more, than it seems**: a baseline for groups or people who do not see the skill's folder (on the skill, in the move dialog and in the baseline form, which asks `POST /api/baselines/{slug}/check`), and a folder narrowed to some groups while its publishers are still everyone.
+- **Access rules of single tools.** An administrator narrows tools of a server to groups and people. To anyone else, administrators excepted, the tool is missing: in the catalog, the tool counts, `search_tools`, `describe_tool`, `call_tool`, input rounds and tasks. A rule never opens a server and belongs to the tool's name: a tool the upstream renames has no rule. Without rules nothing changes. See CONFIGURATION.md, "Adding upstream servers". Audited as `tool.access`.
+- **Editing many tools at once.** The tool list of a server has a search, filters (with their own access, hidden, claimed read-only, claimed destructive, without either claim) and a selection to restrict, hide or show; badges show what the server claims about a tool.
+- **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
 
 ## [3.0.1] - 2026-12-19
 

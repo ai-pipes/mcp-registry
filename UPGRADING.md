@@ -131,6 +131,8 @@ With the quick start, add `-p mcp-registry` and your `--env-file`, and download 
 
 3. **Start with the key you have been using.** The first start with a version that has the key check records it; a different key later stops the server (see "Recovering from a key mismatch"). Migrations run at startup under a lock; check `docker compose logs app` for the `starting` record with the new version and for `listening`.
 
+**Several replicas and access rules of tools.** The migration `0030_tool_access.sql` only adds columns, so replicas of 3.0.x that are still running keep working while you replace them one by one. They do not know the rules, though: a 3.0.x replica shows and calls a restricted tool like any other, and its synchronisation stores new tools as visible on a server that hides them. Set the first rule, and turn on "Hide new tools", only after the last old replica has stopped.
+
 ## From skills-registry's TypeScript CLI
 
 From 3.0.0 the client CLI is `skills-registry`, a single static binary attached to each GitHub Release (README, section "Client CLI"). It replaces skills-registry's TypeScript CLI (built from that repository with `pnpm build:cli`; it was never published to npm): remove the `skills-registry` command you made from it (for example the link or wrapper on your `PATH`), then install the binary under the same name with one command, which takes the newest 3.x release, checks it against the release's `SHA256SUMS` and puts it on your `PATH`:
@@ -234,6 +236,8 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 12. **Clean up.** After a period without rollback: drop the database `skills_registry_import` (`drop database skills_registry_import`), delete the skills-registry resources (Coolify: the application and its database), keep the skills-registry dump of step 4 as the archive, and archive the skills-registry repository.
 
 ## Going back
+
+**From the release that adds access rules of tools.** It adds the migration `0030_tool_access.sql`: once it has started on a database, 3.0.x refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
 
 **From an enterprise edition (`-ee`) to the core.** The core skips the migrations of another edition's set (`ee_NNNN_...`), but only from 2.6.0 on: 2.4.0 and earlier refuse such a database as migrated by a newer version. Go back to the core at 2.6.0 or later, or restore a dump taken before the edition was started.
 

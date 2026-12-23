@@ -108,11 +108,11 @@ type SearchIndex interface {
 	// for a while: the row (c.Source, or SourceCatalog when empty; c.Ref).
 	MarkEmbedFailed(ctx context.Context, c domain.Candidate) error
 	// FTSCandidates is up to limit refs ranked by full-text relevance, best first, among the
-	// documents of servers only (filtered before the limit).
-	FTSCandidates(ctx context.Context, query string, limit int, servers []string) ([]domain.Candidate, error)
+	// tools the filter lets through (filtered before the limit).
+	FTSCandidates(ctx context.Context, query string, limit int, f domain.ToolFilter) ([]domain.Candidate, error)
 	// VectorCandidates is up to limit documents whose cosine similarity to embedding is at least
-	// minSimilarity, nearest first, among the documents of servers only (filtered before the limit).
-	VectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, servers []string) ([]domain.Candidate, error)
+	// minSimilarity, nearest first, among the tools the filter lets through (filtered before the limit).
+	VectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, f domain.ToolFilter) ([]domain.Candidate, error)
 
 	// UpsertArtifact writes the artifact's document by id as Upsert does a tool's ("set this
 	// vector"); it does not cut the body (the use cases do).

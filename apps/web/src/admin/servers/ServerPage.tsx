@@ -111,7 +111,7 @@ function ExistingServer({ slug }: { slug: string }) {
         ) : tools.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t.noTools}</p>
         ) : (
-          <ToolsTable slug={slug} tools={tools.data} />
+          <ToolsTable slug={slug} tools={tools.data} server={s} />
         )}
       </section>
 

@@ -322,6 +322,24 @@ describe('ServerForm', () => {
       return sent;
     }
 
+    it('shows and sends what happens to new tools', async () => {
+      const sent = capturePut();
+      const { user } = renderWithApp(
+        <ServerForm server={serverView({ newTools: 'hide' })} onSaved={noop} />,
+      );
+      const hideNew = screen.getByRole('checkbox', { name: 'Hide new tools' });
+      expect(hideNew.getAttribute('aria-checked')).toBe('true');
+      await user.click(hideNew);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.body).toBeDefined());
+      expect(sent.body).toHaveProperty('newTools', 'show');
+    });
+
+    it('says before the first sync that a new server starts empty', () => {
+      renderWithApp(<ServerForm onSaved={noop} />);
+      expect(screen.getByText(/the server starts with no visible tools/)).toBeTruthy();
+    });
+
     it('sends only groups when nobody is named: no users key', async () => {
       const sent = capturePut();
       const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);

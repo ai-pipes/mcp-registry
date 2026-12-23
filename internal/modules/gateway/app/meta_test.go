@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -92,21 +93,23 @@ type metaSearch struct {
 		query   string
 		limit   int
 		servers []string
+		denied  []string
 	}
 }
 
-func (f *metaSearch) SearchTools(_ context.Context, query string, limit int, servers []string) ([]search.ToolHit, error) {
+func (f *metaSearch) SearchTools(_ context.Context, query string, limit int, filter search.ToolFilter) ([]search.ToolHit, error) {
 	f.calls = append(f.calls, struct {
 		query   string
 		limit   int
 		servers []string
-	}{query, limit, servers})
+		denied  []string
+	}{query, limit, filter.Servers, filter.DeniedRefs})
 	if f.err != nil {
 		return nil, f.err
 	}
 	out := []search.ToolHit{}
 	for _, h := range f.hits {
-		for _, s := range servers {
+		for _, s := range filter.Servers {
 			if h.Server == s && len(out) < limit {
 				out = append(out, h)
 			}
@@ -247,7 +250,7 @@ func TestSearchToolsSearchesUsableServersAndRechecksEveryHit(t *testing.T) {
 // fixedSearch returns its hits whatever is asked.
 type fixedSearch struct{ hits []search.ToolHit }
 
-func (f *fixedSearch) SearchTools(context.Context, string, int, []string) ([]search.ToolHit, error) {
+func (f *fixedSearch) SearchTools(context.Context, string, int, search.ToolFilter) ([]search.ToolHit, error) {
 	return f.hits, nil
 }
 
@@ -305,5 +308,24 @@ func TestAPanicInAParallelReadIsAnError(t *testing.T) {
 	cat.panicTool = true
 	if _, err := app.SearchTools(t.Context(), d, app.SearchToolsQuery{Principal: alice, Query: "q", Limit: 2}); err == nil || strings.Contains(err.Error(), "PANIC-VALUE") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// The refs closed to the person go into the search filter, only of the servers searched, and nowhere
+// into an answer.
+func TestSearchToolsHandsTheDeniedRefsToTheIndex(t *testing.T) {
+	d, cat, srch := metaFixture()
+	for i := range cat.servers {
+		cat.servers[i].DeniedRefs = []string{cat.servers[i].Slug + ".closed"}
+	}
+	if _, err := app.SearchTools(t.Context(), d, app.SearchToolsQuery{Principal: alice, Query: "q", Limit: 5, Servers: []string{"plain"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srch.calls[0].denied; len(got) != 1 || got[0] != "plain.closed" {
+		t.Fatalf("denied = %v", got)
+	}
+	list, err := app.ListServers(t.Context(), d, alice)
+	if err != nil || strings.Contains(fmt.Sprintf("%+v", list), "closed") {
+		t.Fatalf("list_servers shows them: %+v %v", list, err)
 	}
 }

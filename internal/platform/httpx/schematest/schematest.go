@@ -4,9 +4,9 @@
 // TestNoBinaryLinksTestSupport).
 //
 // It implements exactly the keywords the exported schemas use: type, properties, required,
-// additionalProperties (false or a schema), propertyNames, enum, const, items, maxItems,
-// anyOf, oneOf, minimum, maximum, minLength, maxLength (in code points), pattern, format (uuid,
-// date-time, uri as an absolute http(s) URL: every "uri" comes from the contracts' HttpUrl) and
+// additionalProperties (false or a schema), propertyNames, enum, const, items, minItems,
+// maxItems, anyOf, oneOf, minimum, maximum, minLength, maxLength (in code points),
+// pattern, format (uuid, date-time, uri as an absolute http(s) URL: every "uri" comes from the contracts' HttpUrl) and
 // the annotations $schema and default. Any other keyword is an error, never skipped, so a contract
 // that starts emitting one fails until it is implemented here (the compat harness uses a full
 // validator library, which the modules' layers may not import). zod refinements are lost in the
@@ -118,7 +118,7 @@ var (
 	annotations = []string{"$schema", "default"}
 	implemented = []string{
 		"type", "properties", "required", "additionalProperties", "propertyNames", "enum", "const",
-		"items", "maxItems", "anyOf", "oneOf", "minimum", "maximum", "minLength",
+		"items", "minItems", "maxItems", "anyOf", "oneOf", "minimum", "maximum", "minLength",
 		"maxLength", "pattern", "format",
 	}
 	formats = []string{"uuid", "date-time", "uri"}
@@ -312,6 +312,9 @@ func checkString(schema map[string]any, x, at string) string {
 
 func checkArray(schema map[string]any, x []any, at string) string {
 	n := float64(len(x))
+	if m, ok := schema["minItems"].(float64); ok && n < m {
+		return fmt.Sprintf("%s: fewer than %v items", at, m)
+	}
 	if m, ok := schema["maxItems"].(float64); ok && n > m {
 		return fmt.Sprintf("%s: more than %v items", at, m)
 	}

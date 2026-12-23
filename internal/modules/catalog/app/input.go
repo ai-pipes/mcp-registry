@@ -33,7 +33,8 @@ const (
 
 // ServerFields are the editable fields of a server as the REST contract and the CLI carry them
 // (the body of PUT /api/servers/:slug). TimeoutMs nil is the contract's default (120000),
-// DailyLimit nil is "no limit": a PUT that omits them resets them.
+// DailyLimit nil is "no limit": a PUT that omits them resets them. NewTools nil keeps what is stored
+// ("show" for a new server), so a client that does not know the field never resets it.
 type ServerFields struct {
 	Name        string
 	Description string
@@ -42,6 +43,7 @@ type ServerFields struct {
 	Access      domain.Access
 	TimeoutMs   *int
 	DailyLimit  *int
+	NewTools    *domain.NewTools
 }
 
 // ServerInput is the body of POST /api/servers without its secret: the fields plus the slug, the
@@ -176,6 +178,9 @@ func normaliseFields(f ServerFields) (ServerFields, []Issue) {
 			issues = append(issues, Issue{Path: "dailyLimit", Message: "must be an integer from 1 to " + strconv.Itoa(maxDailyLimit) + " or null"})
 		}
 		out.DailyLimit = &limit
+	}
+	if f.NewTools != nil && *f.NewTools != domain.ShowNewTools && *f.NewTools != domain.HideNewTools {
+		issues = append(issues, Issue{Path: "newTools", Message: "must be one of show, hide"})
 	}
 	return out, issues
 }

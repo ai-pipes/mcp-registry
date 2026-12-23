@@ -19,20 +19,20 @@ const MsgVectorFallback = "search: vector search failed, text-only fallback"
 // SearchTools is hybrid search: full-text and vector candidates (similarity >= MinSimilarity)
 // fused with RRF; it works on text alone when the embedder is not ready, fails, or the query is
 // too long for it. Nothing matching and nothing above the floor gives no hits. A blank query,
-// limit <= 0 or no servers gives none at once, with no index or embedder call. servers is the
-// set the caller may use; it reaches both candidate queries, so other servers never eat the limit.
+// limit <= 0 or no servers gives none at once, with no index or embedder call. The filter says what
+// the person may use; it reaches both candidate queries, so nothing else ever eats the limit.
 // Both halves run concurrently; a full-text error is returned, a vector error only logged.
-func SearchTools(ctx context.Context, d Deps, query string, limit int, servers []string) ([]domain.ToolHit, error) {
-	q, ok := domain.PrepareQuery(query, limit, servers)
+func SearchTools(ctx context.Context, d Deps, query string, limit int, f domain.ToolFilter) ([]domain.ToolHit, error) {
+	q, ok := domain.PrepareQuery(query, limit, f.Servers)
 	if !ok {
 		return []domain.ToolHit{}, nil // never nil: callers render it as []
 	}
 	fts, vector, err := hybrid(ctx, d, q,
 		func(ctx context.Context) ([]domain.Candidate, error) {
-			return d.Index.FTSCandidates(ctx, q, domain.Candidates, servers)
+			return d.Index.FTSCandidates(ctx, q, domain.Candidates, f)
 		},
 		func(ctx context.Context, embedding []float32) ([]domain.Candidate, error) {
-			return d.Index.VectorCandidates(ctx, embedding, domain.Candidates, d.MinSimilarity, servers)
+			return d.Index.VectorCandidates(ctx, embedding, domain.Candidates, d.MinSimilarity, f)
 		})
 	if err != nil {
 		return nil, err

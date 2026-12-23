@@ -683,9 +683,42 @@ export const strings = {
     noTools: 'No tools. Run a sync.',
   },
   tools: {
-    columns: { name: 'Name', description: 'Description', hidden: 'Hidden' },
+    columns: { name: 'Name', description: 'Description', access: 'Access', hidden: 'Hidden' },
     hiddenAria: (name: string) => `Hidden: ${name}`,
     hiddenSaved: 'Tool visibility updated',
+    search: 'Search the tools',
+    filter: 'Show tools',
+    filters: {
+      all: 'All tools',
+      ruled: 'With their own access',
+      hidden: 'Hidden',
+      readOnly: 'Claimed read-only',
+      destructive: 'Claimed destructive',
+      unhinted: 'Without either claim',
+    },
+    nothingFound: 'Nothing found',
+    selected: (n: number) => `${n} selected`,
+    selectAll: 'Select all found',
+    selectAria: (name: string) => `Select ${name}`,
+    editAccess: 'Access…',
+    hide: 'Hide',
+    show: 'Show',
+    // The upstream says so about its own tool; nothing checks it.
+    claimsReadOnly: 'claims read-only',
+    claimsDestructive: 'claims destructive',
+    people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
+    accessTitle: (n: number) => `Access to ${n} ${plural(n, { one: 'tool', other: 'tools' })}`,
+    accessHint:
+      'Narrows the access of the server: a person needs both. To anyone else these tools do not exist. Administrators may use them all.',
+    accessLegend: 'Who may use them',
+    accessInherit: 'Same as the server',
+    accessMixed:
+      'The tools you picked have different access now. Saving replaces it for all of them.',
+    accessOutside: (groups: string[]) =>
+      `The server is not open to ${groups.join(', ')}. Its access is not widened here: people of ${plural(groups.length, { one: 'this group', other: 'these groups' })} get the tools only if something else opens the server to them.`,
+    accessSaved: 'Tool access updated',
+    newToolsAdvice:
+      'A rule belongs to the name of a tool. If the server renames the tool, the new name has no rule and everyone the server is open to can use it. To prevent that, turn on "Hide new tools" in the settings.',
     flagged: (n: number) =>
       `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
@@ -732,6 +765,10 @@ export const strings = {
     timeoutMs: 'Call timeout, ms',
     dailyLimit: 'Daily call limit per person',
     dailyLimitHint: 'Empty means no limit.',
+    newTools: 'Hide new tools',
+    newToolsHint: 'A tool the server adds later stays hidden until you show it.',
+    newToolsHintCreate:
+      'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     invalidNumber: 'Enter a whole number',
     errorTitle: 'Could not save the server',
     required: 'Required field',

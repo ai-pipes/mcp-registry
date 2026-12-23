@@ -218,6 +218,13 @@
       "minLength": 1,
       "type": "string"
     },
+    "newTools": {
+      "enum": [
+        "show",
+        "hide"
+      ],
+      "type": "string"
+    },
     "timeoutMs": {
       "default": 120000,
       "maximum": 600000,

@@ -33,6 +33,7 @@ export {
   AccessInput,
   AuthInput,
   CreateServerRequest,
+  NewTools,
   OAuthConfig,
   ServerInput,
   ServerList,
@@ -50,6 +51,8 @@ export {
   CatalogServer,
   CatalogTool,
   SetHiddenRequest,
+  SetToolsAccessRequest,
+  SetToolsHiddenRequest,
   ToolAnnotations,
 } from './tools.ts';
 export {

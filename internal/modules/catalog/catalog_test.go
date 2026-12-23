@@ -50,6 +50,8 @@ func (tools) ListByServer(context.Context, string) ([]*domain.Tool, error) {
 	return []*domain.Tool{}, nil
 }
 
+func (tools) ListRules(context.Context) ([]app.ToolRule, error) { return []app.ToolRule{}, nil }
+
 func state(slug string, status domain.ServerStatus, sealed []byte) domain.ServerState {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	return domain.ServerState{
