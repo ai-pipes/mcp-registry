@@ -293,12 +293,14 @@ code-runner-image:
 	if [ "$$user" != 1000:1000 ]; then echo "code-runner-image: the image runs as '$$user', not 1000:1000"; exit 1; fi
 	@id="$$(docker create $(CODE_RUNNER_IMAGE))" || { echo "code-runner-image: cannot create a container of the image"; exit 1; }; \
 	files="$$(docker export "$$id" | tar -t)"; status=$$?; \
-	docker cp "$$id":/app - | grep -aqE -- '--probe|CODE_RUNNER_TEST_|bench-run'; probes=$$?; \
+	probes="$$({ docker cp "$$id":/app - || echo code-runner-image-cp-failed; } \
+		| grep -aoE -- '--probe|CODE_RUNNER_TEST_|bench-run|code-runner-image-cp-failed' | sort -u)"; \
 	docker rm "$$id" >/dev/null; \
 	if [ $$status -ne 0 ] || [ -z "$$files" ]; then echo "code-runner-image: cannot list the image's files"; exit 1; fi; \
 	if echo "$$files" | grep -Eq '(^|/)(apt|apt-get|apt-cache|apt-config|apt-mark|dpkg|dpkg-deb|dpkg-query|sh|bash|dash|ash|busybox|node|npm|npx|corepack|yarn|yarnpkg|pnpm)$$'; then \
 		echo "code-runner-image: the image holds a package manager or a shell"; exit 1; fi; \
-	if [ $$probes -eq 0 ]; then echo "code-runner-image: its binaries were built with feature probes"; exit 1; fi
+	case "$$probes" in *code-runner-image-cp-failed*) echo "code-runner-image: cannot copy /app out of the image"; exit 1 ;; esac; \
+	if [ -n "$$probes" ]; then echo "code-runner-image: its binaries were built with feature probes"; exit 1; fi
 	@docker run --rm $(CODE_RUNNER_IMAGE) licence-keys | cmp -s - ee/code-runner/licence-keys.json \
 		|| { echo "code-runner-image: its licence keys are not ee/code-runner/licence-keys.json"; exit 1; }
 	@id="$$(docker run -d --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534 \

@@ -18,8 +18,14 @@ const rustNotices = "third_party/tokenizers/NOTICES"
 var rustTargets = []string{"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}
 
 // rustExtra names licence files below a crate's root that the crate redistributes: onig_sys
-// compiles the bundled Oniguruma C library into the archive.
-var rustExtra = map[string][]string{"onig_sys": {"oniguruma/COPYING"}}
+// compiles the bundled Oniguruma C library into the archive; Monty embeds selected CPython modules
+// (the PSF licence and Monty's notice of its changes) and monty-typeshed the typeshed stubs
+// (Apache-2.0).
+var rustExtra = map[string][]string{
+	"onig_sys":       {"oniguruma/COPYING"},
+	"monty":          {"stdlib/LICENSE", "stdlib/NOTICE"},
+	"monty-typeshed": {"vendor/typeshed/LICENSE"},
+}
 
 type crate struct {
 	Name, Version, License, Dir string
@@ -187,7 +193,14 @@ func crateSections(b *bytes.Buffer, crates []crate, checkout string) error {
 		if err != nil {
 			return err
 		}
-		files = append(files, rustExtra[c.Name]...)
+		// The extra files lie below the crate's own root, wherever its licence was found.
+		for _, extra := range rustExtra[c.Name] {
+			rel, err := filepath.Rel(dir, filepath.Join(c.Dir, filepath.FromSlash(extra)))
+			if err != nil {
+				return err
+			}
+			files = append(files, filepath.ToSlash(rel))
+		}
 		if err := section(b, seen, c.Name+" "+c.Version+" - "+c.License, dir, files); err != nil {
 			return err
 		}

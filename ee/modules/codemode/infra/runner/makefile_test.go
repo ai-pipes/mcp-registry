@@ -26,7 +26,7 @@ case "$1" in
   image) echo "$FAKE_USER" ;;
   create) echo fake-container ;;
   export) tar -cf - -C "$FAKE_ROOT" . ;;
-  cp) tar -cf - -C "$FAKE_ROOT" app ;;
+  cp) [ -n "$FAKE_CP_FAILS" ] && { echo "Error: no such container" >&2; exit 1; }; tar -cf - -C "$FAKE_ROOT" app ;;
   run)
     case "$*" in
       *licence-keys*) cat "$FAKE_KEYS" ;;
@@ -47,16 +47,18 @@ func TestMakeCodeRunnerImageRefuses(t *testing.T) {
 	}
 	testKeys := strings.TrimSuffix(keys, ".json") + ".test.json"
 	for _, c := range []struct {
-		name  string
-		user  string
-		files map[string]string
-		keys  string
-		want  string
+		name    string
+		user    string
+		files   map[string]string
+		keys    string
+		cpFails bool
+		want    string
 	}{
 		{name: "another user", user: "0:0", want: "code-runner-image: the image runs as '0:0', not 1000:1000"},
 		{name: "a shell", files: map[string]string{"bin/sh": "#!"}, want: "code-runner-image: the image holds a package manager or a shell"},
 		{name: "dpkg", files: map[string]string{"usr/bin/dpkg": "x"}, want: "code-runner-image: the image holds a package manager or a shell"},
 		{name: "probes", files: map[string]string{"app/code-runner-run": "x--probe\x00"}, want: "code-runner-image: its binaries were built with feature probes"},
+		{name: "no copy of /app", cpFails: true, want: "code-runner-image: cannot copy /app out of the image"},
 		{name: "test keys", keys: testKeys, want: "code-runner-image: its licence keys are not ee/code-runner/licence-keys.json"},
 		{name: "no container", want: "code-runner-image: the container did not start"},
 	} {
@@ -83,6 +85,9 @@ func TestMakeCodeRunnerImageRefuses(t *testing.T) {
 			cmd.Dir = makeRoot
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"DOCKER_LOG="+log, "FAKE_USER="+user, "FAKE_ROOT="+root, "FAKE_KEYS="+keyFile)
+			if c.cpFails {
+				cmd.Env = append(cmd.Env, "FAKE_CP_FAILS=1")
+			}
 			out, err := cmd.CombinedOutput()
 			if err == nil {
 				t.Fatalf("make passed:\n%s", out)

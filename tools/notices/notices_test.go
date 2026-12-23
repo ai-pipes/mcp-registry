@@ -248,7 +248,8 @@ func TestLockHashSeesATransitiveChange(t *testing.T) {
 // The code runner's notices were made from its Cargo.lock as committed (a changed lockfile fails
 // here until `make code-runner-notices`), and every crate they list is one of its packages from
 // crates.io or Monty's git repository, at that version: Monty's own crates among them, never the
-// workspace's. No network: the lockfile is read as text.
+// workspace's. No network: the lockfile is read as text. It cannot see a crate left out of the
+// file; the recorded hash makes every change of Cargo.lock regenerate it.
 func TestCodeRunnerNoticesMatchTheCargoLock(t *testing.T) {
 	text := read(t, codeRunnerCargo)
 	recorded := cargoInputsRe.FindStringSubmatch(text)
@@ -285,6 +286,32 @@ func TestCodeRunnerNoticesMatchTheCargoLock(t *testing.T) {
 	for _, must := range []string{monty, "colored 3.1.1"} {
 		if !slices.ContainsFunc(listed, func(c component) bool { return c.Name == must }) {
 			t.Errorf("%s does not list %q", codeRunnerCargo, must)
+		}
+	}
+}
+
+// The code Monty compiles in from other projects ships with their licences: the CPython modules it
+// embeds (the PSF licence and Monty's notice of its changes, in the monty section) and the typeshed
+// stubs of monty-typeshed (Apache-2.0).
+func TestCodeRunnerNoticesCarryMontysEmbeddedLicences(t *testing.T) {
+	text := read(t, codeRunnerCargo)
+	for _, c := range []struct{ crate, file, must string }{
+		{"monty ", "stdlib/LICENSE", "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2"},
+		{"monty ", "stdlib/NOTICE", "selected modules from CPython"},
+		{"monty-typeshed ", "vendor/typeshed/LICENSE", `The "typeshed" project is licensed under the terms of the Apache license`},
+	} {
+		start := strings.Index(text, rule+c.crate)
+		if start < 0 {
+			t.Fatalf("%s has no section %q", codeRunnerCargo, c.crate)
+		}
+		end := strings.Index(text[start+len(rule):], rule)
+		sec := text[start:]
+		if end >= 0 {
+			sec = text[start : start+len(rule)+end]
+		}
+		at := strings.Index(sec, thin+c.file+":\n")
+		if at < 0 || !strings.Contains(sec[at:], c.must) {
+			t.Errorf("the %ssection of %s lacks %s with %q", c.crate, codeRunnerCargo, c.file, c.must)
 		}
 	}
 }
