@@ -614,6 +614,7 @@ func TestInvalidStep(t *testing.T) {
 		"not JSON":            `{"type":`,
 		"trailing data":       doneStep + ` {}`,
 		"too large":           `{"type":"done","result":"` + strings.Repeat("a", maxStepBytes) + `"}`,
+		"long function name":  `{"type":"call","seq":1,"function":"` + strings.Repeat("f", 129) + `","arguments":{},"line":1}`,
 	}
 	for name, answer := range answers {
 		t.Run(name, func(t *testing.T) {
@@ -628,6 +629,24 @@ func TestInvalidStep(t *testing.T) {
 			}
 			waitDeleted(t, s, m.RunID)
 		})
+	}
+}
+
+// A called name of 128 bytes, the protocol's longest, is a step like any other.
+func TestLongestFunctionName(t *testing.T) {
+	name := strings.Repeat("f", 128)
+	s := newStub(0, 2)
+	s.set(func(s *stub) {
+		s.step = `{"type":"call","seq":1,"function":"` + name + `","arguments":{},"line":1}`
+	})
+	f, r, _ := runners(t, s)
+	c := newClient(t, Config{URLs: []string{"http://runners:8080"}, Resolver: r, HTTP: f.client()})
+	_, step, err := c.Start(context.Background(), newRun())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Function != name {
+		t.Fatalf("function %q", step.Function)
 	}
 }
 

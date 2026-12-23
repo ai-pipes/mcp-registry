@@ -325,7 +325,7 @@ const checkStep: Check = union('type', {
   call: anObject({
     type: literal('call'),
     seq: anInteger({ minimum: 1, maximum: 1000 }),
-    function: aString({ pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }),
+    function: aString({ maxLength: 128, pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }),
     arguments: aRecord(checkJSONValue),
     line: anInteger({ minimum: 1 }),
   }),

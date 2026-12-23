@@ -101,7 +101,11 @@ const protocolSchema = `{
           "properties": {
             "type": { "const": "call" },
             "seq": { "type": "integer", "minimum": 1, "maximum": 1000 },
-            "function": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "function": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
             "arguments": {
               "type": "object",
               "additionalProperties": { "$ref": "#/$defs/JSONValue" }

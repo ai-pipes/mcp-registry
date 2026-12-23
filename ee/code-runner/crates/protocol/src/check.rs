@@ -25,6 +25,8 @@ pub const MAX_MESSAGE: usize = 2000;
 pub const RUN_ID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 /// A function name: an identifier.
 pub const FUNCTION_PATTERN: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
+/// The longest function name a call step may name, in bytes (the name is ASCII).
+pub const MAX_CALLED_NAME: usize = 128;
 
 /// The largest integer a double holds exactly with its neighbours: `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -501,8 +503,13 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
                     Ok(())
                 }
                 "function" => {
-                    let what = format!("a string matching {FUNCTION_PATTERN}");
-                    string(tree, v, here, &what, is_function_name).map(drop)
+                    let what = format!(
+                        "a string of at most {MAX_CALLED_NAME} characters matching {FUNCTION_PATTERN}"
+                    );
+                    string(tree, v, here, &what, |s| {
+                        s.len() <= MAX_CALLED_NAME && is_function_name(s)
+                    })
+                    .map(drop)
                 }
                 "arguments" => match tree.node(v) {
                     Node::Object(entries) => entries
@@ -568,8 +575,8 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FUNCTION_PATTERN, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, MAX_TIME_MS, RUN_ID_PATTERN,
-        StepKind, parse_resume, parse_start, parse_step,
+        FUNCTION_PATTERN, MAX_CALLED_NAME, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, MAX_TIME_MS,
+        RUN_ID_PATTERN, StepKind, parse_resume, parse_start, parse_step,
     };
     use crate::{FailKind, Outcome};
 
@@ -1047,6 +1054,27 @@ mod tests {
             )),
             Err("/result: expected a JSON value".to_owned())
         );
+        // A called name is bounded: 128 bytes pass, 129 do not.
+        let call = |name: &str| {
+            format!(r#"{{"type":"call","seq":1,"function":"{name}","arguments":{{}},"line":1}}"#)
+        };
+        assert_eq!(
+            parse_step(&call(&"f".repeat(MAX_CALLED_NAME))),
+            Ok(StepKind::Call { seq: 1 })
+        );
+        for bad in [
+            "f".repeat(MAX_CALLED_NAME + 1),
+            "1f".to_owned(),
+            "f-g".to_owned(),
+        ] {
+            assert_eq!(
+                parse_step(&call(&bad)),
+                Err(format!(
+                    "/function: expected a string of at most 128 characters matching {FUNCTION_PATTERN}"
+                )),
+                "{bad}"
+            );
+        }
         for (step, want) in [
             (r#"{"type":"call"}"#, "/seq: missing"),
             (
@@ -1101,6 +1129,9 @@ mod tests {
         assert_eq!(limits["idleMs"]["maximum"], MAX_TIME_MS);
         assert_eq!(limits["memoryBytes"].get("maximum"), None);
         assert_eq!(limits["resultBytes"].get("maximum"), None);
+        let call = &defs["Step"]["oneOf"][0]["properties"]["function"];
+        assert_eq!(call["maxLength"], MAX_CALLED_NAME);
+        assert_eq!(call["pattern"], FUNCTION_PATTERN);
         let resume = &defs["Resume"]["properties"];
         assert_eq!(resume["seq"]["maximum"], MAX_SEQ);
         assert_eq!(
