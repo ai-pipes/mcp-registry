@@ -21,4 +21,4 @@ Never print or log an `sk_` token, an `ll_` sign-in link or `SECRETS_KEY` beyond
 
 ## Changing the code
 
-See [CLAUDE.md](./CLAUDE.md): the single source of rules for all agents and contributors (layers, import rules, domain vocabulary, design decisions, how to add a use case, the compatibility suite; `make go-verify` and `pnpm verify` before finishing).
+See [CLAUDE.md](./CLAUDE.md): the rules for all agents and contributors (layers, import rules, design decisions, how to add a use case; `make go-verify`, `pnpm verify` and `pnpm test:e2e` before finishing). Its table points to the `CLAUDE.md` of each area, with vocabulary, invariants and accepted risks: read the one for the area before changing it, since not every agent loads nested files by itself.

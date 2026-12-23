@@ -79,7 +79,7 @@ export interface CodeEditorProps {
 }
 
 /**
- * CodeMirror 6, mounted inside an open shadow root (CLAUDE.md "Web UI": the CSP forbids `<style>`):
+ * CodeMirror 6, mounted inside an open shadow root (apps/web/CLAUDE.md "CSP": the CSP forbids `<style>`):
  * there CodeMirror injects its styles as constructable stylesheets (`adoptedStyleSheets`), not
  * `<style>` elements in the document. (An older jsdom had no `adoptedStyleSheets`: style-mod fell
  * back to a `<style>` inside the shadow root, still outside the document.)

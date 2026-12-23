@@ -116,7 +116,7 @@ func TestConfigRefused(t *testing.T) {
 
 		// --- NAME and NAME_FILE ---
 		// FINDING: the message names SECRETS_KEY_FILE and both variables in its text, but not the path
-		// (CLAUDE.md: "errors name the variable and the path").
+		// (internal/platform/CLAUDE.md, "Keys": the error names the variable and the path).
 		{
 			name: "SECRETS_KEY together with SECRETS_KEY_FILE", env: cfgEnv("SECRETS_KEY_FILE", "/tmp/ZZ-both-key"),
 			vars: []string{"SECRETS_KEY_FILE"}, values: []string{key},

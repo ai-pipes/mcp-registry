@@ -1,4 +1,4 @@
-// The served UI under the served, strict CSP (see CLAUDE.md, Web UI): no violations in a real browser, and
+// The served UI under the served, strict CSP (see apps/web/CLAUDE.md, CSP): no violations in a real browser, and
 // no <style> element at all (a dependency that starts inserting one fails here). Toasts are
 // covered by Toaster.test.tsx.
 import { expect, test, type Page } from '@playwright/test';
