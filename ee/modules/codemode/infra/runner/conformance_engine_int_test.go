@@ -267,6 +267,8 @@ func conformNumbers(t *testing.T, c *conformance) {
 			{"1e16", "10000000000000000"},
 			{"2**60", "1152921504606846976"},
 			{"-(2**70)", "-1180591620717411303424"},
+			// Past a double's range: the digits, as Python writes them (up to its 4300).
+			{"10**400", "1" + strings.Repeat("0", 400)},
 			{"(1, 2)", "[1,2]"},
 		} {
 			t.Run(n.script, func(t *testing.T) {

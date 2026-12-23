@@ -361,9 +361,22 @@ fn message(tree: &Tree<'_>, i: usize, at: &str) -> Result<String, Issue> {
     string(tree, i, at, &what, |s| s.chars().count() <= MAX_MESSAGE)
 }
 
-/// Any JSON value with finite numbers.
+/// The most digits of an integer the engine writes (Python's limit of `int` to `str`).
+const MAX_DIGITS: usize = 4300;
+
+/// Any JSON value with finite numbers (an answer: `1e400` and its 401 digits are refused).
 fn json_value(tree: &Tree<'_>, i: usize, at: &str) -> Result<(), Issue> {
-    if tree.finite(i) {
+    finite_value(tree, i, at, 0)
+}
+
+/// A value the engine wrote: finite numbers, or integers of up to `MAX_DIGITS` digits, which the
+/// engine writes exactly however far past a double's range they are.
+fn engine_value(tree: &Tree<'_>, i: usize, at: &str) -> Result<(), Issue> {
+    finite_value(tree, i, at, MAX_DIGITS)
+}
+
+fn finite_value(tree: &Tree<'_>, i: usize, at: &str, integers: usize) -> Result<(), Issue> {
+    if tree.finite(i, integers) {
         Ok(())
     } else {
         Err(Issue::expected(at, "a JSON value"))
@@ -494,7 +507,7 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
                 "arguments" => match tree.node(v) {
                     Node::Object(entries) => entries
                         .iter()
-                        .try_for_each(|(k, a)| json_value(tree, *a, &pointer(here, k))),
+                        .try_for_each(|(k, a)| engine_value(tree, *a, &pointer(here, k))),
                     _ => Err(Issue::expected(here, "an object")),
                 },
                 _ => integer(tree, v, here, 1.0, MAX_SAFE_INTEGER, "an integer >= 1").map(drop),
@@ -509,7 +522,7 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
                 &[("type", true), ("result", true)],
                 |name, v, here| match name {
                     "type" => literal_type(v, here, "done"),
-                    _ => json_value(tree, v, here),
+                    _ => engine_value(tree, v, here),
                 },
             )?;
             Ok(StepKind::Done)
@@ -924,6 +937,16 @@ mod tests {
                 "{body}"
             );
         }
+        // An answer keeps the rule of numbers JavaScript reads: an integer past a double is refused
+        // (the engine's own steps may hold one, see steps_are_checked_as_the_schema_says).
+        let big = format!(
+            r#"{{"seq":1,"outcome":{{"ok":true,"value":1{}}}}}"#,
+            "0".repeat(400)
+        );
+        assert_eq!(
+            resume_issue(&big),
+            "invalid message: /outcome/value: expected a JSON value"
+        );
     }
 
     #[test]
@@ -1003,6 +1026,27 @@ mod tests {
         ] {
             assert_eq!(parse_step(step), Ok(kind), "{step}");
         }
+        // The engine writes integers of up to 4300 digits exactly, past a double's range too.
+        let big = format!("-{}", "9".repeat(4300));
+        for step in [
+            format!(r#"{{"type":"done","result":{big}}}"#),
+            format!(
+                r#"{{"type":"done","result":[1,{{"a":1{}}}]}}"#,
+                "0".repeat(4299)
+            ),
+            format!(
+                r#"{{"type":"call","seq":1,"function":"f","arguments":{{"a":{big}}},"line":1}}"#
+            ),
+        ] {
+            assert!(parse_step(&step).is_ok(), "{step:.60}");
+        }
+        assert_eq!(
+            parse_step(&format!(
+                r#"{{"type":"done","result":1{}}}"#,
+                "0".repeat(4300)
+            )),
+            Err("/result: expected a JSON value".to_owned())
+        );
         for (step, want) in [
             (r#"{"type":"call"}"#, "/seq: missing"),
             (
@@ -1020,6 +1064,10 @@ mod tests {
             (r#"{"type":"done"}"#, "/result: missing"),
             (
                 r#"{"type":"done","result":1e999}"#,
+                "/result: expected a JSON value",
+            ),
+            (
+                r#"{"type":"done","result":1.5e400}"#,
                 "/result: expected a JSON value",
             ),
             (

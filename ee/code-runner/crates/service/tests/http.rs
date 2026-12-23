@@ -339,6 +339,35 @@ async fn integers_past_2_53_keep_their_digits_both_ways() {
     r.stop().await;
 }
 
+// The engine writes integers of up to 4300 digits exactly, past a double's range too: as a result
+// and as a call's argument they pass the runner's check of the step.
+#[tokio::test]
+async fn integers_past_doubles_from_the_engine_keep_their_digits() {
+    let r = runner().await;
+    let (m, _) = start("result = [10**4299, -(10**4300 - 1)]");
+    let a = r.post(&m).await;
+    assert_eq!(a.status, 200, "{}", a.text);
+    assert_eq!(
+        a.text,
+        format!(
+            r#"{{"type":"done","result":[1{},-{}]}}"#,
+            "0".repeat(4299),
+            "9".repeat(4300)
+        )
+    );
+    let (m, _) = start("result = f(n=10**400)");
+    let a = r.post(&m).await;
+    assert_eq!(a.status, 200, "{}", a.text);
+    assert_eq!(
+        a.text,
+        format!(
+            r#"{{"type":"call","seq":1,"function":"f","arguments":{{"n":1{}}},"line":1}}"#,
+            "0".repeat(400)
+        )
+    );
+    r.stop().await;
+}
+
 // serde_json's own marker keys are ordinary keys of a tool answer and of a result.
 #[tokio::test]
 async fn serde_marker_keys_are_ordinary_keys() {

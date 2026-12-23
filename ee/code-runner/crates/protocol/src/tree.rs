@@ -74,17 +74,28 @@ impl<'a> Tree<'a> {
     }
 
     /// Whether every number under node `i` is finite, as `JSON.stringify` could write it back.
-    pub(crate) fn finite(&self, i: usize) -> bool {
+    /// With `integers`, an integer literal (no fraction, no exponent) of at most `integers` digits
+    /// counts as finite too, however far past a double's range it is.
+    pub(crate) fn finite(&self, i: usize, integers: usize) -> bool {
         let mut stack = vec![i];
         while let Some(i) = stack.pop() {
             match &self.nodes[i] {
-                Node::Number(x) if !x.is_finite() => return false,
+                Node::Number(x) if !x.is_finite() && !self.integer_literal(i, integers) => {
+                    return false;
+                }
                 Node::Array(items) => stack.extend(items),
                 Node::Object(entries) => stack.extend(entries.iter().map(|(_, v)| *v)),
                 _ => {}
             }
         }
         true
+    }
+
+    /// Whether number node `i` is written as an integer of at most `digits` digits.
+    fn integer_literal(&self, i: usize, digits: usize) -> bool {
+        let text = self.source(i);
+        let text = text.strip_prefix('-').unwrap_or(text);
+        text.len() <= digits && text.bytes().all(|b| b.is_ascii_digit())
     }
 }
 
@@ -426,7 +437,7 @@ mod tests {
         let t = Tree::parse(r#"{"a": [1, 2] , "b":1.0,"a" : {"x":1e400}}"#).expect("JSON");
         let a = t.get(t.root(), "a").expect("a");
         assert_eq!(t.source(a), r#"{"x":1e400}"#);
-        assert!(!t.finite(a));
+        assert!(!t.finite(a, 0));
         let b = t.get(t.root(), "b").expect("b");
         assert!(matches!(t.node(b), Node::Number(x) if *x == 1.0));
         match t.node(t.root()) {
@@ -439,11 +450,34 @@ mod tests {
     }
 
     #[test]
+    fn integer_literals_past_a_double_may_count_as_finite() {
+        let big = format!("1{}", "0".repeat(400));
+        for (text, integers, finite) in [
+            (big.clone(), 0, false),
+            (big.clone(), 401, true),
+            (big.clone(), 400, false),
+            (format!("-{big}"), 401, true),
+            (format!("[{big}]"), 401, true),
+            (format!("{big}.0"), 4300, false),
+            ("1e400".to_owned(), 4300, false),
+            ("-1E+400".to_owned(), 4300, false),
+            ("1.5".to_owned(), 0, true),
+        ] {
+            let t = Tree::parse(&text).expect("JSON");
+            assert_eq!(
+                t.finite(t.root(), integers),
+                finite,
+                "{integers} {text:.20}"
+            );
+        }
+    }
+
+    #[test]
     fn reads_any_depth() {
         let n = 100_000;
         let text = format!("{}{}", "[".repeat(n), "]".repeat(n));
         let t = Tree::parse(&text).expect("JSON");
-        assert!(t.finite(t.root()));
+        assert!(t.finite(t.root(), 0));
         assert_eq!(t.source(t.root()).len(), 2 * n);
     }
 }
