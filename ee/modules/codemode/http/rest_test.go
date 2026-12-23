@@ -67,13 +67,14 @@ func decodeError(t *testing.T, w *httptest.ResponseRecorder) errorBody {
 	return e
 }
 
-func TestRoutesAreTheSixOfDesign11(t *testing.T) {
+func TestRoutesAreTheEightOfDesign11(t *testing.T) {
 	var got []string
 	for _, r := range Routes(newFixture().d) {
 		got = append(got, r.Method+" "+r.Path)
 	}
 	want := "GET /api/codemode/tools,PUT /api/codemode/contracts/{server},GET /api/codemode/stubs," +
-		"PUT /api/codemode/tools/{server}/{tool},DELETE /api/codemode/tools/{server}/{tool},GET /api/codemode/runs"
+		"PUT /api/codemode/tools/{server}/{tool},DELETE /api/codemode/tools/{server}/{tool},GET /api/codemode/runs," +
+		"GET /api/codemode/settings,PUT /api/codemode/settings"
 	if strings.Join(got, ",") != want {
 		t.Errorf("routes %v", got)
 	}
@@ -88,6 +89,8 @@ func TestAMemberIsForbiddenEverywhere(t *testing.T) {
 		{http.MethodPut, "/api/codemode/tools/git/get_repo", `{"contractSha256":"a","inputSchemaSha256":"b"}`},
 		{http.MethodDelete, "/api/codemode/tools/git/get_repo", ""},
 		{http.MethodGet, "/api/codemode/runs", ""},
+		{http.MethodGet, "/api/codemode/settings", ""},
+		{http.MethodPut, "/api/codemode/settings", validLimitsBody},
 	} {
 		w := serve(t, f.d, member, c.method, c.target, c.body)
 		if w.Code != http.StatusForbidden || decodeError(t, w).Error.Kind != "forbidden" {
@@ -393,5 +396,105 @@ func TestBodyOverTheLimitIs413(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/codemode/contracts/git", io.NopCloser(strings.NewReader(getRepoPack(t)))))
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+// validLimitsBody is a PUT of the default limits with a cap of 3 and 50 calls.
+const validLimitsBody = `{"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
+	`"maxCalls":50,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":3}}`
+
+const (
+	defaultLimitsJSON = `{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,` +
+		`"maxCalls":1000,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}`
+	boundsJSON = `{"scriptBytes":{"min":1024,"max":262144},"runTimeoutMs":{"min":10000,"max":600000},` +
+		`"cpuMs":{"min":1000,"max":60000},"memoryBytes":{"min":16777216,"max":268435456},"maxCalls":{"min":1,"max":10000},` +
+		`"resultBytes":{"min":1000,"max":100000},"answerBytes":{"min":65536,"max":2097152},"runsPerPerson":{"min":1,"max":100}}`
+)
+
+func TestGetSettingsShape(t *testing.T) {
+	f := newFixture()
+	w := serve(t, f.d, admin, http.MethodGet, "/api/codemode/settings", "")
+	want := `{"limits":` + defaultLimitsJSON + `,"defaults":` + defaultLimitsJSON + `,"bounds":` + boundsJSON + `}`
+	if w.Code != http.StatusOK || w.Body.String() != want {
+		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
+	}
+}
+
+func TestPutSettingsStoresAndAudits(t *testing.T) {
+	f := newFixture()
+	w := serve(t, f.d, admin, http.MethodPut, "/api/codemode/settings", validLimitsBody)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var got struct {
+		Limits   map[string]any `json:"limits"`
+		Defaults map[string]any `json:"defaults"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Limits["maxCalls"] != float64(50) ||
+		got.Limits["runsPerPerson"] != float64(3) || got.Defaults["maxCalls"] != float64(1000) {
+		t.Fatalf("body %s (%v)", w.Body, err)
+	}
+	if f.settings.stored == nil || f.settings.stored.MaxCalls != 50 || *f.settings.stored.RunsPerPerson != 3 {
+		t.Fatalf("stored %+v", f.settings.stored)
+	}
+	if len(f.settings.audit) != 1 || f.settings.audit[0].Action != "codemode.limits_update" {
+		t.Fatalf("audit %+v", f.settings.audit)
+	}
+	// The cap off again: null.
+	off := strings.Replace(validLimitsBody, `"runsPerPerson":3`, `"runsPerPerson":null`, 1)
+	if w := serve(t, f.d, admin, http.MethodPut, "/api/codemode/settings", off); w.Code != http.StatusOK || f.settings.stored.RunsPerPerson != nil {
+		t.Fatalf("off: %d %s", w.Code, w.Body)
+	}
+}
+
+// fieldErrors is the 400 of refused limits.
+type fieldErrors struct {
+	Error struct {
+		Kind    string `json:"code"`
+		Message string `json:"message"`
+		Fields  []struct {
+			Field  string `json:"field"`
+			Reason string `json:"reason"`
+		} `json:"fields"`
+	} `json:"error"`
+}
+
+func TestPutSettingsRefusesEveryBadField(t *testing.T) {
+	for name, c := range map[string]struct {
+		body   string
+		fields string
+	}{
+		"out of bounds": {
+			`{"limits":{"scriptBytes":1,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":0,` +
+				`"resultBytes":24000,"answerBytes":2097153,"runsPerPerson":101}}`,
+			"scriptBytes,maxCalls,answerBytes,runsPerPerson",
+		},
+		"missing, wrong type, unknown": {
+			`{"limits":{"scriptBytes":"big","runTimeoutMs":1.5,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":5,` +
+				`"resultBytes":24000,"answerBytes":2097152,"extra":1}}`,
+			"scriptBytes,runTimeoutMs,runsPerPerson,extra",
+		},
+		"no limits": {`{}`, "limits"},
+	} {
+		f := newFixture()
+		w := serve(t, f.d, admin, http.MethodPut, "/api/codemode/settings", c.body)
+		var e fieldErrors
+		if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || w.Code != http.StatusBadRequest || e.Error.Kind != "invalid_limits" {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+			continue
+		}
+		var got []string
+		for _, fe := range e.Error.Fields {
+			if fe.Reason == "" {
+				t.Errorf("%s: %s has no reason", name, fe.Field)
+			}
+			got = append(got, fe.Field)
+		}
+		if strings.Join(got, ",") != c.fields {
+			t.Errorf("%s: fields %v, want %s", name, got, c.fields)
+		}
+		if f.settings.stored != nil || len(f.settings.audit) != 0 {
+			t.Errorf("%s: refused limits were stored", name)
+		}
 	}
 }

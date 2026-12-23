@@ -52,6 +52,8 @@ func routes(d app.Deps, principal func(*http.Request) (identity.Principal, bool)
 		{Method: http.MethodPut, Path: toolPath, Handler: h.as(h.enable)},
 		{Method: http.MethodDelete, Path: toolPath, Handler: h.as(h.disable)},
 		{Method: http.MethodGet, Path: runsPath, Handler: h.as(h.listRuns)},
+		{Method: http.MethodGet, Path: settingsPath, Handler: h.as(h.getSettings)},
+		{Method: http.MethodPut, Path: settingsPath, Handler: h.as(h.putSettings)},
 	}
 }
 

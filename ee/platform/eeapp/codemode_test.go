@@ -208,7 +208,7 @@ func TestCodeModeWithoutTheFeature(t *testing.T) {
 	}
 }
 
-// With the feature: describe_functions and execute_code on /mcp, the six admin routes under
+// With the feature: describe_functions and execute_code on /mcp, the eight admin routes under
 // /api/codemode behind the session, admin and licence guards, the daily retention job, and one
 // closer, safe before the runner client was made. Nothing is opened while building.
 func TestCodeModeWithTheFeature(t *testing.T) {
@@ -237,7 +237,7 @@ func TestCodeModeWithTheFeature(t *testing.T) {
 		t.Errorf("records after listing: %s", got)
 	}
 	logs.Reset()
-	if len(m.Routes) != 6 || len(m.Prefixes) != 1 || m.Prefixes[0].Path != "/api/codemode" || len(m.Prefixes[0].Middleware) != 3 {
+	if len(m.Routes) != 8 || len(m.Prefixes) != 1 || m.Prefixes[0].Path != "/api/codemode" || len(m.Prefixes[0].Middleware) != 3 {
 		t.Errorf("routes %d prefixes %+v", len(m.Routes), m.Prefixes)
 	}
 	for _, r := range m.Routes {

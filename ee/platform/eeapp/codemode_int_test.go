@@ -164,6 +164,17 @@ func (c *cmStack) api(method, path, body string) (int, string) {
 	return code, out
 }
 
+// setLimits replaces the limits through PUT /api/codemode/settings: the defaults with maxCalls and
+// runsPerPerson (a JSON value, "null" for off).
+func (c *cmStack) setLimits(maxCalls int, runsPerPerson string) {
+	c.t.Helper()
+	body := `{"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,"memoryBytes":67108864,"maxCalls":` +
+		strconv.Itoa(maxCalls) + `,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":` + runsPerPerson + `}}`
+	if code, out := c.api(http.MethodPut, "/api/codemode/settings", body); code != http.StatusOK {
+		c.t.Fatalf("PUT settings: %d %s", code, out)
+	}
+}
+
 // toolState is a tool of GET /api/codemode/tools.
 type toolState struct {
 	Tool           string  `json:"tool"`
@@ -509,6 +520,9 @@ func TestCodeModeErrorKinds(t *testing.T) {
 		}
 	})
 	t.Run("calls", func(t *testing.T) {
+		// The administrator's maxCalls, applied at once on this replica.
+		c.setLimits(200, "null")
+		defer c.setLimits(1000, "null")
 		check(t, "for i in range(201):\n    fake_get_item(id=i)\nresult = 1\n", "limit/calls", 200)
 	})
 	t.Run("answer_size", func(t *testing.T) {
@@ -521,6 +535,9 @@ func TestCodeModeErrorKinds(t *testing.T) {
 	t.Run("result_size", func(t *testing.T) { check(t, `result = "x" * 30000`, "limit/result_size", 0) })
 	t.Run("cpu_time", func(t *testing.T) { check(t, "while True:\n    pass\n", "limit/cpu_time", 0) })
 	t.Run("runs_in_progress", func(t *testing.T) {
+		// The cap is off by default; the administrator sets 2.
+		c.setLimits(1000, "2")
+		defer c.setLimits(1000, "null")
 		before := c.up.calls()
 		release := c.up.hold()
 		defer release()
@@ -701,6 +718,43 @@ func TestCodeModeShutdownDeletesOpenRuns(t *testing.T) {
 	// The server answers the agent before it stops: the gateway is shutting down.
 	if a := <-done; a.err != nil || a.got.kind() != "unavailable" || a.got.Error.Message != "The gateway is shutting down. Try again." {
 		t.Fatalf("the agent's answer: %+v %v", a.got, a.err)
+	}
+}
+
+// The settings round-trip through the real stack: no row is the defaults, a PUT is stored, audited
+// and read back, a bad PUT is a 400 naming every field and stores nothing.
+func TestCodeModeSettingsAPI(t *testing.T) {
+	c := newCodeModeFixture(t, cmOptions{bare: true})
+	code, body := c.api(http.MethodGet, "/api/codemode/settings", "")
+	if code != http.StatusOK || !strings.Contains(body, `"limits":{"scriptBytes":65536,"runTimeoutMs":120000,"cpuMs":10000,`+
+		`"memoryBytes":67108864,"maxCalls":1000,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}`) {
+		t.Fatalf("GET: %d %s", code, body)
+	}
+	c.setLimits(50, "3")
+	if code, body := c.api(http.MethodGet, "/api/codemode/settings", ""); code != http.StatusOK ||
+		!strings.Contains(body, `"maxCalls":50,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":3}`) {
+		t.Fatalf("GET after PUT: %d %s", code, body)
+	}
+	if n := c.count(`select count(*) from ee_codemode.settings where max_calls = 50 and runs_per_person = 3`); n != 1 {
+		t.Fatalf("stored rows: %d", n)
+	}
+	if n := c.count(`select count(*) from platform.audit_log a join identity.users u on u.id = a.actor_id
+		where a.action = 'codemode.limits_update' and u.oidc_sub = 'root'
+		and a.meta->'old'->>'maxCalls' = '1000' and a.meta->'new'->>'maxCalls' = '50'`); n != 1 {
+		t.Fatalf("audit records with old and new: %d", n)
+	}
+	code, body = c.api(http.MethodPut, "/api/codemode/settings", `{"limits":{"scriptBytes":1,"runTimeoutMs":120000,"cpuMs":10000,`+
+		`"memoryBytes":67108864,"maxCalls":0,"resultBytes":24000,"answerBytes":2097152,"runsPerPerson":null}}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, `"field":"scriptBytes"`) || !strings.Contains(body, `"field":"maxCalls"`) {
+		t.Fatalf("bad PUT: %d %s", code, body)
+	}
+	if n := c.count(`select count(*) from ee_codemode.settings where max_calls = 50`); n != 1 {
+		t.Fatal("a refused PUT changed the row")
+	}
+	// The agent's member token is not an administrator's session: refused as every admin route.
+	code, _, _ = c.request(http.MethodGet, "/api/codemode/settings", "", "Authorization", "Bearer "+c.agent)
+	if code != http.StatusUnauthorized && code != http.StatusForbidden {
+		t.Fatalf("a member's token: %d", code)
 	}
 }
 
