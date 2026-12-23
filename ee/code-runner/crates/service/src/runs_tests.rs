@@ -23,7 +23,7 @@ fn message(n: u32) -> StartRun {
     StartRun {
         protocol: 1,
         run_id: format!("00000000-0000-4000-8000-{n:012}"),
-        script: "result = f()".to_owned(),
+        code: "result = f()".to_owned(),
         stubs: String::new(),
         functions: vec!["f".to_owned()],
         limits: Limits {

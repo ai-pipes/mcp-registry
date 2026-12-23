@@ -314,7 +314,19 @@ function readSchema(text: string): Def[] {
 // The initialisms Go spells in capitals (runId -> RunID).
 const goInitialisms = new Set(['api', 'cpu', 'http', 'id', 'json', 'ok', 'url', 'uuid']);
 
+// The JSON names whose Go field takes another name, with the comment that says why.
+const goRenames: Record<string, { name: string; doc: string }> = {
+  code: {
+    name: 'Script',
+    doc: 'not Code: internal/archtest treats a Go field named Code as a secret; agents expect "code"',
+  },
+};
+
 function goName(name: string): string {
+  const renamed = goRenames[name];
+  if (renamed !== undefined) {
+    return renamed.name;
+  }
   return name
     .split(/(?=[A-Z])/u)
     .map((w) => {
@@ -366,6 +378,7 @@ interface GoField {
   name: string;
   type: string;
   tag: string;
+  doc?: string;
 }
 
 // The tag of a field: a field every value has is always written; another is left out when zero,
@@ -394,7 +407,9 @@ function goFields(node: ObjectNode | UnionNode, defs: Map<string, Def>): GoField
       }
       types.set(p.name, type);
       const always = variants.every((w) => w.props.some((q) => q.name === p.name && q.required));
-      fields.push({ name: goName(p.name), type, tag: goTag(p.name, type, always) });
+      const doc = goRenames[p.name]?.doc;
+      const field = { name: goName(p.name), type, tag: goTag(p.name, type, always) };
+      fields.push(doc === undefined ? field : { ...field, doc });
     }
   }
   return fields;
@@ -404,8 +419,11 @@ function goStruct(def: Def, node: ObjectNode | UnionNode, defs: Map<string, Def>
   const fields = goFields(node, defs);
   const nameWidth = Math.max(...fields.map((f) => f.name.length));
   const typeWidth = Math.max(...fields.map((f) => f.type.length));
+  // A field's doc is a trailing comment: a line of its own would split gofmt's alignment.
   const lines = fields.map(
-    (f) => `\t${f.name.padEnd(nameWidth)} ${f.type.padEnd(typeWidth)} ${f.tag}`,
+    (f) =>
+      `\t${f.name.padEnd(nameWidth)} ${f.type.padEnd(typeWidth)} ${f.tag}` +
+      (f.doc === undefined ? '' : ` // ${f.doc}`),
   );
   const doc = [`// ${def.name} ${def.description}`];
   if (node.kind === 'union') {

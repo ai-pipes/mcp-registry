@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 pub struct StartRun {
     pub protocol: u8,
     pub run_id: String,
-    pub script: String,
+    pub code: String,
     pub stubs: String,
     pub functions: Vec<String>,
     pub limits: Limits,

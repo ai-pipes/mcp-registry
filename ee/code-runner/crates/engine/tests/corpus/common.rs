@@ -96,7 +96,7 @@ pub fn message(script: &str, o: Opts) -> StartRun {
     StartRun {
         protocol: 1,
         run_id: "00000000-0000-4000-8000-000000000000".to_owned(),
-        script: script.to_owned(),
+        code: script.to_owned(),
         stubs: o.stubs,
         functions: o.functions,
         limits: o.limits,

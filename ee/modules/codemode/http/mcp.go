@@ -162,10 +162,10 @@ func (m *MCP) execute(ctx context.Context, p identity.Principal, args map[string
 	}
 	var is httpx.ToolArgs
 	maxBytes := m.d.Settings.Limits(ctx).ScriptBytes
-	script, ok := is.Str("script", args["script"], 1, maxBytes)
+	script, ok := is.Str("code", args["code"], 1, maxBytes)
 	if ok && len(is) == 0 && len(script) > maxBytes {
 		// The schema's maxLength counts characters; the limit is bytes (design 9).
-		is = append(is, "script: Too big: expected string to have <="+strconv.Itoa(maxBytes)+" bytes")
+		is = append(is, "code: Too big: expected string to have <="+strconv.Itoa(maxBytes)+" bytes")
 	}
 	if len(is) > 0 {
 		return httpx.Failure(is.Text(toolExecute)), nil

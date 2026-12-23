@@ -142,7 +142,7 @@ pub fn start_with(script: &str, cpu_ms: u32, idle_ms: u32) -> (String, String) {
     let id = run_id();
     let script = serde_json::to_string(script).expect("script");
     let m = format!(
-        r#"{{"protocol":1,"runId":"{id}","script":{script},"stubs":"{STUBS}","functions":["f"],"limits":{{"cpuMs":{cpu_ms},"memoryBytes":67108864,"idleMs":{idle_ms},"resultBytes":24000}}}}"#
+        r#"{{"protocol":1,"runId":"{id}","code":{script},"stubs":"{STUBS}","functions":["f"],"limits":{{"cpuMs":{cpu_ms},"memoryBytes":67108864,"idleMs":{idle_ms},"resultBytes":24000}}}}"#
     );
     (m, id)
 }

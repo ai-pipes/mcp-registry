@@ -91,8 +91,8 @@ pub fn start(m: StartRun) -> Started {
     }
     let run = Run {
         functions: m.functions.iter().cloned().collect(),
-        source: format!("{}\nresult\n", m.script),
-        lines: Lines::new(&m.script),
+        source: format!("{}\nresult\n", m.code),
+        lines: Lines::new(&m.code),
         result_bytes: m.limits.result_bytes,
         seq: 0,
         suspensions: 0,

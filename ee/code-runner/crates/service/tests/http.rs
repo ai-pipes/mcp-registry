@@ -123,22 +123,23 @@ async fn an_invalid_body_is_400_with_the_pointer_its_segments_cut_to_64_characte
     r.stop().await;
 }
 
-// The field was called code before 2026-12-18: a gateway that still sends it is refused.
+// The field was called script from 2026-12-18 to 2026-12-24: a gateway that still sends it is
+// refused.
 #[tokio::test]
-async fn a_start_with_code_instead_of_script_is_400() {
+async fn a_start_with_script_instead_of_code_is_400() {
     let r = runner().await;
     let (m, _) = start("result = 1");
-    let a = r.post(&m.replace(r#""script":"#, r#""code":"#)).await;
+    let a = r.post(&m.replace(r#""code":"#, r#""script":"#)).await;
     assert_eq!(
         a.json(),
-        json!({"error": "invalid message: /script: missing"})
+        json!({"error": "invalid message: /code: missing"})
     );
     let a = r
-        .post(&m.replace(r#""script":"#, r#""code":"x","script":"#))
+        .post(&m.replace(r#""code":"#, r#""script":"x","code":"#))
         .await;
     assert_eq!(
         a.json(),
-        json!({"error": "invalid message: /code: not allowed"})
+        json!({"error": "invalid message: /script: not allowed"})
     );
     let a = r.post("{").await;
     assert_eq!(a.status, 400);

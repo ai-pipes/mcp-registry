@@ -351,9 +351,9 @@ func conformHTTP(t *testing.T, c *conformance) {
 	t.Run("start not JSON", func(t *testing.T) {
 		c.send(t, post, runs, []byte("not json")).wantError(t, 400, "the body is not JSON")
 	})
-	t.Run("start code field", func(t *testing.T) {
-		body := fmt.Sprintf(`{"protocol":1,"runId":%q,"code":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":1000,"memoryBytes":67108864,"idleMs":1000,"resultBytes":24000}}`, newRunID())
-		c.send(t, post, runs, []byte(body)).wantError(t, 400, "invalid message: /script: missing")
+	t.Run("start script field", func(t *testing.T) {
+		body := fmt.Sprintf(`{"protocol":1,"runId":%q,"script":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":1000,"memoryBytes":67108864,"idleMs":1000,"resultBytes":24000}}`, newRunID())
+		c.send(t, post, runs, []byte(body)).wantError(t, 400, "invalid message: /code: missing")
 	})
 	// Each limit is refused past its ceiling (the runner's own bound, whatever the gateway asks).
 	for _, lim := range []struct {

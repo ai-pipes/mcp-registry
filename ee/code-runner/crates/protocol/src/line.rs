@@ -206,7 +206,7 @@ mod tests {
         StartRun {
             protocol: 1,
             run_id: "00000000-0000-4000-8000-000000000001".to_owned(),
-            script: "x = 1\nresult = \"é\\u2028\"".to_owned(),
+            code: "x = 1\nresult = \"é\\u2028\"".to_owned(),
             stubs: String::new(),
             functions: vec!["f".to_owned()],
             limits: Limits {

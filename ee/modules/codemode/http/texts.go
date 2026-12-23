@@ -21,7 +21,7 @@ const (
 // constant like the texts); each call is checked against the current scriptBytes.
 const (
 	describeSchema = `{"type":"object","properties":{"tools":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1}}},"required":["tools"]}`
-	executeSchema  = `{"type":"object","properties":{"script":{"type":"string","minLength":1,"maxLength":262144}},"required":["script"]}`
+	executeSchema  = `{"type":"object","properties":{"code":{"type":"string","minLength":1,"maxLength":262144}},"required":["code"]}`
 	readOnly       = `{"readOnlyHint":true}`
 )
 

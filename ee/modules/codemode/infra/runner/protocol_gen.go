@@ -43,14 +43,14 @@ const protocolSchema = `{
       "description": "is the body of POST /v1/runs: a script to start.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["protocol", "runId", "script", "stubs", "functions", "limits"],
+      "required": ["protocol", "runId", "code", "stubs", "functions", "limits"],
       "properties": {
         "protocol": { "const": 1 },
         "runId": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
-        "script": { "type": "string" },
+        "code": { "type": "string" },
         "stubs": { "type": "string" },
         "functions": {
           "type": "array",
@@ -163,7 +163,7 @@ type Limits struct {
 type StartRun struct {
 	Protocol  int      `json:"protocol"`
 	RunID     string   `json:"runId"`
-	Script    string   `json:"script"`
+	Script    string   `json:"code"` // not Code: internal/archtest treats a Go field named Code as a secret; agents expect "code"
 	Stubs     string   `json:"stubs"`
 	Functions []string `json:"functions"`
 	Limits    Limits   `json:"limits"`

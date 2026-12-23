@@ -60,7 +60,7 @@ fn steps_are_written_as_the_typescript_runner_wrote_them() {
 
 #[test]
 fn a_start_writes_the_wire_names() {
-    let start = r#"{"protocol":1,"runId":"00000000-0000-4000-8000-000000000000","script":"result = 1","stubs":"","functions":["f"],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}"#;
+    let start = r#"{"protocol":1,"runId":"00000000-0000-4000-8000-000000000000","code":"result = 1","stubs":"","functions":["f"],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}"#;
     let m: StartRun = check::parse_start(start.as_bytes()).expect("a start");
     assert_eq!(m.limits.memory_bytes, 64 << 20);
     assert_eq!(serde_json::to_string(&m).expect("serializes"), start);

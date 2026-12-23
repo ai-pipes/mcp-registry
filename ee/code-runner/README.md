@@ -47,6 +47,9 @@ environment as soon as it is read. The gateway is pointed at the runner with its
 | `GET /readyz`                  | 200 with `{"busy":n,"workers":m}`; 503 while the runner stops. A full runner stays ready.                                                |
 | `GET /metrics`                 | Prometheus text.                                                                                                                         |
 
+The bodies are `StartRun` and `Resume` in `protocol.schema.json`; a start carries the script as
+`code`.
+
 `/healthz`, `/readyz` and `/metrics` need no token: keep the runner on a network that only the
 gateway and your monitoring reach. Errors are `{"error":"…"}` with 400 (invalid message), 401
 (token), 403 (licence), 404 (unknown run), 409 (another `seq`, a resume already going on, or a

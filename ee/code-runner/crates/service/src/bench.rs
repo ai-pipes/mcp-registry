@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-const START: &str = r#"{"start":{"protocol":1,"runId":"00000000-0000-4000-8000-000000000001","script":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}}"#;
+const START: &str = r#"{"start":{"protocol":1,"runId":"00000000-0000-4000-8000-000000000001","code":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}}"#;
 
 /// The command; `runs` is its argument.
 pub fn main(runs: Option<&str>) -> ExitCode {

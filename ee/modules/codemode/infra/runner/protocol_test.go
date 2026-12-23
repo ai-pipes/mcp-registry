@@ -131,9 +131,9 @@ func TestProtocolSchemaCompiles(t *testing.T) {
 	}
 }
 
-// The script travels as "script": the name a Go field named Code could not take (internal/archtest
-// refuses it as secret-like) and the same one the runner and the execute_code input use.
-func TestStartRunScriptWireName(t *testing.T) {
+// The script travels as "code", the name agents expect, in a Go field named Script: internal/archtest
+// refuses a Go field named Code as secret-like.
+func TestStartRunCodeWireName(t *testing.T) {
 	raw, err := json.Marshal(StartRun{Script: "result = 1"})
 	if err != nil {
 		t.Fatal(err)
@@ -142,10 +142,10 @@ func TestStartRunScriptWireName(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["script"] != "result = 1" {
-		t.Errorf("no script member: %s", raw)
+	if m["code"] != "result = 1" {
+		t.Errorf("no code member: %s", raw)
 	}
-	if _, ok := m["code"]; ok {
-		t.Errorf("a code member is left: %s", raw)
+	if _, ok := m["script"]; ok {
+		t.Errorf("a script member is left: %s", raw)
 	}
 }

@@ -78,7 +78,7 @@ fn start(script: &str, memory_bytes: u64) -> String {
     let m = serde_json::json!({
         "protocol": 1,
         "runId": "00000000-0000-4000-8000-000000000001",
-        "script": script,
+        "code": script,
         "stubs": "from typing import Any\ndef f(**kwargs: Any) -> Any: ...\n",
         "functions": ["f"],
         "limits": {"cpuMs": 10000, "memoryBytes": memory_bytes, "idleMs": 130000, "resultBytes": 24000},

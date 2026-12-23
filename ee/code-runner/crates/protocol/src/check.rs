@@ -253,7 +253,7 @@ fn is_bounded_function_name(s: &str) -> bool {
 
 pub(crate) fn start_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<StartRun, Issue> {
     let mut run_id = String::new();
-    let mut script = String::new();
+    let mut code = String::new();
     let mut stubs = String::new();
     let mut functions = Vec::new();
     let mut limits = Limits {
@@ -265,7 +265,7 @@ pub(crate) fn start_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<StartRun, 
     let props = [
         ("protocol", true),
         ("runId", true),
-        ("script", true),
+        ("code", true),
         ("stubs", true),
         ("functions", true),
         ("limits", true),
@@ -280,7 +280,7 @@ pub(crate) fn start_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<StartRun, 
                 let what = format!("a string matching {RUN_ID_PATTERN}");
                 run_id = string(tree, v, here, &what, is_run_id)?;
             }
-            "script" => script = string(tree, v, here, "a string", |_| true)?,
+            "code" => code = string(tree, v, here, "a string", |_| true)?,
             "stubs" => stubs = string(tree, v, here, "a string", |_| true)?,
             "functions" => functions = function_names(tree, v, here)?,
             _ => limits = limits_at(tree, v, here)?,
@@ -290,7 +290,7 @@ pub(crate) fn start_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<StartRun, 
     Ok(StartRun {
         protocol: 1,
         run_id,
-        script,
+        code,
         stubs,
         functions,
         limits,
@@ -589,7 +589,7 @@ mod tests {
     use crate::{FailKind, Outcome};
 
     // The example of design section 8, with the limits of section 9.
-    const START: &str = r#"{"protocol":1,"runId":"0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b","script":"result = gitea_get_me()[\"login\"]","stubs":"def gitea_get_me() -> dict[str, str]: ...","functions":["gitea_get_me"],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}"#;
+    const START: &str = r#"{"protocol":1,"runId":"0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b","code":"result = gitea_get_me()[\"login\"]","stubs":"def gitea_get_me() -> dict[str, str]: ...","functions":["gitea_get_me"],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}"#;
 
     /// The example with `field` set to `value` (raw JSON) or, with `None`, removed.
     fn with(path: &[&str], value: Option<&str>) -> String {
@@ -630,7 +630,7 @@ mod tests {
         let m = parse_start(START.as_bytes()).expect("accepted");
         assert_eq!(m.protocol, 1);
         assert_eq!(m.run_id, "0b7e8f3a-4c2d-4e6f-9a1b-2c3d4e5f6a7b");
-        assert_eq!(m.script, "result = gitea_get_me()[\"login\"]");
+        assert_eq!(m.code, "result = gitea_get_me()[\"login\"]");
         assert_eq!(m.functions, ["gitea_get_me"]);
         assert_eq!(m.limits.cpu_ms, 10000);
         assert_eq!(m.limits.memory_bytes, 64 << 20);
@@ -718,10 +718,10 @@ mod tests {
                 with(&["limits", "cpuMs"], None),
                 "/limits/cpuMs: missing".to_owned(),
             ),
-            (with(&["script"], None), "/script: missing".to_owned()),
+            (with(&["code"], None), "/code: missing".to_owned()),
             (
-                with(&["script"], Some("1")),
-                "/script: expected a string".to_owned(),
+                with(&["code"], Some("1")),
+                "/code: expected a string".to_owned(),
             ),
             (
                 with(&["stubs"], Some("null")),
@@ -741,14 +741,15 @@ mod tests {
         }
     }
 
-    // The field was called code before 2026-12-18: a gateway that still sends it is refused.
+    // The field was called script from 2026-12-18 to 2026-12-24: a gateway that still sends it is
+    // refused.
     #[test]
-    fn a_start_with_code_instead_of_script_is_refused() {
-        let script = r#""result = 1""#;
-        let renamed = with(&["script"], None).replacen('{', &format!("{{\"code\":{script},"), 1);
-        assert_eq!(start_issue(&renamed), "invalid message: /script: missing");
-        let both = with(&["code"], Some(script));
-        assert_eq!(start_issue(&both), "invalid message: /code: not allowed");
+    fn a_start_with_script_instead_of_code_is_refused() {
+        let code = r#""result = 1""#;
+        let renamed = with(&["code"], None).replacen('{', &format!("{{\"script\":{code},"), 1);
+        assert_eq!(start_issue(&renamed), "invalid message: /code: missing");
+        let both = with(&["script"], Some(code));
+        assert_eq!(start_issue(&both), "invalid message: /script: not allowed");
     }
 
     #[test]
@@ -897,9 +898,9 @@ mod tests {
         body.splice(at..at, [0xff, 0xfe]);
         let m = parse_start(&body).expect("accepted");
         assert!(
-            m.script.starts_with("result \u{fffd}\u{fffd}= "),
+            m.code.starts_with("result \u{fffd}\u{fffd}= "),
             "{}",
-            m.script
+            m.code
         );
     }
 
@@ -1200,14 +1201,7 @@ mod tests {
         // Every required list is the order the checks go in.
         assert_eq!(
             defs["StartRun"]["required"],
-            serde_json::json!([
-                "protocol",
-                "runId",
-                "script",
-                "stubs",
-                "functions",
-                "limits"
-            ])
+            serde_json::json!(["protocol", "runId", "code", "stubs", "functions", "limits"])
         );
         assert_eq!(
             defs["Limits"]["required"],

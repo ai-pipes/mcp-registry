@@ -311,7 +311,7 @@ func (e executed) kind() string {
 
 // tryExecute runs a script as token; safe in a test's goroutines.
 func (s *eeStack) tryExecute(token, script string) (executed, error) {
-	r, err := s.mcpCall(token, "execute_code", map[string]any{"script": script})
+	r, err := s.mcpCall(token, "execute_code", map[string]any{"code": script})
 	if err != nil {
 		return executed{}, err
 	}

@@ -228,7 +228,7 @@ fn rlimits_are_set() {
     assert_eq!(limit("Max cpu time"), "60 60");
 }
 
-const START: &str = r#"{"start":{"protocol":1,"runId":"00000000-0000-4000-8000-000000000001","script":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}}"#;
+const START: &str = r#"{"start":{"protocol":1,"runId":"00000000-0000-4000-8000-000000000001","code":"result = 1","stubs":"","functions":[],"limits":{"cpuMs":10000,"memoryBytes":67108864,"idleMs":130000,"resultBytes":24000}}}"#;
 
 #[test]
 fn missing_optional_layer_is_reported() {

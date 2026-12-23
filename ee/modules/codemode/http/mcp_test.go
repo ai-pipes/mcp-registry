@@ -66,7 +66,7 @@ func call(t *testing.T, m *MCP, name string, args string) ([]byte, error) {
 }
 
 func scriptArgs(script string) string {
-	b, _ := json.Marshal(map[string]string{"script": script})
+	b, _ := json.Marshal(map[string]string{"code": script})
 	return string(b)
 }
 
@@ -81,7 +81,7 @@ func TestToolDefinitionsAreTheGatewaysShape(t *testing.T) {
 		{toolDescribe, describeText, describeSchema},
 		{
 			toolExecute, "Run one Python script that calls tools as functions and returns only its answer. Get the functions' types from describe_functions first. Arguments are keyword-only; a function ending in _all reads every page. Assign the answer to result, as JSON. The result and the script are size-limited; an error from a limit states the exact limit. A failed tool call raises RuntimeError, which the script may catch. The script is type-checked before it runs, so a type error costs no tool call.",
-			`{"type":"object","properties":{"script":{"type":"string","minLength":1,"maxLength":262144}},"required":["script"]}`,
+			`{"type":"object","properties":{"code":{"type":"string","minLength":1,"maxLength":262144}},"required":["code"]}`,
 		},
 	}
 	for i, def := range defs {
@@ -193,7 +193,8 @@ func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 		"too many bytes, few code points": scriptArgs(strings.Repeat("é", domain.DefaultLimits().ScriptBytes/2+1)),
 		"empty":                           scriptArgs(""),
 		"absent":                          `{}`,
-		"not a string":                    `{"script":1}`,
+		"not a string":                    `{"code":1}`,
+		"the old name script":             `{"script":"result = 1"}`,
 	} {
 		f := newFixture()
 		res, err := call(t, NewMCP(f.d, nil), toolExecute, args)
@@ -201,7 +202,7 @@ func TestExecuteCodeScriptOutOfBoundsIsRefusedWithoutARun(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		r := decodeResult(t, res)
-		if r.IsError == nil || !*r.IsError || !strings.HasPrefix(r.Content[0].Text, "Input validation error: Invalid arguments for tool execute_code: script: ") {
+		if r.IsError == nil || !*r.IsError || !strings.HasPrefix(r.Content[0].Text, "Input validation error: Invalid arguments for tool execute_code: code: ") {
 			t.Errorf("%s: %s", name, res)
 		}
 		if f.runner.starts() != 0 || f.runs.slots != 0 || len(f.runs.recorded()) != 0 {
@@ -250,7 +251,7 @@ func TestExecuteCodeChecksTheCurrentScriptBytes(t *testing.T) {
 	f.withLimits(l)
 	m := NewMCP(f.d, nil)
 	res, _ := call(t, m, toolExecute, scriptArgs(strings.Repeat("é", 1025)))
-	if r := decodeResult(t, res); !strings.HasSuffix(r.Content[0].Text, "script: Too big: expected string to have <=2048 bytes") {
+	if r := decodeResult(t, res); !strings.HasSuffix(r.Content[0].Text, "code: Too big: expected string to have <=2048 bytes") {
 		t.Fatalf("2050 bytes: %s", res)
 	}
 	if f.runner.starts() != 0 {
@@ -303,7 +304,7 @@ func TestExecuteCodeClientLeftIsQuiet(t *testing.T) {
 	}()
 	script := "result = 'do-not-log-me'"
 	raw, _ := json.Marshal(script)
-	args := map[string]json.RawMessage{"script": raw}
+	args := map[string]json.RawMessage{"code": raw}
 	res, handled, err := m.MCPCallTool(ctx, admin, toolExecute, args)
 	if !handled || err != nil {
 		t.Fatalf("handled %v err %v", handled, err)
