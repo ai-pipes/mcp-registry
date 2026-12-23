@@ -1,3 +1,5 @@
 This licence applies to the files under ee/ (and apps/web/src/ee/); the rest of the repository is under the MIT licence in LICENSE.
 
 Copyright (c) 2026 Aleksandr Melnik. All rights reserved. Use, copying, modification and distribution require a valid mcp-registry Enterprise licence agreement and licence key. Source visibility grants no licence.
+
+The right to use these files lasts for the term of the licence agreement and ends with it, unless the agreement says otherwise. The software may go on working after the term or after the licence key has expired, so that access control and the audit log are not interrupted; that neither extends the term nor grants any right to use it.
