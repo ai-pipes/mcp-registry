@@ -204,8 +204,49 @@ it starts; `HEALTHCHECK` runs `/app/code-runner health`. The variables are the T
 runner's (`PORT`, `CODE_RUNNER_TOKEN`, `CODE_RUNNER_TOKEN_FILE`, `CODE_RUNNER_WORKERS`) and
 `CODE_RUNNER_REQUIRE_LANDLOCK` (below).
 
-Sizing (`--memory`, `--pids-limit` and `CODE_RUNNER_WORKERS` for the Rust runner): to come from the
-load tests (Task 8 of the Rust runner's plan); until then the TypeScript runner's rule above.
+### Sizing
+
+The Rust runner's `CODE_RUNNER_WORKERS` takes 1 to 4096 and defaults to 16 per CPU the container may
+use (its CPU quota counted), at most 1024. Size the container from it:
+
+| Limit          | At least                    | Why (measured in the hardened container, scripts' memory limit 64 MiB)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--memory`     | workers × 128 MiB + 128 MiB | A run's process holds at most its script's 64 MiB plus Monty's 32 MiB of headroom (past that it exits and the run fails with a memory limit) and about 9 MiB of its own; the service holds each resume body while it checks it, up to about 35 times its size for a list of small numbers. The worst measured is every run holding about 60 MiB and then answered with 2 MiB (the gateway's limit for one tool answer): 102–110 MiB per run with 8 runs, 83–92 with 32. A paused run of a small script takes about 8 MiB; the idle runner with its 2 spare processes about 10 MiB. |
+| `--pids-limit` | workers × 3 + 32            | A run's process has two tasks (its main thread and the engine's), paused or active; the service has one thread per CPU it may use plus one and keeps 2 spare processes; the health check is one more. Peaks while runs follow each other with twice as many starts as workers, 4 CPUs: 31 tasks for 8 workers, 143 for 64, 519 for 256. Above 16 CPUs add one task per further CPU.                                                                                                                                                                                                |
+
+A container smaller than that fails runs, not the runner: the kernel's OOM killer takes run
+processes first. The rule covers every run holding its full 64 MiB while it is answered with the
+largest answer the gateway passes (2 MiB); a resume body of 7 MiB of small numbers, which only a
+gateway past its own answer limit sends, takes up to 181 MiB per run.
+
+Measured with the gateway's client against the hardened image (Docker Desktop on arm64, runner
+limited to 4 CPUs; a script of three tool calls, the gateway answering each after the tool
+latency; 30 s steps, closed loop):
+
+| Tool latency | 8 workers                               | 64 workers                     | 256 workers            | Limited by        |
+| ------------ | --------------------------------------- | ------------------------------ | ---------------------- | ----------------- |
+| 0 ms         | 225–241 runs/s, p50 15–21 ms, 4 cores   | 108–134 runs/s, 4 cores        | 34–102 runs/s, 4 cores | CPU               |
+| 100 ms       | 23.5 runs/s (8 / 0.33 s), 0.65 cores    | 150 runs/s at 64 runs, 4 cores | 47–103 runs/s, 4 cores | workers, then CPU |
+| 500 ms       | 4.9 runs/s (8 / 1.6 s), under 0.6 cores | 40 runs/s (64 / 1.6 s)         | 28–41 runs/s, 4 cores  | workers, then CPU |
+
+A run costs the runner 0.016–0.018 CPU-seconds while the runner has CPU to spare (a fresh run
+process, the type check, three steps), about 15 times less than the TypeScript runner. A paused
+run costs no CPU. With more runs going than CPUs can serve, each run costs more and throughput
+falls (the 64- and 256-worker columns; the machine was also busy with other work then, so they are
+lower bounds), and a script's CPU time limit, which Monty measures as time spent running, can then
+end a run that was only waiting for a CPU (`limit` "The script ran past its time limit."; seen 4
+times in the 64- and 256-worker series on 4 CPUs). Keep the runner's CPU below
+saturation: scale on `code_runner_workers_busy` and on CPU.
+
+The default of 16 workers per CPU fits tools that take about 100 ms: then the workers and the CPU
+run out together (64 workers on 4 CPUs: about 150 runs/s, 4 cores). With slower tools workers run
+out first and more of them help, at 128 MiB each by the rule; with faster tools or heavy scripts
+the CPU runs out first. A 30-minute run at 64 workers, 40 runs at once and 100 ms tools (143 000
+runs) failed none; the service stayed at 5–7 MiB and the container at 163–298 MiB and 82–96 tasks.
+
+Large tool answers are converted into Python values inside the run's memory limit: with the 64 MiB
+limit a list of up to about 600 000 small numbers (1.2 MB of JSON) passes and 700 000 fail with
+`MemoryError`; 2 MiB of records (18 000 objects of five fields) and 2 MiB of text pass.
 
 ### OS layers of a run process
 

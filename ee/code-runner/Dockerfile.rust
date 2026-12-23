@@ -19,7 +19,7 @@
 # Run it hardened (design section 8). The root file system can be read-only: the runner and its run
 # processes write nothing to disk. For example:
 #   docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-#     --memory 1536m --pids-limit 190 --stop-timeout 140 -e CODE_RUNNER_WORKERS=8 \
+#     --memory 1152m --pids-limit 56 --stop-timeout 140 -e CODE_RUNNER_WORKERS=8 \
 #     -e CODE_RUNNER_TOKEN_FILE=/run/secrets/token ... mcp-registry-code-runner
 # (sizing: README.md). The user may be any uid (the files are root's and readable by all); the
 # image's is 1000:1000.

@@ -211,31 +211,40 @@ func newFixture(t *testing.T, what string) *fixture {
 	}
 }
 
+// sizing is a runner container's memory and process limits (docker's --memory and --pids-limit).
+type sizing struct{ memory, pids string }
+
+// sized returns the sizing that ee/code-runner/README.md gives a runner of workers workers:
+// workers × 128 MiB + 128 MiB of memory and workers × 3 + 32 tasks.
+func sized(workers int) sizing {
+	return sizing{memory: strconv.Itoa(workers*128+128) + "m", pids: strconv.Itoa(workers*3 + 32)}
+}
+
 // runnerOf is runner for the given image.
-func (f *fixture) runnerOf(t *testing.T, image, name, alias string, workers int, memory, pids string) runnerContainer {
+func (f *fixture) runnerOf(t *testing.T, image, name, alias string, workers int, l sizing) runnerContainer {
 	t.Helper()
-	r := f.startRunnerOf(t, image, name, alias, workers, memory, pids)
+	r := f.startRunnerOf(t, image, name, alias, workers, l)
 	f.awaitHealthy(t, r)
 	return r
 }
 
 // runner starts a hardened runner container on the internal network under alias, with workers
 // workers and the given memory and process limits, and waits for its /healthz.
-func (f *fixture) runner(t *testing.T, name, alias string, workers int, memory, pids string) runnerContainer {
+func (f *fixture) runner(t *testing.T, name, alias string, workers int, l sizing) runnerContainer {
 	t.Helper()
-	r := f.startRunner(t, name, alias, workers, memory, pids)
+	r := f.startRunner(t, name, alias, workers, l)
 	f.awaitHealthy(t, r)
 	return r
 }
 
 // startRunner starts the container without waiting for it.
-func (f *fixture) startRunner(t *testing.T, name, alias string, workers int, memory, pids string) runnerContainer {
+func (f *fixture) startRunner(t *testing.T, name, alias string, workers int, l sizing) runnerContainer {
 	t.Helper()
-	return f.startRunnerOf(t, testImage, name, alias, workers, memory, pids)
+	return f.startRunnerOf(t, testImage, name, alias, workers, l)
 }
 
 // startRunnerOf is startRunner for the given image.
-func (f *fixture) startRunnerOf(t *testing.T, image, name, alias string, workers int, memory, pids string) runnerContainer {
+func (f *fixture) startRunnerOf(t *testing.T, image, name, alias string, workers int, l sizing) runnerContainer {
 	t.Helper()
 	full := f.name + "-" + name
 	t.Cleanup(func() {
@@ -246,7 +255,7 @@ func (f *fixture) startRunnerOf(t *testing.T, image, name, alias string, workers
 		_, _ = docker(nil, "rm", "-f", "-v", full)
 	})
 	args := append(append([]string{"run", "-d", "--name", full}, f.label...), hardened...)
-	args = append(args, "--memory", memory, "--pids-limit", pids, "--stop-timeout", "140",
+	args = append(args, "--memory", l.memory, "--pids-limit", l.pids, "--stop-timeout", "140",
 		"--network", f.name, "--network-alias", alias,
 		"-e", "CODE_RUNNER_TOKEN", "-e", "CODE_RUNNER_WORKERS="+strconv.Itoa(workers), image)
 	// The token goes through the docker CLI's environment, not its arguments.

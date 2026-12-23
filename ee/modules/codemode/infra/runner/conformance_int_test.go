@@ -30,11 +30,9 @@ import (
 )
 
 const (
-	// confWorkers, confMemory and confPids size a conformance runner: two workers, as the load
-	// header and /readyz of the suite read.
+	// confWorkers is a conformance runner's workers: two, as the load header and /readyz of the
+	// suite read; its limits are the README's rule for them.
 	confWorkers = 2
-	confMemory  = "512m"
-	confPids    = "120"
 	startLimit  = 8 << 20
 	resumeLimit = 7 << 20
 )
@@ -68,7 +66,7 @@ func noLicence() reqOpt { return func(r *http.Request) { r.Header.Del(licenceHea
 func newConformance(t *testing.T, what string) *conformance {
 	t.Helper()
 	f := newFixture(t, what)
-	return &conformance{f: f, r: f.runner(t, what, "code-runner", confWorkers, confMemory, confPids), key: licenceKey(t)}
+	return &conformance{f: f, r: f.runner(t, what, "code-runner", confWorkers, sized(confWorkers)), key: licenceKey(t)}
 }
 
 // send sends a request to the runner with a good token and licence, unless opts say otherwise.

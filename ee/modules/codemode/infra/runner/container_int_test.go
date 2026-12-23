@@ -25,8 +25,8 @@ import (
 // runner of four workers in 256 MiB of memory.
 func TestContainerProbes(t *testing.T) {
 	f := newFixture(t, "probes")
-	// Tasks by the README's rule for 4 workers (4 × 20 + 30). Memory is far below its 640 MiB on purpose: four bombs must exhaust it.
-	r := f.runner(t, "probe", "code-runner", 4, "256m", "110")
+	// Tasks by the README's rule for 4 workers. Memory is below its 640 MiB on purpose: four bombs must exhaust it.
+	r := f.runner(t, "probe", "code-runner", 4, sizing{memory: "256m", pids: sized(4).pids})
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 
@@ -141,7 +141,7 @@ func TestContainerProbes(t *testing.T) {
 	// The published target carries the issuer's keys, the test target the test pair's: a key signed
 	// with the test pair is taken by the one and refused by the other.
 	t.Run("the published target holds the production keys", func(t *testing.T) {
-		prod := f.runnerOf(t, runtimeImage, "prod", "code-runner-prod", 1, "256m", "128")
+		prod := f.runnerOf(t, runtimeImage, "prod", "code-runner-prod", 1, sized(1))
 		pc := f.client(t, "http://code-runner-prod:8080", licenceKey(t))
 		_, _, err := pc.Start(ctx, startMessage("result = 1", "", nil, DefaultLimits))
 		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "status 403") {
@@ -163,8 +163,8 @@ func TestContainerProbes(t *testing.T) {
 // container), so those series are only logged.
 func TestFreshWorkerLatency(t *testing.T) {
 	f := newFixture(t, "latency")
-	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 20 + 30 tasks.
-	f.runner(t, "latency", "code-runner", 8, "1536m", "190")
+	// Sized by the README's rule for 8 workers.
+	f.runner(t, "latency", "code-runner", 8, sized(8))
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	ctx := context.Background()
 	once := func() time.Duration {
@@ -224,8 +224,8 @@ func TestFreshWorkerLatency(t *testing.T) {
 // a task of the pids limit until none was left.
 func TestStartsBeyondTheWorkers(t *testing.T) {
 	f := newFixture(t, "churn")
-	// Sized by the README's rule for 8 workers: 8 × 176 MiB + 128 MiB, 8 × 20 + 30 tasks.
-	r := f.runner(t, "churn", "code-runner", 8, "1536m", "190")
+	// Sized by the README's rule for 8 workers.
+	r := f.runner(t, "churn", "code-runner", 8, sized(8))
 	c := f.client(t, "http://code-runner:8080", licenceKey(t))
 	const script = "a = f(n=1)\nb = f(n=2)\nc = f(n=3)\nresult = a + b + c\n"
 	const stubs = "def f(n: int) -> int: ...\n"

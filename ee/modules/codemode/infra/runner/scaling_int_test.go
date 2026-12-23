@@ -27,12 +27,10 @@ func TestScalingAcrossRunners(t *testing.T) {
 	ctx := context.Background()
 	const url = "http://code-runner:8080"
 
-	// 32 workers each: 20 runs fit without a 429. The limits are sized for the at most 30 trivial
-	// paused runs a runner holds here, each a run host and a Monty worker (about 50 MiB and 10
-	// tasks), not by the README's rule for 32 workers; with 1 GiB the OOM killer takes hosts at 20.
+	// 32 workers each: 20 runs fit without a 429. Sized by the README's rule for 32 workers.
 	runners := make([]runnerContainer, 3)
 	for i := range runners {
-		runners[i] = f.startRunner(t, fmt.Sprintf("r%d", i+1), "code-runner", 32, "2g", "512")
+		runners[i] = f.startRunner(t, fmt.Sprintf("r%d", i+1), "code-runner", 32, sized(32))
 	}
 	for _, r := range runners {
 		f.awaitHealthy(t, r)
@@ -122,7 +120,7 @@ func TestScalingAcrossRunners(t *testing.T) {
 
 	if !t.Run("a runner added gets runs within 3 s, with the same client", func(t *testing.T) {
 		t0 := time.Now()
-		r4 := f.startRunner(t, "r4", "code-runner", 32, "2g", "512")
+		r4 := f.startRunner(t, "r4", "code-runner", 32, sized(32))
 		f.awaitHealthy(t, r4)
 		healthy := time.Now()
 		for {
@@ -206,7 +204,7 @@ func TestScalingAcrossRunners(t *testing.T) {
 		const one = "code-runner-one"
 		small := make([]runnerContainer, 3)
 		for i := range small {
-			small[i] = f.startRunner(t, fmt.Sprintf("one%d", i+1), one, 1, "256m", "128")
+			small[i] = f.startRunner(t, fmt.Sprintf("one%d", i+1), one, 1, sized(1))
 		}
 		for _, r := range small {
 			f.awaitHealthy(t, r)
