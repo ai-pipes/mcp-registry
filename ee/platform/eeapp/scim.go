@@ -63,14 +63,15 @@ func scimSettingsOf(env map[string]string) (scimSettings, error) {
 // scimExtension is the SCIM module, whatever SCIM says. With SCIM off it is the token commands
 // only (they touch only ee_scim, through the module's own pool, which opens only when one runs):
 // no route, no reserved path, no record, the directory mode off; an operator creates the token
-// first and then turns SCIM on. With SCIM=on, whether lic allows scim is judged once, while the
+// first and then turns SCIM on. With SCIM=on, whether lic keeps scim is judged once, while the
 // modules are built (the start, and every CLI run):
 //
 //   - allowed: the routes of /scim/v2 (Users, Groups, discovery) behind the SCIM bearer guard and then the
 //     licence check (an anonymous caller gets the plain 401, which the scim_auth limiter counts;
 //     an authenticated identity provider the 403) (no session guard: a session or an sk_/oat_ token never opens them), /scim
-//     kept from the web UI, the token commands, and identity's directory mode on. A licence that
-//     stops allowing scim later (expired past its grace) makes every /scim/v2 request a 403,
+//     kept from the web UI, the token commands, and identity's directory mode on. A paid licence
+//     that lapses changes nothing (License.Keeps), after a restart either: a late payment must not
+//     keep a dismissed person's access. A trial that ends makes every /scim/v2 request a 403,
 //     judged on rt.Clock per request; the directory mode stays on until a restart.
 //   - not allowed: the token commands only (an operator may prepare a token before the licence
 //     arrives; they touch only ee_scim) and one warn record before serving; no route, no
@@ -89,13 +90,13 @@ func scimExtension(s scimSettings, lic *license.License) app.Extension {
 			return m
 		}
 		clock := rt.Clock
-		if !lic.Allows(scimFeature, clock.Now()) {
+		if !lic.Keeps(scimFeature, clock.Now()) {
 			logger := rt.Logger
 			m.BeforeServing = func(context.Context) { logger.Warn(msgSCIMNotLicensed) }
 			return m
 		}
 		core.Identity.EnableDirectoryMode()
-		allowed := func() bool { return lic.Allows(scimFeature, clock.Now()) }
+		allowed := func() bool { return lic.Keeps(scimFeature, clock.Now()) }
 		m.Routes = slices.Concat(
 			scimhttp.UserRoutes(d, rt.Config.PublicURL, rt.Logger),
 			scimhttp.GroupRoutes(d, rt.Config.PublicURL, rt.Logger),

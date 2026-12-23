@@ -18,9 +18,8 @@ const view = (over: Record<string, unknown>) => ({
   edition: 'ee',
   status: 'valid',
   customer: 'Acme Ltd',
-  seats: 50,
-  seatsUsed: 7,
   expiresAt: '2027-03-01T00:00:00Z',
+  expiresSoon: false,
   graceEndsAt: '2027-03-15T00:00:00Z',
   trial: false,
   features: [],
@@ -35,12 +34,34 @@ const mount = () =>
   );
 
 describe('LicenseBadge', () => {
-  it('a valid licence shows the customer and the seats', async () => {
+  it('a valid licence shows the customer and nothing else', async () => {
     as('admin');
     server.use(http.get('/api/license', () => HttpResponse.json(view({}))));
     mount();
     expect(await screen.findByText('Enterprise licence: Acme Ltd')).toBeTruthy();
-    expect(screen.getByText('7 of 50 seats')).toBeTruthy();
+    expect(screen.queryByText(/2027-03-01/)).toBeNull();
+  });
+
+  const audit = { features: ['audit_export'] };
+  it.each([
+    ['ends soon', { expiresSoon: true }, 'Ends on 2027-03-01: renew it'],
+    ['a trial ends soon', { expiresSoon: true, trial: true }, 'Trial ends on 2027-03-01'],
+    [
+      'grace with audit export',
+      { status: 'grace', ...audit },
+      'Audit records stop being sent after that',
+    ],
+    ['a paid licence lapsed', { status: 'expired' }, 'Licence expired: renew it'],
+    [
+      'lapsed with audit export',
+      { status: 'expired', ...audit },
+      'Audit records are kept and sent after the renewal',
+    ],
+  ])('%s', async (_, over, text) => {
+    as('admin');
+    server.use(http.get('/api/license', () => HttpResponse.json(view(over))));
+    mount();
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 
   it('grace shows the day the grace period ends (`graceEndsAt`)', async () => {
@@ -50,12 +71,16 @@ describe('LicenseBadge', () => {
     expect(await screen.findByText('Licence expired, grace period until 2027-03-15')).toBeTruthy();
   });
 
-  it.each(['expired', 'none', 'invalid'])('%s shows core features only', async (status) => {
+  it.each([
+    ['expired', true],
+    ['none', false],
+    ['invalid', false],
+  ])('%s (trial: %s) shows core features only', async (status, trial) => {
     as('admin');
     server.use(
       http.get('/api/license', () =>
         HttpResponse.json(
-          view({ status, customer: null, seats: null, expiresAt: null, graceEndsAt: null }),
+          view({ status, trial, customer: null, expiresAt: null, graceEndsAt: null }),
         ),
       ),
     );

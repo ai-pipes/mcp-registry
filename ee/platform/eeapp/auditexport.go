@@ -36,6 +36,7 @@ const (
 	msgAuditNotLicensed      = "audit export: the licence does not include audit_export; export and sealing are off"
 	msgAuditNoKey            = "audit export: AUDIT_CHAIN_KEY is not set; records are numbered and exported without a hash"
 	msgAuditLapsed           = "audit export: the licence no longer includes audit_export; export and sealing stopped"
+	msgAuditSendingStopped   = "audit export: the licence has expired; records are sealed and kept but not sent until it is renewed"
 	msgAuditRetentionIgnored = "audit export: AUDIT_RETENTION needs the audit_export feature; ignored"
 	msgAuditHeadUnverified   = "audit export: the chain head does not verify; sealing stopped"
 	msgAuditChainUnverified  = "audit export: the chain does not verify; chain pruning stopped"
@@ -343,7 +344,7 @@ func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error)
 }
 
 // auditExportExtension is the audit export module. The command verify-audit is there whatever the
-// licence says (an auditor checks an install whose licence lapsed). Whether lic allows
+// licence says (an auditor checks an install whose licence lapsed). Whether lic keeps
 // audit_export is judged once, while the modules are built:
 //
 //   - not allowed: no job, and a retention policy without rules or hold that records each run of
@@ -354,16 +355,18 @@ func chainKeyVar(env map[string]string, name string) (kernel.SecretBytes, error)
 //     audit-export-stdout (every 2 s) with AUDIT_STDOUT=on, and the audit retention policy: the
 //     AUDIT_RETENTION rules, the hold (no record the sealer has not sealed, nor one a configured
 //     sink has not delivered, is deleted) and the record of every run that deleted. Without
-//     AUDIT_CHAIN_KEY one warn before serving: records are numbered without a hash. A licence
-//     that stops allowing the feature later stops the jobs and the hold at their next run, with
-//     one warn record per process; the rules stay until a restart.
+//     AUDIT_CHAIN_KEY one warn before serving: records are numbered without a hash.
+//   - a paid licence lapses (before the start or later): only the sinks stop, with one warn record per
+//     process; sealing and the hold go on, so what was not sent waits for the renewal.
+//   - a trial ends later: every job and the hold stop at their next run, with one warn record per
+//     process; the rules stay until a restart.
 func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 	return func(rt app.Runtime, _ app.Core) app.Module {
 		logger, clock := rt.Logger, rt.Clock
 		commands := auditCommands([]kernel.SecretBytes{s.key, s.previous}, auditapp.Deps{
 			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit, Status: auditinfra.NewPgStatus(rt.Pool), Configured: s.sinkNames(),
 		})
-		if !lic.Allows(auditExportFeature, clock.Now()) {
+		if !lic.Keeps(auditExportFeature, clock.Now()) {
 			m := app.Module{Commands: commands, AuditRetention: lapsedRetention(s, rt)}
 			if !s.configured {
 				return m
@@ -437,7 +440,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			AuditRetention: &app.AuditRetentionPolicy{
 				Rules: retentionRules(s.rules),
 				Hold: func(ctx context.Context) (int64, error) {
-					if !gate.allows() {
+					if !gate.seals() {
 						return math.MaxInt64, nil
 					}
 					return auditapp.HoldBound(ctx, d)
@@ -448,7 +451,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			},
 		}
 		for _, snd := range senders {
-			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, Run: gate.run(func(ctx context.Context) error {
+			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, Run: gate.runSink(func(ctx context.Context) error {
 				_, err := auditapp.Deliver(ctx, d, snd)
 				return err
 			})})
@@ -460,8 +463,8 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 	}
 }
 
-// lapsedRetention is the retention policy while the feature is off at start (a lapsed licence, or
-// none): no rules (AUDIT_RETENTION is ignored), no hold, only the record of each run that deleted,
+// lapsedRetention is the retention policy while the feature is off at start (an ended trial, or no
+// licence for it): no rules (AUDIT_RETENTION is ignored), no hold, only the record of each run that deleted,
 // once a chain exists (a pruning row under AUDIT_CHAIN_KEY when set, without a MAC otherwise), so
 // records sealed before the lapse that AUDIT_RETENTION_DAYS deletes stay excused for verify-audit.
 // Without AUDIT_RETENTION_DAYS the core registers no job for it.
@@ -549,25 +552,46 @@ func (a *headAlarm) judge(err error) error {
 	return nil
 }
 
-// auditGate judges the licence at each run; the first refusal is logged once per process.
+// auditGate judges the licence at each run; the first refusal of each kind is logged once per process.
 type auditGate struct {
-	lic    *license.License
-	clock  kernel.Clock
-	logger *slog.Logger
-	once   sync.Once
+	lic             *license.License
+	clock           kernel.Clock
+	logger          *slog.Logger
+	lapsed, stopped sync.Once
 }
 
-func (g *auditGate) allows() bool {
+// seals reports whether the chain is still kept (sealing, chain pruning, the retention hold).
+func (g *auditGate) seals() bool {
+	if g.lic.Keeps(auditExportFeature, g.clock.Now()) {
+		return true
+	}
+	g.lapsed.Do(func() { g.logger.Warn(msgAuditLapsed) })
+	return false
+}
+
+// sends reports whether the sinks may send: only while the licence is in force.
+func (g *auditGate) sends() bool {
+	if !g.seals() {
+		return false
+	}
 	if g.lic.Allows(auditExportFeature, g.clock.Now()) {
 		return true
 	}
-	g.once.Do(func() { g.logger.Warn(msgAuditLapsed) })
+	g.stopped.Do(func() { g.logger.Warn(msgAuditSendingStopped) })
 	return false
 }
 
 func (g *auditGate) run(job func(context.Context) error) func(context.Context) error {
+	return gated(g.seals, job)
+}
+
+func (g *auditGate) runSink(job func(context.Context) error) func(context.Context) error {
+	return gated(g.sends, job)
+}
+
+func gated(allowed func() bool, job func(context.Context) error) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if !g.allows() {
+		if !allowed() {
 			return nil
 		}
 		return job(ctx)

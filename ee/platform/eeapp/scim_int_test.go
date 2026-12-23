@@ -624,6 +624,42 @@ func TestSCIMAfterTheLicenceExpired(t *testing.T) {
 	}
 }
 
+// A paid licence lapsing takes nothing from SCIM, while the server runs and after a restart: the
+// identity provider still deactivates a dismissed person and still owns them.
+func TestSCIMOutlivesAPaidLicence(t *testing.T) {
+	clock := &movableClock{t: time.Now().UTC()}
+	s := newEEStack(t, map[string]string{"SCIM": "on", "LICENSE_KEY": testLicence(t, clock.Now().Add(time.Hour), false, "scim")}, clock)
+	stop := s.serveStoppable()
+	token := s.mustCLI("create-scim-token", "--name", "idp")
+	create := func(sub string) string {
+		t.Helper()
+		m := s.mustSCIM(201, token, "POST", "/scim/v2/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+			"userName":"`+sub+`@example.com","externalId":"`+sub+`","displayName":"`+sub+`","active":true}`)
+		return m["id"].(string)
+	}
+	dismiss := func(id, sub string) {
+		t.Helper()
+		s.mustSCIM(200, token, "PATCH", "/scim/v2/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+			"Operations":[{"op":"replace","path":"active","value":false}]}`)
+		var disabled, managed bool
+		if err := s.db.QueryRow(context.Background(), `select disabled, directory_managed from identity.users where oidc_sub = $1`, sub).
+			Scan(&disabled, &managed); err != nil || !disabled || !managed {
+			t.Errorf("%s: disabled %v, managed %v (%v)", sub, disabled, managed, err)
+		}
+	}
+	ann, bob := create("ann"), create("bob")
+	clock.add(60 * 24 * time.Hour) // past the 14 days of grace
+	dismiss(ann, "ann")
+	stop()
+	s.serve()
+	dismiss(bob, "bob")
+	create("cy")
+	// Directory mode is on after the restart too: the provider's people are not the CLI's to change.
+	if code, _, _ := s.cli("create-user", "--sub", "cy", "--name", "cy", "--admin"); code != 1 {
+		t.Errorf("create-user --admin on a provider's person: exit %d, want 1", code)
+	}
+}
+
 // The token commands parse their arguments with the core's parser: an option-like value after
 // --name is ambiguous (exit 2, the core's text) and nothing is created or revoked.
 func TestSCIMTokenCommandsRefuseWhatTheCoreRefuses(t *testing.T) {

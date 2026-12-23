@@ -51,7 +51,7 @@ func RecordPruned(ctx context.Context, d Deps, run PrunedRun) error {
 }
 
 // RecordPrunedIfChained is RecordPruned once a chain exists (domain.HeadView.Chained), else nothing:
-// the record of a retention run while the feature is off at start (a lapsed licence), so the
+// the record of a retention run while the feature is off at start (an ended trial, or no licence), so the
 // records it deleted that were sealed before stay excused; an install that never sealed records
 // nothing.
 func RecordPrunedIfChained(ctx context.Context, d Deps, run PrunedRun) error {

@@ -54,7 +54,7 @@ func (u users) List(context.Context) ([]domain.User, error) { return nil, nil }
 func (u users) CountEnabledPeople(context.Context) (int, error) {
 	n := 0
 	for _, x := range u {
-		if domain.TakesASeat(*x) {
+		if domain.IsActivePerson(*x) {
 			n++
 		}
 	}

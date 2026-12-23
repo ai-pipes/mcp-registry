@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- Enterprise edition: administrators are reminded to renew from 30 days before a licence expires (14 for a trial), in the grace and after it: in the sidebar and with one log warning a day.
+
+### Changed
+
+- **Enterprise edition: a paid licence that expired stops only the sending of audit records.** SCIM goes on creating and deactivating people and still owns them after a restart, and the audit log is still sealed; before, both stopped 14 days after the expiry. Records that were not sent are kept, whatever the retention says, and sent after the renewal, so the audit log grows meanwhile. A trial still ends at its expiry.
+- **Enterprise edition: a fuller `ee/LICENSE`.** A trial key allows an internal evaluation without a separate agreement, and development and testing outside production need none. The right to use the edition otherwise lasts for the term of the licence agreement; that the software goes on working after it does not extend it. Resale, hosting it for others and circumventing the licence check are ruled out, and the text now has a warranty disclaimer and a limitation of liability.
+- **Enterprise edition: no seats.** A licence does not limit people: `licence seats exceeded` is gone, a key needs no `seats` (an older key's is ignored; 3.1.0 and earlier refuse a key without them), and `GET /api/license` answers without `seats` and `seatsUsed`, with `expiresSoon`. The `license` command prints `people: <n>` instead of `seats:`.
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

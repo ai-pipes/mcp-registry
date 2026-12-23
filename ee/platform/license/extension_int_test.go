@@ -200,9 +200,8 @@ func TestLicenseRouteReportsTheStatus(t *testing.T) {
 		s.serve()
 		_, v := s.getLicense(s.person("root", "--admin"))
 		want := map[string]any{
-			// local-admin (the first start without OIDC provisions it) and root.
-			"edition": "ee", "status": "none", "customer": nil, "seats": nil, "seatsUsed": float64(2),
-			"expiresAt": nil, "graceEndsAt": nil, "trial": false, "features": []any{},
+			"edition": "ee", "status": "none", "customer": nil,
+			"expiresAt": nil, "expiresSoon": false, "graceEndsAt": nil, "trial": false, "features": []any{},
 		}
 		if !equalJSON(v, want) {
 			t.Fatalf("%v\nwant %v", v, want)
@@ -214,15 +213,10 @@ func TestLicenseRouteReportsTheStatus(t *testing.T) {
 		s := newStack(t, sign(t, p))
 		s.serve()
 		admin := s.person("root", "--admin")
-		s.person("bob", "--member")
-		if code, sub := s.cli("create-service-account", "--name", "ci"); code != 0 || sub == "" {
-			t.Fatal("create-service-account")
-		}
 		_, v := s.getLicense(admin)
 		want := map[string]any{
-			// local-admin, root and bob; the service account takes no seat.
-			"edition": "ee", "status": "valid", "customer": "Acme Corp", "seats": float64(25), "seatsUsed": float64(3),
-			"expiresAt": p.EXP, "graceEndsAt": graceOf(t, p.EXP), "trial": false, "features": []any{"scim", "audit-export"},
+			"edition": "ee", "status": "valid", "customer": "Acme Corp",
+			"expiresAt": p.EXP, "expiresSoon": false, "graceEndsAt": graceOf(t, p.EXP), "trial": false, "features": []any{"scim", "audit-export"},
 		}
 		if !equalJSON(v, want) {
 			t.Fatalf("%v\nwant %v", v, want)
@@ -276,14 +270,14 @@ func TestLicenseCommandPrintsTheStatus(t *testing.T) {
 		t.Fatal("create-user")
 	}
 	code, out := s.cli("license")
-	want := "edition: ee\nstatus: grace\ncustomer: Acme Corp\nseats: 1/25\nexpires: " + p.EXP + "\nfeatures: scim, audit-export\nreason: in_grace\n"
+	want := "edition: ee\nstatus: grace\ncustomer: Acme Corp\nexpires: " + p.EXP + "\nfeatures: scim, audit-export\npeople: 1\nreason: in_grace\n"
 	if code != 0 || out != want {
 		t.Fatalf("exit %d\n%s\nwant\n%s", code, out, want)
 	}
 
 	s = newStack(t, "mrl1.garbage")
 	code, out = s.cli("license")
-	want = "edition: ee\nstatus: invalid\ncustomer: -\nseats: 0/-\nexpires: -\nfeatures: -\nreason: malformed\n"
+	want = "edition: ee\nstatus: invalid\ncustomer: -\nexpires: -\nfeatures: -\npeople: 0\nreason: malformed\n"
 	if code != 0 || out != want {
 		t.Fatalf("exit %d\n%s\nwant\n%s", code, out, want)
 	}

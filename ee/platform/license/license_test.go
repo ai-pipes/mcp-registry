@@ -20,7 +20,7 @@ func TestParseAcceptsAKeySignedByAKnownKid(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Claims{
-		KeyID: testKID, Customer: "Acme Corp", Seats: 25, Features: []string{"scim", "audit-export"},
+		KeyID: testKID, Customer: "Acme Corp", Features: []string{"scim", "audit-export"},
 		IssuedAt: issued, ExpiresAt: expires,
 	}
 	if !reflect.DeepEqual(c, want) {
@@ -44,7 +44,7 @@ func TestParseRefusesATamperedPayload(t *testing.T) {
 	key := sign(t, validPayload())
 	parts := strings.Split(key, ".")
 	p := validPayload()
-	p.Seats = 2500
+	p.Customer = "Mallory"
 	tampered := parts[0] + "." + encode(t, p) + "." + parts[2]
 	if _, err := Parse(kernel.NewSecret(tampered), testKeys(t)); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("err %v, want ErrBadSignature", err)
@@ -74,7 +74,7 @@ func TestParseRefusesAnUnknownKid(t *testing.T) {
 
 func TestParseRefusesGarbage(t *testing.T) {
 	_, priv := testPair(t)
-	good := sign(t, validPayload())
+	good := sign(t, payloadWithTrailingBits())
 	parts := strings.Split(good, ".")
 	with := func(edit func(*payload)) string {
 		p := validPayload()
@@ -99,7 +99,6 @@ func TestParseRefusesGarbage(t *testing.T) {
 		{"v: 2", with(func(p *payload) { p.V = 2 }), ErrUnsupportedVersion},
 		{"no v", signRaw(priv, base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"test"}`))), ErrUnsupportedVersion},
 		{"no customer", with(func(p *payload) { p.Customer = " " }), ErrMalformed},
-		{"no seats", with(func(p *payload) { p.Seats = 0 }), ErrMalformed},
 		{"iat not RFC 3339", with(func(p *payload) { p.IAT = "2026-12-01" }), ErrMalformed},
 		{"exp not RFC 3339", with(func(p *payload) { p.EXP = "tomorrow" }), ErrMalformed},
 		{"exp before iat", with(func(p *payload) { p.EXP = issued.Add(-time.Hour).Format(time.RFC3339) }), ErrMalformed},
@@ -141,6 +140,14 @@ func TestParseErrorsAreFixedTexts(t *testing.T) {
 	}
 }
 
+// payloadWithTrailingBits is a valid payload whose base64url text has unused trailing bits (its
+// JSON's length is no multiple of 3), which nonCanonical needs.
+func payloadWithTrailingBits() payload {
+	p := validPayload()
+	p.Customer += "."
+	return p
+}
+
 // nonCanonical sets the lowest of the unused trailing bits of an unpadded base64url text (its
 // length must not be a multiple of 4): the lenient decoder ignores them, the strict one refuses.
 func nonCanonical(s string) string {
@@ -151,7 +158,7 @@ func nonCanonical(s string) string {
 
 // The helper really produces what the lenient decoder accepts and the strict one refuses.
 func TestNonCanonicalIsReadByTheLenientDecoderOnly(t *testing.T) {
-	parts := strings.Split(sign(t, validPayload()), ".")
+	parts := strings.Split(sign(t, payloadWithTrailingBits()), ".")
 	for _, p := range parts[1:] {
 		nc := nonCanonical(p)
 		a, err1 := base64.RawURLEncoding.DecodeString(p)
@@ -161,6 +168,19 @@ func TestNonCanonicalIsReadByTheLenientDecoderOnly(t *testing.T) {
 		}
 		if _, err := base64.RawURLEncoding.Strict().DecodeString(nc); err == nil {
 			t.Fatalf("%q: the strict decoder accepts it", nc)
+		}
+	}
+}
+
+// Keys issued for 3.1 and earlier carry a number of seats: it is ignored, whatever it says.
+func TestParseIgnoresTheSeatsOfAnOlderKey(t *testing.T) {
+	for _, seats := range []any{25, 0, "many"} {
+		c, err := Parse(kernel.NewSecret(sign(t, map[string]any{
+			"v": 1, "kid": testKID, "customer": "Acme Corp", "seats": seats, "features": []string{"scim"},
+			"iat": issued.Format(time.RFC3339), "exp": expires.Format(time.RFC3339), "trial": false,
+		})), testKeys(t))
+		if err != nil || c.Customer != "Acme Corp" {
+			t.Errorf("seats %v: %+v (%v)", seats, c, err)
 		}
 	}
 }

@@ -306,7 +306,7 @@ func (r fakeUsers) List(context.Context) ([]domain.User, error) {
 func (r fakeUsers) CountEnabledPeople(context.Context) (int, error) {
 	n := 0
 	for _, u := range r.s.users {
-		if domain.TakesASeat(*u) {
+		if domain.IsActivePerson(*u) {
 			n++
 		}
 	}

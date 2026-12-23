@@ -2,7 +2,7 @@
 
 // Package license is the enterprise edition's offline licence key (owner decision 6 of 2.5.0):
 // `mrl1.<payload>.<sig>`, base64url without padding, the payload a JSON object
-// {"v":1,"kid","customer","seats","features","iat","exp","trial"} with RFC 3339 times and the
+// {"v":1,"kid","customer","features","iat","exp","trial"} with RFC 3339 times and the
 // signature Ed25519 over the ASCII bytes of `mrl1.<payload>` (the payload as it appears in the
 // key). The public keys are built in (keys.go); the private key and the issuing tool are never in
 // this repository. Nothing here talks to a network.
@@ -30,11 +30,10 @@ var (
 	ErrUnsupportedVersion = errors.New("licence key: unsupported version")
 )
 
-// Claims is what a valid key grants: whose it is, how many seats (enabled people who signed in, service
-// accounts excluded), which features, from when until when, and whether it is a trial.
+// Claims is what a valid key grants: whose it is, which features, from when until when, and whether
+// it is a trial. People are not limited: the "seats" that keys for 3.1 and earlier carry is ignored.
 type Claims struct {
 	KeyID, Customer     string
-	Seats               int
 	Features            []string
 	IssuedAt, ExpiresAt time.Time
 	Trial               bool
@@ -55,7 +54,6 @@ type wire struct {
 	V        *int     `json:"v"`
 	KID      string   `json:"kid"`
 	Customer string   `json:"customer"`
-	Seats    int      `json:"seats"`
 	Features []string `json:"features"`
 	IAT      string   `json:"iat"`
 	EXP      string   `json:"exp"`
@@ -65,7 +63,7 @@ type wire struct {
 // Parse reads and verifies a key against keys (kid -> public key). The checks, in order: the
 // shape (three parts, the prefix, canonical base64url without padding or line breaks, a 64-byte
 // signature, a JSON object),
-// the version, the kid, the signature, then the claims themselves (a customer, at least one seat,
+// the version, the kid, the signature, then the claims themselves (a customer,
 // RFC 3339 times with exp after iat, no empty feature). White space around the key is ignored.
 // An unset secret is malformed. The error is one of the Err values, never carrying the key.
 func Parse(key kernel.Secret, keys map[string]ed25519.PublicKey) (Claims, error) {
@@ -112,7 +110,7 @@ func Parse(key kernel.Secret, keys map[string]ed25519.PublicKey) (Claims, error)
 func claimsOf(w wire) (Claims, error) {
 	iat, err1 := time.Parse(time.RFC3339, w.IAT)
 	exp, err2 := time.Parse(time.RFC3339, w.EXP)
-	if err1 != nil || err2 != nil || !exp.After(iat) || strings.TrimSpace(w.Customer) == "" || w.Seats < 1 {
+	if err1 != nil || err2 != nil || !exp.After(iat) || strings.TrimSpace(w.Customer) == "" {
 		return Claims{}, ErrMalformed
 	}
 	features := make([]string, 0, len(w.Features))
@@ -123,7 +121,7 @@ func claimsOf(w wire) (Claims, error) {
 		features = append(features, f)
 	}
 	return Claims{
-		KeyID: w.KID, Customer: w.Customer, Seats: w.Seats, Features: features,
+		KeyID: w.KID, Customer: w.Customer, Features: features,
 		IssuedAt: iat.UTC(), ExpiresAt: exp.UTC(), Trial: w.Trial,
 	}, nil
 }

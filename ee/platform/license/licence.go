@@ -4,6 +4,7 @@ package license
 
 import (
 	"crypto/ed25519"
+	"slices"
 	"time"
 )
 
@@ -25,13 +26,13 @@ func Load(cfg Config, keys map[string]ed25519.PublicKey) *License {
 // Allows reports whether the licence counts at now (status valid or grace) and lists the feature
 // (compared exactly).
 func (v *License) Allows(feature string, now time.Time) bool {
-	if !Judge(v.claims, v.err, v.set, now).Counts() {
-		return false
-	}
-	for _, f := range v.claims.Features {
-		if f == feature {
-			return true
-		}
-	}
-	return false
+	return Judge(v.claims, v.err, v.set, now).Counts() && slices.Contains(v.claims.Features, feature)
+}
+
+// Keeps reports whether a feature the customer's security rests on works at now: while Allows
+// does, and also after a paid licence lapsed, so that a late payment never leaves a dismissed
+// person with access or a gap in the sealed audit log. A trial ends at its expiry.
+func (v *License) Keeps(feature string, now time.Time) bool {
+	lapsed := Judge(v.claims, v.err, v.set, now) == StatusExpired && !v.claims.Trial
+	return v.Allows(feature, now) || lapsed && slices.Contains(v.claims.Features, feature)
 }

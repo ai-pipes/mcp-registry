@@ -1,3 +1,19 @@
-This licence applies to the files under ee/ (and apps/web/src/ee/); the rest of the repository is under the MIT licence in LICENSE.
+This licence applies to the files under ee/ and apps/web/src/ee/ and to the builds made with them (the "Enterprise Edition"); the rest of the repository is under the MIT licence in LICENSE.
 
-Copyright (c) 2026 Aleksandr Melnik. All rights reserved. Use, copying, modification and distribution require a valid mcp-registry Enterprise licence agreement and licence key. Source visibility grants no licence.
+Copyright (c) 2026 Aleksandr Melnik. All rights reserved. Use, copying, modification and distribution require a valid mcp-registry Enterprise licence agreement and licence key, except as sections 1 and 2 allow. Source visibility grants no licence.
+
+1. Evaluation. A trial licence key issued by the copyright holder allows the organisation it is issued to to use the Enterprise Edition for its own internal evaluation until the key expires. No separate agreement is needed.
+
+2. Development. You may read the Enterprise Edition, and copy, modify and run it, only to develop and test it, including to propose changes to it, and never in production or on production data. You may publish a copy of the repository for that purpose, with this licence and all notices kept. Security research on your own installation is allowed on the same terms.
+
+3. Term. The right to use the Enterprise Edition under a licence agreement lasts for the term of that agreement and ends with it, unless the agreement says otherwise. The software may go on working after the term or after the licence key has expired, so that access control and the audit log are not interrupted; that neither extends the term nor grants any right to use it.
+
+4. Restrictions. Unless a licence agreement allows it, you may not sell, rent, sublicense or transfer the Enterprise Edition, or offer it to third parties as a hosted or managed service. You may not remove, disable or circumvent the licence key check, or remove or alter any licence, copyright or other notice.
+
+5. Precedence. Where a signed or accepted licence agreement with the copyright holder differs from this text, the agreement applies.
+
+6. Third-party components are under their own licences, listed in THIRD_PARTY_NOTICES. Nothing here limits the rights those licences give you.
+
+7. No warranty. THE ENTERPRISE EDITION IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+8. Limitation of liability. TO THE EXTENT THE LAW ALLOWS, THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE, ARISING FROM OR IN CONNECTION WITH THE ENTERPRISE EDITION OR ITS USE.

@@ -9,7 +9,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 )
 
-// The SQL count is domain.TakesASeat: enabled people who signed in; service accounts (enabled or disabled) and
+// The SQL count is domain.IsActivePerson: enabled people who signed in; service accounts (enabled or disabled) and
 // disabled people are left out.
 func TestCountEnabledPeopleCountsEnabledPeopleOnly(t *testing.T) {
 	ctx := context.Background()
@@ -39,7 +39,7 @@ func TestCountEnabledPeopleCountsEnabledPeopleOnly(t *testing.T) {
 	if n := count(); n != 1 {
 		t.Fatalf("ann disabled: %d", n)
 	}
-	// A person who never signed in (pre-provisioned by a directory) takes no seat.
+	// A person who never signed in (pre-provisioned by a directory) is not counted.
 	cy := newUser(t, a, "cy")
 	if _, err := pool.Exec(ctx, `update identity.users set last_login_at = null where id = $1`, cy.ID); err != nil {
 		t.Fatal(err)
