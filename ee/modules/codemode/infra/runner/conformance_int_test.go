@@ -361,6 +361,12 @@ func conformHTTP(t *testing.T, c *conformance) {
 		body := startBody(t, scriptRun{script: "result = 1", limits: &l}.message())
 		c.send(t, post, runs, body).wantError(t, 400, "invalid message: /limits/cpuMs: expected an integer from 1 to 2147483647")
 	})
+	t.Run("function name of 129 bytes", func(t *testing.T) {
+		long := strings.Repeat("f", 129)
+		body := startBody(t, scriptRun{script: "result = 1", functions: []string{"ok", long}}.message())
+		c.send(t, post, runs, body).wantError(t, 400,
+			"invalid message: /functions/1: expected a string of at most 128 characters matching ^[A-Za-z_][A-Za-z0-9_]*$")
+	})
 	t.Run("extra field with 70-char name", func(t *testing.T) {
 		body := bytes.TrimSuffix(validStart(t), []byte("}"))
 		body = append(body, []byte(`,"`+strings.Repeat("a", 70)+`":1}`)...)

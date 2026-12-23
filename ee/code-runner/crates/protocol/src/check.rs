@@ -25,8 +25,8 @@ pub const MAX_MESSAGE: usize = 2000;
 pub const RUN_ID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 /// A function name: an identifier.
 pub const FUNCTION_PATTERN: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
-/// The longest function name a call step may name, in bytes (the name is ASCII).
-pub const MAX_CALLED_NAME: usize = 128;
+/// The longest function name a start or a call step may name, in bytes (the name is ASCII).
+pub const MAX_FUNCTION_NAME: usize = 128;
 
 /// The largest integer a double holds exactly with its neighbours: `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -237,11 +237,13 @@ fn is_run_id(s: &str) -> bool {
         })
 }
 
-fn is_function_name(s: &str) -> bool {
+/// An identifier of at most `MAX_FUNCTION_NAME` bytes.
+fn is_bounded_function_name(s: &str) -> bool {
     let mut bytes = s.bytes();
-    bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+    s.len() <= MAX_FUNCTION_NAME
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -294,7 +296,9 @@ pub(crate) fn start_at(tree: &Tree<'_>, i: usize, at: &str) -> Result<StartRun, 
 fn function_names(tree: &Tree<'_>, i: usize, at: &str) -> Result<Vec<String>, Issue> {
     match tree.node(i) {
         Node::Array(items) if items.len() <= MAX_FUNCTIONS => {
-            let what = format!("a string matching {FUNCTION_PATTERN}");
+            let what = format!(
+                "a string of at most {MAX_FUNCTION_NAME} characters matching {FUNCTION_PATTERN}"
+            );
             items
                 .iter()
                 .enumerate()
@@ -304,7 +308,7 @@ fn function_names(tree: &Tree<'_>, i: usize, at: &str) -> Result<Vec<String>, Is
                         v,
                         &pointer(at, &n.to_string()),
                         &what,
-                        is_function_name,
+                        is_bounded_function_name,
                     )
                 })
                 .collect()
@@ -504,12 +508,9 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
                 }
                 "function" => {
                     let what = format!(
-                        "a string of at most {MAX_CALLED_NAME} characters matching {FUNCTION_PATTERN}"
+                        "a string of at most {MAX_FUNCTION_NAME} characters matching {FUNCTION_PATTERN}"
                     );
-                    string(tree, v, here, &what, |s| {
-                        s.len() <= MAX_CALLED_NAME && is_function_name(s)
-                    })
-                    .map(drop)
+                    string(tree, v, here, &what, is_bounded_function_name).map(drop)
                 }
                 "arguments" => match tree.node(v) {
                     Node::Object(entries) => entries
@@ -575,7 +576,7 @@ pub(crate) fn step_at(tree: &Tree<'_>, i: usize) -> Result<StepKind, Issue> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FUNCTION_PATTERN, MAX_CALLED_NAME, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, MAX_TIME_MS,
+        FUNCTION_PATTERN, MAX_FUNCTION_NAME, MAX_FUNCTIONS, MAX_MESSAGE, MAX_SEQ, MAX_TIME_MS,
         RUN_ID_PATTERN, StepKind, parse_resume, parse_start, parse_step,
     };
     use crate::{FailKind, Outcome};
@@ -662,7 +663,9 @@ mod tests {
             ),
             (
                 with(&["functions"], Some(r#"["ok", "a-b"]"#)),
-                format!("/functions/1: expected a string matching {FUNCTION_PATTERN}"),
+                format!(
+                    "/functions/1: expected a string of at most 128 characters matching {FUNCTION_PATTERN}"
+                ),
             ),
             (
                 with(&["functions"], Some(r#""f""#)),
@@ -812,6 +815,24 @@ mod tests {
         assert_eq!(
             start_issue(&with(&["limits", "memoryBytes"], Some("-0"))),
             "invalid message: /limits/memoryBytes: expected an integer >= 1"
+        );
+    }
+
+    #[test]
+    fn a_start_names_functions_of_at_most_128_bytes() {
+        let names = |name: &str| format!(r#"["ok", "{name}"]"#);
+        let longest = "f".repeat(MAX_FUNCTION_NAME);
+        let m = parse_start(with(&["functions"], Some(&names(&longest))).as_bytes())
+            .expect("a start naming a 128-byte function");
+        assert_eq!(m.functions, ["ok", longest.as_str()]);
+        assert_eq!(
+            start_issue(&with(
+                &["functions"],
+                Some(&names(&"f".repeat(MAX_FUNCTION_NAME + 1)))
+            )),
+            format!(
+                "invalid message: /functions/1: expected a string of at most 128 characters matching {FUNCTION_PATTERN}"
+            )
         );
     }
 
@@ -1059,11 +1080,11 @@ mod tests {
             format!(r#"{{"type":"call","seq":1,"function":"{name}","arguments":{{}},"line":1}}"#)
         };
         assert_eq!(
-            parse_step(&call(&"f".repeat(MAX_CALLED_NAME))),
+            parse_step(&call(&"f".repeat(MAX_FUNCTION_NAME))),
             Ok(StepKind::Call { seq: 1 })
         );
         for bad in [
-            "f".repeat(MAX_CALLED_NAME + 1),
+            "f".repeat(MAX_FUNCTION_NAME + 1),
             "1f".to_owned(),
             "f-g".to_owned(),
         ] {
@@ -1124,13 +1145,14 @@ mod tests {
         assert_eq!(start["runId"]["pattern"], RUN_ID_PATTERN);
         assert_eq!(start["functions"]["maxItems"], MAX_FUNCTIONS);
         assert_eq!(start["functions"]["items"]["pattern"], FUNCTION_PATTERN);
+        assert_eq!(start["functions"]["items"]["maxLength"], MAX_FUNCTION_NAME);
         let limits = &defs["Limits"]["properties"];
         assert_eq!(limits["cpuMs"]["maximum"], MAX_TIME_MS);
         assert_eq!(limits["idleMs"]["maximum"], MAX_TIME_MS);
         assert_eq!(limits["memoryBytes"].get("maximum"), None);
         assert_eq!(limits["resultBytes"].get("maximum"), None);
         let call = &defs["Step"]["oneOf"][0]["properties"]["function"];
-        assert_eq!(call["maxLength"], MAX_CALLED_NAME);
+        assert_eq!(call["maxLength"], MAX_FUNCTION_NAME);
         assert_eq!(call["pattern"], FUNCTION_PATTERN);
         let resume = &defs["Resume"]["properties"];
         assert_eq!(resume["seq"]["maximum"], MAX_SEQ);

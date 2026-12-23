@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -102,8 +103,18 @@ func TestProtocolSchemaCompiles(t *testing.T) {
 		Functions: []string{"gitea_get_me"},
 		Limits:    Limits{CPUMs: 10000, MemoryBytes: 64 << 20, IdleMs: 130000, ResultBytes: 24000},
 	}
-	if err := validate(t, compileDef(t, "StartRun"), start); err != nil {
+	startRun := compileDef(t, "StartRun")
+	if err := validate(t, startRun, start); err != nil {
 		t.Error(err)
+	}
+	// A start names functions of at most 128 bytes, as a call step does.
+	start.Functions = []string{strings.Repeat("f", 128)}
+	if err := validate(t, startRun, start); err != nil {
+		t.Errorf("a 128-byte function name: %v", err)
+	}
+	start.Functions = []string{strings.Repeat("f", 129)}
+	if err := validate(t, startRun, start); err == nil {
+		t.Error("a 129-byte function name: accepted")
 	}
 	resume := compileDef(t, "Resume")
 	for _, v := range []Resume{

@@ -55,7 +55,7 @@ const protocolSchema = `{
         "functions": {
           "type": "array",
           "maxItems": 1000,
-          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+          "items": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
         },
         "limits": { "$ref": "#/$defs/Limits" }
       }
