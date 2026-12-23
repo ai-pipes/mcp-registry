@@ -21,7 +21,7 @@ const testDigest = "4f1c0a5e9b3d7c2a6e8f0b1d3c5a7e9f2b4d6f8a0c1e3a5c7e9b1d3f5a7c
 func TestGenerateGolden(t *testing.T) {
 	for _, name := range []string{"plain", "variants", "paging", "nested"} {
 		t.Run(name, func(t *testing.T) {
-			out, collisions := Generate(loadTools(t, name), testDigest)
+			out, collisions := Generate(loadTools(t, name), testDigest, testHash)
 			if len(collisions) > 0 {
 				t.Fatalf("collisions: %v", collisions)
 			}
@@ -41,7 +41,7 @@ func TestGenerateGolden(t *testing.T) {
 }
 
 func TestGeneratePagingFunctions(t *testing.T) {
-	out, _ := Generate(loadTools(t, "paging"), testDigest)
+	out, _ := Generate(loadTools(t, "paging"), testDigest, testHash)
 	want := []Function{
 		{
 			Name: "gitea_list_pull_requests", Server: "gitea", Tool: "list_pull_requests",
@@ -87,7 +87,7 @@ func TestFunctionName(t *testing.T) {
 		{"1git", "x", "_1git_x"},
 		{"", "", "_"},
 	} {
-		if got := FunctionName(c.server, c.tool); got != c.want {
+		if got := FunctionName(testHash, c.server, c.tool); got != c.want {
 			t.Errorf("FunctionName(%q, %q) = %q, want %q", c.server, c.tool, got, c.want)
 		}
 	}
@@ -103,7 +103,7 @@ func TestArgumentNames(t *testing.T) {
 		}
 	}
 	in := `{"type":"object","required":["from"],"properties":{"from":{"type":"string"},"x-id":{"type":"integer"},"owner":{"type":"string"}}}`
-	out, collisions := Generate([]Tool{tool(t, "git", "log", in, `{"type":"object"}`, nil)}, testDigest)
+	out, collisions := Generate([]Tool{tool(t, "git", "log", in, `{"type":"object"}`, nil)}, testDigest, testHash)
 	if len(collisions) > 0 {
 		t.Fatal(collisions)
 	}
@@ -150,7 +150,7 @@ func TestCollisions(t *testing.T) {
 		}, []Collision{{Name: "git_log", Tools: []string{"git.log", "git.log"}}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, got := Generate(c.tools, testDigest)
+			out, got := Generate(c.tools, testDigest, testHash)
 			if !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("collisions\n got %+v\nwant %+v", got, c.want)
 			}
@@ -170,7 +170,7 @@ func TestCollisions(t *testing.T) {
 // Review Focus 1 and 2: a literal or a field name cannot leave its string, and a field that is not
 // a Python identifier keeps its real name as a key.
 func TestEscaping(t *testing.T) {
-	out, _ := Generate(loadTools(t, "nested"), testDigest)
+	out, _ := Generate(loadTools(t, "nested"), testDigest, testHash)
 	for _, want := range []string{
 		`"content-type": Literal["a\"b\n\\c \u00e9"]`,
 		`"class": NotRequired[Literal["public", "private", 1, True, None]]`,
@@ -196,7 +196,7 @@ func TestEscaping(t *testing.T) {
 
 // The digest is the caller's, but a broken one still cannot add a line.
 func TestDigestEscaped(t *testing.T) {
-	out, _ := Generate(nil, "x\nimport os")
+	out, _ := Generate(nil, "x\nimport os", testHash)
 	if out.Stubs != "# codemode-stubs v1 sha256:x\\nimport os\n"+imports+"\n" {
 		t.Fatalf("stubs %q", out.Stubs)
 	}
@@ -213,7 +213,7 @@ func TestInputShapes(t *testing.T) {
 		{"unsupported root", `{"allOf":[]}`, "def s_t(**kwargs: object) -> STResult: ..."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, _ := Generate([]Tool{tool(t, "s", "t", c.input, out, nil)}, testDigest)
+			got, _ := Generate([]Tool{tool(t, "s", "t", c.input, out, nil)}, testDigest, testHash)
 			if !strings.Contains(got.Stubs, "\n"+c.want+"\n") {
 				t.Fatalf("want %s in\n%s", c.want, got.Stubs)
 			}
@@ -258,7 +258,7 @@ func TestSelectingArgument(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tl := Tool{Server: "s", InputSchema: json.RawMessage(c.input), Contract: domain.Contract{Tool: "t", Variants: c.variants}}
-			got, _ := Generate([]Tool{tl}, testDigest)
+			got, _ := Generate([]Tool{tl}, testDigest, testHash)
 			lines := strings.Split(strings.TrimSuffix(got.Stubs, "\n"), "\n")[2:]
 			if !reflect.DeepEqual(lines, c.want) {
 				t.Fatalf("lines\n got %q\nwant %q", lines, c.want)
@@ -275,7 +275,7 @@ func TestTypeNames(t *testing.T) {
 		"foo":{"type":"object","properties":{"bar":{"type":"object","properties":{}}}},
 		"opt":{"type":["array","object","null"],"items":{"type":"integer"},"properties":{}},
 		"m":{"type":"object","additionalProperties":{"type":"object","properties":{}}}}}`
-	got, _ := Generate([]Tool{tool(t, "1s", "t", `{"type":"object","properties":{}}`, output, nil)}, testDigest)
+	got, _ := Generate([]Tool{tool(t, "1s", "t", `{"type":"object","properties":{}}`, output, nil)}, testDigest, testHash)
 	for _, want := range []string{
 		`_1sTResultFooBar = TypedDict("_1sTResultFooBar", {})`,
 		`_1sTResultFoo = TypedDict("_1sTResultFoo", {"bar": NotRequired[_1sTResultFooBar]})`,
@@ -308,7 +308,7 @@ func TestItemType(t *testing.T) {
 }
 
 func TestToolWithoutVariantsIsLeftOut(t *testing.T) {
-	out, collisions := Generate([]Tool{{Server: "s", Contract: domain.Contract{Tool: "t"}}}, testDigest)
+	out, collisions := Generate([]Tool{{Server: "s", Contract: domain.Contract{Tool: "t"}}}, testDigest, testHash)
 	if len(out.Functions) != 0 || len(collisions) != 0 || strings.Count(out.Stubs, "\n") != 2 {
 		t.Fatalf("got %+v %v", out, collisions)
 	}
@@ -322,7 +322,7 @@ func TestGenerateDeterministic(t *testing.T) {
 	for _, c := range cases {
 		base = append(base, loadTools(t, c)...)
 	}
-	want, wantColl := Generate(base, testDigest)
+	want, wantColl := Generate(base, testDigest, testHash)
 	rng := noise(0x9e3779b97f4a7c15)
 	for i := range 50 {
 		var tools []Tool
@@ -330,7 +330,7 @@ func TestGenerateDeterministic(t *testing.T) {
 			tools = append(tools, shuffledTools(t, c, &rng)...)
 		}
 		rng.shuffle(len(tools), func(a, b int) { tools[a], tools[b] = tools[b], tools[a] })
-		got, gotColl := Generate(tools, testDigest)
+		got, gotColl := Generate(tools, testDigest, testHash)
 		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotColl, wantColl) {
 			t.Fatalf("permutation %d changed the output:\n%s", i, got.Stubs)
 		}
@@ -413,7 +413,7 @@ func TestTypeNamesBounded(t *testing.T) {
 		props = append(props, `"`+strings.Repeat("b", 64)+strconv.Itoa(i)+`":{"type":"object","properties":{}}`)
 	}
 	output := `{"type":"object","properties":{` + strings.Join(props, ",") + `}}`
-	got, _ := Generate([]Tool{tool(t, "s", "t", `{"type":"object","properties":{}}`, output, nil)}, testDigest)
+	got, _ := Generate([]Tool{tool(t, "s", "t", `{"type":"object","properties":{}}`, output, nil)}, testDigest, testHash)
 	if len(got.Refused) > 0 {
 		t.Fatal(got.Refused)
 	}
@@ -459,7 +459,7 @@ func TestToolOverBudgetIsRefused(t *testing.T) {
 	}
 	big := Tool{Server: "s", InputSchema: json.RawMessage(input), Contract: domain.Contract{Tool: "big", Variants: variants}}
 	small := tool(t, "s", "small", `{"type":"object","properties":{}}`, `{"type":"object","properties":{}}`, nil)
-	out, collisions := Generate([]Tool{big, small}, testDigest)
+	out, collisions := Generate([]Tool{big, small}, testDigest, testHash)
 	if len(collisions) > 0 {
 		t.Fatal(collisions)
 	}
@@ -471,7 +471,7 @@ func TestToolOverBudgetIsRefused(t *testing.T) {
 	}
 	// Under the budget the same arguments are fine.
 	big.Contract.Variants = variants[:2]
-	if out, _ := Generate([]Tool{big}, testDigest); len(out.Refused) > 0 || len(out.Functions) != 1 {
+	if out, _ := Generate([]Tool{big}, testDigest, testHash); len(out.Refused) > 0 || len(out.Functions) != 1 {
 		t.Fatalf("two variants: %+v", out.Refused)
 	}
 }
@@ -484,7 +484,7 @@ func TestReservedFunctionNames(t *testing.T) {
 		tool(t, "", "_debug__", in, out, nil),
 		tool(t, "_", "import__", in, out, nil),
 		tool(t, "", "_x", in, out, nil),
-	}, testDigest)
+	}, testDigest, testHash)
 	want := []Refusal{{Tool: "._debug__", Reason: ReasonReserved}, {Tool: "_.import__", Reason: ReasonReserved}}
 	if len(collisions) > 0 || !reflect.DeepEqual(got.Refused, want) {
 		t.Fatalf("refused %v, collisions %v", got.Refused, collisions)

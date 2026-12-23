@@ -400,8 +400,8 @@ func (x *execution) buildTable(ctx context.Context, script string) (string, erro
 	now := x.d.Clock.Now()
 	var tools []resolvedTool
 	for _, row := range rows {
-		fn := typegen.FunctionName(row.Server, row.Tool)
-		if !named[fn] && !named[fn+"_all"] {
+		fn := typegen.FunctionName(x.d.Digest.DigestBytes, row.Server, row.Tool)
+		if !named[fn] && !named[typegen.AllFunctionName(x.d.Digest.DigestBytes, fn)] {
 			continue
 		}
 		view, ok, err := visibleTool(ctx, x.d, x.p, row.Server+"."+row.Tool)

@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import type { RouteObject } from 'react-router';
 
 /** A menu entry an edition adds to the admin section; `to` is under `/admin/`. */
-export interface EditionNavItem {
+interface EditionNavItem {
   to: string;
   label: string;
   icon: LucideIcon;

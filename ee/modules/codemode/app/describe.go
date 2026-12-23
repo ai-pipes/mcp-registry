@@ -188,7 +188,7 @@ func generate(d Deps, tools []resolvedTool) (typegen.Output, map[string]bool, er
 	if err != nil {
 		return typegen.Output{}, nil, err
 	}
-	out, collisions := typegen.Generate(gen, digest)
+	out, collisions := typegen.Generate(gen, digest, d.Digest.DigestBytes)
 	left := map[string]bool{}
 	for _, c := range collisions {
 		for _, owner := range c.Tools {

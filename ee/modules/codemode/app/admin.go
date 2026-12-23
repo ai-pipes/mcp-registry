@@ -218,9 +218,9 @@ func enablePaging(t resolvedTool, raw json.RawMessage) (json.RawMessage, error) 
 }
 
 // functionNames are the functions a tool may define in the stubs: its own and its _all.
-func functionNames(server, tool string) []string {
-	fn := typegen.FunctionName(server, tool)
-	return []string{fn, fn + "_all"}
+func functionNames(hash typegen.Hash, server, tool string) []string {
+	fn := typegen.FunctionName(hash, server, tool)
+	return []string{fn, typegen.AllFunctionName(hash, fn)}
 }
 
 // checkFunctionNames refuses a tool whose functions another enabled tool (of any server) defines.
@@ -230,14 +230,14 @@ func checkFunctionNames(ctx context.Context, d Deps, server, tool string) error 
 		return err
 	}
 	mine := map[string]bool{}
-	for _, n := range functionNames(server, tool) {
+	for _, n := range functionNames(d.Digest.DigestBytes, server, tool) {
 		mine[n] = true
 	}
 	for _, o := range others {
 		if o.Server == server && o.Tool == tool {
 			continue
 		}
-		for _, n := range functionNames(o.Server, o.Tool) {
+		for _, n := range functionNames(d.Digest.DigestBytes, o.Server, o.Tool) {
 			if mine[n] {
 				return kernel.NewDomainError(CodeExists, fmt.Sprintf(
 					"function %s of %s.%s is also a function of %s.%s, which is enabled", n, server, tool, o.Server, o.Tool))

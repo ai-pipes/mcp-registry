@@ -88,7 +88,7 @@ func Stubs(ctx context.Context, d Deps, p Principal, server string) (string, err
 	if err != nil {
 		return "", err
 	}
-	out, _ := typegen.Generate(gen, digest)
+	out, _ := typegen.Generate(gen, digest, d.Digest.DigestBytes)
 	return out.Stubs, nil
 }
 
@@ -227,7 +227,7 @@ func resolveTool(dg Digester, server string, v catalog.ToolView, stored *StoredC
 		reason = why
 	}
 	t.status = ToolStatus{
-		Server: server, Tool: v.Name, Function: typegen.FunctionName(server, v.Name),
+		Server: server, Tool: v.Name, Function: typegen.FunctionName(dg.DigestBytes, server, v.Name),
 		Source: in.Source, Status: status, Reason: reason,
 		ReadOnlyHint: v.Annotations.ReadOnlyHint, InputSHA256: inputSHA, Checks: v.Checks,
 	}

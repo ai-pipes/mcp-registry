@@ -73,14 +73,14 @@ const (
 // out before names are compared, so it collides with nothing. The others are written in the order of their function names, each from
 // its own contract and input schema alone, so the output depends on the set of tools only, never
 // on their order.
-func Generate(tools []Tool, digest string) (Output, []Collision) {
+func Generate(tools []Tool, digest string, hash Hash) (Output, []Collision) {
 	var out Output
 	stubs := make([]*toolStubs, 0, len(tools))
 	for _, t := range tools {
 		if len(t.Contract.Variants) == 0 {
 			continue
 		}
-		if s := buildTool(t); s.refusal != "" {
+		if s := buildTool(t, hash); s.refusal != "" {
 			out.Refused = append(out.Refused, Refusal{Tool: s.owner, Reason: s.refusal})
 		} else {
 			stubs = append(stubs, s)
@@ -144,9 +144,9 @@ type param struct {
 }
 
 // buildTool writes the stubs of one tool on its own.
-func buildTool(t Tool) *toolStubs {
+func buildTool(t Tool, hash Hash) *toolStubs {
 	c := t.Contract
-	s := &toolStubs{owner: t.Server + "." + c.Tool, fn: FunctionName(t.Server, c.Tool)}
+	s := &toolStubs{owner: t.Server + "." + c.Tool, fn: FunctionName(hash, t.Server, c.Tool)}
 	if len(s.fn) >= 4 && strings.HasPrefix(s.fn, "__") && strings.HasSuffix(s.fn, "__") {
 		s.refusal = ReasonReserved
 		return s
@@ -203,7 +203,7 @@ func buildTool(t Tool) *toolStubs {
 			if v.OutputType != nil {
 				item = ts.expr(itemType(v.OutputType, v.Paging.Items), resultPath(v.When))
 			}
-			all = append(all, def(s.fn+allSuffix, ps, rest, "list["+item+"]"))
+			all = append(all, def(AllFunctionName(hash, s.fn), ps, rest, "list["+item+"]"))
 			size += len(all[len(all)-1]) + len("@overload\n\n")
 			addArgs(allArgs, ps)
 		}
@@ -219,9 +219,9 @@ func buildTool(t Tool) *toolStubs {
 	s.names = append([]string{s.fn}, ts.order...)
 	s.functions = []Function{{Name: s.fn, Server: t.Server, Tool: c.Tool, Args: plainArgs}}
 	if len(all) > 0 {
-		s.names = append(s.names, s.fn+allSuffix)
+		s.names = append(s.names, AllFunctionName(hash, s.fn))
 		s.functions = append(s.functions,
-			Function{Name: s.fn + allSuffix, Server: t.Server, Tool: c.Tool, Args: allArgs, All: true})
+			Function{Name: AllFunctionName(hash, s.fn), Server: t.Server, Tool: c.Tool, Args: allArgs, All: true})
 	}
 	return s
 }

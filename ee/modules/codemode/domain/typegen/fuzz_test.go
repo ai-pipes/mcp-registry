@@ -51,7 +51,7 @@ func FuzzGenerate(f *testing.F) {
 			{Server: server, InputSchema: input, Contract: domain.Contract{Tool: toolName, Variants: []domain.Variant{variant(lit), variant(lit + "!")}}},
 			{Server: toolName, InputSchema: input, Contract: domain.Contract{Tool: server, Variants: []domain.Variant{variant(fieldName)}}},
 		}
-		out, _ := Generate(tools, lit)
+		out, _ := Generate(tools, lit, testHash)
 		checkStubText(t, out.Stubs)
 	})
 }

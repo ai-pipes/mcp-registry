@@ -16,13 +16,35 @@ import (
 // FunctionName is the Python function of a tool: "<server>_<tool>" with every character outside
 // [A-Za-z0-9_] replaced by "_" (design 6.1). A name that would start with a digit (a server slug
 // always starts with a letter, so only a hand-made one can) gets a leading "_" to stay an
-// identifier.
-func FunctionName(server, tool string) string {
+// identifier. The result is capped by capName, with hash.
+func FunctionName(hash Hash, server, tool string) string {
 	name := identifierChars(server + "_" + tool)
 	if startsWithDigit(name) {
 		name = "_" + name
 	}
-	return name
+	return capName(hash, name)
+}
+
+// AllFunctionName is the function that reads the paged tool whose function is fn page by page:
+// fn + "_all", capped by capName, with hash.
+func AllFunctionName(hash Hash, fn string) string { return capName(hash, fn+allSuffix) }
+
+// Hash is the lower-case hex SHA-256 of b. It comes from the caller, as crypto lives in infra
+// (app.Digester.DigestBytes).
+type Hash func(b []byte) string
+
+// maxFunctionBytes is the longest function name a start may carry (protocol.schema.json).
+const maxFunctionBytes = 128
+
+// capName keeps a function name within maxFunctionBytes: a longer one becomes its first 119
+// bytes, "_" and the first 8 hex digits of the SHA-256 of the whole name, exactly
+// maxFunctionBytes, still an identifier and the same on every call. Two long names that still
+// meet are told apart by the generator's collision rule like any other pair.
+func capName(hash Hash, name string) string {
+	if len(name) <= maxFunctionBytes { // ASCII only, so a byte is a character
+		return name
+	}
+	return name[:maxFunctionBytes-9] + "_" + hash([]byte(name))[:8]
 }
 
 // argumentName is the Python parameter of an upstream argument: the argument itself when it is an
@@ -138,21 +160,21 @@ func escapeASCII(s string) string {
 			b.WriteString(`\t`)
 		case r < 0x20 || r == 0x7f:
 			b.WriteString(`\x`)
-			b.WriteString(hex(int(r), 2))
+			b.WriteString(hexDigits(int(r), 2))
 		case r < utf8.RuneSelf:
 			b.WriteRune(r)
 		case r <= 0xffff:
 			b.WriteString(`\u`)
-			b.WriteString(hex(int(r), 4))
+			b.WriteString(hexDigits(int(r), 4))
 		default:
 			b.WriteString(`\U`)
-			b.WriteString(hex(int(r), 8))
+			b.WriteString(hexDigits(int(r), 8))
 		}
 	}
 	return b.String()
 }
 
-func hex(n, width int) string {
+func hexDigits(n, width int) string {
 	h := strconv.FormatInt(int64(n), 16)
 	return strings.Repeat("0", width-len(h)) + h
 }
