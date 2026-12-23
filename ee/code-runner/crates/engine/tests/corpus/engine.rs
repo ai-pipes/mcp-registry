@@ -370,7 +370,7 @@ fn no_result() {
     let _e = engine();
     assert_eq!(
         run("x = 1", Opts::default()),
-        json!({"type": "failed", "kind": "runtime", "message": "The script must assign its answer to result."})
+        json!({"type": "failed", "kind": "runtime", "message": "The script must assign its answer to result, as in: result = {...}"})
     );
 }
 
@@ -379,7 +379,7 @@ fn no_result_on_a_path_the_checker_cannot_see() {
     let _e = engine();
     assert_eq!(
         run("x = 1\nif x > 1:\n    result = 2", Opts::default()),
-        json!({"type": "failed", "kind": "runtime", "message": "The script must assign its answer to result."})
+        json!({"type": "failed", "kind": "runtime", "message": "The script must assign its answer to result, as in: result = {...}"})
     );
 }
 

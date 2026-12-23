@@ -133,7 +133,7 @@ func conformEngine(t *testing.T, c *conformance) {
 	})
 	t.Run("no result", func(t *testing.T) {
 		_, body := c.run(t, scriptRun{script: "x = 1"})
-		const want = `{"type":"failed","kind":"runtime","message":"The script must assign its answer to result."}`
+		const want = `{"type":"failed","kind":"runtime","message":"The script must assign its answer to result, as in: result = {...}"}`
 		if body != want {
 			t.Fatalf("body = %s, want %s", body, want)
 		}

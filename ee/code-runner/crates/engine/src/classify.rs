@@ -13,7 +13,8 @@ use crate::lines::Lines;
 
 /// Messages longer than this many code points are cut (the schema counts them so).
 const MAX_MESSAGE: usize = 2000;
-pub(crate) const NO_RESULT: &str = "The script must assign its answer to result.";
+pub(crate) const NO_RESULT: &str =
+    "The script must assign its answer to result, as in: result = {...}";
 pub(crate) const STOPPED: &str = "The script's process stopped.";
 
 /// A failed step; the message is cut to 2000 code points.
