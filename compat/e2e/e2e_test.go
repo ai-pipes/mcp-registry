@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,9 @@ const hostResolverRules = "MAP host.docker.internal 127.0.0.1, MAP *.compat.test
 // TestBrowserFlows runs the Playwright flows (e2e/flows) in Chromium against the image under test
 // (COMPAT_IMAGE) and fails when Playwright fails. Three stacks are booted: without OIDC (the
 // sign-in by link and most flows), with the fake IdP, and one whose public address is
-// gateway.compat.test with an OAuth provider at idp.compat.test, which makes the connect flow the
-// same site as the gateway (the session cookie is SameSite=Strict).
+// gateway.compat.test with an OAuth provider at idp.compat.test. The connect flow thus runs with a
+// provider on another site (localhost and host.docker.internal), where the browser holds back the
+// SameSite=Strict session cookie on the way back, and with one on the gateway's own site.
 func TestBrowserFlows(t *testing.T) {
 	// E2E_PLAYWRIGHT_ARGS (space separated) selects flows, for example a file name. Arguments that
 	// would let a run that tested nothing pass, or change the reporters this test reads, are refused.
@@ -84,6 +86,8 @@ func TestBrowserFlows(t *testing.T) {
 		"E2E_HOST_RESOLVER_RULES="+hostResolverRules,
 		"E2E_OUTPUT_DIR="+out,
 		"PLAYWRIGHT_JSON_OUTPUT_NAME="+report,
+		// 08b judges the reference by its own behaviour (a run with COMPAT_FIXED set and empty).
+		"E2E_CONNECT_ANY_SITE="+strconv.FormatBool(plain.Fixed(harness.DevConnectAnySite)),
 	)
 	w := &logWriter{t: t}
 	cmd.Stdout, cmd.Stderr = w, w // the same writer: exec copies both through one goroutine

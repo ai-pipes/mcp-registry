@@ -201,6 +201,11 @@ func TestIsRefreshRejected(t *testing.T) {
 		{"400 invalid_request", f(400, "invalid_request"), true},
 		{"401 invalid_token", f(401, "invalid_token"), true},
 		{"200 nothing", f(200, ""), false},
+		{"200 invalid_grant", f(200, "invalid_grant"), true},
+		{"github refresh token expired or used", f(200, "bad_refresh_token"), true},
+		{"200 invalid_client", f(200, "invalid_client"), false},
+		{"github wrong client secret", f(200, "incorrect_client_credentials"), false},
+		{"200 server_error", f(200, "server_error"), false},
 	} {
 		if got := domain.IsRefreshRejected(c.in); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)

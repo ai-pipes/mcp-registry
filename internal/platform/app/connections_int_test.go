@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +23,7 @@ import (
 	catdomain "github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
@@ -466,7 +470,7 @@ func TestConnectionsOnTheComposedServer(t *testing.T) {
 			t.Fatal("the state was used twice")
 		}
 		// The callback needs no session of its own, but never creates a connection without one.
-		if status, loc := e.noRedirect(callbackPath("x", "y"), ""); status != http.StatusFound || loc != "/connections?error=unauthenticated" {
+		if status, loc := e.noRedirect(callbackPath("x", "y")+"&resumed=1", ""); status != http.StatusFound || loc != "/connections?error=unauthenticated" {
 			t.Fatalf("callback without a session: %d %q", status, loc)
 		}
 	})
@@ -873,5 +877,84 @@ func TestACallbackStateWithANULIsInvalidStateAgainstTheRealStore(t *testing.T) {
 	}
 	if n := len(rs.logs.find(t, "connections: connect callback failed")); n != 0 {
 		t.Fatalf("%d unexpected-error records", n)
+	}
+}
+
+// A browser coming back from a provider on another site brings no SameSite=Strict cookie: the
+// composed server answers with the page that opens the callback once more, under the platform's
+// headers, and the pass with the session connects. Both names of the session cookie.
+func TestACallbackFromAnotherSiteConnectsOnTheComposedServer(t *testing.T) {
+	for secure, cookieName := range map[bool]string{true: "__Host-mcp_session", false: "mcp_session"} {
+		t.Run(cookieName, func(t *testing.T) {
+			url := pgtest.StartURL(t)
+			rs := startReal(t, url, newKey(t), func(c *config.Config) {
+				catalogConfig(c)
+				c.CookieSecure = secure
+			})
+			e := &conEnv{t: t, rs: rs, url: url}
+			prov, up := e.provider("far"), newMCPFake(t, "alpha")
+			alice := e.admin("alice")
+			get := func(path, cookie string) (int, http.Header, string) {
+				req, err := http.NewRequest("GET", rs.base+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Cookie", cookie)
+				c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+				res, err := c.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				body, err := io.ReadAll(res.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.StatusCode, res.Header, string(body)
+			}
+			session := cookieName + "=" + alice.cookie
+			post := func(path string, body any) string {
+				status, raw, _ := call(t, "POST", rs.base+path, "", body, "Cookie", session)
+				if status != 200 && status != 201 {
+					t.Fatalf("POST %s: %d %s", path, status, raw)
+				}
+				return string(raw)
+			}
+			server := serverBody("far", up.url(), oauthAuth(prov))
+			server["secret"] = prov.clientSecret
+			post("/api/servers", server)
+			var started struct {
+				URL string `json:"url"`
+			}
+			if err := json.Unmarshal([]byte(post("/api/connections/far/start", nil)), &started); err != nil {
+				t.Fatal(err)
+			}
+			code, state := prov.authorize(t, started.URL)
+
+			status, h, page := get(callbackPath(code, state), "")
+			if status != 200 || h.Get("Set-Cookie") != "" || h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") {
+				t.Fatalf("first pass: %d %v", status, h)
+			}
+			_, rest, _ := strings.Cut(page, `content="0;url=`)
+			next, _, _ := strings.Cut(rest, `"`)
+			next = html.UnescapeString(next)
+			if e.rows("far") != 0 || prov.count("/token", "authorization_code") != 0 {
+				t.Fatal("the first pass reached the provider")
+			}
+			// Without the session again: the refusal, and the attempt stays.
+			if status, h, _ := get(next, ""); status != 302 || h.Get("Location") != "/connections?error=unauthenticated" {
+				t.Fatalf("second pass without a session: %d %q", status, h.Get("Location"))
+			}
+			if status, h, _ := get(next, session); status != 302 || h.Get("Location") != "/connections?connected=far" {
+				t.Fatalf("second pass: %d %q", status, h.Get("Location"))
+			}
+			if e.rows("far") != 1 {
+				t.Fatal("not connected")
+			}
+			logs := rs.logs.String()
+			if !strings.Contains(logs, `"/api/connections/callback"`) || strings.Contains(logs, code) || strings.Contains(logs, state) {
+				t.Fatal("the log lacks the callback or carries its code or state")
+			}
+		})
 	}
 }

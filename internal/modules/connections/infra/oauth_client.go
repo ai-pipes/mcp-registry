@@ -359,6 +359,8 @@ type tokens struct {
 //     reads, finite and not negative, `refresh_token` (when present) a non-empty string and
 //     `scope` (when present) a string. Anything else is "no answer". An `id_token` is ignored: no
 //     ID token is ever used here (the reference tries to validate it and fails the exchange).
+//     A JSON object with a non-empty string `error` and no `access_token` is a refusal sent with
+//     HTTP 200, as GitHub does: *app.TokenEndpointError with that code.
 //   - any other status is an answer of the endpoint, *app.TokenEndpointError: a WWW-Authenticate
 //     challenge that parses decides the code (its `error`, empty when it has none) over the body;
 //     else a 4xx with Content-Type exactly application/json (parameters allowed) and a JSON object
@@ -371,6 +373,11 @@ func tokenAnswer(res response) (tokens, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(stripBOM(res.body.Reveal()), &m); err != nil || m == nil {
 		return tokens{}, errNoAnswer
+	}
+	if _, issued := m["access_token"]; !issued {
+		if code, refused := nonEmptyString(m["error"]); refused {
+			return tokens{}, &app.TokenEndpointError{Status: res.status, Code: code}
+		}
 	}
 	var t tokens
 	access, ok := nonEmptyString(m["access_token"])

@@ -123,7 +123,7 @@ func (s *realServer) signIn(code string) string {
 		s.t.Fatalf("POST /api/auth/link: %d %s", status, body)
 	}
 	for _, c := range (&http.Response{Header: h}).Cookies() {
-		if c.Name == sessionCookie && c.Value != "" {
+		if (c.Name == sessionCookie || c.Name == "__Host-"+sessionCookie) && c.Value != "" {
 			return c.Value
 		}
 	}

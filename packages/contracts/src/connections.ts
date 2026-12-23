@@ -19,7 +19,11 @@ export type StartConnectResponse = z.infer<typeof StartConnectResponse>;
 export const SavePatRequest = z.object({ token: z.string().min(1).max(4096) });
 export type SavePatRequest = z.infer<typeof SavePatRequest>;
 
-/** `GET /api/connections/callback` from the upstream's OAuth provider. */
+/**
+ * `GET /api/connections/callback` from the upstream's OAuth provider. Without a session the answer
+ * is once a page that opens the callback again (`resumed=1`): a browser that comes from another
+ * site holds back the SameSite=Strict cookie.
+ */
 export const ConnectCallbackQuery = z.object({
   state: z.string().min(1).max(256),
   code: z.string().min(1).max(4096),

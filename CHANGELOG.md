@@ -20,6 +20,15 @@ All notable changes to this project are documented in this file. The format foll
 - **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
 - Documentation: how to connect an MCP server that speaks only stdio (CONFIGURATION.md, "Connecting a stdio server"), with two Compose examples: Grafana's server in its own HTTP mode, and a bridge in front of a stdio program. The gateway itself does not change: it still starts no programs.
 
+### Changed
+
+- **People can connect an upstream account whose OAuth provider is on any site**, GitHub for example, not only on the gateway's own registrable domain. A browser coming back from another site does not send the `SameSite=Strict` session cookie, which ended in `error=unauthenticated`; the callback now answers such a request once with a page of the gateway that opens the callback again, and that request carries the session. The cookie stays `SameSite=Strict`, there is no new cookie and nothing to configure. Service accounts connected by an admin work the same way.
+- The server form shows the callback URL to register at the OAuth provider, with a copy button; CONFIGURATION.md has a recipe for GitHub.
+
+### Fixed
+
+- A token endpoint that refuses with HTTP 200 and an `error` in the body, as GitHub does, is understood as a refusal. A refused refresh token (`invalid_grant`, or GitHub's `bad_refresh_token`) now expires the connection, so the person is asked to connect again; before, every call answered "unavailable".
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed

@@ -22,9 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds seven deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp and security-headers. The earlier ones are
-// the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
+// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
 // oidc-binding-kept, vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four
@@ -80,6 +80,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevToolAccess,
 		Description: "access rules of single tools and the setting for new tools: the reference has no PUT /api/servers/{slug}/tools/access and .../tools/hidden (404) and ignores newTools -> the image under test narrows the named tools to groups and people (to anyone else, administrators excepted, they are missing in the catalogue, the counts, search_tools, describe_tool and call_tool), hides several tools at once, and with newTools hide stores a tool name it has never seen as hidden",
 	},
+	{
+		ID:          DevConnectAnySite,
+		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -122,6 +126,11 @@ const (
 	// several tools with one request and may keep tools a server adds later hidden (newTools).
 	// Judged by TestCatalogToolAccess.
 	DevToolAccess Deviation = "tool-access"
+	// DevConnectAnySite: owner decision of 2026-12-22: an upstream's OAuth provider may be on any
+	// site. The session cookie stays SameSite=Strict; the callback without a session answers once
+	// with the gateway's own page, whose navigation brings the cookie. Judged by
+	// TestConnectionsConnectCallbackRefusals.
+	DevConnectAnySite Deviation = "connect-any-site"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

@@ -29,7 +29,7 @@ package harness
 //	POST   /api/users/:id/disabled           204 no body
 //	GET    /api/connections                  200 ConnectionSummary[]
 //	POST   /api/connections/:server/start    200 StartConnectResponse
-//	GET    /api/connections/callback         302 redirect, no body
+//	GET    /api/connections/callback         302 redirect, no body (without a session: once 200 HTML)
 //	PUT    /api/connections/:server/pat      204 no body
 //	DELETE /api/connections/:server          204 no body
 //	GET    /api/catalog                      200 CatalogResponse

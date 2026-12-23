@@ -486,6 +486,27 @@ func TestResolveProviderAnswersAndNoAnswers(t *testing.T) {
 		wantOK(t, r, err, "A2")
 	})
 
+	t.Run("a refusal sent with HTTP 200 expires; any other error there says nothing about the grant", func(t *testing.T) {
+		h := newHarness(t)
+		h.seedOAuth(tp(at(-1000)), "R1", "alice")
+		for _, code := range []string{"incorrect_client_credentials", "server_error"} {
+			h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) { return app.TokenSet{}, tokenErr(200, code) }
+			r, err := h.resolve("alice", "gitea")
+			wantFailure(t, r, err, app.FailureUnavailable)
+			if h.status("alice", "gitea") != domain.StatusReady {
+				t.Fatalf("expired on %s", code)
+			}
+		}
+		h.oauth.refreshFn = func(context.Context, string) (app.TokenSet, error) {
+			return app.TokenSet{}, tokenErr(200, "bad_refresh_token")
+		}
+		r, err := h.resolve("alice", "gitea")
+		wantFailure(t, r, err, app.FailureExpired)
+		if h.status("alice", "gitea") != domain.StatusExpired {
+			t.Fatal("not expired")
+		}
+	})
+
 	t.Run("a 5xx without an OAuth error is unavailable; 401 expires", func(t *testing.T) {
 		h := newHarness(t)
 		h.seedOAuth(tp(at(-1000)), "R1", "alice")

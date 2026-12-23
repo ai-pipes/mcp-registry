@@ -54,6 +54,20 @@ describe('ServerForm', () => {
     expect(screen.getByRole('button', { name: 'Add parameter' })).toBeTruthy();
   });
 
+  it('an OAuth server shows the callback URL to register, ready to copy', async () => {
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.click(screen.getByRole('radio', { name: 'User token (PAT)' }));
+    expect(screen.queryByLabelText('Callback URL')).toBeNull();
+
+    await user.click(screen.getByRole('radio', { name: 'User OAuth' }));
+    const url = `${window.location.origin}/api/connections/callback`;
+    const field = screen.getByLabelText<HTMLInputElement>('Callback URL');
+    expect(field.value).toBe(url);
+    expect(field.readOnly).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Copy: Callback URL' }));
+    expect(await navigator.clipboard.readText()).toBe(url);
+  });
+
   it('with secretSet the secret shows "set" and an empty input', () => {
     renderWithApp(
       <ServerForm
