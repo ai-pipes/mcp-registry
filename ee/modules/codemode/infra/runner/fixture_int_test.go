@@ -5,7 +5,7 @@
 package runner
 
 // The harness of the integration tests against the real code runner image
-// (ee/code-runner/Dockerfile), run hardened with the docker CLI, as gitea_contract_int_test.go
+// (ee/code-runner/Dockerfile.rust), run hardened with the docker CLI, as gitea_contract_int_test.go
 // does: this layer does not use Testcontainers.
 //
 // Every test has its own internal network, which only its runners and a relay join. The relay is
@@ -71,7 +71,7 @@ var hardened = []string{"--read-only", "--cap-drop", "ALL", "--security-opt", "n
 
 // TestMain builds the runner's two images, unless the environment says otherwise:
 //
-//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile)
+//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile.rust)
 //	CODE_RUNNER_INT_BUILD_ARGS   build arguments, "--build-arg A=1 --build-arg B=2"
 //	CODE_RUNNER_INT_PREBUILT=1   build nothing: use the images testImage and runtimeImage as they are
 //	CODE_RUNNER_INT_SKIP=1       skip the whole package (another job tests the images)
@@ -87,7 +87,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CODE_RUNNER_INT_PREBUILT") != "1" {
 		dockerfile := os.Getenv("CODE_RUNNER_INT_DOCKERFILE")
 		if dockerfile == "" {
-			dockerfile = "ee/code-runner/Dockerfile"
+			dockerfile = "ee/code-runner/Dockerfile.rust"
 		}
 		buildArgs := strings.Fields(os.Getenv("CODE_RUNNER_INT_BUILD_ARGS"))
 		for _, b := range [][]string{
@@ -214,8 +214,14 @@ func newFixture(t *testing.T, what string) *fixture {
 // sizing is a runner container's memory and process limits (docker's --memory and --pids-limit).
 type sizing struct{ memory, pids string }
 
-// sized returns the sizing that ee/code-runner/README.md gives a runner of workers workers:
-// workers × 128 MiB + 128 MiB of memory and workers × 3 + 32 tasks.
+// runnerCPUs is the CPU limit (--cpus) of every runner container. Fixed, so that the runner sees
+// the same CPU count on every host, and at most 16, so that the tasks term of the README's rule for
+// CPUs above 16 is 0. Keep it equal to runnerCPUs in ee/platform/eeapp/codemode_runner_int_test.go.
+const runnerCPUs = "2"
+
+// sized returns the sizing that ee/code-runner/README.md gives a runner of workers workers on
+// runnerCPUs CPUs: workers × 128 MiB + 128 MiB of memory and workers × 3 + 32 tasks (no per-CPU
+// term: runnerCPUs is at most 16).
 func sized(workers int) sizing {
 	return sizing{memory: strconv.Itoa(workers*128+128) + "m", pids: strconv.Itoa(workers*3 + 32)}
 }
@@ -255,7 +261,7 @@ func (f *fixture) startRunnerOf(t *testing.T, image, name, alias string, workers
 		_, _ = docker(nil, "rm", "-f", "-v", full)
 	})
 	args := append(append([]string{"run", "-d", "--name", full}, f.label...), hardened...)
-	args = append(args, "--memory", l.memory, "--pids-limit", l.pids, "--stop-timeout", "140",
+	args = append(args, "--cpus", runnerCPUs, "--memory", l.memory, "--pids-limit", l.pids, "--stop-timeout", "140",
 		"--network", f.name, "--network-alias", alias,
 		"-e", "CODE_RUNNER_TOKEN", "-e", "CODE_RUNNER_WORKERS="+strconv.Itoa(workers), image)
 	// The token goes through the docker CLI's environment, not its arguments.

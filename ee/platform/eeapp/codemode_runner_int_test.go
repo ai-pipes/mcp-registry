@@ -36,6 +36,11 @@ const (
 	msgRunnerImagesElsewhere = "code runner images are tested by the code-runner job"
 )
 
+// runnerCPUs is the CPU limit (--cpus) of every runner container: fixed, so that the runner sees
+// the same CPU count on every host, and at most 16. Keep it equal to runnerCPUs in
+// ee/modules/codemode/infra/runner/fixture_int_test.go.
+const runnerCPUs = "2"
+
 // hardenedRunner are the flags of every runner container (ee/code-runner/README.md): a read-only
 // root, no capabilities, no new privileges, an unprivileged user.
 var hardenedRunner = []string{"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534"}
@@ -48,7 +53,7 @@ var (
 // runnerImage builds the runner's test image once per package run, unless the environment says
 // otherwise (as the runner client's own integration tests read it):
 //
-//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile)
+//	CODE_RUNNER_INT_DOCKERFILE   the Dockerfile, from the repository root (default ee/code-runner/Dockerfile.rust)
 //	CODE_RUNNER_INT_BUILD_ARGS   build arguments, "--build-arg A=1 --build-arg B=2"
 //	CODE_RUNNER_INT_PREBUILT=1   build nothing: use the image codeRunnerImage as it is
 //	CODE_RUNNER_INT_SKIP=1       skip every test that needs a runner
@@ -63,7 +68,7 @@ func runnerImage(t *testing.T) {
 		}
 		dockerfile := os.Getenv("CODE_RUNNER_INT_DOCKERFILE")
 		if dockerfile == "" {
-			dockerfile = "ee/code-runner/Dockerfile"
+			dockerfile = "ee/code-runner/Dockerfile.rust"
 		}
 		args := append([]string{"build", "-q", "-f", eeRepoRoot + "/" + dockerfile}, strings.Fields(os.Getenv("CODE_RUNNER_INT_BUILD_ARGS"))...)
 		args = append(args, "--target", "test", "-t", codeRunnerImage, eeRepoRoot)
@@ -90,7 +95,8 @@ var runnerSeq struct {
 // startCodeRunner runs one hardened runner container with its port published on 127.0.0.1 and
 // returns its URL; it is removed when the test ends. The image is built once per package run.
 // Memory and processes are sized for workers by the rule of ee/code-runner/README.md: workers x
-// 128 MiB + 128 MiB, workers x 3 + 32.
+// 128 MiB + 128 MiB, workers x 3 + 32, on runnerCPUs CPUs (at most 16, so the rule's tasks term for
+// CPUs above 16 is 0).
 func startCodeRunner(t *testing.T, workers int) (url string, c runnerContainer) {
 	t.Helper()
 	runnerImage(t)
@@ -108,7 +114,7 @@ func startCodeRunner(t *testing.T, workers int) (url string, c runnerContainer) 
 	})
 	args := append([]string{"run", "-d", "--name", name, "--label", "mcp-registry.test=code-runner"}, hardenedRunner...)
 	args = append(args,
-		"--memory", strconv.Itoa(workers*128+128)+"m", "--pids-limit", strconv.Itoa(workers*3+32),
+		"--cpus", runnerCPUs, "--memory", strconv.Itoa(workers*128+128)+"m", "--pids-limit", strconv.Itoa(workers*3+32),
 		"-p", "127.0.0.1::8080",
 		"-e", "CODE_RUNNER_TOKEN", "-e", "CODE_RUNNER_WORKERS="+strconv.Itoa(workers), codeRunnerImage)
 	// The token goes through the docker CLI's environment, not its arguments.
