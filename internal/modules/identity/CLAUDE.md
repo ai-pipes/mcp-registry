@@ -5,11 +5,12 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 ## Vocabulary
 
 - **User**: a person from the OIDC provider or `create-user`, identified by `oidc_sub`; no passwords. Role `admin` or `member`.
-- **Service account**: a row of the same table with `kind = service`, for bots. It never signs in and acts only through `sk_` tokens. Its sub is derived from the name on purpose (`svc-ci-bot`).
+- **Service account**: a row of the same table with `kind = service`, for bots. It never signs in and acts only through `sk_` tokens and, if named after an agent, call tokens. Its sub is derived from the name on purpose (`svc-ci-bot`).
 - **Login link** (`ll_`): a one-time sign-in code, 15 minutes, for installs without OIDC and as break-glass access with it.
 - **API token** (`sk_`), **OAuth access / refresh token** (`oat_` / `ort_`), **authorization code** (`oac_`). Only SHA-256 is stored.
+- **Call token**: a short-lived EdDSA `at+jwt` of the configured agents registry; accepted at `/mcp` only; its agent acts as the service account `svc-agent-<agent id>`, which an admin creates.
 - **Local group**: a group the gateway keeps itself, always named `local:...`. The prefix is reserved: such names coming from a provider's claim are dropped.
-- **Principal**: who acts, with effective groups and `Via` (`session`, `token`, `oauth`).
+- **Principal**: who acts, with effective groups and `Via` (`session`, `token`, `oauth`, call token).
 
 ## Sign-in
 
@@ -29,6 +30,18 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 - Rotation shortens the old tokens' expiry to the grace window and never extends one.
 - `OIDC_MAX_LOGIN_AGE_DAYS` refuses tokens of people who have not signed in lately; service accounts are exempt from it and from suspension.
 - Failed checks are limited per client address in Postgres, shared by the replicas. The registration, failed-callback and concurrency limiters are per process on purpose. A valid credential from a locked address: a link code still signs in.
+
+## Call tokens
+
+Owner decisions (2026-12-24): no account is provisioned automatically, groups come from the service account and never from the token; until the agents registry has a native audience for external resources (planned there), the gateway is registered in it as an agent to get one.
+
+- **The IP limiter counts only what a working registry never sends**: a value that does not verify, claims the registry never issues, and any such value while call tokens are off. An unreachable registry, an expired token and a missing or disabled account are not the presenter's guesswork, and counting them would lock out a legitimate agent's address. The account refusal is the generic invalid token, so it does not tell which accounts exist.
+- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`), not the `jti`: the access log traces the agent, and a `requestState` envelope bound to the token survives a renewal.
+- The audit `via` is `token` on purpose: a new value would need a migration.
+- The key set is our own, not go-oidc's `RemoteKeySet`, which fetches on every bad signature. Every fetch waits its turn. An unknown `kid` while the throttle is closed is **unavailable (503), not invalid**: nothing was learnt about the token, and a key rotation must not get agents counted.
+- A cached set has a maximum age, so a removed key stops verifying, and a hard staleness limit while fetches fail, so an outage does not keep a revoked key alive. An explicit empty `keys` array revokes every key; a document that is not a JWKS replaces nothing.
+- Accepted: **revocation in the registry is not seen here**; an issued token works until it expires. Disabling the service account is the immediate stop.
+- Accepted: **an unknown `kid` makes the gateway fetch the JWKS**, anonymously; bounded by the adapter's one-fetch-per-10 s throttle (failures still counted by the IP limiter).
 
 ## Groups and access
 

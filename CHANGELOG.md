@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- **Agents from an agents registry can call `/mcp` with their call tokens.** Set `CALL_TOKEN_ISSUER` and `CALL_TOKEN_AUDIENCE` (and, if the keys are at another address, `CALL_TOKEN_JWKS_URL`); an agent then acts as the service account `svc-agent-<id>`, which an administrator creates and gives its groups. Call tokens work only at `/mcp`. Off unless configured; no migration. See CONFIGURATION.md, ["Agents from an agents registry"](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens), and OPERATIONS.md, ["Agents from an agents registry"](OPERATIONS.md#agents-from-an-agents-registry).
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

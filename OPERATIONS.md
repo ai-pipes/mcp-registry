@@ -64,6 +64,31 @@ The sub is `svc-` plus the name in lower case with every other character turned 
 
 An administrator can do the same in the web UI: the Users page lists service accounts below the people and has a "New service account" button (a name of 1 to 100 characters, groups separated by commas). The account's page edits its groups, creates a token (shown once, like on the Tokens page), lists and revokes its tokens, and disables it. An account created there records the administrator as its owner, for information only: disabling that administrator leaves the account working.
 
+### Agents from an agents registry
+
+An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens).
+
+1. **In the agents registry, make this gateway an audience for tokens.** Today the only way is to register mcp-registry as an agent: create the agent, host an Agent Card for it with a skill such as `mcp`, register and approve it, and add that skill to an access group shared with the calling agents and to their dependency manifest. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
+2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the registry's `PUBLIC_BASE_URL`, exactly) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
+3. **Create a service account for each calling agent**, named after the agent's id in the registry, with the groups it needs:
+
+   ```sh
+   docker compose exec app mcp-registry create-service-account --name "agent-<agent id>" --group <group>
+   # prints its sub: svc-agent-<agent id>
+   ```
+
+4. **The agent asks the registry for a token** at `<registry>/oauth/token` with `resource=<CALL_TOKEN_AUDIENCE>` and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)).
+
+**Revoking.** Disabling the service account on the Users page stops the agent at once. A change in the agents registry (the agent's key, its access) does not reach tokens already issued: they work until they expire, up to the registry's `TOKEN_TTL`.
+
+**Tracing a call.** A call made with a call token has no `token_id` in the call log. Its row names the service account and, in the database (`gateway.calls.request_id`; the Calls API does not return it), the request. The access log record with that `reqId` has in `tokenId` the thumbprint of the agent's key, which the agents registry's issuance log records too. Without database access, find the access log record by the account's `userId` and the time of the call.
+
+**Troubleshooting.** First check that the start log has the `call tokens:` line: without it call tokens are off and each is refused.
+
+- **401 `token expired`** (in `error_description`): the agent needs a new token. A fresh token answered so means the clocks differ.
+- **401 `invalid_token`** without that text: the service account is missing or disabled, the audience or the issuer does not match, or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
+- **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. Right after the registry changes its key, a retry 10 seconds later is enough.
+
 ### Local groups
 
 Without an identity provider, or for a team the provider has no group for, keep the group in the gateway. A local group is named `local:` followed by lower-case words joined by dashes (`local:ops`, `local:release-team`; at most 100 characters). Its members (people and service accounts) get its name among their groups, so a server whose access lists `local:ops` opens to them like to a provider group. Add a person from the CLI, creating the group when it does not exist:
@@ -150,7 +175,7 @@ Agents follow what a skill or a subagent says, so a version can carry a prompt i
 
 The server can run as several processes on one database (from 2.6.0). Put them behind one address with any load balancer; no sticky sessions are needed, because `/mcp` keeps no state between requests (there is no MCP session id) and a session cookie works on every replica. The database is the part that must not fail: with a single Postgres server the replicas protect only against the loss of a gateway process. Running several replicas is free with the core edition: you write and maintain the manifests yourself, without support, and this section is what they need. The enterprise edition brings the ready-made cluster mode of the Helm chart ([Several replicas](deploy/helm/mcp-registry/README.md#several-replicas)).
 
-- **Shared by every replica** (kept in Postgres): sessions, API and OAuth tokens, connections, daily limits, the call log, the outbox, and the limits on failed attempts: failed `sk_` and `oat_` tokens at `/mcp` (30 per minute per address), failed sign-in links (10 per minute) and failed requests to `/oauth/token` (30 per minute). One address meets one limit whichever replica answers, and a lock (60 s) survives a restart.
+- **Shared by every replica** (kept in Postgres): sessions, API and OAuth tokens, connections, daily limits, the call log, the outbox, and the limits on failed attempts: failed `sk_`, `oat_` and call tokens at `/mcp` (30 per minute per address), failed sign-in links (10 per minute) and failed requests to `/oauth/token` (30 per minute). One address meets one limit whichever replica answers, and a lock (60 s) survives a restart.
 - **Per replica** (multiply by the number of replicas): `MCP_MAX_CONCURRENT_PER_USER`, the limit on `/oauth/register` (20 per minute per address), the cap on audited failed callbacks and token locks, and the metrics (scrape every replica). Every replica also loads the local embedding model (roughly half a gigabyte of memory per replica).
 - **One leader.** The scheduled jobs (catalog sync, retention), the outbox's repair sweeps and the first-start work (the `local-admin` sign-in link, the licence record, start-up warnings) run on one replica at a time, the leader. It holds a lease in the database (`platform.leases`): renewed every 5 seconds, taken over by another replica 15 seconds after the last renewal. A replica that stops cleanly releases it, so the next leader takes over within about 5 seconds; a killed one is replaced within about 20 (its lease lapses 15 seconds after the last renewal, and the others try every 5 seconds). The leader keeps renewing while it loads the model, so a slow start does not hand the lease over. The metric `mcp_registry_lease_held{name="leader"}` is 1 on the leader and 0 elsewhere. A new leader starts the jobs from scratch, so every change of leader costs one full catalog sync. The first-start work runs once per process, on its first lead, so a replica that starts while another leads logs its start-up records only when it first leads (an install without OIDC prints its first sign-in link on the replica that leads first; `mcp-registry login-link local-admin` always works).
 - **Clocks.** Keep the replicas' clocks synchronised (NTP, as any host or Kubernetes node normally is): the shared limits on failed attempts judge their windows and locks with each replica's own clock against the times stored in the database, so a replica whose clock is off counts windows too short or too long.
@@ -317,7 +342,7 @@ Admins read the audit log on the Audit page or through `GET /api/audit` (session
 
 - `ip`: the client address of the HTTP request (behind `TRUST_PROXY`, the `X-Forwarded-For` hop by the same rule as the rate limiters); null outside a request (CLI, scheduler, outbox handlers).
 - `requestId`: the request's `X-Request-Id`, the same value as `reqId` in the access log, so a record leads to its log lines.
-- `via`: how the request came in: `session` (the web UI), `token` (an `sk_` token on `/mcp`), `oauth` (an MCP client's `oat_` token on `/mcp`), `scim` (an identity provider's SCIM client, enterprise edition), `cli`, `scheduler` or `system` (the gateway on its own: outbox handlers, start hooks); null for an anonymous request such as a sign-in or an OAuth callback.
+- `via`: how the request came in: `session` (the web UI), `token` (an `sk_` token or an agents registry call token on `/mcp`), `oauth` (an MCP client's `oat_` token on `/mcp`), `scim` (an identity provider's SCIM client, enterprise edition), `cli`, `scheduler` or `system` (the gateway on its own: outbox handlers, start hooks); null for an anonymous request such as a sign-in or an OAuth callback.
 
 Since 2.3.0 an OIDC sign-in also records what it changed about the person, by the person about themselves and together with the sign-in: `user.create` on the first one (`meta`: `sub`, `via: oidc`), `user.role_changed` (`from`, `to`) and `user.groups_changed` (`added`, `removed`: sorted, at most 50 names each, with `truncated: true` when cut) when the identity provider's groups changed them. A changed access rule of a tool writes `tool.access` for every tool it changed (target `<server>.<tool>`, `meta` `from` and `to`: the groups and user ids, at most 50 each with `truncated: true` when cut, null for no rule), several tools hidden or shown at once write `tool.hide` or `tool.unhide` each, and a changed setting for new tools writes `server.new_tools` (`from`, `to`) after `server.update`.
 

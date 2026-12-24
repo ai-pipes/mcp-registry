@@ -37,6 +37,17 @@ The metadata documents, `/oauth/register`, `/oauth/token` and `/oauth/revoke` an
 
 **Client ID Metadata Documents.** An MCP client may also skip registration and use an `https` URL as its `client_id` (MCP 2026-07-28; the metadata says `client_id_metadata_document_supported: true`). At `GET /oauth/authorize` the gateway fetches the JSON document at that URL: only from a public address (never loopback, private, link-local or the other ranges `UPSTREAM_DENY_PRIVATE` denies, whatever that variable says), without a proxy, cookies or redirects, within 5 s and 16 KiB, with a JSON content type. The document must name that URL as its `client_id` byte for byte, be a public client (`token_endpoint_auth_method` absent or `none`, no `client_secret`) and list 1 to 10 `redirect_uris`, each a loopback `http` address (any port; a loopback address is `http` only, as at registration, and an `https` loopback address is refused) or an `https` address on exactly the host and port of the `client_id`. The gateway keeps it as the client and fetches it again at a sign-in once its `Cache-Control` `max-age` has passed (5 minutes to 24 hours; `no-store`, `no-cache` 5 minutes; default 1 hour); when that fetch fails the stored document serves for at most 24 hours after its last successful fetch, then the client is unknown. Fetches count against the caller's address together with registrations (20 a minute) and at most one per document URL a minute. The token and revocation endpoints never fetch, so a refresh never checks the document again: a grant keeps working after its document is removed until it reaches `OAUTH_MAX_SESSION_DAYS` or is revoked. A `client_id` whose host is not ASCII is refused (a lookalike name); a punycode host (`xn--...`) is accepted and shown as written. A document that cannot be used is logged as one `warn` record `oauth: client metadata document unusable` with `clientHost` and `reason` (a label such as `timeout`, `status`, `denied_address` or `invalid_document`), at most once per document URL a minute. The consent page shows the host of the `client_id` and, when the browser returns to a loopback address, warns that the code goes to an app on the person's computer. Audit records name such a client by its URL (`meta.clientId`). `MCP_OAUTH_CIMD=off` turns it off: a URL `client_id` is then unknown everywhere (a sign-in is refused, a refresh `invalid_client`, a revocation revokes nothing), so clients that signed in this way stop at their next refresh and their access tokens end within the hour.
 
+## Agents from an agents registry
+
+An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `resource=<CALL_TOKEN_AUDIENCE>` and sends that call token as the bearer of every request to `/mcp`:
+
+```http
+POST /mcp HTTP/1.1
+Authorization: Bearer <call token>
+```
+
+The token is short-lived: the agent gets a new one when it expires. It works only at `/mcp` (elsewhere 401), and the agent sees the servers and skills of its service account here.
+
 ## Protocol versions at `/mcp`
 
 `/mcp` serves both eras of the protocol on one address: the classic handshake (`initialize`, revisions `2024-11-05` to `2025-11-25`) and the stateless revision `2026-07-28` (`server/discover`, the per-request `_meta` envelope with the `MCP-Protocol-Version` and `Mcp-Method` headers). An agent needs no setting for either.
