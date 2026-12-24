@@ -126,6 +126,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		deps.CallTokens = idinfra.NewCallTokenVerifier(idinfra.CallTokenConfig{
 			Issuer: t.Issuer, Audience: t.Audience, JWKSURL: t.JWKSURL, Logger: rt.Logger, Clock: rt.Clock,
 		})
+		deps.CallTokenResource = t.ResourceName
 		if rt.Logger != nil {
 			rt.Logger.Info(fmt.Sprintf("call tokens: accepting tokens of %s for audience %s", t.Issuer, t.Audience))
 		}

@@ -674,6 +674,9 @@ type Deps struct {
 	// CallTokens verifies agents registry call tokens; nil: call tokens are off
 	// (CALL_TOKEN_ISSUER unset).
 	CallTokens CallTokenVerifier
+	// CallTokenResource is the name of this gateway's resource in the agents registry
+	// (CALL_TOKEN_RESOURCE_NAME): a call token's scope names its sections under it.
+	CallTokenResource string
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older

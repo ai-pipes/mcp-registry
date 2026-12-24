@@ -38,6 +38,9 @@ type Principal struct {
 	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id), ViaOAuth (the id of
 	// the OAuth chain, the grant) or ViaCallToken (cnf.jkt, or the jti without cnf).
 	TokenID string
+	// Sections are the sections of this gateway the call token names (CallTokenSections): nil
+	// unless Via is ViaCallToken, never nil when it is.
+	Sections []string
 	// ProviderOwned is IDPOwns of the person when the principal was made: their access comes from
 	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
 	// grant by name (Access.Users) applies to them (owner decision of 2026-12-12).

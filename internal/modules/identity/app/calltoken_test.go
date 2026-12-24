@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
@@ -86,7 +88,7 @@ func TestCallTokenBecomesTheServiceAccountPrincipal(t *testing.T) {
 	wantAddressHits(t, f, 0)
 }
 
-func TestCallTokenWithoutCnfIsIdentifiedByItsJTI(t *testing.T) {
+func TestCallTokenTokenIDIsTheJTIWithoutCnf(t *testing.T) {
 	f, v := callFixture()
 	v.Claims.KeyThumbprint = ""
 	f.Store.users = append(f.Store.users, agentAccount(agentID))
@@ -153,34 +155,268 @@ func TestCallTokenBadClaimsAreCounted(t *testing.T) {
 	wantAddressHits(t, f, 1)
 }
 
-func TestCallTokenWithoutAccountIsInvalid(t *testing.T) {
-	person := agentAccount(agentID)
-	person.Kind = domain.KindPerson
+// scopedCall is callFixture with a token that names a section and the group ops.
+func scopedCall() (*fixture, *fakeCallTokens) {
+	f, v := callFixture()
+	v.Claims.Scope, v.Claims.Groups = "mcp:git", []string{"ops"}
+	f.Deps.CallTokenResource = "mcp"
+	return f, v
+}
+
+func writeOps(f *fixture) []string {
+	out := []string{}
+	for _, w := range f.Store.writes {
+		out = append(out, w.Op)
+	}
+	return out
+}
+
+// wantAgentRecord checks the one record of action: no actor, the account as target.
+func wantAgentRecord(t *testing.T, f *fixture, action, target string, meta map[string]any) {
+	t.Helper()
+	records := f.Audit.Actions(action)
+	if len(records) != 1 {
+		t.Fatalf("%s records = %d, want 1", action, len(records))
+	}
+	r := records[0]
+	if r.ActorID != nil || r.Target == nil || *r.Target != target {
+		t.Fatalf("record = %+v, want no actor and target %q", r, target)
+	}
+	if !reflect.DeepEqual(r.Meta, meta) {
+		t.Fatalf("meta = %#v, want %#v", r.Meta, meta)
+	}
+}
+
+func TestCallTokenCreatesTheManagedAccount(t *testing.T) {
+	f, _ := scopedCall()
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Store.users) != 1 {
+		t.Fatalf("accounts = %d, want 1", len(f.Store.users))
+	}
+	u := f.Store.users[0]
+	if u.OIDCSub != "svc-agent-"+agentID || u.Name != "agent-"+agentID || !u.EcosystemManaged || u.Kind != domain.KindService {
+		t.Fatalf("account = %+v", u)
+	}
+	if p.UserID != u.ID || p.Via != domain.ViaCallToken || p.TokenID != jkt {
+		t.Fatalf("principal = %+v", p)
+	}
+	if !reflect.DeepEqual(p.Groups, []string{"ar:ops"}) || !reflect.DeepEqual(p.Sections, []string{"git"}) {
+		t.Fatalf("groups = %v, sections = %v", p.Groups, p.Sections)
+	}
+	wantAgentRecord(t, f, "user.agent_provisioned", u.ID,
+		map[string]any{"sub": "svc-agent-" + agentID, "agentId": agentID, "groups": []string{"ar:ops"}})
+	if len(f.Audit.Recorded) != 0 {
+		t.Fatalf("records outside a repository write: %v", f.Audit.recordedActions())
+	}
+	wantAddressHits(t, f, 0)
+}
+
+func TestCallTokenAdoptsAManualAccount(t *testing.T) {
+	f, _ := scopedCall()
+	manual, err := app.CreateServiceAccount(context.Background(), f.Deps,
+		app.CreateServiceAccountInput{Name: "agent-" + agentID, Groups: []string{"ct-ops"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := f.Store.users[0]
+	if len(f.Store.users) != 1 || !u.EcosystemManaged || !reflect.DeepEqual(u.Groups, []string{"ct-ops"}) {
+		t.Fatalf("account = %+v of %d", u, len(f.Store.users))
+	}
+	if p.UserID != manual.ID || !reflect.DeepEqual(p.Groups, []string{"ct-ops", "ar:ops"}) {
+		t.Fatalf("principal = %+v", p)
+	}
+	wantAgentRecord(t, f, "user.agent_adopted", manual.ID,
+		map[string]any{"sub": "svc-agent-" + agentID, "agentId": agentID, "groups": []string{"ar:ops"}})
+}
+
+func TestCallTokenRegroupsOnlyWhenGroupsChange(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		account *domain.User
+		first   string
+	}{
+		{"a new agent", nil, "users.createManagedAgent"},
+		{"a manual account", agentAccount(agentID), "users.setEcosystemGroups"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, v := scopedCall()
+			if c.account != nil {
+				f.Store.users = append(f.Store.users, c.account)
+			}
+			for range 2 {
+				if _, err := authenticateCall(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := writeOps(f); !reflect.DeepEqual(got, []string{c.first}) {
+				t.Fatalf("writes = %v, want one %s", got, c.first)
+			}
+
+			v.Claims.Groups = nil
+			p, err := authenticateCall(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := writeOps(f); !reflect.DeepEqual(got, []string{c.first, "users.setEcosystemGroups"}) {
+				t.Fatalf("writes = %v", got)
+			}
+			if slices.Contains(p.Groups, "ar:ops") {
+				t.Fatalf("groups = %v, want no ar:ops", p.Groups)
+			}
+			wantAgentRecord(t, f, "user.agent_groups_changed", f.Store.users[0].ID,
+				map[string]any{"sub": "svc-agent-" + agentID, "added": []string{}, "removed": []string{"ar:ops"}})
+		})
+	}
+}
+
+// Every account refusal is the same generic invalid token, writes nothing and is not counted.
+func TestCallTokenDisabledAccountWins(t *testing.T) {
 	disabled := agentAccount(agentID)
 	disabled.Disabled = true
+	managed := agentAccount(agentID)
+	managed.Disabled, managed.EcosystemManaged = true, true
+	person := agentAccount(agentID)
+	person.Kind = domain.KindPerson
 
 	messages := map[string]bool{}
 	for _, c := range []struct {
 		name string
 		user *domain.User
 	}{
-		{"no user", nil},
-		{"a person", person},
-		{"a disabled service account", disabled},
-		{"another agent's account", agentAccount(otherAgentID)},
+		{"a disabled manual account", disabled},
+		{"a disabled managed account", managed},
+		{"a person holds the sub", person},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f, _ := callFixture()
-			if c.user != nil {
-				f.Store.users = append(f.Store.users, c.user)
-			}
+			f, _ := scopedCall()
+			f.Store.users = append(f.Store.users, c.user)
 			_, err := authenticateCall(f)
 			messages[wantGenericInvalid(t, err)] = true
+			if got := writeOps(f); len(got) != 0 {
+				t.Fatalf("writes = %v, want none", got)
+			}
 			wantAddressHits(t, f, 0)
 		})
 	}
-	if len(messages) != 1 {
-		t.Fatalf("messages differ: %v", messages)
+	if !reflect.DeepEqual(messages, map[string]bool{"invalid token": true}) {
+		t.Fatalf("messages = %v", messages)
+	}
+}
+
+// lostRace is a user store where another request inserts winner (nil: nobody) between the lookup
+// and CreateManagedAgent.
+type lostRace struct {
+	app.UserRepository
+	s      *store
+	winner *domain.User
+}
+
+func (r lostRace) CreateManagedAgent(context.Context, app.NewManagedAgent, app.AuditFor[domain.User]) (domain.User, bool, error) {
+	if r.winner != nil {
+		r.s.users = append(r.s.users, r.winner)
+	}
+	return domain.User{}, false, nil
+}
+
+func TestCallTokenCreateRaceUsesTheWinner(t *testing.T) {
+	f, _ := scopedCall()
+	winner := agentAccount(agentID)
+	winner.EcosystemManaged, winner.EcosystemGroups = true, []string{"ar:ops"}
+	f.Deps.Users = lostRace{UserRepository: f.Deps.Users, s: f.Store, winner: winner}
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.UserID != winner.ID || !slices.Contains(p.Groups, "ar:ops") {
+		t.Fatalf("principal = %+v", p)
+	}
+	if got := writeOps(f); len(got) != 0 {
+		t.Fatalf("writes = %v, want none", got)
+	}
+}
+
+// An account that is taken at the insert and gone at the second lookup is refused, not retried.
+func TestCallTokenCreateRaceWithoutAWinnerIsInvalid(t *testing.T) {
+	f, _ := scopedCall()
+	f.Deps.Users = lostRace{UserRepository: f.Deps.Users, s: f.Store}
+
+	_, err := authenticateCall(f)
+	wantGenericInvalid(t, err)
+	wantAddressHits(t, f, 0)
+}
+
+// disabledMeanwhile is a user store where the account is disabled before the write of its groups.
+type disabledMeanwhile struct{ app.UserRepository }
+
+func (disabledMeanwhile) SetEcosystemGroups(context.Context, string, []string, []kernel.AuditEntry) (*domain.User, error) {
+	return nil, nil
+}
+
+func TestCallTokenAccountDisabledBeforeTheWriteIsInvalid(t *testing.T) {
+	f, _ := scopedCall()
+	f.Store.users = append(f.Store.users, agentAccount(agentID))
+	f.Deps.Users = disabledMeanwhile{f.Deps.Users}
+
+	_, err := authenticateCall(f)
+	wantGenericInvalid(t, err)
+	wantAddressHits(t, f, 0)
+}
+
+func TestCallTokenWriteErrorPropagates(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		account *domain.User
+	}{
+		{"create", nil},
+		{"adopt", agentAccount(agentID)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := scopedCall()
+			if c.account != nil {
+				f.Store.users = append(f.Store.users, c.account)
+			}
+			f.Audit.Fail = errBoom
+			if _, err := authenticateCall(f); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want the store's", err)
+			}
+			wantAddressHits(t, f, 0)
+		})
+	}
+}
+
+// secondLookupFails is lostRace whose lookup after the lost insert fails.
+type secondLookupFails struct {
+	app.UserRepository
+	lookups *int
+}
+
+func (r secondLookupFails) FindBySub(context.Context, string) (*domain.User, error) {
+	if *r.lookups++; *r.lookups > 1 {
+		return nil, errBoom
+	}
+	return nil, nil
+}
+
+func (secondLookupFails) CreateManagedAgent(context.Context, app.NewManagedAgent, app.AuditFor[domain.User]) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
+
+func TestCallTokenSecondLookupErrorPropagates(t *testing.T) {
+	f, _ := scopedCall()
+	f.Deps.Users = secondLookupFails{UserRepository: f.Deps.Users, lookups: new(int)}
+
+	if _, err := authenticateCall(f); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the store's", err)
 	}
 }
 

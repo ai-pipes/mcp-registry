@@ -196,7 +196,7 @@ func (r *pgUserRepository) insertUnlessTaken(ctx context.Context, audit app.Audi
 }
 
 // SetEcosystemGroups writes the groups of an agent's token to its account and marks it managed; a
-// disabled account, a person and an unknown id are never written, and no record is.
+// disabled account, a person and an unknown id are never written, and nothing is recorded.
 func (r *pgUserRepository) SetEcosystemGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error) {
 	if !isUUID(id) {
 		return nil, nil

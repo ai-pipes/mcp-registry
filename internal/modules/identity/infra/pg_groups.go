@@ -213,7 +213,8 @@ func (r *pgGroupRepository) AddMember(ctx context.Context, name, userID string, 
 
 // KnownGroups reads the local group names, the distinct groups of enabled users and the ar: groups
 // of enabled accounts the agents registry manages in one statement; the reserved local: and ar:
-// names among the users' own groups are dropped by the domain's rule, then the names are sorted by their bytes and cut to limit.
+// names among the users' own groups are dropped by the domain's rule, then the names are sorted by
+// their bytes and cut to limit.
 func (r *pgGroupRepository) KnownGroups(ctx context.Context, limit int) ([]string, error) {
 	rows, err := r.pool.Query(ctx, `
     select name, true from identity.local_groups

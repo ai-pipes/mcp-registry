@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,5 +90,50 @@ func TestCallTokenEcosystemGroupsTrimsAndBounds(t *testing.T) {
 	}
 	if got := domain.CallTokenEcosystemGroups(nil); got == nil || len(got) != 0 {
 		t.Fatalf("no groups: %#v", got)
+	}
+}
+
+func TestPlanManagedAgent(t *testing.T) {
+	svc := domain.User{Kind: domain.KindService, EcosystemManaged: true, EcosystemGroups: []string{"ar:ops"}}
+	cases := []struct {
+		name     string
+		existing *domain.User
+		groups   []string
+		want     domain.ManagedAgentStep
+	}{
+		{"new agent", nil, []string{"ar:ops"}, domain.AgentCreate},
+		{"same groups", &svc, []string{"ar:ops"}, domain.AgentUse},
+		{"groups changed", &svc, []string{}, domain.AgentRegroup},
+		{"manual account", &domain.User{Kind: domain.KindService, Groups: []string{"ct-ops"}}, []string{}, domain.AgentAdopt},
+		{"disabled", &domain.User{Kind: domain.KindService, Disabled: true, EcosystemManaged: true}, nil, domain.AgentRefuse},
+		{"a person holds the sub", &domain.User{Kind: domain.KindPerson}, nil, domain.AgentRefuse},
+	}
+	for _, c := range cases {
+		if got := domain.PlanManagedAgent(c.existing, c.groups); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestManagedAgentNameGivesTheCallTokenSub(t *testing.T) {
+	const id = "0b6f2c1e-8d3a-4f7b-9c2d-1a2b3c4d5e6f"
+	sub, err := domain.ServiceSub(domain.ManagedAgentName(id))
+	if err != nil || sub != domain.CallTokenSubPrefix+id {
+		t.Fatalf("sub = %q, %v", sub, err)
+	}
+}
+
+func TestCallTokenPrincipalAddsEcosystemGroupsAndSections(t *testing.T) {
+	u := domain.User{ID: "u1", Kind: domain.KindService, Role: domain.RoleMember, Groups: []string{"ct-ops"}, LocalGroups: []string{"local:x"}}
+	p := domain.CallTokenPrincipal(u, []string{"ar:ops"}, []string{"git"}, "jti-1")
+	want := domain.Principal{
+		UserID: "u1", Role: domain.RoleMember, Groups: []string{"ct-ops", "local:x", "ar:ops"},
+		Via: domain.ViaCallToken, TokenID: "jti-1", Sections: []string{"git"},
+	}
+	if !reflect.DeepEqual(p, want) {
+		t.Fatalf("principal = %+v, want %+v", p, want)
+	}
+	if other := domain.PrincipalOf(u, domain.ViaToken, "t"); other.Sections != nil {
+		t.Fatalf("Sections = %v for a principal that is not of a call token", other.Sections)
 	}
 }

@@ -41,6 +41,7 @@ const (
 	defaultOIDCScopes     = "openid profile email groups"
 	// The longest CALL_TOKEN_AUDIENCE, bytes.
 	maxCallTokenAudienceBytes = 512
+	defaultCallTokenResource  = "mcp"
 	// maxSafeInteger is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
 )
@@ -52,8 +53,9 @@ type OIDCClient struct {
 }
 
 // CallTokenTrust is the agents registry whose call tokens /mcp accepts. Issuer and Audience are
-// compared byte for byte with a token's iss and aud.
-type CallTokenTrust struct{ Issuer, Audience, JWKSURL string }
+// compared byte for byte with a token's iss and aud. ResourceName is the name of this gateway's
+// resource in the agents registry, the prefix of the sections in a token's scope.
+type CallTokenTrust struct{ Issuer, Audience, JWKSURL, ResourceName string }
 
 // Config is the validated configuration.
 type Config struct {
@@ -110,8 +112,9 @@ type Config struct {
 }
 
 var (
-	scopeSplit = regexp.MustCompile(`[\s,]+`)
-	logLevels  = []string{"fatal", "error", "warn", "info", "debug", "trace", "silent"}
+	scopeSplit   = regexp.MustCompile(`[\s,]+`)
+	resourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	logLevels    = []string{"fatal", "error", "warn", "info", "debug", "trace", "silent"}
 )
 
 // Load validates env (an empty value counts as unset) and returns the configuration, or an *Error
@@ -322,7 +325,8 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 }
 
 // loadCallTokens: CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE, both or neither; CALL_TOKEN_JWKS_URL
-// only beside the issuer, whose /.well-known/jwks.json it defaults to.
+// only beside the issuer, whose /.well-known/jwks.json it defaults to; CALL_TOKEN_RESOURCE_NAME
+// only beside the issuer too, default mcp.
 func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 	before := len(c.list)
 	_, issuerGiven := set["CALL_TOKEN_ISSUER"]
@@ -347,6 +351,15 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 	if _, ok := set["CALL_TOKEN_JWKS_URL"]; ok && !issuerGiven {
 		c.add("CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER")
 	}
+	resource, resourceGiven := set["CALL_TOKEN_RESOURCE_NAME"]
+	switch {
+	case !resourceGiven:
+		resource = defaultCallTokenResource
+	case !issuerGiven:
+		c.add("CALL_TOKEN_RESOURCE_NAME", "needs CALL_TOKEN_ISSUER")
+	case !resourceName.MatchString(resource):
+		c.add("CALL_TOKEN_RESOURCE_NAME", "must match "+resourceName.String())
+	}
 
 	if !issuerGiven || !audienceGiven || len(c.list) > before {
 		return
@@ -354,7 +367,7 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 	if jwks == "" {
 		jwks = issuer + "/.well-known/jwks.json"
 	}
-	cfg.CallTokens = &CallTokenTrust{Issuer: issuer, Audience: audience, JWKSURL: jwks}
+	cfg.CallTokens = &CallTokenTrust{Issuer: issuer, Audience: audience, JWKSURL: jwks, ResourceName: resource}
 }
 
 // callTokenURLVar is urlVar for an address of the agents registry: https, or http on a loopback

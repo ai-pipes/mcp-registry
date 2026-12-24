@@ -945,31 +945,31 @@ func TestCallTokenConfig(t *testing.T) {
 	}{
 		{"none set", baseEnv(t), nil},
 		{"empty counts as unset", both(t, "").with("CALL_TOKEN_AUDIENCE", "", "CALL_TOKEN_JWKS_URL", ""), nil},
-		{"the default JWKS URL", both(t, issuer), &config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks}},
-		{"an issuer with a path", both(t, issuer+"/agents"), &config.CallTokenTrust{Issuer: issuer + "/agents", Audience: aud, JWKSURL: issuer + "/agents/.well-known/jwks.json"}},
+		{"the default JWKS URL", both(t, issuer), &config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks, ResourceName: "mcp"}},
+		{"an issuer with a path", both(t, issuer+"/agents"), &config.CallTokenTrust{Issuer: issuer + "/agents", Audience: aud, JWKSURL: issuer + "/agents/.well-known/jwks.json", ResourceName: "mcp"}},
 		{
 			"an explicit JWKS URL wins", both(t, issuer).with("CALL_TOKEN_JWKS_URL", "https://keys.internal/jwks"),
-			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: "https://keys.internal/jwks"},
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: "https://keys.internal/jwks", ResourceName: "mcp"},
 		},
 		{
 			"http on localhost", both(t, "http://localhost:8080"),
-			&config.CallTokenTrust{Issuer: "http://localhost:8080", Audience: aud, JWKSURL: "http://localhost:8080/.well-known/jwks.json"},
+			&config.CallTokenTrust{Issuer: "http://localhost:8080", Audience: aud, JWKSURL: "http://localhost:8080/.well-known/jwks.json", ResourceName: "mcp"},
 		},
 		{
 			"http on the IPv4 loopback", both(t, "http://127.0.0.1:8080"),
-			&config.CallTokenTrust{Issuer: "http://127.0.0.1:8080", Audience: aud, JWKSURL: "http://127.0.0.1:8080/.well-known/jwks.json"},
+			&config.CallTokenTrust{Issuer: "http://127.0.0.1:8080", Audience: aud, JWKSURL: "http://127.0.0.1:8080/.well-known/jwks.json", ResourceName: "mcp"},
 		},
 		{
 			"http on the IPv6 loopback", both(t, "http://[::1]:8080"),
-			&config.CallTokenTrust{Issuer: "http://[::1]:8080", Audience: aud, JWKSURL: "http://[::1]:8080/.well-known/jwks.json"},
+			&config.CallTokenTrust{Issuer: "http://[::1]:8080", Audience: aud, JWKSURL: "http://[::1]:8080/.well-known/jwks.json", ResourceName: "mcp"},
 		},
 		{
 			"the audience is trimmed", both(t, issuer).with("CALL_TOKEN_AUDIENCE", " "+aud+"\n"),
-			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks},
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks, ResourceName: "mcp"},
 		},
 		{
 			"an audience of 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 512)),
-			&config.CallTokenTrust{Issuer: issuer, Audience: strings.Repeat("a", 512), JWKSURL: jwks},
+			&config.CallTokenTrust{Issuer: issuer, Audience: strings.Repeat("a", 512), JWKSURL: jwks, ResourceName: "mcp"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1037,6 +1037,37 @@ func TestCallTokenAudienceMustNotBeTheIssuer(t *testing.T) {
 	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "https://reg.example"), noFiles)
 	got := issueOf(err)
 	want := config.Issue{Name: "CALL_TOKEN_AUDIENCE", Message: "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
+
+func TestCallTokenResourceName(t *testing.T) {
+	const badName = "must match ^[a-z][a-z0-9-]{0,62}$"
+	configured := func(t *testing.T) env {
+		return baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "urn:uuid:gw")
+	}
+	longest := "a" + strings.Repeat("-", 62)
+	for _, tc := range []struct{ given, want string }{{"", "mcp"}, {"gateway-2", "gateway-2"}, {longest, longest}} {
+		c, err := config.Load(configured(t).with("CALL_TOKEN_RESOURCE_NAME", tc.given), noFiles)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.given, err)
+		}
+		if c.CallTokens.ResourceName != tc.want {
+			t.Fatalf("%q: ResourceName = %q, want %q", tc.given, c.CallTokens.ResourceName, tc.want)
+		}
+	}
+	for _, bad := range []string{"Mcp", "1mcp", "-mcp", "m:cp", "mcp ", longest + "a"} {
+		_, err := config.Load(configured(t).with("CALL_TOKEN_RESOURCE_NAME", bad), noFiles)
+		got := issueOf(err)
+		want := config.Issue{Name: "CALL_TOKEN_RESOURCE_NAME", Message: badName}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("%q: issues = %+v, want %+v", bad, got, want)
+		}
+	}
+	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_RESOURCE_NAME", "mcp"), noFiles)
+	got := issueOf(err)
+	want := config.Issue{Name: "CALL_TOKEN_RESOURCE_NAME", Message: "needs CALL_TOKEN_ISSUER"}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("issues = %+v, want %+v", got, want)
 	}

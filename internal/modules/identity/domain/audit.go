@@ -53,6 +53,22 @@ func LoginChanges(before *User, after User) []AuditFact {
 	return facts
 }
 
+// ManagedAgentFact is the record of a write a call token made to the account of the agent agentID
+// (sub): before are the account's stored ar: groups, after the token's. AgentCreate is
+// user.agent_provisioned and AgentAdopt user.agent_adopted, both with the groups; AgentRegroup is
+// user.agent_groups_changed with what was added and removed.
+func ManagedAgentFact(step ManagedAgentStep, sub, agentID string, before, after []string) AuditFact {
+	if step == AgentRegroup {
+		added, removed := groupDifference(before, after)
+		return AuditFact{Action: "user.agent_groups_changed", Meta: map[string]any{"sub": sub, "added": added, "removed": removed}}
+	}
+	action := "user.agent_provisioned"
+	if step == AgentAdopt {
+		action = "user.agent_adopted"
+	}
+	return AuditFact{Action: action, Meta: map[string]any{"sub": sub, "agentId": agentID, "groups": CopyGroups(after)}}
+}
+
 // TokenIPLockedFact is the record of an address the sk_ token limiter has just locked out for
 // retryAfterSec seconds; the address itself is the record's IP.
 func TokenIPLockedFact(retryAfterSec int) AuditFact {

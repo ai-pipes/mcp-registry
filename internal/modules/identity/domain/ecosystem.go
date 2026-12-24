@@ -56,3 +56,46 @@ func CallTokenEcosystemGroups(groups []string) []string {
 	out = slices.Compact(out)
 	return out[:min(len(out), CallTokenGroupsMax)]
 }
+
+// ManagedAgentStep is what a valid call token does with the service account of its agent.
+type ManagedAgentStep string
+
+// The steps of PlanManagedAgent.
+const (
+	AgentUse     ManagedAgentStep = "use"
+	AgentCreate  ManagedAgentStep = "create"
+	AgentAdopt   ManagedAgentStep = "adopt"
+	AgentRegroup ManagedAgentStep = "regroup"
+	AgentRefuse  ManagedAgentStep = "refuse"
+)
+
+// PlanManagedAgent decides the step for the account that holds the agent's sub (nil: none) and the
+// token's groups (CallTokenEcosystemGroups). A disabled account and a person are refused: the
+// local disable wins over anything the agents registry says. An account made by hand is adopted.
+func PlanManagedAgent(existing *User, groups []string) ManagedAgentStep {
+	switch {
+	case existing == nil:
+		return AgentCreate
+	case !IsServiceAccount(existing) || existing.Disabled:
+		return AgentRefuse
+	case !existing.EcosystemManaged:
+		return AgentAdopt
+	case !slices.Equal(existing.EcosystemGroups, groups):
+		return AgentRegroup
+	}
+	return AgentUse
+}
+
+// ManagedAgentName is the name of an agent's service account; its ServiceSub is
+// CallTokenSubPrefix and the agent's id.
+func ManagedAgentName(agentID string) string { return "agent-" + agentID }
+
+// CallTokenPrincipal is the principal of an agent's account u under its call token: the account's
+// own groups and local groups, then the token's groups (already "ar:..." and sorted), and the
+// sections the token names. The stored EcosystemGroups give no access.
+func CallTokenPrincipal(u User, groups, sections []string, tokenID string) Principal {
+	p := PrincipalOf(u, ViaCallToken, tokenID)
+	p.Groups = append(p.Groups, groups...)
+	p.Sections = sections
+	return p
+}

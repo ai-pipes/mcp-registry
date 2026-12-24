@@ -750,6 +750,7 @@ func withCallTokens(s *setup, v *callVerifier) {
 	s.deps.CallTokens = v
 	s.deps.Users.(users)[agentUserID] = &domain.User{
 		ID: agentUserID, OIDCSub: domain.CallTokenSubPrefix + agentID, Name: "agent", Role: domain.RoleMember, Kind: domain.KindService,
+		EcosystemManaged: true,
 	}
 }
 

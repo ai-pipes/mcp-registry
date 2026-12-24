@@ -358,10 +358,13 @@ func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
 		t.Fatalf("without configuration: %v, log %q", off.w.deps.CallTokens, off.logs.String())
 	}
 	on := newWiringEnvWith(t, func(c *config.Config) {
-		c.CallTokens = &config.CallTokenTrust{Issuer: "https://reg.example", Audience: "urn:uuid:gw", JWKSURL: "https://reg.example/.well-known/jwks.json"}
+		c.CallTokens = &config.CallTokenTrust{Issuer: "https://reg.example", Audience: "urn:uuid:gw", JWKSURL: "https://reg.example/.well-known/jwks.json", ResourceName: "gw-name"}
 	}, t.TempDir())
 	if on.w.deps.CallTokens == nil {
 		t.Fatal("CallTokens is not wired")
+	}
+	if on.w.deps.CallTokenResource != "gw-name" {
+		t.Fatalf("CallTokenResource = %q", on.w.deps.CallTokenResource)
 	}
 	var found []map[string]any
 	for _, r := range on.logs.records(t) {
