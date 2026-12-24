@@ -58,7 +58,10 @@ func (x *exchange) traced(m message, serve func() outcome) outcome {
 	}()
 	o := serve()
 	returned = true
-	if o.err != nil {
+	switch {
+	case o.unexpected:
+		span.Fail("internal_error")
+	case o.err != nil:
 		span.Fail(strconv.Itoa(o.err.Code))
 	}
 	return o

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
+	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	gwhttp "github.com/ai-pipes/mcp-registry/internal/modules/gateway/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -212,7 +213,7 @@ func TestExtensionsRunInTheSpanOfTheMessage(t *testing.T) {
 	e.post(t, aliceToken, rpcBody(1, "tools/call", map[string]any{"name": "echo", "arguments": map[string]any{"text": "private"}}))
 	e.post(t, aliceToken, rpcBody(2, "resources/read", map[string]any{"uri": "skill://private"}))
 	mcp, _ := spansOf(t, e, rec)
-	if len(mcp) != 2 || mcp[0].Name != "tools/call echo" || mcp[1].Name != "resources/read" || mcp[1].ErrorType != "-32603" {
+	if len(mcp) != 2 || mcp[0].Name != "tools/call echo" || mcp[1].Name != "resources/read" || mcp[1].ErrorType != "internal_error" {
 		t.Fatalf("%+v", mcp)
 	}
 	if !slices.Equal(ext.spans, []string{mcp[0].SpanID, mcp[1].SpanID}) {
@@ -233,7 +234,7 @@ func TestATaskRequestRunsInTheSpanOfTheMessage(t *testing.T) {
 	e.gw.taskErr = errors.New("boom")
 	e.taskRequest(t, "tasks/get", tasksCaps, map[string]any{"taskId": "private"})
 	mcp, _ := spansOf(t, e, rec)
-	if len(mcp) != 1 || mcp[0].Name != "tasks/get" || mcp[0].ErrorType != "-32603" || strings.Contains(fmt.Sprintf("%+v", mcp), "private") {
+	if len(mcp) != 1 || mcp[0].Name != "tasks/get" || mcp[0].ErrorType != "internal_error" || strings.Contains(fmt.Sprintf("%+v", mcp), "private") {
 		t.Fatalf("%+v", mcp)
 	}
 	if got := e.gw.tasks; len(got) != 1 || got[0].trace.SpanID() != mcp[0].SpanID {
@@ -286,5 +287,62 @@ func TestWithoutTracingNoRecordNamesASpan(t *testing.T) {
 	}
 	if failed := recordsNamed(t, e, "mcp task request failed"); len(failed) != 1 || failed[0]["traceId"] != nil {
 		t.Errorf("records %v", failed)
+	}
+}
+
+// An unexpected failure marks the span whatever its answer looks like; an expected refusal in a
+// result does not.
+func TestOnlyAnUnexpectedFailureMarksTheSpanOfAResult(t *testing.T) {
+	boom, isError := errors.New("boom"), true
+	tool := func(name string, args map[string]any) func(*testing.T, *env) {
+		return func(t *testing.T, e *env) {
+			t.Helper()
+			e.post(t, aliceToken, rpcBody(1, "tools/call", map[string]any{"name": name, "arguments": args}))
+		}
+	}
+	method := func(t *testing.T, e *env) { t.Helper(); e.post(t, aliceToken, rpcBody(1, "x/get", nil)) }
+	task := func(t *testing.T, e *env) {
+		t.Helper()
+		e.taskRequest(t, "tasks/get", tasksCaps, map[string]any{"taskId": "t"})
+	}
+	search := tool("search_tools", map[string]any{"query": "q"})
+	call := tool("call_tool", map[string]any{"tool": "gw.echo", "arguments": map[string]any{}})
+	echo := tool("echo", map[string]any{"text": "t"})
+	for name, tc := range map[string]struct {
+		set  func(*env, *fakeExtension)
+		send func(*testing.T, *env)
+		want string
+	}{
+		"search_tools":                {func(e *env, _ *fakeExtension) { e.cat.listErr = boom }, search, "internal_error"},
+		"call_tool":                   {func(e *env, _ *fakeExtension) { e.gw.err = boom }, call, "internal_error"},
+		"extension tool":              {func(_ *env, x *fakeExtension) { x.callErr = boom }, echo, "internal_error"},
+		"extension tool, no object":   {func(_ *env, x *fakeExtension) { x.callResult = []byte("[]") }, echo, "internal_error"},
+		"extension method":            {func(_ *env, x *fakeExtension) { x.serveErr = boom }, method, "internal_error"},
+		"extension method, no object": {func(_ *env, x *fakeExtension) { x.serveResult = []byte("[]") }, method, "internal_error"},
+		"task request":                {func(e *env, _ *fakeExtension) { e.gw.taskErr = boom }, task, "internal_error"},
+
+		"invalid arguments":   {nil, tool("search_tools", map[string]any{}), ""},
+		"tool not found":      {nil, tool("describe_tool", map[string]any{"tool": "gw.nothing"}), ""},
+		"upstream isError":    {func(e *env, _ *fakeExtension) { e.gw.result = gateway.ToolResult{IsError: &isError} }, call, ""},
+		"extension's refusal": {func(_ *env, x *fakeExtension) { x.rpcCode, x.rpcMsg = -32602, "no" }, method, "-32602"},
+		"task not found": {func(e *env, _ *fakeExtension) {
+			e.gw.taskReply = gateway.TaskReply{Failure: &gateway.TaskFailure{NotFound: true}}
+		}, task, "-32602"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ext := newFakeExtension()
+			e, rec := newTracedEnv(t, ext)
+			if tc.set != nil {
+				tc.set(e, ext)
+			}
+			tc.send(t, e)
+			mcp, _ := spansOf(t, e, rec)
+			if len(mcp) != 1 || mcp[0].ErrorType != tc.want {
+				t.Errorf("want error.type %q: %+v", tc.want, mcp)
+			}
+			if logged := strings.Contains(e.logText(), " failed"); logged != (tc.want == "internal_error") {
+				t.Errorf("log %s", e.logText())
+			}
+		})
 	}
 }

@@ -533,6 +533,9 @@ type outcome struct {
 	err    *rpcErr
 	// resultType is a modern result's resultType; "" is complete.
 	resultType string
+	// unexpected marks a failure of the gateway's own, which is logged and answered without its
+	// cause; only the message's span reads it (traced).
+	unexpected bool
 }
 
 func (x *exchange) answer(o outcome, id json.RawMessage) {

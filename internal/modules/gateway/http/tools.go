@@ -140,7 +140,7 @@ func (x *exchange) toolsCall(m message) outcome {
 		case err != nil:
 			// Only the tool's name and the error's label: never the arguments or the error's text.
 			x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-			return outcome{result: httpx.Failure(msgInternal)}
+			return outcome{result: httpx.Failure(msgInternal), unexpected: true}
 		}
 		return outcome{result: res, resultType: resultType}
 	default:
@@ -156,7 +156,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
 		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-		return outcome{result: httpx.Failure(msgInternal)}
+		return outcome{result: httpx.Failure(msgInternal), unexpected: true}
 	}
 	return outcome{result: res}
 }

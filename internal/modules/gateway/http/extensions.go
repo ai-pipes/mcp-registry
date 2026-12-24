@@ -234,12 +234,12 @@ func (x *exchange) extensionMethod(m message) (outcome, bool) {
 	case err != nil:
 		// Only the method's name and the error's label: never the params or the error's text.
 		x.h.log.ErrorContext(ctx, "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
+		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}, unexpected: true}, true
 	case code != 0:
 		return outcome{err: &rpcErr{Code: code, Message: msg}}, true
 	case !isObject(res):
 		x.h.log.ErrorContext(ctx, "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
-		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
+		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}, unexpected: true}, true
 	}
 	return outcome{result: res}, true
 }
@@ -268,10 +268,10 @@ func (x *exchange) extensionTool(ctx context.Context, name string, args map[stri
 	case err != nil:
 		// Only the tool's name and the error's label: never the arguments or the error's text.
 		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
-		return outcome{result: httpx.Failure(msgInternal)}, true
+		return outcome{result: httpx.Failure(msgInternal), unexpected: true}, true
 	case !isObject(res):
 		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
-		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
+		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}, unexpected: true}, true
 	}
 	return outcome{result: res}, true
 }
