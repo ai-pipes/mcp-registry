@@ -11,6 +11,8 @@ const (
 	CallTokenLeeway = 30 * time.Second
 	// CallTokenMaxLifetime is the longest exp - iat a call token may have.
 	CallTokenMaxLifetime = 60 * time.Minute
+	// CallTokenJTIMax is the longest jti, in bytes.
+	CallTokenJTIMax = 128
 
 	// jktLen is the length of a base64url SHA-256 JWK thumbprint without padding.
 	jktLen = 43
@@ -20,7 +22,11 @@ const (
 type CallTokenClaims struct {
 	Issuer, Subject, ClientID, JTI, KeyThumbprint string
 	Audience                                      []string
-	IssuedAt, ExpiresAt                           time.Time
+	// Scope and Groups are the token's claims as issued: CallTokenSections and
+	// CallTokenEcosystemGroups read them.
+	Scope               string
+	Groups              []string
+	IssuedAt, ExpiresAt time.Time
 }
 
 // CallTokenSub checks the claims the signature does not (D-8 items 7-11) and returns the sub of
@@ -31,14 +37,24 @@ func CallTokenSub(c CallTokenClaims, now time.Time) (sub string, ok bool) {
 	switch {
 	case !isCanonicalUUID(c.Subject),
 		c.ClientID != c.Subject,
-		c.JTI == "",
-		!isThumbprint(c.KeyThumbprint),
+		!isJTI(c.JTI),
+		// Only an agent with a key pair has a cnf.
+		c.KeyThumbprint != "" && !isThumbprint(c.KeyThumbprint),
 		c.IssuedAt.After(now.Add(CallTokenLeeway)),
 		!c.ExpiresAt.After(c.IssuedAt),
 		c.ExpiresAt.Sub(c.IssuedAt) > CallTokenMaxLifetime:
 		return "", false
 	}
 	return CallTokenSubPrefix + c.Subject, true
+}
+
+// CallTokenID identifies the credential behind a call token: the agent's key (cnf.jkt), which
+// stays the same from one token to the next, or the jti of a token without cnf.
+func CallTokenID(c CallTokenClaims) string {
+	if c.KeyThumbprint != "" {
+		return c.KeyThumbprint
+	}
+	return c.JTI
 }
 
 // CallTokenExpired reports whether exp is past now beyond the leeway (the one refusal after the
@@ -62,6 +78,19 @@ func isCanonicalUUID(s string) bool {
 			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// isJTI is true for 1 to CallTokenJTIMax visible ASCII bytes: a jti may end up in the logs.
+func isJTI(s string) bool {
+	if s == "" || len(s) > CallTokenJTIMax {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
 		}
 	}
 	return true

@@ -177,6 +177,22 @@ func TestCallTokenVerifierAcceptsARegistryToken(t *testing.T) {
 	}
 }
 
+func TestCallTokenVerifierReadsScopeAndGroups(t *testing.T) {
+	k := newCTKey(t, "a")
+	s := newJWKSServer(t, k)
+	v := newVerifier(s.URL, &ctClock{t: ctStart})
+	claims := ctClaims(ctStart)
+	delete(claims, "cnf")
+	claims["scope"], claims["groups"] = "mcp:git", []string{"ops"}
+	got := wantAccepted(t, v, signParts(k, ctHeader(k), claims))
+	if got.Scope != "mcp:git" || !slices.Equal(got.Groups, []string{"ops"}) || got.KeyThumbprint != "" {
+		t.Errorf("claims = %+v", got)
+	}
+	claims["groups"] = "ops"
+	_, err := v.Verify(context.Background(), signParts(k, ctHeader(k), claims))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+}
+
 func TestCallTokenVerifierAcceptsAnAudienceArray(t *testing.T) {
 	k := newCTKey(t, "a")
 	s := newJWKSServer(t, k)

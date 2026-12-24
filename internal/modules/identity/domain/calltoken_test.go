@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,52 @@ func TestCallTokenSubAcceptsTheBounds(t *testing.T) {
 				t.Fatal("CallTokenSub refused")
 			}
 		})
+	}
+}
+
+func TestCallTokenSubWithoutCnfNeedsAJTI(t *testing.T) {
+	c := validCallToken()
+	c.KeyThumbprint = ""
+	if _, ok := domain.CallTokenSub(c, callTokenNow); !ok {
+		t.Fatal("a token without cnf is refused")
+	}
+	if got := domain.CallTokenID(c); got != c.JTI {
+		t.Fatalf("CallTokenID = %q, want the jti", got)
+	}
+	for _, jti := range []string{"", strings.Repeat("a", 129), "a b", "é"} {
+		c.JTI = jti
+		if _, ok := domain.CallTokenSub(c, callTokenNow); ok {
+			t.Errorf("jti %q accepted", jti)
+		}
+	}
+	c = validCallToken()
+	c.KeyThumbprint = "short"
+	if _, ok := domain.CallTokenSub(c, callTokenNow); ok {
+		t.Fatal("a malformed cnf.jkt is accepted")
+	}
+}
+
+// The jti is judged whether or not the token has a cnf, up to its bounds.
+func TestCallTokenSubJTIBounds(t *testing.T) {
+	c := validCallToken()
+	for _, jti := range []string{"!", "~", strings.Repeat("a", domain.CallTokenJTIMax)} {
+		c.JTI = jti
+		if _, ok := domain.CallTokenSub(c, callTokenNow); !ok {
+			t.Errorf("jti %q refused", jti)
+		}
+	}
+	for _, jti := range []string{"a\x7f", "a\n"} {
+		c.JTI = jti
+		if _, ok := domain.CallTokenSub(c, callTokenNow); ok {
+			t.Errorf("jti %q accepted", jti)
+		}
+	}
+}
+
+func TestCallTokenIDPrefersTheKey(t *testing.T) {
+	c := validCallToken()
+	if got := domain.CallTokenID(c); got != c.KeyThumbprint {
+		t.Fatalf("CallTokenID = %q, want the cnf.jkt", got)
 	}
 }
 

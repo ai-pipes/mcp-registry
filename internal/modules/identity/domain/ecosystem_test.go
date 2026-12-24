@@ -1,7 +1,9 @@
 package domain_test
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -44,5 +46,48 @@ func TestDirectoryDropsEcosystemGroups(t *testing.T) {
 	got, err := domain.DirectoryGroupNames([]string{"ar:ops", "dev", " AR:x", "ci"})
 	if err != nil || !slices.Equal(got, []string{"dev", "ci"}) {
 		t.Fatalf("%v %v", got, err)
+	}
+}
+
+func TestCallTokenSections(t *testing.T) {
+	got := domain.CallTokenSections("mcp:jira  mcp:git other:git mcp: mcp:git call mcp:Git", "mcp")
+	if want := []string{"git", "jira"}; !slices.Equal(got, want) {
+		t.Fatalf("CallTokenSections = %v, want %v", got, want)
+	}
+	if got := domain.CallTokenSections("", "mcp"); got == nil || len(got) != 0 {
+		t.Fatalf("empty scope: %#v", got)
+	}
+}
+
+func TestCallTokenSectionsShape(t *testing.T) {
+	longest := "a" + strings.Repeat("-", 62)
+	got := domain.CallTokenSections("mcp:0._- mcp:"+longest+" mcp:"+longest+"b mcp:-a mcp:.a mcp:_a mcp:a:b mcp:a/b mcp:é mcpx:c", "mcp")
+	if want := []string{"0._-", longest}; !slices.Equal(got, want) {
+		t.Fatalf("CallTokenSections = %v, want %v", got, want)
+	}
+}
+
+func TestCallTokenEcosystemGroups(t *testing.T) {
+	got := domain.CallTokenEcosystemGroups([]string{"ops", "", "dev", "ops", "a\x00b", strings.Repeat("x", 198)})
+	if want := []string{"ar:dev", "ar:ops"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	many := make([]string, 150)
+	for i := range many {
+		many[i] = fmt.Sprintf("g%03d", i)
+	}
+	if got := domain.CallTokenEcosystemGroups(many); len(got) != domain.CallTokenGroupsMax || got[0] != "ar:g000" {
+		t.Fatalf("cap: %d %v", len(got), got[:1])
+	}
+}
+
+func TestCallTokenEcosystemGroupsTrimsAndBounds(t *testing.T) {
+	longest := strings.Repeat("x", 197)
+	got := domain.CallTokenEcosystemGroups([]string{" ops ", "ops", "  ", longest})
+	if want := []string{"ar:ops", "ar:" + longest}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := domain.CallTokenEcosystemGroups(nil); got == nil || len(got) != 0 {
+		t.Fatalf("no groups: %#v", got)
 	}
 }

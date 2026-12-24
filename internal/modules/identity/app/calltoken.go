@@ -8,8 +8,8 @@ import (
 )
 
 // AuthenticateCallToken checks an agents registry call token presented by client ip. The caller
-// acts as the agent's service account, which must already exist and be enabled; TokenID is the
-// thumbprint of the agent's key, so it stays the same from one token to the next.
+// acts as the agent's service account, which must already exist and be enabled; TokenID is
+// domain.CallTokenID.
 //
 // Only what a working registry never sends is counted per ip (rejectBearer): a value while call
 // tokens are off, a token that does not verify and claims the registry never issues. An
@@ -46,5 +46,5 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 	if user == nil || !domain.IsServiceAccount(user) || user.Disabled {
 		return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
 	}
-	return deps.principalOf(*user, domain.ViaCallToken, claims.KeyThumbprint), nil
+	return deps.principalOf(*user, domain.ViaCallToken, domain.CallTokenID(claims)), nil
 }

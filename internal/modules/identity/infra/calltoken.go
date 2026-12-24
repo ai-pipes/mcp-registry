@@ -134,8 +134,10 @@ func (v *CallTokenVerifier) Verify(ctx context.Context, raw string) (domain.Call
 		return v.refuse(ctx, callTokenReason(err), app.ErrCallTokenInvalid)
 	}
 	var extra struct {
-		ClientID string `json:"client_id"`
-		JTI      string `json:"jti"`
+		ClientID string   `json:"client_id"`
+		JTI      string   `json:"jti"`
+		Scope    string   `json:"scope"`
+		Groups   []string `json:"groups"`
 		Cnf      struct {
 			JKT string `json:"jkt"`
 		} `json:"cnf"`
@@ -147,6 +149,7 @@ func (v *CallTokenVerifier) Verify(ctx context.Context, raw string) (domain.Call
 		Issuer: token.Issuer, Subject: token.Subject, Audience: token.Audience,
 		IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry,
 		ClientID: extra.ClientID, JTI: extra.JTI, KeyThumbprint: extra.Cnf.JKT,
+		Scope: extra.Scope, Groups: extra.Groups,
 	}, nil
 }
 

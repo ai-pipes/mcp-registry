@@ -86,6 +86,20 @@ func TestCallTokenBecomesTheServiceAccountPrincipal(t *testing.T) {
 	wantAddressHits(t, f, 0)
 }
 
+func TestCallTokenWithoutCnfIsIdentifiedByItsJTI(t *testing.T) {
+	f, v := callFixture()
+	v.Claims.KeyThumbprint = ""
+	f.Store.users = append(f.Store.users, agentAccount(agentID))
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TokenID != "jti-1" {
+		t.Fatalf("TokenID = %q, want the jti", p.TokenID)
+	}
+}
+
 func TestCallTokenOffIsTheGenericRefusal(t *testing.T) {
 	f := newFixture()
 	_, err := authenticateCall(f)

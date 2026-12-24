@@ -36,7 +36,7 @@ type Principal struct {
 	Groups []string
 	Via    Via
 	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id), ViaOAuth (the id of
-	// the OAuth chain, the grant) or ViaCallToken (the cnf.jkt of the agent's credential).
+	// the OAuth chain, the grant) or ViaCallToken (cnf.jkt, or the jti without cnf).
 	TokenID string
 	// ProviderOwned is IDPOwns of the person when the principal was made: their access comes from
 	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
