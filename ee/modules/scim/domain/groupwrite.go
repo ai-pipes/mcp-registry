@@ -79,7 +79,7 @@ func AffectedMembers(before, after *GroupResource, source string) []string {
 // GroupNames are the names the groups give their members under source, distinct and sorted (never
 // nil): a person's whole set of directory groups. A group whose name is empty (blank) is a 400
 // invalidValue: identity never gets an empty group name. A name starting with ar: (a Group stored
-// before CheckGroup refused it) is left out, so it never fails the batch it is recomputed into.
+// before the prefix was reserved) is left out, so it never fails the batch it is recomputed into.
 func GroupNames(groups []GroupResource, source string) ([]string, error) {
 	names := make([]string, 0, len(groups))
 	for _, g := range groups {

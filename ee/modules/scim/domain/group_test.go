@@ -204,16 +204,28 @@ func TestGroupNameOfFollowsTheSource(t *testing.T) {
 	}
 }
 
-func TestCheckGroupRefusesTheAgentsRegistrysPrefix(t *testing.T) {
+func TestANewAgentsRegistryNameIsRefused(t *testing.T) {
 	for _, g := range []GroupResource{{DisplayName: "ar:ops"}, {DisplayName: "Ops", ExternalID: " Ar:ops"}} {
 		var e Error
-		err := CheckGroup(g)
+		err := CheckEcosystemNames(GroupResource{DisplayName: "Ops"}, g)
 		if !errors.As(err, &e) || e.Status != 400 || e.ScimType != ScimTypeInvalidValue ||
 			e.Detail != "a group name may not start with ar: (groups of the agents registry)" {
 			t.Errorf("%+v: %v", g, err)
 		}
 	}
-	if err := CheckGroup(GroupResource{DisplayName: "arch", ExternalID: "arn:x"}); err != nil {
+	if err := CheckEcosystemNames(GroupResource{}, GroupResource{DisplayName: "arch", ExternalID: "arn:x"}); err != nil {
 		t.Errorf("a name that only begins with ar: %v", err)
+	}
+	stored := GroupResource{DisplayName: " AR:ops", ExternalID: "ar:x"}
+	if err := CheckEcosystemNames(stored, GroupResource{DisplayName: "ar:OPS", ExternalID: "AR:x "}); err != nil {
+		t.Errorf("a stored ar: name kept as it is: %v", err)
+	}
+}
+
+// A POST or PUT body is read without the stored Group, so it cannot tell a new ar: name from a
+// kept one: the write decides.
+func TestNewGroupLeavesTheAgentsRegistrysPrefixToTheWrite(t *testing.T) {
+	if _, err := NewGroup(attrs(t, `{"displayName":"ar:ops","externalId":"ar:x"}`)); err != nil {
+		t.Fatal(err)
 	}
 }
