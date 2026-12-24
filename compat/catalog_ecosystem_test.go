@@ -11,7 +11,8 @@ import (
 )
 
 // A server can be opened to the agents of the agents registry (openToEcosystem, off by default).
-// The reference does not know the field: it drops it.
+// The reference does not know the field: it drops it, whatever its value and whatever the server's
+// credentials.
 func TestCatalogEcosystemFlag(t *testing.T) {
 	s := harness.Start(t, harness.Options{})
 	admin := s.Admin(t)
@@ -40,6 +41,15 @@ func TestCatalogEcosystemFlag(t *testing.T) {
 		}
 		if body := stored(t); strings.Contains(body, "openToEcosystem") {
 			t.Fatalf("reference: GET: %.300s", body)
+		}
+		r = put(t, func(b map[string]any) { b["openToEcosystem"] = "yes" })
+		if r.Status != 200 || strings.Contains(string(r.Body), "openToEcosystem") {
+			t.Fatalf("reference: PUT with a string: %d %.300s", r.Status, r.Body)
+		}
+		personal := fakes.ServerInput(up, harness.Unique("eco-pat"), "pat_user")
+		personal["openToEcosystem"] = true
+		if r := admin.Do(t, "POST", "/api/servers", personal); r.Status != 201 || strings.Contains(string(r.Body), "openToEcosystem") {
+			t.Fatalf("reference: personal credentials: %d %.300s", r.Status, r.Body)
 		}
 		return
 	}

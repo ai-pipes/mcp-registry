@@ -3,9 +3,6 @@ import { plural } from '@/lib/plural.ts';
 
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
-  serverOpenToEcosystem: 'Open to the agents ecosystem',
-  serverOpenToEcosystemHint:
-    'Agents of the agents registry may use this server when their token names it. Servers open to everyone are not open to agents.',
   app: {
     title: 'MCP Registry',
     version: (v: string) => `v${v}`,
@@ -728,6 +725,10 @@ export const strings = {
     flagged: (n: number) =>
       `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
+  serverOpenToEcosystem: 'Open to the agents ecosystem',
+  serverOpenToEcosystemHint:
+    'Agents of the agents registry may use this server when their token names it. Servers open to everyone are not open to agents.',
+  serverOpenToEcosystemPersonal: 'Servers with personal credentials cannot be open to agents.',
   form: {
     slug: 'Slug',
     slugHint: 'Prefix of tool names; cannot be changed later.',

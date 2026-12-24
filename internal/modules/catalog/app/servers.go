@@ -19,7 +19,8 @@ type CreateServerCommand struct {
 // CreateServer is for admins only; the contract's limits (the first breach is invalid_request), then the
 // domain (slug, then the fields), then the secret (checked, sealed). The server and its
 // server_changed event are written in one transaction; a taken slug is server_exists. Audit:
-// server.create {auth: <kind>}, then server.secret_set when a secret was stored.
+// server.create {auth: <kind>}, then server.ecosystem {from: false, to: true} when the server is
+// created open to the agents ecosystem, then server.secret_set when a secret was stored.
 func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (ServerView, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
 		return ServerView{}, err
@@ -51,6 +52,9 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 		}
 	}
 	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.create", server.Slug(), map[string]any{"auth": string(server.Auth().Kind)})}
+	if server.OpenToEcosystem() {
+		audit = append(audit, ecosystemAudit(cmd.Principal, server, false))
+	}
 	if server.SecretSet() {
 		audit = append(audit, auditOf(cmd.Principal, "server.secret_set", server.Slug(), nil))
 	}
@@ -58,6 +62,11 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 		return ServerView{}, err
 	}
 	return toServerView(server, 0), nil
+}
+
+// ecosystemAudit records that a server was opened or closed to the agents ecosystem.
+func ecosystemAudit(p Principal, server *domain.Server, from bool) kernel.AuditEntry {
+	return auditOf(p, "server.ecosystem", server.Slug(), map[string]any{"from": from, "to": server.OpenToEcosystem()})
 }
 
 // storeSecret checks, seals and sets a secret on the aggregate (a mode without a secret refuses it).
@@ -89,8 +98,9 @@ var updateFields = []string{"name", "description", "url", "access", "timeoutMs",
 // by the domain (all or nothing; a change of the secret's destination clears the secret) and
 // saved together with its events at the version it was read at (server_conflict when someone
 // else saved first). Audit: server.update {fields}, then server.new_tools {from, to} when that
-// setting changed, then server.secret_clear when the domain cleared the secret. The view carries the
-// current visible tool count.
+// setting changed, then server.ecosystem {from, to} when the server was opened or closed to the
+// agents ecosystem, then server.secret_clear when the domain cleared the secret. The view carries
+// the current visible tool count.
 func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (ServerView, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
 		return ServerView{}, err
@@ -103,7 +113,7 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
-	before, newTools := server.Access(), server.NewTools()
+	before, newTools, open := server.Access(), server.NewTools(), server.OpenToEcosystem()
 	changes := domain.Changes{
 		Name: domain.Some(fields.Name), Description: domain.Some(fields.Description), URL: domain.Some(fields.URL),
 		Auth: domain.Some(fields.Auth), Access: domain.Some(fields.Access), TimeoutMs: domain.Some(*fields.TimeoutMs),
@@ -125,6 +135,9 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.update", server.Slug(), map[string]any{"fields": append([]string{}, updateFields...)})}
 	if to := server.NewTools(); to != newTools {
 		audit = append(audit, auditOf(cmd.Principal, "server.new_tools", server.Slug(), map[string]any{"from": string(newTools), "to": string(to)}))
+	}
+	if server.OpenToEcosystem() != open {
+		audit = append(audit, ecosystemAudit(cmd.Principal, server, open))
 	}
 	if cleared {
 		audit = append(audit, auditOf(cmd.Principal, "server.secret_clear", server.Slug(), nil))

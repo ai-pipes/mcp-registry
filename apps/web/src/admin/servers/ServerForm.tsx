@@ -345,7 +345,14 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
         )}
       </Field>
 
-      <Field label={strings.serverOpenToEcosystem} hint={strings.serverOpenToEcosystemHint}>
+      <Field
+        label={strings.serverOpenToEcosystem}
+        hint={
+          hasPersonalCredentials(f.kind)
+            ? strings.serverOpenToEcosystemPersonal
+            : strings.serverOpenToEcosystemHint
+        }
+      >
         {({ id, describedBy }) => (
           <Checkbox
             id={id}

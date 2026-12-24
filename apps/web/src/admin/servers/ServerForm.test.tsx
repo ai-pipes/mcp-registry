@@ -378,6 +378,9 @@ describe('ServerForm', () => {
       };
       await assertClosedFor('User OAuth');
       await assertClosedFor('User token (PAT)');
+      expect(
+        screen.getByText('Servers with personal credentials cannot be open to agents.'),
+      ).toBeTruthy();
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(sent.body).toBeDefined());
       expect(sent.body).toHaveProperty('openToEcosystem', false);
