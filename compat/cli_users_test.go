@@ -120,29 +120,19 @@ func TestCLIVersion(t *testing.T) {
 		t.Errorf("version without dashes: %+v", u)
 	}
 
-	// help, --help and -h: under cli-own-usage they print every command's usage on stdout and exit
-	// 0, with or without the configuration (like --version); the reference knows none of them: an
-	// unknown command, after the configuration.
+	// help, --help and -h print every command's usage on stdout and exit
+	// 0, with or without the configuration (like --version).
 	for _, arg := range []string{"help", "--help", "-h"} {
 		configured, unconfigured := s.CLI(t, "", arg), s.CLIWithEnv(t, bare, "", arg)
-		if s.Fixed(harness.DevCLIOwnUsage) {
-			for what, r := range map[string]harness.CLIResult{"configured": configured, "without configuration": unconfigured} {
-				if r.Code != 0 || r.Stderr != "" || !strings.HasPrefix(r.Stdout, "Usage: ") {
-					t.Errorf("%s %s: want exit 0 and the usage on stdout: %+v", arg, what, r)
-				}
-				for _, c := range cliCommands {
-					if !strings.Contains(r.Stdout, "\n  "+c+" ") && !strings.Contains(r.Stdout, "\n  "+c+"\n") {
-						t.Errorf("%s %s: the usage does not name %s", arg, what, c)
-					}
+		for what, r := range map[string]harness.CLIResult{"configured": configured, "without configuration": unconfigured} {
+			if r.Code != 0 || r.Stderr != "" || !strings.HasPrefix(r.Stdout, "Usage: ") {
+				t.Errorf("%s %s: want exit 0 and the usage on stdout: %+v", arg, what, r)
+			}
+			for _, c := range cliCommands {
+				if !strings.Contains(r.Stdout, "\n  "+c+" ") && !strings.Contains(r.Stdout, "\n  "+c+"\n") {
+					t.Errorf("%s %s: the usage does not name %s", arg, what, c)
 				}
 			}
-			continue
-		}
-		if configured.Code != 2 || configured.Stdout != "" || !strings.HasPrefix(configured.Stderr, `error: unknown command "`+arg+`"`+"\nUsage: ") {
-			t.Errorf("%s: want the unknown-command refusal of the reference: %+v", arg, configured)
-		}
-		if unconfigured.Code != 1 || unconfigured.Stdout != "" || !strings.HasPrefix(unconfigured.Stderr, "Invalid configuration:\n") {
-			t.Errorf("%s without configuration: want the configuration error of the reference: %+v", arg, unconfigured)
 		}
 	}
 }
@@ -290,12 +280,12 @@ func TestCLICreateUser(t *testing.T) {
 		}
 		for _, c := range cases {
 			r := s.CLI(t, "", c.args...)
-			cliExpectUsage(t, s, "create-user", c.name, r)
+			cliExpectUsage(t, "create-user", c.name, r)
 			cliGolden(t, s, c.golden, r, 2, missing, "<SUB>")
 		}
 		// An unknown flag is refused too; the wording is node's, so only the shape is pinned.
 		r := s.CLI(t, "", "create-user", "--sub", missing, "--name", "x", "--bogus")
-		cliExpectUsage(t, s, "create-user", "an unknown flag", r)
+		cliExpectUsage(t, "create-user", "an unknown flag", r)
 		if n := countSQL(t, s, `select count(*) from identity.users`); n != before {
 			t.Fatalf("a refused invocation changed the number of people: %d -> %d", before, n)
 		}
@@ -346,7 +336,7 @@ func TestCLICreateToken(t *testing.T) {
 	}
 
 	t.Run("the token opens /mcp; a changed token does not", func(t *testing.T) {
-		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the token's session: %v", names)
 		}
 		bad := token[:len(token)-1] + map[bool]string{true: "A", false: "B"}[token[len(token)-1] != 'A']
@@ -389,7 +379,7 @@ func TestCLICreateToken(t *testing.T) {
 		if other == token || !strings.HasPrefix(other, "sk_") {
 			t.Fatalf("second token %q", harness.Redact(other))
 		}
-		if names := cliToolNames(t, s.MCP(t, other)); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, s.MCP(t, other)); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the second token: %v", names)
 		}
 		if n := countSQL(t, s, `select count(*) from identity.tokens where user_id = $1::uuid`, owner.ID); n != 2 {
@@ -410,10 +400,10 @@ func TestCLICreateToken(t *testing.T) {
 		cliGolden(t, s, "create-token-disabled", disabled, 1)
 
 		noName := s.CLI(t, "", "create-token", sub)
-		cliExpectUsage(t, s, "create-token", "create-token without --name", noName)
+		cliExpectUsage(t, "create-token", "create-token without --name", noName)
 		cliGolden(t, s, "create-token-missing-name", noName, 2)
 		noSub := s.CLI(t, "", "create-token", "--name", "x")
-		cliExpectUsage(t, s, "create-token", "create-token without a sub", noSub)
+		cliExpectUsage(t, "create-token", "create-token without a sub", noSub)
 		cliGolden(t, s, "create-token-missing-sub", noSub, 2)
 		if n := countSQL(t, s, `select count(*) from identity.tokens`); n != before {
 			t.Fatalf("refused runs created tokens: %d -> %d", before, n)
@@ -650,10 +640,10 @@ func TestCLILoginLink(t *testing.T) {
 			t.Fatalf("a link was stored for a disabled person")
 		}
 		none := s.CLI(t, "", "login-link")
-		cliExpectUsage(t, s, "login-link", "login-link without a sub", none)
+		cliExpectUsage(t, "login-link", "login-link without a sub", none)
 		cliGolden(t, s, "login-link-missing-sub", none, 2)
 		two := s.CLI(t, "", "login-link", sub, "extra")
-		cliExpectUsage(t, s, "login-link", "login-link with two arguments", two)
+		cliExpectUsage(t, "login-link", "login-link with two arguments", two)
 		cliGolden(t, s, "login-link-two-arguments", two, 2, sub, "<SUB>")
 	})
 }
@@ -736,7 +726,7 @@ func TestCLIServiceAccount(t *testing.T) {
 		if !strings.HasPrefix(token, "sk_") {
 			t.Fatalf("create-token stdout: %q", harness.Redact(r.Stdout))
 		}
-		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, s.MCP(t, token)); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the service account's session: %v", names)
 		}
 	})
@@ -860,7 +850,7 @@ func TestServiceAccountsAPI(t *testing.T) {
 		if e := cliAudit(t, s, "token.create", tok.ID); len(e) != 1 || e[0].ActorID == nil || *e[0].ActorID != adminID || e[0].Meta["for"] != created.ID {
 			t.Fatalf("audit: %+v", e)
 		}
-		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, s.MCP(t, tok.Token)); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the service account's session: %v", names)
 		}
 		r = admin.Do(t, "POST", "/api/users/"+adminID+"/tokens", map[string]any{"name": "x"})

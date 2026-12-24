@@ -97,19 +97,25 @@ compat-schemas:
 	node --experimental-strip-types packages/contracts/scripts/export-json-schema.mjs compat/schemas
 
 # The reference implementation the suite compares with (vectors, rankings, the database hand-over,
-# the upgrade source, the goldens, the self-check base): the published image 2.4.0, pinned by the
+# the goldens, the self-check base): the published image 3.0.1, pinned by the
 # digest of its multi-arch index (linux/amd64, linux/arm64). The harness's defaultReferenceImage
 # (compat/harness/stack.go) and compat/selfcheck/Dockerfile hold the same value; a Docker-free test
 # keeps the three equal. The suite with the reference as the image under test: make
 # compat-reference-run. compat-reference pulls it anonymously and checks that the local image
-# carries its digest.
-REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:2.4.0@sha256:ed63c544271d7d011774b141124025baf9a0913f04ec486d36451d23505b3c1d
+# carries its digest; it pulls the upgrade source below too.
+REFERENCE_IMAGE := ghcr.io/ai-pipes/mcp-registry:3.0.1@sha256:f5c5f2b2fb79d630eb78e5d5ed9f556aa47283e9406f7bc9c4479a03d1117c6f
 REFERENCE_REPO := $(firstword $(subst :, ,$(REFERENCE_IMAGE)))
 REFERENCE_DIGEST := $(lastword $(subst @, ,$(REFERENCE_IMAGE)))
 REFERENCE_CLI := mcp-registry
 
+# The release the upgrade scenario starts from. It stays on 2.x: UPGRADING.md promises an upgrade from
+# any 2.x release, and this one applies every migration since. The hand-over scenarios judge the
+# step from the reference.
+UPGRADE_FROM_IMAGE := ghcr.io/ai-pipes/mcp-registry:2.4.0@sha256:ed63c544271d7d011774b141124025baf9a0913f04ec486d36451d23505b3c1d
+
 compat-reference:
 	docker pull -q $(REFERENCE_IMAGE)
+	docker pull -q $(UPGRADE_FROM_IMAGE)
 	@docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' $(REFERENCE_IMAGE) | grep -qx '$(REFERENCE_REPO)@$(REFERENCE_DIGEST)' || \
 		{ echo "compat-reference: the local image does not carry $(REFERENCE_REPO)@$(REFERENCE_DIGEST)"; exit 1; }
 
@@ -139,19 +145,18 @@ compat-image-ee: check-version
 	@got="$$(docker run --rm $(if $(PLATFORM),--platform $(PLATFORM)) $(IMAGE_EE) mcp-registry --version)"; \
 	if [ "$$got" != "$(VERSION)" ]; then echo "compat-image-ee: the image reports version '$$got', VERSION says '$(VERSION)'"; exit 1; fi
 
-# The image TestUpgradeKeepsEverything starts from: the reference (the last release), so the image
-# under test takes over a database the release operators run created (every new migration is judged
-# on it), and rotates its key. Give it on the make command line to start from another image; empty
-# (make compat COMPAT_UPGRADE_FROM=) makes the scenario a restart test of the image under test.
-COMPAT_UPGRADE_FROM := $(REFERENCE_IMAGE)
+# The image TestUpgradeKeepsEverything starts from: the image under test takes over a database that
+# release created (every migration since is judged on it) and rotates its key. Give another one on the
+# make command line; empty (make compat COMPAT_UPGRADE_FROM=) makes the scenario a restart test.
+COMPAT_UPGRADE_FROM := $(UPGRADE_FROM_IMAGE)
 UPGRADE_FROM_CLI := $(REFERENCE_CLI)
 # The packages compat and compat-reference-run test (the whole suite by default).
 COMPAT_PKGS := ./compat/...
 
 # The whole suite against the image built from this tree (make compat-image) with every decided
-# deviation (COMPAT_FIXED unset means all) and the real upgrade from the reference. The reference
-# (make compat-reference) must exist: some scenarios compare with it on the same machine, and the
-# database hand-over and upgrade scenarios start from it.
+# deviation (COMPAT_FIXED unset means all) and the real upgrade from 2.x. The reference and the upgrade
+# source (make compat-reference) must exist: some scenarios compare with the reference on the same
+# machine, and the database hand-over and upgrade scenarios start from these images.
 # COMPAT_ARGS adds go test arguments, e.g. make compat COMPAT_ARGS='-run ^TestPlatform' (the -run
 # patterns per area are in CONTRIBUTING.md). Nothing here sets COMPAT_REFERENCE: it matters only for
 # -update, which the harness allows only for the reference (see compat-reference-run). -p 1 runs the
@@ -163,9 +168,9 @@ compat:
 	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat: the reference image $(REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
 	@[ -n "$$COMPAT_IMAGE" ] || docker image inspect mcp-registry:compat >/dev/null 2>&1 || { echo "compat: the image mcp-registry:compat is missing: run make compat-image"; exit 1; }
 	@[ "$$COMPAT_EDITION" = ee ] || docker image inspect "$${COMPAT_EE_IMAGE:-mcp-registry-ee:compat}" >/dev/null 2>&1 || { echo "compat: the enterprise image $${COMPAT_EE_IMAGE:-mcp-registry-ee:compat} is missing: run make compat-image-ee"; exit 1; }
-	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: pull it or name another one"; exit 1; },true)
+	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: run make compat-reference (or pull the one you named)"; exit 1; },true)
 	$(if $(COMPAT_UPGRADE_FROM),COMPAT_UPGRADE_FROM='$(COMPAT_UPGRADE_FROM)' COMPAT_UPGRADE_FROM_CLI='$(UPGRADE_FROM_CLI)') \
-		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_ARGS) $(COMPAT_PKGS)
+		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_PKGS) $(COMPAT_ARGS)
 
 # The same suite against the enterprise image built from this tree (make compat-image-ee), declared
 # as such: COMPAT_EDITION=ee selects the enterprise branches of the few scenarios where the editions
@@ -177,23 +182,24 @@ compat-ee:
 	@docker image inspect mcp-registry-ee:compat >/dev/null 2>&1 || { echo "compat-ee: the image mcp-registry-ee:compat is missing: run make compat-image-ee"; exit 1; }
 	COMPAT_IMAGE=mcp-registry-ee:compat COMPAT_EDITION=ee $(MAKE) compat
 
-# The reference leg: the same suite with the published 2.4.0 (REFERENCE_IMAGE) as the image under
-# test, so every reference branch of a decided deviation (none while the registry is empty) stays
-# asserted and the vector and ranking comparisons become determinism checks (the upgrade scenario a
-# restart test). Everything the harness would otherwise default to the image built from this tree is
+# The reference leg: the same suite with the published 3.0.1 (REFERENCE_IMAGE) as the image under
+# test, so every reference branch of a decided deviation stays
+# asserted and the vector and ranking comparisons become determinism checks; the upgrade
+# scenario starts from the 2.x release here too. Everything the harness would otherwise default to the image built from this tree is
 # set explicitly: the reference's CLI, no decided deviation (COMPAT_FIXED set and empty) and the
 # upgrade source with its CLI. Goldens are rewritten only here
 # (the harness refuses -update for any other image, and with a decided deviation selected):
 #   make compat-reference-run COMPAT_REFERENCE=1 COMPAT_PKGS=./compat/ COMPAT_ARGS='-run ^TestCLIVersion$$ -update'
 # (one package and the one scenario that owns the golden: -update is global, and only the packages
-# that import the harness know the flag).
+# that import the harness know the flag; the packages go before the arguments, since go test
+# takes everything after a flag it does not know for the test binary's).
 compat-reference-run:
 	@docker image inspect $(REFERENCE_IMAGE) >/dev/null 2>&1 || { echo "compat-reference-run: the reference image $(REFERENCE_IMAGE) is missing: run make compat-reference"; exit 1; }
-	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat-reference-run: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: pull it or name another one"; exit 1; },true)
+	@$(if $(COMPAT_UPGRADE_FROM),docker image inspect $(COMPAT_UPGRADE_FROM) >/dev/null 2>&1 || { echo "compat-reference-run: the upgrade source $(COMPAT_UPGRADE_FROM) is missing: run make compat-reference (or pull the one you named)"; exit 1; },true)
 	COMPAT_IMAGE='$(REFERENCE_IMAGE)' COMPAT_CLI='$(REFERENCE_CLI)' COMPAT_FIXED= COMPAT_EDITION= \
 		$(if $(COMPAT_UPGRADE_FROM),COMPAT_UPGRADE_FROM='$(COMPAT_UPGRADE_FROM)' COMPAT_UPGRADE_FROM_CLI='$(UPGRADE_FROM_CLI)') \
 		$(if $(COMPAT_REFERENCE),COMPAT_REFERENCE='$(COMPAT_REFERENCE)') \
-		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_ARGS) $(COMPAT_PKGS)
+		go test -tags compat -count=1 -p 1 -timeout 45m $(COMPAT_PKGS) $(COMPAT_ARGS)
 
 # The browser flows (e2e/flows, Playwright with Chromium) against the image COMPAT_IMAGE (default
 # mcp-registry:compat, see compat-image, with every decided deviation), orchestrated from Go. Needs
@@ -232,7 +238,7 @@ load-compare:
 		$(if $(LOAD_OUT),LOAD_OUT='$(LOAD_OUT)') \
 		go test -tags "compat load" -count=1 -timeout 30m -run '^TestLoadCompare$$' -v ./compat/
 
-# Proves the suite can fail: runs named scenarios against the reference image (the published 2.4.0,
+# Proves the suite can fail: runs named scenarios against the reference image (the published 3.0.1,
 # REFERENCE_IMAGE) behind a distorting proxy (compat/selfcheck, the Go proxy compat/cmd/selfcheck-proxy). The base is SELFCHECK_BASE when the
 # caller sets it (environment or make command line), else harness.ReferenceImage (COMPAT_REFERENCE_IMAGE,
 # else the published reference); the published reference is pulled either way. Slow; CI runs it

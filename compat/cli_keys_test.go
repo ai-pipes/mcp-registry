@@ -31,7 +31,7 @@ func TestCLIKeys(t *testing.T) {
 	t.Run("reset-key-check needs --yes; with it the check goes, and the next start records the key again", func(t *testing.T) {
 		before := keyCheckBytes(t, s)
 		no := s.CLI(t, "", "reset-key-check")
-		cliExpectUsage(t, s, "reset-key-check", "reset-key-check without --yes", no)
+		cliExpectUsage(t, "reset-key-check", "reset-key-check without --yes", no)
 		cliGolden(t, s, "reset-key-check-no-yes", no, 2)
 		if !bytes.Equal(before, keyCheckBytes(t, s)) {
 			t.Fatal("a refused reset-key-check changed the check")
@@ -177,7 +177,7 @@ func TestCLIKeys(t *testing.T) {
 		if !strings.HasPrefix(guardToken, "sk_") || guardCode == "" {
 			t.Fatalf("create-token or login-link printed no credential under the guard (token %q, code found %v)", harness.Redact(guardToken), guardCode != "")
 		}
-		if names := cliToolNames(t, s.MCP(t, guardToken)); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, s.MCP(t, guardToken)); !slices.Equal(names, cliMetaTools()) {
 			t.Errorf("tools of the token created under the guard: %v", names)
 		}
 		gc := s.Anonymous()

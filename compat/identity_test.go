@@ -810,7 +810,7 @@ func TestIdentityOIDCProviderDownAtStart(t *testing.T) {
 		s.Answers(t)
 		token := identityCLIToken(t, s, harness.Unique("ops"))
 		tools, err := s.MCP(t, token).ListTools(t.Context(), nil)
-		if err != nil || len(tools.Tools) != len(mcpExpectedTools(s)) {
+		if err != nil || len(tools.Tools) != len(mcpExpectedTools()) {
 			t.Fatalf("tools/list: %v %v", tools, err)
 		}
 		var m struct {
@@ -1417,7 +1417,7 @@ func TestIdentityNoOIDC(t *testing.T) {
 			t.Fatalf("list before use: %+v", before)
 		}
 		tools, err := s.MCP(t, created.Token).ListTools(t.Context(), nil)
-		if err != nil || len(tools.Tools) != len(mcpExpectedTools(s)) {
+		if err != nil || len(tools.Tools) != len(mcpExpectedTools()) {
 			t.Fatalf("tools/list with the token: %v %v", tools, err)
 		}
 		if after := list(); len(after) != 1 || after[0].LastUsedAt == nil {
