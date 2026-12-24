@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -119,6 +120,15 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 	}
 	if rt.Logger != nil {
 		deps.Logger = rt.Logger
+	}
+	// Off unless configured, and then nothing is logged: the start log stays as it was.
+	if t := cfg.CallTokens; t != nil {
+		deps.CallTokens = idinfra.NewCallTokenVerifier(idinfra.CallTokenConfig{
+			Issuer: t.Issuer, Audience: t.Audience, JWKSURL: t.JWKSURL, Logger: rt.Logger, Clock: rt.Clock,
+		})
+		if rt.Logger != nil {
+			rt.Logger.Info(fmt.Sprintf("call tokens: accepting tokens of %s for audience %s", t.Issuer, t.Audience))
+		}
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }

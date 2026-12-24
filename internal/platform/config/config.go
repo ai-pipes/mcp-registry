@@ -39,6 +39,8 @@ const (
 	maxSyncIntervalHours  = 24 * 365
 	maxAuditRetentionDays = 36500
 	defaultOIDCScopes     = "openid profile email groups"
+	// The longest CALL_TOKEN_AUDIENCE, bytes.
+	maxCallTokenAudienceBytes = 512
 	// maxSafeInteger is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
 )
@@ -48,6 +50,10 @@ type OIDCClient struct {
 	Issuer, ClientID string
 	ClientSecret     Secret
 }
+
+// CallTokenTrust is the agents registry whose call tokens /mcp accepts. Issuer and Audience are
+// compared byte for byte with a token's iss and aud.
+type CallTokenTrust struct{ Issuer, Audience, JWKSURL string }
 
 // Config is the validated configuration.
 type Config struct {
@@ -73,12 +79,13 @@ type Config struct {
 	OIDCMaxLoginAgeDays       int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes                string
 	OIDCGroupsClaim           string
-	OIDCSubjectClaim          string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
-	LoginLinks                string // "auto" | "off"
-	MCPOAuth                  string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
-	MCPOAuthCIMD              string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
-	AllowEEDowngrade          bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
-	OAuthMaxSessionDays       int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
+	OIDCSubjectClaim          string          // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
+	CallTokens                *CallTokenTrust // nil unless CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are both set
+	LoginLinks                string          // "auto" | "off"
+	MCPOAuth                  string          // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD              string          // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
+	AllowEEDowngrade          bool            // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
+	OAuthMaxSessionDays       int             // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours         int
 	SyncMaxTools              int
 	CallLogRetentionDays      int
@@ -144,6 +151,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
+	loadCallTokens(set, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
 	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
@@ -311,6 +319,60 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	if cfg.OIDCSubjectClaim == "" {
 		cfg.OIDCSubjectClaim = "sub"
 	}
+}
+
+// loadCallTokens: CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE, both or neither; CALL_TOKEN_JWKS_URL
+// only beside the issuer, whose /.well-known/jwks.json it defaults to.
+func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
+	before := len(c.list)
+	_, issuerGiven := set["CALL_TOKEN_ISSUER"]
+	audience, audienceGiven := set["CALL_TOKEN_AUDIENCE"]
+	audience = kernel.JSTrim(audience)
+
+	issuer := callTokenURLVar(set, "CALL_TOKEN_ISSUER", c)
+	if !issuerGiven && audienceGiven {
+		c.add("CALL_TOKEN_ISSUER", "required when CALL_TOKEN_AUDIENCE is set (both or neither)")
+	}
+	switch {
+	case !audienceGiven:
+		if issuerGiven {
+			c.add("CALL_TOKEN_AUDIENCE", "required when CALL_TOKEN_ISSUER is set (both or neither)")
+		}
+	case audience == "" || len(audience) > maxCallTokenAudienceBytes:
+		c.add("CALL_TOKEN_AUDIENCE", fmt.Sprintf("must be 1 to %d bytes", maxCallTokenAudienceBytes))
+	case audience == issuer:
+		c.add("CALL_TOKEN_AUDIENCE", "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API")
+	}
+	jwks := callTokenURLVar(set, "CALL_TOKEN_JWKS_URL", c)
+	if _, ok := set["CALL_TOKEN_JWKS_URL"]; ok && !issuerGiven {
+		c.add("CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER")
+	}
+
+	if !issuerGiven || !audienceGiven || len(c.list) > before {
+		return
+	}
+	if jwks == "" {
+		jwks = strings.TrimSuffix(issuer, "/") + "/.well-known/jwks.json"
+	}
+	cfg.CallTokens = &CallTokenTrust{Issuer: issuer, Audience: audience, JWKSURL: jwks}
+}
+
+// callTokenURLVar is urlVar for an address of the agents registry: https, or http on a loopback
+// host, without credentials, query or fragment. The value is kept as given, a trailing slash
+// included, because the issuer is compared with iss byte for byte.
+func callTokenURLVar(set map[string]string, name string, c *issues) string {
+	v := urlVar(set, name, false, c)
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	ok := err == nil && u.User == nil && !strings.ContainsAny(v, "?#") &&
+		(u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))
+	if !ok {
+		c.add(name, "must be the agents registry's PUBLIC_BASE_URL exactly, https (http only on a loopback host)")
+		return ""
+	}
+	return v
 }
 
 // loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.

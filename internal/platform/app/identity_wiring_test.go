@@ -349,3 +349,28 @@ func TestRateLimitRetentionJobRunsEveryMinute(t *testing.T) {
 	}
 	t.Fatal("no rate-limit-retention job")
 }
+
+// Off, call tokens leave no trace, the start log included; on, one record names what is trusted.
+func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
+	const said = "call tokens: accepting tokens of"
+	off := newWiringEnv(t)
+	if off.w.deps.CallTokens != nil || strings.Contains(off.logs.String(), said) {
+		t.Fatalf("without configuration: %v, log %q", off.w.deps.CallTokens, off.logs.String())
+	}
+	on := newWiringEnvWith(t, func(c *config.Config) {
+		c.CallTokens = &config.CallTokenTrust{Issuer: "https://reg.example", Audience: "urn:uuid:gw", JWKSURL: "https://reg.example/.well-known/jwks.json"}
+	}, t.TempDir())
+	if on.w.deps.CallTokens == nil {
+		t.Fatal("CallTokens is not wired")
+	}
+	var found []map[string]any
+	for _, r := range on.logs.records(t) {
+		if msg, _ := r["msg"].(string); strings.Contains(msg, said) {
+			found = append(found, r)
+		}
+	}
+	const want = "call tokens: accepting tokens of https://reg.example for audience urn:uuid:gw"
+	if len(found) != 1 || found[0]["msg"] != want || found[0]["level"] != float64(30) {
+		t.Fatalf("records = %v, want one info %q", found, want)
+	}
+}

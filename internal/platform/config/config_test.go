@@ -926,3 +926,116 @@ func TestAllowEEDowngradeIsStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestCallTokenConfig(t *testing.T) {
+	const (
+		issuer = "https://reg.example"
+		aud    = "urn:uuid:7b0c1f2a-3d4e-4f50-8a9b-0c1d2e3f4a5b"
+		jwks   = issuer + "/.well-known/jwks.json"
+		badURL = "must be the agents registry's PUBLIC_BASE_URL exactly, https (http only on a loopback host)"
+	)
+	both := func(t *testing.T, iss string) env {
+		return baseEnv(t).with("CALL_TOKEN_ISSUER", iss, "CALL_TOKEN_AUDIENCE", aud)
+	}
+	for _, tc := range []struct {
+		name string
+		env  env
+		want *config.CallTokenTrust
+	}{
+		{"none set", baseEnv(t), nil},
+		{"empty counts as unset", both(t, "").with("CALL_TOKEN_AUDIENCE", "", "CALL_TOKEN_JWKS_URL", ""), nil},
+		{"the default JWKS URL", both(t, issuer), &config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks}},
+		{"a trailing slash is kept", both(t, issuer+"/"), &config.CallTokenTrust{Issuer: issuer + "/", Audience: aud, JWKSURL: jwks}},
+		{"an issuer with a path", both(t, issuer+"/agents"), &config.CallTokenTrust{Issuer: issuer + "/agents", Audience: aud, JWKSURL: issuer + "/agents/.well-known/jwks.json"}},
+		{
+			"an explicit JWKS URL wins", both(t, issuer).with("CALL_TOKEN_JWKS_URL", "https://keys.internal/jwks"),
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: "https://keys.internal/jwks"},
+		},
+		{
+			"http on localhost", both(t, "http://localhost:8080"),
+			&config.CallTokenTrust{Issuer: "http://localhost:8080", Audience: aud, JWKSURL: "http://localhost:8080/.well-known/jwks.json"},
+		},
+		{
+			"http on the IPv4 loopback", both(t, "http://127.0.0.1:8080"),
+			&config.CallTokenTrust{Issuer: "http://127.0.0.1:8080", Audience: aud, JWKSURL: "http://127.0.0.1:8080/.well-known/jwks.json"},
+		},
+		{
+			"http on the IPv6 loopback", both(t, "http://[::1]:8080"),
+			&config.CallTokenTrust{Issuer: "http://[::1]:8080", Audience: aud, JWKSURL: "http://[::1]:8080/.well-known/jwks.json"},
+		},
+		{
+			"the audience is trimmed", both(t, issuer).with("CALL_TOKEN_AUDIENCE", " "+aud+"\n"),
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks},
+		},
+		{
+			"an audience of 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 512)),
+			&config.CallTokenTrust{Issuer: issuer, Audience: strings.Repeat("a", 512), JWKSURL: jwks},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Load(tc.env, noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.want == nil && c.CallTokens != nil:
+				t.Fatalf("CallTokens = %+v, want nil", *c.CallTokens)
+			case tc.want != nil && (c.CallTokens == nil || *c.CallTokens != *tc.want):
+				t.Fatalf("CallTokens = %+v, want %+v", c.CallTokens, *tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, variable, msg string
+		env                 env
+	}{
+		{
+			"only the issuer", "CALL_TOKEN_AUDIENCE", "required when CALL_TOKEN_ISSUER is set (both or neither)",
+			baseEnv(t).with("CALL_TOKEN_ISSUER", issuer),
+		},
+		{
+			"only the audience", "CALL_TOKEN_ISSUER", "required when CALL_TOKEN_AUDIENCE is set (both or neither)",
+			baseEnv(t).with("CALL_TOKEN_AUDIENCE", aud),
+		},
+		{"http on another host", "CALL_TOKEN_ISSUER", badURL, both(t, "http://reg.example")},
+		{"another scheme", "CALL_TOKEN_ISSUER", badURL, both(t, "ftp://reg.example")},
+		{"a query", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"?a=1")},
+		{"an empty query", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"?")},
+		{"a fragment", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"#x")},
+		{"an empty fragment", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"#")},
+		{"credentials", "CALL_TOKEN_ISSUER", badURL, both(t, "https://u:p@reg.example")},
+		{"a blank audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", "  ")},
+		{"a long audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 513))},
+		{"a JWKS URL over http", "CALL_TOKEN_JWKS_URL", badURL, both(t, issuer).with("CALL_TOKEN_JWKS_URL", "http://keys.internal/jwks")},
+		{"a JWKS URL with a query", "CALL_TOKEN_JWKS_URL", badURL, both(t, issuer).with("CALL_TOKEN_JWKS_URL", issuer+"/jwks?a=1")},
+		{
+			"a JWKS URL without the issuer", "CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER",
+			baseEnv(t).with("CALL_TOKEN_JWKS_URL", jwks),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, noFiles)
+			got := issueOf(err)
+			if len(got) != 1 || got[0].Name != tc.variable || got[0].Message != tc.msg {
+				t.Fatalf("issues = %+v, want one %s: %s", got, tc.variable, tc.msg)
+			}
+		})
+	}
+
+	t.Run("a value that is no URL is reported once", func(t *testing.T) {
+		_, err := config.Load(both(t, "reg.example"), noFiles)
+		if got := issueOf(err); len(got) != 1 || got[0].Name != "CALL_TOKEN_ISSUER" {
+			t.Fatalf("issues = %+v", got)
+		}
+	})
+}
+
+func TestCallTokenAudienceMustNotBeTheIssuer(t *testing.T) {
+	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "https://reg.example"), noFiles)
+	got := issueOf(err)
+	want := config.Issue{Name: "CALL_TOKEN_AUDIENCE", Message: "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
