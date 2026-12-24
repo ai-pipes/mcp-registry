@@ -69,7 +69,7 @@ An administrator can do the same in the web UI: the Users page lists service acc
 An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens).
 
 1. **In the agents registry, make this gateway an audience for tokens.** Its token service must be on (`TOKEN_SIGNING_KEY_FILE`). Today the only way is to register mcp-registry as an agent. That takes a key pair, a signed registration assertion and a hosted Agent Card with a skill such as `mcp`; mcp-registry has no tooling for this, see the section "Connecting an agent with a key pair" of the agents registry's README. Create the agent, register it and approve it. Then put it into an access group as the supplier of that skill, with the calling agents as consumers, and declare the skill in the dependency manifest in each calling agent's Agent Card. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
-2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the agents registry's `PUBLIC_BASE_URL` without a trailing slash, the registry's `iss` claim) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
+2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the agents registry's `PUBLIC_BASE_URL` without a trailing slash, the registry's `iss` claim) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has (at `LOG_LEVEL` `info` or `debug`) the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
 3. **Create a service account for each calling agent**, named after the agent's id in the registry, with the groups it needs:
 
    ```sh
@@ -83,12 +83,12 @@ An agent registered in an agents registry can call `/mcp` with a short-lived cal
 
 **Tracing a call.** A call made with a call token has no `token_id` in the call log. Its row names the service account and, in the database (`gateway.calls.request_id`; the Calls API does not return it), the request. The access log record with that `reqId` has in `tokenId` the thumbprint of the agent's key, which the agents registry's issuance log records too. Without database access, find the access log record by the account's `userId` and the time of the call.
 
-**Troubleshooting.** First check that the start log has the `call tokens:` line: without it call tokens are off and each is refused.
+**Troubleshooting.** First check that the start log has the `call tokens:` line (at `LOG_LEVEL` `info` or `debug`): without it call tokens are off and each is refused.
 
 - **401 `token expired`** (in `error_description`): the agent needs a new token. A fresh token answered so means the clocks differ.
 - **401 `invalid_token`** without that text: the service account is missing or disabled, the audience or the issuer does not match, a claim is outside the rules (for example a lifetime over 60 minutes, or a `sub` that is not a canonical lower-case UUID), or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
 - **429 `rate_limited`**: repeated refusals from one address end here. A token that does not verify (a wrong issuer or audience included) or breaks the claim rules counts against the limit of 30 failed attempts a minute; fix the cause and wait for `Retry-After`.
-- **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. Right after the registry changes its key, a retry 10 seconds later is enough.
+- **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. A token naming a key id the gateway does not hold, sent within 10 s of the last fetch, also gets 503, without a `warn` record. Right after the registry changes its key, a retry 10 seconds later is enough.
 
 ### Local groups
 
@@ -347,7 +347,7 @@ Admins read the audit log on the Audit page or through `GET /api/audit` (session
 
 Since 2.3.0 an OIDC sign-in also records what it changed about the person, by the person about themselves and together with the sign-in: `user.create` on the first one (`meta`: `sub`, `via: oidc`), `user.role_changed` (`from`, `to`) and `user.groups_changed` (`added`, `removed`: sorted, at most 50 names each, with `truncated: true` when cut) when the identity provider's groups changed them. A changed access rule of a tool writes `tool.access` for every tool it changed (target `<server>.<tool>`, `meta` `from` and `to`: the groups and user ids, at most 50 each with `truncated: true` when cut, null for no rule), several tools hidden or shown at once write `tool.hide` or `tool.unhide` each, and a changed setting for new tools writes `server.new_tools` (`from`, `to`) after `server.update`.
 
-When failed `sk_` token checks lock an address out (the 31st within a minute), `auth.token_ip_locked` is written once for that lock, with no actor, the address as `ip` and `retryAfterSec` in `meta`; at most 60 such records a minute are written, the lockouts past that still apply.
+When failed `sk_` token or call token checks lock an address out (the 31st within a minute), `auth.token_ip_locked` is written once for that lock, with no actor, the address as `ip` and `retryAfterSec` in `meta`; at most 60 such records a minute are written, the lockouts past that still apply.
 
 Records written before 2.3.0 have all three null. The query takes `actor` (a person's id), `action` (exact), `from` and `to` (inclusive, ISO date-times with an offset, e.g. `2026-12-05T00:00:00Z`), `before` (an id, to page back) and `limit` (1-500, default 100); the filters combine, and a bad value is a 422 naming the parameter. Records are kept for good unless `AUDIT_RETENTION_DAYS` is set; it removes the client addresses with the records.
 

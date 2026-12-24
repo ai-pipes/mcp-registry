@@ -119,7 +119,7 @@ Optional. An agents registry identifies agents by their own keys. With it, an ag
 | `CALL_TOKEN_AUDIENCE` | unset                            | 1 to 512 bytes, not the issuer (that audience is the registry's own API). Register this gateway in the registry as an agent: its `urn:uuid:<id>` is the audience.                                                                              |
 | `CALL_TOKEN_JWKS_URL` | `<issuer>/.well-known/jwks.json` | Set it when the gateway reaches the registry's keys at another address. `https` (`http` only on a loopback host), no credentials, query or fragment; needs `CALL_TOKEN_ISSUER`.                                                                |
 
-Set the issuer and the audience together, or neither: neither leaves call tokens off. When they are on, the start log has one line, `call tokens: accepting tokens of <issuer> for audience <audience>`.
+Set the issuer and the audience together, or neither: neither leaves call tokens off. When they are on, the start log has one line (at `LOG_LEVEL` `info` or `debug`), `call tokens: accepting tokens of <issuer> for audience <audience>`.
 
 **Each agent needs a service account here.** A call token acts as the [service account](OPERATIONS.md#service-accounts) named `agent-<agent id>` (sub `svc-agent-<agent id>`, the id in lower case), where `<agent id>` is the agent's id in the registry. An administrator creates it first:
 

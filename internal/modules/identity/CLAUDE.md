@@ -10,7 +10,7 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 - **API token** (`sk_`), **OAuth access / refresh token** (`oat_` / `ort_`), **authorization code** (`oac_`). Only SHA-256 is stored.
 - **Call token**: a short-lived EdDSA `at+jwt` of the configured agents registry; accepted at `/mcp` only; its agent acts as the service account `svc-agent-<agent id>`, which an admin creates.
 - **Local group**: a group the gateway keeps itself, always named `local:...`. The prefix is reserved: such names coming from a provider's claim are dropped.
-- **Principal**: who acts, with effective groups and `Via` (`session`, `token`, `oauth`, call token).
+- **Principal**: who acts, with effective groups and `Via` (`session`, `token`, `oauth`, `call_token`).
 
 ## Sign-in
 
