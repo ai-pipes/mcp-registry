@@ -31,6 +31,9 @@ const (
 	// jwksMaxAge is how old the cached key set may get before it is fetched again, so that a key
 	// the registry removed stops verifying.
 	jwksMaxAge = 10 * time.Minute
+	// jwksMaxStale is how long after the last successful fetch a cached key may still be used
+	// while the registry does not answer: a revoked key must not live as long as an outage does.
+	jwksMaxStale = time.Hour
 )
 
 // CallTokenConfig is what the call token verifier needs.
@@ -88,6 +91,7 @@ func NewCallTokenVerifier(cfg CallTokenConfig) *CallTokenVerifier {
 			Timeout:       timeout,
 		},
 		clock: clock,
+		log:   log,
 	}
 	config := oidc.Config{
 		ClientID:             cfg.Audience,
@@ -121,8 +125,9 @@ func (v *CallTokenVerifier) Verify(ctx context.Context, raw string) (domain.Call
 		token, err = v.expired.Verify(vctx, raw)
 	}
 	if err != nil {
-		// A request that gave up, or a key set that cannot be had, says nothing about the token.
-		if ctx.Err() != nil || outage {
+		// A key set that cannot be had, or that the request did not wait for, says nothing about
+		// the token.
+		if outage {
 			return v.refuse(ctx, "keys_unavailable", app.ErrCallTokenUnavailable)
 		}
 		return v.refuse(ctx, callTokenReason(err), app.ErrCallTokenInvalid)
@@ -232,10 +237,14 @@ type outageKey struct{}
 // was learnt about the token, and in a key rotation burst a legitimate agent must not be counted
 // by the IP limiter. An attacker gains nothing, as no request is made. So a second new kid within
 // the interval waits for up to that long, which is accepted: rotation is rare.
+//
+// A well-formed answer replaces the set, an empty one included: that revokes every key. A failed
+// fetch keeps the old set, but for no longer than jwksMaxStale.
 type jwksKeySet struct {
 	url    string
 	client *http.Client
 	clock  kernel.Clock
+	log    *slog.Logger
 
 	mu sync.Mutex
 	// keys is the last set fetched successfully, by kid; nil until the first one.
@@ -245,10 +254,10 @@ type jwksKeySet struct {
 	flight           *jwksFetch
 }
 
-// jwksFetch is a fetch in progress; err is set before done is closed.
+// jwksFetch is a fetch in progress; failed is set before done is closed.
 type jwksFetch struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	failed bool
 }
 
 // VerifySignature implements oidc.KeySet. go-oidc has parsed the token and checked alg.
@@ -287,12 +296,21 @@ func (k *jwksKeySet) check(ctx context.Context, jwt string) ([]byte, error) {
 	return nil, errCallSignature
 }
 
+// usable returns the cached keys named kid, none once the set is older than jwksMaxStale. k.mu
+// is held.
+func (k *jwksKeySet) usable(kid string, now time.Time) []ed25519.PublicKey {
+	if now.Sub(k.fetched) > jwksMaxStale {
+		return nil
+	}
+	return k.keys[kid]
+}
+
 // keysFor returns the keys named kid: none when a fresh enough set, or one just fetched, has no
 // such kid. It fails when that cannot be told.
 func (k *jwksKeySet) keysFor(ctx context.Context, kid string) ([]ed25519.PublicKey, error) {
 	k.mu.Lock()
 	now := k.clock.Now()
-	cached := k.keys[kid]
+	cached := k.usable(kid, now)
 	if cached != nil && now.Sub(k.fetched) <= jwksMaxAge {
 		k.mu.Unlock()
 		return cached, nil
@@ -314,9 +332,8 @@ func (k *jwksKeySet) keysFor(ctx context.Context, kid string) ([]ed25519.PublicK
 	default:
 		f = &jwksFetch{done: make(chan struct{})}
 		k.flight, k.started = f, now
-		// The fetch outlives a caller that gives up: others wait on it. The client's timeout
-		// bounds it.
-		go k.refresh(context.WithoutCancel(ctx), f, now)
+		// The fetch outlives a caller that gives up: others wait on it.
+		go k.refresh(f, now) //nolint:gosec // G118: the shared fetch must not carry one request's context; the client timeout bounds it
 	}
 	k.mu.Unlock()
 	select {
@@ -329,55 +346,69 @@ func (k *jwksKeySet) keysFor(ctx context.Context, kid string) ([]ed25519.PublicK
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	// A failed fetch leaves the old set in place, and it still counts.
-	if keys := k.keys[kid]; keys != nil {
+	if keys := k.usable(kid, k.clock.Now()); keys != nil {
 		return keys, nil
 	}
-	if f.err != nil {
+	if f.failed {
 		return nil, errKeysUnavailable
 	}
 	return nil, nil
 }
 
-// refresh replaces the cached set with the keys of a new fetch, begun at start.
-func (k *jwksKeySet) refresh(ctx context.Context, f *jwksFetch, start time.Time) {
-	keys, err := k.fetch(ctx)
+// refresh replaces the cached set with the keys of a new fetch, begun at start. The client's
+// timeout bounds it.
+func (k *jwksKeySet) refresh(f *jwksFetch, start time.Time) {
+	ctx := context.Background()
+	keys, reason := k.fetch(ctx)
+	if reason != "" {
+		// Only the label: the answer and the error text may quote the address or worse.
+		k.log.WarnContext(ctx, "call token keys unavailable", slog.String("reason", reason))
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err == nil {
+	if reason == "" {
 		k.keys, k.fetched = keys, start
 	}
-	k.failed, k.flight, f.err = err != nil, nil, err
+	k.failed, k.flight, f.failed = reason != "", nil, reason != ""
 	close(f.done)
 }
 
 // fetch reads the key set document and keeps its Ed25519 keys; keys of other kinds, and entries
-// that cannot be read, are skipped. A document without a single usable key is an error.
-func (k *jwksKeySet) fetch(ctx context.Context) (map[string][]ed25519.PublicKey, error) {
+// that cannot be read, are skipped. When there is no document, the second result labels why.
+func (k *jwksKeySet) fetch(ctx context.Context) (map[string][]ed25519.PublicKey, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
 	if err != nil {
-		return nil, err
+		return nil, "connect"
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := k.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, jwksFailureReason(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errKeysUnavailable
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return nil, "status_5xx"
+	case resp.StatusCode >= http.StatusBadRequest:
+		return nil, "status_4xx"
+	case resp.StatusCode >= http.StatusMultipleChoices:
+		return nil, "redirect"
+	default:
+		return nil, "status_other"
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, jwksBodyMax+1))
 	if err != nil {
-		return nil, err
+		return nil, jwksFailureReason(err)
 	}
 	if len(body) > jwksBodyMax {
-		return nil, errKeysUnavailable
+		return nil, "body_too_large"
 	}
 	var set struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
 	if err := json.Unmarshal(body, &set); err != nil {
-		return nil, err
+		return nil, "bad_json"
 	}
 	keys := map[string][]ed25519.PublicKey{}
 	for _, raw := range set.Keys {
@@ -396,8 +427,14 @@ func (k *jwksKeySet) fetch(ctx context.Context) (map[string][]ed25519.PublicKey,
 		}
 		keys[jwk.Kid] = append(keys[jwk.Kid], ed25519.PublicKey(x))
 	}
-	if len(keys) == 0 {
-		return nil, errKeysUnavailable
+	return keys, ""
+}
+
+// jwksFailureReason labels a request or a body read that did not complete.
+func jwksFailureReason(err error) string {
+	var t interface{ Timeout() bool }
+	if errors.As(err, &t) && t.Timeout() {
+		return "timeout"
 	}
-	return keys, nil
+	return "connect"
 }

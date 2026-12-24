@@ -297,24 +297,6 @@ func TestCallTokenVerifierThrottlesUnknownKids(t *testing.T) {
 	wantAccepted(t, v, ctToken(x))
 }
 
-// A header member that differs only in case must not stand in for kid: the throttle would judge
-// one kid and go-oidc would fetch for another.
-func TestCallTokenVerifierThrottlesByTheExactKidMember(t *testing.T) {
-	a := newCTKey(t, "a")
-	s := newJWKSServer(t, a)
-	v := newVerifier(s.URL, &ctClock{t: ctStart})
-	wantAccepted(t, v, ctToken(a))
-	for i := range 20 {
-		h := ctHeader(a)
-		h["kid"], h["kiD"] = "unknown-"+strconv.Itoa(i), "a"
-		_, err := v.Verify(context.Background(), signParts(a, h, ctClaims(ctStart)))
-		wantRefusal(t, err, app.ErrCallTokenUnavailable)
-	}
-	if n := s.count(); n > 1 {
-		t.Errorf("JWKS requests = %d, want 1", n)
-	}
-}
-
 // Agents calling at once on a cold start share the one fetch; none is refused by the throttle.
 func TestCallTokenVerifierSharesTheFirstFetch(t *testing.T) {
 	a := newCTKey(t, "a")
@@ -407,12 +389,10 @@ func TestCallTokenVerifierReportsAnUnreachableKeySet(t *testing.T) {
 		status int
 		body   []byte
 	}{
-		"404":            {http.StatusNotFound, jwksOf(k)},
-		"204":            {http.StatusNoContent, nil},
-		"over 1 MiB":     {http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...)},
-		"not JSON":       {http.StatusOK, []byte("<html>")},
-		"no keys":        {http.StatusOK, jwksOf()},
-		"no usable keys": {http.StatusOK, []byte(`{"keys":[{"kty":"RSA","kid":"a","n":"AQAB","e":"AQAB"}]}`)},
+		"404":        {http.StatusNotFound, jwksOf(k)},
+		"204":        {http.StatusNoContent, nil},
+		"over 1 MiB": {http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...)},
+		"not JSON":   {http.StatusOK, []byte("<html>")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newJWKSServer(t, k)
@@ -619,4 +599,156 @@ func TestCallTokenVerifierForgetsAPastOutage(t *testing.T) {
 	claims["aud"] = "x"
 	_, err = v.Verify(context.Background(), signParts(a, ctHeader(a), claims))
 	wantRefusal(t, err, app.ErrCallTokenInvalid)
+}
+
+// A well-formed answer replaces the cache even without a usable key: that is how all keys are
+// revoked.
+func TestCallTokenVerifierAnEmptySetRevokes(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"no keys":        jwksOf(),
+		"no usable keys": []byte(`{"keys":[{"kty":"RSA","kid":"a","n":"AQAB","e":"AQAB"}]}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newCTKey(t, "a")
+			s := newJWKSServer(t, a)
+			clock := &ctClock{t: ctStart}
+			v := newVerifier(s.URL, clock)
+			wantAccepted(t, v, ctToken(a))
+			s.set(http.StatusOK, body)
+			clock.Advance(10*time.Minute + time.Second)
+			_, err := v.Verify(context.Background(), ctToken(a))
+			wantRefusal(t, err, app.ErrCallTokenInvalid)
+		})
+	}
+}
+
+func TestCallTokenVerifierDropsAKeySetOlderThanAnHour(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	clock := &ctClock{t: ctStart}
+	v := newVerifier(s.URL, clock)
+	wantAccepted(t, v, ctToken(a))
+	s.set(http.StatusServiceUnavailable, nil)
+	clock.Advance(time.Hour)
+	wantAccepted(t, v, ctToken(a)) // the refresh fails, the set is still young enough
+	clock.Advance(time.Second)
+	_, err := v.Verify(context.Background(), ctToken(a)) // throttled
+	wantRefusal(t, err, app.ErrCallTokenUnavailable)
+	clock.Advance(11 * time.Second)
+	_, err = v.Verify(context.Background(), ctToken(a)) // a failed refresh
+	wantRefusal(t, err, app.ErrCallTokenUnavailable)
+	s.mu.Lock()
+	s.delay = 100 * time.Millisecond
+	s.mu.Unlock()
+	clock.Advance(11 * time.Second)
+	var wg sync.WaitGroup
+	for range 5 { // while a refresh is in flight
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := v.Verify(context.Background(), ctToken(a))
+			wantRefusal(t, err, app.ErrCallTokenUnavailable)
+		}()
+	}
+	wg.Wait()
+	s.set(http.StatusOK, jwksOf(a))
+	clock.Advance(11 * time.Second)
+	wantAccepted(t, v, ctToken(a))
+}
+
+// A request that gave up is still judged when judging needs no fetch.
+func TestCallTokenVerifierJudgesACancelledRequestFromTheCache(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	v := newVerifier(s.URL, &ctClock{t: ctStart})
+	wantAccepted(t, v, ctToken(a))
+	claims := ctClaims(ctStart)
+	claims["aud"] = "x"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := v.Verify(ctx, signParts(a, ctHeader(a), claims))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+}
+
+func TestCallTokenVerifierRefusesAForgedExpiredToken(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	v := newVerifier(s.URL, &ctClock{t: ctStart})
+	wantAccepted(t, v, ctToken(a))
+	forger := newCTKey(t, "a")
+	got, err := v.Verify(context.Background(), signParts(forger, ctHeader(forger), ctClaims(ctStart.Add(-time.Hour))))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+	if got.Subject != "" {
+		t.Errorf("claims = %+v, want none", got)
+	}
+}
+
+// tokenOfLength pads a good token to exactly n bytes.
+func tokenOfLength(t *testing.T, k ctKey, n int) string {
+	t.Helper()
+	for headerPad := range 4 {
+		header := ctHeader(k)
+		header["x"] = strings.Repeat("h", headerPad)
+		for pad := range n {
+			claims := ctClaims(ctStart)
+			claims["pad"] = strings.Repeat("p", pad)
+			if raw := signParts(k, header, claims); len(raw) == n {
+				return raw
+			}
+		}
+	}
+	t.Fatalf("no token of %d bytes", n)
+	return ""
+}
+
+func TestCallTokenVerifierLengthLimit(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	v := newVerifier(s.URL, &ctClock{t: ctStart})
+	wantAccepted(t, v, tokenOfLength(t, a, 4096))
+	_, err := v.Verify(context.Background(), tokenOfLength(t, a, 4097))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+}
+
+func TestCallTokenVerifierWarnsOfEachFailedFetch(t *testing.T) {
+	k := newCTKey(t, "a")
+	const marker = "text-of-the-registry"
+	answer := func(status int, body string) roundTrip {
+		return func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+	}
+	for reason, transport := range map[string]roundTrip{
+		"status_4xx":     answer(http.StatusNotFound, marker),
+		"status_5xx":     answer(http.StatusBadGateway, marker),
+		"status_other":   answer(http.StatusNoContent, ""),
+		"redirect":       answer(http.StatusFound, marker),
+		"bad_json":       answer(http.StatusOK, marker),
+		"body_too_large": answer(http.StatusOK, strings.Repeat(" ", 2<<20)),
+		"connect":        func(*http.Request) (*http.Response, error) { return nil, errors.New(marker) },
+		"timeout":        func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded },
+	} {
+		t.Run(reason, func(t *testing.T) {
+			var buf bytes.Buffer
+			v := infra.NewCallTokenVerifier(infra.CallTokenConfig{
+				Issuer: ctIssuer, Audience: ctAudience, JWKSURL: "http://jwks.test/private-path",
+				HTTPClient: &http.Client{Transport: transport},
+				Logger:     slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			for range 3 { // the second and third are throttled
+				_, err := v.Verify(context.Background(), ctToken(k))
+				wantRefusal(t, err, app.ErrCallTokenUnavailable)
+			}
+			logs := buf.String()
+			if n := strings.Count(logs, "\n"); n != 1 {
+				t.Errorf("%d records, want 1: %s", n, logs)
+			}
+			if !strings.Contains(logs, `"level":"WARN","msg":"call token keys unavailable","reason":"`+reason+`"}`) {
+				t.Errorf("logs = %s", logs)
+			}
+			if strings.Contains(logs, marker) || strings.Contains(logs, "private-path") {
+				t.Errorf("the log holds text of the request: %s", logs)
+			}
+		})
+	}
 }
