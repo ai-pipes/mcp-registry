@@ -47,11 +47,11 @@ func IsLocalGroup(name string) bool {
 }
 
 // IDPGroups are groups from outside the gateway (the provider's claim, a service account's list)
-// without the names that use the reserved prefix, in their order; never nil.
+// without the names that use a reserved prefix (local: or ar:), in their order; never nil.
 func IDPGroups(groups []string) []string {
 	out := make([]string, 0, len(groups))
 	for _, g := range groups {
-		if !IsLocalGroup(g) {
+		if !IsReservedGroup(g) {
 			out = append(out, g)
 		}
 	}

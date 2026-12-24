@@ -283,3 +283,15 @@ func countRows(t *testing.T, pool *pgxpool.Pool, q string) int {
 	}
 	return n
 }
+
+// An ar: name stored for a user before the prefix was reserved is not a group to grant.
+func TestKnownGroupsSkipsStoredEcosystemNames(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	ann := newUser(t, a, "ann")
+	sqlExec(t, pool, `update identity.users set groups = '{ar:ops,dev}' where id = $1`, ann.ID)
+	got := must(a.Groups.KnownGroups(ctx, 1000))
+	if want := []string{"dev"}; !slices.Equal(got, want) {
+		t.Fatalf("known = %v, want %v", got, want)
+	}
+}

@@ -36,7 +36,8 @@ func WouldLeaveNoAdmin(before, after []User) bool {
 }
 
 // DirectoryGroupNames are the groups the directory sends for a person: trimmed, empty names and
-// repeats dropped, in the order given. A local: name is refused (those are the gateway's own).
+// repeats dropped, in the order given. A local: name is refused (those are the gateway's own), and so
+// is an ar: name (those come from the agents registry).
 func DirectoryGroupNames(in []string) ([]string, *Error) {
 	out := []string{}
 	for _, raw := range in {
@@ -46,6 +47,9 @@ func DirectoryGroupNames(in []string) ([]string, *Error) {
 		}
 		if IsLocalGroup(g) {
 			return nil, Err(CodeInvalidInput, "groups: local groups are managed in the gateway, not by the directory")
+		}
+		if IsEcosystemGroup(g) {
+			return nil, Err(CodeInvalidInput, "groups: ar: groups come from the agents registry, not from the directory")
 		}
 		out = append(out, g)
 	}
