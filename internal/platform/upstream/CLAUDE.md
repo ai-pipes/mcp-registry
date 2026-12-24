@@ -10,7 +10,7 @@ Implements `kernel.UpstreamClient` and `kernel.UpstreamWatcher`; the only import
 - The body of a 4xx is read (bounded) because the SDK replaces a plain refusal with an error of its own; a 5xx or 429 body is never read, since a stalled one would hold the call.
 - In the modern era the protocol's headers win over a server's configured auth header of the same name. That is why the catalog reserves those names.
 - `noRetries` is -1: the SDK reads 0 as its default of 5.
-- A trace context (`traceparent`, `tracestate`) is forwarded as that of the gateway's own span. Without one (tracing off) a call forwards the agent's and a sync nothing: a sync never sends an agent's bare context. `baggage` never.
+- A trace context (`traceparent`, `tracestate`) is forwarded as that of the gateway's own span. Without one (tracing off) a call forwards the agent's and a sync nothing: a sync never sends an agent's bare context, nor its `tracestate` beside the span's `traceparent`. `baggage` never.
 - Change streams (`WatchTools`) are bounded only while they are set up; afterwards only each event's size is.
 
 ## Connections

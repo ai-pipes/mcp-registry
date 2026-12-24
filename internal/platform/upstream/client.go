@@ -137,8 +137,8 @@ func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel
 	var tools []kernel.UpstreamTool
 	var negotiated string
 	var listChanged bool
-	// A sync is no agent's request: it never forwards the trace context ctx carries, only that of
-	// the span run opens, when there is one.
+	// A sync is no agent's request: it never forwards the trace context ctx carries, only the
+	// traceparent of the span run opens, when there is one.
 	ctx = kernel.WithTraceContext(ctx, kernel.TraceContext{})
 	used, err := c.run(ctx, "tools/list", t, eraUnknown, false, func(s *session) error {
 		negotiated, listChanged = modernVersion, s.toolsListChanged
@@ -311,7 +311,13 @@ type callParams struct {
 // unsupported-version answer is returned as the port's error as it is. The whole of it, the wait for
 // its bodies included, is one client span called name, whose trace context the operation forwards.
 func (c *Client) run(ctx context.Context, name string, t kernel.UpstreamTarget, start era, follow bool, fn func(*session) error) (era, error) {
+	caller, _ := kernel.TraceContextOf(ctx)
 	ctx, span := c.tracer.Start(ctx, name, kernel.SpanClient, serverAttrs(t.URL)...)
+	// A span takes over the tracestate of the span around it, also when a sync cleared ctx's trace
+	// context: the upstream gets only the one ctx carried.
+	forwarded, _ := kernel.TraceContextOf(ctx)
+	forwarded.Tracestate = caller.Tracestate
+	ctx = kernel.WithTraceContext(ctx, forwarded)
 	failure := failurePanic
 	defer func() { endSpan(span, failure) }()
 	used, err := c.operate(ctx, span, t, start, follow, fn)

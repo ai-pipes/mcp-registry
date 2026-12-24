@@ -347,6 +347,22 @@ func TestListToolsSpan(t *testing.T) {
 				if tc, _ := kernel.ParseTraceContext(q.Header.Get("traceparent"), ""); tc.SpanID() != op.SpanID {
 					t.Errorf("%s: traceparent %q, want the span of tools/list", q.RPC, q.Header.Get("traceparent"))
 				}
+				if _, sent := q.Header["Tracestate"]; sent || strings.Contains(string(q.Body), "tracestate") {
+					t.Errorf("%s: the caller's tracestate was sent: %v %s", q.RPC, q.Header["Tracestate"], q.Body)
+				}
+				if meta, _ := paramsOf(t, q)["_meta"].(map[string]any); modern && meta["traceparent"] != q.Header.Get("traceparent") {
+					t.Errorf("%s: _meta %v", q.RPC, meta)
+				}
+			}
+			// A call in the same context still carries it.
+			listed := len(f.requests())
+			if _, err := c.CallTool(ctx, target(f), kernel.UpstreamCall{Name: "echo"}); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range f.requests()[listed:] {
+				if q.HTTP == "POST" && q.Header.Get("tracestate") != "a=1" {
+					t.Errorf("%s of a call: tracestate %q", q.RPC, q.Header.Get("tracestate"))
+				}
 			}
 		})
 	}
