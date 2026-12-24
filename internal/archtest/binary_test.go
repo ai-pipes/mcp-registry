@@ -184,3 +184,50 @@ func serverDeps(deps []string) []string {
 	}
 	return bad
 }
+
+// TestServerBinariesDoNotLinkGRPC: the traces are exported over HTTP with our own client, because
+// OpenTelemetry's ready exporters link gRPC (internal/platform/tracing).
+func TestServerBinariesDoNotLinkGRPC(t *testing.T) {
+	for _, binary := range []string{"./cmd/mcp-registry", "./cmd/mcp-registry-ee"} {
+		t.Run(binary, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-deps", binary)
+			cmd.Dir = repoRoot
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("go list -deps %s: %v", binary, err)
+			}
+			deps := strings.Fields(string(out))
+			if !slices.ContainsFunc(deps, func(d string) bool { return strings.HasSuffix(d, "/internal/platform/app") }) {
+				t.Fatal("go list did not report the composition: the check would pass vacuously")
+			}
+			if bad := grpcDeps(deps); len(bad) != 0 {
+				t.Fatalf("%s links gRPC: %v", binary, bad)
+			}
+		})
+	}
+}
+
+// TestGRPCDepsFindsThem is the failing fixture of that rule: a dependency list that has gRPC.
+func TestGRPCDepsFindsThem(t *testing.T) {
+	deps := []string{
+		"google.golang.org/protobuf/proto", "google.golang.org/grpcx",
+		"google.golang.org/grpc", "google.golang.org/grpc/codes",
+	}
+	if bad := grpcDeps(deps); len(bad) != 2 {
+		t.Fatalf("found %v, want the two packages of gRPC", bad)
+	}
+	if bad := grpcDeps(deps[:2]); len(bad) != 0 {
+		t.Fatalf("found %v in a clean list", bad)
+	}
+}
+
+// grpcDeps returns the packages of google.golang.org/grpc in a dependency list.
+func grpcDeps(deps []string) []string {
+	var bad []string
+	for _, d := range deps {
+		if d == "google.golang.org/grpc" || strings.HasPrefix(d, "google.golang.org/grpc/") {
+			bad = append(bad, d)
+		}
+	}
+	return bad
+}

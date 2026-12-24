@@ -93,6 +93,17 @@ linters:
           deny:
             - pkg: github.com/prometheus
               desc: prometheus-outside-metrics, report through kernel.Metrics (internal/platform/metrics)
+        # otel-outside-tracing: OpenTelemetry only in internal/platform/tracing, which the modules
+        # reach through kernel.Tracer. go-arch-lint holds the module layers to it; this rule also
+        # covers the composition, which may use any other vendor.
+        otel-only-in-tracing:
+          list-mode: lax
+          files:
+            - '**/internal/**'
+            - '!**/internal/platform/tracing/**'
+          deny:
+            - pkg: go.opentelemetry.io
+              desc: otel-outside-tracing, open spans through kernel.Tracer (internal/platform/tracing)
   exclusions:
     rules:
       # internal/archtest runs the pinned linters and writes fixtures into temp directories.

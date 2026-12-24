@@ -217,6 +217,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// holds the composition to it too, TestDepguardKeepsPrometheusInMetrics).
 	{"prometheus-outside-metrics", "prometheus-outside-metrics", "gateway-infra", "github.com/prometheus/client_golang/prometheus"},
 	{"prometheus-outside-metrics (infra imports the metrics package)", "infra-imports-metrics", "catalog-infra", modPath + "platform/metrics"},
+	// otel-outside-tracing: OpenTelemetry is internal/platform/tracing's alone (depguard holds the
+	// composition to it too, TestDepguardKeepsOTelInTracing).
+	{"otel-outside-tracing", "otel-outside-tracing", "gateway-infra", "go.opentelemetry.io/otel/trace"},
+	{"otel-outside-tracing (infra imports the tracing package)", "infra-imports-tracing", "catalog-infra", modPath + "platform/tracing"},
 	// layer-self-dependency: a layer may import itself, nothing else follows from it.
 	{"layer-self-dependency (domain still may not import its own app)", "domain-imports-own-app", "catalog-domain", modPath + "modules/catalog/app"},
 	{"layer-self-dependency (an external test package is still checked)", "external-test-imports-app", "catalog-domain", modPath + "modules/catalog/app"},
@@ -376,6 +380,20 @@ func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
 	t.Run("prometheus-in-metrics", func(t *testing.T) {
 		if issues := depguardIssues(t, "prometheus-in-metrics"); len(issues) != 0 {
 			t.Fatalf("internal/platform/metrics may import the Prometheus client, got %+v", issues)
+		}
+	})
+}
+
+// TestDepguardKeepsOTelInTracing is the second line of otel-outside-tracing, and the only one for
+// the composition: a module's infra and the composition importing OpenTelemetry are refused,
+// internal/platform/tracing is not.
+func TestDepguardKeepsOTelInTracing(t *testing.T) {
+	for _, fixture := range []string{"otel-outside-tracing", "otel-in-composition"} {
+		t.Run(fixture, func(t *testing.T) { depguardDenies(t, fixture, "go.opentelemetry.io/otel/trace") })
+	}
+	t.Run("otel-in-tracing", func(t *testing.T) {
+		if issues := depguardIssues(t, "otel-in-tracing"); len(issues) != 0 {
+			t.Fatalf("internal/platform/tracing may import OpenTelemetry, got %+v", issues)
 		}
 	})
 }

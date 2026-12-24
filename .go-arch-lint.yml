@@ -45,6 +45,11 @@
 #                           hands it to the modules as kernel.Metrics). depguard (.golangci.yml) also
 #                           keeps the composition from importing the client
 #
+#   otel-outside-tracing    OpenTelemetry is used by platform-tracing (internal/platform/tracing) alone;
+#                           no module layer imports platform-tracing (the composition hands it to
+#                           the modules as kernel.Tracer). depguard (.golangci.yml) also keeps the
+#                           composition from importing it
+#
 #   core-imports-ee         nothing of internal/** and of the core binary (cmd/mcp-registry,
 #                           cmd/internal/entry) depends on the enterprise edition (ee/**, its own
 #                           licence); the enterprise binary (cmd/mcp-registry-ee) and the edition's
@@ -64,7 +69,7 @@
 #                           kernel.UpstreamClient interface. It imports kernel and the MCP SDK, which
 #                           the composition and this package are the only code to use today
 #
-# Platform components: the leaves (httpx, outbox, auditlog, logging, db, netguard), metrics, migrate and pgtest (support),
+# Platform components: the leaves (httpx, outbox, auditlog, logging, db, netguard), metrics, tracing, migrate and pgtest (support),
 # upstream (the client of upstream MCP servers) and `platform`, the composition (everything else in
 # internal/platform), which may depend on anything.
 # The components do not overlap; a package of internal/platform that no component lists is reported
@@ -136,6 +141,13 @@ vendors:
   # composition to it as well (platform has anyVendorDeps).
   prometheus:
     in: github.com/prometheus/**
+  # OpenTelemetry, with the logger interface it is silenced through and the protobuf runtime that
+  # encodes an export: platform-tracing only. depguard holds the composition to it as well.
+  otel:
+    in:
+      - go.opentelemetry.io/**
+      - github.com/go-logr/logr
+      - google.golang.org/protobuf/**
 
 components:
   # The core binary (cmd/mcp-registry) and the program both binaries run (cmd/internal/entry):
@@ -211,6 +223,11 @@ components:
   # modules as kernel.Metrics. It reads the outbox's pending rows through platform-outbox.
   platform-metrics:
     in: internal/platform/metrics/**
+  # The OpenTelemetry tracing (kernel.Tracer and the OTLP exporter): the only importer of
+  # OpenTelemetry. Not a leaf: no module layer imports it; the composition hands it to the modules
+  # as kernel.Tracer.
+  platform-tracing:
+    in: internal/platform/tracing/**
   # The address check of UPSTREAM_DENY_PRIVATE (a net.Dialer Control): the infra layers' and the
   # upstream client's, standard library only.
   platform-netguard:
@@ -331,6 +348,7 @@ deps:
       - platform-logging
       - platform-db
       - platform-metrics
+      - platform-tracing
       - platform-netguard
       - platform-upstream
       - platform-migrate
@@ -409,6 +427,12 @@ deps:
     canUse:
       - pgx
       - prometheus
+  platform-tracing:
+    mayDependOn:
+      - platform-tracing
+    canUse:
+      - pgx
+      - otel
   platform-upstream:
     mayDependOn:
       - platform-upstream
