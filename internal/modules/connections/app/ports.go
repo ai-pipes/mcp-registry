@@ -324,6 +324,8 @@ type Deps struct {
 	People People
 	// Accounts looks up the service account an admin connects a server for.
 	Accounts Accounts
+	// Tracer opens the spans of a renewal. Nil means kernel.NoTracer.
+	Tracer kernel.Tracer
 	// RedirectURI is <PUBLIC_URL>/api/connections/callback.
 	RedirectURI string
 }

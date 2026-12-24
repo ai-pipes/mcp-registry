@@ -146,13 +146,15 @@ type fakeLog struct {
 	listed  bool
 	cutoff  time.Time
 	delErr  error
-	ctxErr  error // ctx.Err() seen by the last Record
+	ctxErr  error               // ctx.Err() seen by the last Record
+	span    kernel.TraceContext // of the last Record's context
 }
 
 func (l *fakeLog) Record(ctx context.Context, e app.CallLogEntry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ctxErr = ctx.Err()
+	l.span, _ = kernel.ActiveSpanOf(ctx)
 	if l.err != nil {
 		return l.err
 	}

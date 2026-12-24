@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/connections"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
@@ -40,6 +41,8 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	rt.Config.UpstreamMaxResponseBytes = 123456
 	ctx := context.WithValue(context.Background(), ctxKey{}, "calls")
 	rt.CallsContext = ctx
+	tracer := tracetest.New()
+	rt.Tracer = tracer
 
 	id := newIdentityWiring(rt)
 	client := &markedUpstream{id: 1}
@@ -61,6 +64,9 @@ func TestTheGatewayIsBuiltFromTheProcessesOwnPieces(t *testing.T) {
 	}
 	if gw.deps.PublicURL != "https://gw.example.com/base" {
 		t.Errorf("PublicURL = %q", gw.deps.PublicURL)
+	}
+	if gw.deps.Tracer != kernel.Tracer(tracer) || con.deps.Tracer != kernel.Tracer(tracer) {
+		t.Errorf("tracers %T and %T, want Runtime.Tracer in the gateway and in connections", gw.deps.Tracer, con.deps.Tracer)
 	}
 	if gw.deps.BaseContext != ctx {
 		t.Error("BaseContext is not Runtime.CallsContext")

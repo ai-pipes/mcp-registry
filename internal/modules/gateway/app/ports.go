@@ -156,6 +156,8 @@ type Deps struct {
 	// Metrics counts the calls, upstream errors, limiter refusals and failed call-log writes. Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
+	// Tracer opens the spans of a call and of its steps. Nil means kernel.NoTracer.
+	Tracer kernel.Tracer
 
 	// PublicURL is PUBLIC_URL; trailing slashes are removed where it is put into a text.
 	PublicURL string

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -158,9 +160,31 @@ func resolve(ctx context.Context, d Deps, q ResolveQuery, expect ServerConfig) (
 	case domain.PlanRefresh, domain.PlanExpire:
 	}
 	in := renewal{seen: seen, cfg: *cfg, config: fp, forceRefresh: q.ForceRefresh}
-	return d.Flights.Do(ctx, q.UserID+"\x00"+q.Server+"\x00"+fp, func(fctx context.Context) (CredentialResult, error) {
+	return renewShared(ctx, d, q.UserID+"\x00"+q.Server+"\x00"+fp, in)
+}
+
+// renewShared joins the renewal of key or runs it, in a span of the caller's own trace: every waiting
+// caller sees the wait, while the work's spans are in the trace of the caller that started it.
+func renewShared(ctx context.Context, d Deps, key string, in renewal) (CredentialResult, error) {
+	ctx, span := kernel.TracerOr(d.Tracer).Start(ctx, "credentials.renewal", kernel.SpanInternal)
+	defer span.End()
+	// Atomic: a caller that leaves early reads it while the flight's goroutine may still set it.
+	var ran atomic.Bool
+	res, err := d.Flights.Do(ctx, key, func(fctx context.Context) (CredentialResult, error) {
+		ran.Store(true)
 		return renewUnderLock(fctx, d, in)
 	})
+	// A caller whose context ended may have left before its own function started: it cannot tell.
+	if left := ctx.Err() != nil && errors.Is(err, ctx.Err()); !left {
+		span.Set(kernel.AttrBool("mcp_registry.shared", !ran.Load()))
+	}
+	switch {
+	case err != nil:
+		span.Fail(kernel.ErrorLabel(err))
+	case !res.Ok():
+		span.Fail(string(res.Failure))
+	}
+	return res, err
 }
 
 type renewal struct {
@@ -178,14 +202,15 @@ type locked struct {
 }
 
 // lockEnv is everything the lock callbacks and the provider request may use besides the row: the
-// secret box, the clock and the provider. It holds no catalog, audit or other store, so the
-// callbacks cannot reach them.
+// secret box, the clock, the provider and the tracer. It holds no catalog, audit or other store, so
+// the callbacks cannot reach them.
 type lockEnv struct {
 	box     kernel.SecretBox
 	clock   kernel.Clock
 	oauth   OAuthClient
 	secret  ClientSecret
 	secrets SecretComparer
+	tracer  kernel.Tracer
 }
 
 // settleBound limits the second lock of a renewal (taking the row again, the write and the
@@ -243,7 +268,7 @@ func renewUnderLock(ctx context.Context, d Deps, in renewal) (CredentialResult, 
 			return failed(FailureUnavailable), nil
 		}
 	}
-	env := lockEnv{box: d.Box, clock: d.Clock, oauth: d.OAuth, secret: secret, secrets: d.Secrets}
+	env := lockEnv{box: d.Box, clock: d.Clock, oauth: d.OAuth, secret: secret, secrets: d.Secrets, tracer: kernel.TracerOr(d.Tracer)}
 	user, server := in.seen.UserID(), in.seen.Server()
 
 	// Step 1.
@@ -441,13 +466,31 @@ func refreshTokens(ctx context.Context, env lockEnv, cfg ServerConfig, sealedRef
 	if err != nil {
 		return TokenSet{}, errNoAnswer
 	}
+	return requestRefresh(ctx, env, cfg, refresh)
+}
+
+// requestRefresh is the request itself, in a span. Its error.type is the answer's HTTP status or
+// no_answer (a panic included), never the provider's error code: that is the provider's text.
+func requestRefresh(ctx context.Context, env lockEnv, cfg ServerConfig, refresh kernel.Secret) (TokenSet, error) {
+	ctx, span := env.tracer.Start(ctx, "oauth.refresh", kernel.SpanClient)
+	errorType := "no_answer"
+	defer func() {
+		if errorType != "" {
+			span.Fail(errorType)
+		}
+		span.End()
+	}()
 	tokens, err := env.oauth.Refresh(ctx, *cfg.OAuth, env.secret, refresh)
 	if err != nil {
+		if f := failureOf(err); f != nil {
+			errorType = "http_" + strconv.Itoa(f.Status)
+		}
 		return TokenSet{}, err
 	}
 	if tokens.AccessToken.Reveal() == "" {
 		return TokenSet{}, errNoAnswer
 	}
+	errorType = ""
 	return tokens, nil
 }
 
