@@ -121,7 +121,8 @@ func (v *CallTokenVerifier) Verify(ctx context.Context, raw string) (domain.Call
 	token, err := v.verifier.Verify(vctx, raw)
 	var expired *oidc.TokenExpiredError
 	if errors.As(err, &expired) {
-		// The signature, issuer and audience held: go-oidc checks expiry last.
+		// go-oidc judges iss, aud and exp before the signature; on expiry we verify again without
+		// the expiry check, which also checks the signature. Never return the first parse's claims.
 		token, err = v.expired.Verify(vctx, raw)
 	}
 	if err != nil {

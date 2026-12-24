@@ -245,13 +245,14 @@ func equalFoldASCII(a, b string) bool {
 }
 
 // RequireBearerToken is the guard of /mcp: "Authorization: Bearer <token>" is the only credential,
-// the cookie is ignored. An oat_ value is an OAuth access token (app.AuthenticateOAuthAccess),
-// a JWT-shaped one (looksLikeJWT) an agents registry call token while those are on
-// (app.AuthenticateCallToken), anything else an sk_ token (app.AuthenticateToken); all refuse through
-// the one failed-attempts limiter. An unreachable registry is 503 call_token_issuer_unavailable,
-// without WWW-Authenticate: the token was not judged. A missing or malformed header is 401 unauthenticated and is not counted by the limiter;
-// a bad token is 401 invalid_token. Both carry WWW-Authenticate (see challenge); a refused client
-// address is 429 rate_limited with one Retry-After and no WWW-Authenticate (decided deviation
+// the cookie is ignored. An oat_ value is an OAuth access token (app.AuthenticateOAuthAccess), a
+// JWT-shaped one (looksLikeJWT) an agents registry call token while those are on
+// (app.AuthenticateCallToken), anything else an sk_ token (app.AuthenticateToken); all refuse
+// through the one failed-attempts limiter. An unreachable registry is 503
+// call_token_issuer_unavailable, without WWW-Authenticate: the token was not judged. A missing or
+// malformed header is 401 unauthenticated and is not counted by the limiter; a bad token is 401
+// invalid_token. Both carry WWW-Authenticate (see challenge); a refused client address is 429
+// rate_limited with one Retry-After and no WWW-Authenticate (decided deviation
 // token-429-retry-after). The client address is httpx.ClientIPOf.
 func (s *Service) RequireBearerToken() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
@@ -263,12 +264,13 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 	}
 }
 
-// RequireSessionOrToken is the guard of the artifact API, which the CLI reaches with an sk_
-// token. With an Authorization header it authenticates exactly as RequireBearerToken (same
-// limiter, answers and WWW-Authenticate; the cookie is then ignored, a refused token never falls
-// back to the session), except that an oat_ value and, while call tokens are on, a JWT-shaped one
-// are refused with 401 invalid_token: OAuth access tokens and call tokens open /mcp only. Without one it is RequireSession. httpx.CSRF exempts such a token from the
-// Origin check only on the same prefixes and only without a Cookie header.
+// RequireSessionOrToken is the guard of the artifact API, which the CLI reaches with an sk_ token.
+// With an Authorization header it authenticates exactly as RequireBearerToken (same limiter,
+// answers and WWW-Authenticate; the cookie is then ignored, a refused token never falls back to the
+// session), except that an oat_ value and, while call tokens are on, a JWT-shaped one are refused
+// with 401 invalid_token: OAuth access tokens and call tokens open /mcp only. Without one it is
+// RequireSession. httpx.CSRF exempts such a token from the Origin check only on the same prefixes
+// and only without a Cookie header.
 func (s *Service) RequireSessionOrToken() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		session := s.RequireSession()(next)
