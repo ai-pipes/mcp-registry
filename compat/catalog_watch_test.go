@@ -2,11 +2,10 @@
 
 package compat_test
 
-// The upstream watcher of MCP 2026-07-28 (design 2026-12-10, Part H; deviation mcp-2026): the image
-// under test keeps a change stream open to each upstream that announced tools.listChanged (a
+// The upstream watcher of MCP 2026-07-28 (design 2026-12-10, Part H): the gateway
+// keeps a change stream open to each upstream that announced tools.listChanged (a
 // subscriptions/listen stream in the 2026-07-28 era, the session's GET stream before it) and
-// syncs the server as the scheduler about 10 s after a notification. The reference (2.4.0) opens
-// no stream and syncs only on its schedule or on request.
+// syncs the server as the scheduler about 10 s after a notification.
 
 import (
 	"fmt"
@@ -19,14 +18,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/compat/harness"
 )
 
-// watchQuiet is how long the reference is watched doing nothing: a reconciling pass (10 s) and a
-// debounce window (10 s) of an image that would watch, and slack.
-const watchQuiet = 25 * time.Second
-
 func TestCatalogWatch(t *testing.T) {
 	s := harness.Shared(t)
 	admin := s.Admin(t)
-	decided := s.Fixed(harness.DevMCP2026)
 
 	for _, c := range []struct {
 		name string
@@ -40,19 +34,7 @@ func TestCatalogWatch(t *testing.T) {
 			v := catalogRegister(t, admin, fakes.ServerInput(up, harness.Unique("watch"), "none", fakes.WithTimeoutMs(5000)))
 			erasExpectSynced(t, v, 1)
 			lastAudit := countSQL(t, s, `select coalesce(max(id), 0) from platform.audit_log`)
-			if !decided {
-				listed := up.ListRequests()
-				up.SetTools(fakes.Tools("echo", "added_later"))
-				up.NotifyToolsChanged()
-				time.Sleep(watchQuiet) // nothing must happen
-				if n := up.Streams(); n != 0 {
-					t.Fatalf("%d change streams: the reference opens none", n)
-				}
-				if _, tools := catalogTools(t, admin, v.Slug); slices.Contains(catalogToolNames(tools), "added_later") || up.ListRequests() != listed {
-					t.Fatalf("the reference synchronised: tools %v, tools/list %d -> %d", catalogToolNames(tools), listed, up.ListRequests())
-				}
-				return
-			}
+
 			harness.EventuallyWithin(t, "the change stream", 30*time.Second, func() bool { return up.Streams() >= 1 })
 			listed := up.ListRequests()
 			up.SetTools(fakes.Tools("echo", "added_later"))

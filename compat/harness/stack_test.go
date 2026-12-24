@@ -158,7 +158,7 @@ func TestUnsetRemovesADefault(t *testing.T) {
 	}
 }
 
-// The four meta-tools, and with the decided artifacts-mcp the artifacts' three.
+// The four meta-tools and the artifacts' three.
 func TestMCPListsTheMetaTools(t *testing.T) {
 	s := harness.Shared(t)
 	token := s.Admin(t).Token(t, harness.Unique("tok"))
@@ -171,10 +171,7 @@ func TestMCPListsTheMetaTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	want := []string{"call_tool", "describe_tool", "list_servers", "search_tools"}
-	if s.Fixed(harness.DevArtifactsMCP) {
-		want = []string{"call_tool", "describe_tool", "get_skill", "list_folders", "list_servers", "search_skills", "search_tools"}
-	}
+	want := []string{"call_tool", "describe_tool", "get_skill", "list_folders", "list_servers", "search_skills", "search_tools"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools: %v", names)
 	}

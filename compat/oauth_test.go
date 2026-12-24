@@ -2,8 +2,7 @@
 
 package compat_test
 
-// The gateway as the OAuth authorization server of its own /mcp (decided mcp-oauth, the reference
-// behaviour since 2.4.0; MCP_OAUTH): the metadata documents, dynamic client registration, the
+// The gateway as the OAuth authorization server of its own /mcp (MCP_OAUTH): the metadata documents, dynamic client registration, the
 // authorization code flow with PKCE and the person's consent through the web API (no browser: the
 // session cookie of a link sign-in), the token endpoint, /mcp with an oat_ access token, refresh
 // rotation, the reuse of a spent refresh token revoking the whole chain, revocation (RFC 7009) and
@@ -57,10 +56,8 @@ func TestMCPOAuth(t *testing.T) {
 			"revocation_endpoint_auth_methods_supported":     []any{"none"},
 			"scopes_supported":                               []any{"mcp"},
 			"authorization_response_iss_parameter_supported": true,
-		}
-		if s.Fixed(harness.DevMCP2026) {
 			// Client ID Metadata Documents (MCP 2026-07-28), MCP_OAUTH_CIMD=on by default.
-			as["client_id_metadata_document_supported"] = true
+			"client_id_metadata_document_supported": true,
 		}
 		for _, c := range []struct {
 			path string
@@ -86,9 +83,9 @@ func TestMCPOAuth(t *testing.T) {
 	})
 
 	// A client_id that is the URL of a metadata document on an address of the gateway's own network
-	// (host.docker.internal, a private address): the reference knows no such client, the image under
-	// test refuses to fetch it (netguard, whatever UPSTREAM_DENY_PRIVATE says). Both answer the error
-	// page, neither connects to the address, neither stores a client.
+	// (host.docker.internal, a private address): the gateway refuses to
+	// fetch it (netguard, whatever UPSTREAM_DENY_PRIVATE says): the error page, no connection to the
+	// address, no client stored.
 	t.Run("a metadata-document client on a private address", func(t *testing.T) {
 		// Every interface, as the fakes listen on Linux: the container reaches the test process
 		// through host.docker.internal.
@@ -121,11 +118,9 @@ func TestMCPOAuth(t *testing.T) {
 		if n := accepted.Load(); n != 0 {
 			t.Errorf("the gateway connected to the private address %d time(s)", n)
 		}
-		if s.Fixed(harness.DevMCP2026) { // 2.4.0 has no metadata_url column (0024)
-			var stored int
-			if err := s.DB.QueryRow(t.Context(), `select count(*) from identity.oauth_clients where metadata_url = $1`, docURL).Scan(&stored); err != nil || stored != 0 {
-				t.Errorf("stored clients of the document: %d %v", stored, err)
-			}
+		var stored int
+		if err := s.DB.QueryRow(t.Context(), `select count(*) from identity.oauth_clients where metadata_url = $1`, docURL).Scan(&stored); err != nil || stored != 0 {
+			t.Errorf("stored clients of the document: %d %v", stored, err)
 		}
 	})
 
@@ -445,8 +440,8 @@ func oauthToolsList(t *testing.T, s *harness.Stack, token string) harness.Respon
 	return s.Anonymous().Do(t, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, hdr...)
 }
 
-// oauthOpensMCP opens an MCP session with an oat_ token and lists the meta-tools (the four, and
-// with artifacts-mcp the artifacts' three after them).
+// oauthOpensMCP opens an MCP session with an oat_ token and lists the meta-tools (the four, then
+// the artifacts' three).
 func oauthOpensMCP(t *testing.T, s *harness.Stack, access string) {
 	t.Helper()
 	res, err := s.MCP(t, access).ListTools(t.Context(), nil)
@@ -457,7 +452,7 @@ func oauthOpensMCP(t *testing.T, s *harness.Stack, access string) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if !slices.Equal(names, mcpExpectedTools(s)) {
+	if !slices.Equal(names, mcpExpectedTools()) {
 		t.Fatalf("tools/list with an oat_ token: %v", names)
 	}
 }

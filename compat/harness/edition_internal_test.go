@@ -36,7 +36,7 @@ func TestTheDeclaredEditionMustBeTheOneTheImageStartsAs(t *testing.T) {
 	const (
 		core      = `{"time":"t","level":"INFO","msg":"starting","version":"2.5.0","edition":"core"}`
 		ee        = `{"time":"t","level":"INFO","msg":"starting","version":"2.5.0","edition":"ee"}`
-		reference = `{"time":"t","level":"INFO","msg":"starting","version":"2.4.0"}`
+		older     = `{"time":"t","level":"INFO","msg":"starting","version":"2.4.0"}`
 		listening = `{"time":"t","level":"INFO","msg":"listening","edition":"ee"}`
 	)
 	for _, c := range []struct {
@@ -45,11 +45,11 @@ func TestTheDeclaredEditionMustBeTheOneTheImageStartsAs(t *testing.T) {
 	}{
 		{"the core declared by default", "", core + "\n" + listening, ""},
 		{"the core declared", "core", core, ""},
-		{"the reference names no edition: the core", "", "not json\n" + reference, ""},
+		{"a release before 2.5.0 names no edition: the core", "", "not json\n" + older, ""},
 		{"the enterprise image declared", "ee", "proxy says hi\n" + ee, ""},
 		{"the enterprise image run as the core", "", ee, `starts as the "ee" edition, but COMPAT_EDITION declares "core"`},
 		{"the core run as the enterprise image", "ee", core, `starts as the "core" edition, but COMPAT_EDITION declares "ee"`},
-		{"the reference run as the enterprise image", "ee", reference, `starts as the "core" edition`},
+		{"a release before 2.5.0 run as the enterprise image", "ee", older, `starts as the "core" edition`},
 		{"no starting record", "", listening, `no "starting" record`},
 		{"an edition that is not a string", "", `{"msg":"starting","edition":1}`, "not a string"},
 		{"an invalid declaration", "ent", core, "COMPAT_EDITION"},
@@ -68,11 +68,11 @@ func TestTheDeclaredEditionMustBeTheOneTheImageStartsAs(t *testing.T) {
 
 func TestFixedInEnvFollowsTheEnvironment(t *testing.T) {
 	t.Setenv(FixedEnv, "")
-	if FixedInEnv(t, DevMigrationSets) {
-		t.Fatal("COMPAT_FIXED set and empty selects migration-sets")
+	if FixedInEnv(t, DevToolAccess) {
+		t.Fatal("COMPAT_FIXED set and empty selects tool-access")
 	}
-	t.Setenv(FixedEnv, string(DevMigrationSets))
-	if !FixedInEnv(t, DevMigrationSets) || FixedInEnv(t, DevEEDowngradeGuard) {
-		t.Fatal("COMPAT_FIXED=migration-sets is not read as that deviation alone")
+	t.Setenv(FixedEnv, string(DevToolAccess))
+	if !FixedInEnv(t, DevToolAccess) || FixedInEnv(t, DevConnectAnySite) {
+		t.Fatal("COMPAT_FIXED=tool-access is not read as that deviation alone")
 	}
 }

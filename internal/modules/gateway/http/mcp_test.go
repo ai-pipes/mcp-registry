@@ -447,6 +447,10 @@ func surface(t *testing.T, e *env) (init, list map[string]any) {
 	return i.msg.Result, l.msg.Result
 }
 
+// The golden is the surface of the whole server, recorded from the reference: the gateway's part, then
+// what the artifacts module adds to it (tools, capabilities, a sentence of the instructions). This
+// module has no extension here, so its answers must be exactly the gateway's part; the compat suite
+// judges the whole.
 func TestTheSurfaceEqualsTheGolden(t *testing.T) {
 	e := newEnv(t)
 	init, list := surface(t, e)
@@ -461,12 +465,24 @@ func TestTheSurfaceEqualsTheGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want any
+	var want map[string]any
 	if err := json.Unmarshal(raw, &want); err != nil {
 		t.Fatal(err)
 	}
+	wantTools, _ := want["tools"].([]any)
+	if len(wantTools) != 7 {
+		t.Fatalf("the golden holds %d tools, want the gateway's four and the artifacts' three", len(wantTools))
+	}
+	want["tools"] = wantTools[:4]
+	wantCaps, _ := want["capabilities"].(map[string]any)
+	want["capabilities"] = map[string]any{"tools": wantCaps["tools"]}
+	wantText, _ := want["instructions"].(string)
+	if !strings.HasPrefix(wantText, instruction+" ") {
+		t.Fatalf("the golden's instructions do not start with the gateway's: %q", wantText)
+	}
+	want["instructions"] = instruction
 	gotJSON, _ := json.Marshal(got)
-	var gotDoc any
+	var gotDoc map[string]any
 	_ = json.Unmarshal(gotJSON, &gotDoc)
 	if !reflect.DeepEqual(gotDoc, want) {
 		t.Fatalf("the surface differs from compat/golden/mcp-surface.json:\n got %s", gotJSON)

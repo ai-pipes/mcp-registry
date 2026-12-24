@@ -2,11 +2,10 @@
 
 package compat_test
 
-// The input relay of MCP 2026-07-28 (design 2026-12-10, Part C; deviation mcp-2026): an upstream's
+// The input relay of MCP 2026-07-28 (design 2026-12-10, Part C): an upstream's
 // InputRequiredResult reaches a modern agent as resultType input_required with the upstream's
 // inputRequests and a requestState of the gateway's own; the agent's retry brings its answers and
-// the upstream gets them with its own requestState. The reference (2.4.0) projects the upstream's
-// answer as any result: no content becomes [], the call log says ok.
+// the upstream gets them with its own requestState.
 
 import (
 	"encoding/json"
@@ -56,7 +55,6 @@ func TestGatewayInputRelay(t *testing.T) {
 	led := newMCPLedger(t, s)
 	alice := gwNewPerson(t, s, led)
 	bob := gwNewPerson(t, s, led)
-	decided := s.Fixed(harness.DevMCP2026)
 
 	v, up, _ := erasServer(t, admin, fakes.EraDual, nil)
 	erasExpectSynced(t, v, 1)
@@ -69,16 +67,6 @@ func TestGatewayInputRelay(t *testing.T) {
 		t.Fatalf("round 1: %d %.400s", first.Status, first.Body)
 	}
 	got := first.Msg.Result
-	if !decided {
-		delete(got, "_meta")
-		if want := map[string]any{"content": []any{}, "resultType": "complete"}; !reflect.DeepEqual(got, want) {
-			t.Fatalf("reference: round 1 %v, want %v", got, want)
-		}
-		if rows := gwOutcomes(gwRows(t, s, v.Slug)); !slices.Equal(rows, []string{"ok"}) {
-			t.Fatalf("reference: call log %v, want [ok]", rows)
-		}
-		return
-	}
 
 	// Round 1: the upstream's question, the gateway's own state.
 	var askBody struct {

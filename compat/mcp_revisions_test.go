@@ -2,10 +2,10 @@
 
 package compat_test
 
-// The inbound /mcp of MCP 2026-07-28 and the classic-era fixes (design 2026-12-10, Parts B and G;
-// deviation mcp-2026): JSON-RPC batches refused under a revision that removed them, Invalid params
+// The inbound /mcp of MCP 2026-07-28 and the classic-era fixes (design 2026-12-10, Parts B and
+// G): JSON-RPC batches refused under a revision that removed them, Invalid params
 // for an invalid initialize, subscriptions/listen acknowledged and ended at once, and the _meta
-// keys of a 2026-07-28 request. Each decided branch has the reference's (2.4.0) beside it.
+// keys of a 2026-07-28 request.
 
 import (
 	"encoding/json"
@@ -92,27 +92,20 @@ func TestMCPProtocolRevisions(t *testing.T) {
 		batch := "[" + mcpClassicBody(2, "tools/list", nil) + "]"
 		// control: without the header a batch is served by both images
 		status, ct, body := post(batch)
-		if msgs := mcpBatchAnswers(t, ct, body); status != 200 || len(msgs) != 1 || !slices.Equal(mcpToolNames(msgs[0].Result), mcpExpectedTools(s)) {
+		if msgs := mcpBatchAnswers(t, ct, body); status != 200 || len(msgs) != 1 || !slices.Equal(mcpToolNames(msgs[0].Result), mcpExpectedTools()) {
 			t.Fatalf("a batch without the header: %d %.300s", status, body)
 		}
 		status, ct, body = post(batch, "MCP-Protocol-Version: 2025-06-18")
 		msgs := mcpBatchAnswers(t, ct, body)
-		if s.Fixed(harness.DevMCP2026) {
-			if status != 400 || len(msgs) != 1 || msgs[0].Error == nil || msgs[0].Error.Code != -32600 ||
-				msgs[0].Error.Message != "Bad Request: JSON-RPC batches are not supported in protocol revision 2025-06-18" {
-				t.Fatalf("a batch under 2025-06-18: %d %.300s, want 400 -32600", status, body)
-			}
-		} else if status != 200 || len(msgs) != 1 || !slices.Equal(mcpToolNames(msgs[0].Result), mcpExpectedTools(s)) {
-			t.Fatalf("a batch under 2025-06-18 (reference): %d %.300s, want it served", status, body)
+		if status != 400 || len(msgs) != 1 || msgs[0].Error == nil || msgs[0].Error.Code != -32600 ||
+			msgs[0].Error.Message != "Bad Request: JSON-RPC batches are not supported in protocol revision 2025-06-18" {
+			t.Fatalf("a batch under 2025-06-18: %d %.300s, want 400 -32600", status, body)
 		}
 	})
 
 	t.Run("initialize with invalid params", func(t *testing.T) {
 		r := mcpPost(t, led, anon, token, mcpClassicBody(1, "initialize", map[string]any{}))
-		want := -32603
-		if s.Fixed(harness.DevMCP2026) {
-			want = -32602
-		}
+		want := -32602
 		if r.Status != 200 || !r.HasMsg || r.Msg.Error == nil || r.Msg.Error.Code != want || r.Msg.Error.Message == "" {
 			t.Fatalf("initialize with params {}: %d %.300s, want error %d", r.Status, r.Body, want)
 		}
@@ -121,13 +114,6 @@ func TestMCPProtocolRevisions(t *testing.T) {
 	t.Run("subscriptions/listen", func(t *testing.T) {
 		body := mcpModernBody("listen-1", "subscriptions/listen", map[string]any{"notifications": map[string]any{"toolsListChanged": true}}, nil)
 		status, ct, raw := post(body, mcpModernHeaders("subscriptions/listen")...)
-		if !s.Fixed(harness.DevMCP2026) {
-			var m rpcMessage
-			if status != 404 || json.Unmarshal(raw, &m) != nil || m.Error == nil || m.Error.Code != -32601 {
-				t.Fatalf("subscriptions/listen (reference): %d %.300s, want 404 -32601", status, raw)
-			}
-			return
-		}
 		events := mcpStreamEvents(raw)
 		if status != 200 || !mcpIsStream(ct) || len(events) != 2 {
 			t.Fatalf("subscriptions/listen: %d %s %.400s, want an event stream of two messages", status, ct, raw)
@@ -149,7 +135,7 @@ func TestMCPProtocolRevisions(t *testing.T) {
 	t.Run("a log level and unknown _meta keys are accepted", func(t *testing.T) {
 		body := mcpModernBody(5, "tools/list", nil, map[string]any{"io.modelcontextprotocol/logLevel": "debug", "com.example/x": 1})
 		r := mcpPost(t, led, anon, token, body, mcpModernHeaders("tools/list")...)
-		if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || !slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools(s)) {
+		if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || !slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools()) {
 			t.Fatalf("tools/list with logLevel: %d %.300s", r.Status, r.Body)
 		}
 	})
@@ -157,12 +143,8 @@ func TestMCPProtocolRevisions(t *testing.T) {
 	t.Run("a log level that is no level", func(t *testing.T) {
 		body := mcpModernBody(6, "tools/list", nil, map[string]any{"io.modelcontextprotocol/logLevel": "verbose"})
 		r := mcpPost(t, led, anon, token, body, mcpModernHeaders("tools/list")...)
-		if s.Fixed(harness.DevMCP2026) {
-			if r.Status != 400 || !r.HasMsg || r.Msg.Error == nil || r.Msg.Error.Code != -32602 || !strings.Contains(r.Msg.Error.Message, "io.modelcontextprotocol/logLevel") {
-				t.Fatalf("logLevel verbose: %d %.300s, want 400 -32602 naming the key", r.Status, r.Body)
-			}
-		} else if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil || !slices.Equal(mcpToolNames(r.Msg.Result), mcpExpectedTools(s)) {
-			t.Fatalf("logLevel verbose (reference): %d %.300s, want it ignored", r.Status, r.Body)
+		if r.Status != 400 || !r.HasMsg || r.Msg.Error == nil || r.Msg.Error.Code != -32602 || !strings.Contains(r.Msg.Error.Message, "io.modelcontextprotocol/logLevel") {
+			t.Fatalf("logLevel verbose: %d %.300s, want 400 -32602 naming the key", r.Status, r.Body)
 		}
 	})
 }
