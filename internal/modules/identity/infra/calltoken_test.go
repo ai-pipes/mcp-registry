@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -193,6 +194,46 @@ func TestCallTokenVerifierReadsScopeAndGroups(t *testing.T) {
 	wantRefusal(t, err, app.ErrCallTokenInvalid)
 }
 
+func TestCallTokenVerifierRefusesANonStringScope(t *testing.T) {
+	k := newCTKey(t, "a")
+	s := newJWKSServer(t, k)
+	var buf bytes.Buffer
+	v := infra.NewCallTokenVerifier(infra.CallTokenConfig{
+		Issuer: ctIssuer, Audience: ctAudience, JWKSURL: s.URL, Clock: &ctClock{t: ctStart},
+		Logger: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	claims := ctClaims(ctStart)
+	claims["scope"] = []string{"mcp:git"}
+	_, err := v.Verify(context.Background(), signParts(k, ctHeader(k), claims))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+	if !strings.Contains(buf.String(), `"reason":"malformed"`) {
+		t.Errorf("logs = %s", buf.String())
+	}
+}
+
+// A token that names many sections and groups is far longer than one that names none.
+func TestCallTokenVerifierAcceptsManySections(t *testing.T) {
+	k := newCTKey(t, "a")
+	s := newJWKSServer(t, k)
+	sections, groups := make([]string, 150), make([]string, 20)
+	for i := range sections {
+		sections[i] = fmt.Sprintf("mcp:%060d", i)
+	}
+	for i := range groups {
+		groups[i] = fmt.Sprintf("group-%02d", i)
+	}
+	claims := ctClaims(ctStart)
+	claims["scope"], claims["groups"] = strings.Join(sections, " "), groups
+	raw := signParts(k, ctHeader(k), claims)
+	if len(raw) < 12<<10 || len(raw) > 16<<10 {
+		t.Fatalf("token of %d bytes, want 12 to 16 KiB", len(raw))
+	}
+	got := wantAccepted(t, newVerifier(s.URL, &ctClock{t: ctStart}), raw)
+	if got.Scope != claims["scope"] || !slices.Equal(got.Groups, groups) {
+		t.Errorf("scope of %d bytes, %d groups", len(got.Scope), len(got.Groups))
+	}
+}
+
 func TestCallTokenVerifierAcceptsAnAudienceArray(t *testing.T) {
 	k := newCTKey(t, "a")
 	s := newJWKSServer(t, k)
@@ -222,7 +263,7 @@ func TestCallTokenVerifierRefuses(t *testing.T) {
 	slash := ctClaims(ctStart)
 	slash["iss"] = ctIssuer + "/"
 	long := ctClaims(ctStart)
-	long["pad"] = strings.Repeat("p", 4096)
+	long["pad"] = strings.Repeat("p", 16<<10)
 	for name, raw := range map[string]string{
 		"typ JWT":     header("typ", "JWT"),
 		"typ missing": header("typ", nil),
@@ -233,7 +274,7 @@ func TestCallTokenVerifierRefuses(t *testing.T) {
 		"signature of another key":   signParts(other, ctHeader(other), ctClaims(ctStart)),
 		"issuer with trailing slash": signParts(k, ctHeader(k), slash),
 		"no dots":                    "abc",
-		"over 4 KiB":                 signParts(k, ctHeader(k), long),
+		"over 16 KiB":                signParts(k, ctHeader(k), long),
 		"unknown kid":                header("kid", "nope"),
 		"header not base64":          "!!!.e30.AA",
 		"header not JSON":            "AAAA.e30.AA",
@@ -710,11 +751,16 @@ func tokenOfLength(t *testing.T, k ctKey, n int) string {
 	for headerPad := range 4 {
 		header := ctHeader(k)
 		header["x"] = strings.Repeat("h", headerPad)
-		for pad := range n {
+		// Base64 makes three bytes of padding four of token: start just short of n.
+		for pad := max(0, (n-len(signParts(k, header, ctClaims(ctStart))))*3/4-16); pad < n; pad++ {
 			claims := ctClaims(ctStart)
 			claims["pad"] = strings.Repeat("p", pad)
-			if raw := signParts(k, header, claims); len(raw) == n {
+			raw := signParts(k, header, claims)
+			if len(raw) == n {
 				return raw
+			}
+			if len(raw) > n {
+				break
 			}
 		}
 	}
@@ -726,8 +772,8 @@ func TestCallTokenVerifierLengthLimit(t *testing.T) {
 	a := newCTKey(t, "a")
 	s := newJWKSServer(t, a)
 	v := newVerifier(s.URL, &ctClock{t: ctStart})
-	wantAccepted(t, v, tokenOfLength(t, a, 4096))
-	_, err := v.Verify(context.Background(), tokenOfLength(t, a, 4097))
+	wantAccepted(t, v, tokenOfLength(t, a, 16<<10))
+	_, err := v.Verify(context.Background(), tokenOfLength(t, a, 16<<10+1))
 	wantRefusal(t, err, app.ErrCallTokenInvalid)
 }
 
