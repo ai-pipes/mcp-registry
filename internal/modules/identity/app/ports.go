@@ -211,8 +211,10 @@ type UserRepository interface {
 	// taken.
 	CreateManagedAgent(ctx context.Context, in NewManagedAgent, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
 	// SetEcosystemGroups marks an enabled service account managed and replaces its
-	// EcosystemGroups; its own Groups stay. It returns the stored account, or nil, with nothing
-	// written or recorded, when id is not an enabled service account.
+	// EcosystemGroups; its own Groups stay. It returns the stored account after a write, or nil,
+	// with nothing written or recorded, when there is nothing to write: id is not an enabled
+	// service account, or it is already managed with these groups (another request wrote them
+	// first). The caller reads the account to tell which.
 	SetEcosystemGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error)
 	// SetGroups replaces the groups of a service account; found is false, and nothing is written,
 	// when id is not a service account (a person's groups come from the identity provider), the

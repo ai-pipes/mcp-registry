@@ -385,3 +385,37 @@ func TestSetEcosystemGroupsSkipsADisabledAccount(t *testing.T) {
 		t.Fatalf("audit = %v", got)
 	}
 }
+
+func TestSetEcosystemGroupsWritesOnlyAChange(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	svc, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: agentSub, Name: "manual", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records(auditEntry(nil, "user.ecosystem", svc.ID))
+	set := func(groups ...string) *domain.User {
+		t.Helper()
+		u, err := a.Users.SetEcosystemGroups(ctx, svc.ID, groups, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	// Adoption writes even with no groups; the same again writes nothing; new groups write.
+	if u := set(); u == nil || !u.EcosystemManaged {
+		t.Fatalf("adopt = %+v", u)
+	}
+	if u := set(); u != nil {
+		t.Fatalf("unchanged = %+v", u)
+	}
+	if u := set("ar:ops"); u == nil || !slices.Equal(u.EcosystemGroups, []string{"ar:ops"}) {
+		t.Fatalf("regroup = %+v", u)
+	}
+	if u := set("ar:ops"); u != nil {
+		t.Fatalf("unchanged = %+v", u)
+	}
+	if got := auditActions(t, pool); !slices.Equal(got, []string{"user.ecosystem", "user.ecosystem"}) {
+		t.Fatalf("audit = %v", got)
+	}
+}

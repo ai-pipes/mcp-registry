@@ -356,16 +356,20 @@ func TestCallTokenCreateRaceWithoutAWinnerIsInvalid(t *testing.T) {
 }
 
 // disabledMeanwhile is a user store where the account is disabled before the write of its groups.
-type disabledMeanwhile struct{ app.UserRepository }
+type disabledMeanwhile struct {
+	app.UserRepository
+	s *store
+}
 
-func (disabledMeanwhile) SetEcosystemGroups(context.Context, string, []string, []kernel.AuditEntry) (*domain.User, error) {
+func (r disabledMeanwhile) SetEcosystemGroups(_ context.Context, id string, _ []string, _ []kernel.AuditEntry) (*domain.User, error) {
+	r.s.userByID(id).Disabled = true
 	return nil, nil
 }
 
 func TestCallTokenAccountDisabledBeforeTheWriteIsInvalid(t *testing.T) {
 	f, _ := scopedCall()
 	f.Store.users = append(f.Store.users, agentAccount(agentID))
-	f.Deps.Users = disabledMeanwhile{f.Deps.Users}
+	f.Deps.Users = disabledMeanwhile{UserRepository: f.Deps.Users, s: f.Store}
 
 	_, err := authenticateCall(f)
 	wantGenericInvalid(t, err)
@@ -460,4 +464,36 @@ func TestCallTokenStoreErrorPropagates(t *testing.T) {
 		t.Fatal("a store error must not become a domain refusal")
 	}
 	wantAddressHits(t, f, 0)
+}
+
+// writtenMeanwhile is a user store where another request writes the same groups before this one:
+// the account agrees and this write changes nothing. disable also disables it then.
+type writtenMeanwhile struct {
+	app.UserRepository
+	s       *store
+	disable bool
+}
+
+func (r writtenMeanwhile) SetEcosystemGroups(_ context.Context, id string, groups []string, _ []kernel.AuditEntry) (*domain.User, error) {
+	u := r.s.userByID(id)
+	u.EcosystemManaged, u.EcosystemGroups, u.Disabled = true, groups, r.disable
+	return nil, nil
+}
+
+func TestCallTokenUnchangedWriteStillBuildsThePrincipal(t *testing.T) {
+	f, _ := scopedCall()
+	manual := agentAccount(agentID)
+	f.Store.users = append(f.Store.users, manual)
+	f.Deps.Users = writtenMeanwhile{UserRepository: f.Deps.Users, s: f.Store}
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.UserID != manual.ID || !slices.Contains(p.Groups, "ar:ops") {
+		t.Fatalf("principal = %+v", p)
+	}
+	if got := writeOps(f); len(got) != 0 {
+		t.Fatalf("writes = %v, want none", got)
+	}
 }

@@ -468,10 +468,11 @@ func (r fakeUsers) CreateManagedAgent(_ context.Context, in app.NewManagedAgent,
 	return *u, true, nil
 }
 
-// SetEcosystemGroups writes an enabled service account only, as the store's where clause.
+// SetEcosystemGroups writes a change to an enabled service account only, as the store's where
+// clause.
 func (r fakeUsers) SetEcosystemGroups(_ context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error) {
 	u := r.s.userByID(id)
-	if u == nil || u.Kind != domain.KindService || u.Disabled {
+	if u == nil || u.Kind != domain.KindService || u.Disabled || u.EcosystemManaged && slices.Equal(u.EcosystemGroups, groups) {
 		return nil, nil
 	}
 	if err := r.s.commit("users.setEcosystemGroups", audit); err != nil {

@@ -84,9 +84,23 @@ func managedAgent(ctx context.Context, deps Deps, sub, agentID string, groups []
 		return user, nil
 	case domain.AgentAdopt, domain.AgentRegroup:
 		fact := domain.ManagedAgentFact(step, sub, agentID, user.EcosystemGroups, groups)
-		return deps.Users.SetEcosystemGroups(ctx, user.ID, groups, agentAudit(user.ID, fact))
+		stored, err := deps.Users.SetEcosystemGroups(ctx, user.ID, groups, agentAudit(user.ID, fact))
+		if err != nil || stored != nil {
+			return stored, err
+		}
+		return unwrittenAgent(ctx, deps, sub, groups)
 	}
 	return nil, nil
+}
+
+// unwrittenAgent judges the account again after SetEcosystemGroups wrote nothing: another request
+// wrote the same first, and the account serves, or it is no longer an enabled service account (nil).
+func unwrittenAgent(ctx context.Context, deps Deps, sub string, groups []string) (*domain.User, error) {
+	user, err := deps.Users.FindBySub(ctx, sub)
+	if err != nil || user == nil || domain.PlanManagedAgent(user, groups) == domain.AgentRefuse {
+		return nil, err
+	}
+	return user, nil
 }
 
 // agentAudit is fact about the account id, with no actor: the agent's own token made the change.
