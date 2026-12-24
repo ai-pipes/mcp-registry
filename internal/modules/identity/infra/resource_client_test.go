@@ -39,14 +39,17 @@ type rcRegistry struct {
 	*httptest.Server
 	mu                        sync.Mutex
 	tokenStatus, publishStat  int
-	publishBody               string
+	publishBody, tokenBody    string
 	forms                     []map[string][]string
 	bearers, types, documents []string
 }
 
 func newRCRegistry(t *testing.T) *rcRegistry {
 	t.Helper()
-	r := &rcRegistry{tokenStatus: 200, publishStat: 200, publishBody: `{"id":"x","name":"mcp"}`}
+	r := &rcRegistry{
+		tokenStatus: 200, publishStat: 200, publishBody: `{"id":"x","name":"mcp"}`,
+		tokenBody: `{"access_token":"SECRET-ACCESS-TOKEN","token_type":"Bearer","expires_in":60}`,
+	}
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -61,7 +64,7 @@ func newRCRegistry(t *testing.T) *rcRegistry {
 				_, _ = io.WriteString(w, `{"error":"invalid_client"}`)
 				return
 			}
-			_, _ = io.WriteString(w, `{"access_token":"SECRET-ACCESS-TOKEN","token_type":"Bearer","expires_in":60}`)
+			_, _ = io.WriteString(w, r.tokenBody)
 		case "PUT /api/v1/resource/sections":
 			r.bearers = append(r.bearers, req.Header.Get("Authorization"))
 			r.types = append(r.types, req.Header.Get("Content-Type"))
@@ -244,6 +247,11 @@ func TestResourceClientReportsNeutralReasons(t *testing.T) {
 		{"an answer over 1 MiB", "malformed_answer", func(r *rcRegistry) {
 			r.publishBody = `{"name":"mcp","pad":"` + strings.Repeat("a", 1<<20) + `"}`
 		}},
+		{"no access token", "malformed_answer", func(r *rcRegistry) { r.tokenBody = `{"token_type":"Bearer"}` }},
+		{"no token type", "malformed_answer", func(r *rcRegistry) { r.tokenBody = `{"access_token":"SECRET-ACCESS-TOKEN"}` }},
+		{"another token type", "malformed_answer", func(r *rcRegistry) {
+			r.tokenBody = `{"access_token":"SECRET-ACCESS-TOKEN","token_type":"DPoP"}`
+		}},
 		{"closed", "unreachable", func(r *rcRegistry) { r.Close() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -322,6 +330,14 @@ func TestResourceClientWarnsOnAnotherName(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), `level=WARN msg="ecosystem resource name differs" configured=mcp registry=tools`) {
 		t.Fatalf("log: %s", log.String())
+	}
+}
+
+func TestResourceClientTakesTheTokenTypeInAnyCase(t *testing.T) {
+	reg, log := newRCRegistry(t), &rcLog{}
+	reg.tokenBody = `{"access_token":"T","token_type":"bearer"}`
+	if err := rcClient(t, reg, rcEdKey(t), log).PublishSections(context.Background(), gitSection); err != nil {
+		t.Fatal(err)
 	}
 }
 

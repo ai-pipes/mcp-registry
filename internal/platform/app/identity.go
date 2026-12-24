@@ -138,10 +138,14 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 }
 
 // resourceClient is the publisher of the gateway's sections: the resource is the audience's UUID.
-// Load has checked the key, so a failure to parse it cannot happen; publishing would then stay off.
+// Load has checked the key, so a failure to parse it cannot happen; publishing would then stay off,
+// with a warning.
 func resourceClient(rt Runtime, t *config.CallTokenTrust) idapp.SectionPublisher {
 	key, err := config.ParseResourceKey(t.ResourceKey)
 	if err != nil {
+		if rt.Logger != nil {
+			rt.Logger.Warn("call tokens: not publishing sections: the resource key cannot be used")
+		}
 		return nil
 	}
 	id := strings.TrimPrefix(t.Audience, "urn:uuid:")

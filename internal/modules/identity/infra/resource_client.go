@@ -132,12 +132,13 @@ func (c *ResourceClient) publish(ctx context.Context, doc sectionsDocument) (nam
 	status, err := c.send(ctx, http.MethodPost, "/oauth/token", "application/x-www-form-urlencoded", kernel.Secret{}, form.Encode(), &answer)
 	value, _ := answer["access_token"].(string)
 	access := kernel.NewSecret(value)
+	tokenType, _ := answer["token_type"].(string)
 	switch {
 	case status != 0 && status != http.StatusOK:
 		return "", "token_status_" + strconv.Itoa(status)
 	case status == 0:
 		return "", "unreachable"
-	case err != nil || access.Reveal() == "":
+	case err != nil || access.Reveal() == "" || !strings.EqualFold(tokenType, "Bearer"):
 		return "", "malformed_answer"
 	}
 	body, err := json.Marshal(doc)

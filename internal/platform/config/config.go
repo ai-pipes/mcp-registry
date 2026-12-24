@@ -426,6 +426,18 @@ func resourceKeyVar(path string, readFile func(string) (string, error), c *issue
 	return key
 }
 
+// ReadResourceKey reads the resource's private key from the file at path outside Load, for a
+// command that needs nothing else of the configuration. The refusals are Load's: an Issue named
+// CALL_TOKEN_RESOURCE_KEY_FILE that names the path, never the content.
+func ReadResourceKey(path string, readFile func(string) (string, error)) (Secret, error) {
+	var c issues
+	key := resourceKeyVar(path, readFile, &c)
+	if len(c.list) > 0 {
+		return Secret{}, c.list[0]
+	}
+	return key, nil
+}
+
 // ParseResourceKey reads CallTokenTrust.ResourceKey: one PEM block PRIVATE KEY (PKCS#8) holding an
 // Ed25519 or ECDSA P-256 key. The error never quotes the value.
 func ParseResourceKey(key Secret) (crypto.Signer, error) {

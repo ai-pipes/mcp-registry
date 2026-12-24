@@ -119,7 +119,7 @@ Optional. An agents registry identifies agents by their own keys. With it, an ag
 | Variable                       | Default                          | Rules                                                                                                                                                                                                                                          |
 | ------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CALL_TOKEN_ISSUER`            | unset                            | The agents registry's `PUBLIC_BASE_URL` without a trailing slash (the registry's `iss` claim), compared byte for byte (a trailing slash is refused at startup): `https`, or `http` only on a loopback host. No credentials, query or fragment. |
-| `CALL_TOKEN_AUDIENCE`          | unset                            | 1 to 512 bytes, not the issuer (that audience is the registry's own API). Register this gateway in the registry as an agent: its `urn:uuid:<id>` is the audience.                                                                              |
+| `CALL_TOKEN_AUDIENCE`          | unset                            | 1 to 512 bytes, not the issuer (that audience is the registry's own API). The audience is the `urn:uuid:<id>` of this gateway's resource (created in the agents registry as a resource).                                                       |
 | `CALL_TOKEN_JWKS_URL`          | `<issuer>/.well-known/jwks.json` | Set it when the gateway reaches the registry's keys at another address. `https` (`http` only on a loopback host), no credentials, query or fragment; needs `CALL_TOKEN_ISSUER`.                                                                |
 | `CALL_TOKEN_RESOURCE_NAME`     | `mcp`                            | The name of this gateway's resource in the agents registry; a `scope` entry `<name>:<server slug>` opens that server. A lower-case letter, then up to 62 of `a-z`, `0-9`, `-`; needs `CALL_TOKEN_ISSUER`.                                      |
 | `CALL_TOKEN_RESOURCE_KEY_FILE` | unset                            | A file holding one PEM `PRIVATE KEY` block (PKCS#8), Ed25519 or ECDSA P-256. Needs `CALL_TOKEN_ISSUER`, and `CALL_TOKEN_AUDIENCE` must then be `urn:uuid:<resource id>` (lower case). There is no variable without `_FILE`.                    |
@@ -141,15 +141,15 @@ Optional. The agents registry can keep this gateway as a **resource** with **sec
    openssl genpkey -algorithm ed25519 -out call-token-resource.pem
    ```
 
-2. Print its public half and register it as the resource's key in the agents registry. The JWK is the only line on stdout, its RFC 7638 thumbprint (`kid`) goes to stderr:
+2. Print its public half. The command reads only the key file (`--key-file`, else `CALL_TOKEN_RESOURCE_KEY_FILE`): it needs no other setting and no database, so run it as a one-off and leave the server's environment as it is. The JWK is the only line on stdout, its RFC 7638 thumbprint (`kid`) goes to stderr:
 
    ```sh
-   mcp-registry resource-public-key
+   mcp-registry resource-public-key --key-file call-token-resource.pem
    ```
 
-   The command reads the configured key, so it needs `CALL_TOKEN_ISSUER` and `CALL_TOKEN_AUDIENCE` too. Before the registry has given the resource its id, any canonical UUID serves as the audience, for example `urn:uuid:00000000-0000-0000-0000-000000000000`.
+3. In the agents registry, create a resource with that JWK as its public key. The registry gives the resource its id.
 
-3. Set `CALL_TOKEN_AUDIENCE=urn:uuid:<resource id>`, the id the registry gave the resource, and restart. The start log then has (at `LOG_LEVEL` `info` or `debug`) the line `call tokens: publishing sections to <issuer> as resource <resource id>`.
+4. Set `CALL_TOKEN_AUDIENCE=urn:uuid:<resource id>` and `CALL_TOKEN_RESOURCE_KEY_FILE` (beside `CALL_TOKEN_ISSUER`), and restart. The start log then has (at `LOG_LEVEL` `info` or `debug`) the line `call tokens: publishing sections to <issuer> as resource <resource id>`.
 
 For each publication the gateway asks `<CALL_TOKEN_REGISTRY_URL>/oauth/token` for a short-lived token (`client_credentials` with `private_key_jwt`; the assertion's audience is `<issuer>/oauth/token` and the `resource` is `<issuer>`, wherever the request is sent) and sends the whole list to `<CALL_TOKEN_REGISTRY_URL>/api/v1/resource/sections`. The registry takes at most 256 sections: beyond that the first 256 by name are sent and the log has `ecosystem sections over the limit`. A publication that fails is logged as `ecosystem sections not published` with a `reason` label. If the registry knows the resource under another name than `CALL_TOKEN_RESOURCE_NAME`, the log has `ecosystem resource name differs`: scopes then name sections under a name the gateway does not read. Requests follow no redirects and use no HTTP proxy; a private CA is added as for the keys (above).
 

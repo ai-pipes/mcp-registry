@@ -49,6 +49,7 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 - Exit codes: 0 done, 1 operation failed, 2 bad invocation (with that command's own usage). `RunCLI` maps errors in one place; an unexpected error's text is never printed.
 - Stdout carries only the result (a token, a link, a sub), warnings go to stderr, so scripts can capture it. Secrets come from stdin or a variable named by `--secret-env`, never from an argument, and are never printed.
 - `CLICommand.Guard` says what a key mismatch does: warn (default), refuse (a command that seals a new secret), none (the key commands).
+- `resource-public-key` is run by `cmd/internal/entry` before `config.Load`, the database and the migrations (`app.ResourcePublicKey`): it needs the key file only, because it runs before the resource it configures exists.
 - On a signal: nothing half-done is reported as done; once the state change is complete its audit record is still written, on a detached context.
 - `import-skills-registry` reads another product's database whose schema names collide with ours. That is why its SQL lives in the composition, in one read-only transaction. A re-run is the verification: what exists is compared, never overwritten; repeat the same `--map-author` flags.
 
