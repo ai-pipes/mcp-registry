@@ -345,8 +345,15 @@ func (s *Server) SecretChanged() bool { return s.secretDirty }
 // with it tools_list_changed (a URL change): the repository writes both (null) only then.
 func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
 
-// CanBeUsedBy reports whether the actor may use this server (see CanUse).
-func (s *Server) CanBeUsedBy(a Actor) bool { return CanUse(s.s.Access, s.s.Status, a) }
+// CanBeUsedBy reports whether the actor may use this server. There are two rules: an agent of the
+// agents registry (a.Ecosystem) is judged by EcosystemAllows alone, so the server's access, "open to
+// all" and the admin rule do not apply to it; everybody else by CanUse.
+func (s *Server) CanBeUsedBy(a Actor) bool {
+	if a.Ecosystem != nil {
+		return EcosystemAllows(s.s.Slug, s.s.OpenToEcosystem, s.s.Status, s.s.Auth.Kind, *a.Ecosystem)
+	}
+	return CanUse(s.s.Access, s.s.Status, a)
+}
 
 // SealedSecret is the encrypted secret (nil: none), a copy, for the repository and for opening it
 // in a use case. Never serialise it.

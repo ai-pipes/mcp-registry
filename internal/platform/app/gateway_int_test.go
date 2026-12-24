@@ -4,12 +4,16 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1116,5 +1120,188 @@ func TestAFailingAgentsRegistryDoesNotStopTheGateway(t *testing.T) {
 
 	if r := g.callTool(g.token("alice", domain.RoleAdmin), "files.alpha", `{}`); r.Status != 200 || r.IsError || r.Text != "answer" {
 		t.Fatalf("/mcp: %d %v %s", r.Status, r.IsError, r.Raw)
+	}
+}
+
+// callTokenIssuer is an agents registry: an Ed25519 key, its JWKS and call tokens signed with it.
+type callTokenIssuer struct {
+	trust config.CallTokenTrust
+	priv  ed25519.PrivateKey
+	n     atomic.Int64
+}
+
+func newCallTokenIssuer(t *testing.T) *callTokenIssuer {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks, err := json.Marshal(map[string]any{"keys": []map[string]string{{
+		"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "k1", "x": base64.RawURLEncoding.EncodeToString(pub),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(jwks)
+	}))
+	t.Cleanup(srv.Close)
+	return &callTokenIssuer{priv: priv, trust: config.CallTokenTrust{
+		Issuer: "https://registry.test", Audience: "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01", JWKSURL: srv.URL, ResourceName: "mcp",
+	}}
+}
+
+// token is a fresh call token of the agent with that scope claim.
+func (i *callTokenIssuer) token(t *testing.T, agent, scope string) string {
+	t.Helper()
+	segment := func(v map[string]any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	now := time.Now()
+	input := segment(map[string]any{"alg": "EdDSA", "typ": "at+jwt", "kid": "k1"}) + "." + segment(map[string]any{
+		"iss": i.trust.Issuer, "aud": i.trust.Audience, "sub": agent, "client_id": agent, "scope": scope,
+		"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "jti": fmt.Sprintf("jti-%d", i.n.Add(1)),
+	})
+	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(i.priv, []byte(input)))
+}
+
+// metaTool sends one tools/call of a meta-tool over /mcp: the raw answer and whether it is a refusal.
+func metaTool(t *testing.T, base, tok, name string, args map[string]any) agentReply {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw, _ := call(t, "POST", base+"/mcp", "", json.RawMessage(body), "Authorization", "Bearer "+tok, "Accept", "application/json, text/event-stream")
+	return parseAgentReply(t, status, raw)
+}
+
+// An agent's call token through the composed server: every meta-tool answers with the servers of the
+// token's scope that are open to the ecosystem, and nothing else.
+func TestACallTokenReachesOnlyItsScopeOnOpenServers(t *testing.T) {
+	issuer := newCallTokenIssuer(t)
+	g := newGwEnvWith(t, func(c *config.Config) {
+		gatewayConfig(c)
+		c.CallTokens = &issuer.trust
+	}, nil)
+	alice := g.admin("alice")
+	tokA := g.token("alice", domain.RoleAdmin)
+	// git: open and in the scope, though its access lets no one of the agent in. wiki: in the scope,
+	// open to all, closed to the ecosystem. other: open to all and to the ecosystem, not in the scope.
+	up := map[string]*mcpFake{}
+	for _, s := range []struct {
+		slug   string
+		open   bool
+		access map[string]any
+	}{
+		{"git", true, map[string]any{"kind": "groups", "groups": []string{"nobody"}}},
+		{"wiki", false, map[string]any{"kind": "all"}},
+		{"other", true, map[string]any{"kind": "all"}},
+	} {
+		up[s.slug] = newMCPFake(t, "echo")
+		serve(up[s.slug], "RESULT-MARKER-"+s.slug)
+		body := serverBody(s.slug, up[s.slug].url(), map[string]any{"kind": "none"})
+		body["access"], body["openToEcosystem"] = s.access, s.open
+		if status, _, raw := alice.do("POST", "/api/servers", body); status != 201 {
+			t.Fatalf("create %s: %d %s", s.slug, status, raw)
+		}
+		if status, raw := g.sync(alice, s.slug); status != 200 {
+			t.Fatalf("sync %s: %d %s", s.slug, status, raw)
+		}
+	}
+	const agent = "7a1f4b2c-9d8e-4f6a-b3c2-1d0e9f8a7b6c"
+	tok := func() string { return issuer.token(t, agent, "mcp:git mcp:wiki") }
+
+	listed := func(token string) []string {
+		t.Helper()
+		r := metaTool(t, g.rs.base, token, "list_servers", map[string]any{})
+		var out struct {
+			Servers []struct{ Slug string }
+		}
+		if r.IsError || json.Unmarshal([]byte(r.Text), &out) != nil {
+			t.Fatalf("list_servers: %s", r.Raw)
+		}
+		slugs := []string{}
+		for _, s := range out.Servers {
+			slugs = append(slugs, s.Slug)
+		}
+		return slugs
+	}
+	searched := func(token string, servers ...string) (agentReply, []string) {
+		t.Helper()
+		args := map[string]any{"query": "echo"}
+		if servers != nil {
+			args["servers"] = servers
+		}
+		r := metaTool(t, g.rs.base, token, "search_tools", args)
+		var out struct {
+			Results []struct{ Tool string }
+		}
+		_ = json.Unmarshal([]byte(r.Text), &out)
+		refs := []string{}
+		for _, h := range out.Results {
+			refs = append(refs, h.Tool)
+		}
+		slices.Sort(refs)
+		return r, refs
+	}
+	// The index follows the sync: wait until a person who may use everything finds all three.
+	waitUntil(t, "the three tools to be searchable", func() bool {
+		_, refs := searched(tokA)
+		return len(refs) == 3
+	})
+
+	if got := listed(tok()); !slices.Equal(got, []string{"git"}) {
+		t.Fatalf("list_servers: %v", got)
+	}
+	if r, refs := searched(tok()); r.IsError || !slices.Equal(refs, []string{"git.echo"}) {
+		t.Fatalf("search_tools: %s", r.Raw)
+	}
+	for _, slug := range []string{"wiki", "other"} {
+		if r, _ := searched(tok(), slug); !r.IsError {
+			t.Fatalf("search_tools in %s: %s", slug, r.Raw)
+		}
+		if r := metaTool(t, g.rs.base, tok(), "describe_tool", map[string]any{"tool": slug + ".echo"}); !r.IsError {
+			t.Fatalf("describe_tool %s: %s", slug, r.Raw)
+		}
+		if r := g.callTool(tok(), slug+".echo", `{}`); !r.IsError || len(up[slug].seenCalls()) != 0 {
+			t.Fatalf("call_tool %s: %s", slug, r.Raw)
+		}
+	}
+	if r := metaTool(t, g.rs.base, tok(), "describe_tool", map[string]any{"tool": "git.echo"}); r.IsError {
+		t.Fatalf("describe_tool git: %s", r.Raw)
+	}
+	if r := g.callTool(tok(), "git.echo", `{}`); r.IsError || r.Text != "RESULT-MARKER-git" {
+		t.Fatalf("call_tool git: %s", r.Raw)
+	}
+
+	// A token without sections gets no server.
+	none := func() string { return issuer.token(t, agent, "") }
+	if got := listed(none()); len(got) != 0 {
+		t.Fatalf("list_servers without sections: %v", got)
+	}
+	if r, refs := searched(none()); r.IsError || len(refs) != 0 {
+		t.Fatalf("search_tools without sections: %s", r.Raw)
+	}
+	if r := g.callTool(none(), "git.echo", `{}`); !r.IsError {
+		t.Fatalf("call_tool without sections: %s", r.Raw)
+	}
+
+	// Closing the server takes effect on the next call.
+	body := serverBody("git", up["git"].url(), map[string]any{"kind": "none"})
+	body["openToEcosystem"] = false
+	if status, _, raw := alice.do("PUT", "/api/servers/git", body); status != 200 {
+		t.Fatalf("close: %d %s", status, raw)
+	}
+	if got := listed(tok()); len(got) != 0 {
+		t.Fatalf("list_servers after closing: %v", got)
+	}
+	if r := g.callTool(tok(), "git.echo", `{}`); !r.IsError || len(up["git"].seenCalls()) != 1 {
+		t.Fatalf("call_tool after closing: %s", r.Raw)
 	}
 }

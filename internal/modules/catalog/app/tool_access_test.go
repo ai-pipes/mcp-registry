@@ -168,3 +168,92 @@ func TestSetToolsHidden(t *testing.T) {
 		t.Fatal("a refused batch changed something")
 	}
 }
+
+// callToken is an agent's principal; its role is admin to show that the admin rule is not applied.
+func callToken(sections []string, groups ...string) identity.Principal {
+	return identity.Principal{
+		UserID: "u-agent", Role: identity.RoleAdmin, Groups: groups, Via: identity.ViaCallToken, TokenID: "jti", Sections: sections,
+	}
+}
+
+// An agent gets the servers its scope names that are open to the ecosystem, and their tools under
+// the tools' own rules; nothing else of a person's rules applies to the server.
+func TestAnAgentIsJudgedByScopeAndFlag(t *testing.T) {
+	h := newHarness()
+	open := func(f *app.ServerFields) { f.OpenToEcosystem = ptr(true) }
+	h.mustCreate(t, "git", nil, open, func(f *app.ServerFields) { f.Access = groups("nobody") })
+	h.mustCreate(t, "other", nil, open) // open to all and to the ecosystem, not in the scope
+	h.mustCreate(t, "wiki", nil)        // open to all, closed to the ecosystem
+	for _, slug := range []string{"git", "other", "wiki"} {
+		h.mustApply(t, slug, snap("alpha"), snap("beta"))
+	}
+	agent := callToken([]string{"git", "wiki"}, "ar:ops")
+
+	get := func(p identity.Principal, ref string) error {
+		_, err := app.GetToolFor(ctx, h.deps, p, ref)
+		return err
+	}
+	// check says what every read of the catalog gives the principal: the servers with their counts.
+	check := func(p identity.Principal, want map[string]int) {
+		t.Helper()
+		servers, err := app.ListServersFor(ctx, h.deps, p)
+		got := map[string]int{}
+		for _, s := range servers {
+			got[s.Slug] = s.ToolCount
+		}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("servers %v %v, want %v", got, err, want)
+		}
+		entries, err := app.ListCatalogFor(ctx, h.deps, p)
+		browsed := map[string]int{}
+		for _, e := range entries {
+			browsed[e.Slug] = len(e.Tools)
+		}
+		if err != nil || !reflect.DeepEqual(browsed, want) {
+			t.Fatalf("catalogue %v %v, want %v", browsed, err, want)
+		}
+	}
+
+	wantCode(t, setAccess(h, "git", ptr(groups("ar:dev")), "beta"), "ok")
+	wantCode(t, get(agent, "git.alpha"), "ok")
+	wantCode(t, get(agent, "git.beta"), "not_found") // the admin role does not pass the rule
+	wantCode(t, get(agent, "wiki.alpha"), "not_found")
+	wantCode(t, get(agent, "other.alpha"), "not_found")
+	check(agent, map[string]int{"git": 1})
+	wantCode(t, setAccess(h, "git", ptr(groups("ar:ops")), "beta"), "ok")
+	wantCode(t, get(agent, "git.beta"), "ok")
+	check(agent, map[string]int{"git": 2})
+
+	// No section means no server: an empty list, and a missing one with a call token.
+	for _, sections := range [][]string{{}, nil} {
+		p := callToken(sections, "ar:ops", "nobody")
+		for _, ref := range []string{"git.alpha", "wiki.alpha", "other.alpha"} {
+			wantCode(t, get(p, ref), "not_found")
+		}
+		check(p, map[string]int{})
+	}
+	// An agent administers nothing.
+	_, err := app.ListAllServers(ctx, h.deps, agent)
+	wantCode(t, err, "forbidden")
+
+	// An older replica can switch an open server to personal credentials and keep the flag.
+	before := h.servers.rows["git"]
+	switched := before
+	switched.Auth = authPAT
+	h.servers.rows["git"] = switched
+	wantCode(t, get(agent, "git.alpha"), "not_found")
+	check(agent, map[string]int{})
+	h.servers.rows["git"] = before
+
+	// Disabling and closing take effect on the next call.
+	wantCode(t, app.SetStatus(ctx, h.deps, app.SetStatusCommand{Principal: admin, Slug: "git", Status: domain.StatusDisabled}), "ok")
+	wantCode(t, get(agent, "git.alpha"), "not_found")
+	check(agent, map[string]int{})
+	wantCode(t, app.SetStatus(ctx, h.deps, app.SetStatusCommand{Principal: admin, Slug: "git", Status: domain.StatusActive}), "ok")
+	wantCode(t, get(agent, "git.alpha"), "ok")
+	_, err = app.UpdateServer(ctx, h.deps, app.UpdateServerCommand{Principal: admin, Slug: "git", Fields: fields(
+		func(f *app.ServerFields) { f.OpenToEcosystem = ptr(false) })})
+	wantCode(t, err, "ok")
+	wantCode(t, get(agent, "git.alpha"), "not_found")
+	check(agent, map[string]int{})
+}

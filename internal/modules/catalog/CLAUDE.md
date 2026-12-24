@@ -13,6 +13,7 @@ Servers and the snapshots of their tools. Schema `catalog.*`.
 
 ## Rules that surprise
 
+- **An agent of the agents registry (call token) is judged by its token's scope and the server's ecosystem flag only**; a server's access and "open to all" never apply to it; tool rules do, with its `ar:` groups. It is always a member, and a server with personal credentials is closed to it even with the flag on.
 - **The stored secret is cleared when the place it would be sent to changes** (auth kind; the URL for `shared_secret`; token URL, revoke URL or client id for `oauth_user`). Otherwise an edit could redirect a secret to another host. The form saves the server first and the secret after it, so a secret entered in the same save is kept. `formModel.ts` in the web UI only mirrors the rule for its warning.
 - **Reserved header names** (transport, `proxy-`, `x-forwarded-`, MCP protocol and trace headers) are refused only when they are chosen. A server stored with one before it was reserved keeps loading and saving.
 - **Optimistic concurrency:** edits are written only at the version that was read, else 409 `server_conflict`. The secret is written only when it was changed, so an edit does not undo a concurrent `rotate-secrets-key`.
