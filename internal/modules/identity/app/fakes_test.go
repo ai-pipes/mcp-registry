@@ -447,6 +447,43 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time, aud
 	return true, nil
 }
 
+// CreateManagedAgent inserts unless the sub is taken, as CreateServiceAccount does.
+func (r fakeUsers) CreateManagedAgent(_ context.Context, in app.NewManagedAgent, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
+	for _, u := range r.s.users {
+		if u.OIDCSub == in.Sub {
+			return domain.User{}, false, nil
+		}
+	}
+	u := &domain.User{
+		ID: fmt.Sprintf("user-%d", r.s.nextID+1), OIDCSub: in.Sub, Name: in.Name, Groups: []string{},
+		Role: domain.RoleMember, CreatedAt: in.At, Kind: domain.KindService,
+		EcosystemManaged: true, EcosystemGroups: domain.CopyGroups(in.Groups),
+	}
+	if err := r.s.commit("users.createManagedAgent", auditOf(audit, *u)); err != nil {
+		return domain.User{}, false, err
+	}
+	r.s.nextID++
+	r.s.calls = append(r.s.calls, "users.createManagedAgent")
+	r.s.users = append(r.s.users, u)
+	return *u, true, nil
+}
+
+// SetEcosystemGroups writes an enabled service account only, as the store's where clause.
+func (r fakeUsers) SetEcosystemGroups(_ context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.Kind != domain.KindService || u.Disabled {
+		return nil, nil
+	}
+	if err := r.s.commit("users.setEcosystemGroups", audit); err != nil {
+		return nil, err
+	}
+	u.EcosystemManaged = true
+	u.EcosystemGroups = domain.CopyGroups(groups)
+	r.s.calls = append(r.s.calls, "users.setEcosystemGroups")
+	c := *u
+	return &c, nil
+}
+
 // CreateServiceAccount inserts unless the sub is taken (then false, nothing changed).
 func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
 	for _, u := range r.s.users {

@@ -164,6 +164,15 @@ type NewServiceAccount struct {
 	At      time.Time
 }
 
+// NewManagedAgent is the service account an agent's first call token creates. Groups carry the
+// ar: prefix and are sorted.
+type NewManagedAgent struct {
+	Sub    string
+	Name   string
+	Groups []string
+	At     time.Time
+}
+
 // AuditFor builds the audit records of a write from what the write stored (kernel.AuditFor: the
 // repository calls it inside the write's transaction, after the write, and appends what it returns
 // there with auditlog.Append; not called when nothing was stored).
@@ -196,6 +205,15 @@ type UserRepository interface {
 	// created at At). created is false, and nothing is written, when the sub is taken (by a person
 	// or by another service account); audit is called with the stored row only when it was created.
 	CreateServiceAccount(ctx context.Context, in NewServiceAccount, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
+	// CreateManagedAgent stores a service account the agents registry manages: as
+	// CreateServiceAccount with no owner and no groups of its own, EcosystemManaged and in.Groups
+	// as EcosystemGroups. created is false, and nothing is written or recorded, when the sub is
+	// taken.
+	CreateManagedAgent(ctx context.Context, in NewManagedAgent, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
+	// SetEcosystemGroups marks an enabled service account managed and replaces its
+	// EcosystemGroups; its own Groups stay. It returns the stored account, or nil, with nothing
+	// written or recorded, when id is not an enabled service account.
+	SetEcosystemGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error)
 	// SetGroups replaces the groups of a service account; found is false, and nothing is written,
 	// when id is not a service account (a person's groups come from the identity provider), the
 	// audit records included.

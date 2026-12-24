@@ -295,3 +295,20 @@ func TestKnownGroupsSkipsStoredEcosystemNames(t *testing.T) {
 		t.Fatalf("known = %v, want %v", got, want)
 	}
 }
+
+func TestKnownGroupsListsEcosystemGroups(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	ann := newUser(t, a, "ann") // g1, g2
+	on := newUser(t, a, "on")
+	off := newUser(t, a, "off")
+	unmanaged := newUser(t, a, "unmanaged")
+	sqlExec(t, pool, `update identity.users set kind = 'service', groups = '{}', ecosystem_managed = true, ecosystem_groups = '{ar:ops}' where id = $1`, on.ID)
+	sqlExec(t, pool, `update identity.users set kind = 'service', groups = '{}', ecosystem_managed = true, ecosystem_groups = '{ar:gone}', disabled = true where id = $1`, off.ID)
+	sqlExec(t, pool, `update identity.users set kind = 'service', groups = '{}', ecosystem_groups = '{ar:stray}' where id = $1`, unmanaged.ID)
+	sqlExec(t, pool, `update identity.users set groups = '{g1}' where id = $1`, ann.ID)
+	got := must(a.Groups.KnownGroups(ctx, 1000))
+	if want := []string{"ar:ops", "g1"}; !slices.Equal(got, want) {
+		t.Fatalf("known = %v, want %v", got, want)
+	}
+}

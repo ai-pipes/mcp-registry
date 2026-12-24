@@ -99,6 +99,14 @@ func (u users) CreateServiceAccount(context.Context, app.NewServiceAccount, app.
 	return domain.User{}, false, nil
 }
 
+func (u users) CreateManagedAgent(context.Context, app.NewManagedAgent, app.AuditFor[domain.User]) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
+
+func (u users) SetEcosystemGroups(context.Context, string, []string, []kernel.AuditEntry) (*domain.User, error) {
+	return nil, nil
+}
+
 type sessions map[string]*app.SessionRecord
 
 func (s sessions) Insert(context.Context, app.SessionRecord, []kernel.AuditEntry) error { return nil }

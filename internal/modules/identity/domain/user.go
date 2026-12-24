@@ -87,6 +87,13 @@ type User struct {
 	// LocalGroups are the names of the local groups the person is a member of, sorted; read with
 	// the row (identity.local_group_members), never stored through Groups.
 	LocalGroups []string
+	// EcosystemManaged is true for a service account the agents registry manages: one an agent's
+	// first call token created, or a svc-agent-<id> account such a token adopted.
+	EcosystemManaged bool
+	// EcosystemGroups are the ar: groups of that agent's latest token, sorted, never nil when read
+	// from the store; for display and the known-groups list only, a request takes them from its
+	// token.
+	EcosystemGroups []string
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.

@@ -211,14 +211,16 @@ func (r *pgGroupRepository) AddMember(ctx context.Context, name, userID string, 
 	return res, nil
 }
 
-// KnownGroups reads the local group names and the distinct groups of enabled users in one
-// statement; the reserved local: and ar: names among the latter are dropped by the domain's rule,
-// then the names are sorted by their bytes and cut to limit.
+// KnownGroups reads the local group names, the distinct groups of enabled users and the ar: groups
+// of enabled accounts the agents registry manages in one statement; the reserved local: and ar:
+// names among the users' own groups are dropped by the domain's rule, then the names are sorted by their bytes and cut to limit.
 func (r *pgGroupRepository) KnownGroups(ctx context.Context, limit int) ([]string, error) {
 	rows, err := r.pool.Query(ctx, `
     select name, true from identity.local_groups
     union
-    select distinct g, false from identity.users, unnest(groups) g where not disabled`)
+    select distinct g, false from identity.users, unnest(groups) g where not disabled
+    union
+    select distinct g, true from identity.users, unnest(ecosystem_groups) g where not disabled and ecosystem_managed`)
 	if err != nil {
 		return nil, err
 	}
@@ -227,11 +229,11 @@ func (r *pgGroupRepository) KnownGroups(ctx context.Context, limit int) ([]strin
 	out := []string{}
 	for rows.Next() {
 		var n string
-		var local bool
-		if err := rows.Scan(&n, &local); err != nil {
+		var reservedAllowed bool
+		if err := rows.Scan(&n, &reservedAllowed); err != nil {
 			return nil, err
 		}
-		if (!local && domain.IsReservedGroup(n)) || seen[n] {
+		if (!reservedAllowed && domain.IsReservedGroup(n)) || seen[n] {
 			continue
 		}
 		seen[n] = true
