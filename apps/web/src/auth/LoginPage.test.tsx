@@ -36,6 +36,19 @@ describe('LoginPage', () => {
     expect(screen.queryByText('mcp-registry login-link <sub>')).toBeNull();
   });
 
+  it('names Google when it is the provider', async () => {
+    server.use(
+      http.get('/api/auth/methods', () =>
+        HttpResponse.json({ oidc: true, links: true, google: true }),
+      ),
+    );
+    renderWithApp(<LoginPage returnTo="/tokens" />, { route: '/?loginError=not_allowed' });
+    const link = await screen.findByRole('link', { name: 'Sign in with Google' });
+    expect(screen.getByRole('alert').textContent).toContain('This Google account is not allowed');
+    expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2Ftokens');
+    expect(screen.queryByText(/single sign-on/)).toBeNull();
+  });
+
   it('shows the SSO button when the methods request fails', async () => {
     server.use(
       http.get('/api/auth/methods', () => HttpResponse.json({ code: 'internal' }, { status: 500 })),

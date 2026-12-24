@@ -235,6 +235,27 @@ func TestGroupClaimIsConfigurable(t *testing.T) {
 	}
 }
 
+// Google: no groups are read, UserInfo is not asked for them, and the claims its policy judges are.
+func TestAProviderWithoutGroups(t *testing.T) {
+	r := newRig(t, func(c *infra.OIDCConfig) { c.NoGroups, c.Scopes = true, "openid profile email" })
+	for _, tc := range []struct {
+		verified any
+		want     bool
+	}{{true, true}, {"true", true}, {false, false}, {"false", false}, {1, false}, {nil, false}} {
+		r.idp.SetClaims(oidctest.Claims{
+			Sub: "123", Name: "Anna", Email: "anna@company.com", Shape: oidctest.GroupsNone,
+			IDTokenExtra: map[string]any{"hd": "company.com", "email_verified": tc.verified},
+		})
+		c := r.login(t)
+		if c.EmailVerified != tc.want || c.HostedDomain != "company.com" || len(c.Groups) != 0 || c.Email == nil || *c.Email != "anna@company.com" {
+			t.Fatalf("email_verified %v: %+v", tc.verified, c)
+		}
+	}
+	if s := r.logs.String(); strings.Contains(s, "groups") {
+		t.Fatalf("logs: %s", s)
+	}
+}
+
 func TestNonStringGroupsAreNotGroups(t *testing.T) {
 	r := newRig(t, nil)
 	r.idp.SetClaims(oidctest.Claims{

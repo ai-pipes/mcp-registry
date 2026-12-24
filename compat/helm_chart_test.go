@@ -218,11 +218,12 @@ func securityProblems(src string) []string {
 
 // fileVariables are the variables whose value is a file of the mounted existingSecret, by its key.
 var fileVariables = map[string]string{ //nolint:gosec // G101: variable names and Secret key names, not credentials
-	"SECRETS_KEY_FILE":        "secrets-key",
-	"SECRETS_KEY_OLD_FILE":    "secrets-key-old",
-	"PGPASSWORD_FILE":         "pg-password",
-	"OIDC_CLIENT_SECRET_FILE": "oidc-client-secret",
-	"LICENSE_KEY_FILE":        "license-key",
+	"SECRETS_KEY_FILE":          "secrets-key",
+	"SECRETS_KEY_OLD_FILE":      "secrets-key-old",
+	"PGPASSWORD_FILE":           "pg-password",
+	"OIDC_CLIENT_SECRET_FILE":   "oidc-client-secret",
+	"GOOGLE_CLIENT_SECRET_FILE": "google-client-secret",
+	"LICENSE_KEY_FILE":          "license-key",
 	// The enterprise image's audit export (auditExport.*).
 	"AUDIT_CHAIN_KEY_FILE":             "audit-chain-key",
 	"AUDIT_CHAIN_KEY_PREVIOUS_FILE":    "audit-chain-key-previous",
@@ -233,7 +234,7 @@ var fileVariables = map[string]string{ //nolint:gosec // G101: variable names an
 
 // secretVariables never appear in the environment the chart builds, nor in the values' `env`.
 var secretVariables = []string{
-	"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "LICENSE_KEY",
+	"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET", "LICENSE_KEY",
 	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_PREVIOUS", "AUDIT_WEBHOOK_SECRET", "AUDIT_WEBHOOK_AUTHORIZATION",
 }
 

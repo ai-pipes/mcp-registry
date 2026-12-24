@@ -83,9 +83,15 @@ With a licence that includes `audit_export` the audit log is sealed in a keyed h
 - **Secrets.** `AUDIT_CHAIN_KEY`, `AUDIT_CHAIN_KEY_PREVIOUS`, `AUDIT_WEBHOOK_SECRET` and `AUDIT_WEBHOOK_AUTHORIZATION` (or their `_FILE` forms) are never stored, logged or written to an error; only a fingerprint of a chain key is stored. Records go out exactly as stored, except the stdout copy, which the logger re-encodes (keys sorted, `meta` compacted, secret-looking `meta` keys shown as `[Redacted]`); the audit log holds no credentials.
 - **Transport.** The webhook goes over `https` to any address, or over plain `http` only to a loopback, private, link-local or `100.64/10` address (a host name is allowed, its resolved address checked on every connection), since records and the authorization value travel in clear; syslog `tls://` verifies the receiver's certificate, and `tcp://` follows the plain-`http` rule. The webhook signs each batch (`X-Audit-Signature`, HMAC-SHA256 with `AUDIT_WEBHOOK_SECRET` over the timestamp and the body): check it and the timestamp's age in the receiver.
 
+### Sign-in with Google
+
+- Who may enter is decided by the gateway: any Google account may reach the callback, and only the admins and the lists of [Sign in with Google](CONFIGURATION.md#sign-in-with-google) get in.
+- A domain is checked against the hosted domain Google states, never against the ending of the address. An address in a list counts only when verified and hosted by Google (Gmail or a Workspace): on any other domain it would prove only that its holder once controlled the mailbox.
+- Accounts are never joined by address.
+
 ### Running without OIDC
 
-OIDC is optional. Without `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, people sign in with one-time links (`ll_...`, valid 15 minutes, used once, only the SHA-256 stored). This mode is meant for one person or a small trusted team; OIDC is recommended for a team. Know what it means:
+OIDC is optional. Without `OIDC_*` and `GOOGLE_*`, people sign in with one-time links (`ll_...`, valid 15 minutes, used once, only the SHA-256 stored). This mode is meant for one person or a small trusted team; OIDC is recommended for a team. Know what it means:
 
 - On the first start without OIDC the server creates the administrator `local-admin` and writes a sign-in link into the container log. After every start the log contains an administrator credential for up to 15 minutes, until `local-admin` has signed in for the first time. Anyone who can read the logs in that window, including a log collector, can become admin. Sign in promptly; each new start invalidates the previous link. Someone who works only through the CLI and `/mcp` and never signs in to the UI gets a new link logged on every start; signing in once stops it.
 - A sign-in link is as powerful as its owner's session. Whoever holds an unused link becomes that person. Hand links over only through a private channel and do not paste them into chats or tickets. A new link for the same person invalidates the earlier one.

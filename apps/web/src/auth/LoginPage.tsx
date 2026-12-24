@@ -20,7 +20,7 @@ function safeReturnTo(path: string): string {
 }
 
 /**
- * Shown instead of any page for a signed-out visitor. The only way in is the OIDC provider: the button
+ * Shown instead of any page for a signed-out visitor. The only way in is the provider (OIDC or Google): the button
  * is a plain link to `/api/auth/login`, which redirects there and brings the visitor back to
  * `returnTo`. A failed login comes back as `/?loginError=<code>` (a fixed set of codes).
  */
@@ -29,6 +29,7 @@ export function LoginPage({ returnTo }: { returnTo: string }) {
   const [params] = useSearchParams();
   // No answer (yet, or failed) is treated as SSO: the button is the safe default.
   const methods = useAuthMethods();
+  const google = methods.data?.google === true;
   const code = params.get('loginError');
   const href = `/api/auth/login?returnTo=${encodeURIComponent(safeReturnTo(returnTo))}`;
   return (
@@ -44,9 +45,11 @@ export function LoginPage({ returnTo }: { returnTo: string }) {
             <ErrorAlert
               title={strings.login.errorTitle}
               message={
-                Object.hasOwn(strings.login.errors, code)
-                  ? strings.login.errors[code]
-                  : strings.login.errors.unknown
+                google && code === 'not_allowed'
+                  ? strings.login.googleNotAllowed
+                  : Object.hasOwn(strings.login.errors, code)
+                    ? strings.login.errors[code]
+                    : strings.login.errors.unknown
               }
             />
           )}
@@ -63,9 +66,11 @@ export function LoginPage({ returnTo }: { returnTo: string }) {
             )
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">{strings.login.hint}</p>
+              <p className="text-sm text-muted-foreground">
+                {google ? strings.login.googleHint : strings.login.hint}
+              </p>
               <a href={href} className={buttonVariants()}>
-                {strings.login.submit}
+                {google ? strings.login.googleSubmit : strings.login.submit}
               </a>
             </>
           )}

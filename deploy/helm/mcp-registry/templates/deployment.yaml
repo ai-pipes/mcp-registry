@@ -19,6 +19,9 @@ template action dropped, so each action that shapes the checked values stays on 
 {{- if and .Values.metrics.enabled (ne .Values.service.type "ClusterIP") }}
 {{- fail "metrics.enabled needs service.type ClusterIP: /metrics has no authentication and must not be published" }}
 {{- end }}
+{{- if and .Values.google.enabled .Values.oidc.enabled }}
+{{- fail "google.enabled and oidc.enabled exclude each other: an identity provider is the only way to sign in" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -118,6 +121,22 @@ spec:
             - name: OIDC_CLIENT_SECRET_FILE
               value: /run/secrets/mcp-registry/oidc-client-secret
             {{- end }}
+            {{- if .Values.google.enabled }}
+            - name: GOOGLE_CLIENT_ID
+              value: {{ .Values.google.clientId | quote }}
+            - name: GOOGLE_CLIENT_SECRET_FILE
+              value: /run/secrets/mcp-registry/google-client-secret
+            - name: GOOGLE_ADMIN_EMAILS
+              value: {{ join "," .Values.google.adminEmails | quote }}
+            {{- with .Values.google.allowedDomains }}
+            - name: GOOGLE_ALLOWED_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.google.allowedEmails }}
+            - name: GOOGLE_ALLOWED_EMAILS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.license.enabled }}
             - name: LICENSE_KEY_FILE
               value: /run/secrets/mcp-registry/license-key
@@ -205,6 +224,10 @@ spec:
               {{- if .Values.oidc.enabled }}
               - key: oidc-client-secret
                 path: oidc-client-secret
+              {{- end }}
+              {{- if .Values.google.enabled }}
+              - key: google-client-secret
+                path: google-client-secret
               {{- end }}
               {{- if .Values.license.enabled }}
               - key: license-key

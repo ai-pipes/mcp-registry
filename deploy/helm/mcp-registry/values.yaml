@@ -34,13 +34,14 @@ database:
 #   secrets-key-old     only with secretsKeyOld
 #   pg-password         the database password
 #   oidc-client-secret  only with oidc.enabled
+#   google-client-secret  only with google.enabled
 #   license-key         only with license.enabled
 #   audit-chain-key, audit-chain-key-previous, audit-webhook-secret,
 #   audit-webhook-authorization, audit-syslog-ca
 #                       only with the matching auditExport.* switch
 # It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
-# SECRETS_KEY_FILE, SECRETS_KEY_OLD_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE
-# and the AUDIT_*_FILE variables. The files are read at the start: after a change of the Secret alone
+# SECRETS_KEY_FILE, SECRETS_KEY_OLD_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, GOOGLE_CLIENT_SECRET_FILE,
+# LICENSE_KEY_FILE and the AUDIT_*_FILE variables. The files are read at the start: after a change of the Secret alone
 # run `kubectl rollout restart`. Required.
 existingSecret: ''
 
@@ -54,6 +55,17 @@ oidc:
   enabled: false
   issuer: ''
   clientId: ''
+
+# Sign-in with Google instead (never together with oidc): GOOGLE_CLIENT_ID and who may sign in; the
+# client secret is the existingSecret's key google-client-secret (CONFIGURATION.md, "Sign in with Google").
+google:
+  enabled: false
+  clientId: ''
+  # Required with enabled: the addresses of the admins.
+  adminEmails: []
+  # Google Workspace domains, and further people by address.
+  allowedDomains: []
+  allowedEmails: []
 
 # The licence key of the enterprise image (edition: ee): the existingSecret's key license-key, read
 # through LICENSE_KEY_FILE. The core image ignores it, and this switch alone does not change the image.

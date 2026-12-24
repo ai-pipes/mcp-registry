@@ -299,6 +299,10 @@ lint() {
   refused "['\"]AUDIT_SYSLOG_CA_FILE['\"]" -f "$SMOKE_VALUES" --set env.AUDIT_SYSLOG_CA_FILE=/x
   refused "['\"]PUBLIC_URL['\"]" -f "$SMOKE_VALUES" --set env.PUBLIC_URL=http://other
   refused oidc -f "$SMOKE_VALUES" --set oidc.enabled=true
+  refused google -f "$SMOKE_VALUES" --set google.enabled=true
+  refused "['\"]GOOGLE_CLIENT_SECRET['\"]" -f "$SMOKE_VALUES" --set env.GOOGLE_CLIENT_SECRET=x
+  refused 'google.enabled and oidc.enabled' -f "$SMOKE_VALUES" --set google.enabled=true --set google.clientId=c \
+    --set 'google.adminEmails[0]=a@example.com' --set oidc.enabled=true --set oidc.issuer=https://id.example.com --set oidc.clientId=mcp
   refused "['\"]SECRETS_KEY_OLD_FILE['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY_OLD_FILE=/x
   refused "['\"]CLUSTER_MODE['\"]" -f "$SMOKE_VALUES" --set env.CLUSTER_MODE=on
   refused "['\"]EXPECT_EDITION['\"]" -f "$SMOKE_VALUES" --set env.EXPECT_EDITION=core
@@ -322,7 +326,13 @@ lint() {
   for k in audit-chain-key audit-chain-key-previous audit-webhook-secret audit-webhook-authorization audit-syslog-ca; do
     grep -qE "^ +- key: ${k}$" <<<"$rendered" || fail "the auditExport switches do not mount the Secret's key ${k}"
   done
+  rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set google.enabled=true --set google.clientId=c \
+    --set 'google.adminEmails={a@example.com,b@example.com}' --set 'google.allowedDomains[0]=example.com')"
+  grep -qE '^ +- name: GOOGLE_CLIENT_SECRET_FILE$' <<<"$rendered" || fail "the rendered chart does not set GOOGLE_CLIENT_SECRET_FILE"
+  grep -qE '^ +- key: google-client-secret$' <<<"$rendered" || fail "google.enabled does not mount the Secret's key google-client-secret"
+  grep -q '"a@example.com,b@example.com"' <<<"$rendered" || fail "the rendered chart does not join google.adminEmails"
   rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES")"
+  grep -q 'GOOGLE_\|google-' <<<"$rendered" && fail "the chart sets a Google variable without google.enabled"
   grep -q 'LICENSE_KEY_FILE\|license-key' <<<"$rendered" && fail "the chart sets LICENSE_KEY_FILE without license.enabled"
   grep -q 'AUDIT_\|audit-' <<<"$rendered" && fail "the chart sets an audit export variable without its auditExport switch"
   echo "lint: ok; schema refusals: ok; secrets only as files"

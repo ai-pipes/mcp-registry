@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- **Sign in with Google**, for teams without an identity provider: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (or `_FILE`), `GOOGLE_ADMIN_EMAILS`, and who else may enter by Google Workspace domain (`GOOGLE_ALLOWED_DOMAINS`) or address (`GOOGLE_ALLOWED_EMAILS`). Access goes through local groups, since Google sends none. It takes the place of `OIDC_*`: with both the server does not start. In the chart: `google.*`. See CONFIGURATION.md, "Sign in with Google".
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

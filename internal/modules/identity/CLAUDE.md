@@ -14,6 +14,7 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 ## Sign-in
 
 - OIDC is optional, configured all or nothing. Discovery is lazy: the server starts and `/mcp` works while the provider is down.
+- **An identity provider is the only source of people** (owner decision, 2026-12-23): `OIDC_*` and `GOOGLE_*` together stop the start. Google is the same adapter without groups; `domain.GoogleClaims` turns its policy into the login or admin group, so everything after it is one path. Accounts are never joined by email.
 - Role and groups are refreshed at every OIDC sign-in. A link sign-in uses what is stored.
 - A person refused by the group policy is **suspended**: tokens and sessions stop working but nothing is revoked, and the next successful sign-in lifts it. A suspended admin is not an active admin, so sync borrows nothing from them.
 - Disabling a person is one transaction: sessions, links, tokens and OAuth grants end and `identity.user_disabled` is emitted (connections deletes their credentials). Enabling restores nothing.

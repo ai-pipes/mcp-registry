@@ -25,6 +25,8 @@ import (
 type Options struct {
 	// OIDCConfigured says whether OIDC_* is set; without it people sign in with a one-time link.
 	OIDCConfigured bool
+	// Google says that the provider is Google, for the text of the sign-in button.
+	Google bool
 	// Logger receives the unexpected error of the login callback; nil is slog's default.
 	Logger *slog.Logger
 }
