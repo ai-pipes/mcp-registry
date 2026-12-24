@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -156,6 +157,8 @@ func TestApplyGroupPatchRefusals(t *testing.T) {
 		{"members that are not a list", `[{"op":"add","path":"members","value":"u3"}]`, ScimTypeInvalidValue},
 		{"a local: displayName", `[{"op":"replace","path":"displayName","value":"local:admins"}]`, ScimTypeInvalidValue},
 		{"a local: externalId", `[{"op":"replace","path":"externalId","value":" LOCAL:admins"}]`, ScimTypeInvalidValue},
+		{"an ar: displayName", `[{"op":"replace","path":"displayName","value":"ar:ops"}]`, ScimTypeInvalidValue},
+		{"an ar: externalId", `[{"op":"replace","path":"externalId","value":" AR:ops"}]`, ScimTypeInvalidValue},
 		{"remove displayName", `[{"op":"remove","path":"displayName"}]`, ScimTypeInvalidValue},
 		{"an empty displayName", `[{"op":"replace","path":"displayName","value":""}]`, ScimTypeInvalidValue},
 		{"displayName is not a string", `[{"op":"replace","path":"displayName","value":true}]`, ScimTypeInvalidValue},
@@ -198,5 +201,19 @@ func TestGroupNameOfFollowsTheSource(t *testing.T) {
 	}
 	if n := GroupNameOf(GroupResource{DisplayName: "Engineering"}, GroupNameExternalID); n != "Engineering" {
 		t.Fatalf("externalId source without an externalId: %q", n)
+	}
+}
+
+func TestCheckGroupRefusesTheAgentsRegistrysPrefix(t *testing.T) {
+	for _, g := range []GroupResource{{DisplayName: "ar:ops"}, {DisplayName: "Ops", ExternalID: " Ar:ops"}} {
+		var e Error
+		err := CheckGroup(g)
+		if !errors.As(err, &e) || e.Status != 400 || e.ScimType != ScimTypeInvalidValue ||
+			e.Detail != "a group name may not start with ar: (groups of the agents registry)" {
+			t.Errorf("%+v: %v", g, err)
+		}
+	}
+	if err := CheckGroup(GroupResource{DisplayName: "arch", ExternalID: "arn:x"}); err != nil {
+		t.Errorf("a name that only begins with ar: %v", err)
 	}
 }

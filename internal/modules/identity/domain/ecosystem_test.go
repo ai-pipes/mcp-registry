@@ -39,9 +39,10 @@ func TestEcosystemNamesNeverComeFromOutside(t *testing.T) {
 	}
 }
 
-func TestDirectoryRefusesEcosystemGroups(t *testing.T) {
-	_, err := domain.DirectoryGroupNames([]string{"ar:ops"})
-	if err == nil || err.Message != "groups: ar: groups come from the agents registry, not from the directory" {
-		t.Fatalf("err = %v", err)
+// A stored ar: group of the directory must not fail the change it travels with.
+func TestDirectoryDropsEcosystemGroups(t *testing.T) {
+	got, err := domain.DirectoryGroupNames([]string{"ar:ops", "dev", " AR:x", "ci"})
+	if err != nil || !slices.Equal(got, []string{"dev", "ci"}) {
+		t.Fatalf("%v %v", got, err)
 	}
 }

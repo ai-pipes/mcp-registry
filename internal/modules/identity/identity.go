@@ -476,7 +476,7 @@ func (s *Service) UpdateDirectoryProfile(ctx context.Context, userID, name strin
 
 // ApplyDirectoryGroups replaces the groups of linked people in one transaction, the role and
 // access following the group policy; the whole batch is refused (CodeLastAdmin) when it would leave
-// no active admin.
+// no active admin. A group name with the reserved ar: prefix is left out, refusing nothing.
 func (s *Service) ApplyDirectoryGroups(ctx context.Context, batch []DirectoryGroups) error {
 	return app.ApplyDirectoryGroups(ctx, s.d, batch)
 }

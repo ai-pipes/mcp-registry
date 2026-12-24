@@ -501,3 +501,20 @@ func TestAMemberOfANamelessGroupIsRefused(t *testing.T) {
 		t.Fatal("identity was asked")
 	}
 }
+
+// A Group named ar:... stored before the prefix was reserved gives its members nothing, and never
+// stands in the way of a removal from another group.
+func TestAStoredEcosystemGroupDoesNotBlockARemoval(t *testing.T) {
+	s := newGroupsSetup()
+	ann, bob := s.member(t, "ann"), s.member(t, "bob")
+	admins := s.mustCreateGroup(t, domain.GroupResource{DisplayName: adminGroup, Members: []string{ann, bob}})
+	old := "6a000000-0000-4000-8000-999999999999"
+	s.groups.rows[old] = &GroupRecord{ID: old, Resource: domain.GroupResource{DisplayName: "ar:ops", Members: []string{ann}}}
+	s.mustPatchGroup(t, admins.ID, []domain.PatchOp{memberOp("remove", ann)})
+	if got := s.groupsOf(ann); !reflect.DeepEqual(got, []string{}) {
+		t.Fatalf("ann groups %#v", got)
+	}
+	if got := s.groupsOf(bob); !reflect.DeepEqual(got, []string{adminGroup}) {
+		t.Fatalf("bob groups %v", got)
+	}
+}

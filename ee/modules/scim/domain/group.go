@@ -14,8 +14,12 @@ const (
 	GroupNameExternalID  = "externalId"
 )
 
-// localPrefix marks the gateway's own groups (identity's local groups): never a directory's.
-const localPrefix = "local:"
+// The group name prefixes identity reserves, never a directory's: localPrefix marks the gateway's
+// own groups (identity's local groups), ecosystemPrefix the groups of the agents registry.
+const (
+	localPrefix     = "local:"
+	ecosystemPrefix = "ar:"
+)
 
 // GroupResource is the SCIM Group as this module keeps it: its names and its members' user ids
 // (the SCIM ids of Users), in the order they were added.
@@ -45,8 +49,7 @@ func NewGroup(attrs map[string]any) (GroupResource, error) {
 // remove takes the users given, every member without a value, or the one Entra ID's
 // `members[value eq "<id>"]` path names). Members are Users: a member of type Group is a 400
 // invalidValue (no nested groups). Other attributes are ignored. A removed or empty displayName
-// and a displayName or externalId starting with local: (the gateway's own groups) are a 400
-// invalidValue.
+// and a result CheckGroup refuses are a 400 invalidValue.
 func ApplyGroupPatch(g GroupResource, ops []PatchOp) (GroupResource, MemberChange, error) {
 	targets, err := targetsOf(ops, groupURN)
 	if err != nil {
@@ -149,13 +152,17 @@ func (g *GroupResource) remove(ids ...string) {
 }
 
 // CheckGroup refuses a Group without a displayName, whose displayName or externalId starts with
-// local: (the gateway's own groups) or is over MaxGroupChars characters, each a 400 invalidValue.
+// local: (the gateway's own groups) or ar: (groups of the agents registry) or is over MaxGroupChars
+// characters, each a 400 invalidValue.
 func CheckGroup(g GroupResource) error {
 	if strings.TrimSpace(g.DisplayName) == "" {
 		return badRequest(ScimTypeInvalidValue, "displayName is required")
 	}
-	if isLocal(g.DisplayName) || isLocal(g.ExternalID) {
+	if hasPrefix(g.DisplayName, localPrefix) || hasPrefix(g.ExternalID, localPrefix) {
 		return badRequest(ScimTypeInvalidValue, "a group name may not start with local: (the gateway's own groups)")
+	}
+	if hasPrefix(g.DisplayName, ecosystemPrefix) || hasPrefix(g.ExternalID, ecosystemPrefix) {
+		return badRequest(ScimTypeInvalidValue, "a group name may not start with ar: (groups of the agents registry)")
 	}
 	if err := tooLong("displayName", g.DisplayName, MaxGroupChars); err != nil {
 		return err
@@ -192,8 +199,9 @@ func GroupNameOf(g GroupResource, source string) string {
 	return g.DisplayName
 }
 
-func isLocal(name string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), localPrefix)
+// hasPrefix judges a reserved prefix without case, after trimming.
+func hasPrefix(name, prefix string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), prefix)
 }
 
 // missing lists the ids of a that b does not hold, in a's order.
