@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -31,6 +32,9 @@ type Options struct {
 	// statement_timeout (whole milliseconds, at least 1): Postgres cancels a statement that runs
 	// longer. Zero means no limit.
 	StatementTimeout time.Duration
+	// Tracer is told of every query, and of every wait for a connection when it is also a
+	// pgxpool.AcquireTracer; nil traces nothing.
+	Tracer pgx.QueryTracer
 }
 
 // connectError replaces the driver's error: pgx messages can quote the connection string, so
@@ -85,6 +89,7 @@ func Open(ctx context.Context, databaseURL string, password *string, opts Option
 	if err != nil {
 		return nil, &connectError{"invalid database configuration (" + kernel.ErrorLabel(err) + ")"}
 	}
+	cfg.ConnConfig.Tracer = opts.Tracer
 	if password != nil {
 		cfg.ConnConfig.Password = *password
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -67,11 +68,29 @@ func Run(ctx context.Context, o Options) int {
 		logger.Warn(msgKeyOldSet)
 	}
 
-	openCtx, cancelOpen := context.WithTimeout(ctx, connectTimeout)
-	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), db.Options{
+	// Without an endpoint there is no provider, and pgx gets no tracer at all. The provider is
+	// shut down by the last closer: before the modules are assembled nothing opens a span.
+	dbOptions := db.Options{
 		MaxConns:         cfg.DBPoolMax,
 		StatementTimeout: time.Duration(cfg.DBStatementTimeoutMS) * time.Millisecond,
-	})
+	}
+	tracer := kernel.NoTracer
+	var provider *tracing.Provider
+	if cfg.Tracing.Endpoint != "" {
+		var err error
+		provider, err = tracing.New(tracingOptions(cfg.Tracing, o.Version, holder, logger))
+		if err != nil {
+			// The text is fixed and never quotes the endpoint.
+			logging.Fatal(logger, err.Error())
+			return 1
+		}
+		tracer = provider.Tracer()
+		dbOptions.Tracer = tracing.PgxTracer(tracer)
+		logger.Info("tracing enabled", "endpointHost", endpointHost(cfg.Tracing.Endpoint), "sampler", cfg.Tracing.Sampler)
+	}
+
+	openCtx, cancelOpen := context.WithTimeout(ctx, connectTimeout)
+	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), dbOptions)
 	cancelOpen()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -100,6 +119,7 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	}
+	rt.Tracer = tracer
 	// The gateway's calls in flight are cancelled when the shutdown begins (and write their
 	// transport_error row before the pool closes).
 	callsCtx, cancelCalls := context.WithCancel(context.Background())
@@ -117,6 +137,13 @@ func Run(ctx context.Context, o Options) int {
 		logging.Fatal(logger, err.Error())
 		pool.Close()
 		return 1
+	}
+	if provider != nil {
+		// The last closer, so that the spans of the calls that ended during the stop are exported.
+		// The shutdown's limit may have run out, and Shutdown bounds itself.
+		asm.closers = append(asm.closers, func(ctx context.Context) error {
+			return provider.Shutdown(context.WithoutCancel(ctx))
+		})
 	}
 	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, on this process's
 	// first lead, FirstStart. Every replica serves, delivers the outbox and prepares.
