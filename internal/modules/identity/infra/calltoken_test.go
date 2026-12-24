@@ -221,6 +221,7 @@ func TestCallTokenVerifierRefuses(t *testing.T) {
 		"unknown kid":                header("kid", "nope"),
 		"header not base64":          "!!!.e30.AA",
 		"header not JSON":            "AAAA.e30.AA",
+		"critical header":            header("crit", []string{"exp"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := newVerifier(s.URL, &ctClock{t: ctStart}).Verify(context.Background(), raw)
@@ -282,10 +283,14 @@ func TestCallTokenVerifierThrottlesUnknownKids(t *testing.T) {
 		h := ctHeader(a)
 		h["kid"] = "unknown-" + strconv.Itoa(i)
 		_, err := v.Verify(context.Background(), signParts(a, h, ctClaims(ctStart)))
-		wantRefusal(t, err, app.ErrCallTokenInvalid)
+		want := app.ErrCallTokenUnavailable // throttled: no fetch, so no verdict on the token
+		if i == 0 {
+			want = app.ErrCallTokenInvalid // fetched, and the kid is not there
+		}
+		wantRefusal(t, err, want)
 	}
-	if n := s.count(); n > 1 {
-		t.Errorf("JWKS requests = %d, want at most 1", n)
+	if n := s.count(); n != 1 {
+		t.Errorf("JWKS requests = %d, want 1", n)
 	}
 	clock.Advance(11 * time.Second)
 	s.set(http.StatusOK, jwksOf(a, x))
@@ -303,7 +308,7 @@ func TestCallTokenVerifierThrottlesByTheExactKidMember(t *testing.T) {
 		h := ctHeader(a)
 		h["kid"], h["kiD"] = "unknown-"+strconv.Itoa(i), "a"
 		_, err := v.Verify(context.Background(), signParts(a, h, ctClaims(ctStart)))
-		wantRefusal(t, err, app.ErrCallTokenInvalid)
+		wantRefusal(t, err, app.ErrCallTokenUnavailable)
 	}
 	if n := s.count(); n > 1 {
 		t.Errorf("JWKS requests = %d, want 1", n)
@@ -398,12 +403,161 @@ func TestCallTokenVerifierReportsAnUnreachableKeySet(t *testing.T) {
 		cancel()
 		wantRefusal(t, verify(ctx, newVerifier(s.URL, &ctClock{t: ctStart})), app.ErrCallTokenUnavailable)
 	})
-	t.Run("too large is not an outage", func(t *testing.T) {
-		s := newJWKSServer(t, k)
-		s.set(http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...))
-		err := verify(context.Background(), newVerifier(s.URL, &ctClock{t: ctStart}))
-		wantRefusal(t, err, app.ErrCallTokenInvalid)
-	})
+	for name, answer := range map[string]struct {
+		status int
+		body   []byte
+	}{
+		"404":            {http.StatusNotFound, jwksOf(k)},
+		"204":            {http.StatusNoContent, nil},
+		"over 1 MiB":     {http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...)},
+		"not JSON":       {http.StatusOK, []byte("<html>")},
+		"no keys":        {http.StatusOK, jwksOf()},
+		"no usable keys": {http.StatusOK, []byte(`{"keys":[{"kty":"RSA","kid":"a","n":"AQAB","e":"AQAB"}]}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newJWKSServer(t, k)
+			s.set(answer.status, answer.body)
+			wantRefusal(t, verify(context.Background(), newVerifier(s.URL, &ctClock{t: ctStart})), app.ErrCallTokenUnavailable)
+		})
+	}
+}
+
+func TestCallTokenVerifierSkipsKeysItCannotUse(t *testing.T) {
+	k := newCTKey(t, "a")
+	var set struct {
+		Keys []any `json:"keys"`
+	}
+	if err := json.Unmarshal(jwksOf(k), &set); err != nil {
+		t.Fatal(err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(k.public())
+	set.Keys = append([]any{
+		"junk",
+		map[string]any{"kty": "RSA", "kid": "a", "n": "AQAB", "e": "AQAB"},
+		map[string]any{"kty": "OKP", "crv": "X25519", "kid": "a", "x": x},
+		map[string]any{"kty": "OKP", "crv": "Ed25519", "kid": "a", "x": "AAAA"},
+		map[string]any{"kty": "OKP", "crv": "Ed25519", "kid": "a", "x": "!"},
+		map[string]any{"kty": "OKP", "crv": "Ed25519", "kid": 7, "x": x},
+	}, set.Keys...)
+	body, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newJWKSServer(t)
+	s.set(http.StatusOK, body)
+	wantAccepted(t, newVerifier(s.URL, &ctClock{t: ctStart}), ctToken(k))
+}
+
+// Every key of the fetched set is cached, used or not, and a kid never changes its key (it is the
+// key's thumbprint): a forged signature under it causes no fetch, inside or outside the window.
+func TestCallTokenVerifierForgedKnownKidDoesNotRefetch(t *testing.T) {
+	a, b := newCTKey(t, "a"), newCTKey(t, "b")
+	s := newJWKSServer(t, a, b)
+	clock := &ctClock{t: ctStart}
+	v := newVerifier(s.URL, clock)
+	wantAccepted(t, v, ctToken(a))
+	for _, kid := range []string{"a", "b"} {
+		for range 25 {
+			_, err := v.Verify(context.Background(), ctToken(newCTKey(t, kid)))
+			wantRefusal(t, err, app.ErrCallTokenInvalid)
+		}
+		clock.Advance(11 * time.Second)
+	}
+	wantAccepted(t, v, ctToken(b))
+	if n := s.count(); n != 1 {
+		t.Errorf("JWKS requests = %d, want 1", n)
+	}
+}
+
+func TestCallTokenVerifierDoesNotJudgeAThrottledUnknownKid(t *testing.T) {
+	a, b := newCTKey(t, "a"), newCTKey(t, "b")
+	s := newJWKSServer(t, a)
+	v := newVerifier(s.URL, &ctClock{t: ctStart})
+	wantAccepted(t, v, ctToken(a))
+	s.set(http.StatusOK, jwksOf(a, b))
+	_, err := v.Verify(context.Background(), ctToken(b))
+	wantRefusal(t, err, app.ErrCallTokenUnavailable)
+	if n := s.count(); n != 1 {
+		t.Errorf("JWKS requests = %d, want 1", n)
+	}
+}
+
+func TestCallTokenVerifierRefreshesAnOldKeySet(t *testing.T) {
+	a, b := newCTKey(t, "a"), newCTKey(t, "b")
+	s := newJWKSServer(t, a)
+	clock := &ctClock{t: ctStart}
+	v := newVerifier(s.URL, clock)
+	wantAccepted(t, v, ctToken(a))
+	s.set(http.StatusOK, jwksOf(b))
+	clock.Advance(10 * time.Minute)
+	wantAccepted(t, v, ctToken(a))
+	if n := s.count(); n != 1 {
+		t.Fatalf("JWKS requests at 10 min = %d, want 1", n)
+	}
+	clock.Advance(time.Second)
+	_, err := v.Verify(context.Background(), ctToken(a))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+	wantAccepted(t, v, ctToken(b))
+	if n := s.count(); n != 2 {
+		t.Errorf("JWKS requests = %d, want 2", n)
+	}
+}
+
+func TestCallTokenVerifierKeepsTheOldKeySetWhileARefreshFails(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	clock := &ctClock{t: ctStart}
+	v := newVerifier(s.URL, clock)
+	wantAccepted(t, v, ctToken(a))
+	s.set(http.StatusServiceUnavailable, nil)
+	clock.Advance(11 * time.Minute)
+	wantAccepted(t, v, ctToken(a)) // the refresh fails
+	wantAccepted(t, v, ctToken(a)) // the next one is throttled
+	_, err := v.Verify(context.Background(), ctToken(newCTKey(t, "a")))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+	_, err = v.Verify(context.Background(), ctToken(newCTKey(t, "b")))
+	wantRefusal(t, err, app.ErrCallTokenUnavailable)
+	if n := s.count(); n != 2 {
+		t.Errorf("JWKS requests = %d, want 2", n)
+	}
+	// The issuer recovers: the next window replaces the set.
+	s.set(http.StatusOK, jwksOf(newCTKey(t, "c")))
+	clock.Advance(11 * time.Second)
+	_, err = v.Verify(context.Background(), ctToken(a))
+	wantRefusal(t, err, app.ErrCallTokenInvalid)
+}
+
+// A hanging issuer holds only the caller that started the refresh: once it has failed, the others
+// are served from the old set.
+func TestCallTokenHungRefresh(t *testing.T) {
+	a := newCTKey(t, "a")
+	s := newJWKSServer(t, a)
+	clock := &ctClock{t: ctStart}
+	v := newVerifier(s.URL, clock)
+	wantAccepted(t, v, ctToken(a))
+	s.set(http.StatusServiceUnavailable, nil)
+	clock.Advance(11 * time.Minute)
+	wantAccepted(t, v, ctToken(a))
+	s.mu.Lock()
+	s.delay = 500 * time.Millisecond
+	s.mu.Unlock()
+	clock.Advance(11 * time.Second)
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		wantAccepted(t, v, ctToken(a))
+	}()
+	for deadline := time.Now().Add(5 * time.Second); s.count() < 3; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no refresh was started")
+		}
+	}
+	begin := time.Now()
+	wantAccepted(t, v, ctToken(a))
+	if d := time.Since(begin); d > 250*time.Millisecond {
+		t.Errorf("waited %v for a refresh that was not needed", d)
+	}
+	<-started
 }
 
 func TestCallTokenVerifierFollowsNoRedirect(t *testing.T) {
@@ -412,7 +566,7 @@ func TestCallTokenVerifierFollowsNoRedirect(t *testing.T) {
 	s := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusFound))
 	t.Cleanup(s.Close)
 	_, err := newVerifier(s.URL, &ctClock{t: ctStart}).Verify(context.Background(), ctToken(k))
-	wantRefusal(t, err, app.ErrCallTokenInvalid)
+	wantRefusal(t, err, app.ErrCallTokenUnavailable)
 	if n := target.count(); n != 0 {
 		t.Errorf("requests to the redirect target = %d", n)
 	}
