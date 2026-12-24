@@ -382,3 +382,18 @@ func TestAClassicUpstreamsResultTypeIsProjected(t *testing.T) {
 		})
 	}
 }
+
+// A tool closed to the person between two rounds is not_found on the retry, however good its state.
+func TestARetryOfAToolNoLongerUsableIsNotFound(t *testing.T) {
+	h, _ := inputHarness()
+	h.up.steps = []upstreamStep{modernStep(elicit)}
+	first, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{}`)})
+	if err != nil || first.InputRequired == nil {
+		t.Fatal(first, err)
+	}
+	delete(h.cat.tools, "gitea.create_issue")
+	second, err := h.round(app.CallToolCommand{Arguments: json.RawMessage(`{}`), InputResponses: json.RawMessage(`{}`), RequestState: first.InputRequired.RequestState})
+	if err != nil || second.InputRequired != nil || len(h.up.calls) != 1 || h.log.entries[1].Outcome != domain.OutcomeDeniedNotFound {
+		t.Fatalf("retry %+v %v, %d upstream calls, rows %+v", second, err, len(h.up.calls), h.log.entries)
+	}
+}

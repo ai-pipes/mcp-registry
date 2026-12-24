@@ -103,10 +103,16 @@ func TestEveryConnectionsRouteOfTheComposedServerIsGuarded(t *testing.T) {
 			return e.do(r.Method, path, `{}`, "198.51.100.1", mod)
 		}
 		if r.Path == "/api/connections/callback" {
-			// Reachable without a session, and answers with a redirect to the UI, never JSON.
+			// Reachable without a session, and answers with the page that opens it once more, then with
+			// a redirect to the UI, never JSON.
 			got := do(nil)
+			if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `url=/api/connections/callback?resumed=1"`) {
+				t.Errorf("callback without a session: %d %s", got.Code, got.Body)
+			}
+			path += "?resumed=1"
+			got = do(nil)
 			if got.Code != http.StatusFound || got.Header().Get("Location") != "/connections?error=unauthenticated" {
-				t.Errorf("callback without a session: %d %q", got.Code, got.Header().Get("Location"))
+				t.Errorf("second callback without a session: %d %q", got.Code, got.Header().Get("Location"))
 			}
 			// The platform's middleware is in front of it: security headers and a request id.
 			if got.Header().Get("Content-Security-Policy") == "" || got.Header().Get("X-Request-Id") == "" {

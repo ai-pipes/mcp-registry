@@ -186,7 +186,8 @@ export type KindCounts = z.infer<typeof KindCounts>;
 
 /**
  * A folder as the caller sees it; `review` is the effective mode. `policy` (the effective one) and
- * `ownPolicy` (whether the folder has its own) are given to admins only.
+ * `ownPolicy` (whether the folder has its own) are given to admins only. `audience` is whether
+ * everyone sees the folder or not, without saying who; it is given to those who may publish there.
  */
 export const FolderView = z.object({
   slug: z.string(),
@@ -199,6 +200,7 @@ export const FolderView = z.object({
   counts: z.object({ skill: KindCounts, subagent: KindCounts }),
   policy: FolderPolicy.optional(),
   ownPolicy: z.boolean().optional(),
+  audience: z.enum(['everyone', 'restricted']).optional(),
 });
 export type FolderView = z.infer<typeof FolderView>;
 
@@ -231,6 +233,69 @@ export const Baseline = z.object({
   mode: BaselineMode,
 });
 export type Baseline = z.infer<typeof Baseline>;
+
+const PersonRef = z.object({ id: z.string(), name: z.string() });
+
+/** Why an access lets somebody in; `group` comes with the kind `group` only. */
+export const AccessReason = z.object({
+  kind: z.enum(['admin', 'everyone', 'named', 'group']),
+  group: z.string().optional(),
+});
+export type AccessReason = z.infer<typeof AccessReason>;
+
+/**
+ * Whom of a baseline's access the skill's folder leaves out: `everyone` when the baseline is for all
+ * and the folder is not, the groups that do not open the folder by themselves, the people named who
+ * do not see it.
+ */
+export const Unreached = z.object({
+  everyone: z.boolean(),
+  groups: z.array(z.string()),
+  people: z.array(PersonRef),
+});
+export type Unreached = z.infer<typeof Unreached>;
+
+/**
+ * Whether one person or service account sees the artifact now. `denied` is null when they do;
+ * `reasons` is why the folder is visible to them (a disabled person may have reasons and see
+ * nothing). `managed`: only the identity provider's groups count for them. Their own choices
+ * (subscriptions, hidden skills) are not told.
+ */
+export const PersonAccess = PersonRef.extend({
+  kind: z.enum(['person', 'service']),
+  managed: z.boolean(),
+  lastLoginAt: z.string().nullable(),
+  sees: z.boolean(),
+  denied: z.enum(['disabled', 'suspended', 'folder', 'unpublished']).nullable(),
+  reasons: z.array(AccessReason),
+  baseline: z
+    .object({ mode: BaselineMode, reasons: z.array(AccessReason), gets: z.boolean() })
+    .nullable(),
+});
+export type PersonAccess = z.infer<typeof PersonAccess>;
+
+/**
+ * `GET /api/artifacts/{kind}/{slug}/access?folder=&user=` (admins, signed-in session): who may see an
+ * artifact and why. `folder` answers as if it were in that folder; `person` comes with `user`.
+ * `people` names the people the policy and the baseline list.
+ */
+export const ArtifactAccess = z.object({
+  status: ArtifactStatus,
+  published: z.boolean(),
+  folder: FolderRef.extend({
+    status: ArtifactStatus,
+    policy: FolderPolicy,
+    ownPolicy: z.boolean(),
+  }),
+  baseline: z.object({ mode: BaselineMode, access: AccessInput, unreached: Unreached }).nullable(),
+  people: z.array(PersonRef),
+  person: PersonAccess.optional(),
+});
+export type ArtifactAccess = z.infer<typeof ArtifactAccess>;
+
+/** `POST /api/baselines/{slug}/check`: whom a baseline would not reach; nothing is saved. */
+export const BaselineCheck = z.object({ folder: FolderRef, unreached: Unreached });
+export type BaselineCheck = z.infer<typeof BaselineCheck>;
 
 // Requests.
 
@@ -283,6 +348,10 @@ export type SetHiddenSkillRequest = z.infer<typeof SetHiddenSkillRequest>;
 /** `PUT /api/baselines/{slug}` */
 export const SetBaselineRequest = z.object({ access: AccessInput, mode: BaselineMode });
 export type SetBaselineRequest = z.infer<typeof SetBaselineRequest>;
+
+/** `POST /api/baselines/{slug}/check` */
+export const CheckBaselineRequest = z.object({ access: AccessInput });
+export type CheckBaselineRequest = z.infer<typeof CheckBaselineRequest>;
 
 const DEFAULT_ARTIFACTS_LIMIT = 100;
 export const MAX_ARTIFACTS_LIMIT = 500;

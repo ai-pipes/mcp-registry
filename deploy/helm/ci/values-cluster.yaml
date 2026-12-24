@@ -1,0 +1,15 @@
+# Values of the cluster mode on top of values-smoke.yaml, for scripts/helm-cluster-smoke.sh and the
+# release workflow's helm lint. The script sets the image and the number of replicas.
+edition: ee
+license:
+  enabled: true
+publicUrl: http://mcp-registry:3000
+cluster:
+  enabled: true
+  replicas: 2
+env:
+  COOKIE_SECURE: 'false'
+  # Text-only search: a kind cluster on one machine has no room for a model per replica.
+  MODEL_DIR: /tmp
+  # The load is one person's: without this cap a call is refused only for being the ninth.
+  MCP_MAX_CONCURRENT_PER_USER: '0'

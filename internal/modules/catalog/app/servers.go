@@ -29,10 +29,14 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 	if len(issues) > 0 {
 		return ServerView{}, invalidRequest(issues[0])
 	}
+	var newTools domain.NewTools
+	if fields.NewTools != nil {
+		newTools = *fields.NewTools
+	}
 	now := deps.Clock.Now()
 	server, err := domain.NewServer(domain.NewServerParams{
 		Slug: cmd.Input.Slug, Name: fields.Name, Description: fields.Description, URL: fields.URL, Auth: fields.Auth,
-		Access: fields.Access, TimeoutMs: fields.TimeoutMs, DailyLimit: fields.DailyLimit, Now: now,
+		Access: fields.Access, TimeoutMs: fields.TimeoutMs, DailyLimit: fields.DailyLimit, NewTools: newTools, Now: now,
 	})
 	if err != nil {
 		return ServerView{}, err
@@ -75,16 +79,17 @@ type UpdateServerCommand struct {
 	Fields    ServerFields
 }
 
-// updateFields is what the audit record of an update lists: all seven editable fields, in this
-// order (the TypeScript server logged the keys of its change set, which the REST route always
-// filled completely).
+// updateFields is what the audit record of an update lists: the editable fields a PUT always
+// replaces, in this order (the TypeScript server logged the keys of its change set, which the REST route always
+// filled completely). newTools, which a PUT may leave out, has a record of its own.
 var updateFields = []string{"name", "description", "url", "access", "timeoutMs", "dailyLimit", "auth"}
 
 // UpdateServer is for admins only; the contract's limits, then the server is loaded (not_found), edited
 // by the domain (all or nothing; a change of the secret's destination clears the secret) and
 // saved together with its events at the version it was read at (server_conflict when someone
-// else saved first). Audit: server.update {fields}, then server.secret_clear when the domain
-// cleared the secret. The view carries the current visible tool count.
+// else saved first). Audit: server.update {fields}, then server.new_tools {from, to} when that
+// setting changed, then server.secret_clear when the domain cleared the secret. The view carries the
+// current visible tool count.
 func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (ServerView, error) {
 	if err := requireAdmin(cmd.Principal); err != nil {
 		return ServerView{}, err
@@ -97,12 +102,16 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
-	before := server.Access()
-	cleared, err := server.Update(domain.Changes{
+	before, newTools := server.Access(), server.NewTools()
+	changes := domain.Changes{
 		Name: domain.Some(fields.Name), Description: domain.Some(fields.Description), URL: domain.Some(fields.URL),
 		Auth: domain.Some(fields.Auth), Access: domain.Some(fields.Access), TimeoutMs: domain.Some(*fields.TimeoutMs),
 		DailyLimit: domain.Some(fields.DailyLimit),
-	}, deps.Clock.Now())
+	}
+	if fields.NewTools != nil {
+		changes.NewTools = domain.Some(*fields.NewTools)
+	}
+	cleared, err := server.Update(changes, deps.Clock.Now())
 	if err != nil {
 		return ServerView{}, err
 	}
@@ -110,6 +119,9 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 		return ServerView{}, err
 	}
 	audit := []kernel.AuditEntry{auditOf(cmd.Principal, "server.update", server.Slug(), map[string]any{"fields": append([]string{}, updateFields...)})}
+	if to := server.NewTools(); to != newTools {
+		audit = append(audit, auditOf(cmd.Principal, "server.new_tools", server.Slug(), map[string]any{"from": string(newTools), "to": string(to)}))
+	}
 	if cleared {
 		audit = append(audit, auditOf(cmd.Principal, "server.secret_clear", server.Slug(), nil))
 	}

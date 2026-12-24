@@ -34,6 +34,8 @@ var adminRoutes = []struct {
 	{"POST", "/api/servers/gitea/sync", nil},
 	{"GET", "/api/servers/gitea/tools", nil},
 	{"PUT", "/api/servers/gitea/tools/a/hidden", "{bad"},
+	{"PUT", "/api/servers/gitea/tools/hidden", "{bad"},
+	{"PUT", "/api/servers/gitea/tools/access", "{bad"},
 	// Paths and methods that no route serves: the guard still answers first.
 	{"GET", "/api/servers/gitea/nothing", nil},
 	{"DELETE", "/api/servers/gitea", nil},
@@ -70,7 +72,7 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 	})
 }
 
-const noneServerJSON = `{"slug":"gitea","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"all"},"timeoutMs":120000,"dailyLimit":null,"status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":null,"toolCount":2}`
+const noneServerJSON = `{"slug":"gitea","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"all"},"timeoutMs":120000,"dailyLimit":null,"newTools":"show","status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":null,"toolCount":2}`
 
 func rawTool(name string) kernel.UpstreamTool {
 	return kernel.UpstreamTool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}
@@ -97,7 +99,7 @@ func TestAFailedFirstSyncDoesNotUndoTheCreation(t *testing.T) {
 	e := newEnv(t)
 	e.upstream.Err = kernel.NewUpstreamError(kernel.UpstreamTransport)
 	r := e.admin("POST", "/api/servers", validServer("gitea"))
-	want := `{"slug":"gitea","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"all"},"timeoutMs":120000,"dailyLimit":null,"status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":"Could not reach the upstream","toolCount":0}`
+	want := `{"slug":"gitea","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"all"},"timeoutMs":120000,"dailyLimit":null,"newTools":"show","status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":"Could not reach the upstream","toolCount":0}`
 	wantReply(t, r, 201, want)
 }
 
@@ -121,7 +123,7 @@ func TestViewsOfEveryAuthKindAndAccess(t *testing.T) {
 		set("timeoutMs", 5000), set("dailyLimit", 7), set("secret", "tok"))
 	delete(pat, "secret")
 	got := post(pat)
-	want := `{"slug":"pat","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"pat_user","header":"Authorization","template":"Bearer {secret}"},"secretSet":false,"access":{"kind":"groups","groups":["dev","ops"]},"timeoutMs":5000,"dailyLimit":7,"status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":"An administrator needs to connect this server","toolCount":0}`
+	want := `{"slug":"pat","name":"Gitea","description":"Git hosting","url":"https://mcp.example.com/gitea","auth":{"kind":"pat_user","header":"Authorization","template":"Bearer {secret}"},"secretSet":false,"access":{"kind":"groups","groups":["dev","ops"]},"timeoutMs":5000,"dailyLimit":7,"newTools":"show","status":"active","lastSyncAt":"2026-10-30T10:00:00.123Z","lastSyncError":"An administrator needs to connect this server","toolCount":0}`
 	if got != want {
 		t.Fatalf("pat_user:\n got %s\nwant %s", got, want)
 	}
@@ -208,7 +210,7 @@ func TestUpdateResetsOmittedFields(t *testing.T) {
 		"name": "Renamed", "description": "d", "url": "https://mcp.example.com/other", "auth": map[string]any{"kind": "none"},
 		"access": map[string]any{"kind": "groups", "groups": []string{"dev"}}, "timeoutMs": 2000, "dailyLimit": 3,
 	})
-	wantReply(t, r, 200, `{"slug":"gitea","name":"Renamed","description":"d","url":"https://mcp.example.com/other","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"groups","groups":["dev"]},"timeoutMs":2000,"dailyLimit":3,"status":"active","lastSyncAt":null,"lastSyncError":null,"toolCount":1}`)
+	wantReply(t, r, 200, `{"slug":"gitea","name":"Renamed","description":"d","url":"https://mcp.example.com/other","auth":{"kind":"none"},"secretSet":false,"access":{"kind":"groups","groups":["dev"]},"timeoutMs":2000,"dailyLimit":3,"newTools":"show","status":"active","lastSyncAt":null,"lastSyncError":null,"toolCount":1}`)
 	// A PUT that omits the timeout and the limit resets them.
 	r = e.admin("PUT", "/api/servers/gitea", map[string]any{
 		"name": "Renamed", "description": "d", "url": "https://mcp.example.com/other", "auth": map[string]any{"kind": "none"}, "access": map[string]any{"kind": "all"},

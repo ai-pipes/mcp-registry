@@ -170,6 +170,8 @@ export const strings = {
     empty: 'No folders',
     emptyArchived: 'No archived folders',
     reviewRequired: 'Review required',
+    /** Who sees a folder, as far as somebody who may publish into it is told. */
+    audience: { everyone: 'Visible to everyone', restricted: 'Restricted' },
     canPublish: 'You can publish',
     skills: (n: number) => `${n} ${plural(n, { one: 'skill', other: 'skills' })}`,
     subagents: (n: number) => `${n} ${plural(n, { one: 'subagent', other: 'subagents' })}`,
@@ -224,6 +226,8 @@ export const strings = {
     reviewRequired: 'Review required',
     reviewHint:
       'With review required, a new version is published only after one of the reviewers approves it. Choose who reviews.',
+    openPublishers:
+      'Everyone who sees this folder can publish into it, and archive and move the skills and subagents in it: Publishers is still “Everyone”.',
     groupNul: 'Group names must not contain a NUL character',
     save: 'Save policy',
     saving: 'Saving…',
@@ -233,6 +237,84 @@ export const strings = {
     useDefaultDescription:
       "The folder's own policy is removed: everyone sees the folder and can publish into it, without review.",
     cleared: 'Default policy restored',
+  },
+  /** Who may see a skill or subagent and why (`artifacts/AccessPanel.tsx`), and what a move changes. */
+  artifactAccess: {
+    title: 'Who can see this',
+    admins: 'Administrators see everything.',
+    visibleTo: 'Visible to',
+    publishers: 'Can publish',
+    review: 'Review',
+    baseline: 'Baseline',
+    everyone: 'Everyone',
+    everyoneInFolder: 'Everyone who sees the folder',
+    restricted: 'Only some groups and people',
+    groups: (names: string) => `Groups: ${names}`,
+    people: (names: string) => `People: ${names}`,
+    reviewRequired: 'Required',
+    reviewNone: 'Not required',
+    reviewBy: (who: string) => `Required. ${who}`,
+    noBaseline: 'None',
+    baselineOf: (mode: 'default' | 'required', who: string) =>
+      `${mode === 'required' ? 'Required' : 'Default'}. ${who}`,
+    fromPolicy: (folder: string) => `Set by the policy of the folder “${folder}”.`,
+    fromDefault: (folder: string) =>
+      `The folder “${folder}” has no policy of its own, so it is open to everyone.`,
+    openPolicy: 'Folder policy',
+    folderArchived: 'The folder is archived: agents do not get what is in it.',
+    archived: 'It is archived: agents do not get it.',
+    unpublished:
+      'Nothing is published yet: only its authors, the reviewers of the folder and administrators know about it.',
+    unreachedEveryone: (folder: string) =>
+      `The baseline is for everyone, but the folder “${folder}” is not visible to everyone: those who do not see it will not get the skill.`,
+    unreachedGroups: (folder: string, groups: string[]) =>
+      `The folder “${folder}” is not visible to the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}: ${plural(groups.length, { one: 'its', other: 'their' })} members will not get the skill, unless they see the folder for another reason.`,
+    unreachedPeople: (folder: string, people: string[]) =>
+      `The folder “${folder}” is not visible to ${people.join(', ')}: they will not get the skill.`,
+    check: 'Check a person',
+    checkHint: 'Pick a person or a service account to see whether they see it, and why.',
+    sees: (name: string, reasons: string) => `${name} sees it: ${reasons}.`,
+    reasons: {
+      admin: 'administrator',
+      everyone: 'the folder is open to everyone',
+      named: 'named in the folder policy',
+      group: (name: string) => `group ${name}`,
+    },
+    denied: {
+      disabled: (name: string) => `${name} does not see it: the account is disabled.`,
+      suspended: (name: string) =>
+        `${name} does not see it: the identity provider refused their last sign-in, so their access is suspended until they sign in again.`,
+      folder: (name: string, folder: string) =>
+        `${name} does not see it: the folder “${folder}” is not visible to them.`,
+      unpublished: (name: string) =>
+        `${name} does not see it: nothing is published yet, and they are neither its author nor a reviewer.`,
+    },
+    baselineReasons: { everyone: 'for everyone', named: 'named', admin: 'administrator' },
+    getsRequired: (reasons: string) => `The baseline gives them the skill, required: ${reasons}.`,
+    getsDefault: (reasons: string) =>
+      `The baseline gives them the skill by default: ${reasons}. They may have hidden it.`,
+    getsNothing: 'The baseline names them, but they do not get the skill.',
+    notInBaseline: 'The baseline does not name them.',
+    groupsAsOf: (date: string) =>
+      `Groups from the identity provider are those of their last sign-in, ${date}.`,
+    neverSignedIn: 'They have never signed in: their groups may change at the first sign-in.',
+    managed:
+      'Managed by the identity provider: only its groups count, not local groups or a grant by name.',
+    move: {
+      change: 'What changes',
+      now: 'Now',
+      after: 'After the move',
+      opensTitle: 'Everyone will see it',
+      opens: (kind: 'skill' | 'subagent', from: string, to: string) =>
+        `Now only some groups and people see this ${kind}, in the folder “${from}”. The folder “${to}” is open to everyone who can sign in.`,
+      confirm: (kind: 'skill' | 'subagent') => `I understand that everyone will see this ${kind}`,
+      widens: (who: string) => `The move also makes it visible to new groups or people. ${who}`,
+      otherAudience:
+        'Both folders are open only to some groups and people, not necessarily the same ones. An administrator can tell who sees them.',
+      subscribers: (from: string, to: string) =>
+        `People subscribed to the folder “${from}” will no longer get this skill from it; those subscribed to “${to}” will.`,
+      installed: 'Copies already installed on computers stay there.',
+    },
   },
   history: {
     title: (name: string) => `History: ${name}`,
@@ -543,7 +625,8 @@ export const strings = {
       invalid_state: 'The connection attempt expired. Start the connection again.',
       not_found: 'Server not found or not available to you.',
       invalid_auth_kind: 'This server does not use an OAuth connection.',
-      exchange_failed: 'The provider did not accept the access code. Try again.',
+      exchange_failed:
+        'The provider refused the connection. Try again. If it fails again, an administrator should check the client ID and the client secret of this server.',
       internal: 'Internal gateway error. Try again later.',
     },
   },
@@ -588,6 +671,8 @@ export const strings = {
     syncResult: (added: number, changed: number, removed: number) =>
       `Added ${added}, changed ${changed}, removed ${removed}`,
     syncErrorTitle: 'Last sync error',
+    connectFirst: 'Connect your own account, then come back and press "Sync now".',
+    connectFirstLink: 'Open Connections',
     protocolLabel: 'MCP protocol',
     syncErrorFailed: 'Sync failed',
     enable: 'Enable',
@@ -601,9 +686,42 @@ export const strings = {
     noTools: 'No tools. Run a sync.',
   },
   tools: {
-    columns: { name: 'Name', description: 'Description', hidden: 'Hidden' },
+    columns: { name: 'Name', description: 'Description', access: 'Access', hidden: 'Hidden' },
     hiddenAria: (name: string) => `Hidden: ${name}`,
     hiddenSaved: 'Tool visibility updated',
+    search: 'Search the tools',
+    filter: 'Show tools',
+    filters: {
+      all: 'All tools',
+      ruled: 'With their own access',
+      hidden: 'Hidden',
+      readOnly: 'Claimed read-only',
+      destructive: 'Claimed destructive',
+      unhinted: 'Without either claim',
+    },
+    nothingFound: 'Nothing found',
+    selected: (n: number) => `${n} selected`,
+    selectAll: 'Select all found',
+    selectAria: (name: string) => `Select ${name}`,
+    editAccess: 'Access…',
+    hide: 'Hide',
+    show: 'Show',
+    // The upstream says so about its own tool; nothing checks it.
+    claimsReadOnly: 'claims read-only',
+    claimsDestructive: 'claims destructive',
+    people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
+    accessTitle: (n: number) => `Access to ${n} ${plural(n, { one: 'tool', other: 'tools' })}`,
+    accessHint:
+      'Narrows the access of the server: a person needs both. To anyone else these tools do not exist. Administrators may use them all.',
+    accessLegend: 'Who may use them',
+    accessInherit: 'Same as the server',
+    accessMixed:
+      'The tools you picked have different access now. Saving replaces it for all of them.',
+    accessOutside: (groups: string[]) =>
+      `The server is not open to ${groups.join(', ')}. Its access is not widened here: people of ${plural(groups.length, { one: 'this group', other: 'these groups' })} get the tools only if something else opens the server to them.`,
+    accessSaved: 'Tool access updated',
+    newToolsAdvice:
+      'A rule belongs to the name of a tool. If the server renames the tool, the new name has no rule and everyone the server is open to can use it. To prevent that, turn on "Hide new tools" in the settings.',
     flagged: (n: number) =>
       `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
@@ -622,6 +740,11 @@ export const strings = {
     secretSet: 'set',
     secretKeepHint: 'Leave empty to keep it unchanged.',
     clientSecret: 'Client secret',
+    clientSecretMissing:
+      'No client secret: GitHub and most other providers will refuse every connection. Leave it empty only when the provider gave you none.',
+    callbackUrl: 'Callback URL',
+    callbackUrlHint:
+      'Register it at the provider as the redirect URI of the OAuth application, exactly as written.',
     authorizeUrl: 'Authorize URL',
     tokenUrl: 'Token URL',
     revokeUrl: 'Revoke URL (optional)',
@@ -650,6 +773,10 @@ export const strings = {
     timeoutMs: 'Call timeout, ms',
     dailyLimit: 'Daily call limit per person',
     dailyLimitHint: 'Empty means no limit.',
+    newTools: 'Hide new tools',
+    newToolsHint: 'A tool the server adds later stays hidden until you show it.',
+    newToolsHintCreate:
+      'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     invalidNumber: 'Enter a whole number',
     errorTitle: 'Could not save the server',
     required: 'Required field',
@@ -893,6 +1020,13 @@ export const strings = {
     slugInvalid: 'Only lowercase Latin letters, digits and single hyphens between them, at most 64',
     slugTaken: 'A skill with this slug already exists',
     folder: 'Folder',
+    folderAudience: {
+      everyone: (kind: 'skill' | 'subagent') =>
+        `After publishing, everyone who can sign in will see this ${kind}.`,
+      restricted: (kind: 'skill' | 'subagent') =>
+        `After publishing, only some groups and people will see this ${kind}.`,
+    },
+    folderReview: 'A reviewer has to approve it first.',
     folderRequired: 'Select a folder',
     noFolders: 'There is no folder you can publish into',
     noFoldersHint: 'Ask an administrator for the right to publish into a folder.',

@@ -21,3 +21,13 @@ secrets cannot be read.
 
 Metrics: GET /metrics on the Service's port metrics (9464), no authentication: keep it internal.
 {{- end }}
+{{- if include "mcp-registry.clustered" . }}
+{{- $max := int (include "mcp-registry.maxReplicas" .) }}
+{{- $surge := int (include "mcp-registry.surge" .) }}
+{{- $each := int (include "mcp-registry.connectionsPerReplica" .) }}
+
+Several replicas: up to {{ $max }}, and {{ $surge }} more during an upgrade. Postgres must accept
+  ({{ $max }} + {{ $surge }}) x {{ $each }} + 5 = {{ add (mul (add $max $surge) $each) 5 }} connections
+({{ $each }} per replica: DB_POOL_MAX{{ if eq (toString .Values.env.SCIM) "on" }} and 4 of SCIM{{ end }}). Exactly one replica leads:
+  sum(mcp_registry_lease_held{name="leader"}) = 1
+{{- end }}

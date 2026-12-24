@@ -1,8 +1,8 @@
-// Scenario 8: connecting a service through OAuth in the browser, and disconnecting it. The session
-// cookie is SameSite=Strict, so the provider must be the same site as the gateway: this flow runs
-// on the stack whose public address is gateway.compat.test, with the provider at idp.compat.test
-// (both mapped to this machine by Chromium's resolver rules). The documented cross-site
-// limitation is pinned by 08b-connect-cross-site.spec.ts.
+// Scenario 8: connecting a service through OAuth in the browser, and disconnecting it, with a
+// provider on the gateway's own site: the stack's public address is gateway.compat.test and the
+// provider is at idp.compat.test (both mapped to this machine by Chromium's resolver rules), so
+// the SameSite=Strict session cookie comes back with the callback itself. A provider on another
+// site is 08b-connect-cross-site.spec.ts.
 import {
   expect,
   strings,

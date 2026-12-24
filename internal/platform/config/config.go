@@ -29,10 +29,11 @@ const (
 	// defaultEmbedConcurrencyCap; more runs than cores only queue inside ONNX Runtime and add memory.
 	defaultEmbedConcurrencyCap = 4
 	maxEmbedConcurrency        = 16
-	// DefaultSearchMinSimilarity is the calibrated cosine floor (see CLAUDE.md, "Search threshold").
+	// DefaultSearchMinSimilarity is the calibrated cosine floor (see
+	// internal/modules/search/CLAUDE.md, "Search threshold").
 	defaultSearchMinSimilarity = 0.83
 	// DefaultSearchSkillsMinSimilarity is the floor of artifact search (skills and subagents), the
-	// skills-registry server's (see CLAUDE.md, "Search threshold").
+	// skills-registry server's (see internal/modules/search/CLAUDE.md, "Search threshold").
 	defaultSearchSkillsMinSimilarity = 0.80
 	// A year: a longer synchronisation period is a typo.
 	maxSyncIntervalHours  = 24 * 365
@@ -53,6 +54,7 @@ type Config struct {
 	Port                      int
 	MetricsPort               int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
 	DatabaseURL               Secret // may carry a password
+	DatabaseMigrationURL      Secret // DATABASE_MIGRATION_URL: the address migrations use instead of DatabaseURL; the zero value when unset
 	DatabasePassword          Secret // from PGPASSWORD_FILE; the zero value when unset
 	DBPoolMax                 int32
 	DBStatementTimeoutMS      int // 0: no limit
@@ -96,6 +98,7 @@ type Config struct {
 	SearchMinSimilarity       float64 // SEARCH_MIN_SIMILARITY: the floor of tool search
 	SearchSkillsMinSimilarity float64 // SEARCH_SKILLS_MIN_SIMILARITY: the floor of artifact search (skills, subagents)
 	ArtifactContentChecks     string  // ARTIFACT_CONTENT_CHECKS: "warn" (findings are shown) | "block" (a high finding refuses a version)
+	ExpectEdition             string  // EXPECT_EDITION: "core" | "ee"; "" = any (judged by the entry point, which knows the edition)
 	LogLevel                  string
 }
 
@@ -122,6 +125,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 		c.add("METRICS_PORT", "must differ from PORT")
 	}
 	cfg.DatabaseURL = NewSecret(requiredVar(set, "DATABASE_URL", &c))
+	cfg.DatabaseMigrationURL = NewSecret(set["DATABASE_MIGRATION_URL"])
 	if pw, ok := fromFile(set, "PGPASSWORD", readFile, &c); ok {
 		cfg.DatabasePassword = NewSecret(pw)
 	}
@@ -175,6 +179,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.SearchMinSimilarity = floatVar(set, "SEARCH_MIN_SIMILARITY", defaultSearchMinSimilarity, 0, 1, &c)
 	cfg.SearchSkillsMinSimilarity = floatVar(set, "SEARCH_SKILLS_MIN_SIMILARITY", defaultSearchSkillsMinSimilarity, 0, 1, &c)
 	cfg.ArtifactContentChecks = enumVar(set, "ARTIFACT_CONTENT_CHECKS", "warn", []string{"warn", "block"}, &c)
+	cfg.ExpectEdition = enumVar(set, "EXPECT_EDITION", "", []string{"core", "ee"}, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
 
 	if len(c.list) > 0 {
@@ -203,7 +208,7 @@ func portVar(set map[string]string, c *issues) int {
 	return intVar(set, "PORT", 3000, 1, 65535, c)
 }
 
-// loadKeys handles SECRETS_KEY (or SECRETS_KEY_FILE) and SECRETS_KEY_OLD.
+// loadKeys handles SECRETS_KEY and SECRETS_KEY_OLD, each also through its _FILE variable.
 func loadKeys(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
 	name, suffix := "SECRETS_KEY", ""
 	raw, fromFileOK := fromFile(set, "SECRETS_KEY", readFile, c)
@@ -229,13 +234,21 @@ func loadKeys(set map[string]string, readFile func(string) (string, error), cfg 
 			key, cfg.SecretsKey = k, NewSecretBytes(k)
 		}
 	}
-	if old, ok := set["SECRETS_KEY_OLD"]; ok {
+	name, suffix = "SECRETS_KEY_OLD", ""
+	old, given := fromFile(set, "SECRETS_KEY_OLD", readFile, c)
+	if path, hasFile := set["SECRETS_KEY_OLD_FILE"]; hasFile {
+		// A file that could not be read is already reported.
+		name, suffix = "SECRETS_KEY_OLD_FILE", " (the file "+path+")"
+	} else {
+		old, given = set["SECRETS_KEY_OLD"]
+	}
+	if given {
 		k, valid := decodeKey(old)
 		switch {
 		case !valid:
-			c.add("SECRETS_KEY_OLD", "must be base64 of exactly 32 bytes (openssl rand -base64 32)")
+			c.add(name, "must be base64 of exactly 32 bytes (openssl rand -base64 32)"+suffix)
 		case key != nil && bytes.Equal(k, key):
-			c.add("SECRETS_KEY_OLD", "must differ from SECRETS_KEY")
+			c.add(name, "must differ from SECRETS_KEY"+suffix)
 		default:
 			cfg.SecretsKeyOld = NewSecretBytes(k)
 		}

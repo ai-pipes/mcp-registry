@@ -784,3 +784,153 @@ func TestTheSourcesMigrationKeepsToolRowsAsTheyWere(t *testing.T) {
 		}
 	}
 }
+
+// The ordinary start of a replica, with nothing to apply, neither waits for another server's
+// migration nor writes anything.
+func TestRunWithNothingToApplyTakesNoLock(t *testing.T) {
+	address := pgtest.StartURL(t)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := run(context.Background(), pool, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	holdLock(t, address)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if applied, err := run(ctx, pool, migrations.FS); err != nil || len(applied) != 0 {
+		t.Fatalf("applied %v, err %v", applied, err)
+	}
+	if pending, err := migrate.Pending(ctx, pool, migrate.Set{Name: "core", Files: migrations.FS}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending %v, err %v", pending, err)
+	}
+	// A newer database is refused without the lock too, also when every file of this build is applied.
+	if _, err := pool.Exec(ctx, `insert into platform.schema_migrations (name) values ('0099_from_the_future.sql')`); err != nil {
+		t.Fatal(err)
+	}
+	var newer *migrate.NewerDatabaseError
+	if _, err := run(ctx, pool, migrations.FS); !errors.As(err, &newer) || newer.Migration != "0099_from_the_future.sql" {
+		t.Fatalf("want NewerDatabaseError, got %v", err)
+	}
+	if _, err := migrate.Pending(ctx, pool, migrate.Set{Name: "core", Files: migrations.FS}); !errors.As(err, &newer) {
+		t.Fatalf("Pending: want NewerDatabaseError, got %v", err)
+	}
+}
+
+func TestPendingOfAnEmptyDatabaseIsEveryFileAndWritesNothing(t *testing.T) {
+	pool := pgtest.Start(t)
+	pending, err := migrate.Pending(context.Background(), pool, migrate.Set{Name: "core", Files: migrations.FS})
+	if err != nil || !slices.Equal(pending, bundled(t)) {
+		t.Fatalf("pending %v, err %v", pending, err)
+	}
+	if n := count(t, pool, `select count(*) from information_schema.schemata where schema_name = 'platform'`); n != 0 {
+		t.Fatal("Pending created the schema")
+	}
+}
+
+// holdTable keeps a table locked, as a long transaction of a serving replica does.
+func holdTable(t *testing.T, address, table string) (release func()) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `begin; lock table `+table+` in access share mode`); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() { once.Do(func() { _ = conn.Close(ctx) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// A file that cannot get its table gives up after 5 s, so the queries queued behind it go on, and is
+// run again once the table is free. The connection goes back to the pool without a lock_timeout.
+func TestRunTriesAgainWhenATableIsBusy(t *testing.T) {
+	address := pgtest.StartURL(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, address, nil, db.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	files := fstest.MapFS{"0001_a.sql": {Data: []byte("create table public.a (x int);")}}
+	if _, err := run(ctx, pool, files); err != nil {
+		t.Fatal(err)
+	}
+	release := holdTable(t, address, "public.a")
+	files["0002_b.sql"] = &fstest.MapFile{Data: []byte("alter table public.a add column y int;")}
+
+	// Released while the second attempt may already wait: the run ends well after the first timeout.
+	time.AfterFunc(7*time.Second, release)
+	started := time.Now()
+	applied, err := run(ctx, pool, files)
+	if err != nil || !slices.Equal(applied, []string{"0002_b.sql"}) {
+		t.Fatalf("applied %v, err %v", applied, err)
+	}
+	if took := time.Since(started); took < 5*time.Second {
+		t.Fatalf("the table was not busy (%s): the test proves nothing", took)
+	}
+	var left string
+	if err := pool.QueryRow(ctx, `show lock_timeout`).Scan(&left); err != nil || left != "0" {
+		t.Fatalf("lock_timeout left on the pooled connection: %q, %v", left, err)
+	}
+	if n := count(t, pool, `select count(*) from pg_locks where locktype = 'advisory' and objid = 727002`); n != 0 {
+		t.Fatalf("%d advisory locks remain", n)
+	}
+}
+
+// A table that stays busy ends the run with a text that says so; a cancel ends it in a pause.
+func TestRunGivesUpOnATableThatStaysBusy(t *testing.T) {
+	address := pgtest.StartURL(t)
+	pool, err := db.Open(context.Background(), address, nil, db.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	files := fstest.MapFS{"0001_a.sql": {Data: []byte("create table public.a (x int);")}}
+	if _, err := run(context.Background(), pool, files); err != nil {
+		t.Fatal(err)
+	}
+	holdTable(t, address, "public.a")
+	files["0002_b.sql"] = &fstest.MapFile{Data: []byte("create table public.b (x int);")}
+	files["0003_c.sql"] = &fstest.MapFile{Data: []byte("alter table public.a add column y int;")}
+
+	applied, err := run(context.Background(), pool, files)
+	var failed *migrate.MigrationError
+	if !errors.As(err, &failed) || failed.File != "0003_c.sql" || !strings.Contains(err.Error(), "55P03") || !strings.Contains(err.Error(), "through 5 attempts") {
+		t.Fatalf("err %v", err)
+	}
+	if !slices.Equal(applied, []string{"0002_b.sql"}) {
+		t.Fatalf("applied %v", applied)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := run(ctx, pool, files); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want the caller's deadline after the first attempt, got %v", err)
+	}
+}
+
+// A lock_timeout of the session limits the wait for an advisory lock as well, so the one of a file is
+// set after the migration lock, inside the file's transaction: a server never gives up waiting for
+// another one's migration.
+func TestALockTimeoutAlsoLimitsTheAdvisoryLock(t *testing.T) {
+	address := pgtest.StartURL(t)
+	holdLock(t, address)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	_, err = conn.Exec(ctx, `set lock_timeout = 200; select pg_advisory_lock(727002)`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("want 55P03, got %v", err)
+	}
+}

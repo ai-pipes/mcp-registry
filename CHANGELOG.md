@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [3.1.0] - 2026-12-24
+
+### Upgrade notes
+
+1. **The migration `0030_tool_access.sql` ends the cheap rollback.** It adds the columns `access` of `catalog.tools` and `new_tools` of `catalog.servers`; once this version has started on a database, 3.0.x refuses it. Take a dump before upgrading and restore it to go back.
+2. **With several replicas, set the first access rule of a tool after every replica runs this version.** A 3.0.x replica keeps working on the new schema but does not know the rules: it shows and calls a restricted tool like any other, and stores new tools as visible on a server that hides them (UPGRADING.md, "Upgrading").
+
+### Added
+
+- **Who can see a skill or subagent, and why.** An administrator's page of a skill or subagent shows the audience its folder gives it, who may publish, the review and the baseline, and checks one person or service account: whether they see it, for which reason, and as of which sign-in their groups are known. Over REST, for administrators in a signed-in session: `GET /api/artifacts/{kind}/{slug}/access` (OPERATIONS.md, "Skills and subagents"). Who is allowed what has not changed.
+- **The move dialog shows what a move changes**, and a move from a restricted folder to one open to everyone needs a separate confirmation. Administrators see the groups and people before and after. `GET /api/folders` tells those who may publish in a folder whether it is open to everyone or restricted (`audience`), without naming who sees it.
+- **A folder says who sees it where one is chosen.** The forms for a new skill or subagent and the move dialog show "Visible to everyone" or "Restricted" after each folder's name, the forms say who will see the result after publishing, and the list of folders carries the same label. Only those who may publish in the folder see it.
+- **Warnings where a setting does less, or more, than it seems**: a baseline for groups or people who do not see the skill's folder (on the skill, in the move dialog and in the baseline form, which asks `POST /api/baselines/{slug}/check`), and a folder narrowed to some groups while its publishers are still everyone.
+- **Access rules of single tools.** An administrator narrows tools of a server to groups and people. To anyone else, administrators excepted, the tool is missing: in the catalog, the tool counts, `search_tools`, `describe_tool`, `call_tool`, input rounds and tasks. A rule never opens a server and belongs to the tool's name: a tool the upstream renames has no rule. Without rules nothing changes. See CONFIGURATION.md, "Adding upstream servers". Audited as `tool.access`.
+- **Editing many tools at once.** The tool list of a server has a search, filters (with their own access, hidden, claimed read-only, claimed destructive, without either claim) and a selection to restrict, hide or show; badges show what the server claims about a tool.
+- **"Hide new tools", a setting of a server** (`newTools`: `show`, the default, or `hide`, also in `create-server --json`): a tool the server adds later stays hidden until an administrator shows it, from the first synchronisation on. Audited as `server.new_tools`.
+- Documentation: how to connect an MCP server that speaks only stdio (CONFIGURATION.md, "Connecting a stdio server"), with two Compose examples: Grafana's server in its own HTTP mode, and a bridge in front of a stdio program. The gateway itself does not change: it still starts no programs.
+- **Rolling updates.** From this release on, a 3.x version runs on the schema of the next one, so replicas can be replaced one at a time (OPERATIONS.md, "Rolling updates"); a release that needs a stop will say "Needs downtime" here. A check refuses migrations that would break the previous version.
+- **`mcp-registry migrate`** applies the pending migrations, checks `SECRETS_KEY` against the database and exits: a step to run before new replicas start.
+- **`DATABASE_MIGRATION_URL`**: a direct address for the migrations when `DATABASE_URL` names a pooler in transaction mode.
+- **`SECRETS_KEY_OLD_FILE`**: the second key of a rotation from a file. OPERATIONS.md describes how to change the key across several replicas without downtime.
+- **Several replicas in the Helm chart** (enterprise edition, licence feature `ha`): `cluster.enabled` runs 2-20 replicas spread over nodes, with a disruption budget, a pause that lets long calls finish, the migrations as a Job before each upgrade and an optional autoscaler. A licence that ends never stops a replica. Installs without it render as before.
+- **Chart values** `edition` (chooses the image), `database.migrationUrl`, `secretsKeyOld`, `topologySpreadConstraints` and `networkPolicy`.
+- **`EXPECT_EDITION`** (`core` or `ee`): the image of the other edition refuses to start before it touches the database.
+
+### Changed
+
+- **People can connect an upstream account whose OAuth provider is on any site**, GitHub for example, not only on the gateway's own registrable domain. A browser coming back from another site does not send the `SameSite=Strict` session cookie, which ended in `error=unauthenticated`; the callback now answers such a request once with a page of the gateway that opens the callback again, and that request carries the session. The cookie stays `SameSite=Strict`, there is no new cookie and nothing to configure. Service accounts connected by an admin work the same way.
+- The server form shows the callback URL to register at the OAuth provider, with a copy button; CONFIGURATION.md has a recipe for GitHub.
+- **A failed connection says what to check.** The server form warns while an OAuth server has no client secret, which GitHub and most other providers require. When a provider refuses, the message names the client ID and secret, and the log has one warning with the HTTP status and a fixed reason (`incorrect_client_credentials`, `invalid_client`, `no_answer`, ...), never the provider's text. The sync error of a server no administrator has connected yet tells the administrator to connect their own account and links to Connections.
+- A start with no pending migration only reads the list of applied ones and no longer waits for the migration lock.
+- A migration waits at most 5 seconds for a table in use and is tried up to 5 times, instead of waiting without a limit while the queries of running replicas queue behind it.
+
+### Fixed
+
+- **The skill and subagent editors no longer lose characters typed quickly.** When the page rendered later than the next key press, seen in Firefox, the editor put back its own older text and deleted what was typed in between.
+- A token endpoint that refuses with HTTP 200 and an `error` in the body, as GitHub does, is understood as a refusal. A refused refresh token (`invalid_grant`, or GitHub's `bad_refresh_token`) now expires the connection, so the person is asked to connect again; before, every call answered "unavailable".
+- **A stopping server no longer cuts off requests of busy clients.** It closed every kept connection at once, also when a request was already on its way on it, and clients do not repeat a `POST`. Now it lets the connections retire first: for up to 2 seconds it goes on answering with `Connection: close`. The replicas being replaced need this version, so an update from 3.0.1 can still cut off a few requests.
+- **The gateway recovers from a database server that vanishes.** When the server's node failed or its network was cut, nothing closed the connections to it, and the gateway waited on them for about 15 minutes although the new primary was up: events were not delivered and most of the pool was taken. It now gives such connections up within about 20 seconds, and a new connection after 10 (or `connect_timeout` of the address). Statements still have no time limit of their own.
+- OPERATIONS.md gave too low a number of database connections for several replicas: it left out the extra replica of a rolling update and the 4 connections per replica that `SCIM=on` adds ("Connections to Postgres").
+
+### Security
+
+- `postcss-selector-parser` 7.1.8 or later in the web build's tooling (GHSA-67xj-gfww-g738, slow parsing of crafted selectors), through a pnpm override. It is not in the image.
+
 ## [3.0.1] - 2026-12-19
 
 ### Fixed
@@ -454,7 +499,8 @@ Initial public release.
 - Local embeddings (`multilingual-e5-small`, baked into the image) or an OpenAI-compatible embeddings API.
 - Call log and audit log of admin actions; strict CSP web UI.
 
-[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/ai-pipes/mcp-registry/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/ai-pipes/mcp-registry/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.2...v3.0.0
 [2.6.2]: https://github.com/ai-pipes/mcp-registry/compare/v2.6.1...v2.6.2

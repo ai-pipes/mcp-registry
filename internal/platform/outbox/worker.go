@@ -19,7 +19,7 @@ const (
 	defaultInterval = time.Second
 	// defaultOutcomeTimeout bounds each write that records a delivery's outcome; it starts after
 	// the handler returned and survives the worker's own cancellation, otherwise a delivered
-	// event would be delivered again.
+	// event would be delivered again. It bounds a claim too.
 	defaultOutcomeTimeout = 10 * time.Second
 )
 
@@ -152,7 +152,10 @@ func (w *worker) tick(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	rows, err := claim(ctx, w.o.Pool, batchSize)
+	// Bounded, or one database server that stops answering would end the deliveries of this process.
+	cctx, cancel := context.WithTimeout(ctx, w.clk.outcomeTimeout)
+	rows, err := claim(cctx, w.o.Pool, batchSize)
+	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
 			w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))

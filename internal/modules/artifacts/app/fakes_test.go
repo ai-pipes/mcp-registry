@@ -509,6 +509,8 @@ func (m *memSkillSets) SetHidden(_ context.Context, u, id string, hidden bool) e
 // memPeople is identity's people: id → name. It records every lookup.
 type memPeople struct {
 	names         map[string]string
+	subjects      map[string]app.AccessSubject
+	subjectsErr   error
 	existingCalls [][]string
 	namesCalls    [][]string
 }
@@ -533,6 +535,19 @@ func (m *memPeople) Names(_ context.Context, ids []string) (map[string]string, e
 		}
 	}
 	return out, nil
+}
+
+func (m *memPeople) Subjects(_ context.Context, by app.Principal, ids []string) (map[string]app.AccessSubject, error) {
+	if by.Role != identity.RoleAdmin {
+		return nil, kernel.NewDomainError(domain.CodeForbidden, "admin only")
+	}
+	out := map[string]app.AccessSubject{}
+	for _, id := range ids {
+		if s, ok := m.subjects[id]; ok {
+			out[id] = s
+		}
+	}
+	return out, m.subjectsErr
 }
 
 // searchCall is one call of the search port.

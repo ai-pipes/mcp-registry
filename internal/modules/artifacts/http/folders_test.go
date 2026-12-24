@@ -98,6 +98,13 @@ func TestFolderViewsHidePolicyFromMembers(t *testing.T) {
 			t.Fatalf("a member sees ownPolicy: %s", got.Body)
 		}
 	}
+	// Whether everyone sees a folder is told only where the member may publish.
+	if items[0]["audience"] != "everyone" {
+		t.Fatalf("a publisher is not told the folder is open: %s", got.Body)
+	}
+	if a, ok := items[1]["audience"]; ok {
+		t.Fatalf("a member who may not publish is told the audience %v: %s", a, got.Body)
+	}
 	for _, secret := range []string{"see-group-q7", "pub-group-q7", "rev-group-q7", member.UserID} {
 		if strings.Contains(got.Body, secret) {
 			t.Fatalf("%s leaks to a member: %s", secret, got.Body)
@@ -149,6 +156,23 @@ func TestFolderViewsHidePolicyFromMembers(t *testing.T) {
 	}
 }
 
+// A publisher of a restricted folder learns that it is restricted and nothing about who sees it, over
+// a session and over an sk_ token alike.
+func TestAPublisherLearnsOnlyThatAFolderIsRestricted(t *testing.T) {
+	e := newEnv(t)
+	f := reviewedFolder()
+	f.CanPublish = true
+	e.svc.folders = []artifacts.FolderListing{f}
+	for _, how := range []string{"session", "token"} {
+		got := e.do("GET", "/api/folders", nil, who, "member", via, how)
+		validList(t, "FolderView", got.Body)
+		if !strings.Contains(got.Body, `"audience":"restricted"`) || strings.Contains(got.Body, "policy") ||
+			strings.Contains(got.Body, "Policy") || strings.Contains(got.Body, "group-q7") || strings.Contains(got.Body, member.UserID) {
+			t.Fatalf("over a %s: %s", how, got.Body)
+		}
+	}
+}
+
 // TestFolderAdminRoutesRefuseMembersFirst: the Admin guard answers a member before the body or
 // the slug is looked at.
 func TestFolderAdminRoutesRefuseMembersFirst(t *testing.T) {
@@ -163,6 +187,8 @@ func TestFolderAdminRoutesRefuseMembersFirst(t *testing.T) {
 		{"PUT", "/api/folders/Bad%00/policy"},
 		{"GET", "/api/baselines"},
 		{"PUT", "/api/baselines/deploy"},
+		{"POST", "/api/baselines/deploy/check"},
+		{"GET", "/api/artifacts/skill/deploy/access"},
 		{"DELETE", "/api/baselines/deploy"},
 	} {
 		wantReply(t, e.do(r.method, r.path, `{"slug":1}`), 403, errBody("forbidden", "admin only"))
@@ -185,6 +211,8 @@ func TestTokensCannotReachAdministrationOrReview(t *testing.T) {
 		{"POST", "/api/folders/team-a/unarchive"},
 		{"GET", "/api/baselines"},
 		{"PUT", "/api/baselines/deploy"},
+		{"POST", "/api/baselines/deploy/check"},
+		{"GET", "/api/artifacts/skill/deploy/access"},
 		{"DELETE", "/api/baselines/deploy"},
 		{"POST", "/api/artifacts/skill/deploy/approve"},
 		{"POST", "/api/artifacts/skill/deploy/reject"},

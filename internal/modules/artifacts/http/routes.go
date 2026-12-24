@@ -109,6 +109,8 @@ type Service interface {
 	ListBaselines(ctx context.Context, p artifacts.Principal) ([]artifacts.BaselineView, error)
 	SetBaseline(ctx context.Context, cmd artifacts.SetBaselineCommand) error
 	RemoveBaseline(ctx context.Context, cmd artifacts.BaselineCommand) error
+	CheckBaseline(ctx context.Context, q artifacts.BaselineCheckQuery) (artifacts.BaselineCheck, error)
+	ExplainAccess(ctx context.Context, q artifacts.AccessQuery) (artifacts.ArtifactAccess, error)
 }
 
 // Routes is everything the artifacts module serves under /api, guarded by identity's
@@ -122,7 +124,7 @@ func Routes(svc *identity.Service, art *artifacts.Service) ([]httpx.Route, []htt
 
 // RoutesWith is Routes over the given guards and service. Every token prefix carries g.Auth, so
 // an unknown path under one gets the guard's answer before the 404. The administration routes
-// (folder changes, baselines) carry g.Admin too, so a member is refused before the body or the
+// (folder changes, baselines, who may see an artifact) carry g.Admin too, so a member is refused before the body or the
 // slug is read; reviewing is the folder's right, not an admin's, and is decided by the use case.
 // Both kinds also carry g.Session (before g.Admin): a token never administers or reviews.
 func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
@@ -148,6 +150,7 @@ func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/move", Handler: fn(h.move)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/approve", Handler: session(h.approve)},
 		{Method: "POST", Path: "/api/artifacts/{kind}/{slug}/reject", Handler: session(h.reject)},
+		{Method: "GET", Path: "/api/artifacts/{kind}/{slug}/access", Handler: admin(h.access)},
 		{Method: "GET", Path: "/api/reviews", Handler: fn(h.pendingReviews)},
 
 		{Method: "GET", Path: "/api/folders", Handler: fn(h.listFolders)},
@@ -165,6 +168,7 @@ func RoutesWith(g Guards, art Service) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "PUT", Path: "/api/skill-set/hidden/{slug}", Handler: fn(h.setHidden)},
 		{Method: "GET", Path: "/api/baselines", Handler: admin(h.listBaselines)},
 		{Method: "PUT", Path: "/api/baselines/{slug}", Handler: admin(h.setBaseline)},
+		{Method: "POST", Path: "/api/baselines/{slug}/check", Handler: admin(h.checkBaseline)},
 		{Method: "DELETE", Path: "/api/baselines/{slug}", Handler: admin(h.removeBaseline)},
 	}
 	prefixes := make([]httpx.Prefix, 0, len(TokenPrefixes))

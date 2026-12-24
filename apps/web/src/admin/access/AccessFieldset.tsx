@@ -11,6 +11,8 @@ const t = strings.accessField;
 
 export interface AccessFieldsetProps {
   legend: string;
+  /** The label of the first choice, kind `all`; "Everyone" unless given. */
+  allLabel?: string | undefined;
   /** Prefix of the ids of the groups and people inputs, unique on the page. */
   idPrefix: string;
   value: AccessValue;
@@ -19,7 +21,14 @@ export interface AccessFieldsetProps {
 }
 
 /** Who an access lets in: everyone, or the groups (`GroupsInput`) and people (`PeoplePicker`) named. */
-export function AccessFieldset({ legend, idPrefix, value, onChange, errors }: AccessFieldsetProps) {
+export function AccessFieldset({
+  legend,
+  allLabel = t.all,
+  idPrefix,
+  value,
+  onChange,
+  errors,
+}: AccessFieldsetProps) {
   // `GroupsInput` changes the groups and the draft in one event: each change builds on the last.
   const latest = useRef(value);
   latest.current = value;
@@ -36,7 +45,7 @@ export function AccessFieldset({ legend, idPrefix, value, onChange, errors }: Ac
       >
         <Label className="font-normal">
           <RadioGroupItem value="all" />
-          {t.all}
+          {allLabel}
         </Label>
         <Label className="font-normal">
           <RadioGroupItem value="groups" />

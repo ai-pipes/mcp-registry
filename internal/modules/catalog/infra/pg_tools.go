@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -25,14 +26,14 @@ type pgTools struct {
 
 var _ app.ToolRepository = (*pgTools)(nil)
 
-const toolColumns = `server, name, title, description, input_schema, output_schema, annotations, hidden, removed_at, synced_at`
+const toolColumns = `server, name, title, description, input_schema, output_schema, annotations, hidden, access, removed_at, synced_at`
 
 func scanTool(row pgx.Row) (*domain.Tool, error) {
 	var st domain.ToolState
-	var input, output, ann []byte
+	var input, output, ann, access []byte
 	var removed *time.Time
 	var synced time.Time
-	if err := row.Scan(&st.Server, &st.Name, &st.Title, &st.Description, &input, &output, &ann, &st.Hidden, &removed, &synced); err != nil {
+	if err := row.Scan(&st.Server, &st.Name, &st.Title, &st.Description, &input, &output, &ann, &st.Hidden, &access, &removed, &synced); err != nil {
 		return nil, err
 	}
 	st.InputSchema = json.RawMessage(input)
@@ -40,6 +41,13 @@ func scanTool(row pgx.Row) (*domain.Tool, error) {
 		st.OutputSchema = json.RawMessage(o)
 	}
 	st.Annotations = decodeAnnotations(ann)
+	if access != nil { // a stored rule that cannot be read is an error, never "no rule"
+		a, err := decodeAccess(access)
+		if err != nil {
+			return nil, fmt.Errorf("catalog tool %q: %w", domain.FormatToolRef(st.Server, st.Name), err)
+		}
+		st.Access = &a
+	}
 	st.RemovedAt = utcPtr(removed)
 	st.SyncedAt = synced.UTC()
 	return domain.RehydrateTool(st), nil
@@ -109,6 +117,95 @@ func (r *pgTools) Save(ctx context.Context, t *domain.Tool, eff kernel.Effects) 
 	})
 }
 
+func (r *pgTools) ListRules(ctx context.Context) ([]app.ToolRule, error) {
+	rows, err := r.pool.Query(ctx, `select server, name, access from catalog.tools
+      where access is not null and not hidden and removed_at is null order by server, name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.ToolRule, error) {
+		var rule app.ToolRule
+		var access []byte
+		if err := row.Scan(&rule.Server, &rule.Name, &access); err != nil {
+			return rule, err
+		}
+		var err error
+		if rule.Access, err = decodeAccess(access); err != nil {
+			return rule, fmt.Errorf("catalog tool %q: %w", domain.FormatToolRef(rule.Server, rule.Name), err)
+		}
+		return rule, nil
+	})
+}
+
+// lockServer takes the server's row lock first in every transaction that writes several tools of a
+// server, so two of them never wait for each other's tools. It returns the server's new_tools as of
+// the lock: an edit of the setting is committed before it or waits.
+func lockServer(ctx context.Context, tx pgx.Tx, server string) (domain.NewTools, error) {
+	var newTools string
+	err := tx.QueryRow(ctx, `select new_tools from catalog.servers where slug = $1 for update`, server).Scan(&newTools)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domainErr(domain.CodeNotFound, "server %q not found", server)
+	}
+	return domain.NewTools(newTools), err
+}
+
+// editRow is one element of the jsonb batch of EditTools. A nil Access becomes SQL NULL.
+type editRow struct {
+	Name   string          `json:"name"`
+	Hidden bool            `json:"hidden"`
+	Access json.RawMessage `json:"access"`
+}
+
+// EditTools locks the tool rows too: Save writes a hidden flag without the server's lock.
+func (r *pgTools) EditTools(ctx context.Context, server string, names []string, edit func([]*domain.Tool) ([]*domain.Tool, kernel.Effects, error)) error {
+	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := lockServer(ctx, tx, server); err != nil {
+			return err
+		}
+		stored, err := listTools(ctx, tx, `select `+toolColumns+` from catalog.tools
+          where server = $1 and name = any($2::text[]) order by name for update`, server, names)
+		if err != nil {
+			return err
+		}
+		byName := make(map[string]*domain.Tool, len(stored))
+		for _, t := range stored {
+			byName[t.Name()] = t
+		}
+		tools := make([]*domain.Tool, len(names))
+		for i, name := range names {
+			if tools[i] = byName[name]; tools[i] == nil {
+				return domainErr(domain.CodeNotFound, "tool %q not found", domain.FormatToolRef(server, name))
+			}
+		}
+		changed, eff, err := edit(tools)
+		if err != nil || len(changed) == 0 {
+			return err
+		}
+		batch := make([]editRow, len(changed))
+		for i, t := range changed {
+			batch[i] = editRow{Name: t.Name(), Hidden: t.Hidden()}
+			if a := t.Access(); a != nil {
+				if batch[i].Access, err = encodeAccess(*a); err != nil {
+					return err
+				}
+			}
+		}
+		text, err := json.Marshal(batch)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update catalog.tools t set hidden = x.hidden, access = x.access
+          from jsonb_to_recordset($2::text::jsonb) as x(name text, hidden boolean, access jsonb)
+          where t.server = $1 and t.name = x.name`, server, string(text)); err != nil {
+			return err
+		}
+		if err := auditlog.Append(ctx, tx, eff.Audit); err != nil {
+			return err
+		}
+		return r.appendEvents(ctx, tx, eff.Events)
+	})
+}
+
 // upsertRow is one element of the jsonb batch of ApplySnapshot, key for key as the TypeScript
 // repository builds it. A nil RawMessage marshals as null, which jsonb_to_recordset turns into
 // SQL NULL for output_schema.
@@ -127,17 +224,13 @@ type upsertRow struct {
 
 // ApplySnapshot, in ONE transaction: locks the server row (this serialises concurrent
 // synchronisations of one server and fails early for an unknown one), reads its tools,
-// reconciles them with the snapshot, upserts the result without touching hidden, and appends the
-// events. The stored tools are read in name order (the TypeScript query has no ORDER BY, so its
-// order is the heap's; the domain's "newly removed in stored order" is then deterministic here).
+// reconciles them with the snapshot, upserts the result without touching the hidden flag or the rule
+// of a stored tool, and appends the events. The stored tools are read in name order (the TypeScript
+// query has no ORDER BY, so its order is the heap's; the domain's "newly removed in stored order" is then deterministic here).
 func (r *pgTools) ApplySnapshot(ctx context.Context, server string, snapshot []domain.ToolSnapshot, now time.Time) (app.SnapshotResult, error) {
 	var res app.SnapshotResult
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		var locked string
-		err := tx.QueryRow(ctx, `select slug from catalog.servers where slug = $1 for update`, server).Scan(&locked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domainErr(domain.CodeNotFound, "server %q not found", server)
-		}
+		newTools, err := lockServer(ctx, tx, server)
 		if err != nil {
 			return err
 		}
@@ -145,7 +238,7 @@ func (r *pgTools) ApplySnapshot(ctx context.Context, server string, snapshot []d
 		if err != nil {
 			return err
 		}
-		rec := domain.ReconcileTools(server, existing, snapshot, now)
+		rec := domain.ReconcileTools(server, newTools, existing, snapshot, now)
 		if len(rec.Upserts) > 0 {
 			batch := make([]upsertRow, len(rec.Upserts))
 			for i, t := range rec.Upserts {

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,7 +59,7 @@ type fakeServers struct {
 func stateOf(s *domain.Server, version int64) domain.ServerState {
 	return domain.ServerState{
 		Slug: s.Slug(), Version: version, Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
-		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(),
+		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(), NewTools: s.NewTools(),
 		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(),
 		CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
 	}
@@ -177,7 +179,7 @@ type fakeTools struct {
 func toolKey(server, name string) string { return server + "\x00" + name }
 
 func toolStateOf(t *domain.Tool) domain.ToolState {
-	return domain.ToolState{ToolSnapshot: t.Snapshot(), Server: t.Server(), Hidden: t.Hidden(), RemovedAt: t.RemovedAt(), SyncedAt: t.SyncedAt()}
+	return domain.ToolState{ToolSnapshot: t.Snapshot(), Server: t.Server(), Hidden: t.Hidden(), Access: t.Access(), RemovedAt: t.RemovedAt(), SyncedAt: t.SyncedAt()}
 }
 
 func (r *fakeTools) visibleCount(server string) int {
@@ -237,6 +239,46 @@ func (r *fakeTools) Save(_ context.Context, t *domain.Tool, eff kernel.Effects) 
 	return nil
 }
 
+func (r *fakeTools) ListRules(context.Context) ([]app.ToolRule, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []app.ToolRule
+	for _, key := range slices.Sorted(maps.Keys(r.rows)) {
+		if t := domain.RehydrateTool(r.rows[key]); t.Visible() && t.Access() != nil {
+			out = append(out, app.ToolRule{Server: t.Server(), Name: t.Name(), Access: *t.Access()})
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeTools) EditTools(_ context.Context, server string, names []string, edit func([]*domain.Tool) ([]*domain.Tool, kernel.Effects, error)) error {
+	if err := nulErr(append([]string{server}, names...)...); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.exists != nil && !r.exists(server) {
+		return kernel.NewDomainError(domain.CodeNotFound, `server "`+server+`" not found`)
+	}
+	tools := make([]*domain.Tool, len(names))
+	for i, name := range names {
+		st, ok := r.rows[toolKey(server, name)]
+		if !ok {
+			return kernel.NewDomainError(domain.CodeNotFound, `tool "`+server+"."+name+`" not found`)
+		}
+		tools[i] = domain.RehydrateTool(st)
+	}
+	changed, eff, err := edit(tools)
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	for _, t := range changed {
+		r.rows[toolKey(server, t.Name())] = toolStateOf(t)
+	}
+	r.audit.add(eff.Audit)
+	return nil
+}
+
 func (r *fakeTools) ApplySnapshot(_ context.Context, server string, snaps []domain.ToolSnapshot, now time.Time) (app.SnapshotResult, error) {
 	if err := nulErr(server); err != nil {
 		return app.SnapshotResult{}, err
@@ -246,7 +288,7 @@ func (r *fakeTools) ApplySnapshot(_ context.Context, server string, snaps []doma
 	if r.exists != nil && !r.exists(server) {
 		return app.SnapshotResult{}, kernel.NewDomainError(domain.CodeNotFound, `server "`+server+`" not found`)
 	}
-	rec := domain.ReconcileTools(server, r.list(server), snaps, now)
+	rec := domain.ReconcileTools(server, domain.ShowNewTools, r.list(server), snaps, now)
 	for _, t := range rec.Upserts {
 		r.rows[toolKey(t.Server(), t.Name())] = toolStateOf(t)
 	}

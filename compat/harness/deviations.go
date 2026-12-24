@@ -22,9 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds seven deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp and security-headers. The earlier ones are
-// the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
+// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
 // oidc-binding-kept, vector-kept-on-failed-reembedding, stale-removal-rechecks-catalog), the four
@@ -54,7 +54,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -76,6 +76,14 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevSecurityHeaders,
 		Description: "the security headers of every response (owner decision of 2026-12-16): the reference sends Strict-Transport-Security max-age=15552000; includeSubDomains and a Content-Security-Policy without object-src -> the image under test sends max-age=31536000; includeSubDomains and adds object-src 'none' before form-action, and answers of /api/** carry Cache-Control: no-store",
 	},
+	{
+		ID:          DevToolAccess,
+		Description: "access rules of single tools and the setting for new tools: the reference has no PUT /api/servers/{slug}/tools/access and .../tools/hidden (404) and ignores newTools -> the image under test narrows the named tools to groups and people (to anyone else, administrators excepted, they are missing in the catalogue, the counts, search_tools, describe_tool and call_tool), hides several tools at once, and with newTools hide stores a tool name it has never seen as hidden",
+	},
+	{
+		ID:          DevConnectAnySite,
+		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -84,7 +92,7 @@ const (
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
 	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
-	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql and 0029_search_gin_pending.sql, which 2.4.0 lacks. The
+	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql and 0030_tool_access.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.
@@ -114,6 +122,15 @@ const (
 	// that wants its answer cached sets its own value). Judged by assertSecurityHeaders in every
 	// TestPlatform* scenario that calls it, and by TestPlatformSecurityHeaders for no-store.
 	DevSecurityHeaders Deviation = "security-headers"
+	// DevToolAccess: an administrator narrows single tools of a server to groups and people, edits
+	// several tools with one request and may keep tools a server adds later hidden (newTools).
+	// Judged by TestCatalogToolAccess.
+	DevToolAccess Deviation = "tool-access"
+	// DevConnectAnySite: owner decision of 2026-12-22: an upstream's OAuth provider may be on any
+	// site. The session cookie stays SameSite=Strict; the callback without a session answers once
+	// with the gateway's own page, whose navigation brings the cookie. Judged by
+	// TestConnectionsConnectCallbackRefusals.
+	DevConnectAnySite Deviation = "connect-any-site"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

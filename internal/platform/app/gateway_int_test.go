@@ -1023,3 +1023,59 @@ func TestAServerGrantedToAPersonIsCallableByThemOnly(t *testing.T) {
 		t.Fatalf("denied:not_found rows: %d", n)
 	}
 }
+
+// One tool of an open server is closed by its own rule to all but a group and a person: a service
+// account of the group and the person call it, another member is told what they are told of a tool
+// that does not exist, and the rule survives a synchronisation. Taking the person off the rule closes
+// the tool to them at once.
+func TestAToolRuleAppliesToEveryCall(t *testing.T) {
+	g := newGwEnv(t)
+	alice := g.admin("alice")
+	g.member("bob")
+	g.member("carol")
+	tokA, tokB, tokC := g.token("alice", domain.RoleAdmin), g.token("bob", domain.RoleMember), g.token("carol", domain.RoleMember)
+	up := newMCPFake(t, "echo", "drop")
+	serve(up, "RESULT-MARKER-rule")
+	g.register(alice, "ruled", up, map[string]any{"kind": "none"}, "", 0)
+
+	_, _, raw := alice.do("POST", "/api/users/service-accounts", map[string]any{"name": "bot", "groups": []string{"ci"}})
+	var bot struct{ ID string }
+	if err := json.Unmarshal([]byte(raw), &bot); err != nil || bot.ID == "" {
+		t.Fatalf("service account: %s", raw)
+	}
+	_, _, raw = alice.do("POST", "/api/users/"+bot.ID+"/tokens", map[string]any{"name": "ci"})
+	var tok struct{ Token string }
+	if err := json.Unmarshal([]byte(raw), &tok); err != nil || tok.Token == "" {
+		t.Fatal("no token for the service account")
+	}
+	rule := func(users ...string) {
+		t.Helper()
+		body := map[string]any{"tools": []string{"drop"}, "access": map[string]any{"kind": "groups", "groups": []string{"ci"}, "users": append([]string{}, users...)}}
+		if status, _, raw := alice.do("PUT", "/api/servers/ruled/tools/access", body); status != 204 {
+			t.Fatalf("rule: %d %s", status, raw)
+		}
+	}
+	rule(adminID(t, g.rs, "bob"))
+	if status, _, raw := alice.do("POST", "/api/servers/ruled/sync", nil); status != 200 {
+		t.Fatalf("sync: %d %s", status, raw)
+	}
+	for name, tok := range map[string]string{"admin": tokA, "named person": tokB, "service account": tok.Token} {
+		if r := g.callTool(tok, "ruled.drop", `{}`); r.IsError || !strings.Contains(r.Text, "RESULT-MARKER-rule") {
+			t.Fatalf("%s: %+v", name, r)
+		}
+	}
+	closed, missing := g.callTool(tokC, "ruled.drop", `{}`), g.callTool(tokC, "ruled.nope", `{}`)
+	if !closed.IsError || strings.ReplaceAll(missing.Raw, "nope", "drop") != closed.Raw {
+		t.Fatalf("closed %s\nmissing %s", closed.Raw, missing.Raw)
+	}
+	if r := g.callTool(tokC, "ruled.echo", `{}`); r.IsError {
+		t.Fatalf("a tool without a rule: %+v", r)
+	}
+	rule()
+	if r := g.callTool(tokB, "ruled.drop", `{}`); !r.IsError {
+		t.Fatalf("bob after the rule changed: %+v", r)
+	}
+	if n := g.calls("ruled", "denied:not_found"); n != 3 {
+		t.Fatalf("denied:not_found rows: %d", n)
+	}
+}

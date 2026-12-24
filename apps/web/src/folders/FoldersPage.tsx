@@ -74,6 +74,9 @@ function FolderRow({ folder, isAdmin }: { folder: FolderView; isAdmin: boolean }
         <div className="flex flex-wrap items-center gap-2">
           <span>{t.skills(folder.counts.skill.active)}</span>
           <span>{t.subagents(folder.counts.subagent.active)}</span>
+          {folder.audience !== undefined && (
+            <Badge variant="outline">{t.audience[folder.audience]}</Badge>
+          )}
           {folder.review === 'required' && <Badge variant="outline">{t.reviewRequired}</Badge>}
           {folder.canPublish && <Badge variant="secondary">{t.canPublish}</Badge>}
         </div>

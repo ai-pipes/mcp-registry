@@ -38,6 +38,8 @@ func (memServers) List(context.Context) ([]catapp.ServerListing, error) { return
 type memTools struct{ catapp.ToolRepository }
 
 func (memTools) Find(context.Context, string, string) (*domain.Tool, error) { return nil, nil }
+func (memTools) ListRules(context.Context) ([]catapp.ToolRule, error)       { return nil, nil }
+
 func (memTools) ListByServer(context.Context, string) ([]*domain.Tool, error) {
 	return nil, nil
 }
@@ -57,8 +59,8 @@ var sessionOf = cookie
 func catalogPaths(t *testing.T, e *wiringEnv) []httpx.Route {
 	t.Helper()
 	composed := modules(e.c.rt)[2].Routes
-	if len(composed) != 10 {
-		t.Fatalf("the catalog registers %d routes, want 10", len(composed))
+	if len(composed) != 12 {
+		t.Fatalf("the catalog registers %d routes, want 12", len(composed))
 	}
 	served := e.c.module().Routes
 	key := func(r httpx.Route) string { return r.Method + " " + r.Path }

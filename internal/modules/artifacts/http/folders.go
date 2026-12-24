@@ -84,6 +84,15 @@ type policyDTO struct {
 	Reviewers  *accessDTO `json:"reviewers,omitempty"`
 }
 
+func toPolicyDTO(p artifacts.Policy) policyDTO {
+	out := policyDTO{Visibility: toAccessDTO(p.Visibility), Publishers: toAccessDTO(p.Publishers), Review: string(p.Review)}
+	if p.Reviewers.Kind != "" {
+		reviewers := toAccessDTO(p.Reviewers)
+		out.Reviewers = &reviewers
+	}
+	return out
+}
+
 type kindCountsDTO struct {
 	Active   int `json:"active"`
 	Archived int `json:"archived"`
@@ -102,6 +111,17 @@ type folderDTO struct {
 	Counts      map[string]kindCountsDTO `json:"counts"`
 	Policy      *policyDTO               `json:"policy,omitempty"`
 	OwnPolicy   *bool                    `json:"ownPolicy,omitempty"`
+	// Audience is set for those who may publish into the folder, who could otherwise move a skill
+	// from a restricted folder to an open one without knowing it.
+	Audience string `json:"audience,omitempty"`
+}
+
+// audienceOf says whether everyone sees the folder, without telling who does when not everyone.
+func audienceOf(p artifacts.Policy) string {
+	if p.Visibility.Kind == kernel.AccessAll {
+		return "everyone"
+	}
+	return "restricted"
 }
 
 func toFolderDTO(l artifacts.FolderListing, p identity.Principal) folderDTO {
@@ -114,13 +134,11 @@ func toFolderDTO(l artifacts.FolderListing, p identity.Principal) folderDTO {
 		Slug: l.Slug, Name: l.Name, Description: l.Description, Status: string(l.Status), Review: string(l.Policy.Review),
 		CanPublish: l.CanPublish, CanReview: l.CanReview, Counts: counts,
 	}
+	if l.CanPublish {
+		out.Audience = audienceOf(l.Policy)
+	}
 	if p.Role == identity.RoleAdmin {
-		policy := policyDTO{Visibility: toAccessDTO(l.Policy.Visibility), Publishers: toAccessDTO(l.Policy.Publishers), Review: string(l.Policy.Review)}
-		if l.Policy.Reviewers.Kind != "" {
-			reviewers := toAccessDTO(l.Policy.Reviewers)
-			policy.Reviewers = &reviewers
-		}
-		own := l.OwnPolicy
+		policy, own := toPolicyDTO(l.Policy), l.OwnPolicy
 		out.Policy, out.OwnPolicy = &policy, &own
 	}
 	return out

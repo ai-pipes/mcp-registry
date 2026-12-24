@@ -48,6 +48,10 @@ export type AccessInput = z.infer<typeof AccessInput>;
 
 export const ServerStatus = z.enum(['active', 'disabled']);
 
+/** What a sync does with a tool name it has never seen: `hide` keeps it hidden until an admin shows it. */
+export const NewTools = z.enum(['show', 'hide']);
+export type NewTools = z.infer<typeof NewTools>;
+
 /** The editable part of a server. */
 const ServerFields = z.object({
   name: z.string().min(1).max(100),
@@ -57,6 +61,8 @@ const ServerFields = z.object({
   access: AccessInput,
   timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
   dailyLimit: z.number().int().min(1).max(100_000).nullable().default(null),
+  /** Absent: a new server shows them, an edit keeps the stored value. */
+  newTools: NewTools.optional(),
 });
 
 /** `POST /api/servers`; `slug` is the tool-name prefix and cannot change later. */
@@ -84,6 +90,12 @@ export type SetSecretRequest = z.infer<typeof SetSecretRequest>;
 export const SetStatusRequest = z.object({ status: ServerStatus });
 export type SetStatusRequest = z.infer<typeof SetStatusRequest>;
 
+/**
+ * `lastSyncError` of a server whose synchronisation found no usable connection of an administrator
+ * (`SyncFailureText` in the catalog's domain).
+ */
+export const SYNC_NEEDS_CONNECTION = 'An administrator needs to connect this server';
+
 /** Admin view of a server. Holds `secretSet` only: no secret and no OAuth client secret. */
 export const ServerView = z.object({
   slug: z.string(),
@@ -95,6 +107,7 @@ export const ServerView = z.object({
   access: AccessInput,
   timeoutMs: z.number().int(),
   dailyLimit: z.number().int().nullable(),
+  newTools: NewTools.optional(),
   status: ServerStatus,
   lastSyncAt: z.string().nullable(),
   lastSyncError: z.string().nullable(),

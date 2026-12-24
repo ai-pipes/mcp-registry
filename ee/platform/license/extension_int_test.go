@@ -55,7 +55,7 @@ type stack struct {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec // G102: the server binds every interface; the port probe must match it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,7 @@ func (s *stack) serve() {
 		}
 		select {
 		case code := <-done:
+			done <- code // for the cleanup
 			s.t.Fatalf("the server stopped (exit %d): %s", code, s.logs.String())
 		default:
 		}

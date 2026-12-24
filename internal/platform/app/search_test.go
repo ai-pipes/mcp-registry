@@ -644,7 +644,7 @@ func TestTheSimilarityFloorsOfTheConfigurationReachTheirVectorQueries(t *testing
 		rt := searchRuntime(&logBuf{})
 		rt.Config.SearchMinSimilarity, rt.Config.SearchSkillsMinSimilarity = c.tools, c.skills
 		w := searchWiringOver(rt, idx, embedderHandle{Embedder: &fakeEmbedder{ready: true}}, fakeTools{}, fakeArtifacts{})
-		if _, err := w.service.SearchTools(context.Background(), "create issue", 5, []string{"gitea"}); err != nil {
+		if _, err := w.service.SearchTools(context.Background(), "create issue", 5, search.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 			t.Fatal(err)
 		}
 		f := search.ArtifactFilter{Kinds: []string{"skill", "subagent"}, FolderIDs: []string{"00000000-0000-0000-0000-000000000001"}}
@@ -662,11 +662,11 @@ type floorIndex struct {
 	floors, artFloors []float64
 }
 
-func (i *floorIndex) FTSCandidates(context.Context, string, int, []string) ([]search.Candidate, error) {
+func (i *floorIndex) FTSCandidates(context.Context, string, int, search.ToolFilter) ([]search.Candidate, error) {
 	return []search.Candidate{}, nil
 }
 
-func (i *floorIndex) VectorCandidates(_ context.Context, _ []float32, _ int, floor float64, _ []string) ([]search.Candidate, error) {
+func (i *floorIndex) VectorCandidates(_ context.Context, _ []float32, _ int, floor float64, _ search.ToolFilter) ([]search.Candidate, error) {
 	i.floors = append(i.floors, floor)
 	return []search.Candidate{}, nil
 }

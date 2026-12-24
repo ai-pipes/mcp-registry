@@ -33,6 +33,7 @@ export {
   AccessInput,
   AuthInput,
   CreateServerRequest,
+  NewTools,
   OAuthConfig,
   ServerInput,
   ServerList,
@@ -40,6 +41,7 @@ export {
   ServerView,
   SetSecretRequest,
   SetStatusRequest,
+  SYNC_NEEDS_CONNECTION,
   SyncResult,
   UpdateServerRequest,
 } from './servers.ts';
@@ -50,6 +52,8 @@ export {
   CatalogServer,
   CatalogTool,
   SetHiddenRequest,
+  SetToolsAccessRequest,
+  SetToolsHiddenRequest,
   ToolAnnotations,
 } from './tools.ts';
 export {
@@ -72,6 +76,8 @@ export {
 export { VersionResponse } from './version.ts';
 export { LicenseStatus, LicenseView } from './license.ts';
 export {
+  AccessReason,
+  ArtifactAccess,
   ArtifactKind,
   ArtifactList,
   ArtifactSource,
@@ -80,6 +86,8 @@ export {
   ArtifactVersionResponse,
   ArtifactView,
   Baseline,
+  BaselineCheck,
+  CheckBaselineRequest,
   ContentChecks,
   ContentFinding,
   CreateArtifactFields,
@@ -94,6 +102,7 @@ export {
   MAX_ARTIFACTS_LIMIT,
   ManifestFile,
   MoveArtifactRequest,
+  PersonAccess,
   PublishVersionFields,
   RestoreVersionRequest,
   ReviewItem,
@@ -103,6 +112,7 @@ export {
   SkillSetChoices,
   SkillSetEntry,
   SubscriptionRequest,
+  Unreached,
   UpdateFolderRequest,
   VersionState,
   VersionView,

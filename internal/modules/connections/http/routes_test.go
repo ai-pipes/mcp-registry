@@ -218,7 +218,9 @@ func TestCallbackRedirects(t *testing.T) {
 	t.Run("no session", func(t *testing.T) {
 		e := newEnv(t)
 		state := e.start(t, "alice", "gitea")
-		q := "state=" + state + "&code=C1"
+		// The marker says the gateway's own page sent the browser here (callback_resume_test.go has
+		// the pass before it).
+		q := "resumed=1&state=" + state + "&code=C1"
 		if loc := e.callback(t, "", q); loc != "/connections?error=unauthenticated" {
 			t.Fatal(loc)
 		}
@@ -230,7 +232,7 @@ func TestCallbackRedirects(t *testing.T) {
 			t.Fatal("an unauthenticated callback touched the attempt")
 		}
 		// The unauthenticated check comes before the parameters.
-		if loc := e.callback(t, "", ""); loc != "/connections?error=unauthenticated" {
+		if loc := e.callback(t, "", "resumed=1"); loc != "/connections?error=unauthenticated" {
 			t.Fatal(loc)
 		}
 	})
@@ -391,6 +393,13 @@ func TestCallbackRedirects(t *testing.T) {
 		if e.store.has("alice", "gitea") {
 			t.Fatal("stored after a failed exchange")
 		}
+		logged := e.logs.String()
+		if !strings.Contains(logged, `"level":"WARN"`) || !strings.Contains(logged, `"server":"gitea","status":0,"reason":"no_answer"`) {
+			t.Fatalf("log: %s", logged)
+		}
+		if strings.Contains(logged, "provider said no") || strings.Contains(logged, state) {
+			t.Fatalf("the log quotes the provider or the state: %s", logged)
+		}
 	})
 
 	t.Run("an unknown error code is exchange_failed", func(t *testing.T) {
@@ -462,11 +471,11 @@ func TestCallbackWorksWithTheAccessLogAndNeverLogsItsQuery(t *testing.T) {
 func TestCallbackRouteIsUnguardedButOnlyItself(t *testing.T) {
 	e := newEnv(t)
 	// Reaches the callback handler (not the session guard, not a {server} handler).
-	if loc := e.callback(t, "", ""); loc != "/connections?error=unauthenticated" {
+	if loc := e.callback(t, "", "resumed=1"); loc != "/connections?error=unauthenticated" {
 		t.Fatal(loc)
 	}
 	// HEAD is served by the GET route.
-	r := e.do(t, "", "HEAD", "/api/connections/callback", "")
+	r := e.do(t, "", "HEAD", "/api/connections/callback?resumed=1", "")
 	if r.Status != 302 || r.Header.Get("Location") != "/connections?error=unauthenticated" {
 		t.Fatalf("HEAD: %d %q", r.Status, r.Header.Get("Location"))
 	}

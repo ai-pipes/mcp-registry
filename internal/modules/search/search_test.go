@@ -17,7 +17,7 @@ func (index) Count(context.Context) (int, error) { return 7, nil }
 
 func (index) Servers(context.Context) ([]string, error) { return nil, nil }
 
-func (index) FTSCandidates(context.Context, string, int, []string) ([]domain.Candidate, error) {
+func (index) FTSCandidates(context.Context, string, int, domain.ToolFilter) ([]domain.Candidate, error) {
 	return []domain.Candidate{{Ref: "gitea.search", Server: "gitea"}}, nil
 }
 
@@ -101,7 +101,7 @@ func TestServiceHandlersAreTheCatalogAndArtifactsEvents(t *testing.T) {
 
 func TestServiceSearchReachesTheUseCase(t *testing.T) {
 	// The embedder is not ready: text only, so the one full-text candidate comes back.
-	hits, err := search.New(deps()).SearchTools(context.Background(), "search", 5, []string{"gitea"})
+	hits, err := search.New(deps()).SearchTools(context.Background(), "search", 5, search.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) != 1 || hits[0].Ref != "gitea.search" || hits[0].Server != "gitea" || hits[0].Score <= 0 {
 		t.Fatalf("hits = %+v, err = %v", hits, err)
 	}

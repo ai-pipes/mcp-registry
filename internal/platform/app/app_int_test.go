@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -528,8 +527,8 @@ func TestInFlightRequestCompletesOnShutdown(t *testing.T) {
 // database still answers, so only draining can explain the 503.
 func TestReadyzFailsOnceTheShutdownBegins(t *testing.T) {
 	pool := pgtest.Start(t)
-	var draining atomic.Bool
-	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, draining.Load, modulePaths{})
+	var draining drain
+	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, &draining, modulePaths{})
 	ready := func() (int, string) {
 		w := do(h, httptest.NewRequest("GET", "/readyz", nil))
 		return w.Code, w.Body.String()
@@ -549,7 +548,7 @@ func TestReadyzFailsOnceTheShutdownBegins(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	srv := newHTTPServer(h, discardLogger())
+	srv := newHTTPServer(h, &draining, discardLogger())
 	if exit := shutdown(Options{}, discardLogger(), srv, pool, &draining, func() {}, []func(context.Context) error{probeWhileStopping}, []func(context.Context) error{probeWhileStopping}, 0); exit != 0 {
 		t.Fatalf("exit %d", exit)
 	}

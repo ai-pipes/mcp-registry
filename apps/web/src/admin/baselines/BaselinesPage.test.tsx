@@ -1,4 +1,4 @@
-import type { Baseline, UserSummary } from '@mcp/contracts';
+import { CheckBaselineRequest, type Baseline, type UserSummary } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
@@ -8,6 +8,7 @@ import { errorResponse, foldersHandler, server, signIn } from '../../../test/msw
 import { renderWithApp } from '../../../test/setup.ts';
 
 interface Calls {
+  checks: unknown[];
   baselineGets: number;
   puts: { slug: string; body: unknown }[];
   deletes: string[];
@@ -17,7 +18,7 @@ function setup(
   rows: Baseline[],
   put: () => Response = () => new HttpResponse(null, { status: 204 }),
 ): Calls {
-  const calls: Calls = { baselineGets: 0, puts: [], deletes: [] };
+  const calls: Calls = { checks: [], baselineGets: 0, puts: [], deletes: [] };
   server.use(
     foldersHandler([folderView({ slug: 'general', name: 'General stuff' })]),
     http.get('/api/baselines', () => {
@@ -37,6 +38,19 @@ function setup(
     http.put('/api/baselines/:slug', async ({ request, params }) => {
       calls.puts.push({ slug: String(params.slug), body: await request.json() });
       return put();
+    }),
+    http.post('/api/baselines/:slug/check', async ({ request }) => {
+      const body = CheckBaselineRequest.parse(await request.json());
+      calls.checks.push(body);
+      const groups = body.access.kind === 'groups' ? body.access.groups : [];
+      return HttpResponse.json({
+        folder: { slug: 'general', name: 'General stuff' },
+        unreached: {
+          everyone: body.access.kind === 'all',
+          groups: groups.filter((g) => g === 'qa'),
+          people: [],
+        },
+      });
     }),
     http.delete('/api/baselines/:slug', ({ params }) => {
       calls.deletes.push(String(params.slug));
@@ -132,6 +146,34 @@ describe('BaselinesPage', () => {
         mode: 'default',
       },
     });
+  });
+
+  it('warns about a group that does not see the folder, before saving', async () => {
+    signIn('admin');
+    const calls = setup(rows);
+    const { user } = renderWithApp(routes, { route: '/admin/baselines' });
+    const row = (await screen.findByRole('link', { name: 'code-review' })).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const warning = /The folder “General stuff” is not visible to the group qa/;
+    expect(await dialog.findByText(warning)).toBeTruthy();
+    await user.click(dialog.getByRole('button', { name: 'Remove group qa' }));
+    await waitFor(() => expect(dialog.queryByText(warning)).toBeNull());
+    await user.click(dialog.getByRole('radio', { name: 'Everyone' }));
+    expect(await dialog.findByText(/is not visible to everyone/)).toBeTruthy();
+    expect(calls.puts).toEqual([]);
+  });
+
+  it('nothing is checked before a skill and somebody to give it to are chosen', async () => {
+    signIn('admin');
+    const calls = setup([]);
+    const { user } = renderWithApp(routes, { route: '/admin/baselines' });
+    await user.click(await screen.findByRole('button', { name: 'Add baseline' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('radio', { name: 'Groups and people only' }));
+    await user.click(dialog.getByRole('combobox', { name: 'Skill' }));
+    await user.click(await screen.findByRole('option', { name: 'code-review' }));
+    expect(calls.checks).toEqual([]);
   });
 
   it('the options are chosen by their text', async () => {

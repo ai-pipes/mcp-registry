@@ -52,7 +52,7 @@ func TestSearchToolsNothingToSearchTouchesNothing(t *testing.T) {
 		"negative limit": {"pdf", -1, []string{"gitea"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hits, err := app.SearchTools(ctx, w.d, c.query, c.limit, c.servers)
+			hits, err := app.SearchTools(ctx, w.d, c.query, c.limit, domain.ToolFilter{Servers: c.servers})
 			if err != nil || len(hits) != 0 || hits == nil {
 				t.Fatalf("hits = %#v (want an empty non-nil slice), err = %v", hits, err)
 			}
@@ -65,7 +65,7 @@ func TestSearchToolsNothingToSearchTouchesNothing(t *testing.T) {
 
 func TestSearchToolsNothingMatchesAndNothingClearsTheFloor(t *testing.T) {
 	w := searchWorld(t)
-	hits, err := app.SearchTools(ctx, w.d, "weather tomorrow", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "weather tomorrow", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -73,13 +73,13 @@ func TestSearchToolsNothingMatchesAndNothingClearsTheFloor(t *testing.T) {
 
 func TestSearchToolsScoresATextOnlyHitHalfAndAFirstInBothHitOne(t *testing.T) {
 	w := searchWorld(t)
-	hits, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || !slices.Equal(hits, []domain.ToolHit{{Ref: "gitea.review", Server: "gitea", Score: 0.5}}) {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
 	low := w.d
 	low.MinSimilarity = 0.3
-	hits, err = app.SearchTools(ctx, low, "cooking recipe", 10, []string{"youtrack"})
+	hits, err = app.SearchTools(ctx, low, "cooking recipe", 10, domain.ToolFilter{Servers: []string{"youtrack"}})
 	if err != nil || !slices.Equal(hits, []domain.ToolHit{{Ref: "youtrack.borscht", Server: "youtrack", Score: 1}}) {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -87,7 +87,7 @@ func TestSearchToolsScoresATextOnlyHitHalfAndAFirstInBothHitOne(t *testing.T) {
 
 func TestSearchToolsTheQueryIsTrimmedOnceAndEmbeddedAsOneCall(t *testing.T) {
 	w := searchWorld(t)
-	if _, err := app.SearchTools(ctx, w.d, " \t merge ", 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, " \t merge ", 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(w.emb.queries, []string{"merge"}) {
@@ -100,13 +100,13 @@ func TestSearchToolsTheQueryIsTrimmedOnceAndEmbeddedAsOneCall(t *testing.T) {
 
 func TestSearchToolsAnFTSOnlyHitScoresTheSameWhetherOrNotTheEmbedderIsReady(t *testing.T) {
 	w := searchWorld(t)
-	ready, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	ready, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.emb.notReady = true
 	before := w.j.count("embedq")
-	cold, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	cold, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || !slices.Equal(ready, cold) {
 		t.Fatalf("ready %v, cold %v, err %v", ready, cold, err)
 	}
@@ -118,7 +118,7 @@ func TestSearchToolsAnFTSOnlyHitScoresTheSameWhetherOrNotTheEmbedderIsReady(t *t
 func TestSearchToolsEmbedderFailureFallsBackToTextAndWarnsWithTheLabelOnly(t *testing.T) {
 	w := searchWorld(t)
 	w.emb.failQuery = errEmbedder
-	hits, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || !slices.Equal(refsOf(hits), []string{"gitea.review"}) {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -137,7 +137,7 @@ func TestSearchToolsEmbedderFailureFallsBackToTextAndWarnsWithTheLabelOnly(t *te
 func TestSearchToolsVectorQueryErrorAlsoFallsBackToText(t *testing.T) {
 	w := searchWorld(t)
 	w.idx.errVec = errors.New("pg down")
-	hits, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) != 1 || hits[0].Score != 0.5 || len(w.log.logs) != 1 {
 		t.Fatalf("hits = %v, err = %v, logs = %v", hits, err, w.log.logs)
 	}
@@ -147,7 +147,7 @@ func TestSearchToolsFailureWithoutALoggerIsFine(t *testing.T) {
 	w := searchWorld(t)
 	w.d.Logger = nil
 	w.emb.failQuery = errEmbedder
-	if _, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -155,7 +155,7 @@ func TestSearchToolsFailureWithoutALoggerIsFine(t *testing.T) {
 func TestSearchToolsAnOverlongQueryIsTextOnlyWithoutAWarningOrEmbedderCall(t *testing.T) {
 	w := searchWorld(t)
 	w.emb.readyN = 0
-	hits, err := app.SearchTools(ctx, w.d, strings.Repeat("z", 2001), 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, strings.Repeat("z", 2001), 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -171,13 +171,13 @@ func TestSearchToolsTheLengthLimitCountsUTF16Units(t *testing.T) {
 	w := searchWorld(t)
 	fits := strings.Repeat("😀", 1000)    // 2000 units
 	tooLong := strings.Repeat("😀", 1001) // 2002 units, 1001 runes
-	if _, err := app.SearchTools(ctx, w.d, fits, 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, fits, 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.emb.queries) != 1 {
 		t.Fatalf("2000 units must be embedded: %d", len(w.emb.queries))
 	}
-	if _, err := app.SearchTools(ctx, w.d, tooLong, 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, tooLong, 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.emb.queries) != 1 {
@@ -192,11 +192,11 @@ func TestSearchToolsTheServersFilterReachesBothQueriesAndWinsOverRelevance(t *te
 	if _, err := app.ReindexAll(ctx, w.d); err != nil {
 		t.Fatal(err)
 	}
-	both, err := app.SearchTools(ctx, w.d, "pdf", 1, []string{"gitea", "youtrack"})
+	both, err := app.SearchTools(ctx, w.d, "pdf", 1, domain.ToolFilter{Servers: []string{"gitea", "youtrack"}})
 	if err != nil || len(both) != 1 {
 		t.Fatalf("hits = %v, err = %v", both, err)
 	}
-	only, err := app.SearchTools(ctx, w.d, "pdf", 1, []string{"gitea"})
+	only, err := app.SearchTools(ctx, w.d, "pdf", 1, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || !slices.Equal(refsOf(only), []string{"gitea.pdf"}) {
 		t.Fatalf("hits = %v, err = %v", only, err)
 	}
@@ -207,7 +207,7 @@ func TestSearchToolsTheServersFilterReachesBothQueriesAndWinsOverRelevance(t *te
 
 func TestSearchToolsRespectsTheLimit(t *testing.T) {
 	w := searchWorld(t)
-	hits, err := app.SearchTools(ctx, w.d, "pdf", 1, []string{"gitea", "youtrack"})
+	hits, err := app.SearchTools(ctx, w.d, "pdf", 1, domain.ToolFilter{Servers: []string{"gitea", "youtrack"}})
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -219,7 +219,7 @@ func TestSearchToolsKeepsDottedToolNamesIntact(t *testing.T) {
 	if err := app.IndexTools(ctx, w.d, "gitea"); err != nil {
 		t.Fatal(err)
 	}
-	hits, err := app.SearchTools(ctx, w.d, "create an issue", 5, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "create an issue", 5, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) == 0 || hits[0].Ref != "gitea.issues.create" || hits[0].Server != "gitea" {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -229,14 +229,14 @@ func TestSearchToolsAFullTextErrorIsReturned(t *testing.T) {
 	w := searchWorld(t)
 	boom := errors.New("boom")
 	w.idx.errFTS = boom
-	if _, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"}); !errors.Is(err, boom) {
+	if _, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestSearchToolsBothHalvesAreStartedBeforeEitherIsAwaited(t *testing.T) {
 	w := searchWorld(t)
-	if _, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 	// Both ran; their relative order is not part of the contract.
@@ -248,7 +248,7 @@ func TestSearchToolsBothHalvesAreStartedBeforeEitherIsAwaited(t *testing.T) {
 func TestSearchToolsAPanicInTheFullTextQueryBecomesAnError(t *testing.T) {
 	w := searchWorld(t)
 	w.idx.panicFTS = true
-	hits, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if !errors.Is(err, app.ErrPanicked) || hits != nil {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -260,7 +260,7 @@ func TestSearchToolsAPanicInTheFullTextQueryBecomesAnError(t *testing.T) {
 func TestSearchToolsAPanicInTheVectorHalfIsTheTextOnlyFallbackWithTheUsualWarning(t *testing.T) {
 	w := searchWorld(t)
 	w.emb.panicQuery = true
-	hits, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"})
+	hits, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}})
 	if err != nil || len(hits) != 1 || hits[0].Score != 0.5 {
 		t.Fatalf("hits = %v, err = %v", hits, err)
 	}
@@ -277,7 +277,7 @@ func TestSearchToolsAPanicInTheVectorHalfStillWaitsForTheFullTextHalf(t *testing
 	w := searchWorld(t)
 	w.emb.panicQuery = true
 	w.idx.panicFTS = true
-	if _, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"}); !errors.Is(err, app.ErrPanicked) {
+	if _, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); !errors.Is(err, app.ErrPanicked) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -306,10 +306,23 @@ func TestSearchToolsTheHalvesReallyRunAtTheSameTime(t *testing.T) {
 			fail("the full-text query never started while the vector half was in flight")
 		}
 	}
-	if _, err := app.SearchTools(ctx, w.d, "merge", 10, []string{"gitea"}); err != nil {
+	if _, err := app.SearchTools(ctx, w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(failures) != 0 {
 		t.Fatal(failures)
+	}
+}
+
+// The refs closed to the person reach both halves, so they never eat the limit.
+func TestSearchToolsLeavesOutDeniedRefs(t *testing.T) {
+	w := searchWorld(t)
+	all, err := app.SearchTools(ctx, w.d, "pdf", 1, domain.ToolFilter{Servers: []string{"gitea", "youtrack"}})
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%v %v", all, err)
+	}
+	rest, err := app.SearchTools(ctx, w.d, "pdf", 1, domain.ToolFilter{Servers: []string{"gitea", "youtrack"}, DeniedRefs: refsOf(all)})
+	if err != nil || len(rest) != 1 || rest[0].Ref == all[0].Ref {
+		t.Fatalf("without %v: %v %v", refsOf(all), rest, err)
 	}
 }

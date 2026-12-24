@@ -70,7 +70,7 @@ const shell = "<!doctype html><title>the web UI</title>"
 // database. A clock, when given, is the extensions' Runtime.Clock (the licence's and SCIM's).
 func newEEStack(t *testing.T, env map[string]string, clock kernel.Clock) *eeStack {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec // G102: the server binds every interface; the port probe must match it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +156,7 @@ func (s *eeStack) serve() {
 		}
 		select {
 		case code := <-done:
+			done <- code // for the cleanup
 			s.t.Fatalf("the server stopped (exit %d): %s", code, s.logs.String())
 		default:
 		}

@@ -1,3 +1,4 @@
+import { SYNC_NEEDS_CONNECTION } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
@@ -48,6 +49,13 @@ describe('ServerPage', () => {
     expect(alert.textContent).toContain('OAuth provider unavailable');
   });
 
+  it("a missing connection says to connect one's own account, with a link", async () => {
+    mount(serverView({ lastSyncError: SYNC_NEEDS_CONNECTION }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Connect your own account');
+    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/connections');
+  });
+
   it('shows the upstream MCP protocol version when it is known', async () => {
     mount(serverView({ protocolVersion: '2026-07-28' }));
     expect(await screen.findByText('MCP protocol')).toBeTruthy();
@@ -60,7 +68,7 @@ describe('ServerPage', () => {
     expect(screen.queryByText('MCP protocol')).toBeNull();
   });
 
-  it('a sync failure from REST goes to an ErrorAlert with its Russian text', async () => {
+  it('a sync refused for a missing connection links to Connections', async () => {
     server.use(
       http.post('/api/servers/gitea/sync', () =>
         HttpResponse.json(
@@ -71,13 +79,15 @@ describe('ServerPage', () => {
     );
     const { user } = mount();
     await user.click(await screen.findByRole('button', { name: 'Sync now' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Admin connection required');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(SYNC_NEEDS_CONNECTION);
+    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/connections');
   });
 
-  it('the "Hidden" switch of a tool PUTs …/hidden', async () => {
+  it('the "Hidden" switch of a tool changes that tool alone', async () => {
     let body: unknown;
     server.use(
-      http.put('/api/servers/gitea/tools/create_issue/hidden', async ({ request }) => {
+      http.put('/api/servers/gitea/tools/hidden', async ({ request }) => {
         body = await request.json();
         return new HttpResponse(null, { status: 204 });
       }),
@@ -85,7 +95,7 @@ describe('ServerPage', () => {
     const { user } = mount();
     const row = (await screen.findByText('create_issue')).closest('tr')!;
     await user.click(within(row).getByRole('checkbox', { name: 'Hidden: create_issue' }));
-    await waitFor(() => expect(body).toEqual({ hidden: true }));
+    await waitFor(() => expect(body).toEqual({ tools: ['create_issue'], hidden: true }));
   });
 
   it('shows what the content checks found in a tool, hidden characters as code points', async () => {

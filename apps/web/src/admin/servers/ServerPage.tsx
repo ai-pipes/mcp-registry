@@ -1,4 +1,4 @@
-import { SyncResult } from '@mcp/contracts';
+import { SYNC_NEEDS_CONNECTION, SyncResult } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCwIcon } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -22,6 +22,18 @@ function BackLink() {
     <Link to="/admin/servers" className="text-sm text-muted-foreground hover:underline">
       ← {t.back}
     </Link>
+  );
+}
+
+/** The first sync of a server with personal credentials runs as the administrator who presses it. */
+function ConnectFirst() {
+  return (
+    <>
+      {SYNC_NEEDS_CONNECTION}. {t.connectFirst}{' '}
+      <Link to="/connections" className="underline">
+        {t.connectFirstLink}
+      </Link>
+    </>
   );
 }
 
@@ -91,9 +103,22 @@ function ExistingServer({ slug }: { slug: string }) {
         </div>
       </div>
       {setStatus.isError && <ErrorAlert error={setStatus.error} />}
-      {sync.isError && <ErrorAlert title={t.syncErrorFailed} error={sync.error} />}
+      {sync.isError && (
+        <ErrorAlert
+          title={t.syncErrorFailed}
+          error={sync.error}
+          message={
+            isApiError(sync.error) && sync.error.code === 'needs_connection' ? (
+              <ConnectFirst />
+            ) : undefined
+          }
+        />
+      )}
       {s.lastSyncError && !sync.isError && (
-        <ErrorAlert title={t.syncErrorTitle} message={s.lastSyncError} />
+        <ErrorAlert
+          title={t.syncErrorTitle}
+          message={s.lastSyncError === SYNC_NEEDS_CONNECTION ? <ConnectFirst /> : s.lastSyncError}
+        />
       )}
       {s.protocolVersion !== undefined && (
         <p className="flex gap-2 text-sm text-muted-foreground">
@@ -111,7 +136,7 @@ function ExistingServer({ slug }: { slug: string }) {
         ) : tools.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t.noTools}</p>
         ) : (
-          <ToolsTable slug={slug} tools={tools.data} />
+          <ToolsTable slug={slug} tools={tools.data} server={s} />
         )}
       </section>
 

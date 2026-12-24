@@ -5,7 +5,8 @@
 // 0.0.0.0:8080/mcp (Streamable HTTP, the official Go SDK) and answers 401 to any request without
 // `X-Smoke-Key: Key <SMOKE_UPSTREAM_SECRET>`. It writes one line per request to stdout,
 // `request <JSON-RPC method or -> authorized=<true|false>`, never the key itself; smoke.sh reads
-// those lines. It replaced the 1.x TypeScript smoke upstream and prints the same lines.
+// those lines. With SMOKE_WAIT_TOOL=on it also serves `wait`, which echoes after `seconds` (at most
+// 60): the long call of scripts/helm-cluster-smoke.sh. It replaced the 1.x TypeScript smoke upstream and prints the same lines.
 package main
 
 import (
@@ -37,7 +38,7 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "SMOKE_UPSTREAM_SECRET is not set")
 		os.Exit(2)
 	}
-	srv := &http.Server{Addr: ":8080", Handler: newHandler("Key "+key, os.Stdout), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: newHandler("Key "+key, os.Stdout, os.Getenv("SMOKE_WAIT_TOOL") == "on"), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go func() {
@@ -55,7 +56,7 @@ func main() {
 
 // newHandler is the upstream: the key check and the request log in front of the SDK's handler.
 // want is the whole expected header value; it is compared in constant time and never written.
-func newHandler(want string, log io.Writer) http.Handler {
+func newHandler(want string, log io.Writer, waitTool bool) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "smoke-upstream", Version: "1.0.0"}, nil)
 	server.AddTool(&mcp.Tool{
 		Name:        "echo",
@@ -67,6 +68,17 @@ func newHandler(want string, log io.Writer) http.Handler {
 			"required":   []string{"text"},
 		},
 	}, echo)
+	if waitTool {
+		server.AddTool(&mcp.Tool{
+			Name:        "wait",
+			Description: "Echo the arguments back after the given number of seconds.",
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"seconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 60}},
+				"required":   []string{"seconds"},
+			},
+		}, wait)
+	}
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,
 		DisableLocalhostProtection: true, // the gateway reaches it as upstream:8080
@@ -97,6 +109,22 @@ func newHandler(want string, log io.Writer) http.Handler {
 		}
 		sdk.ServeHTTP(w, r)
 	})
+}
+
+// wait is echo after `seconds`; the caller's end cuts it short.
+func wait(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var args struct {
+		Seconds int `json:"seconds"`
+	}
+	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil || args.Seconds < 0 || args.Seconds > 60 {
+		return nil, errors.New("seconds must be 0-60")
+	}
+	select {
+	case <-time.After(time.Duration(args.Seconds) * time.Second):
+		return echo(ctx, req)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // echo answers with the arguments as they were sent, as text.

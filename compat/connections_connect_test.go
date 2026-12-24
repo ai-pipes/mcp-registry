@@ -4,7 +4,9 @@ package compat_test
 
 import (
 	"fmt"
+	"html"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -185,6 +187,9 @@ func TestConnectionsConnectFlow(t *testing.T) {
 	})
 }
 
+// connResumePage finds the address the callback's page opens (deviation connect-any-site).
+var connResumePage = regexp.MustCompile(`<meta http-equiv="refresh" content="0;url=([^"]+)">`)
+
 func TestConnectionsConnectCallbackRefusals(t *testing.T) {
 	s := harness.Shared(t)
 	admin := s.Admin(t)
@@ -243,6 +248,28 @@ func TestConnectionsConnectCallbackRefusals(t *testing.T) {
 		u := connStart(t, p.c, env.slug)
 		back := connAuthorize(t, s, u)
 		before := exchanges()
+		if s.Fixed(harness.DevConnectAnySite) {
+			// The page that opens the callback once more, for a browser that held the cookie back.
+			r := s.Anonymous().Do(t, "GET", back, nil)
+			m := connResumePage.FindStringSubmatch(string(r.Body))
+			if r.Status != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") || r.Header.Get("Cache-Control") != "no-store" || m == nil {
+				t.Fatalf("anonymous callback with a valid state and code: %d %v, want the resume page", r.Status, r.Header)
+			}
+			if strings.Contains(string(r.Body), "<script") {
+				t.Fatal("the resume page has a script")
+			}
+			next, err := url.Parse(html.UnescapeString(m[1]))
+			if err != nil {
+				t.Fatal("the resume page's address does not parse")
+			}
+			first, _ := url.Parse(back)
+			want := first.Query()
+			want.Set("resumed", "1")
+			if next.IsAbs() || next.Host != "" || next.Path != first.Path || next.Query().Encode() != want.Encode() {
+				t.Fatalf("the resume page leads to %s with other parameters than state, code and resumed=1", next.Path)
+			}
+			back = next.String()
+		}
 		if loc := connCallback(t, s.Anonymous(), back); loc != "/connections?error=unauthenticated" {
 			t.Fatalf("anonymous callback with a valid state and code: %q", loc)
 		}

@@ -54,6 +54,20 @@ describe('ServerForm', () => {
     expect(screen.getByRole('button', { name: 'Add parameter' })).toBeTruthy();
   });
 
+  it('an OAuth server shows the callback URL to register, ready to copy', async () => {
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.click(screen.getByRole('radio', { name: 'User token (PAT)' }));
+    expect(screen.queryByLabelText('Callback URL')).toBeNull();
+
+    await user.click(screen.getByRole('radio', { name: 'User OAuth' }));
+    const url = `${window.location.origin}/api/connections/callback`;
+    const field = screen.getByLabelText<HTMLInputElement>('Callback URL');
+    expect(field.value).toBe(url);
+    expect(field.readOnly).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Copy: Callback URL' }));
+    expect(await navigator.clipboard.readText()).toBe(url);
+  });
+
   it('with secretSet the secret shows "set" and an empty input', () => {
     renderWithApp(
       <ServerForm
@@ -188,8 +202,11 @@ describe('ServerForm', () => {
     await user.click(screen.getByRole('radio', { name: 'User OAuth' }));
     await user.type(screen.getByLabelText('Authorize URL'), 'https://hub.example.com/authorize');
     await user.type(screen.getByLabelText('Token URL'), 'https://hub.example.com/token');
+    expect(screen.queryByText(/^No client secret/)).toBeNull();
     await user.type(screen.getByLabelText('Client ID'), 'cid');
+    expect(screen.getByText(/^No client secret/)).toBeTruthy();
     await user.type(screen.getByLabelText('Client secret'), 'csecret');
+    expect(screen.queryByText(/^No client secret/)).toBeNull();
     await user.type(screen.getByLabelText('Scopes'), 'YouTrack Hub');
     await user.click(screen.getByRole('button', { name: 'Add parameter' }));
     await user.type(screen.getByLabelText('Parameter key 1'), 'access_type');
@@ -321,6 +338,24 @@ describe('ServerForm', () => {
       );
       return sent;
     }
+
+    it('shows and sends what happens to new tools', async () => {
+      const sent = capturePut();
+      const { user } = renderWithApp(
+        <ServerForm server={serverView({ newTools: 'hide' })} onSaved={noop} />,
+      );
+      const hideNew = screen.getByRole('checkbox', { name: 'Hide new tools' });
+      expect(hideNew.getAttribute('aria-checked')).toBe('true');
+      await user.click(hideNew);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.body).toBeDefined());
+      expect(sent.body).toHaveProperty('newTools', 'show');
+    });
+
+    it('says before the first sync that a new server starts empty', () => {
+      renderWithApp(<ServerForm onSaved={noop} />);
+      expect(screen.getByText(/the server starts with no visible tools/)).toBeTruthy();
+    });
 
     it('sends only groups when nobody is named: no users key', async () => {
       const sent = capturePut();

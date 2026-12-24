@@ -113,9 +113,9 @@ func TestHealthzIsGetOnly(t *testing.T) {
 // /readyz asks it (no pool here: fail) and says fail while draining; only GET and HEAD of the
 // exact paths are the probes.
 func TestProbesAreGetOnly(t *testing.T) {
-	var draining bool
+	var draining drain
 	cfg := testConfig()
-	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, func() bool { return draining }, modulePaths{})
+	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, &draining, modulePaths{})
 	for _, tc := range []struct {
 		method, path string
 		code         int
@@ -138,7 +138,7 @@ func TestProbesAreGetOnly(t *testing.T) {
 			t.Errorf("%s %s: headers %v", tc.method, tc.path, w.Header())
 		}
 	}
-	draining = true
+	draining.begun.Store(true)
 	if w := do(h, httptest.NewRequest("GET", "/livez", nil)); w.Code != 200 {
 		t.Errorf("livez while draining: %d", w.Code)
 	}
@@ -173,7 +173,7 @@ func TestProbesAreNotTheSPAShell(t *testing.T) {
 // Behind a load balancer the server must not close an idle connection before the balancer does:
 // 75 s is above the 60 s idle timeout of the common balancers (AWS ALB, nginx's keepalive_timeout).
 func TestServerTimeouts(t *testing.T) {
-	srv := newHTTPServer(http.NotFoundHandler(), discardLogger())
+	srv := newHTTPServer(http.NotFoundHandler(), &drain{}, discardLogger())
 	if srv.IdleTimeout != 75*time.Second || srv.ReadHeaderTimeout != 10*time.Second || srv.MaxHeaderBytes != 16<<10 {
 		t.Fatalf("idle %v, read header %v, max header bytes %d", srv.IdleTimeout, srv.ReadHeaderTimeout, srv.MaxHeaderBytes)
 	}

@@ -59,6 +59,65 @@ func IsAdmin(a Actor) bool { return a.Role == RoleAdmin }
 // member only an active one open to all, to one of their groups or to them by id; a disabled
 // server nobody.
 func CanUse(access Access, status ServerStatus, actor Actor) bool {
-	return status == StatusActive &&
-		access.Allows(kernel.Actor{UserID: actor.UserID, Groups: actor.Groups, Admin: IsAdmin(actor)})
+	return status == StatusActive && allows(access, actor)
+}
+
+func allows(access Access, actor Actor) bool {
+	return access.Allows(kernel.Actor{UserID: actor.UserID, Groups: actor.Groups, Admin: IsAdmin(actor)})
+}
+
+// ToolRuleAllows reports whether a tool's own rule lets the actor through: no rule (nil) means the
+// server's access is enough. It judges the rule alone: a tool is usable only when its server is too
+// (CanUse), so a rule narrows the server's access and never widens it.
+func ToolRuleAllows(rule *Access, actor Actor) bool { return rule == nil || allows(*rule, actor) }
+
+// ParseToolRule validates a tool's rule like a server's access. Open to all is no rule (nil).
+func ParseToolRule(rule *Access) (*Access, error) {
+	if rule == nil {
+		return nil, nil
+	}
+	a, err := ParseAccess(*rule)
+	if err != nil || a.Kind == AccessAll {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func cloneRule(rule *Access) *Access {
+	if rule == nil {
+		return nil
+	}
+	a := rule.Clone()
+	return &a
+}
+
+func sameRule(a, b *Access) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// AuditAccessLimit is how many groups and how many people an audit record lists of an access.
+const AuditAccessLimit = 50
+
+// AuditToolRule is a tool's rule for an audit record: nil when there is none, otherwise its kind, its
+// groups and the ids of its people, each list cut to AuditAccessLimit with truncated: true.
+func AuditToolRule(rule *Access) any {
+	if rule == nil {
+		return nil
+	}
+	out := map[string]any{"kind": string(rule.Kind)}
+	list := func(key string, items []string) {
+		if len(items) > AuditAccessLimit {
+			items = items[:AuditAccessLimit]
+			out["truncated"] = true
+		}
+		out[key] = append([]string{}, items...)
+	}
+	list("groups", rule.Groups)
+	if len(rule.Users) > 0 {
+		list("users", rule.Users)
+	}
+	return out
 }

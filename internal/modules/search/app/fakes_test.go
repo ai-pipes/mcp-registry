@@ -347,7 +347,7 @@ func (m *memIndex) ArtifactVectorCandidates(_ context.Context, emb []float32, li
 	return out, nil
 }
 
-func (m *memIndex) FTSCandidates(_ context.Context, query string, limit int, servers []string) ([]domain.Candidate, error) {
+func (m *memIndex) FTSCandidates(_ context.Context, query string, limit int, f domain.ToolFilter) ([]domain.Candidate, error) {
 	m.j.add("fts")
 	if m.onFTS != nil {
 		m.onFTS()
@@ -357,14 +357,14 @@ func (m *memIndex) FTSCandidates(_ context.Context, query string, limit int, ser
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ftsServers = append(m.ftsServers, servers)
+	m.ftsServers = append(m.ftsServers, f.Servers)
 	if m.errFTS != nil {
 		return nil, m.errFTS
 	}
 	words := strings.Fields(strings.ToLower(query))
 	var out []domain.Candidate
 	for _, d := range m.docs {
-		if !slices.Contains(servers, d.Server) {
+		if !slices.Contains(f.Servers, d.Server) || slices.Contains(f.DeniedRefs, d.Ref) {
 			continue
 		}
 		title := ""
@@ -395,18 +395,18 @@ func dot(a, b []float32) float64 {
 	return s
 }
 
-func (m *memIndex) VectorCandidates(_ context.Context, emb []float32, limit int, floor float64, servers []string) ([]domain.Candidate, error) {
+func (m *memIndex) VectorCandidates(_ context.Context, emb []float32, limit int, floor float64, f domain.ToolFilter) ([]domain.Candidate, error) {
 	m.j.add("vector")
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.vecServers = append(m.vecServers, servers)
+	m.vecServers = append(m.vecServers, f.Servers)
 	m.lastFloor, m.lastLimit = floor, limit
 	if m.errVec != nil {
 		return nil, m.errVec
 	}
 	var docs []app.Document
 	for _, d := range m.docs {
-		if d.Embedding != nil && slices.Contains(servers, d.Server) && dot(d.Embedding, emb) >= floor {
+		if d.Embedding != nil && slices.Contains(f.Servers, d.Server) && !slices.Contains(f.DeniedRefs, d.Ref) && dot(d.Embedding, emb) >= floor {
 			docs = append(docs, d)
 		}
 	}

@@ -86,7 +86,7 @@ func TestServerFileIsParsedLikeJSONParse(t *testing.T) {
 }
 
 func TestServerFileListsEveryIssueInSchemaOrder(t *testing.T) {
-	raw := `{"slug":7,"name":"","description":5,"url":"ftp://x","auth":{"kind":"oauth_user"},"access":{"kind":"groups","groups":["",3]},"timeoutMs":5,"dailyLimit":0}`
+	raw := `{"slug":7,"name":"","description":5,"url":"ftp://x","auth":{"kind":"oauth_user"},"access":{"kind":"groups","groups":["",3]},"timeoutMs":5,"dailyLimit":0,"newTools":"ask"}`
 	_, issues, err := cathttp.ParseServerFile([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestServerFileListsEveryIssueInSchemaOrder(t *testing.T) {
 	for _, i := range issues {
 		paths = append(paths, i.Path)
 	}
-	want := []string{"name", "description", "url", "auth.oauth", "auth.header", "auth.template", "access.groups.0", "access.groups.1", "timeoutMs", "dailyLimit", "slug"}
+	want := []string{"name", "description", "url", "auth.oauth", "auth.header", "auth.template", "access.groups.0", "access.groups.1", "timeoutMs", "dailyLimit", "newTools", "slug"}
 	if !reflect.DeepEqual(paths, want) {
 		t.Fatalf("paths %v\nwant  %v", paths, want)
 	}
@@ -122,19 +122,19 @@ func TestTheRESTDecoderTakesTheFirstIssueOfTheSameMachinery(t *testing.T) {
 }
 
 func TestAValidServerFileIsWhatRESTHandsToTheUseCase(t *testing.T) {
-	raw := `{"slug":"gitea","secret":"ignored","extra":1,"name":"Gitea","description":"d","url":" https://x.example/\tm ","auth":{"kind":"oauth_user","header":"Authorization","template":"Bearer {secret}","oauth":{"authorizeUrl":"https://x.example/a","tokenUrl":"https://x.example/t","clientId":"c","scopes":["s"],"extraAuthorizeParams":{"z":"1","a":"2","z":"3"}}},"access":{"kind":"groups","groups":["dev"]}}`
+	raw := `{"slug":"gitea","secret":"ignored","extra":1,"name":"Gitea","description":"d","url":" https://x.example/\tm ","auth":{"kind":"oauth_user","header":"Authorization","template":"Bearer {secret}","oauth":{"authorizeUrl":"https://x.example/a","tokenUrl":"https://x.example/t","clientId":"c","scopes":["s"],"extraAuthorizeParams":{"z":"1","a":"2","z":"3"}}},"access":{"kind":"groups","groups":["dev"]},"newTools":"hide"}`
 	in, issues, err := cathttp.ParseServerFile([]byte(raw))
 	if err != nil || len(issues) != 0 {
 		t.Fatal(issues, err)
 	}
-	timeout := (*int)(nil)
+	timeout, newTools := (*int)(nil), domain.HideNewTools
 	want := app.ServerInput{Slug: "gitea", Fields: app.ServerFields{
 		Name: "Gitea", Description: "d", URL: " https://x.example/\tm ",
 		Auth: domain.AuthMode{Kind: domain.AuthOAuthUser, Header: "Authorization", Template: "Bearer {secret}", OAuth: &domain.OAuthClientConfig{ //nolint:gosec // G101: made-up OAuth endpoints of a test server, not credentials
 			AuthorizeURL: "https://x.example/a", TokenURL: "https://x.example/t", ClientID: "c", Scopes: []string{"s"},
 			ExtraAuthorizeParams: []domain.AuthorizeParam{{Key: "z", Value: "3"}, {Key: "a", Value: "2"}},
 		}},
-		Access: domain.Access{Kind: domain.AccessGroups, Groups: []string{"dev"}}, TimeoutMs: timeout,
+		Access: domain.Access{Kind: domain.AccessGroups, Groups: []string{"dev"}}, TimeoutMs: timeout, NewTools: &newTools,
 	}}
 	if !reflect.DeepEqual(in, want) {
 		t.Fatalf("got  %+v\nwant %+v", in, want)

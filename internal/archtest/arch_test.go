@@ -479,6 +479,10 @@ var goRuleFixtures = []struct {
 		v, err := EEFilesWithoutHeader("testdata/" + f)
 		return len(v), err
 	}},
+	{"a migration keeps the previous version running", "migration-breaks-previous", "migration-compatible", func(f string) (int, error) {
+		v, err := BreakingMigrations("testdata/" + f)
+		return len(v), err
+	}},
 	{"every component matches a directory", "component-unmatched", "component-matched", func(f string) (int, error) {
 		v, err := UnmatchedComponents("testdata/" + f)
 		return len(v), err

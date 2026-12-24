@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,6 +164,35 @@ func TestAccessAllows(t *testing.T) {
 	for _, c := range cases {
 		if got := c.a.Allows(c.actor); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAccessReasons(t *testing.T) {
+	reason := func(k kernel.AccessReasonKind) kernel.AccessReason { return kernel.AccessReason{Kind: k} }
+	group := func(g string) kernel.AccessReason {
+		return kernel.AccessReason{Kind: kernel.ReasonGroup, Group: g}
+	}
+	cases := []struct {
+		name  string
+		a     kernel.Access
+		actor kernel.Actor
+		want  []kernel.AccessReason
+	}{
+		{"an admin outside the lists", groupsAccess("dev"), kernel.Actor{UserID: "u", Admin: true}, []kernel.AccessReason{reason(kernel.ReasonAdmin)}},
+		{"an admin in a listed group", groupsAccess("dev"), kernel.Actor{Groups: []string{"dev"}, Admin: true}, []kernel.AccessReason{reason(kernel.ReasonAdmin), group("dev")}},
+		{"open to all", kernel.Access{Kind: kernel.AccessAll}, kernel.Actor{UserID: "u", Groups: []string{"dev"}}, []kernel.AccessReason{reason(kernel.ReasonEveryone)}},
+		{"every matching group, once", groupsAccess("dev", "ops", "qa"), kernel.Actor{Groups: []string{"ops", "x", "dev", "ops"}}, []kernel.AccessReason{group("ops"), group("dev")}},
+		{"by name and by group", usersAccess([]string{"dev"}, alice), kernel.Actor{UserID: alice, Groups: []string{"dev"}}, []kernel.AccessReason{reason(kernel.ReasonNamed), group("dev")}},
+		{"nobody", groupsAccess("dev"), kernel.Actor{UserID: "u", Groups: []string{"ops"}}, nil},
+		{"an empty user id is never named", usersAccess(nil, ""), kernel.Actor{}, nil},
+	}
+	for _, c := range cases {
+		if got := c.a.Reasons(c.actor); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+		if c.a.Allows(c.actor) != (len(c.want) > 0) {
+			t.Errorf("%s: Allows disagrees with its reasons", c.name)
 		}
 	}
 }

@@ -18,7 +18,7 @@ import (
 // Edition is the enterprise edition: named ee, with its migration set (ee_NNNN_*.sql, applied after
 // the core's) and the modules it adds to the core: the licence (LICENSE_KEY or LICENSE_KEY_FILE)
 // SCIM provisioning (its token commands always, the rest with SCIM=on) and audit export (with the
-// licence feature audit_export).
+// licence feature audit_export); with CLUSTER_MODE=on also the check of the licence feature ha.
 func Edition() app.Edition {
 	return app.Edition{
 		Name:          "ee",
@@ -41,7 +41,7 @@ func extensions(env map[string]string) ([]app.Extension, error) {
 // LICENSE_KEY_FILE (by the rule of SECRETS_KEY_FILE) verified against keys, then the scim module
 // over the same licence value (one parse for all; with SCIM off it carries only the token
 // commands), then the audit export module (with audit_export licensed). A refused variable (the
-// key's, SCIM, SCIM_GROUP_NAME, AUDIT_CHAIN_KEY, AUDIT_RETENTION) is a configuration error; a key that does not verify is not (the server
+// key's, SCIM, SCIM_GROUP_NAME, AUDIT_CHAIN_KEY, AUDIT_RETENTION, CLUSTER_MODE) is a configuration error; a key that does not verify is not (the server
 // starts as the core and logs one warn record).
 func extensionsWith(env map[string]string, keys map[string]ed25519.PublicKey) ([]app.Extension, error) {
 	key, err := config.SecretVar(env, "LICENSE_KEY", readTextFile)
@@ -56,6 +56,14 @@ func extensionsWith(env map[string]string, keys map[string]ed25519.PublicKey) ([
 	if err != nil {
 		return nil, err
 	}
+	cluster, err := clusterModeOf(env)
+	if err != nil {
+		return nil, err
+	}
 	lic := license.Load(license.Config{Key: key}, keys)
-	return []app.Extension{lic.Extension(), scimExtension(scim, lic), auditExportExtension(audit, lic)}, nil
+	ext := []app.Extension{lic.Extension(), scimExtension(scim, lic), auditExportExtension(audit, lic)}
+	if cluster {
+		ext = append(ext, clusterExtension(lic))
+	}
+	return ext, nil
 }

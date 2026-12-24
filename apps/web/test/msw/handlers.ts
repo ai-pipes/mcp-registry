@@ -1,7 +1,7 @@
 import type { ErrorBody, FolderView, SkillSetChoices } from '@mcp/contracts';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import { folderView } from '../fixtures.ts';
+import { artifactAccess, folderView } from '../fixtures.ts';
 
 /** `ErrorBody` JSON response, as the server sends for every non-2xx. */
 export function errorResponse(status: number, code: string, message = code) {
@@ -19,6 +19,10 @@ export const server = setupServer(
   http.get('/api/artifacts/:kind/:slug/checks', () =>
     HttpResponse.json({ high: 0, warnings: 0, findings: [] }),
   ),
+  // What an administrator's artifact page adds: who sees it, and the people to check. A member's
+  // page must not ask (AccessPanel.test.tsx).
+  http.get('/api/artifacts/:kind/:slug/access', () => HttpResponse.json(artifactAccess())),
+  http.get('/api/users', () => HttpResponse.json([])),
 );
 
 /** Stubs `GET /api/auth/me` as a signed-in user (member by default). */

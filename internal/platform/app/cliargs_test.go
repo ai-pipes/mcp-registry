@@ -152,6 +152,7 @@ func TestUsageNamesEveryCommandOfTheReference(t *testing.T) {
 		// Registered since milestone 7.
 		"rotate-secrets-key": {Name: "rotate-secrets-key", Usage: "  rotate-secrets-key\n"},
 		"reset-key-check":    {Name: "reset-key-check", Usage: "  reset-key-check --yes\n"},
+		"migrate":            {Name: "migrate", Usage: "  migrate\n"},
 	})
 	for _, name := range usageOrder {
 		if !strings.Contains(got, name) {

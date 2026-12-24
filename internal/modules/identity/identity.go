@@ -381,6 +381,20 @@ func (s *Service) UserNames(ctx context.Context, ids []string) (map[string]strin
 	return app.UserNames(ctx, s.d, ids)
 }
 
+// KindService is the AccessSubject.Kind of a service account.
+const KindService = domain.KindService
+
+// AccessSubject is a stored person or service account as access rules see them, with what stops them
+// from using their access.
+type AccessSubject = app.AccessSubject
+
+// AccessSubjects maps the ids that name a stored person or service account to how access rules see
+// them now, for explaining to an administrator who may see what; unknown ids are absent. Admins only
+// (forbidden otherwise).
+func (s *Service) AccessSubjects(ctx context.Context, by Principal, ids []string) (map[string]AccessSubject, error) {
+	return app.AccessSubjects(ctx, s.d, by, ids)
+}
+
 // IsUserActiveAdmin reports whether the person is still an enabled admin, for work done on an
 // admin's behalf without a session, such as scheduled catalog sync.
 func (s *Service) IsUserActiveAdmin(ctx context.Context, userID string) (bool, error) {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ContentChecks } from './artifacts.ts';
+import { AccessInput } from './servers.ts';
 
 export const ToolAnnotations = z.object({
   readOnlyHint: z.boolean().optional(),
@@ -39,6 +40,8 @@ export const AdminTool = CatalogTool.extend({
   inputSchema: z.record(z.string(), z.unknown()),
   outputSchema: z.record(z.string(), z.unknown()).nullable(),
   hidden: z.boolean(),
+  /** The tool's own access rule, which narrows the server's; absent: the server's access applies. */
+  access: AccessInput.optional(),
   checks: ContentChecks.optional(),
 });
 export type AdminTool = z.infer<typeof AdminTool>;
@@ -48,3 +51,14 @@ export const AdminToolList = z.array(AdminTool);
 /** `PUT /api/servers/:slug/tools/:name/hidden` */
 export const SetHiddenRequest = z.object({ hidden: z.boolean() });
 export type SetHiddenRequest = z.infer<typeof SetHiddenRequest>;
+
+/** Tool names of one server in a batch request. */
+const ToolNames = z.array(z.string()).min(1).max(500);
+
+/** `PUT /api/servers/:slug/tools/hidden`: all of them or, on any refusal, none. */
+export const SetToolsHiddenRequest = z.object({ tools: ToolNames, hidden: z.boolean() });
+export type SetToolsHiddenRequest = z.infer<typeof SetToolsHiddenRequest>;
+
+/** `PUT /api/servers/:slug/tools/access`: `null` (or kind `all`) removes the tools' own rules. */
+export const SetToolsAccessRequest = z.object({ tools: ToolNames, access: AccessInput.nullable() });
+export type SetToolsAccessRequest = z.infer<typeof SetToolsAccessRequest>;

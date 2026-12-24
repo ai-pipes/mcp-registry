@@ -1,4 +1,4 @@
-// The served UI under the served, strict CSP (see CLAUDE.md, Web UI): no violations in a real browser, and
+// The served UI under the served, strict CSP (see apps/web/CLAUDE.md, CSP): no violations in a real browser, and
 // no <style> element at all (a dependency that starts inserting one fails here). Toasts are
 // covered by Toaster.test.tsx.
 import { expect, test, type Page } from '@playwright/test';
@@ -179,6 +179,35 @@ const folder = {
   ownPolicy: true,
 };
 
+// Who sees the skill, with a person checked and a baseline that misses a group.
+const artifactAccess = {
+  status: 'active',
+  published: true,
+  folder: {
+    ...general,
+    status: 'active',
+    policy: { ...folder.policy, visibility: { kind: 'groups', groups: ['local:ops'] } },
+    ownPolicy: true,
+  },
+  baseline: {
+    mode: 'required',
+    access: { kind: 'groups', groups: ['backend'] },
+    unreached: { everyone: false, groups: ['backend'], people: [] },
+  },
+  people: [],
+  person: {
+    id: 's1',
+    name: 'CI Bot',
+    kind: 'service',
+    managed: false,
+    lastLoginAt: null,
+    sees: true,
+    denied: null,
+    reasons: [{ kind: 'group', group: 'local:ops' }],
+    baseline: null,
+  },
+};
+
 // A string stub is a file body (text/plain); anything else is JSON.
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
@@ -272,6 +301,12 @@ const stubs: Record<string, unknown> = {
         description: 'text direction control (U+202E)',
       },
     ],
+  },
+  '/api/artifacts/skill/deploy-docker/access': artifactAccess,
+  '/api/artifacts/subagent/reviewer/access': { ...artifactAccess, baseline: null },
+  '/api/baselines/deploy-docker/check': {
+    folder: general,
+    unreached: { everyone: true, groups: [], people: [] },
   },
   '/api/artifacts/subagent/reviewer/checks': { high: 0, warnings: 0, findings: [] },
   '/api/artifacts/subagent/reviewer': {
@@ -440,6 +475,53 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await page.getByRole('button', { name: 'Members' }).click();
   await page.getByRole('dialog').getByRole('combobox', { name: 'Members' }).fill('CI');
   await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
+  await checkCsp();
+});
+
+// Who sees a skill, the check of a person, the move that opens it to everyone and the baseline
+// warning: a popup and dialogs over the panels, all under the policy.
+test('the access panel, the move dialog and the baseline warning work under the strict CSP', async ({
+  page,
+}) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.route(/\/api\/folders(\?|$)/, (route) =>
+    route.fulfill({
+      json: [
+        { ...folder, audience: 'restricted' },
+        { ...folder, slug: 'docs', name: 'Docs', audience: 'everyone' },
+      ],
+    }),
+  );
+  await page.goto('/skills/deploy-docker');
+  const panel = page.getByRole('region', { name: 'Who can see this' });
+  await expect(panel.getByText(/is not visible to the group backend/)).toBeVisible();
+  await panel.getByRole('combobox', { name: 'Check a person' }).fill('CI');
+  await page.getByRole('option', { name: /CI Bot/ }).click();
+  await expect(panel.getByText('CI Bot sees it: group local:ops.')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Move', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const move = dialog.getByRole('button', { name: 'Move', exact: true });
+  await expect(dialog.getByText('Everyone will see it')).toBeVisible();
+  await expect(move).toBeDisabled();
+  await dialog.getByRole('checkbox').click();
+  await expect(move).toBeEnabled();
+  await checkCsp();
+
+  await page.goto('/folders');
+  await expect(page.getByText('Restricted', { exact: true })).toBeVisible();
+  await page.goto('/subagents/new');
+  const folderField = page.getByRole('combobox', { name: 'Folder' });
+  await folderField.click();
+  await page.getByRole('option', { name: 'Docs — Visible to everyone' }).click();
+  await expect(page.getByText(/^After publishing, everyone who can sign in/)).toBeVisible();
+  await checkCsp();
+
+  await page.goto('/admin/baselines');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.getByRole('dialog').getByText(/is not visible to everyone/)).toBeVisible();
   await checkCsp();
 });
 

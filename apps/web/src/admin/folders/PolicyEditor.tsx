@@ -4,6 +4,7 @@ import { useClearFolderPolicy, useSetFolderPolicy } from '@/api/artifactMutation
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
+import { Warning } from '@/artifacts/Warning.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -98,6 +99,9 @@ export function PolicyEditor({ folder }: { folder: FolderView }) {
         {formError !== null && <ErrorAlert message={formError} />}
         {access('visibility', t.visibility)}
         {access('publishers', t.publishers)}
+        {form.visibility.kind === 'groups' && form.publishers.kind === 'all' && (
+          <Warning>{t.openPublishers}</Warning>
+        )}
         <fieldset className="flex flex-col gap-3">
           <legend className="mb-1 text-sm font-medium">{t.review}</legend>
           <RadioGroup

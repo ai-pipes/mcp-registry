@@ -18,18 +18,34 @@
     "strategy"
   ],
   "properties": {
+    "edition": {
+      "description": "Which published image runs when image.repository is empty; ee also sets EXPECT_EDITION.",
+      "enum": ["core", "ee"]
+    },
     "image": {
       "type": "object",
       "required": ["repository"],
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
-        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+        "repository": {
+          "description": "Default: the edition's published image.",
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
+        "pullPolicy": {
+          "enum": ["Always", "IfNotPresent", "Never"]
+        }
       },
       "additionalProperties": false
     },
-    "imagePullSecrets": { "type": "array" },
+    "imagePullSecrets": {
+      "type": "array"
+    },
     "publicUrl": {
       "description": "PUBLIC_URL: the address people and agents use.",
       "type": "string",
@@ -45,47 +61,164 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^postgres(ql)?://",
-          "not": { "pattern": "^postgres(ql)?://[^/@]*:[^/@]*@" }
+          "not": {
+            "pattern": "^postgres(ql)?://[^/@]*:[^/@]*@"
+          }
+        },
+        "migrationUrl": {
+          "description": "DATABASE_MIGRATION_URL without a password: the direct address when url names a pooler.",
+          "type": "string",
+          "pattern": "^(postgres(ql)?://.*)?$",
+          "not": {
+            "pattern": "^postgres(ql)?://[^/@]*:[^/@]*@|[?&]password="
+          }
         }
       },
       "additionalProperties": false
     },
     "existingSecret": {
-      "description": "A Secret with the keys secrets-key, pg-password, (with oidc.enabled) oidc-client-secret, (with license.enabled) license-key and (with the auditExport switches) audit-chain-key, audit-chain-key-previous, audit-webhook-secret, audit-webhook-authorization, audit-syslog-ca.",
+      "description": "A Secret with the keys secrets-key, pg-password, (with secretsKeyOld) secrets-key-old, (with oidc.enabled) oidc-client-secret, (with license.enabled) license-key and (with the auditExport switches) audit-chain-key, audit-chain-key-previous, audit-webhook-secret, audit-webhook-authorization, audit-syslog-ca.",
       "type": "string",
       "minLength": 1
+    },
+    "secretsKeyOld": {
+      "description": "SECRETS_KEY_OLD_FILE from the existingSecret's key secrets-key-old (a key rotation).",
+      "type": "boolean"
     },
     "oidc": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "issuer": { "type": "string" },
-        "clientId": { "type": "string" }
+        "enabled": {
+          "type": "boolean"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        }
       },
       "additionalProperties": false,
-      "if": { "properties": { "enabled": { "const": true } } },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
       "then": {
         "properties": {
-          "issuer": { "minLength": 1, "pattern": "^https?://" },
-          "clientId": { "minLength": 1 }
+          "issuer": {
+            "minLength": 1,
+            "pattern": "^https?://"
+          },
+          "clientId": {
+            "minLength": 1
+          }
         }
       }
     },
     "license": {
       "description": "The enterprise image's licence key as the existingSecret's key license-key (LICENSE_KEY_FILE).",
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" } },
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
       "additionalProperties": false
+    },
+    "cluster": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 20
+        },
+        "drainSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 3600
+        },
+        "autoscaling": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "minReplicas": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 20
+            },
+            "maxReplicas": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 20
+            },
+            "targetCPUUtilizationPercentage": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "additionalProperties": false
+        },
+        "podDisruptionBudget": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "maxUnavailable": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 19
+            }
+          },
+          "additionalProperties": false
+        },
+        "migrationJob": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "activeDeadlineSeconds": {
+              "type": "integer",
+              "minimum": 30,
+              "maximum": 86400
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Several replicas; needs edition ee and license.enabled."
     },
     "auditExport": {
       "description": "The enterprise image's audit export secrets, each a key of the existingSecret mounted and read through its _FILE variable.",
       "type": "object",
       "properties": {
-        "chainKey": { "type": "boolean" },
-        "chainKeyPrevious": { "type": "boolean" },
-        "webhookSecret": { "type": "boolean" },
-        "webhookAuthorization": { "type": "boolean" },
-        "syslogCA": { "type": "boolean" }
+        "chainKey": {
+          "type": "boolean"
+        },
+        "chainKeyPrevious": {
+          "type": "boolean"
+        },
+        "webhookSecret": {
+          "type": "boolean"
+        },
+        "webhookAuthorization": {
+          "type": "boolean"
+        },
+        "syslogCA": {
+          "type": "boolean"
+        }
       },
       "additionalProperties": false
     },
@@ -99,6 +232,7 @@
             "SECRETS_KEY",
             "SECRETS_KEY_FILE",
             "SECRETS_KEY_OLD",
+            "SECRETS_KEY_OLD_FILE",
             "PGPASSWORD",
             "PGPASSWORD_FILE",
             "OIDC_CLIENT_SECRET",
@@ -118,31 +252,50 @@
             "AUDIT_SYSLOG_CA_FILE",
             "PUBLIC_URL",
             "DATABASE_URL",
+            "DATABASE_MIGRATION_URL",
             "PORT",
-            "METRICS_PORT"
+            "METRICS_PORT",
+            "EXPECT_EDITION",
+            "CLUSTER_MODE"
           ]
         }
       },
-      "additionalProperties": { "type": ["string", "number", "boolean"] }
+      "additionalProperties": {
+        "type": ["string", "number", "boolean"]
+      }
     },
     "service": {
       "type": "object",
       "properties": {
-        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        "type": {
+          "enum": ["ClusterIP", "NodePort", "LoadBalancer"]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
       },
       "additionalProperties": false
     },
     "metrics": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
+        "enabled": {
+          "type": "boolean"
+        },
         "serviceMonitor": {
           "type": "object",
           "properties": {
-            "enabled": { "type": "boolean" },
-            "interval": { "type": "string" },
-            "labels": { "type": "object" }
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "object"
+            }
           },
           "additionalProperties": false
         }
@@ -152,33 +305,181 @@
     "ingress": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "className": { "type": "string" },
-        "annotations": { "type": "object" },
-        "hosts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "tls": { "type": "array" }
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tls": {
+          "type": "array"
+        }
       },
       "additionalProperties": false
     },
     "serviceAccount": {
       "type": "object",
       "properties": {
-        "create": { "type": "boolean" },
-        "name": { "type": "string" },
-        "annotations": { "type": "object" }
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "strategy": {
       "type": "object",
       "required": ["type"],
-      "properties": { "type": { "enum": ["RollingUpdate", "Recreate"] } }
+      "properties": {
+        "type": {
+          "enum": ["RollingUpdate", "Recreate"]
+        }
+      }
     },
-    "podAnnotations": { "type": "object" },
-    "resources": { "type": "object" },
-    "nodeSelector": { "type": "object" },
-    "tolerations": { "type": "array" },
-    "affinity": { "type": "object" }
+    "podAnnotations": {
+      "type": "object"
+    },
+    "resources": {
+      "type": "object"
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "topologySpreadConstraints": {
+      "type": "array"
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingress": {
+          "type": "array"
+        },
+        "metricsIngress": {
+          "type": "array"
+        },
+        "egress": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": false
+    }
   },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": ["cluster"],
+        "properties": {
+          "cluster": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": ["edition"],
+        "properties": {
+          "edition": {
+            "const": "ee"
+          },
+          "license": {
+            "required": ["enabled"],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "strategy": {
+            "properties": {
+              "type": {
+                "const": "RollingUpdate"
+              },
+              "rollingUpdate": {
+                "properties": {
+                  "maxUnavailable": {
+                    "enum": [0, "0", "0%"]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["cluster"],
+        "properties": {
+          "cluster": {
+            "type": "object",
+            "required": ["autoscaling"],
+            "properties": {
+              "autoscaling": {
+                "type": "object",
+                "required": ["enabled"],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cluster": {
+            "required": ["enabled"],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "resources": {
+            "required": ["requests"],
+            "properties": {
+              "requests": {
+                "type": "object",
+                "required": ["cpu"]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "additionalProperties": false
 }

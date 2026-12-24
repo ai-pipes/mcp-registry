@@ -121,7 +121,7 @@ func TestUnsupportedSchemaIsAnError(t *testing.T) {
 	}{
 		// on a branch the document never reaches
 		{map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"if": true}}}, "$.properties: unimplemented keyword if"},
-		{map[string]any{"anyOf": []any{map[string]any{"minItems": 1}}}, "$.anyOf: unimplemented keyword minItems"},
+		{map[string]any{"anyOf": []any{map[string]any{"minContains": 1}}}, "$.anyOf: unimplemented keyword minContains"},
 		{map[string]any{"type": "string", "format": "email"}, "$: unimplemented format email"},
 		{map[string]any{"type": "string", "pattern": "(?=x)"}, "$: pattern does not compile"},
 	}
@@ -135,6 +135,16 @@ func TestUnsupportedSchemaIsAnError(t *testing.T) {
 func TestMaxItems(t *testing.T) {
 	dir := writeSchema(t, map[string]any{"type": "array", "maxItems": 1})
 	if err := schematest.CheckIn(dir, "Odd", `[1,2]`); err == nil || !strings.Contains(err.Error(), "$: more than 1 items") {
+		t.Fatalf("got %v", err)
+	}
+	if err := schematest.CheckIn(dir, "Odd", `[1]`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMinItems(t *testing.T) {
+	dir := writeSchema(t, map[string]any{"type": "array", "minItems": 1})
+	if err := schematest.CheckIn(dir, "Odd", `[]`); err == nil || !strings.Contains(err.Error(), "$: fewer than 1 items") {
 		t.Fatalf("got %v", err)
 	}
 	if err := schematest.CheckIn(dir, "Odd", `[1]`); err != nil {

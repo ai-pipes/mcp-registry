@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
-import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
+import { artifactAccess, artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
@@ -119,7 +119,142 @@ describe('ArtifactActions', () => {
   });
 });
 
+async function openMove() {
+  const { user } = open();
+  await user.click(await screen.findByRole('button', { name: 'Move' }));
+  return { user, dialog: within(await screen.findByRole('dialog')) };
+}
+
+/** Who sees the artifact in a restricted folder with this name. */
+const access = (name: string, groups: string[]) =>
+  artifactAccess({
+    folder: {
+      slug: name.toLowerCase(),
+      name,
+      status: 'active',
+      ownPolicy: true,
+      policy: {
+        visibility: { kind: 'groups', groups },
+        publishers: { kind: 'groups', groups: ['leads'] },
+        review: 'none',
+      },
+    },
+  });
+
 describe('MoveDialog', () => {
+  const restricted = folderView({ audience: 'restricted' });
+  const everyone = folderView({ ...docs, audience: 'everyone' });
+
+  it('a move from a restricted folder to an open one waits for its own confirmation', async () => {
+    signIn();
+    const posts = setup(artifactView(), [restricted, everyone]);
+    const { user, dialog } = await openMove();
+    expect(dialog.getByText('Everyone will see it')).toBeTruthy();
+    expect(
+      dialog.getByText(
+        'Now only some groups and people see this skill, in the folder “General”. The folder “Docs” is open to everyone who can sign in.',
+      ),
+    ).toBeTruthy();
+    const row = dialog.getByRole('row', { name: /Visible to/ });
+    expect(within(row).getByText('Only some groups and people')).toBeTruthy();
+    expect(within(row).getByText('Everyone')).toBeTruthy();
+    const move = dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' });
+    expect(move.disabled).toBe(true);
+    await user.click(move);
+    expect(posts).toEqual([]);
+    await user.click(
+      dialog.getByRole('checkbox', { name: 'I understand that everyone will see this skill' }),
+    );
+    expect(move.disabled).toBe(false);
+    await user.click(move);
+    expect(await screen.findByText('Moved to Docs')).toBeTruthy();
+    expect(posts).toEqual([{ path: 'move', body: { folder: 'docs' } }]);
+  });
+
+  it('the confirmation is asked again for another folder', async () => {
+    signIn();
+    setup(artifactView(), [
+      restricted,
+      everyone,
+      folderView({ slug: 'public', name: 'Public', audience: 'everyone' }),
+    ]);
+    const { user, dialog } = await openMove();
+    await user.click(dialog.getByRole('checkbox'));
+    await user.click(dialog.getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'Public — Visible to everyone' }));
+    expect(dialog.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+  });
+
+  it('a source the server says nothing about counts as restricted', async () => {
+    signIn();
+    setup(artifactView(), [folderView(), everyone]);
+    const { dialog } = await openMove();
+    expect(dialog.getByRole('checkbox')).toBeTruthy();
+  });
+
+  it('a publisher moving between restricted folders is told the audience may differ, without names', async () => {
+    signIn();
+    let asked = false;
+    setup(artifactView(), [restricted, folderView({ ...docs, audience: 'restricted' })]);
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/access', () => {
+        asked = true;
+        return errorResponse(403, 'forbidden', 'admin only');
+      }),
+    );
+    const { dialog } = await openMove();
+    expect(dialog.getByText(/not necessarily the same ones/)).toBeTruthy();
+    expect(dialog.queryByRole('checkbox')).toBeNull();
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(false);
+    expect(
+      dialog.getByText(/People subscribed to the folder “General” will no longer/),
+    ).toBeTruthy();
+    expect(asked).toBe(false);
+  });
+
+  it('an administrator sees who saw it, who will, and whom the baseline loses', async () => {
+    signIn('admin');
+    setup(artifactView(), [restricted, folderView({ ...docs, audience: 'restricted' })]);
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/access', ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get('folder') === 'docs'
+            ? {
+                ...access('Docs', ['qa', 'dev']),
+                baseline: {
+                  mode: 'required',
+                  access: { kind: 'groups', groups: ['ops'] },
+                  unreached: { everyone: false, groups: ['ops'], people: [] },
+                },
+              }
+            : access('General', ['dev', 'ops']),
+        ),
+      ),
+    );
+    const { dialog } = await openMove();
+    const row = await dialog.findByRole('row', { name: /Visible to/ });
+    expect(within(row).getByText('Groups: dev, ops')).toBeTruthy();
+    expect(within(row).getByText('Groups: qa, dev')).toBeTruthy();
+    expect(
+      dialog.getByText('The move also makes it visible to new groups or people. Groups: qa'),
+    ).toBeTruthy();
+    expect(dialog.getByText(/“Docs” is not visible to the group ops/)).toBeTruthy();
+  });
+
+  it('a failed preview shows its error and keeps the confirmation', async () => {
+    signIn('admin');
+    setup(artifactView(), [restricted, everyone]);
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/access', () =>
+        errorResponse(404, 'not_found', 'folder "docs" not found'),
+      ),
+    );
+    const { dialog } = await openMove();
+    expect(await dialog.findByText('folder "docs" not found')).toBeTruthy();
+    expect(dialog.getByRole('checkbox')).toBeTruthy();
+  });
+
   it('lists only other active folders the user can publish into and posts {folder}', async () => {
     signIn();
     const posts = setup(artifactView(), [

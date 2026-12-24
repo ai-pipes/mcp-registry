@@ -31,9 +31,10 @@ import (
 //     AUDIT_WEBHOOK_SECRET_FILE, AUDIT_WEBHOOK_AUTHORIZATION_FILE, AUDIT_SYSLOG_CA_FILE): no
 //     template takes a value from a Secret into the environment, and the values schema refuses those
 //     variables in `env`;
-//   - one replica, rolled out one at a time without taking the old pod away first (maxSurge 1,
+//   - one replica unless cluster.enabled (TestTheChartsClusterValues; the rendered cluster is judged by
+//     scripts/helm-smoke.sh --lint, which has helm), rolled out one at a time without taking the old pod away first (maxSurge 1,
 //     maxUnavailable 0); a preStop pause before SIGTERM (the Service drops a terminating pod
-//     concurrently, and the server closes its listener at once) and a grace period that covers the
+//     concurrently, and the server closes its listener within 2 s) and a grace period that covers the
 //     pause and the server's 10 s.
 //
 // A template is read as YAML after its template actions are dropped: a line that is only actions
@@ -200,14 +201,14 @@ func securityProblems(src string) []string {
 		_, _ = fmt.Sscan(fmt.Sprint(cmd[1]), &pauseSeconds)
 	}
 	if pauseSeconds < 3 {
-		add("the container's preStop is %v, want [sleep N] with N >= 3 (the Service drops a terminating pod concurrently with SIGTERM, and the server closes its listener at once)", pause)
+		add("the container's preStop is %v, want [sleep N] with N >= 3 (the Service drops a terminating pod concurrently with SIGTERM, and the server closes its listener within 2 s)", pause)
 	}
 	grace, _ := asInt(yamlAt(doc, "spec", "template", "spec", "terminationGracePeriodSeconds"))
 	if grace < pauseSeconds+15 {
 		add("terminationGracePeriodSeconds is %d, want at least the preStop pause (%d s) + 15 (the server stops within 10 s)", grace, pauseSeconds)
 	}
 	if got, _ := asInt(yamlAt(doc, "spec", "replicas")); got != 1 {
-		add("the Deployment runs %v replicas, want exactly 1 (the chart runs one replica; several replicas: README; the chart for several replicas is planned for the enterprise edition)", yamlAt(doc, "spec", "replicas"))
+		add("the Deployment runs %v replicas, want exactly 1 (several replicas only through cluster.enabled, printed by an action)", yamlAt(doc, "spec", "replicas"))
 	}
 	if got := yamlAt(doc, "spec", "template", "spec", "automountServiceAccountToken"); got != false {
 		add("the pod mounts its service account token (automountServiceAccountToken: %v): the gateway never talks to the Kubernetes API", got)
@@ -218,6 +219,7 @@ func securityProblems(src string) []string {
 // fileVariables are the variables whose value is a file of the mounted existingSecret, by its key.
 var fileVariables = map[string]string{ //nolint:gosec // G101: variable names and Secret key names, not credentials
 	"SECRETS_KEY_FILE":        "secrets-key",
+	"SECRETS_KEY_OLD_FILE":    "secrets-key-old",
 	"PGPASSWORD_FILE":         "pg-password",
 	"OIDC_CLIENT_SECRET_FILE": "oidc-client-secret",
 	"LICENSE_KEY_FILE":        "license-key",
@@ -371,7 +373,7 @@ func TestTheChartPassesSecretsOnlyAsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused, _ := yamlAt(schema, "properties", "env", "propertyNames", "not", "enum").([]any)
-	for _, name := range append(append(slices.Clone(secretVariables), sortedKeys(fileVariables)...), "PUBLIC_URL", "DATABASE_URL", "PORT", "METRICS_PORT") {
+	for _, name := range append(append(slices.Clone(secretVariables), sortedKeys(fileVariables)...), "PUBLIC_URL", "DATABASE_URL", "DATABASE_MIGRATION_URL", "PORT", "METRICS_PORT", "EXPECT_EDITION", "CLUSTER_MODE") {
 		if !slices.Contains(refused, any(name)) {
 			t.Errorf("values.schema.json does not refuse %s in env (properties.env.propertyNames.not.enum is %v)", name, refused)
 		}
@@ -395,7 +397,7 @@ func TestTheChartRequiresPublicURLAndExistingSecret(t *testing.T) {
 		}
 	}
 	if _, ok := yamlAt(schema, "properties", "replicaCount").(map[string]any); ok {
-		t.Error("values.schema.json offers replicaCount: the chart runs one replica")
+		t.Error("values.schema.json offers replicaCount: several replicas are cluster.replicas")
 	}
 }
 
@@ -405,7 +407,7 @@ func TestTheChartRollsOutWithoutDowntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := values["replicaCount"]; ok {
-		t.Error("values.yaml offers replicaCount: the chart runs one replica")
+		t.Error("values.yaml offers replicaCount: several replicas are cluster.replicas")
 	}
 	strategy := values["strategy"]
 	if yamlAt(strategy, "type") != "RollingUpdate" || yamlAt(strategy, "rollingUpdate", "maxSurge") != 1 || yamlAt(strategy, "rollingUpdate", "maxUnavailable") != 0 {
@@ -414,6 +416,56 @@ func TestTheChartRollsOutWithoutDowntime(t *testing.T) {
 	deployment, _ := chartTemplates(t)
 	if !strings.Contains(deployment, "toYaml .Values.strategy") {
 		t.Error("templates/deployment.yaml does not take its strategy from .Values.strategy")
+	}
+}
+
+// The cluster is off by default, no value moves an install to the enterprise image by itself, and the
+// schema ties cluster.enabled to the edition, the licence and a rollout that keeps every replica.
+func TestTheChartsClusterValues(t *testing.T) {
+	var values, schema map[string]any
+	if err := yaml.Unmarshal([]byte(readChartFile(t, "values.yaml")), &values); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readChartFile(t, "values.schema.json")), &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path []any
+		want any
+	}{
+		{[]any{"edition"}, "core"},
+		{[]any{"image", "repository"}, ""},
+		{[]any{"cluster", "enabled"}, false},
+		{[]any{"cluster", "replicas"}, 2},
+		{[]any{"cluster", "autoscaling", "enabled"}, false},
+		{[]any{"cluster", "podDisruptionBudget", "maxUnavailable"}, 1},
+		{[]any{"networkPolicy", "enabled"}, false},
+		{[]any{"secretsKeyOld"}, false},
+	} {
+		if got := yamlAt(values, c.path...); got != c.want {
+			t.Errorf("values.yaml %v is %v, want %v", c.path, got, c.want)
+		}
+	}
+	cluster := yamlAt(schema, "allOf", 0)
+	if yamlAt(cluster, "if", "properties", "cluster", "properties", "enabled", "const") != true {
+		t.Fatalf("the first rule of the schema's allOf is not about cluster.enabled: %v", cluster)
+	}
+	then := []any{"then", "properties"}
+	for _, c := range []struct {
+		path []any
+		want any
+	}{
+		{[]any{"edition", "const"}, "ee"},
+		{[]any{"license", "properties", "enabled", "const"}, true},
+		{[]any{"strategy", "properties", "type", "const"}, "RollingUpdate"},
+		{[]any{"strategy", "properties", "rollingUpdate", "properties", "maxUnavailable", "enum", 0}, 0.0},
+	} {
+		if got := yamlAt(cluster, append(slices.Clone(then), c.path...)...); got != c.want {
+			t.Errorf("with cluster.enabled the schema's %v is %v, want %v", c.path, got, c.want)
+		}
+	}
+	if got, _ := yamlAt(schema, "properties", "cluster", "properties", "replicas", "minimum").(float64); got != 2 {
+		t.Errorf("cluster.replicas has the minimum %v, want 2", got)
 	}
 }
 

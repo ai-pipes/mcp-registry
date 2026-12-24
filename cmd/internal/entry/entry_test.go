@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"syscall"
@@ -157,6 +158,30 @@ func TestHelpPrintsEveryCommandWithoutConfiguration(t *testing.T) {
 			if hasLicense := strings.Contains(out.String(), "\n  license\n"); hasLicense != (e.Name == "ee") {
 				t.Errorf("%s (%s): the edition's command listed = %v", arg, e.Name, hasLicense)
 			}
+		}
+	}
+}
+
+// EXPECT_EDITION: the wrong image is a configuration error, exit 1, for the server and a command
+// alike, before the edition's extensions and the (unreachable) database.
+func TestTheExpectedEditionIsJudgedBeforeTheDatabase(t *testing.T) {
+	expect := func(v string) map[string]string {
+		env := maps.Clone(validEnv)
+		env["EXPECT_EDITION"] = v
+		return env
+	}
+	for _, args := range [][]string{nil, {"migrate"}} {
+		var out, errOut bytes.Buffer
+		code := Run(context.Background(), core, args, expect("ee"), strings.NewReader(""), &out, &errOut)
+		want := "Invalid configuration:\n  EXPECT_EDITION: ee is expected, but this is the core edition: check the image name\n"
+		if code != 1 || out.Len() != 0 || errOut.String() != want {
+			t.Fatalf("%v: code=%d stdout=%q stderr=%q", args, code, out.String(), errOut.String())
+		}
+	}
+	for _, v := range []string{"core", ""} {
+		var errOut bytes.Buffer
+		if code := Run(context.Background(), core, []string{"migrate"}, expect(v), strings.NewReader(""), io.Discard, &errOut); code != 1 || !strings.HasPrefix(errOut.String(), "error: cannot connect to the database") {
+			t.Fatalf("%q: code=%d stderr=%q", v, code, errOut.String())
 		}
 	}
 }

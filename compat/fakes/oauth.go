@@ -128,7 +128,8 @@ type providerConfig struct {
 }
 
 // WithConsentPage makes authorize answer with a page that has an "Approve" link to the redirect
-// target (the code and state in its query) instead of redirecting at once, as a real provider's
+// target (the code and state in its query) and a "Deny" link to the same address with
+// error=access_denied and the state, instead of redirecting at once, as a real provider's
 // consent screen does. The distinction matters to a browser: a redirect straight from the
 // application's own request keeps the application as the initiator, whereas the click on the
 // provider's page is a navigation the provider's site initiates, which a SameSite=Strict session
@@ -267,8 +268,13 @@ func (p *OAuthProvider) authorize(w http.ResponseWriter, r *http.Request) {
 	rq.Set("state", q.Get("state"))
 	target.RawQuery = rq.Encode()
 	if p.consent {
+		refused := *target
+		dq := refused.Query()
+		dq.Del("code")
+		dq.Set("error", "access_denied")
+		refused.RawQuery = dq.Encode()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		page := `<!doctype html><title>Authorize</title><p>Allow access?</p><a id="approve" href="` + html.EscapeString(target.String()) + `">Approve</a>`
+		page := `<!doctype html><title>Authorize</title><p>Allow access?</p><a id="approve" href="` + html.EscapeString(target.String()) + `">Approve</a> <a id="deny" href="` + html.EscapeString(refused.String()) + `">Deny</a>`
 		_, _ = io.WriteString(w, page) //nolint:gosec // G705: the target is escaped for an attribute; this is a test double's page
 		return
 	}

@@ -52,6 +52,10 @@ func Run(ctx context.Context, ed Edition, args []string, env map[string]string, 
 		_, _ = fmt.Fprintln(stderr, err.Error())
 		return 1
 	}
+	if refusal := unexpectedEdition(cfg.ExpectEdition, ed.Name); refusal != "" {
+		_, _ = fmt.Fprintln(stderr, "Invalid configuration:\n  "+refusal)
+		return 1
+	}
 	var extensions []app.Extension
 	if ed.Extensions != nil {
 		if extensions, err = ed.Extensions(env); err != nil {
@@ -82,6 +86,15 @@ func Run(ctx context.Context, ed Edition, args []string, env map[string]string, 
 		Extensions:    extensions,
 		MigrationSets: ed.MigrationSets,
 	})
+}
+
+// unexpectedEdition judges EXPECT_EDITION: a deployment that needs one edition's features refuses the
+// other image before anything touches the database. Empty means the edition is as expected.
+func unexpectedEdition(expected, name string) string {
+	if expected == "" || expected == name {
+		return ""
+	}
+	return fmt.Sprintf("EXPECT_EDITION: %s is expected, but this is the %s edition: check the image name", expected, name)
 }
 
 // help prints the usage of every command on stdout, exit 0; a failure to assemble it (a bug) is

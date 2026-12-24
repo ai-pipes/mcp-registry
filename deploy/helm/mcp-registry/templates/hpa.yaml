@@ -1,0 +1,38 @@
+{{- if and (include "mcp-registry.clustered" .) .Values.cluster.autoscaling.enabled }}
+{{- with .Values.cluster.autoscaling }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "mcp-registry.fullname" $ }}
+  labels:
+    {{- include "mcp-registry.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "mcp-registry.fullname" $ }}
+  minReplicas: {{ int .minReplicas }}
+  maxReplicas: {{ int .maxReplicas }}
+  metrics:
+    # CPU, not memory: the embedding model holds its memory whatever the load.
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ int .targetCPUUtilizationPercentage }}
+  behavior:
+    # A new replica takes up to 2 minutes to become ready: add one, then look again.
+    scaleUp:
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300
+{{- end }}
+{{- end }}

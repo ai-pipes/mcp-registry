@@ -55,4 +55,25 @@ describe('CodeEditor', () => {
     typeInEditor(view, '!');
     expect(onChange).toHaveBeenLastCalledWith('two!');
   });
+
+  it('a late echo of its own text does not undo what was typed since', async () => {
+    const onChange = vi.fn<(value: string) => void>();
+    const editor = (value: string) => (
+      <CodeEditor value={value} onChange={onChange} language="text" label="notes.txt" />
+    );
+    const { rerender } = render(editor(''));
+    const view = await findEditor();
+    typeInEditor(view, 'a');
+    typeInEditor(view, 'b');
+    typeInEditor(view, 'c');
+    expect(onChange.mock.calls).toEqual([['a'], ['ab'], ['abc']]);
+    // The parent renders behind the typing, and may skip a value.
+    rerender(editor('a'));
+    expect(view.state.doc.toString()).toBe('abc');
+    rerender(editor('abc'));
+    expect(view.state.doc.toString()).toBe('abc');
+    // A text the editor reported earlier is applied when it comes from outside, as a reset does.
+    rerender(editor('a'));
+    expect(view.state.doc.toString()).toBe('a');
+  });
 });

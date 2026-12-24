@@ -1,6 +1,6 @@
 # mcp-registry: install or update the client CLI skills-registry on Windows (PowerShell 5.1 or 7).
 #
-#   irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.ps1 | iex
+#   irm https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install-cli.ps1 | iex
 #
 # What it does, in order: detects the architecture (AMD64, ARM64); finds the newest 3.x release
 # that has a binary for it (GitHub's release list; no drafts, no prereleases, never another major),
@@ -45,7 +45,7 @@ if ($PSVersionTable.PSVersion.Major -lt 5 -or ($PSVersionTable.PSVersion.Major -
   Fail "PowerShell 5.1 or later is needed, this is $($PSVersionTable.PSVersion)"
 }
 if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
-  Fail 'this is the installer for Windows; on Linux and macOS run: curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.0.1/scripts/install-cli.sh | sh'
+  Fail 'this is the installer for Windows; on Linux and macOS run: curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/scripts/install-cli.sh | sh'
 }
 
 $version = $env:SKILLS_REGISTRY_VERSION

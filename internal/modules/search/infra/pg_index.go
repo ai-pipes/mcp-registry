@@ -216,12 +216,22 @@ func (p *PgIndex) MarkEmbedFailed(ctx context.Context, c domain.Candidate) error
 	return nil
 }
 
+// deniedRefs is never nil: `ref <> all(null)` would be true for no row.
+func deniedRefs(f domain.ToolFilter) []string {
+	if f.DeniedRefs == nil {
+		return []string{}
+	}
+	return f.DeniedRefs
+}
+
 // FTSCandidates ranks by full text: the three per-language queries (russian, english, simple) of
 // websearch syntax are OR-ed, ts_rank_cd with default weights and no normalisation orders them,
-// the ref breaks ties (database collation). The source and servers filters are in the WHERE, before
-// the limit. No servers: nothing, and no query.
-func (p *PgIndex) FTSCandidates(ctx context.Context, query string, limit int, servers []string) ([]domain.Candidate, error) {
-	if len(servers) == 0 {
+// the ref breaks ties (database collation). The source, servers and denied refs filters are in the
+// WHERE, before the limit; the denied refs as a subquery, which Postgres hashes: `<> all` on a
+// parameter compares every match with every ref (7 times slower at 5000 matches and 4900 refs).
+// No servers: nothing, and no query.
+func (p *PgIndex) FTSCandidates(ctx context.Context, query string, limit int, f domain.ToolFilter) ([]domain.Candidate, error) {
+	if len(f.Servers) == 0 {
 		return []domain.Candidate{}, nil
 	}
 	rows, err := p.pool.Query(ctx, `
@@ -232,8 +242,9 @@ with q as (
 )
 select d.ref, d.server from search.documents d, q
 where d.tsv @@ q.q and d.source = 'catalog' and d.server = any($2::text[])
+  and d.ref not in (select unnest($4::text[]))
 order by ts_rank_cd(d.tsv, q.q) desc, d.ref
-limit $3`, query, servers, limit)
+limit $3`, query, f.Servers, limit, deniedRefs(f))
 	if err != nil {
 		return nil, wrap("full-text candidates", err)
 	}
@@ -245,14 +256,14 @@ limit $3`, query, servers, limit)
 }
 
 // vectorSQL: the inner query has a single sort key (the distance) so the HNSW index can serve it;
-// the server filter makes the iterative scan (set local below) keep walking the graph until limit
+// the filters make the iterative scan (set local below) keep walking the graph until limit
 // matching rows are found, instead of filtering the first ef_search neighbours. The floor and the
 // ref tie-break apply outside. <=> is cosine distance, so similarity = 1 - distance. Rows without
 // a vector are never candidates.
 const vectorSQL = `
 select ref, server from (
   select ref, server, embedding <=> $1::text::vector as distance from search.documents
-  where embedding is not null and source = 'catalog' and server = any($2::text[])
+  where embedding is not null and source = 'catalog' and server = any($2::text[]) and ref <> all($5::text[])
   order by embedding <=> $1::text::vector
   limit $3
 ) nearest
@@ -262,8 +273,8 @@ order by distance, ref`
 // VectorCandidates is the nearest documents by cosine similarity that reach minSimilarity.
 // `set local hnsw.iterative_scan` (pgvector >= 0.8.0) is only effective inside the transaction it
 // is issued in, so it and the query share one transaction on one connection.
-func (p *PgIndex) VectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, servers []string) ([]domain.Candidate, error) {
-	if len(servers) == 0 {
+func (p *PgIndex) VectorCandidates(ctx context.Context, embedding []float32, limit int, minSimilarity float64, f domain.ToolFilter) ([]domain.Candidate, error) {
+	if len(f.Servers) == 0 {
 		return []domain.Candidate{}, nil
 	}
 	lit, err := vectorLiteral(embedding)
@@ -275,7 +286,7 @@ func (p *PgIndex) VectorCandidates(ctx context.Context, embedding []float32, lim
 		if _, err := tx.Exec(ctx, `set local hnsw.iterative_scan = relaxed_order`); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, vectorSQL, lit, servers, limit, minSimilarity)
+		rows, err := tx.Query(ctx, vectorSQL, lit, f.Servers, limit, minSimilarity, deniedRefs(f))
 		if err != nil {
 			return err
 		}

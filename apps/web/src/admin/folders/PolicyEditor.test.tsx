@@ -109,6 +109,19 @@ describe('PolicyEditor', () => {
     expect(screen.queryByRole('button', { name: 'Use the default policy' })).toBeNull();
   });
 
+  it('warns while visibility is narrowed and publishers stay everyone', async () => {
+    signIn('admin');
+    server.use(...accessStubs(), foldersHandler([folderView(), ops()]));
+    const { user } = renderWithApp(routes, { route: '/admin/folders/ops' });
+    await screen.findByRole('heading', { name: 'Policy' });
+    const text = /Everyone who sees this folder can publish into it/;
+    expect(screen.queryByText(text)).toBeNull();
+    await user.click(fieldset('Visibility').getByRole('radio', { name: 'Groups and people only' }));
+    expect(screen.getByText(text)).toBeTruthy();
+    await user.click(fieldset('Publishers').getByRole('radio', { name: 'Groups and people only' }));
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
   it('the options are chosen by their text', async () => {
     signIn('admin');
     server.use(...accessStubs(), foldersHandler([folderView(), ops()]));

@@ -107,6 +107,36 @@ func (CompleteConnectCommand) MarshalText() ([]byte, error) { return []byte(reda
 type ConnectResult struct {
 	Server  string
 	Account string
+	// Refusal says why the code exchange failed (nil otherwise), for the operator's log.
+	Refusal *ExchangeRefusal
+}
+
+// ExchangeRefusal is what may be logged of a failed code exchange: Status is the HTTP status of the
+// token endpoint (0 without a usable answer) and Reason a fixed label, never the provider's text.
+type ExchangeRefusal struct {
+	Server string
+	Status int
+	Reason string
+}
+
+// exchangeReasons are the error codes logged as they are: RFC 6749 section 5.2 and GitHub's own.
+var exchangeReasons = map[string]bool{
+	"invalid_request": true, "invalid_client": true, "invalid_grant": true, "unauthorized_client": true,
+	"unsupported_grant_type": true, "invalid_scope": true,
+	"incorrect_client_credentials": true, "bad_verification_code": true, "redirect_uri_mismatch": true,
+	"unverified_user_email": true,
+}
+
+func exchangeRefusal(server string, err error) *ExchangeRefusal {
+	var te *TokenEndpointError
+	if !errors.As(err, &te) {
+		return &ExchangeRefusal{Server: server, Reason: "no_answer"}
+	}
+	reason := "other"
+	if exchangeReasons[te.Code] {
+		reason = te.Code
+	}
+	return &ExchangeRefusal{Server: server, Status: te.Status, Reason: reason}
 }
 
 // CompleteConnect finishes the connect: the one-time state of the caller, then the code is
@@ -172,7 +202,7 @@ func CompleteConnect(ctx context.Context, d Deps, c CompleteConnectCommand) (Con
 	}
 	tokens, err := d.OAuth.ExchangeCode(ctx, *cfg.OAuth, secret, ExchangeInput{Code: c.Code, CodeVerifier: pending.CodeVerifier(), RedirectURI: d.RedirectURI})
 	if err != nil {
-		return refuse(domain.ErrExchangeFailed())
+		return ConnectResult{Account: account, Refusal: exchangeRefusal(pending.Server(), err)}, domain.ErrExchangeFailed()
 	}
 	sealed, err := sealTokens(d, tokens)
 	if err != nil {
