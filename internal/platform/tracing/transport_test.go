@@ -98,10 +98,14 @@ func TestTransportOpensAClientSpanUntilTheBodyIsClosed(t *testing.T) {
 		if s.Name != "HTTP POST" || s.Kind != kernel.SpanClient || s.ParentID != root.Context().SpanID() || s.ErrorType != "" {
 			t.Errorf("span %+v", s)
 		}
-		if want := map[string]any{
-			"mcp_registry.service": service, "http.request.method": "POST",
-			"server.address": "127.0.0.1", "server.port": port, "http.response.status_code": int64(200),
-		}; !maps.Equal(s.Attrs, want) {
+		want := map[string]any{
+			"mcp_registry.service": service, "http.request.method": "POST", "http.response.status_code": int64(200),
+		}
+		// An anonymous client chooses the host of a metadata document: no attribute shows it.
+		if service != "client_metadata" {
+			want["server.address"], want["server.port"] = "127.0.0.1", port
+		}
+		if !maps.Equal(s.Attrs, want) {
 			t.Errorf("attributes %v, want %v", s.Attrs, want)
 		}
 		if body != marker || headers.Get("Authorization") != marker {

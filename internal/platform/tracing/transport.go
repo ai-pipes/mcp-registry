@@ -11,6 +11,10 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
+// clientMetadata is the service whose spans name no server: an anonymous caller chooses the host (the
+// client_id of GET /oauth/authorize), and a span holds only values the gateway knows.
+const clientMetadata = "client_metadata"
+
 // Transport makes each request of an outbound HTTP client a span of the span around it; without one
 // the request goes through as it is. service says which client it is (mcp_registry.service). The
 // result wraps the client's finished transport, so dialing, proxy and timeouts stay the client's;
@@ -39,10 +43,13 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return t.next.RoundTrip(r)
 	}
 	method := cmp.Or(r.Method, http.MethodGet)
-	attrs := append([]kernel.SpanAttr{
+	attrs := []kernel.SpanAttr{
 		kernel.AttrString("mcp_registry.service", t.service),
 		kernel.AttrString("http.request.method", method),
-	}, kernel.ServerAttrs(r.URL)...)
+	}
+	if t.service != clientMetadata {
+		attrs = append(attrs, kernel.ServerAttrs(r.URL)...)
+	}
 	// The span's context is not needed: nothing below opens a span.
 	_, span := t.tracer.Start(r.Context(), "HTTP "+method, kernel.SpanClient, attrs...)
 	res, err := t.next.RoundTrip(r)
