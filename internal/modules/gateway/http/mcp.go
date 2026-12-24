@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -99,6 +100,7 @@ type endpoint struct {
 	o         Options
 	principal func(*http.Request) (identity.Principal, bool)
 	log       *slog.Logger
+	tracer    kernel.Tracer
 	meta      app.MetaDeps // the meta-tools' use cases read these
 	surface   surface      // the tools, methods, capabilities and instructions, extensions merged
 }
@@ -142,7 +144,7 @@ func (h *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		raw = nil // an unreadable body is answered like an invalid one
 	}
-	x := &exchange{h: h, w: w, r: r, p: p, headerVersion: strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))}
+	x := &exchange{h: h, w: w, r: r, p: p, spanCtx: r.Context(), headerVersion: strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))}
 	x.useTrace(nil) // the headers' trace context; a 2026-07-28 message's _meta may replace it
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || !json.Valid(raw) {
@@ -166,8 +168,13 @@ type exchange struct {
 	r             *http.Request
 	p             identity.Principal
 	headerVersion string
-	// trace is the W3C trace context of the message being served (useTrace); zero: none.
+	// trace is the W3C trace context of the message being served: the agent's (useTrace), or that of
+	// the message's own span while it is open (traced); zero: none.
 	trace kernel.TraceContext
+	// metaTrace is the agent's trace context when the message's _meta gave it; zero: none.
+	metaTrace kernel.TraceContext
+	// spanCtx is the request's context, within the message's span while it is open (traced).
+	spanCtx context.Context
 }
 
 // reject answers with the status and a JSON-RPC error carrying id ("null" when nil).
@@ -333,10 +340,10 @@ func (x *exchange) modern(m message, revision string) {
 	}
 	x.useTrace(m.meta)
 	if m.method == "subscriptions/listen" {
-		x.listen(m)
+		x.traced(m, func() outcome { return x.listen(m) })
 		return
 	}
-	o := x.modernResult(m)
+	o := x.traced(m, func() outcome { return x.modernResult(m) })
 	status := http.StatusOK
 	if o.err != nil && o.err.Code == codeMethodNotFound {
 		status = http.StatusNotFound // LADDER_ERROR_HTTP_STATUS of the reference's modern path
@@ -401,7 +408,7 @@ func (x *exchange) legacy(m message) {
 		x.w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	x.answer(x.classic(m), m.id)
+	x.answer(x.traced(m, func() outcome { return x.classic(m) }), m.id)
 }
 
 // classicHeaderOK is the legacy transport's validateProtocolVersion: the header, when sent, must
@@ -495,7 +502,7 @@ func (x *exchange) batch(raw []byte) {
 		if ctx.Err() != nil {
 			return
 		}
-		o := x.classic(m)
+		o := x.traced(m, func() outcome { return x.classic(m) })
 		key := idKey(m.id)
 		if answered[key] {
 			continue

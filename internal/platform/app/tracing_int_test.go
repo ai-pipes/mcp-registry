@@ -253,3 +253,38 @@ func TestRecordsNameTheirSpanOnlyWithTracing(t *testing.T) {
 		})
 	}
 }
+
+// The composed server opens the spans of its routes and of /mcp, none for a probe or a static
+// file, and exports nothing of a callback's query.
+func TestTheServerTracesItsRoutes(t *testing.T) {
+	sink := newTraceSink(t)
+	in := startInstance(t, tracedConfig(pgtest.StartURL(t), sink.url, newKey(t)), realModules)
+	const callback = "/api/connections/callback"
+	for _, path := range []string{"/healthz", "/assets/app.js", callback + "?code=fake-code&state=fake-state", "/api/servers/private-slug", "/mcp"} {
+		res, err := http.Get(in.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+	}
+	if code := in.stop("SIGTERM"); code != 0 {
+		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
+	}
+	for _, want := range []string{"GET " + callback, "GET /api/servers/{slug}", "GET /mcp", "mcp_registry.request_id"} {
+		if !sink.has(want) {
+			t.Errorf("%q was not exported", want)
+		}
+	}
+	for _, never := range []string{"healthz", "assets", "fake-code", "fake-state", "private-slug"} {
+		if sink.has(never) {
+			t.Errorf("%q was exported", never)
+		}
+	}
+	for _, r := range in.logs.find(t, "request") {
+		path, _ := r["path"].(string)
+		_, spanned := r["spanId"].(string)
+		if want := path != "/healthz" && path != "/assets/app.js"; spanned != want || (r["traceId"] != nil) != want {
+			t.Errorf("record %v", r)
+		}
+	}
+}

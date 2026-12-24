@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
@@ -55,6 +56,8 @@ type Options struct {
 	MaxBodyBytes int64
 	// Logger receives the unexpected failures of the meta-tools; nil is slog's default.
 	Logger *slog.Logger
+	// Tracer opens the span of each JSON-RPC request; nil opens none.
+	Tracer kernel.Tracer
 	// ServerExtensions is the extensions object server/discover advertises in its capabilities
 	// (2026-07-28 ServerCapabilities.extensions); nil or empty: none, the key is left out. It must be
 	// a JSON object; once an extension declares an extension key, its values must be JSON objects
@@ -121,7 +124,7 @@ func MCPHandler(g Guards, d Deps, o Options) http.Handler {
 		panic("gateway http: ServerExtensions is not a JSON object")
 	}
 	h := &endpoint{
-		d: d, o: o, principal: g.Principal, log: o.Logger,
+		d: d, o: o, principal: g.Principal, log: o.Logger, tracer: kernel.TracerOr(o.Tracer),
 		meta:    app.MetaDeps{Catalog: d.Catalog, Connections: d.Connections, Search: d.Search, PublicURL: o.PublicURL},
 		surface: newSurface(d.Extensions, o.ServerExtensions),
 	}

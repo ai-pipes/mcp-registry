@@ -156,7 +156,7 @@ func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(rt.Config, rt.Logger, nil, webRoot, asm.routes, asm.prefixes, nil, asm.paths())
+	h := handler(rt.Config, rt.Logger, kernel.NoTracer, nil, webRoot, asm.routes, asm.prefixes, nil, asm.paths())
 	return &wiringEnv{w: w, c: cw, con: cn, h: h, audit: au, logs: logs}
 }
 

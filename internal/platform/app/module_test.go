@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	arthttp "github.com/ai-pipes/mcp-registry/internal/modules/artifacts/http"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
@@ -143,7 +144,7 @@ func TestModuleRoutesAndPrefixesAreServedBeforeStaticFilesAndTheShell(t *testing
 		}
 	}
 	cfg := testConfig()
-	h := handler(cfg, discardLogger(), nil, root, []httpx.Route{
+	h := handler(cfg, discardLogger(), kernel.NoTracer, nil, root, []httpx.Route{
 		{Method: "GET", Path: "/api/stub", Handler: say("api")},
 		{Method: "GET", Path: "/api/stub/{id}", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Param", httpx.PathParam(r, "id"))
@@ -451,11 +452,11 @@ func TestAModulesReservedPathIsNeverTheShell(t *testing.T) {
 		r.Header.Set("Accept", "text/html")
 		return r
 	}
-	plain := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{})
+	plain := handler(testConfig(), discardLogger(), kernel.NoTracer, nil, root, nil, nil, nil, modulePaths{})
 	if w := do(plain, nav("/scim/v2/x")); w.Body.String() != "<shell>" {
 		t.Fatalf("unreserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}
-	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{reserved: []string{"/scim"}})
+	h := handler(testConfig(), discardLogger(), kernel.NoTracer, nil, root, nil, nil, nil, modulePaths{reserved: []string{"/scim"}})
 	if w := do(h, nav("/scim/v2/x")); w.Code != 404 || strings.Contains(w.Body.String(), "<shell>") {
 		t.Errorf("reserved /scim/v2/x: %d %q", w.Code, w.Body)
 	}

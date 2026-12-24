@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 )
 
@@ -26,8 +27,9 @@ type reqState struct {
 	// (SetLogIdentity); empty for an anonymous request.
 	userID, tokenID string
 	// traceID is the trace id of the request's W3C trace context (SetLogTrace); "" = none, and
-	// the record then has no traceId key.
-	traceID string
+	// the record then has no traceId key. With spanID it is that of the gateway's own span
+	// (SetLogSpan).
+	traceID, spanID string
 }
 
 func stateOf(r *http.Request) *reqState {
@@ -54,10 +56,19 @@ func SetLogIdentity(r *http.Request, userID, tokenID string) {
 }
 
 // SetLogTrace names the trace id (32 hex digits) of the trace context a handler read from the
-// request; its access record then carries traceId. Outside RequestID it does nothing.
+// request; its access record then carries traceId. Outside RequestID it does nothing, nor once
+// SetLogSpan has named a span: both ids of a record belong to one trace.
 func SetLogTrace(r *http.Request, traceID string) {
-	if s := stateOf(r); s != nil {
+	if s := stateOf(r); s != nil && s.spanID == "" {
 		s.traceID = traceID
+	}
+}
+
+// SetLogSpan names the gateway's own span of the request: its access record, and the record of a
+// panic, then carry traceId and spanId. Outside RequestID it does nothing.
+func SetLogSpan(r *http.Request, tc kernel.TraceContext) {
+	if s := stateOf(r); s != nil {
+		s.traceID, s.spanID = tc.TraceID(), tc.SpanID()
 	}
 }
 
@@ -136,12 +147,13 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // RequestID assigns each request a UUID (header X-Request-Id on every response, also refusals)
 // and writes one access log record per request after the response: message "request", fields
 // reqId, method, path (URL path only), status, ms, ip, userId and tokenId (SetLogIdentity; empty
-// for an anonymous request, tokenId also for a session), and traceId only when a handler read a
-// valid trace context (SetLogTrace). Headers, query strings and bodies never
-// reach the log. A panic in the handlers further in is logged (the type and the call frames, never the value or the message) and
-// answered with a 500 "internal" carrying only the security headers and the request id; when the
-// response has already started the connection is aborted instead (a clean end would look like a
-// complete response). http.ErrAbortHandler is passed on as such, without an error record.
+// for an anonymous request, tokenId also for a session), traceId only when a handler read a
+// valid trace context (SetLogTrace), and traceId and spanId of the request's span (SetLogSpan).
+// Headers, query strings and bodies never reach the log. A panic in the handlers further in is
+// logged (the type and the call frames, never the value or the message) and answered with a 500
+// "internal" carrying only the security headers and the request id; when the response has already
+// started the connection is aborted instead (a clean end would look like a complete response).
+// http.ErrAbortHandler is passed on as such, without an error record.
 func RequestID(logger *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +168,11 @@ func RequestID(logger *slog.Logger) Middleware {
 				abort := v == http.ErrAbortHandler
 				if v != nil && !abort {
 					// Frames name the call path; neither they nor the err object carry the panic value.
-					logger.ErrorContext(r.Context(), "unhandled error", "reqId", st.id, logging.PanicAttr(v), "stack", logging.PanicFrames())
+					args := []any{"reqId", st.id, logging.PanicAttr(v), "stack", logging.PanicFrames()}
+					if st.spanID != "" { // this context is outside the span
+						args = append(args, "traceId", st.traceID, "spanId", st.spanID)
+					}
+					logger.ErrorContext(r.Context(), "unhandled error", args...)
 					if rec.wrote {
 						abort = true
 					} else {
@@ -176,6 +192,9 @@ func RequestID(logger *slog.Logger) Middleware {
 				}
 				if st.traceID != "" {
 					args = append(args, "traceId", st.traceID)
+				}
+				if st.spanID != "" {
+					args = append(args, "spanId", st.spanID)
 				}
 				logger.InfoContext(r.Context(), "request", args...)
 				if abort {

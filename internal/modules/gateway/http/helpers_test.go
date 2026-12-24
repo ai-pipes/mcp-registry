@@ -138,25 +138,27 @@ type fakeGateway struct {
 type taskCall struct {
 	method string
 	c      gateway.TaskCommand
+	trace  kernel.TraceContext // of the request's context
 }
 
-func (f *fakeGateway) task(method string, c gateway.TaskCommand) (gateway.TaskReply, error) {
+func (f *fakeGateway) task(ctx context.Context, method string, c gateway.TaskCommand) (gateway.TaskReply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.tasks = append(f.tasks, taskCall{method, c})
+	tc, _ := kernel.TraceContextOf(ctx)
+	f.tasks = append(f.tasks, taskCall{method, c, tc})
 	return f.taskReply, f.taskErr
 }
 
-func (f *fakeGateway) TaskGet(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
-	return f.task("tasks/get", c)
+func (f *fakeGateway) TaskGet(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task(ctx, "tasks/get", c)
 }
 
-func (f *fakeGateway) TaskUpdate(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
-	return f.task("tasks/update", c)
+func (f *fakeGateway) TaskUpdate(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task(ctx, "tasks/update", c)
 }
 
-func (f *fakeGateway) TaskCancel(_ context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
-	return f.task("tasks/cancel", c)
+func (f *fakeGateway) TaskCancel(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error) {
+	return f.task(ctx, "tasks/cancel", c)
 }
 
 func (f *fakeGateway) CallTool(ctx context.Context, c gateway.CallToolCommand) (gateway.CallToolAnswer, error) {

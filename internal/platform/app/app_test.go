@@ -32,7 +32,7 @@ func testConfig() config.Config {
 func testHandler(t *testing.T, routes []httpx.Route, prefixes ...httpx.Prefix) http.Handler {
 	t.Helper()
 	cfg := config.Config{PublicURL: "http://localhost:3000", TrustProxyHops: 1, MCPMaxBodyBytes: testMCPLimit}
-	return handler(cfg, discardLogger(), nil, t.TempDir(), routes, prefixes, nil, modulePaths{})
+	return handler(cfg, discardLogger(), kernel.NoTracer, nil, t.TempDir(), routes, prefixes, nil, modulePaths{})
 }
 
 func do(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -115,7 +115,7 @@ func TestHealthzIsGetOnly(t *testing.T) {
 func TestProbesAreGetOnly(t *testing.T) {
 	var draining drain
 	cfg := testConfig()
-	h := handler(cfg, discardLogger(), nil, t.TempDir(), nil, nil, &draining, modulePaths{})
+	h := handler(cfg, discardLogger(), kernel.NoTracer, nil, t.TempDir(), nil, nil, &draining, modulePaths{})
 	for _, tc := range []struct {
 		method, path string
 		code         int
@@ -150,7 +150,7 @@ func TestProbesAreNotTheSPAShell(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<shell>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := handler(testConfig(), discardLogger(), nil, root, nil, nil, nil, modulePaths{})
+	h := handler(testConfig(), discardLogger(), kernel.NoTracer, nil, root, nil, nil, nil, modulePaths{})
 	for _, tc := range []struct {
 		path string
 		code int
@@ -258,7 +258,7 @@ func TestChainOrderAndClientAddress(t *testing.T) {
 	for _, trust := range []bool{true, false} {
 		var logs bytes.Buffer
 		cfg := config.Config{PublicURL: own, TrustProxy: trust, TrustProxyHops: 1, MCPMaxBodyBytes: testMCPLimit}
-		h := handler(cfg, logging.New("info", &logs), nil, t.TempDir(), []httpx.Route{
+		h := handler(cfg, logging.New("info", &logs), kernel.NoTracer, nil, t.TempDir(), []httpx.Route{
 			{Method: "GET", Path: "/api/stub/ip", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Seen-Ip", httpx.ClientIPOf(r))
 			})},

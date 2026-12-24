@@ -74,6 +74,7 @@ func (w gatewayWiring) httpOptions() gwhttp.Options {
 		Version:          w.rt.Version,
 		MaxBodyBytes:     int64(w.rt.Config.MCPMaxBodyBytes),
 		Logger:           w.rt.Logger,
+		Tracer:           w.rt.Tracer,
 		ServerExtensions: json.RawMessage(`{"` + gateway.TasksExtension + `":{}}`),
 	}
 }

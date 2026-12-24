@@ -104,7 +104,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	if raw, present := m.params["arguments"]; present {
 		_ = json.Unmarshal(raw, &args) // an object (checked above)
 	}
-	ctx := kernel.WithTraceContext(x.r.Context(), x.trace)
+	ctx := kernel.WithTraceContext(x.spanCtx, x.trace)
 	var run func() ([]byte, error)
 	switch name {
 	case "list_servers":
@@ -139,7 +139,7 @@ func (x *exchange) toolsCall(m message) outcome {
 			return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}
 		case err != nil:
 			// Only the tool's name and the error's label: never the arguments or the error's text.
-			x.h.log.ErrorContext(x.r.Context(), "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+			x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 			return outcome{result: httpx.Failure(msgInternal)}
 		}
 		return outcome{result: res, resultType: resultType}
@@ -155,7 +155,7 @@ func (x *exchange) toolsCall(m message) outcome {
 	}
 	if err != nil {
 		// Only the tool's name and the error's label: never the arguments or the error's text.
-		x.h.log.ErrorContext(x.r.Context(), "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 		return outcome{result: httpx.Failure(msgInternal)}
 	}
 	return outcome{result: res}

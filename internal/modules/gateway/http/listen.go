@@ -80,22 +80,21 @@ func asksForTaskNotifications(params map[string]json.RawMessage) bool {
 }
 
 // listen answers a subscriptions/listen request whose headers were checked: an invalid filter is
-// Invalid params, a valid one the acknowledgment and the completion result, then the end.
-func (x *exchange) listen(m message) {
+// Invalid params, a valid one the acknowledgment and the completion result, then the end. The
+// outcome it returns is already written; it only tells a refusal from an acknowledgment.
+func (x *exchange) listen(m message) outcome {
 	if issue := listenFilterIssue(m.params); issue != "" {
-		var b bytes.Buffer
-		writeAnswer(&b, outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Invalid params: " + issue}}, m.id)
-		writeJSON(x.w, http.StatusOK, b.Bytes())
-		return
+		o := outcome{err: &rpcErr{Code: codeInvalidParams, Message: "Invalid params: " + issue}}
+		x.answer(o, m.id)
+		return o
 	}
 	// The tasks extension: a client that asks for task status notifications must declare the
 	// extension on the request (-32021, as tasks/* answers); one that declares it is acknowledged
 	// with the empty filter like any other, since the gateway sends no task notification.
 	if asksForTaskNotifications(m.params) && !domain.TasksDeclared(m.clientCapabilities()) {
-		var b bytes.Buffer
-		writeAnswer(&b, outcome{err: &rpcErr{Code: codeMissingCapab, Message: msgMissingCapability, Data: missingTasks}}, m.id)
-		writeJSON(x.w, http.StatusOK, b.Bytes())
-		return
+		o := outcome{err: &rpcErr{Code: codeMissingCapab, Message: msgMissingCapability, Data: missingTasks}}
+		x.answer(o, m.id)
+		return o
 	}
 	var b bytes.Buffer
 	b.WriteString(`event: message` + "\n" + `data: {"jsonrpc":"2.0","method":"` + listenAckMethod + `","params":{"_meta":{"` + subscriptionKey + `":`)
@@ -114,4 +113,5 @@ func (x *exchange) listen(m message) {
 	h.Set("Content-Length", strconv.Itoa(b.Len()))
 	x.w.WriteHeader(http.StatusOK)
 	_, _ = x.w.Write(b.Bytes())
+	return outcome{}
 }

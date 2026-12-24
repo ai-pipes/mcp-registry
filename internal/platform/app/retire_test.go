@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,7 +31,7 @@ func lazyPool(t *testing.T) *pgxpool.Pool {
 func drainedServer(t *testing.T) (addr string, stop func() int) {
 	t.Helper()
 	var draining drain
-	h := handler(testConfig(), discardLogger(), nil, t.TempDir(), []httpx.Route{{Method: "POST", Path: "/mcp", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := handler(testConfig(), discardLogger(), kernel.NoTracer, nil, t.TempDir(), []httpx.Route{{Method: "POST", Path: "/mcp", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(w, r.Body)
 	})}}, nil, &draining, modulePaths{})
 	srv := newHTTPServer(h, &draining, discardLogger())

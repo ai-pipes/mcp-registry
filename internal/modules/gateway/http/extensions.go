@@ -45,6 +45,9 @@ var gatewayMethods = []string{
 	kernel.TaskMethodGet, kernel.TaskMethodUpdate, kernel.TaskMethodCancel,
 }
 
+// gatewayTools are the names of the gateway's own tools; no extension may take one.
+var gatewayTools = []string{"list_servers", "search_tools", "describe_tool", "call_tool"}
+
 // methodResourcesRead is the method whose Mcp-Name carries params.uri (2026-07-28).
 const methodResourcesRead = "resources/read"
 
@@ -74,7 +77,10 @@ func newSurface(exts []MCPExtension, serverExtensions json.RawMessage) surface {
 		extensions: slices.Clone(exts), methods: map[string]MCPExtension{}, tools: map[string]MCPExtension{},
 		instructions: Instructions,
 	}
-	tools := map[string]bool{"list_servers": true, "search_tools": true, "describe_tool": true, "call_tool": true}
+	tools := map[string]bool{}
+	for _, name := range gatewayTools {
+		tools[name] = true
+	}
 	var defs [][]byte
 	caps := map[string][]byte{}
 	entries := map[string][]byte{}
@@ -210,23 +216,29 @@ func (s surface) serves(method string) bool {
 	return ok
 }
 
+// lists reports whether tools/list names the tool.
+func (s surface) lists(tool string) bool {
+	_, ok := s.tools[tool]
+	return ok || slices.Contains(gatewayTools, tool)
+}
+
 // extensionMethod answers a method an extension serves (ok false: none does).
 func (x *exchange) extensionMethod(m message) (outcome, bool) {
 	ext, ok := x.h.surface.methods[m.method]
 	if !ok {
 		return outcome{}, false
 	}
-	ctx := kernel.WithTraceContext(x.r.Context(), x.trace)
+	ctx := kernel.WithTraceContext(x.spanCtx, x.trace)
 	res, code, msg, err := ext.MCPServe(ctx, x.p, m.method, m.params)
 	switch {
 	case err != nil:
 		// Only the method's name and the error's label: never the params or the error's text.
-		x.h.log.ErrorContext(x.r.Context(), "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+		x.h.log.ErrorContext(ctx, "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
 	case code != 0:
 		return outcome{err: &rpcErr{Code: code, Message: msg}}, true
 	case !isObject(res):
-		x.h.log.ErrorContext(x.r.Context(), "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
+		x.h.log.ErrorContext(ctx, "mcp method failed", append([]any{"method", m.method, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
 		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
 	}
 	return outcome{result: res}, true
@@ -255,10 +267,10 @@ func (x *exchange) extensionTool(ctx context.Context, name string, args map[stri
 		return outcome{result: httpx.Failure(httpx.ToolArgs{httpx.UnstorableText}.Text(name))}, true
 	case err != nil:
 		// Only the tool's name and the error's label: never the arguments or the error's text.
-		x.h.log.ErrorContext(x.r.Context(), "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
+		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(err)}, x.traceAttrs()...)...)
 		return outcome{result: httpx.Failure(msgInternal)}, true
 	case !isObject(res):
-		x.h.log.ErrorContext(x.r.Context(), "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
+		x.h.log.ErrorContext(ctx, "mcp tool failed", append([]any{"tool", name, logging.ErrAttr(errResultNotObject)}, x.traceAttrs()...)...)
 		return outcome{err: &rpcErr{Code: codeInternalError, Message: "Internal error"}}, true
 	}
 	return outcome{result: res}, true
