@@ -68,8 +68,8 @@ An administrator can do the same in the web UI: the Users page lists service acc
 
 An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens).
 
-1. **In the agents registry, make this gateway an audience for tokens.** Today the only way is to register mcp-registry as an agent: create the agent, host an Agent Card for it with a skill such as `mcp`, register and approve it, and add that skill to an access group shared with the calling agents and to their dependency manifest. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
-2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the registry's `PUBLIC_BASE_URL`, exactly) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
+1. **In the agents registry, make this gateway an audience for tokens.** Its token service must be on (`TOKEN_SIGNING_KEY_FILE`). Today the only way is to register mcp-registry as an agent. That takes a key pair, a signed registration assertion and a hosted Agent Card with a skill such as `mcp`; mcp-registry has no tooling for this, see the section "Connecting an agent with a key pair" of the agents registry's README. Create the agent, register it and approve it. Then put it into an access group as the supplier of that skill, with the calling agents as consumers, and declare the skill in the dependency manifest in each calling agent's Agent Card. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
+2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the agents registry's `PUBLIC_BASE_URL` without a trailing slash (the registry's `iss` claim)) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
 3. **Create a service account for each calling agent**, named after the agent's id in the registry, with the groups it needs:
 
    ```sh
@@ -77,7 +77,7 @@ An agent registered in an agents registry can call `/mcp` with a short-lived cal
    # prints its sub: svc-agent-<agent id>
    ```
 
-4. **The agent asks the registry for a token** at `<registry>/oauth/token` with `resource=<CALL_TOKEN_AUDIENCE>` and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)).
+4. **The agent asks the registry for a token** at `<registry>/oauth/token` with `grant_type=client_credentials`, a `private_key_jwt` client assertion signed with its key and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request), and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)).
 
 **Revoking.** Disabling the service account on the Users page stops the agent at once. A change in the agents registry (the agent's key, its access) does not reach tokens already issued: they work until they expire, up to the registry's `TOKEN_TTL`.
 
@@ -86,7 +86,8 @@ An agent registered in an agents registry can call `/mcp` with a short-lived cal
 **Troubleshooting.** First check that the start log has the `call tokens:` line: without it call tokens are off and each is refused.
 
 - **401 `token expired`** (in `error_description`): the agent needs a new token. A fresh token answered so means the clocks differ.
-- **401 `invalid_token`** without that text: the service account is missing or disabled, the audience or the issuer does not match, or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
+- **401 `invalid_token`** without that text: the service account is missing or disabled, the audience or the issuer does not match, a claim is outside the rules (for example a lifetime over 60 minutes, or a `sub` that is not a canonical lower-case UUID), or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
+- **429 `rate_limited`**: repeated refusals from one address end here. A token that does not verify (a wrong issuer or audience included) or breaks the claim rules counts against the limit of 30 failed attempts a minute; fix the cause and wait for `Retry-After`.
 - **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. Right after the registry changes its key, a retry 10 seconds later is enough.
 
 ### Local groups

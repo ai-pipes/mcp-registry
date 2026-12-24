@@ -39,7 +39,7 @@ The metadata documents, `/oauth/register`, `/oauth/token` and `/oauth/revoke` an
 
 ## Agents from an agents registry
 
-An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `resource=<CALL_TOKEN_AUDIENCE>` and sends that call token as the bearer of every request to `/mcp`:
+An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `grant_type=client_credentials`, a `private_key_jwt` client assertion signed with its key and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request), and sends that call token as the bearer of every request to `/mcp`:
 
 ```http
 POST /mcp HTTP/1.1

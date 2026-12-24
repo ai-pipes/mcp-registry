@@ -369,7 +369,11 @@ func callTokenURLVar(set map[string]string, name string, c *issues) string {
 	ok := err == nil && u.User == nil && !strings.ContainsAny(v, "?#") &&
 		(u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))
 	if !ok {
-		c.add(name, "must be the agents registry's PUBLIC_BASE_URL exactly, https (http only on a loopback host)")
+		msg := "must be https (http only on a loopback host), without credentials, query or fragment"
+		if name == "CALL_TOKEN_ISSUER" {
+			msg = "must be the agents registry's PUBLIC_BASE_URL without a trailing slash (the registry's iss claim), https (http only on a loopback host)"
+		}
+		c.add(name, msg)
 		return ""
 	}
 	return v

@@ -929,10 +929,11 @@ func TestAllowEEDowngradeIsStrict(t *testing.T) {
 
 func TestCallTokenConfig(t *testing.T) {
 	const (
-		issuer = "https://reg.example"
-		aud    = "urn:uuid:7b0c1f2a-3d4e-4f50-8a9b-0c1d2e3f4a5b"
-		jwks   = issuer + "/.well-known/jwks.json"
-		badURL = "must be the agents registry's PUBLIC_BASE_URL exactly, https (http only on a loopback host)"
+		issuer  = "https://reg.example"
+		aud     = "urn:uuid:7b0c1f2a-3d4e-4f50-8a9b-0c1d2e3f4a5b"
+		jwks    = issuer + "/.well-known/jwks.json"
+		badURL  = "must be the agents registry's PUBLIC_BASE_URL without a trailing slash (the registry's iss claim), https (http only on a loopback host)"
+		badJWKS = "must be https (http only on a loopback host), without credentials, query or fragment"
 	)
 	both := func(t *testing.T, iss string) env {
 		return baseEnv(t).with("CALL_TOKEN_ISSUER", iss, "CALL_TOKEN_AUDIENCE", aud)
@@ -1007,8 +1008,8 @@ func TestCallTokenConfig(t *testing.T) {
 		{"credentials", "CALL_TOKEN_ISSUER", badURL, both(t, "https://u:p@reg.example")},
 		{"a blank audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", "  ")},
 		{"a long audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 513))},
-		{"a JWKS URL over http", "CALL_TOKEN_JWKS_URL", badURL, both(t, issuer).with("CALL_TOKEN_JWKS_URL", "http://keys.internal/jwks")},
-		{"a JWKS URL with a query", "CALL_TOKEN_JWKS_URL", badURL, both(t, issuer).with("CALL_TOKEN_JWKS_URL", issuer+"/jwks?a=1")},
+		{"a JWKS URL over http", "CALL_TOKEN_JWKS_URL", badJWKS, both(t, issuer).with("CALL_TOKEN_JWKS_URL", "http://keys.internal/jwks")},
+		{"a JWKS URL with a query", "CALL_TOKEN_JWKS_URL", badJWKS, both(t, issuer).with("CALL_TOKEN_JWKS_URL", issuer+"/jwks?a=1")},
 		{
 			"a JWKS URL without the issuer", "CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER",
 			baseEnv(t).with("CALL_TOKEN_JWKS_URL", jwks),
