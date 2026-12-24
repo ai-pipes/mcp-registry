@@ -9,4 +9,4 @@
 - `scripts/helm-smoke.sh` pins kind, helm, kubectl and the node image by checksum and creates a cluster of its own.
 - Cluster values are printed whole by one template action, or `helm_chart_test` breaks. Read new values so that `--reuse-values` from an older release works. Keep the `lookup` for the HPA: without it an upgrade resets the replica count.
 - Do not add the zone to `topologySpreadConstraints` beside the node: on nodes without a zone label the scheduler ignores all constraints. The zone is in `podAntiAffinity`.
-- Tests: `scripts/helm-cluster-smoke.sh` (rolling upgrade from `OLD_IMAGE`) and `scripts/helm-failover-smoke.sh` (takes the CloudNativePG example out of the chart's README). `only_known_losses` goes when `OLD_IMAGE` is a release with the graceful stop (3.1.0 or later).
+- Tests: `scripts/helm-cluster-smoke.sh` (rolling upgrade from `OLD_IMAGE`) and `scripts/helm-failover-smoke.sh` (takes the CloudNativePG example out of the chart's README).
