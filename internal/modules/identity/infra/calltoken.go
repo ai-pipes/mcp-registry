@@ -70,7 +70,30 @@ func NewCallTokenVerifier(cfg CallTokenConfig) *CallTokenVerifier {
 	if clock == nil {
 		clock = kernel.SystemClock{}
 	}
-	base := cfg.HTTPClient
+	keys := &jwksKeySet{
+		url:    cfg.JWKSURL,
+		client: registryClient(cfg.HTTPClient),
+		clock:  clock,
+		log:    log,
+	}
+	config := oidc.Config{
+		ClientID:             cfg.Audience,
+		SupportedSigningAlgs: []string{oidc.EdDSA},
+		// The shifted clock gives exp its leeway.
+		Now: func() time.Time { return clock.Now().Add(-domain.CallTokenLeeway) },
+	}
+	unexpiring := config
+	unexpiring.SkipExpiryCheck = true
+	return &CallTokenVerifier{
+		log:      log,
+		verifier: oidc.NewVerifier(cfg.Issuer, keys, &config),
+		expired:  oidc.NewVerifier(cfg.Issuer, keys, &unexpiring),
+	}
+}
+
+// registryClient is the HTTP client of requests to the agents registry, over base (nil: the
+// defaults): no proxy, no redirects, and a timeout of requestTimeout unless base has its own.
+func registryClient(base *http.Client) *http.Client {
 	if base == nil {
 		base = &http.Client{}
 	}
@@ -85,28 +108,10 @@ func NewCallTokenVerifier(cfg CallTokenConfig) *CallTokenVerifier {
 	if timeout == 0 {
 		timeout = requestTimeout
 	}
-	keys := &jwksKeySet{
-		url: cfg.JWKSURL,
-		client: &http.Client{
-			Transport:     rt,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			Timeout:       timeout,
-		},
-		clock: clock,
-		log:   log,
-	}
-	config := oidc.Config{
-		ClientID:             cfg.Audience,
-		SupportedSigningAlgs: []string{oidc.EdDSA},
-		// The shifted clock gives exp its leeway.
-		Now: func() time.Time { return clock.Now().Add(-domain.CallTokenLeeway) },
-	}
-	unexpiring := config
-	unexpiring.SkipExpiryCheck = true
-	return &CallTokenVerifier{
-		log:      log,
-		verifier: oidc.NewVerifier(cfg.Issuer, keys, &config),
-		expired:  oidc.NewVerifier(cfg.Issuer, keys, &unexpiring),
+	return &http.Client{
+		Transport:     rt,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       timeout,
 	}
 }
 

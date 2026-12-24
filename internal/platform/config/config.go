@@ -4,7 +4,14 @@ package config
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -46,6 +53,12 @@ const (
 	maxSafeInteger = 1<<53 - 1
 )
 
+var (
+	// resourceURN is the audience of a resource's call tokens: its id in the registry.
+	resourceURN    = regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errResourceKey = errors.New("not a PKCS#8 PEM Ed25519 or P-256 private key")
+)
+
 // OIDCClient is the gateway's client at the identity provider.
 type OIDCClient struct {
 	Issuer, ClientID string
@@ -55,7 +68,15 @@ type OIDCClient struct {
 // CallTokenTrust is the agents registry whose call tokens /mcp accepts. Issuer and Audience are
 // compared byte for byte with a token's iss and aud. ResourceName is the name of this gateway's
 // resource in the agents registry, the prefix of the sections in a token's scope.
-type CallTokenTrust struct{ Issuer, Audience, JWKSURL, ResourceName string }
+type CallTokenTrust struct {
+	Issuer, Audience, JWKSURL, ResourceName string
+	// RegistryURL is where the gateway reaches the registry to publish its sections
+	// (CALL_TOKEN_REGISTRY_URL, the Issuer by default).
+	RegistryURL string
+	// ResourceKey is the private key of the gateway's resource, as PEM (ParseResourceKey); unset:
+	// no sections are published.
+	ResourceKey Secret
+}
 
 // Config is the validated configuration.
 type Config struct {
@@ -154,7 +175,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
-	loadCallTokens(set, &cfg, &c)
+	loadCallTokens(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
 	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
@@ -327,11 +348,12 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 // loadCallTokens: CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE, both or neither; CALL_TOKEN_JWKS_URL
 // only beside the issuer, whose /.well-known/jwks.json it defaults to; CALL_TOKEN_RESOURCE_NAME
 // only beside the issuer too, default mcp.
-func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
+func loadCallTokens(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
 	before := len(c.list)
 	_, issuerGiven := set["CALL_TOKEN_ISSUER"]
 	audience, audienceGiven := set["CALL_TOKEN_AUDIENCE"]
 	audience = kernel.JSTrim(audience)
+	keyPath, keyGiven := set["CALL_TOKEN_RESOURCE_KEY_FILE"]
 
 	issuer := callTokenURLVar(set, "CALL_TOKEN_ISSUER", c)
 	if !issuerGiven && audienceGiven {
@@ -346,6 +368,8 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 		c.add("CALL_TOKEN_AUDIENCE", fmt.Sprintf("must be 1 to %d bytes", maxCallTokenAudienceBytes))
 	case audience == issuer:
 		c.add("CALL_TOKEN_AUDIENCE", "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API")
+	case keyGiven && issuerGiven && !resourceURN.MatchString(audience):
+		c.add("CALL_TOKEN_AUDIENCE", "must be urn:uuid:<resource id> when CALL_TOKEN_RESOURCE_KEY_FILE is set")
 	}
 	jwks := callTokenURLVar(set, "CALL_TOKEN_JWKS_URL", c)
 	if _, ok := set["CALL_TOKEN_JWKS_URL"]; ok && !issuerGiven {
@@ -360,6 +384,18 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 	case !resourceName.MatchString(resource):
 		c.add("CALL_TOKEN_RESOURCE_NAME", "must match "+resourceName.String())
 	}
+	var key Secret
+	switch {
+	case !keyGiven:
+	case !issuerGiven:
+		c.add("CALL_TOKEN_RESOURCE_KEY_FILE", "needs CALL_TOKEN_ISSUER")
+	default:
+		key = resourceKeyVar(keyPath, readFile, c)
+	}
+	registry := callTokenURLVar(set, "CALL_TOKEN_REGISTRY_URL", c)
+	if _, ok := set["CALL_TOKEN_REGISTRY_URL"]; ok && !keyGiven {
+		c.add("CALL_TOKEN_REGISTRY_URL", "needs CALL_TOKEN_RESOURCE_KEY_FILE")
+	}
 
 	if !issuerGiven || !audienceGiven || len(c.list) > before {
 		return
@@ -367,7 +403,49 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 	if jwks == "" {
 		jwks = issuer + "/.well-known/jwks.json"
 	}
-	cfg.CallTokens = &CallTokenTrust{Issuer: issuer, Audience: audience, JWKSURL: jwks, ResourceName: resource}
+	if registry == "" {
+		registry = issuer
+	}
+	cfg.CallTokens = &CallTokenTrust{
+		Issuer: issuer, Audience: audience, JWKSURL: jwks, ResourceName: resource, RegistryURL: registry, ResourceKey: key,
+	}
+}
+
+// resourceKeyVar reads CALL_TOKEN_RESOURCE_KEY_FILE. There is no variant without _FILE: a PEM
+// does not travel well through a variable, so only the file is read.
+func resourceKeyVar(path string, readFile func(string) (string, error), c *issues) Secret {
+	text, ok := fromFile(map[string]string{"CALL_TOKEN_RESOURCE_KEY_FILE": path}, "CALL_TOKEN_RESOURCE_KEY", readFile, c)
+	if !ok {
+		return Secret{}
+	}
+	key := NewSecret(text)
+	if _, err := ParseResourceKey(key); err != nil {
+		c.add("CALL_TOKEN_RESOURCE_KEY_FILE", "must be a PKCS#8 PEM Ed25519 or P-256 private key (the file "+path+")")
+		return Secret{}
+	}
+	return key
+}
+
+// ParseResourceKey reads CallTokenTrust.ResourceKey: one PEM block PRIVATE KEY (PKCS#8) holding an
+// Ed25519 or ECDSA P-256 key. The error never quotes the value.
+func ParseResourceKey(key Secret) (crypto.Signer, error) {
+	block, rest := pem.Decode([]byte(key.Reveal()))
+	if block == nil || block.Type != "PRIVATE KEY" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errResourceKey
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, errResourceKey
+	}
+	switch k := parsed.(type) {
+	case ed25519.PrivateKey:
+		return k, nil
+	case *ecdsa.PrivateKey:
+		if k.Curve == elliptic.P256() {
+			return k, nil
+		}
+	}
+	return nil, errResourceKey
 }
 
 // callTokenURLVar is urlVar for an address of the agents registry: https, or http on a loopback

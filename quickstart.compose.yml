@@ -133,6 +133,11 @@ services:
       CALL_TOKEN_AUDIENCE: ${CALL_TOKEN_AUDIENCE:-}
       CALL_TOKEN_JWKS_URL: ${CALL_TOKEN_JWKS_URL:-}
       CALL_TOKEN_RESOURCE_NAME: ${CALL_TOKEN_RESOURCE_NAME:-}
+      # To publish this gateway's sections to the agents registry (CONFIGURATION.md, "Publishing
+      # sections"), uncomment these and mount the resource's private key, readable by uid 1000, by a
+      # line under this service's `volumes`: ./call-token-resource.pem:/run/call-token-resource.pem:ro
+      # CALL_TOKEN_RESOURCE_KEY_FILE: /run/call-token-resource.pem
+      # CALL_TOKEN_REGISTRY_URL: ${CALL_TOKEN_REGISTRY_URL:-}
       ALLOW_EE_DOWNGRADE: ${ALLOW_EE_DOWNGRADE:-}
       EXPECT_EDITION: ${EXPECT_EDITION:-}
       # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3);

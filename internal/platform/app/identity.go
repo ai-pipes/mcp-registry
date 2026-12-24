@@ -130,8 +130,28 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		if rt.Logger != nil {
 			rt.Logger.Info(fmt.Sprintf("call tokens: accepting tokens of %s for audience %s", t.Issuer, t.Audience))
 		}
+		if t.ResourceKey.IsSet() {
+			deps.Sections = resourceClient(rt, t)
+		}
 	}
 	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
+}
+
+// resourceClient is the publisher of the gateway's sections: the resource is the audience's UUID.
+// Load has checked the key, so a failure to parse it cannot happen; publishing would then stay off.
+func resourceClient(rt Runtime, t *config.CallTokenTrust) idapp.SectionPublisher {
+	key, err := config.ParseResourceKey(t.ResourceKey)
+	if err != nil {
+		return nil
+	}
+	id := strings.TrimPrefix(t.Audience, "urn:uuid:")
+	if rt.Logger != nil {
+		rt.Logger.Info(fmt.Sprintf("call tokens: publishing sections to %s as resource %s", t.Issuer, id))
+	}
+	return idinfra.NewResourceClient(idinfra.ResourceClientConfig{
+		Issuer: t.Issuer, RegistryURL: t.RegistryURL, ResourceID: id, ResourceName: t.ResourceName,
+		Key: key, Logger: rt.Logger, Clock: rt.Clock,
+	})
 }
 
 // oauthEnabled is MCP_OAUTH=auto (config.Load's default; the zero configuration of a test is off).

@@ -5,8 +5,13 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -649,5 +654,34 @@ func TestCLIRekeyUser(t *testing.T) {
 	}
 	if e.text(`select oidc_sub from identity.users where id = $1`, id) != "new-sub" || e.count(`select count(*) from platform.audit_log where action = 'user.rekey'`) != 1 {
 		t.Fatal("a refusal wrote")
+	}
+}
+
+func TestCLIResourcePublicKey(t *testing.T) {
+	e := newCLIEnv(t)
+	r := e.run("resource-public-key")
+	if r.code != 1 || r.stdout != "" || r.stderr != "error: CALL_TOKEN_RESOURCE_KEY_FILE is not set\n" {
+		t.Fatalf("without a key: %+v", r)
+	}
+
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.CallTokens = &config.CallTokenTrust{
+		Issuer: "https://reg.example", Audience: "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01",
+		JWKSURL: "https://reg.example/.well-known/jwks.json", RegistryURL: "https://reg.example", ResourceName: "mcp",
+		ResourceKey: config.NewSecret(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))),
+	}
+	r = e.ok("resource-public-key")
+	x := base64.RawURLEncoding.EncodeToString(pub)
+	jwk := fmt.Sprintf(`{"crv":"Ed25519","kty":"OKP","x":%q}`, x)
+	sum := sha256.Sum256([]byte(jwk))
+	if r.stdout != jwk+"\n" || r.stderr != "kid: "+base64.RawURLEncoding.EncodeToString(sum[:])+"\n" {
+		t.Fatalf("with a key: %+v", r)
 	}
 }

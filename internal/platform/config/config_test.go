@@ -1,8 +1,15 @@
 package config_test
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -980,8 +987,15 @@ func TestCallTokenConfig(t *testing.T) {
 			switch {
 			case tc.want == nil && c.CallTokens != nil:
 				t.Fatalf("CallTokens = %+v, want nil", *c.CallTokens)
-			case tc.want != nil && (c.CallTokens == nil || *c.CallTokens != *tc.want):
-				t.Fatalf("CallTokens = %+v, want %+v", c.CallTokens, *tc.want)
+			case tc.want != nil && c.CallTokens == nil:
+				t.Fatalf("CallTokens = nil, want %+v", *tc.want)
+			case tc.want != nil:
+				want := *tc.want
+				want.RegistryURL = want.Issuer
+				if got := *c.CallTokens; got.ResourceKey.IsSet() || got.Issuer != want.Issuer || got.Audience != want.Audience ||
+					got.JWKSURL != want.JWKSURL || got.ResourceName != want.ResourceName || got.RegistryURL != want.RegistryURL {
+					t.Fatalf("CallTokens = %+v, want %+v", got, want)
+				}
 			}
 		})
 	}
@@ -1070,5 +1084,150 @@ func TestCallTokenResourceName(t *testing.T) {
 	want := config.Issue{Name: "CALL_TOKEN_RESOURCE_NAME", Message: "needs CALL_TOKEN_ISSUER"}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
+
+// resourceKeyPEM is a PKCS#8 PEM of key.
+func resourceKeyPEM(t *testing.T, blockType string, key any) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}))
+}
+
+const resourceAudience = "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01"
+
+func resourceEnv(t *testing.T) env {
+	return baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", resourceAudience,
+		"CALL_TOKEN_RESOURCE_KEY_FILE", "/run/key.pem")
+}
+
+func keyFile(content string) func(string) (string, error) {
+	return func(path string) (string, error) {
+		if path != "/run/key.pem" {
+			return "", errors.New("no such file")
+		}
+		return content, nil
+	}
+}
+
+func TestCallTokenResourceKey(t *testing.T) {
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]crypto.Signer{"Ed25519": edKey, "P-256": ecKey} {
+		t.Run(name, func(t *testing.T) {
+			text := resourceKeyPEM(t, "PRIVATE KEY", key)
+			c, err := config.Load(resourceEnv(t), keyFile(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.CallTokens.ResourceKey.Reveal() != strings.TrimSpace(text) || c.CallTokens.RegistryURL != "https://reg.example" {
+				t.Fatalf("CallTokens = %+v", *c.CallTokens)
+			}
+			signer, err := config.ParseResourceKey(c.CallTokens.ResourceKey)
+			if err != nil || !signer.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(key.Public()) {
+				t.Fatalf("ParseResourceKey: %v", err)
+			}
+			if dump := fmt.Sprintf("%v %+v %s", c, *c.CallTokens, c.CallTokens.ResourceKey); strings.Contains(dump, "PRIVATE") {
+				t.Fatalf("the key is printed: %s", dump)
+			}
+		})
+	}
+
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := resourceKeyPEM(t, "PRIVATE KEY", edKey)
+	const bad = "must be a PKCS#8 PEM Ed25519 or P-256 private key (the file /run/key.pem)"
+	const badAud = "must be urn:uuid:<resource id> when CALL_TOKEN_RESOURCE_KEY_FILE is set"
+	for _, tc := range []struct {
+		name, variable, msg, content string
+		env                          env
+	}{
+		{"not a PEM", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, "hello", resourceEnv(t)},
+		{"another block type", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "EC PRIVATE KEY", ecKey), resourceEnv(t)},
+		{"two blocks", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, good + good, resourceEnv(t)},
+		{"P-384", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "PRIVATE KEY", p384), resourceEnv(t)},
+		{"RSA", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "PRIVATE KEY", rsaKey), resourceEnv(t)},
+		{"an empty file", "CALL_TOKEN_RESOURCE_KEY_FILE", "the file /run/key.pem is empty", "\n", resourceEnv(t)},
+		{
+			"an unreadable file", "CALL_TOKEN_RESOURCE_KEY_FILE", "cannot read the file /nope", good,
+			resourceEnv(t).with("CALL_TOKEN_RESOURCE_KEY_FILE", "/nope"),
+		},
+		{
+			"without the issuer", "CALL_TOKEN_RESOURCE_KEY_FILE", "needs CALL_TOKEN_ISSUER", good,
+			baseEnv(t).with("CALL_TOKEN_RESOURCE_KEY_FILE", "/run/key.pem"),
+		},
+		{"an audience that is no URN", "CALL_TOKEN_AUDIENCE", badAud, good, resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "gateway")},
+		{
+			"an upper-case UUID", "CALL_TOKEN_AUDIENCE", badAud, good,
+			resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "urn:uuid:0D6E3F9A-1B2C-4D3E-8F4A-5B6C7D8E9F01"),
+		},
+		{"a UUID that is not canonical", "CALL_TOKEN_AUDIENCE", badAud, good, resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "urn:uuid:0d6e3f9a1b2c4d3e8f4a5b6c7d8e9f01")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, keyFile(tc.content))
+			got := issueOf(err)
+			want := config.Issue{Name: tc.variable, Message: tc.msg}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("issues = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	t.Run("there is no variant without _FILE", func(t *testing.T) {
+		c, err := config.Load(baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "gateway",
+			"CALL_TOKEN_RESOURCE_KEY", good), noFiles)
+		if err != nil || c.CallTokens.ResourceKey.IsSet() {
+			t.Fatalf("err=%v", err)
+		}
+	})
+}
+
+func TestCallTokenRegistryURL(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := keyFile(resourceKeyPEM(t, "PRIVATE KEY", key))
+	for _, given := range []string{"https://agents.internal", "http://localhost:8080"} {
+		c, err := config.Load(resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", given), file)
+		if err != nil || c.CallTokens.RegistryURL != given || c.CallTokens.Issuer != "https://reg.example" {
+			t.Fatalf("%q: err=%v", given, err)
+		}
+	}
+	const badURL = "must be https (http only on a loopback host), without credentials, query or fragment"
+	for _, tc := range []struct {
+		name, msg string
+		env       env
+	}{
+		{"http on another host", badURL, resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", "http://agents.internal")},
+		{"a query", badURL, resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", "https://agents.internal?a=1")},
+		{
+			"without the key", "needs CALL_TOKEN_RESOURCE_KEY_FILE",
+			baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", resourceAudience, "CALL_TOKEN_REGISTRY_URL", "https://agents.internal"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, file)
+			got := issueOf(err)
+			want := config.Issue{Name: "CALL_TOKEN_REGISTRY_URL", Message: tc.msg}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("issues = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

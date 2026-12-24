@@ -659,6 +659,11 @@ var (
 	ErrCallTokenUnavailable = errors.New("call token keys unavailable")
 )
 
+// SectionPublisher replaces the sections of this gateway's resource in the agents registry.
+type SectionPublisher interface {
+	PublishSections(ctx context.Context, sections []Section) error
+}
+
 // Deps is everything the identity use cases need.
 type Deps struct {
 	Users UserRepository
@@ -679,6 +684,9 @@ type Deps struct {
 	// CallTokenResource is the name of this gateway's resource in the agents registry
 	// (CALL_TOKEN_RESOURCE_NAME): a call token's scope names its sections under it.
 	CallTokenResource string
+	// Sections publishes this gateway's sections to the agents registry; nil: publishing is off
+	// (CALL_TOKEN_RESOURCE_KEY_FILE unset).
+	Sections SectionPublisher
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older

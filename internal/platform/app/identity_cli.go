@@ -10,6 +10,8 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	idinfra "github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 )
 
 // commands are the operator commands of the identity module. The usage entries are USAGE of
@@ -50,6 +52,10 @@ func (w identityWiring) commands() []CLICommand {
       Create a service account (a bot or CI job that never signs in) with exactly the given
       groups; prints its sub (svc-<name>), for create-token <sub>. A taken name is an error.
 `, Guard: GuardWarn, Run: w.createServiceAccount},
+		{Name: "resource-public-key", Usage: `  resource-public-key
+      Print the public key of CALL_TOKEN_RESOURCE_KEY_FILE as a JWK, to register this gateway's
+      resource in the agents registry; its thumbprint (kid) goes to stderr.
+`, Guard: GuardNone, Run: w.resourcePublicKey},
 	}
 }
 
@@ -310,5 +316,31 @@ func (w identityWiring) loginLink(ctx context.Context, cio CLIIO, args []string)
 		return err
 	}
 	out(cio, domain.LoginLinkURL(w.rt.Config.PublicURL, l.Code.Reveal()))
+	return nil
+}
+
+// resourcePublicKey is `resource-public-key`: exactly one line on stdout, the public JWK.
+func (w identityWiring) resourcePublicKey(_ context.Context, cio CLIIO, args []string) error {
+	p, err := argSpec{}.parse(args)
+	if err != nil {
+		return err
+	}
+	if err := p.expectPositionals(0); err != nil {
+		return err
+	}
+	t := w.rt.Config.CallTokens
+	if t == nil || !t.ResourceKey.IsSet() {
+		return CommandError("CALL_TOKEN_RESOURCE_KEY_FILE is not set")
+	}
+	key, err := config.ParseResourceKey(t.ResourceKey)
+	if err != nil {
+		return err
+	}
+	jwk, kid, err := idinfra.PublicJWK(key)
+	if err != nil {
+		return err
+	}
+	out(cio, string(jwk))
+	_, _ = io.WriteString(cio.Stderr, "kid: "+kid+"\n")
 	return nil
 }

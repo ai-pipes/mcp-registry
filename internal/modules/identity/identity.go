@@ -89,6 +89,19 @@ type Service struct {
 	o Options
 }
 
+// Section is one section of this gateway's resource in the agents registry.
+type Section = app.Section
+
+// PublishesSections is whether the gateway publishes its sections to the agents registry
+// (CALL_TOKEN_RESOURCE_KEY_FILE set).
+func (s *Service) PublishesSections() bool { return s.d.Sections != nil }
+
+// PublishSections replaces the resource's sections in the agents registry with exactly these; it
+// does nothing while publishing is off.
+func (s *Service) PublishSections(ctx context.Context, sections []Section) error {
+	return app.PublishSections(ctx, s.d, sections)
+}
+
 // Options configure the service.
 type Options struct {
 	// CookieSecure is COOKIE_SECURE: the Secure attribute of the cookies and the session cookie's
