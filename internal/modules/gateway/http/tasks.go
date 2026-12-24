@@ -65,7 +65,7 @@ func (x *exchange) taskRequest(m message) outcome {
 	reply, err := run(x.r.Context(), c)
 	switch {
 	case err != nil:
-		x.h.log.Error("mcp task request failed", "method", m.method, logging.ErrAttr(err))
+		x.h.log.ErrorContext(x.r.Context(), "mcp task request failed", "method", m.method, logging.ErrAttr(err))
 		return outcome{err: &rpcErr{Code: codeInternal, Message: msgInternal}}
 	case reply.Failure != nil && reply.Failure.NotFound:
 		return notFound

@@ -113,7 +113,7 @@ func TestEveryRecordedToolSchemaIsEnforcedWithRoomForArguments(t *testing.T) {
 		}
 		v, w := newValidator(t)
 		for _, tool := range doc.Tools {
-			e := v.entryFor(name+"."+tool.Name, tool.InputSchema)
+			e := v.entryFor(t.Context(), name+"."+tool.Name, tool.InputSchema)
 			if e.sch == nil || e.work*500 > maxValidationWork {
 				t.Errorf("%s.%s: enforced %v, work %d", name, tool.Name, e.sch != nil, e.work)
 			}

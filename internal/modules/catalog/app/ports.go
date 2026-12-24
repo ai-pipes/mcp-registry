@@ -123,9 +123,9 @@ type People interface {
 // warn per tool dropped. Fields carry no secrets and no
 // error messages (use kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
-	Info(msg string, args ...any)
-	Warn(msg string, args ...any)
-	Error(msg string, args ...any)
+	InfoContext(ctx context.Context, msg string, args ...any)
+	WarnContext(ctx context.Context, msg string, args ...any)
+	ErrorContext(ctx context.Context, msg string, args ...any)
 }
 
 // ToolChecker runs the content checks over the texts of one tool. An error means the caller's

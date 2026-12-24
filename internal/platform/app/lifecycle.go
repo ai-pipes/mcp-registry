@@ -63,9 +63,9 @@ func Run(ctx context.Context, o Options) int {
 	// First record of every start: a failed start shows which version failed.
 	// instance is this process's holder of the leader lease.
 	holder := leader.NewHolder()
-	logger.Info("starting", "version", o.Version, "edition", editionOf(o), "instance", holder)
+	logger.InfoContext(ctx, "starting", "version", o.Version, "edition", editionOf(o), "instance", holder)
 	if cfg.SecretsKeyOld.IsSet() {
-		logger.Warn(msgKeyOldSet)
+		logger.WarnContext(ctx, msgKeyOldSet)
 	}
 
 	// Without an endpoint there is no provider, and pgx gets no tracer at all. The provider is
@@ -86,7 +86,9 @@ func Run(ctx context.Context, o Options) int {
 		}
 		tracer = provider.Tracer()
 		dbOptions.Tracer = tracing.PgxTracer(tracer)
-		logger.Info("tracing enabled", "endpointHost", endpointHost(cfg.Tracing.Endpoint), "sampler", cfg.Tracing.Sampler)
+		// The provider keeps the logger as it was: its own warnings belong to no span.
+		logger = slog.New(logging.WithTrace(logger.Handler()))
+		logger.InfoContext(ctx, "tracing enabled", "endpointHost", endpointHost(cfg.Tracing.Endpoint), "sampler", cfg.Tracing.Sampler)
 	}
 
 	openCtx, cancelOpen := context.WithTimeout(ctx, connectTimeout)
@@ -209,7 +211,7 @@ func Run(ctx context.Context, o Options) int {
 		go func() { metricsServed <- msrv.Serve(mln) }()
 		// The metrics listener stops with the main one, in the same shutdown.
 		stops = append(stops, msrv.Shutdown)
-		logger.Info("metrics listening", "port", mln.Addr().(*net.TCPAddr).Port)
+		logger.InfoContext(ctx, "metrics listening", "port", mln.Addr().(*net.TCPAddr).Port)
 	}
 
 	// draining turns /readyz to 503 as the first step of the shutdown.
@@ -217,21 +219,21 @@ func Run(ctx context.Context, o Options) int {
 	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, &draining, asm.paths()), &draining, logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
+	logger.InfoContext(ctx, "listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
 	// The jobs start once the port is open.
 	close(serving)
 
 	exit := 0
 	select {
 	case <-ctx.Done():
-		logger.Info("shutting down", "signal", signalName(ctx))
+		logger.InfoContext(ctx, "shutting down", "signal", signalName(ctx))
 	case err := <-served:
 		// Serve returns before Shutdown only when the listener broke.
-		logger.Error("server stopped unexpectedly", logging.ErrAttr(err))
+		logger.ErrorContext(ctx, "server stopped unexpectedly", logging.ErrAttr(err))
 		exit = 1
 	case err := <-metricsServed:
 		// Nil (no METRICS_PORT) blocks for good; otherwise as the main listener.
-		logger.Error("metrics server stopped unexpectedly", logging.ErrAttr(err))
+		logger.ErrorContext(ctx, "metrics server stopped unexpectedly", logging.ErrAttr(err))
 		exit = 1
 	}
 
@@ -268,7 +270,7 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 		func() {
 			defer func() {
 				if recover() != nil {
-					logger.Error(msg, "stack", logging.PanicFrames())
+					logger.ErrorContext(ctx, msg, "stack", logging.PanicFrames())
 				}
 			}()
 			f(ctx)
@@ -321,19 +323,19 @@ func shutdownLimitOf(o Options) time.Duration {
 // stopBeforeServing ends a start that was cancelled before the port was opened: the stops (the
 // election, when it runs) at once, then, when they all returned, the closers.
 func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, stops, closers []func(context.Context) error) int {
-	logger.Info("shutting down", "signal", signalName(ctx))
+	logger.InfoContext(ctx, "shutting down", "signal", signalName(ctx))
 	if len(stops) > 0 || len(closers) > 0 {
 		// Nothing else was started; release what the modules built (the embedder may be loading).
 		limit, cancel := context.WithTimeout(context.Background(), shutdownLimit)
 		if err := stopAllThenClose(limit, stops, closers); err != nil {
-			logger.Error("shutdown failed", logging.ErrAttr(err))
+			logger.ErrorContext(ctx, "shutdown failed", logging.ErrAttr(err))
 		}
 		cancel()
 	}
 	if pool != nil {
 		pool.Close()
 	}
-	logger.Info("stopped")
+	logger.InfoContext(ctx, "stopped")
 	return 0
 }
 
@@ -396,7 +398,7 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 		logging.Fatal(logger, msgEERestrictions)
 		return startRefused
 	case v == eeWarn:
-		logger.Warn(msgEEDowngradeAllowed)
+		logger.WarnContext(ctx, msgEEDowngradeAllowed)
 	}
 	applied, err := applyMigrations(ctx, o.Config, pool, o.MigrationSets)
 	if err != nil {
@@ -413,7 +415,7 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	if applied == nil {
 		applied = []string{}
 	}
-	logger.Info("migrations applied", "applied", applied)
+	logger.InfoContext(ctx, "migrations applied", "applied", applied)
 
 	verdict, err := crypto.Verify(context.WithoutCancel(ctx), pool, crypto.NewKeys(o.Config.SecretsKey.Reveal(), o.Config.SecretsKeyOld.Reveal()))
 	if err != nil {
@@ -422,9 +424,9 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	}
 	switch verdict {
 	case crypto.KeyCheckCreated:
-		logger.Info(msgKeyCreated)
+		logger.InfoContext(ctx, msgKeyCreated)
 	case crypto.KeyCheckNeedsRotation:
-		logger.Warn(msgKeyNeedsRotation)
+		logger.WarnContext(ctx, msgKeyNeedsRotation)
 	case crypto.KeyCheckMismatch:
 		logging.Fatal(logger, msgKeyMismatch)
 		return startRefused

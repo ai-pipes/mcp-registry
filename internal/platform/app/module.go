@@ -323,10 +323,10 @@ func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.
 			if ctx.Err() != nil {
 				return err
 			}
-			rt.Logger.Error(what+": run failed", logging.ErrAttr(err))
+			rt.Logger.ErrorContext(ctx, what+": run failed", logging.ErrAttr(err))
 			return nil
 		}
-		rt.Logger.Info(what+": done", "deleted", n)
+		rt.Logger.InfoContext(ctx, what+": done", "deleted", n)
 		return nil
 	}
 }

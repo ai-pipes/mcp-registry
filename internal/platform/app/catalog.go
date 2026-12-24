@@ -148,7 +148,7 @@ func (w catalogWiring) syncAll(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgCatalogSyncFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgCatalogSyncFail, logging.ErrAttr(err))
 		return nil
 	}
 	failed := []failedSync{}
@@ -157,6 +157,6 @@ func (w catalogWiring) syncAll(ctx context.Context) error {
 			failed = append(failed, failedSync{Server: o.Slug, Code: o.Code})
 		}
 	}
-	w.rt.Logger.Info(msgCatalogSyncDone, "servers", len(outcomes), "failed", failed)
+	w.rt.Logger.InfoContext(ctx, msgCatalogSyncDone, "servers", len(outcomes), "failed", failed)
 	return nil
 }

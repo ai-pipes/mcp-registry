@@ -158,7 +158,7 @@ func (w *worker) tick(ctx context.Context) bool {
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
-			w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+			w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 		}
 		return false
 	}
@@ -233,7 +233,7 @@ func (w *worker) release(ctx context.Context, rows ...row) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
 	if err := release(octx, w.o.Pool, rows); err != nil {
-		w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+		w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 	}
 }
 
@@ -246,20 +246,20 @@ func (w *worker) outcomeCtx(ctx context.Context) (context.Context, context.Cance
 func (w *worker) markProcessed(ctx context.Context, id int64) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
-	w.bookkeep(markProcessed(octx, w.o.Pool, id))
+	w.bookkeep(ctx, markProcessed(octx, w.o.Pool, id))
 }
 
 func (w *worker) markFailed(ctx context.Context, id int64, err error) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
-	w.bookkeep(markFailed(octx, w.o.Pool, id, err))
+	w.bookkeep(ctx, markFailed(octx, w.o.Pool, id, err))
 }
 
 func (w *worker) deliver(ctx context.Context, r row) {
 	id := strconv.FormatInt(r.id, 10)
 	h, ok := w.o.Handlers[r.typ]
 	if !ok {
-		w.o.Logger.Warn("outbox: no handler, skipping", "outboxId", id, "type", r.typ)
+		w.o.Logger.WarnContext(ctx, "outbox: no handler, skipping", "outboxId", id, "type", r.typ)
 		w.markProcessed(ctx, r.id)
 		return
 	}
@@ -272,7 +272,7 @@ func (w *worker) deliver(ctx context.Context, r row) {
 	// Neither the log nor the row's last_error gets the message: it can quote values.
 	var hp handlerPanic
 	if errors.As(err, &hp) {
-		w.o.Logger.Error("outbox: handler panicked", "outboxId", id, "type", r.typ, "stack", hp.frames)
+		w.o.Logger.ErrorContext(ctx, "outbox: handler panicked", "outboxId", id, "type", r.typ, "stack", hp.frames)
 	}
 	if ctx.Err() != nil {
 		// The worker was stopped while the handler ran: not a failed attempt.
@@ -281,16 +281,16 @@ func (w *worker) deliver(ctx context.Context, r row) {
 	}
 	attrs := []any{"outboxId", id, "type", r.typ, "attempts", r.attempts, logging.ErrAttr(err)}
 	if r.attempts >= MaxAttempts {
-		w.o.Logger.Error("outbox: handler failed, giving up", attrs...)
+		w.o.Logger.ErrorContext(ctx, "outbox: handler failed, giving up", attrs...)
 	} else {
-		w.o.Logger.Warn("outbox: handler failed, will retry", attrs...)
+		w.o.Logger.WarnContext(ctx, "outbox: handler failed, will retry", attrs...)
 	}
 	w.markFailed(ctx, r.id, err)
 }
 
-func (w *worker) bookkeep(err error) {
+func (w *worker) bookkeep(ctx context.Context, err error) {
 	if err != nil {
-		w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+		w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 	}
 }
 
@@ -321,9 +321,9 @@ func (w *worker) maybeSweep(ctx context.Context) {
 	if err := w.runSweep(ctx, s); err != nil && !errors.Is(err, context.Canceled) {
 		var hp handlerPanic
 		if errors.As(err, &hp) {
-			w.o.Logger.Error("outbox: sweep panicked", "stack", hp.frames)
+			w.o.Logger.ErrorContext(ctx, "outbox: sweep panicked", "stack", hp.frames)
 		}
-		w.o.Logger.Warn("outbox: sweep failed", logging.ErrAttr(err))
+		w.o.Logger.WarnContext(ctx, "outbox: sweep failed", logging.ErrAttr(err))
 	}
 }
 

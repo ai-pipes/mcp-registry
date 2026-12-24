@@ -162,7 +162,7 @@ func exitFor(err error, stderr io.Writer, usage string, logger *slog.Logger) int
 func runCommand(ctx context.Context, c CLICommand, cio CLIIO, args []string, logger *slog.Logger, usage string) (code int) {
 	defer func() {
 		if recover() != nil {
-			logger.Error("command panicked", "stack", logging.PanicFrames())
+			logger.ErrorContext(ctx, "command panicked", "stack", logging.PanicFrames())
 			_, _ = io.WriteString(cio.Stderr, "error: unexpected failure\n")
 			code = 1
 		}
@@ -233,7 +233,7 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 	case v == eeRefuse:
 		return fail(msgEERestrictions)
 	case v == eeWarn:
-		logger.Warn(msgEEDowngradeAllowed)
+		logger.WarnContext(ctx, msgEEDowngradeAllowed)
 	}
 
 	if name == cmdMigrate {

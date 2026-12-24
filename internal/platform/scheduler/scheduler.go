@@ -80,10 +80,10 @@ func runJob(ctx context.Context, logger *slog.Logger, j Job, newTimer newTimerFu
 			var jp jobPanic
 			isPanic := errors.As(err, &jp)
 			if isPanic {
-				logger.Error("scheduler: job panicked", "job", j.Name, "stack", jp.frames)
+				logger.ErrorContext(ctx, "scheduler: job panicked", "job", j.Name, "stack", jp.frames)
 			}
 			if isPanic || ctx.Err() == nil {
-				logger.Error("scheduler: job failed", "job", j.Name, logging.ErrAttr(err))
+				logger.ErrorContext(ctx, "scheduler: job failed", "job", j.Name, logging.ErrAttr(err))
 			}
 		}
 		if j.Every <= 0 || ctx.Err() != nil {

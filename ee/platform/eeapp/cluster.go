@@ -35,9 +35,9 @@ func clusterModeOf(env map[string]string) (bool, error) {
 func clusterExtension(lic *license.License) app.Extension {
 	return func(rt app.Runtime, _ app.Core) app.Module {
 		logger, clock := rt.Logger, rt.Clock
-		return app.Module{FirstStart: func(context.Context) {
+		return app.Module{FirstStart: func(ctx context.Context) {
 			if !lic.Allows(haFeature, clock.Now()) {
-				logger.Warn(msgClusterNotLicensed)
+				logger.WarnContext(ctx, msgClusterNotLicensed)
 			}
 		}}
 	}

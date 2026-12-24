@@ -139,14 +139,14 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 			redirect(w, "/?loginError="+url.QueryEscape(de.Code))
 			return
 		}
-		h.o.Logger.Error("auth: login callback failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+		h.o.Logger.ErrorContext(r.Context(), "auth: login callback failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 		redirect(w, "/?loginError=internal")
 		return
 	}
 	// As after a link sign-in: the session this browser held is ended, not left alive.
 	if replaced, ok := h.svc.SessionIDOf(r); ok {
 		if err := app.Logout(r.Context(), h.d, replaced); err != nil {
-			h.o.Logger.Error("auth: ending the replaced session failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+			h.o.Logger.ErrorContext(r.Context(), "auth: ending the replaced session failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 			redirect(w, "/?loginError=internal")
 			return
 		}

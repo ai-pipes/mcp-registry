@@ -95,7 +95,7 @@ func fetchDocument(ctx context.Context, deps Deps, ip, url string) (reg domain.C
 		// Once per fetch the URL budget allowed, so at most once per URL per minute; the host and the
 		// label only, never the body, the address dialled or the whole URL.
 		if deps.Logger != nil {
-			deps.Logger.Warn("oauth: client metadata document unusable",
+			deps.Logger.WarnContext(ctx, "oauth: client metadata document unusable",
 				"clientHost", domain.MetadataClientHost(url), "reason", reason)
 		}
 		return reg, 0, false, nil

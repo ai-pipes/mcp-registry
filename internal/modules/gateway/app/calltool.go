@@ -151,7 +151,7 @@ func record(call context.Context, d Deps, e CallLogEntry) {
 		if tc, ok := kernel.TraceContextOf(call); ok {
 			args = append(args, "traceId", tc.TraceID())
 		}
-		d.Logger.Error("gateway: call log record failed", args...)
+		d.Logger.ErrorContext(call, "gateway: call log record failed", args...)
 	}
 }
 
@@ -191,7 +191,7 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 	}
 	*reached = server.Slug
 	args := argsOrEmpty(c.Arguments)
-	if check := d.Validator.Validate(c.Ref, tool.InputSchema, args); !check.OK {
+	if check := d.Validator.Validate(ctx, c.Ref, tool.InputSchema, args); !check.OK {
 		return failed(domain.OutcomeDeniedInvalidArgs, domain.TextInvalidArguments(c.Ref, check.Path, check.Message)), nil
 	}
 	// The cap on calls in flight comes before credentials and the daily limit: a refused call

@@ -219,3 +219,37 @@ func TestACollectorThatIsAwayDoesNotChangeTheExitCode(t *testing.T) {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
 	}
 }
+
+// recordInSpan is a module that logs once, inside a span, before the port opens. The span is made
+// by hand, so that the context has one also with tracing off.
+func recordInSpan(span kernel.TraceContext) func(*Options) {
+	return withModule(func(rt Runtime) Module {
+		return Module{BeforeServing: func(ctx context.Context) {
+			rt.Logger.InfoContext(kernel.WithActiveSpan(ctx, span), "record in a span")
+		}}
+	})
+}
+
+// The records of a span carry its ids with tracing on; with tracing off the logger is not wrapped.
+func TestRecordsNameTheirSpanOnlyWithTracing(t *testing.T) {
+	span := kernel.TraceContext{Traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	url, key := pgtest.StartURL(t), newKey(t)
+	for name, c := range map[string]struct {
+		cfg         config.Config
+		trace, span any
+	}{
+		"on":  {tracedConfig(url, newTraceSink(t).url, key), span.TraceID(), span.SpanID()},
+		"off": {baseConfig(url, key), nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := startInstance(t, c.cfg, recordInSpan(span))
+			got := in.logs.find(t, "record in a span")
+			if len(got) != 1 || got[0]["traceId"] != c.trace || got[0]["spanId"] != c.span {
+				t.Errorf("records %v", got)
+			}
+			if code := in.stop("SIGTERM"); code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+		})
+	}
+}

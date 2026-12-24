@@ -91,7 +91,7 @@ func scimExtension(s scimSettings, lic *license.License) app.Extension {
 		clock := rt.Clock
 		if !lic.Allows(scimFeature, clock.Now()) {
 			logger := rt.Logger
-			m.BeforeServing = func(context.Context) { logger.Warn(msgSCIMNotLicensed) }
+			m.BeforeServing = func(ctx context.Context) { logger.WarnContext(ctx, msgSCIMNotLicensed) }
 			return m
 		}
 		core.Identity.EnableDirectoryMode()

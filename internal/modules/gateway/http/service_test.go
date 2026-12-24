@@ -42,7 +42,7 @@ func (stubCreds) MarkExpired(context.Context, connections.MarkExpiredCommand) er
 
 type stubValidator struct{}
 
-func (stubValidator) Validate(string, json.RawMessage, json.RawMessage) gateway.ArgsCheck {
+func (stubValidator) Validate(context.Context, string, json.RawMessage, json.RawMessage) gateway.ArgsCheck {
 	return gateway.ArgsCheck{OK: true}
 }
 
@@ -95,11 +95,11 @@ func (stubSecrets) Equal(a, b kernel.Secret) bool { return a.Reveal() == b.Revea
 
 type records struct{ lines []string }
 
-func (r *records) Info(msg string, args ...any) {
+func (r *records) InfoContext(_ context.Context, msg string, args ...any) {
 	r.lines = append(r.lines, "INFO "+msg+" "+strings.TrimSpace(fmt.Sprintln(args...)))
 }
 
-func (r *records) Error(msg string, args ...any) {
+func (r *records) ErrorContext(_ context.Context, msg string, args ...any) {
 	r.lines = append(r.lines, "ERROR "+msg+" "+strings.TrimSpace(fmt.Sprintln(args...)))
 }
 

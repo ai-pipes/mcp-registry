@@ -263,7 +263,7 @@ func (m *MCP) readResource(ctx context.Context, p identity.Principal, params map
 	case "":
 	case artifacts.CodeNotFound:
 		// The version lists the file, so the skill went away between the two reads.
-		m.log.Info("mcp skill changed while read", "method", methodResourcesRead)
+		m.log.InfoContext(ctx, "mcp skill changed while read", "method", methodResourcesRead)
 		return nil, rpcResourceNotFound, msgResourceNotFound, nil
 	default:
 		return nil, 0, "", err

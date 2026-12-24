@@ -123,7 +123,7 @@ type fakeValidator struct {
 	panicWith string
 }
 
-func (v *fakeValidator) Validate(ref string, schema, args json.RawMessage) app.ArgsCheck {
+func (v *fakeValidator) Validate(_ context.Context, ref string, schema, args json.RawMessage) app.ArgsCheck {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.seen = append(v.seen, string(args))
@@ -308,11 +308,13 @@ type logRecord struct {
 type fakeLogger struct {
 	mu      sync.Mutex
 	records []logRecord
+	span    kernel.TraceContext // of the last record's context
 }
 
-func (l *fakeLogger) Error(msg string, args ...any) {
+func (l *fakeLogger) ErrorContext(ctx context.Context, msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.span, _ = kernel.ActiveSpanOf(ctx)
 	l.records = append(l.records, logRecord{msg, args})
 }
 

@@ -369,10 +369,10 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 				return m
 			}
 			retention := s.retention
-			m.BeforeServing = func(context.Context) {
-				logger.Warn(msgAuditNotLicensed)
+			m.BeforeServing = func(ctx context.Context) {
+				logger.WarnContext(ctx, msgAuditNotLicensed)
 				if retention {
-					logger.Warn(msgAuditRetentionIgnored)
+					logger.WarnContext(ctx, msgAuditRetentionIgnored)
 				}
 			}
 			return m
@@ -414,21 +414,21 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Closers:  closers,
 			Jobs: []scheduler.Job{
 				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
-					return head.judge(sealRun(ctx, d))
+					return head.judge(ctx, sealRun(ctx, d))
 				})},
 				{Name: jobAuditCatchUp, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.CatchUp(ctx, d)
-					return head.judge(err)
+					return head.judge(ctx, err)
 				})},
 				{Name: jobAuditChainPrune, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.ChainPrune(ctx, d)
 					var stopped auditapp.PruneStoppedError
 					switch {
 					case errors.Is(err, auditapp.ErrChainDoesNotVerify):
-						logger.Error(msgAuditChainUnverified)
+						logger.ErrorContext(ctx, msgAuditChainUnverified)
 						return nil
 					case errors.As(err, &stopped):
-						logger.Warn(stopped.Error())
+						logger.WarnContext(ctx, stopped.Error())
 						return nil
 					}
 					return err
@@ -437,7 +437,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			AuditRetention: &app.AuditRetentionPolicy{
 				Rules: retentionRules(s.rules),
 				Hold: func(ctx context.Context) (int64, error) {
-					if !gate.allows() {
+					if !gate.allows(ctx) {
 						return math.MaxInt64, nil
 					}
 					return auditapp.HoldBound(ctx, d)
@@ -454,7 +454,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			})})
 		}
 		if d.MAC == nil {
-			m.BeforeServing = func(context.Context) { logger.Warn(msgAuditNoKey) }
+			m.BeforeServing = func(ctx context.Context) { logger.WarnContext(ctx, msgAuditNoKey) }
 		}
 		return m
 	}
@@ -525,7 +525,7 @@ type headAlarm struct {
 	on      string // the message of the current streak, "" outside one
 }
 
-func (a *headAlarm) judge(err error) error {
+func (a *headAlarm) judge(ctx context.Context, err error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	msg := ""
@@ -544,7 +544,7 @@ func (a *headAlarm) judge(err error) error {
 	}
 	if a.on != msg {
 		a.on = msg
-		a.logger.Error(msg)
+		a.logger.ErrorContext(ctx, msg)
 	}
 	return nil
 }
@@ -557,17 +557,17 @@ type auditGate struct {
 	once   sync.Once
 }
 
-func (g *auditGate) allows() bool {
+func (g *auditGate) allows(ctx context.Context) bool {
 	if g.lic.Allows(auditExportFeature, g.clock.Now()) {
 		return true
 	}
-	g.once.Do(func() { g.logger.Warn(msgAuditLapsed) })
+	g.once.Do(func() { g.logger.WarnContext(ctx, msgAuditLapsed) })
 	return false
 }
 
 func (g *auditGate) run(job func(context.Context) error) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if !g.allows() {
+		if !g.allows(ctx) {
 			return nil
 		}
 		return job(ctx)

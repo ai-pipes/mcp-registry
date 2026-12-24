@@ -178,7 +178,7 @@ func (p *OIDCProvider) discover(f *discoveryFlight) {
 	p.mu.Unlock()
 	if err != nil {
 		// Logged before the callers are released, so a caller that has its answer sees the record.
-		p.log.Warn("oidc discovery failed", logging.ErrAttr(err))
+		p.log.WarnContext(ctx, "oidc discovery failed", logging.ErrAttr(err))
 	}
 	f.res, f.err = d, err
 	close(f.done)
@@ -289,7 +289,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	cancel()
 	if err != nil {
 		if p.outages.Load() > before && ctx.Err() == nil {
-			p.log.Warn("oidc key set unavailable", logging.ErrAttr(err))
+			p.log.WarnContext(ctx, "oidc key set unavailable", logging.ErrAttr(err))
 			return domain.OIDCClaims{}, errUnavailable()
 		}
 		return domain.OIDCClaims{}, fmt.Errorf("oidc: ID token rejected: %w", err)
@@ -331,12 +331,12 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 		if err != nil {
 			// No usable UserInfo: the person simply has no groups, so the policy refuses them.
 			// Logged so that a provider outage is not mistaken for a missing group.
-			p.log.Warn("oidc userinfo failed; treating the person as having no groups",
+			p.log.WarnContext(ctx, "oidc userinfo failed; treating the person as having no groups",
 				slog.String("sub", idt.Subject), logging.ErrAttr(err))
 		} else {
 			profile = info
 			if groups, ok = groupsOf(info[claim]); !ok {
-				p.log.Warn("oidc userinfo has no usable groups claim; treating the person as having no groups",
+				p.log.WarnContext(ctx, "oidc userinfo has no usable groups claim; treating the person as having no groups",
 					slog.String("sub", idt.Subject))
 			}
 		}
@@ -392,14 +392,14 @@ func (p *OIDCProvider) tokenError(ctx context.Context, err error) error {
 			status = re.Response.StatusCode
 		}
 		if status >= http.StatusInternalServerError {
-			p.log.Warn("oidc token endpoint unavailable", logging.ErrAttr(err))
+			p.log.WarnContext(ctx, "oidc token endpoint unavailable", logging.ErrAttr(err))
 			return errUnavailable()
 		}
 		return fmt.Errorf("oidc: the token endpoint refused the code (HTTP %d, %q)", status, re.ErrorCode)
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) && !errors.Is(ctx.Err(), context.Canceled) {
-		p.log.Warn("oidc token endpoint unavailable", logging.ErrAttr(err))
+		p.log.WarnContext(ctx, "oidc token endpoint unavailable", logging.ErrAttr(err))
 		return errUnavailable()
 	}
 	return errors.New("oidc: the token response is unusable")

@@ -349,7 +349,7 @@ func TestAuditNamesTheMetadataURL(t *testing.T) {
 // fakeWarnLog records the warn records.
 type fakeWarnLog struct{ records [][]any }
 
-func (l *fakeWarnLog) Warn(msg string, args ...any) {
+func (l *fakeWarnLog) WarnContext(_ context.Context, msg string, args ...any) {
 	l.records = append(l.records, append([]any{msg}, args...))
 }
 

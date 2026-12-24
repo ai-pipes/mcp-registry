@@ -44,6 +44,6 @@ func writeError(w http.ResponseWriter, e domain.Error) {
 // writeInternal answers an unexpected failure with a 500 SCIM error and logs it with the request
 // id, without the error's text (it may quote values).
 func writeInternal(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
-	logger.Error("scim: unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+	logger.ErrorContext(r.Context(), "scim: unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 	writeError(w, domain.Error{Status: http.StatusInternalServerError, Detail: "Internal error"})
 }

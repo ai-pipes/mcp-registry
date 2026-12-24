@@ -794,3 +794,12 @@ func TestAPIAnswersAreNotStoredUnlessTheHandlerSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// WriteDomainError may be called without a request: the record then goes to the default logger.
+func TestWriteDomainErrorWithoutARequest(t *testing.T) {
+	w := httptest.NewRecorder()
+	httpx.WriteDomainError(w, nil, errors.New("unexpected"))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d", w.Code)
+	}
+}

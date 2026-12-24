@@ -154,7 +154,7 @@ func (w searchWiring) loadModel(ctx context.Context) {
 	select {
 	case err = <-done:
 	case <-timer.C:
-		w.rt.Logger.Warn(msgEmbedderUnavailable, "reason", reasonLoadTimeout)
+		w.rt.Logger.WarnContext(ctx, msgEmbedderUnavailable, "reason", reasonLoadTimeout)
 		return
 	case <-ctx.Done():
 		return
@@ -165,7 +165,7 @@ func (w searchWiring) loadModel(ctx context.Context) {
 	if errors.Is(err, onnx.ErrNotBuilt) {
 		reason = reasonNotBuilt
 	}
-	w.rt.Logger.Warn(msgEmbedderUnavailable, "reason", reason, logging.ErrAttr(err))
+	w.rt.Logger.WarnContext(ctx, msgEmbedderUnavailable, "reason", reason, logging.ErrAttr(err))
 }
 
 // reindexCommand is `reindex` (v1.0.1:apps/server/src/platform/cli-commands.ts reindexCommand; the guard only warns).

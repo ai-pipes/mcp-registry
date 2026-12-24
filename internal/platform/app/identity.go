@@ -177,26 +177,26 @@ func (w identityWiring) module() Module {
 // OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
 	if w.rt.Config.OIDC == nil && w.rt.Config.OIDCMaxLoginAgeDays != 0 {
-		w.rt.Logger.Warn(msgMaxLoginAgeIgnored)
+		w.rt.Logger.WarnContext(ctx, msgMaxLoginAgeIgnored)
 	}
 	if w.rt.Config.OIDC != nil {
 		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
 		if err != nil {
-			w.rt.Logger.Error(msgLocalAdminCheckFailed, logging.ErrAttr(err))
+			w.rt.Logger.ErrorContext(ctx, msgLocalAdminCheckFailed, logging.ErrAttr(err))
 		} else if on {
-			w.rt.Logger.Warn(msgLocalAdminEnabled)
+			w.rt.Logger.WarnContext(ctx, msgLocalAdminEnabled)
 		}
 		return
 	}
 	code, issued, err := idapp.BootstrapLocalAdmin(ctx, w.deps)
 	if err != nil {
-		w.rt.Logger.Error(msgFirstStartFailed, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgFirstStartFailed, logging.ErrAttr(err))
 		return
 	}
 	if !issued {
 		return
 	}
-	w.rt.Logger.Warn(msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
+	w.rt.Logger.WarnContext(ctx, msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
 }
 
 // pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
@@ -208,10 +208,10 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgSessionRetentionFail, logging.ErrAttr(err))
 		return nil
 	}
-	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
+	w.rt.Logger.InfoContext(ctx, msgSessionRetentionDone, "sessions", n)
 	return nil
 }
 
@@ -224,11 +224,11 @@ func (w identityWiring) pruneRateLimits(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgRateLimitFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgRateLimitFail, logging.ErrAttr(err))
 		return nil
 	}
 	if n > 0 {
-		w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
+		w.rt.Logger.InfoContext(ctx, msgRateLimitDone, "deleted", n)
 	}
 	return nil
 }

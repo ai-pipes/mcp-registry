@@ -3,7 +3,6 @@ package identity_test
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,7 @@ import (
 )
 
 // quiet is the logger of the request chain: the tests read responses, not logs.
-var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+var quiet = slog.New(slog.DiscardHandler)
 
 var (
 	now     = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

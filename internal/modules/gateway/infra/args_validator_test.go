@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/gateway/app"
 )
 
@@ -19,11 +21,13 @@ type warning struct {
 type warnRecorder struct {
 	mu   sync.Mutex
 	list []warning
+	span kernel.TraceContext // of the last warning's context
 }
 
-func (w *warnRecorder) Warn(msg string, args ...any) {
+func (w *warnRecorder) WarnContext(ctx context.Context, msg string, args ...any) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.span, _ = kernel.ActiveSpanOf(ctx)
 	w.list = append(w.list, warning{msg, args})
 }
 
@@ -53,7 +57,7 @@ const mainSchema = `{"type":"object","properties":{"title":{"type":"string"},"la
 "meta":{"type":"object","properties":{"due date":{"type":"string","format":"date"}}}},"required":["title"],"additionalProperties":false}`
 
 func check(v *ArgsValidator, schema, args string) app.ArgsCheck {
-	return v.Validate("gitea.create_issue", json.RawMessage(schema), json.RawMessage(args))
+	return v.Validate(context.Background(), "gitea.create_issue", json.RawMessage(schema), json.RawMessage(args))
 }
 
 func wantRefused(t *testing.T, got app.ArgsCheck, path string) {
@@ -187,11 +191,11 @@ func TestRefTest10TopLevelIdIsRemovedSoSchemasDoNotCollide(t *testing.T) {
 	v, _ := newValidator(t)
 	const v1 = `{"$id":"urn:tool","type":"object","properties":{"n":{"type":"string"}}}`
 	const v2 = `{"$id":"urn:tool","type":"object","properties":{"n":{"type":"number"}}}`
-	wantRefused(t, v.Validate("a.one", json.RawMessage(v1), json.RawMessage(`{"n":1}`)), "/n")
-	if got := v.Validate("a.one", json.RawMessage(v2), json.RawMessage(`{"n":1}`)); !got.OK {
+	wantRefused(t, v.Validate(t.Context(), "a.one", json.RawMessage(v1), json.RawMessage(`{"n":1}`)), "/n")
+	if got := v.Validate(t.Context(), "a.one", json.RawMessage(v2), json.RawMessage(`{"n":1}`)); !got.OK {
 		t.Fatalf("got %+v", got)
 	}
-	wantRefused(t, v.Validate("other.tool", json.RawMessage(v2), json.RawMessage(`{"n":"x"}`)), "/n")
+	wantRefused(t, v.Validate(t.Context(), "other.tool", json.RawMessage(v2), json.RawMessage(`{"n":"x"}`)), "/n")
 }
 
 func TestRefTest11PropertyNamesContainingMust(t *testing.T) {
@@ -232,8 +236,8 @@ func TestUncompilableSchemasAreNotEnforced(t *testing.T) {
 func TestWarningNamesTheFirstToolAndHasNoArgumentsAndIsBounded(t *testing.T) {
 	v, w := newValidator(t)
 	s := `{"type":"object","properties":{"x":{"$ref":"#/definitions/` + strings.Repeat("m", 900) + `"}}}`
-	v.Validate("srv.first", json.RawMessage(s), json.RawMessage(`{"arg":"MARKER"}`))
-	v.Validate("srv.second", json.RawMessage(s), json.RawMessage(`{"arg":"MARKER"}`))
+	v.Validate(t.Context(), "srv.first", json.RawMessage(s), json.RawMessage(`{"arg":"MARKER"}`))
+	v.Validate(t.Context(), "srv.second", json.RawMessage(s), json.RawMessage(`{"arg":"MARKER"}`))
 	got := w.all()
 	if len(got) != 1 {
 		t.Fatalf("warnings %+v", got)
@@ -251,9 +255,19 @@ func TestWarningNamesTheFirstToolAndHasNoArgumentsAndIsBounded(t *testing.T) {
 	}
 }
 
+// The warning is written in the span of the call that met the schema.
+func TestWarningKeepsTheCallsSpan(t *testing.T) {
+	v, w := newValidator(t)
+	span := kernel.TraceContext{Traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	v.Validate(kernel.WithActiveSpan(t.Context(), span), "a.b", json.RawMessage(`{"type":"nonsense"}`), json.RawMessage(`{}`))
+	if len(w.all()) != 1 || w.span != span {
+		t.Fatalf("warnings %+v, span %+v", w.all(), w.span)
+	}
+}
+
 func TestNoDotRefIsLoggedAsToolOnly(t *testing.T) {
 	v, w := newValidator(t)
-	v.Validate("nodot", json.RawMessage(`{"type":"nonsense"}`), json.RawMessage(`{}`))
+	v.Validate(t.Context(), "nodot", json.RawMessage(`{"type":"nonsense"}`), json.RawMessage(`{}`))
 	got := w.all()
 	if len(got) != 1 {
 		t.Fatal(got)
@@ -455,12 +469,12 @@ func TestArgumentsAreNotEchoedByFormatErrors(t *testing.T) {
 func TestEmptyAndMalformedArguments(t *testing.T) {
 	v, _ := newValidator(t)
 	const s = `{"type":"object","required":["a"]}`
-	wantRefused(t, v.Validate("a.b", json.RawMessage(s), nil), "/")
-	wantRefused(t, v.Validate("a.b", json.RawMessage(s), json.RawMessage(`{"a":`)), "/")
-	if got := v.Validate("a.b", json.RawMessage(`{}`), nil); !got.OK {
+	wantRefused(t, v.Validate(t.Context(), "a.b", json.RawMessage(s), nil), "/")
+	wantRefused(t, v.Validate(t.Context(), "a.b", json.RawMessage(s), json.RawMessage(`{"a":`)), "/")
+	if got := v.Validate(t.Context(), "a.b", json.RawMessage(`{}`), nil); !got.OK {
 		t.Fatal(got)
 	}
-	if got := v.Validate("a.b", nil, json.RawMessage(`{"a":1}`)); !got.OK {
+	if got := v.Validate(t.Context(), "a.b", nil, json.RawMessage(`{"a":1}`)); !got.OK {
 		t.Fatalf("an absent schema accepts: %+v", got)
 	}
 }

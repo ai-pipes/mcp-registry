@@ -77,7 +77,7 @@ func vectorCandidates(ctx context.Context, d Deps, query string, vectorHalf func
 	defer func() {
 		if recover() != nil { // treated like any vector failure; the value is dropped
 			found = nil
-			warnFallback(d, ErrPanicked)
+			warnFallback(ctx, d, ErrPanicked)
 		}
 	}()
 	if !domain.QueryFitsTheEmbedder(query) || !d.Embedder.Ready(ctx) {
@@ -93,12 +93,12 @@ func vectorCandidates(ctx context.Context, d Deps, query string, vectorHalf func
 			return found
 		}
 	}
-	warnFallback(d, err)
+	warnFallback(ctx, d, err)
 	return nil
 }
 
-func warnFallback(d Deps, err error) {
+func warnFallback(ctx context.Context, d Deps, err error) {
 	if d.Logger != nil {
-		d.Logger.Warn(MsgVectorFallback, "err", kernel.ErrorLabel(err))
+		d.Logger.WarnContext(ctx, MsgVectorFallback, "err", kernel.ErrorLabel(err))
 	}
 }

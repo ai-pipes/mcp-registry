@@ -199,7 +199,7 @@ func (m *MCP) getSkill(ctx context.Context, p identity.Principal, args map[strin
 	entry := skillEntryFile()
 	md, _, err := m.svc.GetFile(ctx, p, artifacts.KindSkill, slug, v.Number, entry)
 	if code := domainCode(err); code == artifacts.CodeNotFound {
-		m.log.Info("mcp skill changed while read", "tool", toolGetSkill)
+		m.log.InfoContext(ctx, "mcp skill changed while read", "tool", toolGetSkill)
 		return skillNotFound(slug), nil
 	} else if err != nil {
 		return nil, err
@@ -225,7 +225,7 @@ func (m *MCP) skillFile(ctx context.Context, p identity.Principal, slug string, 
 	case artifacts.CodeNotFound:
 		if listed(v, path) {
 			// The version lists the file, so the skill itself went away between the two reads.
-			m.log.Info("mcp skill changed while read", "tool", toolGetSkill)
+			m.log.InfoContext(ctx, "mcp skill changed while read", "tool", toolGetSkill)
 			return skillNotFound(slug), nil
 		}
 		return httpx.Failure(`File "` + path + `" not found in skill "` + slug + `".`), nil

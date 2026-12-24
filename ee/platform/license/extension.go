@@ -175,12 +175,12 @@ func (l *licence) logStart(ctx context.Context, logger *slog.Logger) {
 	exp := l.claims.ExpiresAt.Format(time.RFC3339)
 	switch s {
 	case StatusValid:
-		logger.Info(msgValid, "customer", l.claims.Customer, "expiresAt", exp)
+		logger.InfoContext(ctx, msgValid, "customer", l.claims.Customer, "expiresAt", exp)
 	case StatusGrace:
-		logger.Warn(msgGrace, "customer", l.claims.Customer, "expiresAt", exp,
+		logger.WarnContext(ctx, msgGrace, "customer", l.claims.Customer, "expiresAt", exp,
 			"graceEndsAt", l.claims.GraceEndsAt().Format(time.RFC3339), "reason", Reason(s, l.err))
 	default:
-		logger.Warn("licence "+string(s)+": running as the core edition", "reason", Reason(s, l.err))
+		logger.WarnContext(ctx, "licence "+string(s)+": running as the core edition", "reason", Reason(s, l.err))
 	}
 	if !s.Counts() {
 		return
@@ -188,8 +188,8 @@ func (l *licence) logStart(ctx context.Context, logger *slog.Logger) {
 	used, err := l.seatsUsed(ctx)
 	switch {
 	case err != nil:
-		logger.Error(msgSeatsUncounted, logging.ErrAttr(err))
+		logger.ErrorContext(ctx, msgSeatsUncounted, logging.ErrAttr(err))
 	case used > l.claims.Seats:
-		logger.Warn(msgSeatsExceeded, "seats", l.claims.Seats, "seatsUsed", used)
+		logger.WarnContext(ctx, msgSeatsExceeded, "seats", l.claims.Seats, "seatsUsed", used)
 	}
 }

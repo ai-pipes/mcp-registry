@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search/app"
@@ -642,6 +643,7 @@ func (a *memArtifacts) drop(id string) {
 type recordedLog struct {
 	mu   sync.Mutex
 	logs []logRecord
+	span kernel.TraceContext // of the last record's context
 }
 
 type logRecord struct {
@@ -649,9 +651,10 @@ type logRecord struct {
 	args []any
 }
 
-func (l *recordedLog) Warn(msg string, args ...any) {
+func (l *recordedLog) WarnContext(ctx context.Context, msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.span, _ = kernel.ActiveSpanOf(ctx)
 	l.logs = append(l.logs, logRecord{msg, args})
 }
 

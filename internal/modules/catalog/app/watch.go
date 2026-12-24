@@ -88,7 +88,7 @@ func (w *watcher) reconcile() {
 	listing, err := w.deps.Servers.List(w.ctx)
 	if err != nil {
 		if w.ctx.Err() == nil && !w.listFailing {
-			logWarn(w.deps, "upstream watch: servers not read", "err", kernel.ErrorLabel(err))
+			logWarn(w.ctx, w.deps, "upstream watch: servers not read", "err", kernel.ErrorLabel(err))
 		}
 		w.listFailing = w.ctx.Err() == nil
 		return
@@ -173,7 +173,7 @@ func (w *watcher) start(s *domain.Server, key domain.WatchKey, synced time.Time)
 				if w.deps.PanicFrames != nil {
 					frames = w.deps.PanicFrames()
 				}
-				w.logPanic(frames)
+				w.logPanic(ctx, frames)
 			}
 		}()
 		w.listen(ctx, l, s)
@@ -195,15 +195,15 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			return
 		}
 		if failure != "" {
-			w.park(l, slug, string(failure))
+			w.park(ctx, l, slug, string(failure))
 			return
 		}
 		if errors.Is(err, kernel.ErrNoUpstreamStream) {
-			w.park(l, slug, "no_stream")
+			w.park(ctx, l, slug, "no_stream")
 			return
 		}
 		if ue, ok := kernel.AsUpstreamError(err); ok && ue.Kind == kernel.UpstreamUnauthorized {
-			w.park(l, slug, string(ue.Kind))
+			w.park(ctx, l, slug, string(ue.Kind))
 			return
 		}
 		at := establishedAt.Load()
@@ -218,7 +218,7 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			continue
 		}
 		if !logged {
-			logWarn(w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
+			logWarn(ctx, w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
 			logged = true
 		}
 		select {
@@ -243,7 +243,7 @@ func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string
 			if w.deps.PanicFrames != nil {
 				frames = w.deps.PanicFrames()
 			}
-			w.logPanic(frames)
+			w.logPanic(ctx, frames)
 			failure, err = "", errListenerPanicked
 		}
 	}()
@@ -268,14 +268,14 @@ func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string
 
 // logPanic records a recovered panic of the watcher's own goroutines: the call frames only, never
 // the value. Deps.PanicFrames is called by the deferred function itself (it skips its caller's frame).
-func (w *watcher) logPanic(frames []string) {
-	logError(w.deps, "upstream watch: listener panicked", "stack", frames)
+func (w *watcher) logPanic(ctx context.Context, frames []string) {
+	logError(ctx, w.deps, "upstream watch: listener panicked", "stack", frames)
 }
 
-func (w *watcher) park(l *listener, slug, reason string) {
+func (w *watcher) park(ctx context.Context, l *listener, slug, reason string) {
 	l.parked.Store(true)
 	if w.deps.Logger != nil {
-		w.deps.Logger.Info("upstream watch: no stream", "server", slug, "reason", reason)
+		w.deps.Logger.InfoContext(ctx, "upstream watch: no stream", "server", slug, "reason", reason)
 	}
 }
 
@@ -350,7 +350,7 @@ func (w *watcher) syncChanged(slug string) {
 			if w.deps.PanicFrames != nil {
 				frames = w.deps.PanicFrames()
 			}
-			w.logPanic(frames)
+			w.logPanic(w.ctx, frames)
 		}
 	}()
 	// Recorded as the scheduler's run; refusals (a disabled or removed server) change nothing.

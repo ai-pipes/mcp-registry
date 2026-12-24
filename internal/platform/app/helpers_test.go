@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -31,7 +30,7 @@ func eventsDiscarded(types []string) Module {
 	return Module{Handlers: h}
 }
 
-func discardLogger() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // logBuf collects log lines; the app writes to it from several goroutines.
 type logBuf struct {

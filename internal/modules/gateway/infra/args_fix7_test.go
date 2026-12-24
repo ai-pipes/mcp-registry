@@ -165,7 +165,7 @@ func TestKnownAdversarialShapesStayWithinTheirAllocationCeiling(t *testing.T) {
 	for _, s := range adversarialShapes(t) {
 		t.Run(s.name, func(t *testing.T) {
 			v, _ := newValidator(t)
-			v.entryFor("x.y", []byte(s.schema)) // compiled outside the measurement
+			v.entryFor(t.Context(), "x.y", []byte(s.schema)) // compiled outside the measurement
 			var before, after runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&before)

@@ -156,7 +156,7 @@ func RequestID(logger *slog.Logger) Middleware {
 				abort := v == http.ErrAbortHandler
 				if v != nil && !abort {
 					// Frames name the call path; neither they nor the err object carry the panic value.
-					logger.Error("unhandled error", "reqId", st.id, logging.PanicAttr(v), "stack", logging.PanicFrames())
+					logger.ErrorContext(r.Context(), "unhandled error", "reqId", st.id, logging.PanicAttr(v), "stack", logging.PanicFrames())
 					if rec.wrote {
 						abort = true
 					} else {
@@ -177,7 +177,7 @@ func RequestID(logger *slog.Logger) Middleware {
 				if st.traceID != "" {
 					args = append(args, "traceId", st.traceID)
 				}
-				logger.Info("request", args...)
+				logger.InfoContext(r.Context(), "request", args...)
 				if abort {
 					panic(http.ErrAbortHandler)
 				}

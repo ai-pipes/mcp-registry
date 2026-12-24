@@ -136,7 +136,7 @@ func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
 		if err := d.Audit.Record(ctx, kernel.AuditEntry{Action: ActionSinkRecovered, Meta: map[string]any{"sink": name}}); err != nil {
 			return len(items), err
 		}
-		d.Logger.Info("audit export: " + name + " recovered")
+		d.Logger.InfoContext(ctx, "audit export: "+name+" recovered")
 	}
 	return len(items), nil
 }
@@ -153,7 +153,7 @@ func (d Deps) sinkFailed(ctx context.Context, name, reason string, now time.Time
 		}
 	}
 	if failures == 1 {
-		d.Logger.Warn("audit export: "+name+" failing", "reason", reason)
+		d.Logger.WarnContext(ctx, "audit export: "+name+" failing", "reason", reason)
 	}
 	return nil
 }

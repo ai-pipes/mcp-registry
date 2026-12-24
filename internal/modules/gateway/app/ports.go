@@ -52,7 +52,7 @@ type ArgsCheck struct {
 // upstream validates too): a schema it cannot use is not enforced. ref only names the tool in
 // diagnostics; it never fails (a problem with a schema is its own concern).
 type ArgsValidator interface {
-	Validate(ref string, schema json.RawMessage, args json.RawMessage) ArgsCheck
+	Validate(ctx context.Context, ref string, schema json.RawMessage, args json.RawMessage) ArgsCheck
 }
 
 // SecretComparer compares two secrets in constant time (crypto/subtle in infra: crypto is not
@@ -134,7 +134,7 @@ type ConcurrencyLimiter interface {
 // Logger receives the failures the use cases absorb. Fields carry no secrets, no arguments and no
 // error messages (kernel.ErrorLabel). *slog.Logger satisfies it.
 type Logger interface {
-	Error(msg string, args ...any)
+	ErrorContext(ctx context.Context, msg string, args ...any)
 }
 
 // Deps is what the use cases need: ports and plain values, never the configuration.
