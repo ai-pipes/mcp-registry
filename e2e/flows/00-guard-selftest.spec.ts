@@ -78,7 +78,13 @@ test('the guard reports a secret that appears in a later response, also after a 
   );
   await page.reload();
   await answered;
-  // A navigation right after: Chromium drops the bodies of the document that is left.
+  // The answer's headers are in, its body may not be: a navigation now could cut it (T5 judges
+  // that). Leave once the guard has read it: the finding must outlive its document.
+  await expect
+    .poll(async () =>
+      (await guard.problems()).some((p) => p.includes('the probe token is in the response to GET')),
+    )
+    .toBe(true);
   await page.goto(`${base}/catalog`);
 
   const problems = await guard.problems();
