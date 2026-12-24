@@ -100,6 +100,7 @@ type Config struct {
 	ArtifactContentChecks     string  // ARTIFACT_CONTENT_CHECKS: "warn" (findings are shown) | "block" (a high finding refuses a version)
 	ExpectEdition             string  // EXPECT_EDITION: "core" | "ee"; "" = any (judged by the entry point, which knows the edition)
 	LogLevel                  string
+	Tracing                   Tracing // OTEL_*; the zero value = off
 }
 
 var (
@@ -181,6 +182,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.ArtifactContentChecks = enumVar(set, "ARTIFACT_CONTENT_CHECKS", "warn", []string{"warn", "block"}, &c)
 	cfg.ExpectEdition = enumVar(set, "EXPECT_EDITION", "", []string{"core", "ee"}, &c)
 	cfg.LogLevel = enumVar(set, "LOG_LEVEL", "info", logLevels, &c)
+	loadTracing(set, readFile, &cfg, &c)
 
 	if len(c.list) > 0 {
 		return Config{}, &Error{Issues: c.list}

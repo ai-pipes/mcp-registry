@@ -4,8 +4,8 @@ import "context"
 
 // TraceContext is the W3C trace context of an agent's request (2026-07-28 "_meta > OpenTelemetry
 // trace context", W3C Trace Context): Traceparent is a valid traceparent, Tracestate the tracestate or "".
-// The zero value is "no trace context". The gateway only propagates it: it emits no spans. W3C
-// baggage is never carried.
+// The zero value is "no trace context". It is an agent's, which the gateway propagates, or that of
+// the gateway's own span (WithActiveSpan). W3C baggage is never carried.
 type TraceContext struct {
 	Traceparent, Tracestate string
 }
@@ -33,6 +33,14 @@ func (t TraceContext) TraceID() string {
 		return ""
 	}
 	return t.Traceparent[3:35]
+}
+
+// SpanID is the 16 hex digits of the parent id ("" for the zero value).
+func (t TraceContext) SpanID() string {
+	if len(t.Traceparent) != 55 {
+		return ""
+	}
+	return t.Traceparent[36:52]
 }
 
 func validTraceParent(p string) bool {
@@ -81,5 +89,20 @@ func WithTraceContext(ctx context.Context, t TraceContext) context.Context {
 // TraceContextOf returns the trace context ctx carries (false: none).
 func TraceContextOf(ctx context.Context) (TraceContext, bool) {
 	t, _ := ctx.Value(traceKey{}).(TraceContext)
+	return t, t.Traceparent != ""
+}
+
+type activeSpanKey struct{}
+
+// WithActiveSpan is for Tracer implementations: it returns ctx in which t is the gateway's own
+// open span, and also sets t as the TraceContext.
+func WithActiveSpan(ctx context.Context, t TraceContext) context.Context {
+	return context.WithValue(WithTraceContext(ctx, t), activeSpanKey{}, t)
+}
+
+// ActiveSpanOf returns the gateway's own span of ctx; false with tracing off, even when an agent
+// sent a trace context.
+func ActiveSpanOf(ctx context.Context) (TraceContext, bool) {
+	t, _ := ctx.Value(activeSpanKey{}).(TraceContext)
 	return t, t.Traceparent != ""
 }
