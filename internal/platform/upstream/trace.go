@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
@@ -69,24 +68,11 @@ func requestFailure(op *operation, err error) string {
 	return string(kernel.UpstreamTransport)
 }
 
-// serverAttrs are server.address and server.port of an upstream's URL, and nothing else of it; none
-// for a URL no request can go to.
+// serverAttrs are the kernel.ServerAttrs of an upstream's URL; none for one that does not parse.
 func serverAttrs(endpoint string) []kernel.SpanAttr {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Hostname() == "" {
+	if err != nil {
 		return nil
 	}
-	var port int64
-	switch u.Scheme {
-	case "http":
-		port = 80
-	case "https":
-		port = 443
-	default:
-		return nil
-	}
-	if p, err := strconv.ParseUint(u.Port(), 10, 16); err == nil {
-		port = int64(p)
-	}
-	return []kernel.SpanAttr{kernel.AttrString("server.address", u.Hostname()), kernel.AttrInt("server.port", port)}
+	return kernel.ServerAttrs(u)
 }

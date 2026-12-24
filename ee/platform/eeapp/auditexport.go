@@ -26,6 +26,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // auditExportFeature is the licence feature audit export needs.
@@ -386,7 +387,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 		}
 		var senders []auditapp.Sender
 		if s.webhookURL != "" {
-			senders = append(senders, webhookSender(s, clock))
+			senders = append(senders, webhookSender(s, clock, rt.Tracer))
 		}
 		var closers []func(context.Context) error
 		if s.syslogAddress != "" {
@@ -476,10 +477,12 @@ func lapsedRetention(s auditSettings, rt app.Runtime) *app.AuditRetentionPolicy 
 	}}
 }
 
-// webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET.
-func webhookSender(s auditSettings, clock kernel.Clock) auditapp.Sender {
+// webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET; its requests are
+// spans of tracer.
+func webhookSender(s auditSettings, clock kernel.Clock, tracer kernel.Tracer) auditapp.Sender {
 	return auditinfra.NewWebhookSink(auditinfra.WebhookConfig{
 		URL: s.webhookURL, Authorization: s.webhookAuthorization, Signer: eecrypto.NewWebhookSigner(s.webhookSecret), Clock: clock,
+		Wrap: tracing.Transport(tracer, "audit_webhook"),
 	})
 }
 

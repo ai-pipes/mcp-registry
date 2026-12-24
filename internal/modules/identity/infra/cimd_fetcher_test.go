@@ -14,9 +14,31 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 )
 
+// wrapSpy is a Wrap that counts the requests that pass through it and keeps the transport it was
+// given. One spy serves one client at a time.
+type wrapSpy struct {
+	inner http.RoundTripper
+	seen  atomic.Int32
+}
+
+func (s *wrapSpy) wrap(next http.RoundTripper) http.RoundTripper {
+	s.inner = next
+	return s
+}
+
+func (s *wrapSpy) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.seen.Add(1)
+	return s.inner.RoundTrip(r)
+}
+
 // docServer is a TLS server answering with handler, and a fetcher whose dialer sends every
 // connection to it (so a document URL on any host reaches it) and trusts its certificate.
 func docServer(t *testing.T, handler http.HandlerFunc, timeout time.Duration) (*httptest.Server, app.ClientMetadataFetcher, *atomic.Int32) {
+	t.Helper()
+	return docServerWrapped(t, handler, timeout, nil)
+}
+
+func docServerWrapped(t *testing.T, handler http.HandlerFunc, timeout time.Duration, wrap func(http.RoundTripper) http.RoundTripper) (*httptest.Server, app.ClientMetadataFetcher, *atomic.Int32) {
 	t.Helper()
 	hits := &atomic.Int32{}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +55,7 @@ func docServer(t *testing.T, handler http.HandlerFunc, timeout time.Duration) (*
 			return d.DialContext(ctx, network, addr)
 		},
 		timeout: timeout,
+		wrap:    wrap,
 	})
 	return srv, f, hits
 }
@@ -96,15 +119,21 @@ func TestTheFetcherRefusesOtherMediaTypes(t *testing.T) {
 }
 
 func TestTheFetcherFollowsNoRedirect(t *testing.T) {
-	_, f, hits := docServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/elsewhere" {
-			t.Error("the redirect was followed")
+	spy := &wrapSpy{}
+	for _, wrap := range []func(http.RoundTripper) http.RoundTripper{nil, spy.wrap} {
+		_, f, hits := docServerWrapped(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/elsewhere" {
+				t.Error("the redirect was followed")
+			}
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		}, time.Second, wrap)
+		_, err := f.Fetch(context.Background(), fetchURL)
+		if r := fetchReason(t, err); r != "status" || hits.Load() != 1 {
+			t.Fatalf("reason %s, hits %d", r, hits.Load())
 		}
-		http.Redirect(w, r, "/elsewhere", http.StatusFound)
-	}, time.Second)
-	_, err := f.Fetch(context.Background(), fetchURL)
-	if r := fetchReason(t, err); r != "status" || hits.Load() != 1 {
-		t.Fatalf("reason %s, hits %d", r, hits.Load())
+	}
+	if n := spy.seen.Load(); n != 1 {
+		t.Fatalf("%d requests through Wrap, want 1", n)
 	}
 }
 
@@ -168,13 +197,19 @@ func TestTheFetcherRefusesAnUntrustedCertificate(t *testing.T) {
 // The production fetcher dials through netguard: a document on a loopback address is never fetched.
 func TestTheProductionFetcherRefusesLoopback(t *testing.T) {
 	srv, _, hits := docServer(t, func(http.ResponseWriter, *http.Request) {}, time.Second)
-	_, err := NewClientMetadataFetcher().Fetch(context.Background(), srv.URL+"/c.json")
-	if r := fetchReason(t, err); r != "denied_address" || hits.Load() != 0 {
-		t.Fatalf("reason %s, hits %d", r, hits.Load())
+	spy := &wrapSpy{}
+	for _, wrap := range []func(http.RoundTripper) http.RoundTripper{nil, spy.wrap} {
+		_, err := NewClientMetadataFetcher(wrap).Fetch(context.Background(), srv.URL+"/c.json")
+		if r := fetchReason(t, err); r != "denied_address" || hits.Load() != 0 {
+			t.Fatalf("reason %s, hits %d", r, hits.Load())
+		}
+		_, err = NewClientMetadataFetcher(wrap).Fetch(context.Background(), "https://localhost:1/c.json")
+		if r := fetchReason(t, err); r != "denied_address" {
+			t.Fatalf("localhost: reason %s", r)
+		}
 	}
-	_, err = NewClientMetadataFetcher().Fetch(context.Background(), "https://localhost:1/c.json")
-	if r := fetchReason(t, err); r != "denied_address" {
-		t.Fatalf("localhost: reason %s", r)
+	if tr, ok := spy.inner.(*http.Transport); !ok || tr.Proxy != nil || spy.seen.Load() != 2 {
+		t.Fatalf("inner transport %T, %d requests through Wrap", spy.inner, spy.seen.Load())
 	}
 }
 

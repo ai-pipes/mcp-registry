@@ -40,12 +40,14 @@ type WebhookSigner interface {
 
 // WebhookConfig is the webhook sink's configuration: the URL (AUDIT_WEBHOOK_URL, checked by the
 // composition), the Authorization header's value (AUDIT_WEBHOOK_AUTHORIZATION; unset sends none),
-// the signer and the clock of the timestamp.
+// the signer, the clock of the timestamp and, optionally, Wrap, which goes around the finished
+// transport (tracing).
 type WebhookConfig struct {
 	URL           string
 	Authorization kernel.Secret
 	Signer        WebhookSigner
 	Clock         kernel.Clock
+	Wrap          func(http.RoundTripper) http.RoundTripper
 }
 
 // WebhookSink posts each batch as NDJSON (every record followed by a newline, byte for byte the
@@ -95,8 +97,12 @@ func newWebhookSink(cfg WebhookConfig, seams webhookSeams) *WebhookSink {
 		dialer.Control = plainHTTPControl
 		tr.DialContext = dialer.DialContext
 	}
+	var rt http.RoundTripper = tr
+	if cfg.Wrap != nil {
+		rt = cfg.Wrap(tr)
+	}
 	return &WebhookSink{cfg: cfg, client: &http.Client{
-		Transport: tr,
+		Transport: rt,
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

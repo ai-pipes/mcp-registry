@@ -1,6 +1,10 @@
 package kernel
 
-import "context"
+import (
+	"context"
+	"net/url"
+	"strconv"
+)
 
 // SpanKind is the OpenTelemetry span kind.
 type SpanKind int
@@ -34,6 +38,25 @@ func (a SpanAttr) Key() string { return a.name }
 
 // Value is a string, an int64 or a bool.
 func (a SpanAttr) Value() any { return a.value }
+
+// ServerAttrs are server.address and server.port of the server a request to u goes to, and nothing
+// else of the URL; none for a URL no HTTP request can go to.
+func ServerAttrs(u *url.URL) []SpanAttr {
+	var port int64
+	switch u.Scheme {
+	case "http":
+		port = 80
+	case "https":
+		port = 443
+	}
+	if port == 0 || u.Hostname() == "" {
+		return nil
+	}
+	if p, err := strconv.ParseUint(u.Port(), 10, 16); err == nil {
+		port = int64(p)
+	}
+	return []SpanAttr{AttrString("server.address", u.Hostname()), AttrInt("server.port", port)}
+}
 
 // Tracer is the narrow port through which the modules open spans (implemented by
 // internal/platform/tracing, the only package that imports OpenTelemetry). A method that opens a

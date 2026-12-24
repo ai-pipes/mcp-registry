@@ -23,6 +23,7 @@ import (
 
 	auditdomain "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 )
 
@@ -139,7 +140,8 @@ func TestWebhookSignatureVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_765_000_123, 0)
-	sender := webhookSender(s, kernel.FixedClock{T: now})
+	spans := tracetest.New()
+	sender := webhookSender(s, kernel.FixedClock{T: now}, spans)
 	at := time.Date(2026, 12, 8, 1, 2, 3, 456789000, time.UTC)
 	meta := `{"n": 1.0, "s": "é\n", "z": {"b": 1e2, "a": []}}`
 	hash := bytes.Repeat([]byte{0xab}, 32)
@@ -147,9 +149,14 @@ func TestWebhookSignatureVerifies(t *testing.T) {
 		auditdomain.ExportRecord(1, &auditdomain.Record{ID: 7, At: at, Action: "x.one", MetaText: meta}, hash, 7),
 		auditdomain.ExportRecord(2, nil, nil, 8),
 	}
-	if err := sender.Send(context.Background(), batch); err != nil || !got.sent {
+	ctx, root := spans.StartRoot(context.Background(), "root", kernel.SpanInternal, kernel.TraceContext{})
+	if err := sender.Send(ctx, batch); err != nil || !got.sent {
 		t.Fatalf("%v %v", got.sent, err)
 	}
+	if e := spans.Spans(); len(e) != 1 || e[0].Attrs["mcp_registry.service"] != "audit_webhook" || e[0].ParentID != root.Context().SpanID() {
+		t.Fatalf("spans %+v", e)
+	}
+	root.End()
 	if !got.verified {
 		t.Fatalf("the signature does not verify: %s over %q", got.sig, got.body)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // Operator-facing texts of the reference v1.0.1:apps/server/src/platform/{bootstrap,scheduler}.ts.
@@ -80,7 +81,9 @@ func newIdentityWiring(rt Runtime) identityWiring {
 	pg := idinfra.NewPg(rt.Pool, rt.Clock)
 	var provider idapp.OIDCProvider = unconfiguredOIDC{}
 	if cfg.OIDC != nil {
-		provider = idinfra.NewOIDCProvider(oidcConfigFor(cfg, rt.Logger))
+		oc := oidcConfigFor(cfg, rt.Logger)
+		oc.Wrap = tracing.Transport(rt.Tracer, "oidc")
+		provider = idinfra.NewOIDCProvider(oc)
 	}
 	return identityWiringOver(rt, pg, provider)
 }
@@ -114,7 +117,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		// MCP_OAUTH_CIMD: a client_id may be the URL of a client ID metadata document, fetched
 		// through netguard only (whatever UPSTREAM_DENY_PRIVATE says).
 		OAuthCIMD:      oauthEnabled(cfg) && cfg.MCPOAuthCIMD == "on",
-		ClientMetadata: idinfra.NewClientMetadataFetcher(),
+		ClientMetadata: idinfra.NewClientMetadataFetcher(tracing.Transport(rt.Tracer, "client_metadata")),
 		CIMDURLLimiter: pg.CIMDURLLimiter,
 	}
 	if rt.Logger != nil {

@@ -27,20 +27,24 @@ const (
 
 // fetcherSeams are what a test replaces: the base transport (its TLS roots), the dial function and
 // the time bound. NewClientMetadataFetcher sets the production values; nothing else may.
+// wrap is that constructor's parameter.
 type fetcherSeams struct {
 	base    *http.Transport
 	dial    func(ctx context.Context, network, addr string) (net.Conn, error)
 	timeout time.Duration
+	wrap    func(http.RoundTripper) http.RoundTripper
 }
 
 type metadataFetcher struct{ client *http.Client }
 
 // NewClientMetadataFetcher is the production fetcher: netguard's dialer, the system roots, 5 s.
-func NewClientMetadataFetcher() app.ClientMetadataFetcher {
+// wrap is optional: it goes around the finished transport (tracing).
+func NewClientMetadataFetcher(wrap func(http.RoundTripper) http.RoundTripper) app.ClientMetadataFetcher {
 	return newClientMetadataFetcher(fetcherSeams{
 		base:    &http.Transport{TLSHandshakeTimeout: metadataFetchTimeout},
 		dial:    netguard.Dialer(metadataFetchTimeout, 30*time.Second).DialContext,
 		timeout: metadataFetchTimeout,
+		wrap:    wrap,
 	})
 }
 
@@ -50,8 +54,12 @@ func newClientMetadataFetcher(s fetcherSeams) *metadataFetcher {
 	t.DialContext = s.dial
 	t.DialTLSContext = nil
 	t.DisableKeepAlives = true // documents of many hosts, each fetched rarely
+	var rt http.RoundTripper = t
+	if s.wrap != nil {
+		rt = s.wrap(t)
+	}
 	return &metadataFetcher{client: &http.Client{
-		Transport:     t,
+		Transport:     rt,
 		Timeout:       s.timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}

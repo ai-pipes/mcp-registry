@@ -2,6 +2,8 @@ package kernel_test
 
 import (
 	"context"
+	"maps"
+	"net/url"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -76,5 +78,27 @@ func TestSpanID(t *testing.T) {
 	}
 	if got := (kernel.TraceContext{}).SpanID(); got != "" {
 		t.Fatalf("zero value: %q", got)
+	}
+}
+
+func TestServerAttrsAreTheAddressAndThePortAlone(t *testing.T) {
+	for raw, want := range map[string]map[string]any{
+		"https://idp.example/a?b=c":     {"server.address": "idp.example", "server.port": int64(443)},
+		"http://u:p@idp.example/":       {"server.address": "idp.example", "server.port": int64(80)},
+		"http://[2001:db8::1]:8080/mcp": {"server.address": "2001:db8::1", "server.port": int64(8080)},
+		"ftp://idp.example/":            {},
+		"":                              {},
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, a := range kernel.ServerAttrs(u) {
+			got[a.Key()] = a.Value()
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", raw, got, want)
+		}
 	}
 }

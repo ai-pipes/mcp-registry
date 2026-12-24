@@ -68,7 +68,8 @@ func (c *OAuthClient) DeniesPrivate() bool { return c.denyPrivate }
 // request (zero or negative: 10 s). With denyPrivate (UPSTREAM_DENY_PRIVATE) the dialer refuses
 // loopback, private, link-local and the other addresses netguard denies, judged on the address
 // each connection is really opened to: such a request is a network failure, nothing is sent.
-func NewOAuthClient(clock kernel.Clock, timeout time.Duration, denyPrivate bool) *OAuthClient {
+// wrap is optional: it goes around the finished transport (tracing).
+func NewOAuthClient(clock kernel.Clock, timeout time.Duration, denyPrivate bool, wrap func(http.RoundTripper) http.RoundTripper) *OAuthClient {
 	if clock == nil {
 		clock = kernel.SystemClock{}
 	}
@@ -81,12 +82,16 @@ func NewOAuthClient(clock kernel.Clock, timeout time.Duration, denyPrivate bool)
 	if denyPrivate {
 		tr.DialContext = netguard.Dialer(dialTimeout, dialKeepAlive).DialContext
 	}
+	var rt http.RoundTripper = tr
+	if wrap != nil {
+		rt = wrap(tr)
+	}
 	return &OAuthClient{
 		denyPrivate: denyPrivate,
 		clock:       clock,
 		timeout:     timeout,
 		client: &http.Client{
-			Transport: tr,
+			Transport: rt,
 			// A redirect is the provider's answer; following it would send the client secret and
 			// the codes wherever the Location header says.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

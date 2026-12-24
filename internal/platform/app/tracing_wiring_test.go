@@ -7,8 +7,12 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
+	conapp "github.com/ai-pipes/mcp-registry/internal/modules/connections/app"
+	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	searchapp "github.com/ai-pipes/mcp-registry/internal/modules/search/app"
+	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 )
 
 func (i *fakeIndex) FTSCandidates(context.Context, string, int, search.ToolFilter) ([]search.Candidate, error) {
@@ -46,5 +50,48 @@ func TestTheTracerReachesTheUpstreamClientAndSearch(t *testing.T) {
 	}
 	if !got["tools/list"] || !got["search.fts"] {
 		t.Errorf("spans %v, want tools/list and search.fts among them", got)
+	}
+}
+
+// Every outbound HTTP client of the core opens its span through Runtime.Tracer, under its own
+// service name. Nothing answers the requests: port 1 is closed, and the metadata fetcher refuses it.
+func TestTheTracerReachesTheOutboundClients(t *testing.T) {
+	r := tracetest.New()
+	ctx, root := r.StartRoot(context.Background(), "root", kernel.SpanServer, kernel.TraceContext{})
+	defer root.End()
+
+	const closed = "http://127.0.0.1:1"
+	rt := bareRuntime(t)
+	rt.Tracer = r
+	rt.Config.OIDC = &config.OIDCClient{Issuer: closed, ClientID: "cid", ClientSecret: config.NewSecret("fake")}
+	rt.Config.Embedder, rt.Config.EmbedderURL, rt.Config.EmbedderModel = "openai-compatible", closed, "m"
+	id := newIdentityWiring(rt)
+	con := connectionsWiringOver(rt, id, newCatalogWiring(rt, id), &memConnections{}, &memPendingConnects{})
+	revoke := closed + "/revoke"
+	for service, request := range map[string]func() error{
+		"oidc": func() error {
+			_, err := id.deps.OIDC.AuthorizationURL(ctx, idapp.OIDCAuthorizationInput{State: kernel.NewSecret("s"), CodeChallenge: "c", Nonce: kernel.NewSecret("n")})
+			return err
+		},
+		"client_metadata": func() error {
+			_, err := id.deps.ClientMetadata.Fetch(ctx, "https://127.0.0.1:1/client.json")
+			return err
+		},
+		"oauth": func() error {
+			return con.deps.OAuth.Revoke(ctx, catalog.OAuthClientConfig{TokenURL: closed + "/token", RevokeURL: &revoke, ClientID: "c"}, conapp.NewClientSecret("fake"), kernel.NewSecret("fake"))
+		},
+		"embedder": func() error {
+			_, err := embedderFor(rt.Config, rt.Metrics, rt.Tracer).EmbedQuery(ctx, "q")
+			return err
+		},
+	} {
+		before := len(r.Spans())
+		if err := request(); err == nil {
+			t.Errorf("%s: no error", service)
+		}
+		got := r.Spans()[before:]
+		if len(got) != 1 || got[0].ParentID != root.Context().SpanID() || got[0].Attrs["mcp_registry.service"] != service || got[0].ErrorType == "" {
+			t.Errorf("%s: spans %+v", service, got)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // The sweep that fills the vectors an embedder outage left empty: v1.0.1:apps/server/src/platform/main.ts
@@ -49,11 +50,13 @@ type embedderHandle struct {
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
 // from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
-// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m and, as spans, to tracer; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m
+// and, as spans, to tracer; `openai-compatible` is the HTTP adapter at EMBEDDER_URL, its requests
+// spans of tracer.
 // Building one loads nothing (the CLI builds every module for every command).
 func embedderFor(cfg config.Config, m kernel.Metrics, tracer kernel.Tracer) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
-		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
+		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil, tracing.Transport(tracer, "embedder"))}
 	}
 	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m), Tracer: tracer})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
