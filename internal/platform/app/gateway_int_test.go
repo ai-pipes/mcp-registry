@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1077,5 +1078,43 @@ func TestAToolRuleAppliesToEveryCall(t *testing.T) {
 	}
 	if n := g.calls("ruled", "denied:not_found"); n != 3 {
 		t.Fatalf("denied:not_found rows: %d", n)
+	}
+}
+
+// The publication of sections is beside the change, never in its way: with a registry that always
+// fails, the flag is stored, /mcp answers and the outbox keeps the event for a retry.
+func TestAFailingAgentsRegistryDoesNotStopTheGateway(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(registry.Close)
+	trust := ecosystemTrust(t, registry.URL)
+	g := newGwEnvWith(t, func(c *config.Config) { gatewayConfig(c); c.CallTokens = trust }, nil)
+	alice := g.admin("alice")
+	up := newMCPFake(t, "alpha")
+	serve(up, "answer")
+	g.register(alice, "files", up, map[string]any{"kind": "none"}, "", 0)
+
+	body := serverBody("files", up.url(), map[string]any{"kind": "none"})
+	body["openToEcosystem"] = true
+	status, saved, raw := alice.do("PUT", "/api/servers/files", body)
+	if status != 200 {
+		t.Fatalf("open the server: %d %s", status, raw)
+	}
+	if m, _ := saved.(map[string]any); m["openToEcosystem"] != true {
+		t.Fatalf("not stored: %s", raw)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for queryInt(t, g.url, `select count(*)::int from platform.outbox
+		where type = 'catalog.ecosystem_changed' and attempts >= 1 and processed_at is null and last_error is not null`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no failed delivery of catalog.ecosystem_changed in the outbox")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if r := g.callTool(g.token("alice", domain.RoleAdmin), "files.alpha", `{}`); r.Status != 200 || r.IsError || r.Text != "answer" {
+		t.Fatalf("/mcp: %d %v %s", r.Status, r.IsError, r.Raw)
 	}
 }

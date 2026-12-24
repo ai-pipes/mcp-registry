@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +22,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
 
@@ -312,4 +316,69 @@ func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watch job did not return")
 	}
+}
+
+// ecosystemTrust is a configuration whose gateway publishes its sections to registryURL.
+func ecosystemTrust(t *testing.T, registryURL string) *config.CallTokenTrust {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &config.CallTokenTrust{
+		Issuer: "https://registry.example", Audience: "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01",
+		JWKSURL: registryURL + "/.well-known/jwks.json", ResourceName: "mcp", RegistryURL: registryURL,
+		ResourceKey: config.NewSecret(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))),
+	}
+}
+
+func ecosystemJob(m Module) *scheduler.Job {
+	for _, j := range m.Jobs {
+		if j.Name == "ecosystem-sections" {
+			return &j
+		}
+	}
+	return nil
+}
+
+func TestEcosystemPublicationIsWiredByTheResourceKey(t *testing.T) {
+	t.Run("with a key: the handler and the job publish, and a failure is returned", func(t *testing.T) {
+		registry := httptest.NewServer(http.NotFoundHandler())
+		defer registry.Close()
+		e := newWiringEnvWith(t, func(c *config.Config) { c.CallTokens = ecosystemTrust(t, registry.URL) }, "")
+		m := e.c.module()
+		handle := m.Handlers[catalog.EventEcosystemChanged]
+		if handle == nil {
+			t.Fatal("no handler")
+		}
+		job := ecosystemJob(m)
+		if job == nil || job.Every != 10*time.Minute {
+			t.Fatalf("jobs = %+v", m.Jobs)
+		}
+		if err := handle(context.Background(), map[string]any{"server": "gitea"}); err == nil {
+			t.Error("the handler lost a failed publication: the outbox will not retry it")
+		}
+		if err := job.Run(context.Background()); err == nil {
+			t.Error("the job hid a failed publication")
+		}
+	})
+	t.Run("without a key: the handler does nothing and there is no job", func(t *testing.T) {
+		e := newWiringEnv(t)
+		w := catalogWiringOver(e.c.rt, e.w, catinfraRepos(failingServers{}), noUpstream{})
+		m := w.module()
+		handle := m.Handlers[catalog.EventEcosystemChanged]
+		if handle == nil {
+			t.Fatal("no handler")
+		}
+		if err := handle(context.Background(), map[string]any{"server": "gitea"}); err != nil {
+			t.Fatal(err)
+		}
+		if ecosystemJob(m) != nil {
+			t.Fatalf("jobs = %+v", m.Jobs)
+		}
+	})
 }

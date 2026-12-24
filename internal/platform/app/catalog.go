@@ -70,6 +70,9 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		deps.Watcher = wt
 		deps.PanicFrames = logging.PanicFrames
 	}
+	if id.service.PublishesSections() {
+		deps.Ecosystem = catalogEcosystem{id.service}
+	}
 	return catalogWiring{
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
@@ -104,11 +107,24 @@ func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, er
 	return p.svc.ExistingUsers(ctx, ids)
 }
 
-// module is what the catalog adds to the server: its routes with identity's guards, the
-// synchronisation job and the handler of ecosystem_changed. Its events tools_changed,
-// tools_removed and server_changed go to
-// platform.outbox in the aggregate's transaction; the search module's handlers (registered in
-// search.go) deliver those, and the outbox worker starts because the handler table is not empty.
+// catalogEcosystem is the catalog's EcosystemPublisher port over identity's root, which holds the
+// key of the gateway's resource in the agents registry.
+type catalogEcosystem struct{ svc *identity.Service }
+
+func (e catalogEcosystem) PublishSections(ctx context.Context, sections []catalog.EcosystemSection) error {
+	out := make([]identity.Section, len(sections))
+	for i, s := range sections {
+		out[i] = identity.Section{Name: s.Name, Title: s.Title}
+	}
+	return e.svc.PublishSections(ctx, out)
+}
+
+// module is what the catalog adds to the server: its routes with identity's guards, the jobs and
+// the handler of ecosystem_changed, which publishes the list of the open servers (a failure is
+// retried by the outbox and later made good by the job). Its events tools_changed, tools_removed
+// and server_changed go to platform.outbox in the aggregate's transaction; the search module's
+// handlers (registered in search.go) deliver those, and the outbox worker starts because the
+// handler table is not empty.
 func (w catalogWiring) module() Module {
 	routes, prefixes := cathttp.Routes(w.id.service, w.deps)
 	m := Module{
@@ -116,10 +132,10 @@ func (w catalogWiring) module() Module {
 		Prefixes: prefixes,
 		Jobs:     w.jobs(),
 		Emits:    catalog.EventTypes(),
-		// Temporary: nothing publishes the sections yet, so the events are only marked processed.
-		// The publication of sections replaces this handler; an empty table entry refuses the start.
 		Handlers: map[string]outbox.Handler{
-			catalog.EventEcosystemChanged: func(context.Context, map[string]any) error { return nil },
+			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
+				return w.service.PublishEcosystemSections(ctx)
+			},
 		},
 		Commands: w.commands(),
 	}
@@ -135,12 +151,20 @@ func (w catalogWiring) module() Module {
 // lasted (it returns only when its context ends, so in practice never).
 const watchRestart = time.Minute
 
-// jobs are the synchronisation and, with UPSTREAM_WATCH=on, the watcher: leader-only like every
-// job, so one replica holds the change streams and the end of the lead closes them.
+// ecosystemEvery is how often the list of open servers is published anew.
+const ecosystemEvery = 10 * time.Minute
+
+// jobs are the synchronisation, with UPSTREAM_WATCH=on the watcher, and with a resource key the
+// publication of the open servers: leader-only like every job, so one replica holds the change
+// streams and the end of the lead closes them. The publication also runs at start: it is what
+// makes good a change whose event was lost (a replica of an older release marks it processed).
 func (w catalogWiring) jobs() []scheduler.Job {
 	jobs := []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}}
 	if w.rt.Config.UpstreamWatch {
 		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
+	}
+	if w.id.service.PublishesSections() {
+		jobs = append(jobs, scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.service.PublishEcosystemSections})
 	}
 	return jobs
 }

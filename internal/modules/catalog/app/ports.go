@@ -118,6 +118,12 @@ type People interface {
 	Existing(ctx context.Context, ids []string) ([]string, error)
 }
 
+// EcosystemPublisher makes the given sections the whole of what the agents registry knows of this
+// gateway's resource. The composition implements it over identity's root.
+type EcosystemPublisher interface {
+	PublishSections(ctx context.Context, sections []EcosystemSection) error
+}
+
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
 // record per scheduled synchronisation that changed something, one info per protocol change and one
 // warn per tool dropped. Fields carry no secrets and no
@@ -142,6 +148,8 @@ type Deps struct {
 	Clock   kernel.Clock
 	// People checks the people an access names (create and update).
 	People People
+	// Ecosystem receives the servers open to the ecosystem. Nil: publishing is off.
+	Ecosystem EcosystemPublisher
 
 	// Synchronisation only.
 	Upstream    kernel.UpstreamClient
