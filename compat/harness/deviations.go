@@ -84,6 +84,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevConnectAnySite,
 		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
 	},
+	{
+		ID:          DevCallTokens,
+		Description: "CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are set and /mcp gets an EdDSA at+jwt call token of that issuer: the reference ignores the variables and answers 401 invalid_token as to any unknown bearer value -> the image under test acts as the service account svc-agent-<sub> (401 invalid_token for another aud or typ and a missing or disabled account, 401 \"token expired\", 401 \"call tokens work only at /mcp\" on other routes, 503 call_token_issuer_unavailable when the keys cannot be had)",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -131,6 +135,10 @@ const (
 	// with the gateway's own page, whose navigation brings the cookie. Judged by
 	// TestConnectionsConnectCallbackRefusals.
 	DevConnectAnySite Deviation = "connect-any-site"
+	// DevCallTokens: owner task of 2026-12-24 (agents registry STS): with CALL_TOKEN_ISSUER and
+	// CALL_TOKEN_AUDIENCE set, /mcp accepts the issuer's EdDSA at+jwt call tokens as the service
+	// account svc-agent-<sub>. Judged by TestIdentityCallTokens.
+	DevCallTokens Deviation = "call-tokens"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
