@@ -46,7 +46,17 @@ func (u users) FindByIDs(_ context.Context, ids []string) ([]domain.User, error)
 	}
 	return out, nil
 }
-func (u users) FindBySub(context.Context, string) (*domain.User, error) { return nil, nil }
+
+func (u users) FindBySub(_ context.Context, sub string) (*domain.User, error) {
+	for _, x := range u {
+		if x.OIDCSub == sub {
+			c := *x
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
 func (u users) UpsertFromLogin(context.Context, app.UpsertLogin, app.AuditFor[app.UpsertedUser]) (app.UpsertedUser, error) {
 	return app.UpsertedUser{}, nil
 }
@@ -288,6 +298,7 @@ func TestGuardsSetTheAuditVia(t *testing.T) {
 		{"token", svc.RequireBearerToken(), request(auth("Bearer sk_good")), kernel.AuditViaToken},
 		{"session-or-token, session", svc.RequireSessionOrToken(), request(sess("sess1")), kernel.AuditViaSession},
 		{"session-or-token, token", svc.RequireSessionOrToken(), request(auth("Bearer sk_good")), kernel.AuditViaToken},
+		{"call token", callTokenService().RequireBearerToken(), request(auth("Bearer " + jwtBearer)), kernel.AuditViaToken},
 	} {
 		got = kernel.AuditContext{}
 		h := httpx.Chain(seen, httpx.RequestID(quiet), httpx.ClientIP(false, 1), c.guard)
@@ -319,6 +330,7 @@ func TestAccessLogNamesThePersonAndToken(t *testing.T) {
 		{"refused token", svc.RequireBearerToken(), request(auth("Bearer nope")), "", "", "nope"},
 		{"session-or-token, token", svc.RequireSessionOrToken(), request(auth("Bearer sk_good")), "u1", "t1", "sk_good"},
 		{"session-or-token, refused", svc.RequireSessionOrToken(), request(auth("Bearer sk_nope")), "", "", "sk_nope"},
+		{"call token", callTokenService().RequireBearerToken(), request(auth("Bearer " + jwtBearer)), agentUserID, agentJKT, jwtBearer},
 	} {
 		var buf strings.Builder
 		h := httpx.Chain(ok, httpx.RequestID(slog.New(slog.NewJSONHandler(&buf, nil))), httpx.ClientIP(false, 1), c.guard)
@@ -696,6 +708,163 @@ func TestRootConstantsEqualTheDomainValues(t *testing.T) {
 	var r, v any = p.Role, p.Via
 	if _, ok := r.(identity.Role); !ok || r != identity.RoleMember || v != identity.ViaSession {
 		t.Fatalf("%v %v", r, v)
+	}
+}
+
+// --- agents registry call tokens on /mcp ---
+
+const (
+	jwtBearer   = "eyJhbGci.eyJzdWIi.c2lnbmF0" //nolint:gosec // G101: a made-up value in the shape of a JWT, read by a fake verifier
+	agentID     = "0b0f6c1e-9a4d-4c55-8f0e-1d2c3b4a5e6f"
+	agentUserID = "u-agent"
+	agentJKT    = "jkt-of-the-agent-key-0123456789abcdefghijkl"
+)
+
+// callVerifier answers every token with err, or with the agent's claims, and remembers what it saw.
+type callVerifier struct {
+	err  error
+	seen []string
+}
+
+func (v *callVerifier) Verify(_ context.Context, raw string) (domain.CallTokenClaims, error) {
+	v.seen = append(v.seen, raw)
+	if v.err != nil {
+		return domain.CallTokenClaims{}, v.err
+	}
+	return domain.CallTokenClaims{
+		Subject: agentID, ClientID: agentID, JTI: "j1", KeyThumbprint: agentJKT,
+		IssuedAt: now, ExpiresAt: now.Add(time.Minute),
+	}, nil
+}
+
+// withCallTokens turns call tokens on with v and stores the agent's service account.
+func withCallTokens(s *setup, v *callVerifier) {
+	s.deps.CallTokens = v
+	s.deps.Users.(users)[agentUserID] = &domain.User{
+		ID: agentUserID, OIDCSub: domain.CallTokenSubPrefix + agentID, Name: "agent", Role: domain.RoleMember, Kind: domain.KindService,
+	}
+}
+
+func callTokenService() *identity.Service {
+	s := newSetup()
+	withCallTokens(s, &callVerifier{})
+	return identity.New(s.deps, identity.Options{})
+}
+
+func TestRequireBearerTokenAcceptsACallToken(t *testing.T) {
+	s := newSetup()
+	v := &callVerifier{}
+	withCallTokens(s, v)
+	var principal identity.Principal
+	seen := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { principal, _ = identity.PrincipalOf(r) })
+	h := httpx.Chain(seen, httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireBearerToken())
+	if r := serve(h, request(auth("Bearer "+jwtBearer))); r.StatusCode != 200 {
+		t.Fatalf("status %d %s", r.StatusCode, body(r))
+	}
+	if principal.UserID != agentUserID || principal.Via != identity.ViaCallToken || principal.TokenID != agentJKT {
+		t.Errorf("principal = %+v", principal)
+	}
+	if len(v.seen) != 1 || v.seen[0] != jwtBearer {
+		t.Errorf("verifier saw %d values", len(v.seen))
+	}
+	// Other credentials never reach the verifier: a prefixed value with two dots is not a JWT.
+	for _, x := range []string{"sk_good", "sk_a.b.c", "oat_a.b.c", "a.b", "a.b.c.d", "opaque"} {
+		serve(h, request(auth("Bearer "+x)))
+	}
+	if len(v.seen) != 1 {
+		t.Errorf("verifier called for other values: %d times", len(v.seen))
+	}
+}
+
+func TestCallTokenOffKeepsTodaysAnswer(t *testing.T) {
+	for _, oauth := range []bool{false, true} {
+		s := newSetup()
+		if oauth {
+			withOAuth(s, "https://mcp.example.com")
+		}
+		for name, guard := range map[string]func(*identity.Service) httpx.Middleware{
+			"bearer":           (*identity.Service).RequireBearerToken,
+			"session-or-token": (*identity.Service).RequireSessionOrToken,
+		} {
+			h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), guard(identity.New(s.deps, identity.Options{})))
+			got, want := serve(h, request(auth("Bearer "+jwtBearer))), serve(h, request(auth("Bearer not-a-token")))
+			g, w := body(got), body(want)
+			if got.StatusCode != want.StatusCode || g != w ||
+				strings.Join(got.Header.Values("WWW-Authenticate"), "\n") != strings.Join(want.Header.Values("WWW-Authenticate"), "\n") {
+				t.Errorf("%s oauth=%v: %d %s %q, want %d %s %q", name, oauth, got.StatusCode, g, got.Header.Get("WWW-Authenticate"),
+					want.StatusCode, w, want.Header.Get("WWW-Authenticate"))
+			}
+		}
+	}
+}
+
+func TestRequireSessionOrTokenRefusesCallTokens(t *testing.T) {
+	s := newSetup()
+	v := &callVerifier{}
+	withCallTokens(s, v)
+	h := httpx.Chain(http.HandlerFunc(echo), httpx.RequestID(quiet), httpx.ClientIP(false, 1), identity.New(s.deps, identity.Options{}).RequireSessionOrToken())
+	const text = "call tokens work only at /mcp"
+	for name, r := range map[string]*http.Request{
+		"token":                    request(auth("Bearer " + jwtBearer)),
+		"token and a valid cookie": request(sess("sess1"), auth("Bearer "+jwtBearer)),
+	} {
+		res := serve(h, r)
+		if got := body(res); res.StatusCode != 401 || got != `{"error":{"code":"invalid_token","message":"`+text+`"}}` ||
+			res.Header.Get("WWW-Authenticate") != `Bearer error="invalid_token", error_description="`+text+`"` {
+			t.Errorf("%s: %d %s %q", name, res.StatusCode, got, res.Header.Get("WWW-Authenticate"))
+		}
+	}
+	if len(v.seen) != 0 || len(s.limiter.hits) != 0 {
+		t.Errorf("verifier called %d times, limiter hits %v", len(v.seen), s.limiter.hits)
+	}
+}
+
+func TestCallTokenIssuerOutageIs503AndNotCounted(t *testing.T) {
+	s := newSetup()
+	withCallTokens(s, &callVerifier{err: app.ErrCallTokenUnavailable})
+	h := bearerHandler(s)
+	r := serve(h, request(auth("Bearer "+jwtBearer)))
+	if got := body(r); r.StatusCode != 503 ||
+		got != `{"error":{"code":"call_token_issuer_unavailable","message":"the agents registry cannot be reached"}}` ||
+		len(r.Header.Values("WWW-Authenticate")) != 0 {
+		t.Errorf("outage: %d %s %q", r.StatusCode, got, r.Header.Values("WWW-Authenticate"))
+	}
+	if len(s.limiter.hits) != 0 {
+		t.Errorf("an outage was counted: %v", s.limiter.hits)
+	}
+	if r := serve(h, request(auth("Bearer sk_good"))); r.StatusCode != 200 {
+		t.Errorf("sk_ during the outage: %d", r.StatusCode)
+	}
+}
+
+// budget allows its first n hits.
+type budget struct{ n, hits int }
+
+func (b *budget) Hit(context.Context, string) (bool, int, bool, error) {
+	b.hits++
+	return b.hits <= b.n, 60, false, nil
+}
+
+func TestCallTokenUnknownKidIsCountedAndLimited(t *testing.T) {
+	s := newSetup()
+	v := &callVerifier{err: app.ErrCallTokenInvalid}
+	withCallTokens(s, v)
+	lim := &budget{n: 3}
+	s.deps.TokenLimiter = lim
+	h := bearerHandler(s)
+	for i := 1; i <= 3; i++ {
+		r := serve(h, request(auth("Bearer "+jwtBearer)))
+		if got := body(r); r.StatusCode != 401 || got != `{"error":{"code":"invalid_token","message":"invalid token"}}` {
+			t.Errorf("request %d: %d %s", i, r.StatusCode, got)
+		}
+	}
+	r := serve(h, request(auth("Bearer "+jwtBearer)))
+	if got := body(r); r.StatusCode != 429 || r.Header.Get("Retry-After") != "60" || len(r.Header.Values("WWW-Authenticate")) != 0 ||
+		got != `{"error":{"code":"rate_limited","message":"too many failed attempts"}}` {
+		t.Errorf("fourth: %d %s %v", r.StatusCode, got, r.Header)
+	}
+	if lim.hits != 4 || len(v.seen) != 4 {
+		t.Errorf("hits %d, verifier calls %d", lim.hits, len(v.seen))
 	}
 }
 

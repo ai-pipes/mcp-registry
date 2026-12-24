@@ -30,6 +30,8 @@ const (
 	ViaSession = domain.ViaSession
 	ViaToken   = domain.ViaToken
 	ViaOAuth   = domain.ViaOAuth
+	// ViaCallToken is an agents registry call token; it opens /mcp only.
+	ViaCallToken = domain.ViaCallToken
 )
 
 // MaxSessionIDLength is the longest session cookie value looked up; a longer one counts as absent.
@@ -57,9 +59,10 @@ func PrincipalOf(r *http.Request) (Principal, bool) {
 }
 
 // withPrincipal stores p for PrincipalOf and sets the audit context's Via by the way p
-// authenticated (session, sk_ token or OAuth access token), so the audit records of the request say
-// how it came in; the request's access record names the person and the token (httpx.SetLogIdentity:
-// the sk_ token's id, or the OAuth chain's id for an oat_ token).
+// authenticated (session, sk_ or call token, OAuth access token), so the audit records of the request
+// say how it came in; the request's access record names the person and the token (httpx.SetLogIdentity:
+// the sk_ token's id, the OAuth chain's id for an oat_ token, or the thumbprint of the agent's key
+// for a call token).
 func withPrincipal(r *http.Request, p Principal) *http.Request {
 	httpx.SetLogIdentity(r, p.UserID, p.TokenID)
 	ctx := context.WithValue(r.Context(), principalKey{}, p)
@@ -69,7 +72,7 @@ func withPrincipal(r *http.Request, p Principal) *http.Request {
 // auditVia is the audit context's name of a way of authenticating.
 func auditVia(v Via) string {
 	switch v {
-	case ViaToken:
+	case ViaToken, ViaCallToken:
 		return kernel.AuditViaToken
 	case ViaOAuth:
 		return kernel.AuditViaOAuth
@@ -243,8 +246,10 @@ func equalFoldASCII(a, b string) bool {
 
 // RequireBearerToken is the guard of /mcp: "Authorization: Bearer <token>" is the only credential,
 // the cookie is ignored. An oat_ value is an OAuth access token (app.AuthenticateOAuthAccess),
-// anything else an sk_ token (app.AuthenticateToken); both refuse through the one failed-attempts
-// limiter. A missing or malformed header is 401 unauthenticated and is not counted by the limiter;
+// a JWT-shaped one (looksLikeJWT) an agents registry call token while those are on
+// (app.AuthenticateCallToken), anything else an sk_ token (app.AuthenticateToken); all refuse through
+// the one failed-attempts limiter. An unreachable registry is 503 call_token_issuer_unavailable,
+// without WWW-Authenticate: the token was not judged. A missing or malformed header is 401 unauthenticated and is not counted by the limiter;
 // a bad token is 401 invalid_token. Both carry WWW-Authenticate (see challenge); a refused client
 // address is 429 rate_limited with one Retry-After and no WWW-Authenticate (decided deviation
 // token-429-retry-after). The client address is httpx.ClientIPOf.
@@ -261,8 +266,8 @@ func (s *Service) RequireBearerToken() httpx.Middleware {
 // RequireSessionOrToken is the guard of the artifact API, which the CLI reaches with an sk_
 // token. With an Authorization header it authenticates exactly as RequireBearerToken (same
 // limiter, answers and WWW-Authenticate; the cookie is then ignored, a refused token never falls
-// back to the session), except that an oat_ value is refused with 401 invalid_token: OAuth access
-// tokens open /mcp only. Without one it is RequireSession. httpx.CSRF exempts such a token from the
+// back to the session), except that an oat_ value and, while call tokens are on, a JWT-shaped one
+// are refused with 401 invalid_token: OAuth access tokens and call tokens open /mcp only. Without one it is RequireSession. httpx.CSRF exempts such a token from the
 // Origin check only on the same prefixes and only without a Cookie header.
 func (s *Service) RequireSessionOrToken() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
@@ -282,9 +287,20 @@ func (s *Service) RequireSessionOrToken() httpx.Middleware {
 // oauthOnlyAtMCP refuses an OAuth access token outside /mcp.
 const oauthOnlyAtMCP = "OAuth access tokens work only at /mcp"
 
+// callTokenOnlyAtMCP refuses a call token outside /mcp.
+const callTokenOnlyAtMCP = "call tokens work only at /mcp"
+
+// looksLikeJWT is whether token has the shape of a compact JWS, three parts by two dots, and none of
+// the gateway's own prefixes. It only picks the way of checking; the check itself judges the value.
+func looksLikeJWT(token string) bool {
+	return strings.Count(token, ".") == 2 &&
+		!strings.HasPrefix(token, domain.TokenMark) && !strings.HasPrefix(token, domain.AccessTokenPrefix)
+}
+
 // authenticateBearer is the bearer half of the guards: the principal of the request's token, or
-// false after writing the refusal (see RequireBearerToken). allowOAuth admits oat_ values.
-func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, allowOAuth bool) (Principal, bool) {
+// false after writing the refusal (see RequireBearerToken). mcpOnly admits the credentials that open
+// /mcp only: oat_ values and call tokens.
+func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, mcpOnly bool) (Principal, bool) {
 	token, ok := bearerToken(r.Header.Get("Authorization"))
 	if !ok {
 		w.Header().Set("WWW-Authenticate", s.challenge(nil))
@@ -292,14 +308,19 @@ func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, all
 		return Principal{}, false
 	}
 	authenticate := app.AuthenticateToken
-	if strings.HasPrefix(token, domain.AccessTokenPrefix) {
-		if !allowOAuth {
-			refused := domain.ErrTokenRefused(oauthOnlyAtMCP)
-			w.Header().Set("WWW-Authenticate", s.challenge(refused))
-			httpx.WriteError(w, refused.Code, refused.Message)
+	switch {
+	case strings.HasPrefix(token, domain.AccessTokenPrefix):
+		if !mcpOnly {
+			s.refuseOutsideMCP(w, oauthOnlyAtMCP)
 			return Principal{}, false
 		}
 		authenticate = app.AuthenticateOAuthAccess
+	case s.d.CallTokens != nil && looksLikeJWT(token):
+		if !mcpOnly {
+			s.refuseOutsideMCP(w, callTokenOnlyAtMCP)
+			return Principal{}, false
+		}
+		authenticate = app.AuthenticateCallToken
 	}
 	p, err := authenticate(r.Context(), s.d, token, httpx.ClientIPOf(r))
 	if err != nil {
@@ -310,6 +331,8 @@ func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, all
 		case de.Code == domain.CodeRateLimited:
 			w.Header().Set("Retry-After", strconv.Itoa(max(de.RetryAfterSec, 1)))
 			httpx.WriteError(w, de.Code, de.Message)
+		case de.Code == domain.CodeCallTokenIssuerUnavailable:
+			httpx.WriteError(w, de.Code, de.Message)
 		default:
 			w.Header().Set("WWW-Authenticate", s.challenge(de))
 			httpx.WriteError(w, de.Code, de.Message)
@@ -317,6 +340,14 @@ func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, all
 		return Principal{}, false
 	}
 	return p, true
+}
+
+// refuseOutsideMCP writes the 401 of a credential that opens /mcp only; it is not counted by the
+// limiter.
+func (s *Service) refuseOutsideMCP(w http.ResponseWriter, text string) {
+	refused := domain.ErrTokenRefused(text)
+	w.Header().Set("WWW-Authenticate", s.challenge(refused))
+	httpx.WriteError(w, refused.Code, refused.Message)
 }
 
 // challenge is /mcp's WWW-Authenticate value; refused is nil when no token was presented.

@@ -27,7 +27,8 @@ func UnstorableTextError(err error) bool {
 
 // StatusFor is the HTTP status of an error code: the table of the reference server
 // (v1.0.1:apps/server/src/platform/http/errors.ts), the artifacts module's codes (the skills
-// registry's table: conflicts 409, a rejected upload 422), plus internal -> 500. Any other invalid_*
+// registry's table: conflicts 409, a rejected upload 422), plus internal -> 500 and
+// call_token_issuer_unavailable -> 503. Any other invalid_*
 // is 422, everything else 400.
 func StatusFor(code string) int {
 	switch code {
@@ -48,6 +49,8 @@ func StatusFor(code string) int {
 		return http.StatusUnprocessableEntity
 	case "sync_failed":
 		return http.StatusBadGateway
+	case "call_token_issuer_unavailable":
+		return http.StatusServiceUnavailable
 	case "internal":
 		return http.StatusInternalServerError
 	}
