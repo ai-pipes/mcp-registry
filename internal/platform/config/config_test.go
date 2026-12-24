@@ -946,7 +946,6 @@ func TestCallTokenConfig(t *testing.T) {
 		{"none set", baseEnv(t), nil},
 		{"empty counts as unset", both(t, "").with("CALL_TOKEN_AUDIENCE", "", "CALL_TOKEN_JWKS_URL", ""), nil},
 		{"the default JWKS URL", both(t, issuer), &config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks}},
-		{"a trailing slash is kept", both(t, issuer+"/"), &config.CallTokenTrust{Issuer: issuer + "/", Audience: aud, JWKSURL: jwks}},
 		{"an issuer with a path", both(t, issuer+"/agents"), &config.CallTokenTrust{Issuer: issuer + "/agents", Audience: aud, JWKSURL: issuer + "/agents/.well-known/jwks.json"}},
 		{
 			"an explicit JWKS URL wins", both(t, issuer).with("CALL_TOKEN_JWKS_URL", "https://keys.internal/jwks"),
@@ -999,6 +998,8 @@ func TestCallTokenConfig(t *testing.T) {
 			"only the audience", "CALL_TOKEN_ISSUER", "required when CALL_TOKEN_AUDIENCE is set (both or neither)",
 			baseEnv(t).with("CALL_TOKEN_AUDIENCE", aud),
 		},
+		{"a trailing slash", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"/")},
+		{"a path with a trailing slash", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"/agents/")},
 		{"http on another host", "CALL_TOKEN_ISSUER", badURL, both(t, "http://reg.example")},
 		{"another scheme", "CALL_TOKEN_ISSUER", badURL, both(t, "ftp://reg.example")},
 		{"a query", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"?a=1")},

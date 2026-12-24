@@ -352,14 +352,15 @@ func loadCallTokens(set map[string]string, cfg *Config, c *issues) {
 		return
 	}
 	if jwks == "" {
-		jwks = strings.TrimSuffix(issuer, "/") + "/.well-known/jwks.json"
+		jwks = issuer + "/.well-known/jwks.json"
 	}
 	cfg.CallTokens = &CallTokenTrust{Issuer: issuer, Audience: audience, JWKSURL: jwks}
 }
 
 // callTokenURLVar is urlVar for an address of the agents registry: https, or http on a loopback
-// host, without credentials, query or fragment. The value is kept as given, a trailing slash
-// included, because the issuer is compared with iss byte for byte.
+// host, without credentials, query or fragment. The value is kept as given. The issuer is compared
+// with iss byte for byte, and the registry trims every trailing slash from its iss, so an issuer
+// ending in one is refused.
 func callTokenURLVar(set map[string]string, name string, c *issues) string {
 	v := urlVar(set, name, false, c)
 	if v == "" {
@@ -368,6 +369,9 @@ func callTokenURLVar(set map[string]string, name string, c *issues) string {
 	u, err := url.Parse(v)
 	ok := err == nil && u.User == nil && !strings.ContainsAny(v, "?#") &&
 		(u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))
+	if name == "CALL_TOKEN_ISSUER" && strings.HasSuffix(v, "/") {
+		ok = false
+	}
 	if !ok {
 		msg := "must be https (http only on a loopback host), without credentials, query or fragment"
 		if name == "CALL_TOKEN_ISSUER" {
