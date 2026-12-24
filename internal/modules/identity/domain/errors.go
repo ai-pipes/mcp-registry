@@ -18,6 +18,8 @@ const (
 	CodeInvalidInput   = "invalid_input"
 	CodeInvalidLink    = "invalid_link"    // a login link is unknown, already used or expired
 	CodeIDPUnavailable = "idp_unavailable" // the identity provider cannot be reached right now
+	// CodeCallTokenIssuerUnavailable: the keys of the call token issuer cannot be fetched right now.
+	CodeCallTokenIssuerUnavailable = "call_token_issuer_unavailable"
 	// CodeServiceAccount refuses what only a person may do (sign in, be provisioned) for a service account.
 	CodeServiceAccount = "service_account"
 	// CodeServiceAccountExists refuses a service account whose sub is taken.

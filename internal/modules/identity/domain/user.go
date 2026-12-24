@@ -17,11 +17,13 @@ const (
 // Via says how a Principal authenticated.
 type Via string
 
-// How a principal authenticated: a web session, an API token or an OAuth access token.
+// How a principal authenticated: a web session, an API token, an OAuth access token or a call
+// token of the agents registry.
 const (
-	ViaSession Via = "session"
-	ViaToken   Via = "token"
-	ViaOAuth   Via = "oauth"
+	ViaSession   Via = "session"
+	ViaToken     Via = "token"
+	ViaOAuth     Via = "oauth"
+	ViaCallToken Via = "call_token"
 )
 
 // Principal is who is making a request: a person with a session, or the owner of an sk_ token.
@@ -33,8 +35,8 @@ type Principal struct {
 	// account's own), then the local groups they are a member of; never nil.
 	Groups []string
 	Via    Via
-	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id) or ViaOAuth (the id of
-	// the OAuth chain, the grant).
+	// TokenID is set (non-empty) when Via is ViaToken (the sk_ token's id), ViaOAuth (the id of
+	// the OAuth chain, the grant) or ViaCallToken (the cnf.jkt of the agent's credential).
 	TokenID string
 	// ProviderOwned is IDPOwns of the person when the principal was made: their access comes from
 	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
@@ -201,8 +203,9 @@ func PrincipalOf(u User, via Via, tokenID string) Principal {
 }
 
 // PrincipalUnder is the principal of a stored person under the directory mode; tokenID is empty
-// unless via is ViaToken or ViaOAuth. Its groups are EffectiveGroups: a reserved local: name stored
-// among the provider's groups (a row written before the rule) never counts, only a membership does.
+// unless via is ViaToken, ViaOAuth or ViaCallToken. Its groups are EffectiveGroups: a reserved
+// local: name stored among the provider's groups (a row written before the rule) never counts, only
+// a membership does.
 // A person the provider owns (IDPOwns) gets the provider's groups alone and ProviderOwned (owner
 // decision of 2026-12-12): their local memberships are kept but grant nothing while the provider
 // owns them, nor does a server's grant by name, so the provider is the one source of their access.
