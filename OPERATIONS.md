@@ -68,7 +68,7 @@ An administrator can do the same in the web UI: the Users page lists service acc
 
 An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens).
 
-1. **In the agents registry, make this gateway an audience for tokens.** Its token service must be on (`TOKEN_SIGNING_KEY_FILE`). Today the only way is to register mcp-registry as an agent. That takes a key pair, a signed registration assertion and a hosted Agent Card with a skill such as `mcp`; mcp-registry has no tooling for this, see the section "Connecting an agent with a key pair" of the agents registry's README. Create the agent, register it and approve it. Then put it into an access group as the supplier of that skill, with the calling agents as consumers, and declare the skill in the dependency manifest in each calling agent's Agent Card. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
+1. **In the agents registry, make this gateway an audience for tokens.** Its token service must be on (`TOKEN_SIGNING_KEY_FILE`). Today the only way is to register mcp-registry as an agent. That takes a key pair, a signed registration assertion and a hosted Agent Card with a skill such as `mcp`; mcp-registry has no tooling for this, see the section "Connecting an agent with a key pair" of the agents registry's README. Give the agent allowed hosts that cover both the host of its `url`, which serves the Agent Card, and the host of every interface URL in the card: registration is refused otherwise. Create the agent, register it and approve it. Then put it into an access group as the supplier of that skill, with the calling agents as consumers, and declare the skill in the dependency manifest in each calling agent's Agent Card. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
 2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the agents registry's `PUBLIC_BASE_URL` without a trailing slash, the registry's `iss` claim) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has (at `LOG_LEVEL` `info` or `debug`) the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
 3. **Create a service account for each calling agent**, named after the agent's id in the registry, with the groups it needs:
 
@@ -77,7 +77,43 @@ An agent registered in an agents registry can call `/mcp` with a short-lived cal
    # prints its sub: svc-agent-<agent id>
    ```
 
-4. **The agent asks the registry for a token** at `<registry>/oauth/token` with `grant_type=client_credentials`, a `private_key_jwt` client assertion signed with its key and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request), and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)).
+4. **The agent asks the registry for a token** and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)). It signs a client assertion (`private_key_jwt`), a JWT signed with its private key, `EdDSA` for an Ed25519 key or `ES256` for a P-256 key. `<registry>` is the registry's `PUBLIC_BASE_URL` without a trailing slash:
+
+   ```jsonc
+   // header: kid is the RFC 7638 thumbprint of the agent's public key
+   { "alg": "EdDSA", "kid": "<thumbprint>" }
+   // claims: iat and exp in seconds, at most 300 apart; jti is used once
+   {
+     "iss": "<agent id>",
+     "sub": "<agent id>",
+     "aud": "<registry>/oauth/token",
+     "jti": "<new random value>",
+     "iat": 1767225600,
+     "exp": 1767225660
+   }
+   ```
+
+   The request is a `POST` to `<registry>/oauth/token` with an `application/x-www-form-urlencoded` body; `<gateway agent id>` is the agent of step 1, so `resource` equals `CALL_TOKEN_AUDIENCE`:
+
+   ```text
+   grant_type=client_credentials
+   client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+   client_assertion=<jwt>
+   resource=urn:uuid:<gateway agent id>
+   ```
+
+   The agent id is in lower case. The agents registry's SDKs build both.
+
+**A registry behind a private CA.** The gateway fetches the registry's keys over `https` and trusts only the image's CA store, so add a private CA with `SSL_CERT_FILE` (the outbound TLS paragraph under [Probes](#probes)). `quickstart.compose.yml` does not pass that variable: add an override file that mounts the CA and sets it, for example `ca.compose.yml`, and start with `docker compose -f quickstart.compose.yml -f ca.compose.yml up -d`:
+
+```yaml
+services:
+  app:
+    environment:
+      SSL_CERT_FILE: /etc/mcp-registry/ca.pem
+    volumes:
+      - ./ca.pem:/etc/mcp-registry/ca.pem:ro
+```
 
 **Revoking.** Disabling the service account on the Users page stops the agent at once. A change in the agents registry (the agent's key, its access) does not reach tokens already issued: they work until they expire, up to the registry's `TOKEN_TTL`.
 
