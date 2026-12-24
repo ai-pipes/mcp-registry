@@ -3,10 +3,11 @@
 package compat_test
 
 // W3C trace context (design 2026-12-10, Part F; deviation mcp-2026): the image under test reads an
-// agent's traceparent and tracestate (from the _meta of a 2026-07-28 request, else from the HTTP
-// headers), forwards them to the upstream of the call (headers in both eras, _meta towards a modern
-// upstream), never forwards baggage, and names the trace id in the access record. The reference
-// (2.4.0) forwards nothing and logs no trace id. Each decided branch has the reference's beside it.
+// agent's traceparent and tracestate (from the _meta of a 2026-07-28 request, under deviation
+// classic-meta-trace of a classic one too, else from the HTTP headers), forwards them to the
+// upstream of the call (headers in both eras, _meta towards a modern upstream), never forwards
+// baggage, and names the trace id in the access record. The reference (2.4.0) forwards nothing and
+// logs no trace id. Each decided branch has the reference's beside it.
 
 import (
 	"encoding/json"
@@ -120,6 +121,41 @@ func TestGatewayTraceContext(t *testing.T) {
 			}
 		} else if _, ok := rec["traceId"]; ok {
 			t.Fatalf("reference: the access record has traceId: %v", rec)
+		}
+	})
+
+	t.Run("a classic agent's _meta trace context reaches the upstream", func(t *testing.T) {
+		v, up, _ := erasServer(t, admin, fakes.EraLegacyOnly, nil)
+		up.Reset()
+		params := traceCallArgs(v.Slug)
+		params["_meta"] = map[string]any{"traceparent": traceParent, "tracestate": traceState, "baggage": traceBaggage}
+		r := mcpPost(t, led, anon, token, mcpClassicBody(1, "tools/call", params))
+		if r.Status != 200 || !r.HasMsg || r.Msg.Error != nil {
+			t.Fatalf("tools/call: %d %.300s", r.Status, r.Body)
+		}
+		calls := up.Calls()
+		if len(calls) != 1 {
+			t.Fatalf("the upstream saw %d tools/call, want 1", len(calls))
+		}
+		h := calls[0].Header
+		if h.Get("baggage") != "" {
+			t.Fatalf("baggage %q forwarded", h.Get("baggage"))
+		}
+		rec := traceAccessRecord(t, s, r.Header.Get("X-Request-Id"))
+		if s.Fixed(harness.DevClassicMetaTrace) {
+			if h.Get("traceparent") != traceParent || h.Get("tracestate") != traceState {
+				t.Fatalf("headers traceparent %q tracestate %q, want the agent's", h.Get("traceparent"), h.Get("tracestate"))
+			}
+			if rec["traceId"] != traceID {
+				t.Fatalf("access record traceId %v, want %s", rec["traceId"], traceID)
+			}
+		} else {
+			if h.Get("traceparent") != "" || h.Get("tracestate") != "" {
+				t.Fatalf("reference: forwarded a trace context: traceparent %q tracestate %q", h.Get("traceparent"), h.Get("tracestate"))
+			}
+			if _, ok := rec["traceId"]; ok {
+				t.Fatalf("reference: the access record has traceId: %v", rec)
+			}
 		}
 	})
 

@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - **Agents from an agents registry can call `/mcp` with their call tokens.** Set `CALL_TOKEN_ISSUER` and `CALL_TOKEN_AUDIENCE` (and, if the keys are at another address, `CALL_TOKEN_JWKS_URL`); an agent then acts as the service account `svc-agent-<id>`, which an administrator creates and gives its groups. Call tokens work only at `/mcp`. Off unless configured; no migration. See CONFIGURATION.md, ["Agents from an agents registry"](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens), and OPERATIONS.md, ["Agents from an agents registry"](OPERATIONS.md#agents-from-an-agents-registry).
+- `/mcp` reads the W3C trace context of a classic (2025) request from its `params._meta` (`traceparent` and `tracestate`), as it does for a 2026-07-28 request: before the HTTP headers, which it still reads when `_meta` has no valid `traceparent`.
 
 ## [3.1.0] - 2026-12-24
 
