@@ -389,10 +389,15 @@ func TestCallTokenVerifierReportsAnUnreachableKeySet(t *testing.T) {
 		status int
 		body   []byte
 	}{
-		"404":        {http.StatusNotFound, jwksOf(k)},
-		"204":        {http.StatusNoContent, nil},
-		"over 1 MiB": {http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...)},
-		"not JSON":   {http.StatusOK, []byte("<html>")},
+		"404":               {http.StatusNotFound, jwksOf(k)},
+		"204":               {http.StatusNoContent, nil},
+		"over 1 MiB":        {http.StatusOK, append(jwksOf(k), bytes.Repeat([]byte(" "), 2<<20)...)},
+		"not JSON":          {http.StatusOK, []byte("<html>")},
+		"no keys member":    {http.StatusOK, []byte(`{}`)},
+		"null":              {http.StatusOK, []byte(`null`)},
+		"keys null":         {http.StatusOK, []byte(`{"keys":null}`)},
+		"keys is an object": {http.StatusOK, []byte(`{"keys":{}}`)},
+		"keys is a string":  {http.StatusOK, []byte(`{"keys":"a"}`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newJWKSServer(t, k)
@@ -748,6 +753,29 @@ func TestCallTokenVerifierWarnsOfEachFailedFetch(t *testing.T) {
 			}
 			if strings.Contains(logs, marker) || strings.Contains(logs, "private-path") {
 				t.Errorf("the log holds text of the request: %s", logs)
+			}
+		})
+	}
+}
+
+// A document that is not a key set is a failed fetch: it revokes nothing.
+func TestCallTokenVerifierKeepsTheSetOnADocumentThatIsNoKeySet(t *testing.T) {
+	for _, body := range []string{`{}`, `null`, `{"keys":null}`, `{"keys":{}}`, `{"keys":"a"}`, `{"Keys":[]}`} {
+		t.Run(body, func(t *testing.T) {
+			a := newCTKey(t, "a")
+			s := newJWKSServer(t, a)
+			clock := &ctClock{t: ctStart}
+			var buf bytes.Buffer
+			v := infra.NewCallTokenVerifier(infra.CallTokenConfig{
+				Issuer: ctIssuer, Audience: ctAudience, JWKSURL: s.URL, Clock: clock,
+				Logger: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			wantAccepted(t, v, ctToken(a))
+			s.set(http.StatusOK, []byte(body))
+			clock.Advance(10*time.Minute + time.Second)
+			wantAccepted(t, v, ctToken(a))
+			if !strings.Contains(buf.String(), `"reason":"bad_json"`) {
+				t.Errorf("logs = %s", buf.String())
 			}
 		})
 	}

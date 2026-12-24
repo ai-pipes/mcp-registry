@@ -404,14 +404,15 @@ func (k *jwksKeySet) fetch(ctx context.Context) (map[string][]ed25519.PublicKey,
 	if len(body) > jwksBodyMax {
 		return nil, "body_too_large"
 	}
-	var set struct {
-		Keys []json.RawMessage `json:"keys"`
-	}
-	if err := json.Unmarshal(body, &set); err != nil {
+	// A key set has a keys array (RFC 7517, 5). Only an explicit one, empty or not, may replace
+	// the cache; a map keeps the member's name exact.
+	var document map[string]json.RawMessage
+	var list []json.RawMessage
+	if json.Unmarshal(body, &document) != nil || json.Unmarshal(document["keys"], &list) != nil || list == nil {
 		return nil, "bad_json"
 	}
 	keys := map[string][]ed25519.PublicKey{}
-	for _, raw := range set.Keys {
+	for _, raw := range list {
 		var jwk struct {
 			Kty string `json:"kty"`
 			Crv string `json:"crv"`
