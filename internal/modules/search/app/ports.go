@@ -161,6 +161,8 @@ type Deps struct {
 	// (IndexTools, IndexToolRefs, ReindexAll per server) and the artifacts of ReindexArtifacts.
 	// Below 1 means 1, one after another. The composition passes EMBED_INDEX_CONCURRENCY.
 	Parallelism int
+	// Tracer opens a span per step of a search; nil: none.
+	Tracer kernel.Tracer
 }
 
 func (d Deps) clock() kernel.Clock {

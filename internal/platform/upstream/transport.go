@@ -27,15 +27,22 @@ type operation struct {
 	cancel  context.CancelFunc
 	headers kernel.UpstreamHeaders
 	limit   int64
-	// trace is the W3C trace context the operation forwards (a call's; zero for a sync): the
-	// traceparent and tracestate headers on every request, after the target's (design Part F).
+	// trace is the W3C trace context the operation forwards, that of its span or, without one, the
+	// agent's (a call) or none (a sync): the traceparent and tracestate headers on every request,
+	// after the target's (design Part F).
 	trace kernel.TraceContext
+	// tracer opens the spans of the requests; nil (a watch): none.
+	tracer kernel.Tracer
+	// spoken is the protocol version an answer showed the upstream speaks, "" while none has. Only
+	// the operation's own goroutine touches it.
+	spoken string
 
 	bytes        atomic.Int64
 	tooLarge     atomic.Bool
 	unauthorized atomic.Bool
 	protocol     atomic.Pointer[string]    // the legacy era's negotiated version; nil before initialize and in the modern era
 	status       atomic.Int64              // the HTTP status of the operation's last own POST (not of a reply); 0: none
+	answered     atomic.Int64              // status as the span tells it: a refused redirect's too
 	wireErr      atomic.Pointer[wireError] // the JSON-RPC error body of that POST's answer when it was a 4xx other than 429 (readsRefusalBody); nil: none
 	// session is the first Mcp-Session-Id a response of the operation carried (endsession.go);
 	// unset until then. A mutex, not an atomic pointer: a Secret never goes through a generic
@@ -266,6 +273,9 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 			Status: "202 Accepted", StatusCode: http.StatusAccepted, Proto: resp.Proto, ProtoMajor: resp.ProtoMajor, ProtoMinor: resp.ProtoMinor,
 			Header: http.Header{}, Body: http.NoBody, Request: req,
 		}, nil
+	}
+	if r.Method == http.MethodPost {
+		op.answered.Store(int64(resp.StatusCode))
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_ = resp.Body.Close()

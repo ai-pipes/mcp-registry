@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 const (
@@ -80,6 +82,7 @@ type Embedder struct {
 	// onWait, when set, is told how long each run waited for its slot, by lane (LaneQuery,
 	// LanePassage). It must not block.
 	onWait func(lane string, d time.Duration)
+	tracer kernel.Tracer
 
 	mu       sync.Mutex
 	backend  *Backend
@@ -101,13 +104,15 @@ func newEmbedder(loader Loader, concurrency, index int) *Embedder {
 		loader: loader,
 		now:    time.Now,
 		slots:  newSlots(concurrency, index),
+		tracer: kernel.NoTracer,
 	}
 }
 
-// newEmbedderWith is newEmbedder with the concurrency and the wait report of opts.
+// newEmbedderWith is newEmbedder with the concurrency, the wait report and the tracer of opts.
 func newEmbedderWith(loader Loader, opts Options) *Embedder {
 	e := newEmbedder(loader, opts.Concurrency, opts.IndexConcurrency)
 	e.onWait = opts.OnWait
+	e.tracer = kernel.TracerOr(opts.Tracer)
 	return e
 }
 
@@ -229,7 +234,7 @@ func (e *Embedder) embed(ctx context.Context, text, lane string) (Result, error)
 		return Result{}, err
 	}
 	start := e.now()
-	if err := e.slots.acquire(ctx, lane); err != nil {
+	if err := e.acquire(ctx, lane); err != nil {
 		return Result{}, err
 	}
 	defer e.slots.release(lane)
@@ -243,6 +248,17 @@ func (e *Embedder) embed(ctx context.Context, text, lane string) (Result, error)
 		return Result{}, ErrClosed
 	}
 	return embedOne(backend, text)
+}
+
+// acquire takes a slot of the lane; its span covers the wait alone.
+func (e *Embedder) acquire(ctx context.Context, lane string) error {
+	ctx, span := e.tracer.Start(ctx, "search.embed.wait", kernel.SpanInternal, kernel.AttrString("lane", lane))
+	defer span.End()
+	err := e.slots.acquire(ctx, lane)
+	if err != nil {
+		span.Fail(kernel.ErrorLabel(err))
+	}
+	return err
 }
 
 func embedOne(b *Backend, text string) (Result, error) {

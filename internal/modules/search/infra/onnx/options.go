@@ -1,6 +1,10 @@
 package onnx
 
-import "time"
+import (
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+)
 
 // DefaultLibraryPath is where the image puts the ONNX Runtime library (the file from the npm package
 // onnxruntime-node@1.30.0). The image task owns the real location; this is the agreed default.
@@ -27,6 +31,8 @@ type Options struct {
 	// OnWait, when set, is told how long each run waited for its slot, by lane (LaneQuery,
 	// LanePassage). It must not block.
 	OnWait func(lane string, d time.Duration)
+	// Tracer opens a span around each run's wait for its slot; nil: none.
+	Tracer kernel.Tracer
 }
 
 func (o Options) withDefaults() Options {

@@ -214,12 +214,12 @@ func wiringOver(buf *logBuf, idx search.Index, emb embedderHandle, tools search.
 func TestTheEmbedderFollowsTheConfiguration(t *testing.T) {
 	cfg := testConfig()
 	cfg.Embedder, cfg.EmbedderURL, cfg.EmbedderModel = "openai-compatible", "http://emb.invalid/v1", "m"
-	remote := embedderFor(cfg, kernel.NoMetrics)
+	remote := embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer)
 	if _, ok := remote.Embedder.(*searchinfra.OpenAIEmbedder); !ok || remote.load != nil || remote.close != nil {
 		t.Errorf("openai-compatible: %T, load %v, close %v", remote.Embedder, remote.load != nil, remote.close != nil)
 	}
 	cfg.Embedder = "local"
-	local := embedderFor(cfg, kernel.NoMetrics)
+	local := embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer)
 	if _, ok := local.Embedder.(*onnx.Embedder); !ok || local.load == nil || local.close == nil {
 		t.Errorf("local: %T", local.Embedder)
 	}
@@ -230,7 +230,7 @@ func TestTheEmbedderFollowsTheConfiguration(t *testing.T) {
 		t.Errorf("second close: %v", err)
 	}
 	cfg.Embedder = ""
-	if _, ok := embedderFor(cfg, kernel.NoMetrics).Embedder.(*onnx.Embedder); !ok {
+	if _, ok := embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer).Embedder.(*onnx.Embedder); !ok {
 		t.Error("the default embedder is the local one")
 	}
 }
@@ -240,7 +240,7 @@ func TestTheModuleOfTheOpenAICompatibleEmbedderLoadsNothingAndClosesNothing(t *t
 	cfg.Embedder, cfg.EmbedderURL, cfg.EmbedderModel = "openai-compatible", "http://emb.invalid/v1", "m"
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics), fakeTools{}, fakeArtifacts{}).module()
+	m := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer), fakeTools{}, fakeArtifacts{}).module()
 	if m.BeforeServing != nil || len(m.Closers) != 0 {
 		t.Errorf("BeforeServing %v, closers %d", m.BeforeServing != nil, len(m.Closers))
 	}
@@ -305,7 +305,7 @@ func TestTheDefaultBuildLoadsWithTheNotBuiltReason(t *testing.T) {
 	cfg := testConfig()
 	rt := searchRuntime(&buf)
 	rt.Config = cfg
-	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics), fakeTools{}, fakeArtifacts{})
+	w := searchWiringOver(rt, newFakeIndex(), embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer), fakeTools{}, fakeArtifacts{})
 	w.module().BeforeServing(context.Background())
 	recs := buf.find(t, msgEmbedderUnavailable)
 	if len(recs) != 1 || recs[0]["reason"] != "not_built" {
@@ -413,7 +413,7 @@ func TestReindexWithTheLocalEmbedderNotBuiltBehavesLikeAMissingModel(t *testing.
 	tools := fakeTools{order: []string{"gitea"}, servers: map[string][]string{"gitea": {"a"}}}
 	rt := searchRuntime(&logBuf{})
 	rt.Config = cfg
-	w := searchWiringOver(rt, idx, embedderFor(cfg, kernel.NoMetrics), tools, fakeArtifacts{})
+	w := searchWiringOver(rt, idx, embedderFor(cfg, kernel.NoMetrics, kernel.NoTracer), tools, fakeArtifacts{})
 	code, stdout, stderr := runReindex(t, w)
 	if code != 1 || stdout != "" || stderr != "error: unexpected failure\n" || len(idx.docs) != 1 {
 		t.Fatalf("%d %q %q, docs %d", code, stdout, stderr, len(idx.docs))
@@ -712,7 +712,7 @@ func TestTheLocalEmbedderTakesTheConcurrencyAndReportsItsWaits(t *testing.T) {
 	cfg := testConfig()
 	cfg.EmbedConcurrency, cfg.EmbedIndexConcurrency = 3, 2
 	m := &embedWaits{}
-	local, ok := embedderFor(cfg, m).Embedder.(*onnx.Embedder)
+	local, ok := embedderFor(cfg, m, kernel.NoTracer).Embedder.(*onnx.Embedder)
 	if !ok {
 		t.Fatalf("local embedder: %T", local)
 	}

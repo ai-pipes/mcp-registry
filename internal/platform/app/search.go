@@ -49,13 +49,13 @@ type embedderHandle struct {
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
 // from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
-// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m and, as spans, to tracer; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
 // Building one loads nothing (the CLI builds every module for every command).
-func embedderFor(cfg config.Config, m kernel.Metrics) embedderHandle {
+func embedderFor(cfg config.Config, m kernel.Metrics, tracer kernel.Tracer) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
 		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
 	}
-	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m)})
+	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m), Tracer: tracer})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
 }
 
@@ -76,7 +76,7 @@ type searchWiring struct {
 }
 
 func newSearchWiring(rt Runtime, cat catalogWiring, art artifactsWiring) searchWiring {
-	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics), cat.service, art.service)
+	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics, rt.Tracer), cat.service, art.service)
 }
 
 // searchWiringOver builds the module over the given index, embedder, catalog and artifacts (tests
@@ -90,6 +90,7 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 			SkillsMinSimilarity: rt.Config.SearchSkillsMinSimilarity,
 			// No more documents at once than the embedder lets passages run.
 			Parallelism: rt.Config.EmbedIndexConcurrency,
+			Tracer:      rt.Tracer,
 		}),
 	}
 }
