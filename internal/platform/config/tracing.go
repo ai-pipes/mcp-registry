@@ -88,10 +88,14 @@ func tracingEndpoint(set map[string]string, name, join string, c *issues) string
 	return ""
 }
 
-// tracingHeaders reads OTEL_EXPORTER_OTLP_HEADERS or its _FILE twin. An issue names the entry by
-// its position and never quotes it: any part of it may be the secret.
+// tracingHeaders reads OTEL_EXPORTER_OTLP_TRACES_HEADERS or, when neither it nor its _FILE twin is
+// set, OTEL_EXPORTER_OTLP_HEADERS: the two lists are never merged. An issue names the entry by its
+// position and never quotes it: any part of it may be the secret.
 func tracingHeaders(set map[string]string, readFile func(string) (string, error), c *issues) []TracingHeader {
-	name := "OTEL_EXPORTER_OTLP_HEADERS"
+	name := "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
+	if set[name] == "" && set[name+"_FILE"] == "" {
+		name = "OTEL_EXPORTER_OTLP_HEADERS"
+	}
 	raw, ok := fromFile(set, name, readFile, c)
 	if _, hasFile := set[name+"_FILE"]; !hasFile {
 		raw = set[name]

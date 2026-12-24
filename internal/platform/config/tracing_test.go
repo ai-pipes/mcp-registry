@@ -15,6 +15,7 @@ func TestTracing(t *testing.T) {
 		general = "OTEL_EXPORTER_OTLP_ENDPOINT"
 		traces  = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 		headers = "OTEL_EXPORTER_OTLP_HEADERS"
+		own     = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
 		on      = "http://c:4318"
 		onURL   = "http://c:4318/v1/traces"
 	)
@@ -38,7 +39,7 @@ func TestTracing(t *testing.T) {
 		{name: "nothing", e: env{}},
 		{name: "off ignores the rest", e: env{
 			"OTEL_TRACES_SAMPLER": "bogus", "OTEL_TRACES_EXPORTER": "zipkin", "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
-			headers: "novalue", headers + "_FILE": "/missing", "OTEL_RESOURCE_ATTRIBUTES": "x",
+			headers: "novalue", headers + "_FILE": "/missing", own: "novalue", own + "_FILE": "/missing", "OTEL_RESOURCE_ATTRIBUTES": "x",
 		}},
 		{name: "general endpoint", e: env{general: on}, want: enabled(nil)},
 		{
@@ -121,6 +122,27 @@ func TestTracing(t *testing.T) {
 			message: headers + " and " + headers + "_FILE are mutually exclusive; set only one (the file /h)",
 		},
 		{
+			name: "traces headers", e: env{general: on, own: "authorization=Basic%20abc,x-org=1"},
+			want: enabled(func(tr *config.Tracing) { tr.Headers = auth }),
+		},
+		{
+			name: "traces headers replace the general ones",
+			e:    env{general: on, headers: "x-general=1,broken", headers + "_FILE": "/missing", own: "authorization=Basic%20abc"},
+			want: enabled(func(tr *config.Tracing) { tr.Headers = auth[:1] }),
+		},
+		{
+			name: "traces headers from a file", e: env{general: on, headers: "x-general=1", own + "_FILE": "/h"},
+			want: enabled(func(tr *config.Tracing) { tr.Headers = auth[:1] }),
+		},
+		{
+			name: "traces headers and file", e: env{general: on, own: "a=hunter2", own + "_FILE": "/h"}, issue: own + "_FILE",
+			message: own + " and " + own + "_FILE are mutually exclusive; set only one (the file /h)",
+		},
+		{
+			name: "malformed traces headers", e: env{general: on, headers: "a=1", own: "a=1,hunter2"}, issue: own,
+			message: "entry 2: must be name=value; entries are separated by commas",
+		},
+		{
 			name: "service name", e: env{
 				general: on, "OTEL_SERVICE_NAME": "b",
 				"OTEL_RESOURCE_ATTRIBUTES": "deployment.environment.name=prod,service.name=a",
@@ -196,26 +218,28 @@ func TestTracing(t *testing.T) {
 
 func TestTracingSecretsNeverPrint(t *testing.T) {
 	const value = "ZZ-otlp-header-value-01"
-	cfg, err := config.Load(baseEnv(t).with("OTEL_EXPORTER_OTLP_ENDPOINT", "http://c:4318",
-		"OTEL_EXPORTER_OTLP_HEADERS", "authorization="+value), noFiles)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Tracing.Headers) != 1 || cfg.Tracing.Headers[0].Value.Reveal() != value {
-		t.Fatal("the header was not read")
-	}
-	forbidden := secrettest.Strings(t, value)
-	secrettest.AssertUnprintable(t, "Tracing", cfg.Tracing, forbidden)
-	for _, verb := range secrettest.Verbs {
-		for _, f := range forbidden {
-			if strings.Contains(fmt.Sprintf(verb, cfg), f) || strings.Contains(fmt.Sprintf(verb, &cfg), f) {
-				t.Fatalf("Config shows the header value under %s", verb)
+	for _, variable := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"} {
+		cfg, err := config.Load(baseEnv(t).with("OTEL_EXPORTER_OTLP_ENDPOINT", "http://c:4318",
+			variable, "authorization="+value), noFiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Tracing.Headers) != 1 || cfg.Tracing.Headers[0].Value.Reveal() != value {
+			t.Fatal("the header was not read")
+		}
+		forbidden := secrettest.Strings(t, value)
+		secrettest.AssertUnprintable(t, "Tracing", cfg.Tracing, forbidden)
+		for _, verb := range secrettest.Verbs {
+			for _, f := range forbidden {
+				if strings.Contains(fmt.Sprintf(verb, cfg), f) || strings.Contains(fmt.Sprintf(verb, &cfg), f) {
+					t.Fatalf("Config shows the header value under %s", verb)
+				}
 			}
 		}
-	}
-	_, err = config.Load(baseEnv(t).with("OTEL_EXPORTER_OTLP_ENDPOINT", "http://c:4318",
-		"OTEL_EXPORTER_OTLP_HEADERS", "authorization="+value+",broken"), noFiles)
-	if err == nil || strings.Contains(err.Error(), value) {
-		t.Fatal("want a refusal without the value")
+		_, err = config.Load(baseEnv(t).with("OTEL_EXPORTER_OTLP_ENDPOINT", "http://c:4318",
+			variable, "authorization="+value+",broken"), noFiles)
+		if err == nil || strings.Contains(err.Error(), value) {
+			t.Fatal("want a refusal without the value")
+		}
 	}
 }
