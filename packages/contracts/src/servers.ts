@@ -63,6 +63,8 @@ const ServerFields = z.object({
   dailyLimit: z.number().int().min(1).max(100_000).nullable().default(null),
   /** Absent: a new server shows them, an edit keeps the stored value. */
   newTools: NewTools.optional(),
+  /** Published to the agents registry. Absent: closed for a new server, kept by an edit. */
+  openToEcosystem: z.boolean().optional(),
 });
 
 /** `POST /api/servers`; `slug` is the tool-name prefix and cannot change later. */
@@ -108,6 +110,7 @@ export const ServerView = z.object({
   timeoutMs: z.number().int(),
   dailyLimit: z.number().int().nullable(),
   newTools: NewTools.optional(),
+  openToEcosystem: z.boolean().optional(),
   status: ServerStatus,
   lastSyncAt: z.string().nullable(),
   lastSyncError: z.string().nullable(),

@@ -855,3 +855,57 @@ func TestApplySyncStoresListChanged(t *testing.T) {
 		t.Fatal("rehydrated true")
 	}
 }
+
+func TestEcosystemFlag(t *testing.T) {
+	s := newServer(t)
+	if s.OpenToEcosystem() {
+		t.Fatal("open by default")
+	}
+	s.PullEvents()
+	if _, err := s.Update(domain.Changes{OpenToEcosystem: domain.Some(true)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if !s.OpenToEcosystem() || !hasEvent(s.PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("no flag or no ecosystem_changed")
+	}
+	if _, err := s.Update(domain.Changes{Description: domain.Some("x")}, now); err != nil || hasEvent(s.PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("a description edit announced an ecosystem change")
+	}
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Renamed")}, now); err != nil || !hasEvent(s.PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("renaming an open server must republish its title")
+	}
+	if _, err := s.Update(domain.Changes{OpenToEcosystem: domain.Some(false)}, now); err != nil || s.OpenToEcosystem() || !hasEvent(s.PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("closing must be announced")
+	}
+	if _, err := s.Update(domain.Changes{Name: domain.Some("Again")}, now); err != nil || hasEvent(s.PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("renaming a closed server is nobody's news")
+	}
+}
+
+func TestANewOpenServerAnnouncesItself(t *testing.T) {
+	s := make1(t, func(p *domain.NewServerParams) { p.OpenToEcosystem = true })
+	want := []kernel.Event{serverChangedEvent("gitea"), {Type: "catalog.ecosystem_changed", Payload: map[string]any{"server": "gitea"}}}
+	if got := s.PullEvents(); !s.OpenToEcosystem() || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v %#v", s.OpenToEcosystem(), got)
+	}
+	if hasEvent(newServer(t).PullEvents(), domain.EventEcosystemChanged) {
+		t.Fatal("a closed server announced an ecosystem change")
+	}
+}
+
+func TestPersonalCredentialsCannotBeOpenToTheEcosystem(t *testing.T) {
+	const message = "a server with personal credentials cannot be open to the ecosystem"
+	s := newPATServer(t)
+	_, err := s.Update(domain.Changes{OpenToEcosystem: domain.Some(true)}, now)
+	if code, msg := errParts(err); code != domain.CodeInvalidServer || msg != message {
+		t.Fatalf("%s %s", code, msg)
+	}
+	open := make1(t, func(p *domain.NewServerParams) { p.OpenToEcosystem = true })
+	_, err = open.Update(domain.Changes{Auth: domain.Some(newPATServer(t).Auth())}, now)
+	wantMsg(t, err, domain.CodeInvalidServer, message)
+	p := baseParams()
+	p.OpenToEcosystem = true
+	p.Auth = oauthOf(func(*domain.OAuthClientConfig) {}, false)
+	_, err = domain.NewServer(p)
+	wantMsg(t, err, domain.CodeInvalidServer, message)
+}

@@ -21,6 +21,7 @@ import {
   AUTH_KINDS,
   accessOf,
   build,
+  hasPersonalCredentials,
   initialState,
   isAuthKind,
   secretResetReason,
@@ -127,7 +128,14 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   const text = (
     name: Exclude<
       keyof FormState,
-      'params' | 'hideNewTools' | 'kind' | 'accessKind' | 'groups' | 'groupsDraft' | 'users'
+      | 'params'
+      | 'hideNewTools'
+      | 'openToEcosystem'
+      | 'kind'
+      | 'accessKind'
+      | 'groups'
+      | 'groupsDraft'
+      | 'users'
     >,
     label: string,
     opts: { hint?: string; type?: string; disabled?: boolean; maxLength?: number } = {},
@@ -333,6 +341,18 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
             aria-describedby={describedBy}
             checked={f.hideNewTools}
             onCheckedChange={(on) => setF((prev) => ({ ...prev, hideNewTools: on }))}
+          />
+        )}
+      </Field>
+
+      <Field label={strings.serverOpenToEcosystem} hint={strings.serverOpenToEcosystemHint}>
+        {({ id, describedBy }) => (
+          <Checkbox
+            id={id}
+            aria-describedby={describedBy}
+            disabled={hasPersonalCredentials(f.kind)}
+            checked={f.openToEcosystem && !hasPersonalCredentials(f.kind)}
+            onCheckedChange={(on) => setF((prev) => ({ ...prev, openToEcosystem: on }))}
           />
         )}
       </Field>

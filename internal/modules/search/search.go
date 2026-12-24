@@ -120,8 +120,9 @@ func (s *Service) IndexMissingEmbeddings(ctx context.Context, opts SweepOptions)
 // once.
 func EventKey(typ string, payload map[string]any) string { return app.EventKey(typ, payload) }
 
-// EventHandlers is the table of outbox handlers keyed by event type: exactly catalog.EventTypes()
-// (tools_changed, tools_removed, server_changed) and artifacts.EventTypes() (version_published,
+// EventHandlers is the table of outbox handlers keyed by event type: the catalog's
+// tools_changed, tools_removed and server_changed (catalog.ecosystem_changed is handled by the
+// catalog's wiring) and artifacts.EventTypes() (version_published,
 // archived, unarchived and moved re-index the artifact; version_submitted, version_rejected,
 // folder_policy_changed, folder_archived and folder_unarchived change no searchable row).
 func (s *Service) EventHandlers() map[string]EventHandler { return app.EventHandlers(s.d) }

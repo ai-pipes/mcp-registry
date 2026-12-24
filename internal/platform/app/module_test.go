@@ -56,7 +56,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	} else if err := got[2].Closers[0](context.Background()); err != nil {
 		t.Errorf("closing the upstream client: %v", err)
 	}
-	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
+	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(searchedCatalogEvents())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
 		s.Sweeps[0].Every != 5*time.Minute || len(s.Commands) != 1 || s.Commands[0].Name != "reindex" ||
 		s.BeforeServing == nil || len(s.Closers) != 1 {
 		t.Errorf("search module: %+v", s)
@@ -277,10 +277,13 @@ func TestArtifactsEmitsItsEventsAndSearchHandlesThem(t *testing.T) {
 	if !slices.Equal(got[7].Emits, artifacts.EventTypes()) {
 		t.Fatalf("artifacts Emits = %v, want %v", got[7].Emits, artifacts.EventTypes())
 	}
-	for _, typ := range append(catalog.EventTypes(), artifacts.EventTypes()...) {
+	for _, typ := range append(searchedCatalogEvents(), artifacts.EventTypes()...) {
 		if got[3].Handlers[typ] == nil {
 			t.Errorf("search has no handler for %s", typ)
 		}
+	}
+	if got[2].Handlers[catalog.EventEcosystemChanged] == nil {
+		t.Errorf("the catalog has no handler for %s", catalog.EventEcosystemChanged)
 	}
 	if _, err := assemble(got); err != nil {
 		t.Fatal(err)
@@ -500,4 +503,10 @@ func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
 	if got := a.eventKey("z.unknown", p); got != "" {
 		t.Errorf("an unhandled type: %q, want the empty key", got)
 	}
+}
+
+// searchedCatalogEvents are the catalog events search handles: all but ecosystem_changed, which
+// changes no searchable row.
+func searchedCatalogEvents() []string {
+	return slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool { return typ == catalog.EventEcosystemChanged })
 }

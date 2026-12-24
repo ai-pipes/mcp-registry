@@ -37,6 +37,7 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 	server, err := domain.NewServer(domain.NewServerParams{
 		Slug: cmd.Input.Slug, Name: fields.Name, Description: fields.Description, URL: fields.URL, Auth: fields.Auth,
 		Access: fields.Access, TimeoutMs: fields.TimeoutMs, DailyLimit: fields.DailyLimit, NewTools: newTools, Now: now,
+		OpenToEcosystem: fields.OpenToEcosystem != nil && *fields.OpenToEcosystem,
 	})
 	if err != nil {
 		return ServerView{}, err
@@ -110,6 +111,9 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	}
 	if fields.NewTools != nil {
 		changes.NewTools = domain.Some(*fields.NewTools)
+	}
+	if fields.OpenToEcosystem != nil {
+		changes.OpenToEcosystem = domain.Some(*fields.OpenToEcosystem)
 	}
 	cleared, err := server.Update(changes, deps.Clock.Now())
 	if err != nil {

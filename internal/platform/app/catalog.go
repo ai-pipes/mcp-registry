@@ -11,6 +11,7 @@ import (
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
@@ -103,10 +104,11 @@ func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, er
 	return p.svc.ExistingUsers(ctx, ids)
 }
 
-// module is what the catalog adds to the server: its routes with identity's guards, and the
-// synchronisation job. Its events (catalog.tools_changed, tools_removed, server_changed) go to
+// module is what the catalog adds to the server: its routes with identity's guards, the
+// synchronisation job and the handler of ecosystem_changed. Its events tools_changed,
+// tools_removed and server_changed go to
 // platform.outbox in the aggregate's transaction; the search module's handlers (registered in
-// search.go) deliver them, and the outbox worker starts because the handler table is not empty.
+// search.go) deliver those, and the outbox worker starts because the handler table is not empty.
 func (w catalogWiring) module() Module {
 	routes, prefixes := cathttp.Routes(w.id.service, w.deps)
 	m := Module{
@@ -114,6 +116,11 @@ func (w catalogWiring) module() Module {
 		Prefixes: prefixes,
 		Jobs:     w.jobs(),
 		Emits:    catalog.EventTypes(),
+		// Temporary: nothing publishes the sections yet, so the events are only marked processed.
+		// The publication of sections replaces this handler; an empty table entry refuses the start.
+		Handlers: map[string]outbox.Handler{
+			catalog.EventEcosystemChanged: func(context.Context, map[string]any) error { return nil },
+		},
 		Commands: w.commands(),
 	}
 	// The upstream client's idle connections close at the very end of the shutdown, after the

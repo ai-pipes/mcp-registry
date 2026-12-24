@@ -3,6 +3,9 @@ import { plural } from '@/lib/plural.ts';
 
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
+  serverOpenToEcosystem: 'Open to the agents ecosystem',
+  serverOpenToEcosystemHint:
+    'Agents of the agents registry may use this server when their token names it. Servers open to everyone are not open to agents.',
   app: {
     title: 'MCP Registry',
     version: (v: string) => `v${v}`,

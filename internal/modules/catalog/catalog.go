@@ -143,6 +143,9 @@ const (
 	// EventServerChanged: the name, description, access or status of a server changed, or it was
 	// created. Payload {server}.
 	EventServerChanged = domain.EventServerChanged
+	// EventEcosystemChanged: a server was opened or closed to the ecosystem, or an open one was
+	// renamed. Payload {server}. The catalog's wiring handles it, not search.
+	EventEcosystemChanged = domain.EventEcosystemChanged
 )
 
 // ToolsEvent is the payload of EventToolsChanged and EventToolsRemoved.

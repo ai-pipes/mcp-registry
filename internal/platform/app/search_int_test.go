@@ -341,7 +341,11 @@ func TestABacklogOfCatalogEventsIsIndexedAtTheFirstStartWithSearch(t *testing.T)
 	emb := newFakeEmbeddingServer(t)
 
 	// A server without the search module: the events pile up in the outbox.
-	without := startRealWith(t, url, key, remoteEmbedder(emb), func(rt Runtime) []Module { return modules(rt)[:3] })
+	without := startRealWith(t, url, key, remoteEmbedder(emb), func(rt Runtime) []Module {
+		m := modules(rt)[:3]
+		m[2].Handlers = nil // the catalog's own one would make the table partial
+		return m
+	})
 	admin := person{without, without.person("alice", idapp.RoleAdmin)}
 	registerFiles(t, admin, newMCPFake(t, "alpha", "beta"))
 	if len(without.logs.find(t, msgNoOutboxWorker)) != 1 {

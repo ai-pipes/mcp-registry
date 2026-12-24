@@ -352,6 +352,37 @@ describe('ServerForm', () => {
       expect(sent.body).toHaveProperty('newTools', 'show');
     });
 
+    it('opens a server to the agents ecosystem, closed by default', async () => {
+      const sent = capturePut();
+      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
+      const open = screen.getByRole('checkbox', { name: 'Open to the agents ecosystem' });
+      expect(open.getAttribute('aria-checked')).toBe('false');
+      expect(screen.getByText(/Servers open to everyone are not open to agents/)).toBeTruthy();
+      await user.click(open);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.body).toBeDefined());
+      expect(sent.body).toHaveProperty('openToEcosystem', true);
+    });
+
+    it('a server with personal credentials cannot be opened to the ecosystem', async () => {
+      const sent = capturePut();
+      const { user } = renderWithApp(
+        <ServerForm server={serverView({ openToEcosystem: true })} onSaved={noop} />,
+      );
+      const open = screen.getByRole('checkbox', { name: 'Open to the agents ecosystem' });
+      expect(open.getAttribute('aria-checked')).toBe('true');
+      const assertClosedFor = async (kind: string) => {
+        await user.click(screen.getByRole('radio', { name: kind }));
+        expect(open.getAttribute('aria-disabled')).toBe('true');
+        expect(open.getAttribute('aria-checked')).toBe('false');
+      };
+      await assertClosedFor('User OAuth');
+      await assertClosedFor('User token (PAT)');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.body).toBeDefined());
+      expect(sent.body).toHaveProperty('openToEcosystem', false);
+    });
+
     it('says before the first sync that a new server starts empty', () => {
       renderWithApp(<ServerForm onSaved={noop} />);
       expect(screen.getByText(/the server starts with no visible tools/)).toBeTruthy();

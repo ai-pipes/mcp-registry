@@ -16,20 +16,21 @@ import (
 // version, no secret, only secretSet.
 
 type serverDTO struct {
-	Slug          string    `json:"slug"`
-	Name          string    `json:"name"`
-	Description   string    `json:"description"`
-	URL           string    `json:"url"`
-	Auth          authDTO   `json:"auth"`
-	SecretSet     bool      `json:"secretSet"`
-	Access        accessDTO `json:"access"`
-	TimeoutMs     int       `json:"timeoutMs"`
-	DailyLimit    *int      `json:"dailyLimit"`
-	NewTools      string    `json:"newTools"`
-	Status        string    `json:"status"`
-	LastSyncAt    *string   `json:"lastSyncAt"`
-	LastSyncError *string   `json:"lastSyncError"`
-	ToolCount     int       `json:"toolCount"`
+	Slug            string    `json:"slug"`
+	Name            string    `json:"name"`
+	Description     string    `json:"description"`
+	URL             string    `json:"url"`
+	Auth            authDTO   `json:"auth"`
+	SecretSet       bool      `json:"secretSet"`
+	Access          accessDTO `json:"access"`
+	TimeoutMs       int       `json:"timeoutMs"`
+	DailyLimit      *int      `json:"dailyLimit"`
+	NewTools        string    `json:"newTools"`
+	OpenToEcosystem bool      `json:"openToEcosystem"`
+	Status          string    `json:"status"`
+	LastSyncAt      *string   `json:"lastSyncAt"`
+	LastSyncError   *string   `json:"lastSyncError"`
+	ToolCount       int       `json:"toolCount"`
 	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent until known.
 	ProtocolVersion *string `json:"protocolVersion,omitempty"`
 }
@@ -110,7 +111,7 @@ func toAccessDTO(a domain.Access) accessDTO {
 func toServerDTO(v app.ServerView) serverDTO {
 	d := serverDTO{
 		Slug: v.Slug, Name: v.Name, Description: v.Description, URL: v.URL, Auth: toAuthDTO(v.Auth),
-		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit, NewTools: string(v.NewTools),
+		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit, NewTools: string(v.NewTools), OpenToEcosystem: v.OpenToEcosystem,
 		Status: string(v.Status), LastSyncError: v.LastSyncError, ToolCount: v.ToolCount,
 	}
 	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {
