@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
 )
@@ -25,8 +26,9 @@ func tracedExport(t *testing.T) (Deps, *fakeLog, *tracetest.Recorder) {
 	t.Helper()
 	f, r := &fakeLog{}, tracetest.New()
 	d, _ := exportDeps(f, &movingClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}, &bytes.Buffer{})
-	d.Tracer, d.ExportFromStart = r, true
+	d.ExportFromStart = true
 	sealed(t, d, f, 1, 2, 3)
+	d.Tracer = r // from here on: the sealing has a trace of its own
 	return d, f, r
 }
 
@@ -92,5 +94,71 @@ func TestAPanickingSinkFailsItsSpan(t *testing.T) {
 	}()
 	if got := r.Spans(); len(got) != 1 || got[0].ErrorType != "panic" {
 		t.Fatalf("spans %+v", got)
+	}
+}
+
+// appendFunc is a chain whose Append is one function.
+type appendFunc struct {
+	ChainStore
+	do func(ctx context.Context) (int, error)
+}
+
+func (a appendFunc) Append(ctx context.Context, _ []domain.Record, _ func(Head, []domain.Record) (Plan, error)) (int, error) {
+	return a.do(ctx)
+}
+
+func TestSealingIsATraceAndAnEmptyPassIsNot(t *testing.T) {
+	f, r := &fakeLog{}, tracetest.New()
+	d := depsOver(f, true, "fp")
+	d.Tracer = r
+	f.add(1, 2, 3)
+	for range 3 { // the records, then nothing
+		if _, err := SealPass(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := r.Spans()
+	if len(got) != 1 {
+		t.Fatalf("spans %+v", got)
+	}
+	if s := got[0]; s.Name != "audit_export.seal" || s.Kind != kernel.SpanInternal || s.ParentID != "" || s.ErrorType != "" ||
+		!maps.Equal(s.Attrs, map[string]any{"mcp_registry.records": int64(3)}) {
+		t.Errorf("span %+v", s)
+	}
+}
+
+func TestAFailedSealFailsItsSpan(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(ctx context.Context) (int, error)
+		want string
+	}{
+		"unverified head": {func(context.Context) (int, error) { return 0, ErrHeadUnverified }, kernel.ErrorLabel(ErrHeadUnverified)},
+		"panic":           {func(context.Context) (int, error) { panic("private-text") }, "panic"},
+		"stopped":         {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f, r := &fakeLog{}, tracetest.New()
+			f.add(1)
+			d := depsOver(f, true, "fp")
+			if c.do == nil {
+				c.do = func(ctx context.Context) (int, error) { cancel(); return 0, ctx.Err() }
+			}
+			var inside kernel.TraceContext
+			d.Tracer, d.Chain = r, appendFunc{do: func(ctx context.Context) (int, error) {
+				inside, _ = kernel.ActiveSpanOf(ctx)
+				return c.do(ctx)
+			}}
+			func() {
+				defer func() { _ = recover() }()
+				if _, err := SealPass(ctx, d); err == nil {
+					t.Error("no error")
+				}
+			}()
+			if got := r.Spans(); len(got) != 1 || got[0].ErrorType != c.want || got[0].SpanID != inside.SpanID() {
+				t.Fatalf("spans %+v, want error.type %q; sealed in %+v", got, c.want, inside)
+			}
+		})
 	}
 }

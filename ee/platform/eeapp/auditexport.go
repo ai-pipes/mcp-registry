@@ -414,7 +414,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Commands: commands,
 			Closers:  closers,
 			Jobs: []scheduler.Job{
-				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
+				{Name: jobAuditSeal, Every: auditSealEvery, OwnSpans: true, Run: gate.run(func(ctx context.Context) error {
 					return head.judge(ctx, sealRun(ctx, d))
 				})},
 				{Name: jobAuditCatchUp, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {

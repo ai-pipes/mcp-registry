@@ -32,9 +32,6 @@ const (
 // reasonError labels a failure whose cause is not a SendError.
 const reasonError = "error"
 
-// failurePanic is the error.type of a batch whose sink panicked.
-const failurePanic = "panic"
-
 // Sender is one sink: Send delivers a batch of exported records (domain.ExportRecord) in order, or
 // fails; a failure's reason is a SendError's label, never a response body.
 type Sender interface {
@@ -124,15 +121,7 @@ func DeliverPass(ctx context.Context, d Deps, s Sender) (sent int, err error) {
 	ctx, span := kernel.TracerOr(d.Tracer).StartRoot(ctx, "audit_export.batch", kernel.SpanInternal, kernel.TraceContext{},
 		kernel.AttrString("mcp_registry.sink", name), kernel.AttrInt("mcp_registry.records", int64(len(items))))
 	failure := failurePanic
-	defer func() {
-		if failure == "" && err != nil && ctx.Err() == nil {
-			failure = kernel.ErrorLabel(err)
-		}
-		if failure != "" {
-			span.Fail(failure)
-		}
-		span.End()
-	}()
+	defer func() { endSpan(ctx, span, failure, err) }()
 	batch := make([][]byte, len(items))
 	for i, it := range items {
 		batch[i] = domain.ExportRecord(it.Seq, it.Record, it.Hash, it.AuditID)
