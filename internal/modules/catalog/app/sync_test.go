@@ -123,18 +123,37 @@ type recordingLogger struct {
 	records [][]any
 	infos   [][]any
 	warns   [][]any
-	span    kernel.TraceContext // of the last error record's context
+	span    kernel.TraceContext              // of the last error record's context
+	spans   map[string][]kernel.TraceContext // of every record's context, by message
 }
 
-func (l *recordingLogger) InfoContext(_ context.Context, msg string, args ...any) {
+// noteSpan is called with the mutex held.
+func (l *recordingLogger) noteSpan(ctx context.Context, msg string) {
+	if l.spans == nil {
+		l.spans = map[string][]kernel.TraceContext{}
+	}
+	tc, _ := kernel.ActiveSpanOf(ctx)
+	l.spans[msg] = append(l.spans[msg], tc)
+}
+
+// spansOf is the span of every record msg.
+func (l *recordingLogger) spansOf(msg string) []kernel.TraceContext {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return append([]kernel.TraceContext(nil), l.spans[msg]...)
+}
+
+func (l *recordingLogger) InfoContext(ctx context.Context, msg string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.noteSpan(ctx, msg)
 	l.infos = append(l.infos, append([]any{msg}, args...))
 }
 
-func (l *recordingLogger) WarnContext(_ context.Context, msg string, args ...any) {
+func (l *recordingLogger) WarnContext(ctx context.Context, msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.noteSpan(ctx, msg)
 	l.warns = append(l.warns, append([]any{msg}, args...))
 }
 
@@ -142,6 +161,7 @@ func (l *recordingLogger) ErrorContext(ctx context.Context, msg string, args ...
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.span, _ = kernel.ActiveSpanOf(ctx)
+	l.noteSpan(ctx, msg)
 	l.records = append(l.records, append([]any{msg}, args...))
 }
 

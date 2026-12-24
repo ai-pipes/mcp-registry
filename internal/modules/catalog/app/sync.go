@@ -72,14 +72,15 @@ func SyncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, er
 
 // The error.type of a span whose work ended in neither a failure of the domain nor an error.
 const (
-	// failureCancelled is the caller's cancellation (a closed request, the end of the lead).
+	// failureCancelled is a synchronisation whose caller closed the request.
 	failureCancelled = "cancelled"
 	failurePanic     = "panic"
 )
 
 // syncServer is runSync in the span catalog.sync, a child of what started it: a REST route, the
 // scheduler's job, the watcher's watch.sync. error.type is the recorded domain.SyncFailure, the code
-// of a refusal that is not recorded, or the label of an unexpected error.
+// of a refusal that is not recorded, or the label of an unexpected error. The stop or the end of the
+// lead fails no run of the scheduler or the watcher; a person's closed request does.
 func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *kernel.DomainError, error) {
 	sctx, span := kernel.TracerOr(deps.Tracer).Start(ctx, "catalog.sync", kernel.SpanInternal)
 	defer span.End()
@@ -93,7 +94,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	failure = ""
 	switch {
 	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
-		failure = failureCancelled
+		if cmd.Principal != nil {
+			failure = failureCancelled
+		}
 	case err != nil:
 		failure = kernel.ErrorLabel(err)
 	case refusal == nil:

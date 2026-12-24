@@ -64,23 +64,20 @@ func TestSyncSpan(t *testing.T) {
 
 func TestSyncSpanOfAFailure(t *testing.T) {
 	for name, c := range map[string]struct {
-		set    func(h *syncHarness, cancel func())
+		set    func(h *syncHarness)
 		cmd    app.SyncCommand
 		want   string
 		server any
 	}{
-		"upstream": {func(h *syncHarness, _ func()) { h.upstream.failure = kernel.NewUpstreamError(kernel.UpstreamTimeout) }, app.SyncCommand{Slug: "alpha"}, "timeout", "alpha"},
-		"too many": {func(h *syncHarness, _ func()) {
+		"upstream": {func(h *syncHarness) { h.upstream.failure = kernel.NewUpstreamError(kernel.UpstreamTimeout) }, app.SyncCommand{Slug: "alpha"}, "timeout", "alpha"},
+		"too many": {func(h *syncHarness) {
 			h.deps.MaxTools = 0
 			h.upstream.tools = []kernel.UpstreamTool{utool("a")}
 		}, app.SyncCommand{Slug: "alpha"}, "too_many_tools", "alpha"},
-		"credential":   {func(*syncHarness, func()) {}, app.SyncCommand{Slug: "personal"}, "needs_connection", "personal"},
-		"unexpected":   {func(h *syncHarness, _ func()) { h.upstream.failure = errBoom{} }, app.SyncCommand{Slug: "alpha"}, kernel.ErrorLabel(errBoom{}), "alpha"},
-		"panic":        {func(h *syncHarness, _ func()) { h.upstream.duringFn = func() { panic("private-text") } }, app.SyncCommand{Slug: "alpha"}, "panic", "alpha"},
-		"unknown slug": {func(*syncHarness, func()) {}, app.SyncCommand{Principal: &admin, Slug: "typed-by-someone"}, "not_found", nil},
-		"cancelled": {func(h *syncHarness, cancel func()) {
-			h.upstream.duringFn, h.upstream.failure = cancel, context.Canceled
-		}, app.SyncCommand{Slug: "alpha"}, "cancelled", "alpha"},
+		"credential":   {func(*syncHarness) {}, app.SyncCommand{Slug: "personal"}, "needs_connection", "personal"},
+		"unexpected":   {func(h *syncHarness) { h.upstream.failure = errBoom{} }, app.SyncCommand{Slug: "alpha"}, kernel.ErrorLabel(errBoom{}), "alpha"},
+		"panic":        {func(h *syncHarness) { h.upstream.duringFn = func() { panic("private-text") } }, app.SyncCommand{Slug: "alpha"}, "panic", "alpha"},
+		"unknown slug": {func(*syncHarness) {}, app.SyncCommand{Principal: &admin, Slug: "typed-by-someone"}, "not_found", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, r := newSyncHarness(), tracetest.New()
@@ -88,9 +85,7 @@ func TestSyncSpanOfAFailure(t *testing.T) {
 			h.seed(t, domain.AuthMode{Kind: domain.AuthPATUser, Header: "Authorization", Template: "Bearer {secret}"}, "personal", nil)
 			h.deps.Tracer = r
 			root, span := r.StartRoot(ctx, "job catalog-sync", kernel.SpanInternal, kernel.TraceContext{})
-			root, cancel := context.WithCancel(root)
-			defer cancel()
-			c.set(h, cancel)
+			c.set(h)
 			if _, err := app.SyncServerRecordingFailure(root, h.deps, c.cmd); err == nil {
 				t.Fatal("no error")
 			}
@@ -100,6 +95,39 @@ func TestSyncSpanOfAFailure(t *testing.T) {
 			}
 			if _, counted := got[0].Attrs["mcp_registry.sync.added"]; counted {
 				t.Errorf("a failed sync counts tools: %+v", got[0])
+			}
+		})
+	}
+}
+
+// The stop, or the end of the lead, fails no synchronisation of the scheduler or the watcher; a
+// person's request that was closed is told from one that went well.
+func TestSyncSpanOfACancellation(t *testing.T) {
+	for name, c := range map[string]struct {
+		cmd  app.SyncCommand
+		want string
+	}{
+		"scheduler": {app.SyncCommand{Slug: "alpha"}, ""},
+		"watcher":   {app.SyncCommand{Slug: "alpha", Via: app.ViaListChanged}, ""},
+		"request":   {app.SyncCommand{Principal: &admin, Slug: "alpha"}, "cancelled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, r := newSyncHarness(), tracetest.New()
+			h.seed(t, domain.AuthMode{Kind: domain.AuthNone}, "alpha", nil)
+			h.deps.Tracer = r
+			root, _ := r.StartRoot(ctx, "root", kernel.SpanInternal, kernel.TraceContext{})
+			root, cancel := context.WithCancel(root)
+			defer cancel()
+			h.upstream.duringFn, h.upstream.failure = cancel, context.Canceled
+			if _, err := app.SyncServerRecordingFailure(root, h.deps, c.cmd); !errors.Is(err, context.Canceled) {
+				t.Fatalf("err %v", err)
+			}
+			got := r.Spans()
+			if len(got) != 1 || got[0].Name != "catalog.sync" || got[0].ErrorType != c.want {
+				t.Fatalf("spans %+v, want error.type %q", got, c.want)
+			}
+			if _, counted := got[0].Attrs["mcp_registry.sync.added"]; counted {
+				t.Errorf("an unfinished sync counts tools: %+v", got[0])
 			}
 		})
 	}
@@ -245,5 +273,71 @@ func TestWatchSyncSpanOfAFailure(t *testing.T) {
 	}
 	if s := named(r, "catalog.sync")[0]; s.ErrorType != "transport" {
 		t.Errorf("catalog.sync %+v", s)
+	}
+}
+
+// The record about an attempt that brought no stream names its watch.connect, so that the failed
+// span and the record are found from each other.
+func TestRecordsOfAFailedConnectNameItsSpan(t *testing.T) {
+	const failed, parked = "upstream watch: stream failed", "upstream watch: no stream"
+	for name, c := range map[string]struct {
+		end error
+		msg string
+	}{
+		"transport":    {kernel.NewUpstreamError(kernel.UpstreamTransport), failed},
+		"panic":        {errPanicNow, failed},
+		"unauthorized": {kernel.NewUpstreamError(kernel.UpstreamUnauthorized), parked},
+		"no stream":    {kernel.ErrNoUpstreamStream, parked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, r := newWatchHarness(t, "alpha"), tracetest.New()
+			h.deps.Tracer = r
+			h.run(t)
+			h.watcher.next(t).finish(c.end)
+			eventually(t, "the record", func() bool { return len(h.logger.spansOf(c.msg)) == 1 })
+			if got, want := h.logger.spansOf(c.msg)[0], named(r, "watch.connect")[0]; got.SpanID() != want.SpanID || got.TraceID() != want.TraceID {
+				t.Errorf("the record names %+v, the span is %+v", got, want)
+			}
+		})
+	}
+	t.Run("refused credential", func(t *testing.T) {
+		h, r := newWatchHarness(t), tracetest.New()
+		h.deps.Tracer = r
+		h.seed(t, domain.AuthMode{Kind: domain.AuthPATUser, Header: "Authorization", Template: "Bearer {secret}"}, "personal", nil)
+		h.servers.setRow("personal", func(st *domain.ServerState) { st.ToolsListChanged = ptr(true) })
+		h.run(t)
+		eventually(t, "the record", func() bool { return len(h.logger.spansOf(parked)) == 1 })
+		if got, want := h.logger.spansOf(parked)[0], named(r, "watch.connect")[0]; got.SpanID() != want.SpanID {
+			t.Errorf("the record names %+v, the span is %+v", got, want)
+		}
+	})
+}
+
+// A stream that broke after it was up belongs to no span: its watch.connect ended long ago. The
+// next attempt is a trace of its own and does not hang under the failed one before it.
+func TestRecordsOfABrokenStreamNameNoSpan(t *testing.T) {
+	h, r := newWatchHarness(t, "alpha"), tracetest.New()
+	h.deps.Tracer = r
+	h.run(t)
+	s := h.watcher.next(t)
+	s.establish()
+	s.finish(kernel.NewUpstreamError(kernel.UpstreamTransport))
+	h.timers.fire(t, 5*time.Second, 1)
+	if got := h.logger.spansOf("upstream watch: stream failed"); len(got) != 1 || got[0] != (kernel.TraceContext{}) {
+		t.Errorf("the record names %+v", got)
+	}
+	h.watcher.next(t).finish(kernel.NewUpstreamError(kernel.UpstreamTransport)) // never established
+	h.timers.fire(t, 10*time.Second, 2)                                         // the back-off and the reconciling timer
+	h.watcher.next(t).finish(kernel.ErrNoUpstreamStream)
+	eventually(t, "three attempts", func() bool { return len(named(r, "watch.connect")) == 3 })
+	traces := map[string]bool{}
+	for _, c := range named(r, "watch.connect") {
+		if c.ParentID != "" {
+			t.Errorf("span %+v", c)
+		}
+		traces[c.TraceID] = true
+	}
+	if len(traces) != 3 {
+		t.Errorf("%d traces of three attempts", len(traces))
 	}
 }

@@ -193,20 +193,20 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 	failures, logged, wasUp := 0, false, false
 	for {
 		var establishedAt atomic.Int64 // unix nanoseconds; 0 = never established
-		failure, err := w.attempt(ctx, s, protocol, &establishedAt, wasUp)
+		report, failure, err := w.attempt(ctx, s, protocol, &establishedAt, wasUp)
 		if ctx.Err() != nil {
 			return
 		}
 		if failure != "" {
-			w.park(ctx, l, slug, string(failure))
+			w.park(report, l, slug, string(failure))
 			return
 		}
 		if errors.Is(err, kernel.ErrNoUpstreamStream) {
-			w.park(ctx, l, slug, reasonNoStream)
+			w.park(report, l, slug, reasonNoStream)
 			return
 		}
 		if ue, ok := kernel.AsUpstreamError(err); ok && ue.Kind == kernel.UpstreamUnauthorized {
-			w.park(ctx, l, slug, string(ue.Kind))
+			w.park(report, l, slug, string(ue.Kind))
 			return
 		}
 		at := establishedAt.Load()
@@ -221,7 +221,7 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			continue
 		}
 		if !logged {
-			logWarn(ctx, w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
+			logWarn(report, w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
 			logged = true
 		}
 		select {
@@ -237,17 +237,20 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 var errListenerPanicked = errors.New("listener panicked")
 
 // attempt reads the credential and follows one stream. The span watch.connect, a trace of its own,
-// covers it until the stream is established or the attempt has failed, never the open stream: w.ctx
-// and what the listener does afterwards are in no span. resync signals the server's debouncer once
+// covers it until the stream is established or the attempt has failed, never the open stream. report
+// is the context of the records about how the attempt ended, and of nothing else: in watch.connect
+// when no stream came of it, else in no span. resync signals the server's debouncer once
 // the stream is established (a stream of this listener had been up before). A panic in either is
 // logged as "upstream watch: listener panicked" (frames only) and returned as errListenerPanicked.
-func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64, resync bool) (failure domain.SyncFailure, err error) {
+func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64, resync bool) (report context.Context, failure domain.SyncFailure, err error) {
 	slug := s.Slug()
 	connect, span := kernel.TracerOr(w.deps.Tracer).StartRoot(ctx, "watch.connect", kernel.SpanInternal, kernel.TraceContext{}, kernel.AttrString("mcp_registry.server", slug))
 	defer func() {
 		if establishedAt.Load() != 0 {
+			report = ctx
 			return // ended by Established
 		}
+		report = connect
 		if reason := connectFailure(failure, err); reason != "" && ctx.Err() == nil {
 			span.Fail(reason)
 		}
@@ -269,9 +272,9 @@ func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string
 	}()
 	headers, failure, err := headersFor(connect, w.deps, s, nil)
 	if failure != "" || err != nil || ctx.Err() != nil {
-		return failure, err
+		return connect, failure, err
 	}
-	return "", w.deps.Watcher.WatchTools(connect, kernel.UpstreamTarget{
+	return ctx, "", w.deps.Watcher.WatchTools(connect, kernel.UpstreamTarget{
 		URL: s.URL(), Headers: headers, Timeout: time.Duration(s.TimeoutMs()) * time.Millisecond,
 		MaxResponseBytes: w.deps.MaxResponseBytes, Protocol: protocol,
 	}, kernel.UpstreamWatchHandlers{
