@@ -95,11 +95,14 @@ linters:
               desc: prometheus-outside-metrics, report through kernel.Metrics (internal/platform/metrics)
         # otel-outside-tracing: OpenTelemetry only in internal/platform/tracing, which the modules
         # reach through kernel.Tracer. go-arch-lint holds the module layers to it; this rule also
-        # covers the composition, which may use any other vendor.
+        # covers the compositions (internal/platform, ee/platform) and the binaries, which may use
+        # any other vendor.
         otel-only-in-tracing:
           list-mode: lax
           files:
             - '**/internal/**'
+            - '**/cmd/**'
+            - '**/ee/**'
             - '!**/internal/platform/tracing/**'
           deny:
             - pkg: go.opentelemetry.io

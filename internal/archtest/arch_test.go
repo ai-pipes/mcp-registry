@@ -385,10 +385,10 @@ func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
 }
 
 // TestDepguardKeepsOTelInTracing is the second line of otel-outside-tracing, and the only one for
-// the composition: a module's infra and the composition importing OpenTelemetry are refused,
-// internal/platform/tracing is not.
+// the composition, the enterprise edition's composition and the binaries: each of them and a
+// module's infra importing OpenTelemetry are refused, internal/platform/tracing is not.
 func TestDepguardKeepsOTelInTracing(t *testing.T) {
-	for _, fixture := range []string{"otel-outside-tracing", "otel-in-composition"} {
+	for _, fixture := range []string{"otel-outside-tracing", "otel-in-composition", "otel-in-ee-platform", "otel-in-cmd"} {
 		t.Run(fixture, func(t *testing.T) { depguardDenies(t, fixture, "go.opentelemetry.io/otel/trace") })
 	}
 	t.Run("otel-in-tracing", func(t *testing.T) {
