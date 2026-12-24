@@ -29,6 +29,10 @@ type userSummary struct {
 	Linked bool `json:"linked"`
 	// Blocked is whether an admin blocked a directory-managed person.
 	Blocked bool `json:"blocked"`
+	// EcosystemManaged is whether the agents registry manages the service account.
+	EcosystemManaged bool `json:"ecosystemManaged"`
+	// EcosystemGroups are the ar: groups of the agent's latest token.
+	EcosystemGroups []string `json:"ecosystemGroups"`
 }
 
 func userSummaryOf(u app.UserSummary) userSummary {
@@ -36,11 +40,16 @@ func userSummaryOf(u app.UserSummary) userSummary {
 	if groups == nil {
 		groups = []string{}
 	}
+	ecosystem := u.EcosystemGroups
+	if ecosystem == nil {
+		ecosystem = []string{}
+	}
 	return userSummary{
 		ID: u.ID, Name: u.Name, Email: u.Email, Role: string(u.Role), Groups: groups,
 		Disabled: u.Disabled, CreatedAt: iso(u.CreatedAt), LastLoginAt: isoPtr(u.LastLoginAt),
 		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
 		DirectoryManaged: u.DirectoryManaged, Linked: u.Linked, Blocked: u.Blocked,
+		EcosystemManaged: u.EcosystemManaged, EcosystemGroups: ecosystem,
 	}
 }
 

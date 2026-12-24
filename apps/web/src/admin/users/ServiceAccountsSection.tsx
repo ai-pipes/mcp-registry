@@ -218,9 +218,14 @@ export function ServiceAccountsSection({ accounts }: { accounts: UserSummaryType
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={a.disabled ? 'secondary' : 'outline'}>
-                    {a.disabled ? strings.users.disabled : strings.users.active}
-                  </Badge>
+                  <div className="flex flex-wrap gap-1">
+                    <Badge variant={a.disabled ? 'secondary' : 'outline'}>
+                      {a.disabled ? strings.users.disabled : strings.users.active}
+                    </Badge>
+                    {a.ecosystemManaged === true && (
+                      <Badge variant="outline">{t.ecosystemManagedBadge}</Badge>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

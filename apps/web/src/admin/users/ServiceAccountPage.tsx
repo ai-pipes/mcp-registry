@@ -233,11 +233,20 @@ export function ServiceAccountPage() {
             <dt className="text-muted-foreground">{t.sub}</dt>
             <dd className="font-mono">{account.sub}</dd>
             <dt className="text-muted-foreground">{t.status}</dt>
-            <dd>
+            <dd className="flex flex-wrap gap-1">
               <Badge variant={account.disabled ? 'secondary' : 'outline'}>
                 {account.disabled ? strings.users.disabled : strings.users.active}
               </Badge>
+              {account.ecosystemManaged === true && (
+                <Badge variant="outline">{t.ecosystemManagedBadge}</Badge>
+              )}
             </dd>
+            {account.ecosystemManaged === true && (
+              <>
+                <dt className="text-muted-foreground">{t.ecosystemGroupsLabel}</dt>
+                <dd>{account.ecosystemGroups?.join(', ') || t.noGroups}</dd>
+              </>
+            )}
           </dl>
           <GroupsEditor key={formatGroups(account.groups)} account={account} />
           <ServiceAccountTokens account={account} />

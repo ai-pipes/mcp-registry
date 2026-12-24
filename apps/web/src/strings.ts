@@ -890,6 +890,8 @@ export const strings = {
       status: 'Status',
     },
     noGroups: 'No groups',
+    ecosystemManagedBadge: 'Managed by the agents registry',
+    ecosystemGroupsLabel: 'Groups from the agents registry',
     back: 'All users',
     notFound: 'Service account not found',
     sub: 'Sub',

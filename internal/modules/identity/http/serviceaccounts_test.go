@@ -183,3 +183,32 @@ func TestServiceAccountRefusesEcosystemGroups(t *testing.T) {
 	wantError(t, e.do("PUT", "/api/users/"+created.ID+"/groups", `{"groups":["ops"," AR:x"]}`, withCookie(admin)),
 		422, "invalid_request", msg)
 }
+
+func TestListUsersShowsAccountsOfTheAgentsRegistry(t *testing.T) {
+	e := newEnv(t, false, true)
+	admin, _ := e.signIn("root", true)
+	svc := e.serviceAccount("Bot")
+	stored := e.f.Store.userByID(svc.ID)
+	stored.Groups = []string{"ops", "ar:old"}
+	stored.EcosystemManaged, stored.EcosystemGroups = true, []string{"ar:ops"}
+
+	r := e.do("GET", "/api/users", "", withCookie(admin))
+	b := bodyOf(t, r)
+	if r.StatusCode != 200 {
+		t.Fatalf("%d %s", r.StatusCode, b)
+	}
+	schematest.ValidList(t, "UserSummary", b)
+	for _, want := range []string{
+		`"ecosystemManaged":true,"ecosystemGroups":["ar:ops"]`,
+		`"ecosystemManaged":false,"ecosystemGroups":[]`,
+		`"groups":["ops"]`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("no %s in %s", want, b)
+		}
+	}
+	// What the list shows can be saved back unchanged.
+	if r := e.do("PUT", "/api/users/"+svc.ID+"/groups", `{"groups":["ops"]}`, withCookie(admin)); r.StatusCode != 204 {
+		t.Fatalf("%d %s", r.StatusCode, bodyOf(t, r))
+	}
+}

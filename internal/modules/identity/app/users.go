@@ -12,11 +12,13 @@ import (
 
 // UserSummary is a person as listed to admins.
 type UserSummary struct {
-	ID          string
-	Name        string
-	Email       *string
-	Role        domain.Role
-	Groups      []string // never nil
+	ID    string
+	Name  string
+	Email *string
+	Role  domain.Role
+	// Groups are the stored groups without reserved ar: names (never nil): such a name, stored
+	// before the rule, gives no access and would be refused if sent back.
+	Groups      []string
 	Disabled    bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
@@ -34,15 +36,21 @@ type UserSummary struct {
 	Linked bool
 	// Blocked is whether an admin blocked a directory-managed person (the directory cannot lift it).
 	Blocked bool
+	// EcosystemManaged is whether the agents registry manages the service account.
+	EcosystemManaged bool
+	// EcosystemGroups are the ar: groups of the agent's latest token; never nil.
+	EcosystemGroups []string
 }
 
 // summaryOf is the admin's view of u under the directory mode of deps.
 func summaryOf(deps Deps, u domain.User) UserSummary {
 	return UserSummary{
-		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Groups: domain.CopyGroups(u.Groups),
+		ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role,
+		Groups:   slices.DeleteFunc(domain.CopyGroups(u.Groups), domain.IsEcosystemGroup),
 		Disabled: u.Disabled, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
 		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
 		DirectoryManaged: deps.idpOwns(&u), Linked: u.DirectoryManaged, Blocked: u.Blocked,
+		EcosystemManaged: u.EcosystemManaged, EcosystemGroups: domain.CopyGroups(u.EcosystemGroups),
 	}
 }
 

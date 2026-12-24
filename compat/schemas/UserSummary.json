@@ -20,6 +20,15 @@
     "disabled": {
       "type": "boolean"
     },
+    "ecosystemGroups": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "ecosystemManaged": {
+      "type": "boolean"
+    },
     "email": {
       "type": [
         "string",
