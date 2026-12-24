@@ -95,7 +95,8 @@ func TraceContextOf(ctx context.Context) (TraceContext, bool) {
 type activeSpanKey struct{}
 
 // WithActiveSpan is for Tracer implementations: it returns ctx in which t is the gateway's own
-// open span, and also sets t as the TraceContext.
+// open span, and also sets t as the TraceContext. Anyone may pass the zero value, which leaves the
+// span, for a context that outlives it.
 func WithActiveSpan(ctx context.Context, t TraceContext) context.Context {
 	return context.WithValue(WithTraceContext(ctx, t), activeSpanKey{}, t)
 }

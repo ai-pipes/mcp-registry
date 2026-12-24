@@ -62,7 +62,7 @@ func TestFirstRunIsImmediateAndNextWaitsEveryAfterTheRunEnded(t *testing.T) {
 	timers := newFakeTimers()
 	started := make(chan struct{}, 4)
 	release := make(chan struct{})
-	stop := start(nil, []Job{{Name: "j", Every: 7 * time.Minute, Run: func(context.Context) error {
+	stop := start(nil, nil, []Job{{Name: "j", Every: 7 * time.Minute, Run: func(context.Context) error {
 		started <- struct{}{}
 		<-release
 		return nil
@@ -90,7 +90,7 @@ func TestFirstRunIsImmediateAndNextWaitsEveryAfterTheRunEnded(t *testing.T) {
 // schedule.
 func TestJobsRunWithTheSchedulerAuditVia(t *testing.T) {
 	got := make(chan string, 1)
-	stop := start(nil, []Job{{Name: "j", Run: func(ctx context.Context) error {
+	stop := start(nil, nil, []Job{{Name: "j", Run: func(ctx context.Context) error {
 		got <- kernel.AuditContextOf(ctx).Via
 		return nil
 	}}}, newFakeTimers().newTimer)
@@ -107,7 +107,7 @@ func TestAnErrorDoesNotStopTheSchedule(t *testing.T) {
 	var buf bytes.Buffer
 	logger := logging.New("info", &buf)
 	runs := make(chan struct{}, 4)
-	stop := start(logger, []Job{{Name: "flaky", Every: time.Hour, Run: func(context.Context) error {
+	stop := start(logger, nil, []Job{{Name: "flaky", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		return errors.New("password=hunter2")
 	}}}, timers.newTimer)
@@ -134,7 +134,7 @@ func TestAPanicIsAFailedRunAndTheRecordNamesTheFunctionNotTheValue(t *testing.T)
 	timers := newFakeTimers()
 	var buf bytes.Buffer
 	runs := make(chan struct{}, 4)
-	stop := start(logging.New("info", &buf), []Job{{Name: "p", Every: time.Hour, Run: func(context.Context) error {
+	stop := start(logging.New("info", &buf), nil, []Job{{Name: "p", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		panicHere()
 		return nil
@@ -158,7 +158,7 @@ func TestAPanicIsAFailedRunAndTheRecordNamesTheFunctionNotTheValue(t *testing.T)
 func TestPanicWhileStoppingIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	started := make(chan struct{})
-	stop := start(slog.New(slog.NewJSONHandler(&buf, nil)), []Job{{Name: "j", Run: func(ctx context.Context) error {
+	stop := start(slog.New(slog.NewJSONHandler(&buf, nil)), nil, []Job{{Name: "j", Run: func(ctx context.Context) error {
 		close(started)
 		<-ctx.Done()
 		panicHere()
@@ -179,7 +179,7 @@ func TestStopWaitsForTheRunningJobAndCancelsItsContext(t *testing.T) {
 	jobCtx := make(chan context.Context, 1)
 	release := make(chan struct{})
 	finished := make(chan struct{})
-	stop := start(nil, []Job{{Name: "slow", Every: time.Hour, Run: func(ctx context.Context) error {
+	stop := start(nil, nil, []Job{{Name: "slow", Every: time.Hour, Run: func(ctx context.Context) error {
 		jobCtx <- ctx
 		close(started)
 		<-release
@@ -229,7 +229,7 @@ func TestStopWaitsForTheRunningJobAndCancelsItsContext(t *testing.T) {
 func TestStopCancelsTheWaitBetweenRuns(t *testing.T) {
 	timers := newFakeTimers()
 	runs := make(chan struct{}, 4)
-	stop := start(nil, []Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	stop := start(nil, nil, []Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		return nil
 	}}}, timers.newTimer)
@@ -246,7 +246,7 @@ func TestStopCancelsTheWaitBetweenRuns(t *testing.T) {
 }
 
 func TestNoJobsStopsAtOnce(t *testing.T) {
-	if err := Start(nil, nil)(context.Background()); err != nil {
+	if err := Start(nil, nil, nil)(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

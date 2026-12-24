@@ -383,7 +383,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit,
 			Rules: s.rules, RestDays: rt.Config.AuditRetentionDays,
 			Sinks: auditinfra.NewPgSinks(rt.Pool), ExportFromStart: s.fromStart,
-			Streaks: auditapp.NewSinkStreaks(), Logger: logger,
+			Streaks: auditapp.NewSinkStreaks(), Logger: logger, Tracer: rt.Tracer,
 		}
 		var senders []auditapp.Sender
 		if s.webhookURL != "" {
@@ -449,7 +449,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			},
 		}
 		for _, snd := range senders {
-			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, Run: gate.run(func(ctx context.Context) error {
+			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, OwnSpans: true, Run: gate.run(func(ctx context.Context) error {
 				_, err := auditapp.Deliver(ctx, d, snd)
 				return err
 			})})

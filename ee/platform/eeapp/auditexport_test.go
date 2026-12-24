@@ -218,6 +218,12 @@ func TestAuditExportWithTheFeature(t *testing.T) {
 	if got := jobNames(m); !slices.Equal(got, []string{"audit-seal/5s", "audit-seal-catchup/24h0m0s", "audit-chain-prune/24h0m0s", "audit-export-stdout/2s"}) {
 		t.Fatalf("jobs %v", got)
 	}
+	// The delivery looks for records every 2 s: only a batch it sends is a trace.
+	for i, j := range m.Jobs {
+		if j.OwnSpans != (i == 3) {
+			t.Errorf("%s: OwnSpans %v", j.Name, j.OwnSpans)
+		}
+	}
 	stdoutClock.set(time.Now().Add(2 * time.Hour))
 	if err := m.Jobs[3].Run(context.Background()); err != nil {
 		t.Fatal(err)

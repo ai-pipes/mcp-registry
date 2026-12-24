@@ -154,6 +154,8 @@ type Deps struct {
 	MaxTools int
 	// Logger may be nil.
 	Logger Logger
+	// Tracer opens the spans of synchronisations and of the watcher; nil: none.
+	Tracer kernel.Tracer
 	// Checker runs the content checks over what agents read of a tool. Nil: no tool is checked.
 	Checker ToolChecker
 

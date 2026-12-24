@@ -70,12 +70,46 @@ func SyncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, er
 	return counts, nil
 }
 
-// syncServer separates what is expected (a refusal: the answer to the caller) from what is not.
+// The error.type of a span whose work ended in neither a failure of the domain nor an error.
+const (
+	// failureCancelled is the caller's cancellation (a closed request, the end of the lead).
+	failureCancelled = "cancelled"
+	failurePanic     = "panic"
+)
+
+// syncServer is runSync in the span catalog.sync, a child of what started it: a REST route, the
+// scheduler's job, the watcher's watch.sync. error.type is the recorded domain.SyncFailure, the code
+// of a refusal that is not recorded, or the label of an unexpected error.
 func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *kernel.DomainError, error) {
+	sctx, span := kernel.TracerOr(deps.Tracer).Start(ctx, "catalog.sync", kernel.SpanInternal)
+	defer span.End()
+	failure := failurePanic
+	defer func() {
+		if failure != "" {
+			span.Fail(failure)
+		}
+	}()
+	counts, refusal, err := runSync(sctx, deps, cmd, span)
+	failure = ""
+	switch {
+	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		failure = failureCancelled
+	case err != nil:
+		failure = kernel.ErrorLabel(err)
+	case refusal == nil:
+		span.Set(kernel.AttrInt("mcp_registry.sync.added", int64(counts.Added)), kernel.AttrInt("mcp_registry.sync.changed", int64(counts.Changed)),
+			kernel.AttrInt("mcp_registry.sync.removed", int64(counts.Removed)))
+	}
+	return counts, refusal, err
+}
+
+// runSync separates what is expected (a refusal: the answer to the caller) from what is not. It
+// puts the server and the reason of a refusal on span.
+func runSync(ctx context.Context, deps Deps, cmd SyncCommand, span kernel.Span) (SyncCounts, *kernel.DomainError, error) {
 	startedAt := deps.Clock.Now()
 	if cmd.Principal != nil {
 		if err := requireAdmin(*cmd.Principal); err != nil {
-			return refused(err)
+			return refused(span, err)
 		}
 	}
 	server, err := deps.Servers.FindBySlug(ctx, cmd.Slug)
@@ -83,8 +117,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return SyncCounts{}, nil, err
 	}
 	if server == nil || server.Status() != domain.StatusActive {
-		return refused(kernel.NewDomainError(domain.CodeNotFound, `active server "`+cmd.Slug+`" not found`))
+		return refused(span, kernel.NewDomainError(domain.CodeNotFound, `active server "`+cmd.Slug+`" not found`))
 	}
+	span.Set(kernel.AttrString("mcp_registry.server", server.Slug()))
 	var startedBy *string
 	if cmd.Principal != nil {
 		id := cmd.Principal.UserID
@@ -125,6 +160,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		if problem.Failure == domain.FailureNeedsConnection {
 			code = domain.CodeNeedsConnection
 		}
+		span.Fail(string(problem.Failure))
 		return SyncCounts{}, kernel.NewDomainError(code, problem.Text()), nil
 	}
 
@@ -291,8 +327,9 @@ func withoutRefs(refs, drop []string) []string {
 	return out
 }
 
-func refused(err error) (SyncCounts, *kernel.DomainError, error) {
+func refused(span kernel.Span, err error) (SyncCounts, *kernel.DomainError, error) {
 	if de, ok := kernel.AsDomainError(err); ok {
+		span.Fail(de.Code)
 		return SyncCounts{}, de, nil
 	}
 	return SyncCounts{}, nil, err

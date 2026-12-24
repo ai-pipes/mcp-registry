@@ -12,12 +12,15 @@
 //     a handler must be safe to run concurrently with the handlers of other keys.
 //   - The context handed to a handler is cancelled by stop. An error returned after that is not
 //     counted as a failed attempt.
+//   - A delivery runs in a span of the trace in which the event was written. The key "_trace" of a
+//     payload is reserved for that; a handler never sees it.
 //   - The composition root closes the pool only after the stop function has returned.
 package outbox
 
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -32,14 +35,23 @@ const MaxAttempts = 10
 // replaces the lease with backoff.
 const leaseSeconds = 60
 
+// traceKey is the reserved key of a payload that carries the trace context of the change.
+//
+// A key and no column: a migration would end the rollback to the previous release, whose handlers do
+// not read keys they do not know.
+const traceKey = "_trace"
+
 type row struct {
 	id       int64
 	typ      string
 	payload  map[string]any
 	attempts int32
+	trace    kernel.TraceContext // of the change; zero: none
 }
 
 // Append writes the events in tx, so they commit or roll back with the change. No events, no query.
+// Inside a span of the gateway each payload also carries its trace context under traceKey, which is
+// never an event's own; an agent's trace context alone is not stored.
 func Append(ctx context.Context, tx pgx.Tx, events []kernel.Event) error {
 	if len(events) == 0 {
 		return nil
@@ -48,11 +60,19 @@ func Append(ctx context.Context, tx pgx.Tx, events []kernel.Event) error {
 		Type    string         `json:"type"`
 		Payload map[string]any `json:"payload"`
 	}
+	span, traced := kernel.ActiveSpanOf(ctx)
 	items := make([]item, len(events))
 	for i, e := range events {
 		p := e.Payload
 		if p == nil {
 			p = map[string]any{}
+		}
+		if _, taken := p[traceKey]; taken || traced {
+			p = maps.Clone(p) // the event stays as its aggregate made it
+			delete(p, traceKey)
+		}
+		if traced {
+			p[traceKey] = storedTrace(span)
 		}
 		items[i] = item{Type: e.Type, Payload: p}
 	}
@@ -63,6 +83,26 @@ func Append(ctx context.Context, tx pgx.Tx, events []kernel.Event) error {
 	_, err = tx.Exec(ctx, `insert into platform.outbox (type, payload)
 		select type, payload from jsonb_to_recordset($1::text::jsonb) as x(type text, payload jsonb)`, string(raw))
 	return err
+}
+
+// storedTrace is what a payload carries of a trace context.
+func storedTrace(t kernel.TraceContext) map[string]string {
+	out := map[string]string{"traceparent": t.Traceparent}
+	if t.Tracestate != "" {
+		out["tracestate"] = t.Tracestate
+	}
+	return out
+}
+
+// takeTrace removes traceKey from a payload and returns the trace context it held, zero when it
+// is not a valid one.
+func takeTrace(payload map[string]any) kernel.TraceContext {
+	stored, _ := payload[traceKey].(map[string]any)
+	delete(payload, traceKey)
+	parent, _ := stored["traceparent"].(string)
+	state, _ := stored["tracestate"].(string)
+	t, _ := kernel.ParseTraceContext(parent, state)
+	return t
 }
 
 // claim takes up to limit due rows in one transaction (for update skip locked), counts the
@@ -100,6 +140,7 @@ func claim(ctx context.Context, pool *pgxpool.Pool, limit int) ([]row, error) {
 	rows, err := pgx.CollectRows(claimed, func(r pgx.CollectableRow) (row, error) {
 		var x row
 		err := r.Scan(&x.id, &x.typ, &x.payload, &x.attempts)
+		x.trace = takeTrace(x.payload)
 		return x, err
 	})
 	if err != nil {

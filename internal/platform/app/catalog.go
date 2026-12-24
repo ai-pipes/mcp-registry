@@ -62,6 +62,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
 		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
+		Tracer:           rt.Tracer,
 		Checker:          toolChecker{},
 	}
 	// UPSTREAM_WATCH=on: the same client follows the upstreams' change streams (design Part H).
@@ -133,7 +134,7 @@ const watchRestart = time.Minute
 func (w catalogWiring) jobs() []scheduler.Job {
 	jobs := []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}}
 	if w.rt.Config.UpstreamWatch {
-		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
+		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch, OwnSpans: true})
 	}
 	return jobs
 }

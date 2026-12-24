@@ -13,6 +13,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/search"
 	searchapp "github.com/ai-pipes/mcp-registry/internal/modules/search/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 )
 
 func (i *fakeIndex) FTSCandidates(context.Context, string, int, search.ToolFilter) ([]search.Candidate, error) {
@@ -93,5 +94,31 @@ func TestTheTracerReachesTheOutboundClients(t *testing.T) {
 		if len(got) != 1 || got[0].ParentID != root.Context().SpanID() || got[0].Attrs["mcp_registry.service"] != service || got[0].ErrorType == "" {
 			t.Errorf("%s: spans %+v", service, got)
 		}
+	}
+}
+
+// The scheduled jobs run in spans of Runtime.Tracer. The watcher, which runs as long as the lead
+// lasts, does not: it would hold one span for days, and everything it does would hang under it.
+func TestTheTracerReachesTheJobs(t *testing.T) {
+	rt := bareRuntime(t)
+	rt.Config.UpstreamWatch = true
+	own := map[string]bool{}
+	for _, j := range newCatalogWiring(rt, newIdentityWiring(rt)).jobs() {
+		own[j.Name] = j.OwnSpans
+	}
+	if len(own) != 2 || own["catalog-sync"] || !own["catalog-watch"] {
+		t.Errorf("OwnSpans %v, want catalog-watch only", own)
+	}
+
+	r := tracetest.New()
+	serving := make(chan struct{})
+	close(serving)
+	ctx, cancel := context.WithCancel(context.Background())
+	runJobsWhileLeading(discardLogger(), r, nil, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+		cancel()
+		return nil
+	}}}, serving)(ctx)
+	if got := r.Spans(); len(got) != 1 || got[0].Name != "job j" {
+		t.Errorf("spans %+v", got)
 	}
 }

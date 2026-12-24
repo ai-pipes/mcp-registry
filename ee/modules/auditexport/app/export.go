@@ -32,6 +32,9 @@ const (
 // reasonError labels a failure whose cause is not a SendError.
 const reasonError = "error"
 
+// failurePanic is the error.type of a batch whose sink panicked.
+const failurePanic = "panic"
+
 // Sender is one sink: Send delivers a batch of exported records (domain.ExportRecord) in order, or
 // fails; a failure's reason is a SendError's label, never a response body.
 type Sender interface {
@@ -102,8 +105,9 @@ func Deliver(ctx context.Context, d Deps, s Sender) (int, error) {
 // sent. A sink is delivered at least once: a batch sent whose advance failed is sent again. While
 // a failing sink's back-off runs it sends nothing; a failure starts or continues its streak (the
 // first failure of a streak writes audit.sink_failing, the first in this process one warn), a
-// success after a streak writes audit.sink_recovered and one info.
-func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
+// success after a streak writes audit.sink_recovered and one info. A batch, with what is recorded of
+// its outcome, is a trace of its own; a pass with nothing to send is none.
+func DeliverPass(ctx context.Context, d Deps, s Sender) (sent int, err error) {
 	name := s.Name()
 	now := d.Clock.Now()
 	if !d.Streaks.due(name, now) {
@@ -117,15 +121,30 @@ func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
 	if err != nil || len(items) == 0 {
 		return 0, err
 	}
+	ctx, span := kernel.TracerOr(d.Tracer).StartRoot(ctx, "audit_export.batch", kernel.SpanInternal, kernel.TraceContext{},
+		kernel.AttrString("mcp_registry.sink", name), kernel.AttrInt("mcp_registry.records", int64(len(items))))
+	failure := failurePanic
+	defer func() {
+		if failure == "" && err != nil && ctx.Err() == nil {
+			failure = kernel.ErrorLabel(err)
+		}
+		if failure != "" {
+			span.Fail(failure)
+		}
+		span.End()
+	}()
 	batch := make([][]byte, len(items))
 	for i, it := range items {
 		batch[i] = domain.ExportRecord(it.Seq, it.Record, it.Hash, it.AuditID)
 	}
-	if err := s.Send(ctx, batch); err != nil {
+	err = s.Send(ctx, batch)
+	failure = ""
+	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		return 0, d.sinkFailed(ctx, name, reasonOf(err), now)
+		failure = reasonOf(err)
+		return 0, d.sinkFailed(ctx, name, failure, now)
 	}
 	recovered, err := d.Sinks.Advance(ctx, name, pos, items[len(items)-1].Seq, now)
 	if err != nil {

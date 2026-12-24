@@ -24,6 +24,7 @@ const panicValue = "value-from-the-upstream"
 // fakeStream is one WatchTools call the test drives.
 type fakeStream struct {
 	target kernel.UpstreamTarget
+	span   kernel.TraceContext // the span it was opened in
 	h      kernel.UpstreamWatchHandlers
 	end    chan error
 	closed chan struct{}
@@ -52,6 +53,7 @@ func newFakeWatcher() *fakeWatcher { return &fakeWatcher{opened: make(chan *fake
 
 func (f *fakeWatcher) WatchTools(ctx context.Context, t kernel.UpstreamTarget, h kernel.UpstreamWatchHandlers) error {
 	s := &fakeStream{target: t, h: h, end: make(chan error, 1), closed: make(chan struct{})}
+	s.span, _ = kernel.ActiveSpanOf(ctx)
 	f.mu.Lock()
 	f.active++
 	f.mu.Unlock()

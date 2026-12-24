@@ -28,10 +28,10 @@ type operation struct {
 	headers kernel.UpstreamHeaders
 	limit   int64
 	// trace is the W3C trace context the operation forwards, that of its span or, without one, the
-	// agent's (a call) or none (a sync): the traceparent and tracestate headers on every request,
+	// agent's (a call) or none (a sync, a watch): the traceparent and tracestate headers on every request,
 	// after the target's (design Part F).
 	trace kernel.TraceContext
-	// tracer opens the spans of the requests; nil (a watch): none.
+	// tracer opens the spans of the requests; nil: none.
 	tracer kernel.Tracer
 	// spoken is the protocol version an answer showed the upstream speaks, "" while none has. Only
 	// the operation's own goroutine touches it.

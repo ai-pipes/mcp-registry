@@ -18,7 +18,9 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 )
 
 // traceSink is a collector that keeps the decompressed bodies. Names and values are plain bytes in
@@ -285,6 +287,37 @@ func TestTheServerTracesItsRoutes(t *testing.T) {
 		_, spanned := r["spanId"].(string)
 		if want := path != "/healthz" && path != "/assets/app.js"; spanned != want || (r["traceId"] != nil) != want {
 			t.Errorf("record %v", r)
+		}
+	}
+}
+
+// The composed server traces its background work.
+func TestTheServerTracesItsBackgroundWork(t *testing.T) {
+	sink := newTraceSink(t)
+	ran := make(chan string, 10)
+	work := func(name string) func(context.Context) error {
+		return func(context.Context) error { ran <- name; return nil }
+	}
+	in := startInstance(t, tracedConfig(pgtest.StartURL(t), sink.url, newKey(t)), withModule(func(Runtime) Module {
+		return Module{
+			Handlers: map[string]outbox.Handler{"t": func(context.Context, map[string]any) error { return nil }},
+			Sweeps:   []outbox.Sweep{{Every: time.Hour, Run: work("sweep")}},
+			Jobs:     []scheduler.Job{{Name: "stub", Every: time.Hour, Run: work("job")}},
+		}
+	}))
+	for range 2 {
+		select {
+		case <-ran:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the job and the sweep did not both run")
+		}
+	}
+	if code := in.stop("SIGTERM"); code != 0 {
+		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
+	}
+	for _, want := range []string{"job stub", "outbox.sweep"} {
+		if !sink.has(want) {
+			t.Errorf("%q was not exported", want)
 		}
 	}
 }

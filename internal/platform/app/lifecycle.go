@@ -160,7 +160,7 @@ func Run(ctx context.Context, o Options) int {
 	// take minutes to load, longer than the lease's TTL); its jobs (and a later first lead's
 	// FirstStart) wait for serving, which is closed once the port is open.
 	serving := make(chan struct{})
-	stopElection := startElection(elector, logger, firstStart, asm.jobs, serving)
+	stopElection := startElection(elector, logger, tracer, firstStart, asm.jobs, serving)
 	if leading {
 		// After the key check, before the first request: a module's one-time provisioning. A
 		// process that does not lead yet (another replica leads, or a holder that died has not
@@ -178,7 +178,7 @@ func Run(ctx context.Context, o Options) int {
 		// The election stops and the lease is given up as in a shutdown.
 		return stopBeforeServing(ctx, logger, pool, []func(context.Context) error{releasingAfter(release, stopElection)}, asm.closers)
 	}
-	stopWorker := startOutbox(logger, pool, asm, cfg.EmbedIndexConcurrency, elector.IsLeader)
+	stopWorker := startOutbox(logger, tracer, pool, asm, cfg.EmbedIndexConcurrency, elector.IsLeader)
 	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 
 	ln := o.listener
@@ -288,7 +288,7 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 // concurrency aggregates at once (EMBED_INDEX_CONCURRENCY: indexing is what the handlers spend
 // their time on, and more workers than passage slots would only wait for the embedder while
 // holding database connections).
-func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
+func startOutbox(logger *slog.Logger, tracer kernel.Tracer, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
 	handlers, sweep := asm.handlers, asm.sweep
 	if len(handlers) == 0 {
 		logger.Info(msgNoOutboxWorker)
@@ -303,6 +303,7 @@ func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurr
 		Leading:     leading,
 		Concurrency: concurrency,
 		Key:         asm.eventKey,
+		Tracer:      tracer,
 	})
 }
 
@@ -528,7 +529,7 @@ func onceFirstStart(logger *slog.Logger, funcs []func(context.Context)) func(con
 // first, at every lead) until ctx ends with the lead, then stops them. The elector waits for it
 // to return before it renews again, so it returns as soon as the running jobs have honoured their
 // cancelled context, without waiting for a next period.
-func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) func(ctx context.Context) {
+func runJobsWhileLeading(logger *slog.Logger, tracer kernel.Tracer, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) func(ctx context.Context) {
 	return func(ctx context.Context) {
 		select {
 		case <-serving:
@@ -541,7 +542,7 @@ func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), 
 		if ctx.Err() != nil {
 			return
 		}
-		stop := scheduler.Start(logger, jobs)
+		stop := scheduler.Start(logger, tracer, jobs)
 		<-ctx.Done()
 		_ = stop(context.Background())
 	}
@@ -551,12 +552,12 @@ func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), 
 // lead) run while this process leads, once serving is closed. stop ends the run (cancelling the
 // jobs) and waits for it within its context; Release is the caller's, after the worker has
 // stopped too.
-func startElection(e *leader.Elector, logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) (stop func(context.Context) error) {
+func startElection(e *leader.Elector, logger *slog.Logger, tracer kernel.Tracer, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		e.Run(ctx, runJobsWhileLeading(logger, firstStart, jobs, serving))
+		e.Run(ctx, runJobsWhileLeading(logger, tracer, firstStart, jobs, serving))
 	}()
 	return func(stopCtx context.Context) error {
 		cancel()

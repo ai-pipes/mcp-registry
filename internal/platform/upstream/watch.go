@@ -35,7 +35,8 @@ var listenParams = json.RawMessage(`{"notifications":{"toolsListChanged":true}}`
 // DELETE in the background afterwards. The setup is bounded by target.Timeout and
 // target.MaxResponseBytes and goes through the operation's guard (target headers, no redirects, the
 // 401 note) on the URL's pooled transport; the open stream has no deadline and is read event by
-// event (watchEventMax). A sync's trace context is never sent.
+// event (watchEventMax). The setup's requests carry the traceparent of the gateway's span in ctx, when
+// there is one, and never an agent's trace context or a tracestate; the open stream holds no span.
 func (c *Client) WatchTools(ctx context.Context, t kernel.UpstreamTarget, h kernel.UpstreamWatchHandlers) error {
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
@@ -43,14 +44,17 @@ func (c *Client) WatchTools(ctx context.Context, t kernel.UpstreamTarget, h kern
 	if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return kernel.NewUpstreamError(kernel.UpstreamTransport)
 	}
-	ctx = kernel.WithTraceContext(ctx, kernel.TraceContext{})
-	opCtx, cancel := context.WithCancel(ctx)
+	opCtx, cancelCause := context.WithCancelCause(ctx)
+	cancel := func() { cancelCause(nil) }
 	defer cancel()
-	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
+	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes, tracer: c.tracer}
+	if around, ok := kernel.ActiveSpanOf(ctx); ok {
+		op.trace = kernel.TraceContext{Traceparent: around.Traceparent}
+	}
 	var timedOut atomic.Bool
 	setup := time.AfterFunc(t.Timeout, func() {
 		timedOut.Store(true)
-		cancel()
+		cancelCause(errOperationTimeout)
 	})
 	defer setup.Stop()
 	entry := c.pool.entry(t.URL)
@@ -107,10 +111,10 @@ func (w *watching) probe(entry *pooled) (era, error) {
 // listen opens the modern stream: subscriptions/listen, answered as an event stream whose first
 // message acknowledges the toolsListChanged filter.
 func (w *watching) listen() error {
-	body := append([]byte(`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":`), withMeta(listenParams, kernel.TraceContext{})...)
+	body := append([]byte(`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":`), withMeta(listenParams, w.op.trace)...)
 	body = append(body, '}')
-	ctx := context.WithValue(w.op.ctx, eraHeadersKey{}, map[string]string{"Mcp-Protocol-Version": modernVersion, "Mcp-Method": "subscriptions/listen"})
-	req, err := http.NewRequestWithContext(context.WithValue(ctx, streamKey{}, true), http.MethodPost, w.endpoint, bytes.NewReader(body))
+	ctx := context.WithValue(w.streamContext(), eraHeadersKey{}, map[string]string{"Mcp-Protocol-Version": modernVersion, "Mcp-Method": "subscriptions/listen"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -163,7 +167,7 @@ func (w *watching) legacy() error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(context.WithValue(w.op.ctx, streamKey{}, true), http.MethodGet, w.endpoint, nil)
+	req, err := http.NewRequestWithContext(w.streamContext(), http.MethodGet, w.endpoint, nil)
 	if err != nil {
 		return err
 	}
@@ -180,6 +184,12 @@ func (w *watching) legacy() error {
 		return err
 	}
 	return w.follow(newSSEReader(resp.Body), false)
+}
+
+// streamContext is the context of the request that opens the stream, without the span of the setup:
+// the request lasts as long as the stream, for hours after that span has ended.
+func (w *watching) streamContext() context.Context {
+	return context.WithValue(kernel.WithActiveSpan(w.op.ctx, kernel.TraceContext{}), streamKey{}, true)
 }
 
 // open sends a stream request: an event stream is the answer; a 401, 429 or 5xx is the upstream's
