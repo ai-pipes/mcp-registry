@@ -70,6 +70,18 @@ func (l *fakeLimiter) Hit(_ context.Context, key string) (bool, int, bool, error
 	return !l.Deny, l.RetryAfter, l.LockNow, nil
 }
 
+// fakeCallTokens answers every verification with Claims and Err and records the raw values it got.
+type fakeCallTokens struct {
+	Claims domain.CallTokenClaims
+	Err    error
+	Got    []string
+}
+
+func (v *fakeCallTokens) Verify(_ context.Context, raw string) (domain.CallTokenClaims, error) {
+	v.Got = append(v.Got, raw)
+	return v.Claims, v.Err
+}
+
 type fakeHasher struct{}
 
 func (fakeHasher) Hex(s string) string       { return "h:" + s }

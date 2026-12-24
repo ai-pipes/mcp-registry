@@ -624,6 +624,21 @@ type OAuthStore interface {
 	Prune(ctx context.Context, now time.Time, maxSession time.Duration) error
 }
 
+// CallTokenVerifier checks a call token of the configured agents registry (adapter:
+// infra.CallTokenVerifier): compact JWS, alg EdDSA, typ at+jwt, signature by a key of the
+// registry's JWKS, iss and aud as configured. It returns the claims without judging them further.
+type CallTokenVerifier interface {
+	Verify(ctx context.Context, raw string) (domain.CallTokenClaims, error)
+}
+
+// The refusals of CallTokenVerifier.
+var (
+	// ErrCallTokenInvalid is anything wrong with the token itself, iss and aud included.
+	ErrCallTokenInvalid = errors.New("call token invalid")
+	// ErrCallTokenUnavailable is that the JWKS could not be fetched.
+	ErrCallTokenUnavailable = errors.New("call token keys unavailable")
+)
+
 // Deps is everything the identity use cases need.
 type Deps struct {
 	Users UserRepository
@@ -638,6 +653,9 @@ type Deps struct {
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
 	LoginLinks    LoginLinkRepository
+	// CallTokens verifies agents registry call tokens; nil: call tokens are off
+	// (CALL_TOKEN_ISSUER unset).
+	CallTokens CallTokenVerifier
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
