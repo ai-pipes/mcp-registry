@@ -37,13 +37,13 @@ Owner decisions (2026-12-24, spec 17.1.7 and 17.1.10):
 
 - The first **valid** token creates the account; a hand-made `svc-agent-<id>` is adopted, not duplicated. A local disable beats anything the registry says.
 - `ar:*` groups come only from the token and only for managed accounts. The stored copy is for display and group pickers; a request takes its groups from the token.
-- A SCIM write is refused only when it introduces an `ar:` name, and the directory path drops such names instead of failing: a legacy one must never block a revocation.
 
 - **What the IP limiter counts**: failures before or at the claim rules (a value that does not verify, an `iss` or `aud` mismatch from a misconfiguration included, claims outside the rules, and any value while call tokens are off). Outage, expiry and account refusals are not counted. They are not the presenter's guesswork, and counting them would lock out a legitimate agent's address. The account refusal is the generic invalid token, so it does not tell which accounts exist.
-- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`): the access log traces the agent, and a `requestState` envelope bound to it survives a renewal. An agent without `cnf` has only the `jti`, so an input round that outlives its token is refused (accepted: the agent calls again).
+- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`): the access log traces the agent, and a `requestState` envelope bound to it survives a renewal. An agent without `cnf` has only the `jti`, which changes with every token: a `requestState` is refused as soon as the agent retries with a new token, even one renewed before the old expired (accepted: the agent calls again).
 - The audit `via` is `token` on purpose: a new value would need a migration.
 - The key set is our own, not go-oidc's `RemoteKeySet`, which fetches on every bad signature. Every fetch waits its turn. An unknown `kid` while the throttle is closed is **unavailable (503), not invalid**: nothing was learnt about the token, and a key rotation must not get agents counted.
 - A cached set has a maximum age, so a removed key stops verifying, and a hard staleness limit while fetches fail, so an outage does not keep a revoked key alive. An explicit empty `keys` array revokes every key; a document that is not a JWKS replaces nothing.
+- Controller ruling (2026-12-24, not an owner decision): a SCIM write is refused only when it introduces an `ar:` name, and the directory path drops such names instead of failing: a legacy one must never block a revocation.
 - Accepted: **revocation in the registry is not seen here**; an issued token works until it expires (60 s by default). Disabling the account is the immediate stop.
 - Accepted: **an unknown `kid` makes the gateway fetch the JWKS**, anonymously; bounded by the adapter's one-fetch-per-10 s throttle (failures still counted by the IP limiter).
 

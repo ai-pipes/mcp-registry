@@ -68,11 +68,11 @@ An administrator can do the same in the web UI: the Users page lists service acc
 
 An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The gateway is a **resource** of the registry, each server opened to agents is a **section** of it, and the registry's administrators decide which agents get which sections. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens). The registry's token service must be on (`TOKEN_SIGNING_KEY_FILE`).
 
-1. **Make the resource's key** and give the file to the gateway as `CALL_TOKEN_RESOURCE_KEY_FILE`; it must be readable by the image's uid 1000, and by no one who does not need it (with `quickstart.compose.yml`, the commented lines of the `app` service mount it). Then print its public key, a JWK. The command needs no database and no other setting:
+1. **Make the resource's key** and print its public key, a JWK. The gateway does not need the file yet; step 3 gives it. The command needs no database and no other setting:
 
    ```sh
-   openssl genpkey -algorithm ed25519 -out resource.pem
-   docker compose exec -T app mcp-registry resource-public-key --key-file /dev/stdin < resource.pem
+   openssl genpkey -algorithm ed25519 -out call-token-resource.pem
+   docker compose exec -T app mcp-registry resource-public-key --key-file /dev/stdin < call-token-resource.pem
    ```
 
 2. **Create the resource in the agents registry.** An administrator of the registry sends `POST /api/v1/admin/resources` with `{"name": "mcp", "public_jwk": <the JWK>}`. The answer's `audience` is `urn:uuid:<resource id>`.
@@ -80,7 +80,7 @@ An agent registered in an agents registry can call `/mcp` with a short-lived cal
    - `CALL_TOKEN_ISSUER`: the registry's `PUBLIC_BASE_URL` without a trailing slash (its `iss` claim);
    - `CALL_TOKEN_AUDIENCE=urn:uuid:<resource id>`;
    - `CALL_TOKEN_RESOURCE_NAME`: the resource's name in the registry, if it is not `mcp`;
-   - `CALL_TOKEN_RESOURCE_KEY_FILE` (step 1);
+   - `CALL_TOKEN_RESOURCE_KEY_FILE`: the key file of step 1, which must be readable by the image's uid 1000 and by no one who does not need it (with `quickstart.compose.yml`, the commented lines of the `app` service mount it);
    - `CALL_TOKEN_REGISTRY_URL` and `CALL_TOKEN_JWKS_URL`, only if the gateway reaches the registry's API or keys at another address than the issuer.
 
    At `LOG_LEVEL` `info` or `debug` the start log then has `call tokens: accepting tokens of <issuer> for audience <audience>` and `call tokens: publishing sections to <issuer> as resource <resource id>`.
@@ -119,7 +119,7 @@ services:
       - ./ca.pem:/etc/mcp-registry/ca.pem:ro
 ```
 
-**Limits.** A call token may be at most 16 KiB, the server's limit on request headers (all headers together have a little more room). A token with all 256 sections and 100 long group names does not fit: an agent asks for the sections it needs with `scope`. An agent without a key pair is identified by its token's `jti`, so an input request answered after the token has expired (60 seconds by default) is refused: the agent repeats the call.
+**Limits.** A call token may be at most 16 KiB, the server's limit on request headers (all headers together have a little more room). A token with all 256 sections and 100 long group names does not fit: an agent asks for the sections it needs with `scope`. An agent without a key pair is identified by its token's `jti`, which changes with every token, so an input request is refused as soon as the agent retries with a new token, even one renewed before the old expired (60 seconds by default): the agent repeats the call.
 
 **Tracing a call.** A call made with a call token has no `token_id` in the call log. Its row names the service account and, in the database (`gateway.calls.request_id`; the Calls API does not return it), the request. The access log record with that `reqId` has in `tokenId` the thumbprint of the agent's key, or the token's `jti` for an agent without one (from a cluster); the registry's issuance log records them. It also has the `traceId` of a [trace context](MCP.md#protocol-versions-towards-upstream-servers) the agent sent. Without database access, find the access log record by the account's `userId` and the time of the call.
 
