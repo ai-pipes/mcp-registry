@@ -119,6 +119,8 @@ The alternative, for a registry that does not offer linking or a deployment conf
 
    At `LOG_LEVEL` `info` or `debug` the start log then has `call tokens: accepting tokens of <issuer> for audience <audience>` and `call tokens: publishing sections to <issuer> as resource <resource id>`.
 
+#### Opening servers to agents
+
 Once the gateway is linked or configured, open servers to agents and let the agents ask for tokens:
 
 1. **Open servers to agents.** On a server's page tick **Open to the agents ecosystem** (`openToEcosystem`; off by default, audited as `server.ecosystem`). The server becomes a section named by its slug. A server with personal credentials (a token or OAuth per person) cannot be opened. In the agents registry an administrator then approves each new section and gives the resource's sections to access groups; an agent declares the sections it needs in its Agent Card.
@@ -140,12 +142,12 @@ Once the gateway is linked or configured, open servers to agents and let the age
 
 - Disabling its service account on the Users page stops it at once. Nothing the registry says enables it again.
 - Clearing **Open to the agents ecosystem** closes the server to every agent at once.
-- Suspending or retiring the agent, or withdrawing its access, in the registry reaches the gateway over the [events feed](#the-events-feed): at most 30 seconds, usually 7 or less.
+- Suspending or retiring the agent, or withdrawing its access, in the registry reaches the gateway over the [events feed](#the-events-feed): usually within about 7 seconds, at most 30.
 - Without the feed (variables set by hand and no `CALL_TOKEN_RESOURCE_KEY_FILE`) tokens already issued are not reached: the change takes effect when they expire (60 seconds by default, the registry's `TOKEN_TTL`).
 
 #### The events feed
 
-A linked gateway, and one configured by hand with `CALL_TOKEN_RESOURCE_KEY_FILE` set, reads the registry's events feed (`<registry>/api/v1/resource/events`). The leader replica polls it every 5 seconds, and every replica caches what it knows of the link for 2 seconds; the state of an agent is read on every call. So a suspension is refused within about 7 seconds. A change of leader can add up to about 25 seconds to one refusal, still within 30.
+A linked gateway, and one configured by hand with `CALL_TOKEN_RESOURCE_KEY_FILE` set, reads the registry's events feed (`<registry>/api/v1/resource/events`). The leader replica polls it every 5 seconds, and every replica caches what it knows of the link for 2 seconds; the state of an agent is read on every call. So a suspension is refused usually within about 7 seconds; a change of leader can stretch one refusal to nearly 30 seconds.
 
 | The registry reports                  | The gateway answers                                                                  |
 | ------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -156,9 +158,9 @@ A linked gateway, and one configured by hand with `CALL_TOKEN_RESOURCE_KEY_FILE`
 
 Local settings still act at once: disabling the service account and closing a server.
 
-**Renewing after a link.** The first poll of a new link starts at the head of the feed, so tokens issued before it (give or take 2 seconds) are answered `token expired` once and the agent has to fetch a new one. The same happens on the first start with `CALL_TOKEN_RESOURCE_KEY_FILE`, after unlinking and linking again, and when the registry no longer accepts the gateway's position in the feed (outcome `resynced`, audit `ecosystem.feed_resynced`): what lay between is unknown, so nothing older is trusted.
+**Renewing after a link.** The first poll of every new link starts at the head of the feed and is a resync: it is counted with outcome `resynced` and audited as `ecosystem.feed_resynced`, which is normal. So tokens issued before it (give or take 2 seconds) are answered `token expired` once and the agent has to fetch a new one. The same happens on the first start with `CALL_TOKEN_RESOURCE_KEY_FILE`, after unlinking and linking again, and when the registry no longer accepts the gateway's position in the feed: what lay between is unknown, so nothing older is trusted.
 
-**When the feed cannot be read** (the registry is down or unreachable), the gateway keeps the last state it knows: agents already suspended stay refused, but a new suspension reaches the gateway only when the feed is back; until then tokens already issued work until they expire. The log has a `warn` record `ecosystem feed unavailable` with a `reason` label, at most once a minute, and after 60 seconds without a successful poll an `error` record `ecosystem feed stale` (once per episode). Alert on it, or on `time() - max(mcp_registry_ecosystem_feed_last_success_timestamp_seconds) > 60` ([Metrics](#metrics)).
+**When the feed cannot be read** (the registry is down or unreachable), the gateway keeps the last state it knows: agents already suspended stay refused, but a new suspension reaches the gateway only when the feed is back; until then tokens already issued work until they expire. The log has a `warn` record `ecosystem feed unavailable` with a `reason` label, at most once a minute, and after 60 seconds without a successful poll an `error` record `ecosystem feed stale` (once per episode). Alert on it, or, on a gateway that should be reading the feed, on `time() - max(mcp_registry_ecosystem_feed_last_success_timestamp_seconds) > 60 or absent(mcp_registry_ecosystem_feed_last_success_timestamp_seconds)` ([Metrics](#metrics)): the gauge does not exist until a replica has read the feed once.
 
 **When the registry refuses the gateway's resource** (the registry unlinked it, or no longer knows its key), the gateway cannot learn of revocations, so **every call token is refused**. The state is `refused`, the log has `error` `ecosystem link refused by the registry` and the audit log `ecosystem.link_refused`. It lifts by itself once a poll succeeds and has caught up with the whole backlog (`info` `ecosystem link restored`, audit `ecosystem.link_restored`). If the registry unlinked the resource for good, link again.
 
@@ -172,7 +174,9 @@ Local settings still act at once: disabling the service account and closing a se
 
 **Variables and links.** With `CALL_TOKEN_*` set, `ecosystem link` answers `configured by environment`, and a start with the variables beside a link stops with `CALL_TOKEN_ISSUER is set but the gateway is linked to an agents registry: unset CALL_TOKEN_* or run mcp-registry ecosystem unlink` (`ecosystem unlink` works with the variables set when the link was made with a link string). A link of the variables themselves cannot be unlinked: unset them. To move from the variables to a link, unset them, restart and link.
 
-**Several replicas must agree.** A replica that has the variables refuses every call token, until it is restarted, when the database holds a link made with a link string (an unlinked one included), or the variables of another issuer, audience or registry address (one `error` record; feed outcome `unavailable`, reason `configuration_mismatch`). So while you roll out a change of `CALL_TOKEN_ISSUER`, `CALL_TOKEN_AUDIENCE` or the registry address, the old replicas refuse as soon as the first new one starts. A change of issuer or audience also resets the feed position and what the feed said about agents.
+#### Operating
+
+**Several replicas must agree.** A replica that has the variables refuses every call token when the database holds a link made with a link string (an unlinked one included), or the variables of another issuer, audience or registry address (one `error` record; feed outcome `unavailable`, reason `configuration_mismatch`), until it is restarted: a restart either repairs it or, beside a standing link, is refused. So while you roll out a change of `CALL_TOKEN_ISSUER`, `CALL_TOKEN_AUDIENCE` or the registry address, the old replicas refuse as soon as the first new one starts. A change of issuer or audience also resets the feed position and what the feed said about agents.
 
 **Publishing the sections.** One replica publishes the whole list of open servers (disabled ones included) after a server is opened, closed or renamed, at start and every 10 minutes. The publications are not serialised, so a newly opened server may be missing from the registry until the next successful one (at most 10 minutes); the gateway enforces access at once either way. A success logs `ecosystem sections published`, a failure `ecosystem sections not published` with a `reason` label, and the next run tries again. The registry takes at most 256 sections and a body of 64 KiB: beyond either, only the first sections by name that fit are sent (`ecosystem sections over the limit`).
 

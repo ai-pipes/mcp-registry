@@ -38,26 +38,26 @@ Owner decisions (2026-12-24, spec 17.1.7 and 17.1.10):
 - The first **valid** token creates the account; a hand-made `svc-agent-<id>` is adopted, not duplicated. A local disable beats anything the registry says.
 - `ar:*` groups come only from the token and only for managed accounts. The stored copy is for display and group pickers; a request takes its groups from the token.
 
+- **What is trusted** is read per request as `app.EcosystemSnapshot` (cached per replica): the link row, or the `CALL_TOKEN_*` variables with the state and threshold of their row. A failed read keeps the last snapshot; with none, 503, or the `sk_` path when nothing says call tokens are configured.
+- A call token is then judged against the link and the feed (`domain.JudgeEcosystemToken`), before any account is made: a suspended or retired agent or a link that is not linked is the generic refusal, a token older than a threshold is answered as an expired one.
+- **The feed** is read by the leader (`app.PollEcosystemFeed`). A refused resource is lifted only after a poll that reached the end of the backlog. Its log records never carry an event's values.
+- **What the IP limiter counts**: failures before or at the claim rules (a value that does not verify, an `iss` or `aud` mismatch from a misconfiguration included, claims outside the rules, and any value while call tokens are off). Outage, expiry, feed, link and account refusals are not counted. They are not the presenter's guesswork, and counting them would lock out a legitimate agent's address. The account refusal is the generic one: it does not tell which accounts exist.
+- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`): the access log traces the agent, and a `requestState` envelope bound to it survives a renewal. An agent without `cnf` has only the `jti`, which changes with every token: a `requestState` is refused as soon as the agent retries with a new token (accepted: the agent calls again).
+- The audit `via` is `token` on purpose: a new value would need a migration.
+- The key set is our own, not go-oidc's `RemoteKeySet`, which fetches on every bad signature. Every fetch waits its turn. An unknown `kid` while the throttle is closed is **unavailable (503), not invalid**: nothing was learnt about the token, and a key rotation must not get agents counted.
+- A cached set has a maximum age, so a removed key stops verifying, and a hard staleness limit while fetches fail, so an outage does not keep a revoked key alive. An explicit empty `keys` array revokes every key; a document that is not a JWKS replaces nothing.
+- Controller ruling (not an owner decision): a SCIM write is refused only when it introduces an `ar:` name, and the directory path drops such names instead of failing: a legacy one must never block a revocation.
+- **Revocation in the registry is seen through the feed**: usually within about 7 seconds; a change of leader can stretch one refusal to nearly 30 seconds. Accepted: with the variables and no resource key there is no feed, and an issued token works until it expires. Disabling the account is the immediate stop.
+- Accepted: **an unknown `kid` makes the gateway fetch the JWKS**, anonymously; bounded by the adapter's one-fetch-per-10 s throttle (failures still counted by the IP limiter).
+
 Link and feed decisions (2026-12-25; flows in OPERATIONS.md):
 
-- A link or the variables, never both. The gateway makes the resource key and stores it sealed only.
+- A link or the variables, never both (beside a standing link the variables stop the start). The gateway makes the resource key and stores it sealed only.
 - **The kill switch is `not_before`, not a copy of the registry's rules**: the gateway asks for a new token and the STS judges it; a threshold refusal is worded as expiry so clients renew.
 - Agent state is a table by agent UUID, not columns of the account: an event about an unseen agent counts. Unlinking disables no account, so relinking needs no manual re-enable.
 - **Fail closed where revocations could be missed**: refused resource, unreadable key, a row the variables did not store. An unreachable feed keeps the last state.
 - A refused or missing cursor is a **resync** (head, link threshold floor(now)+2): missed polls cannot be told from a new link. Link, unlink and reset raise the threshold too, as does an event without a usable `not_before`.
-- Link attempts and feed writes compare-and-set the **generation** (a sequence, never reused). `retired` is terminal. Thresholds are capped at now+5 min; the sweep forgets `active` agents 121 min past theirs.
-
-- **What is trusted** is read per request as `app.EcosystemSnapshot` (cached 2 s per replica): the link row, or the `CALL_TOKEN_*` variables with the state and threshold of their row. A failed read keeps the last snapshot; with none, 503, or the `sk_` path when nothing says call tokens are configured. The variables beside a standing link stop the start.
-- A call token is then judged against the link and the feed (`domain.JudgeEcosystemToken`), before any account is made: a suspended or retired agent or a link that is not linked is the generic refusal, a token older than a threshold is answered as an expired one. Neither is counted by the IP limiter.
-- **The feed** is read by the leader every 5 s (`app.PollEcosystemFeed`, at most 10 pages a run). A refused resource is lifted only after a poll that reached the end of the backlog. Records of the feed carry counts and fixed reasons, never an event's values.
-- **What the IP limiter counts**: failures before or at the claim rules (a value that does not verify, an `iss` or `aud` mismatch from a misconfiguration included, claims outside the rules, and any value while call tokens are off). Outage, expiry and account refusals are not counted. They are not the presenter's guesswork, and counting them would lock out a legitimate agent's address. The account refusal is the generic invalid token, so it does not tell which accounts exist.
-- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`): the access log traces the agent, and a `requestState` envelope bound to it survives a renewal. An agent without `cnf` has only the `jti`, which changes with every token: a `requestState` is refused as soon as the agent retries with a new token, even one renewed before the old expired (accepted: the agent calls again).
-- The audit `via` is `token` on purpose: a new value would need a migration.
-- The key set is our own, not go-oidc's `RemoteKeySet`, which fetches on every bad signature. Every fetch waits its turn. An unknown `kid` while the throttle is closed is **unavailable (503), not invalid**: nothing was learnt about the token, and a key rotation must not get agents counted.
-- A cached set has a maximum age, so a removed key stops verifying, and a hard staleness limit while fetches fail, so an outage does not keep a revoked key alive. An explicit empty `keys` array revokes every key; a document that is not a JWKS replaces nothing.
-- Controller ruling (2026-12-24, not an owner decision): a SCIM write is refused only when it introduces an `ar:` name, and the directory path drops such names instead of failing: a legacy one must never block a revocation.
-- **Revocation in the registry is seen through the feed**, within 30 s (5 s poll, 2 s cache, up to 25 s more on a leader change). Accepted: with the variables and no resource key there is no feed, and an issued token works until it expires. Disabling the account is the immediate stop.
-- Accepted: **an unknown `kid` makes the gateway fetch the JWKS**, anonymously; bounded by the adapter's one-fetch-per-10 s throttle (failures still counted by the IP limiter).
+- Link attempts and feed writes compare-and-set the **generation** (a sequence, never reused). `retired` is terminal. Thresholds are capped against the future; the sweep forgets `active` agents 121 min past theirs.
 
 ## Groups and access
 
