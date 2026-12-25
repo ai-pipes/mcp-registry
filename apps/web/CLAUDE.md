@@ -11,6 +11,12 @@ React 19 SPA on Vite+, served by the Go server. UI kit: **shadcn/ui on Base UI; 
 - **Adding a page:** the component in `src/<section>/XxxPage.tsx`, texts, data through `api` and TanStack Query, the route in `src/app/routes.tsx`, the menu item in `src/app/Layout.tsx`, a test with `renderWithApp` and msw (an unhandled request fails it), and the page in `e2e/csp.spec.ts`.
 - Admin pages sit under `RequireAdmin`, and a member's page never calls an admin route.
 
+## Screenshots
+
+- `pnpm visual` compares `visual/` (its own Vite entry, never in a product build) with `e2e/visual/__screenshots__` in a pinned browser image; `pnpm visual:update` rewrites the pictures. A changed picture is reviewed like code: never update one to get green, never raise `maxDiffPixels` or add retries.
+- A page is added in `visual/main.tsx` under its real path, without `Layout`. Any request the spec does not stub fails it.
+- `global.css` limits Tailwind to `src`, so classes used only in `visual/` or `test/` never reach the product; `visual/visual.css` adds its own.
+
 ## CSP
 
 - No `<style>` elements, inline scripts or `eval`. Hence: `CSPProvider disableStyleElements` with Base UI's rules kept in `global.css`; zod runs jitless (`src/zod-config.ts`, imported first in `main.tsx`); no `sonner`; CodeMirror only inside an open shadow root, where it uses adopted stylesheets.

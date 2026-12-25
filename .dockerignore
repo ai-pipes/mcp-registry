@@ -6,6 +6,8 @@
 .github
 .claude
 .superpowers
+apps/web/visual
+e2e
 docs
 .env
 .env.*

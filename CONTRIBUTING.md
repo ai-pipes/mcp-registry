@@ -22,6 +22,7 @@ HELM_SMOKE_IMAGE=mcp-registry:compat bash scripts/helm-smoke.sh  # the chart in 
 bash scripts/helm-cluster-smoke.sh  # its cluster mode under load, about 15 minutes; builds its own images
 bash scripts/helm-failover-smoke.sh # failovers of the database under load; needs about 8 GB of memory and of disk for Docker
 bash scripts/e2e-image.sh         # Playwright (e2e/csp.spec.ts) against the built image (pnpm exec playwright install chromium)
+pnpm visual                       # screenshots of the UI kit and single pages in a pinned browser image (CI: visual.yml); pnpm visual:update rewrites them
 ```
 
 ## How we work

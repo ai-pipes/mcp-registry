@@ -4,7 +4,8 @@
  * diff line classes.
  * Everything is bundled (fonts included): the CSP allows no external origins.
  */
-@import 'tailwindcss';
+/* Classes are looked for in src only: visual/ and test/ must not add rules to the product. */
+@import 'tailwindcss' source('..');
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/inter';

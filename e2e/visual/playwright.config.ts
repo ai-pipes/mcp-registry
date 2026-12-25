@@ -1,0 +1,26 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// Screenshot checks of apps/web/visual. scripts/visual.sh (`pnpm visual`) builds and serves that
+// entry and starts the browser in a pinned container; the config cannot run on its own.
+export default defineConfig({
+  testDir: '.',
+  testMatch: '*.spec.ts',
+  outputDir: '../../node_modules/.cache/playwright/visual-results',
+  // No platform in the name: every machine compares with the same picture.
+  snapshotPathTemplate: '{testDir}/__screenshots__/{arg}{ext}',
+  // A missing baseline fails; only `pnpm visual:update` writes one.
+  updateSnapshots: 'none',
+  forbidOnly: !!process.env['CI'],
+  retries: 0,
+  reporter: 'list',
+  expect: {
+    toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixels: 0 },
+  },
+  use: {
+    ...devices['Desktop Chrome'],
+    baseURL: 'http://127.0.0.1:4174',
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    connectOptions: { wsEndpoint: 'ws://127.0.0.1:4175/', exposeNetwork: '<loopback>' },
+  },
+});

@@ -11,7 +11,8 @@ export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
   // The browser flows (flows/) need the Go orchestrator (`make e2e-flows`) and have their own config.
-  testIgnore: ['flows/**'],
+  // The screenshot checks (visual/) need the pinned browser image (`pnpm visual`), likewise.
+  testIgnore: ['flows/**', 'visual/**'],
   outputDir: '../node_modules/.cache/playwright/test-results',
   fullyParallel: false,
   forbidOnly: !!process.env['CI'],

@@ -9,6 +9,14 @@
       "@edition": ["./src/edition/core.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx", "vite.config.ts"],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "test/**/*.ts",
+    "test/**/*.tsx",
+    "visual/**/*.ts",
+    "visual/**/*.tsx",
+    "vite.config.ts"
+  ],
   "exclude": ["test/architecture/fixtures"]
 }

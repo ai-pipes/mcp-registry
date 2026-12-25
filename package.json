@@ -10,6 +10,8 @@
     "dev:web": "pnpm --filter @mcp/web dev",
     "test": "vp test run --project arch --project web",
     "test:e2e": "bash scripts/e2e-image.sh",
+    "visual": "bash scripts/visual.sh",
+    "visual:update": "bash scripts/visual.sh --update-snapshots=changed",
     "arch": "depcruise apps/web/src packages/contracts/src --config .dependency-cruiser.cjs && pnpm no-radix",
     "no-radix": "node scripts/check-no-radix.mjs",
     "knip": "knip",
