@@ -682,8 +682,8 @@ type EcosystemSnapshot struct {
 	// KeyUnreadable is that the link's stored key cannot be opened. Such a link is not usable
 	// (no Verifier): without the key the feed cannot be read, and revocations would go unseen.
 	KeyUnreadable bool
-	// ConfigurationMismatch is that the stored row of the CALL_TOKEN_* variables is of other values
-	// than this process's. Nothing is trusted then (no Verifier, no Resource): the feed that is
+	// ConfigurationMismatch is that the CALL_TOKEN_* variables are set and the stored row is not the
+	// one they store: a link made with a link string, or other values of the variables. Nothing is trusted then (no Verifier, no Resource): the feed that is
 	// read is not that of what this process would accept.
 	ConfigurationMismatch bool
 }

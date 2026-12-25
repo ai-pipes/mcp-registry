@@ -176,25 +176,24 @@ func TestTrustFromEnv(t *testing.T) {
 			}
 		})
 	}
-	// At start this is an error; a replica that runs while another one links refuses everything.
-	t.Run("a standing link beside the variables refuses everything", func(t *testing.T) {
+	// At start a standing link is an error and an unlinked one is replaced (SyncEnv). A replica that
+	// runs while another process links, or unlinks again, reads no feed: it refuses everything.
+	t.Run("a link row in any state beside the variables refuses everything", func(t *testing.T) {
 		env := envTrust()
 		env.Key = infra.NewResourceKey(rcEdKey(t))
-		for _, state := range []domain.LinkState{domain.LinkLinking, domain.LinkLinked, domain.LinkRefused} {
+		for _, state := range []domain.LinkState{domain.LinkLinking, domain.LinkLinked, domain.LinkRefused, domain.LinkUnlinked} {
 			f := newTrust(env)
 			f.links.row = linkRow(t, state, 7)
-			s := f.current(t)
-			if !s.Configured || s.Verifier != nil || s.Link.State == domain.LinkLinked || s.Resource != nil {
-				t.Fatalf("%s: snapshot = %+v", state, s)
+			for range 2 {
+				s := f.current(t)
+				if !s.Configured || !s.ConfigurationMismatch || s.Verifier != nil || s.Resource != nil || s.Link.State != domain.LinkUnlinked {
+					t.Fatalf("%s: snapshot = %+v", state, s)
+				}
+				f.clock.Advance(infra.EcosystemTrustTTL)
 			}
-		}
-	})
-	t.Run("an unlinked row leaves the variables in force, its threshold kept", func(t *testing.T) {
-		f := newTrust(envTrust())
-		f.links.row = linkRow(t, domain.LinkUnlinked, 7)
-		s := f.current(t)
-		if s.Verifier == nil || s.Link != (domain.LinkView{State: domain.LinkLinked, NotBefore: trustThreshold}) {
-			t.Fatalf("snapshot = %+v", s)
+			if n := strings.Count(f.log.String(), "level=ERROR"); n != 1 {
+				t.Fatalf("%s: %d errors", state, n)
+			}
 		}
 	})
 }

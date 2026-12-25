@@ -97,7 +97,7 @@ type EcosystemTrust struct {
 	generation   int64
 	// keyUnreadable is that the current episode of a key that cannot be opened has been logged.
 	keyUnreadable bool
-	// mismatch is that the current episode of a row of other variables has been logged.
+	// mismatch is that the current episode of a row the variables did not store has been logged.
 	mismatch bool
 }
 
@@ -183,29 +183,25 @@ func (t *EcosystemTrust) refresh(ctx context.Context) {
 }
 
 // fromEnv is the snapshot of the variables. row is the stored link: the variables' own row gives
-// the state and the threshold the feed left, an unlinked link its threshold only. Any other link
-// beside the variables refuses every token: the start refuses that pair, and a replica that still
-// runs with the variables must not trust a registry whose revocations are no longer read. The same
-// holds for a row of the variables stored with other values (another replica's configuration).
+// the state and the threshold the feed left; without a row (nothing stored yet) the link stands.
+// Any other row refuses every token: a link made with a link string in any state, or a row of the
+// variables with other values (another replica's configuration). The feed of what this process
+// would accept is then not read, so revocations would go unseen. A start repairs it (SyncEnv) or,
+// beside a standing link, refuses to run.
 func (t *EcosystemTrust) fromEnv(ctx context.Context, row *app.EcosystemLink) app.EcosystemSnapshot {
 	env := t.cfg.Env
 	s := app.EcosystemSnapshot{Configured: true, ResourceName: env.ResourceName, Link: domain.LinkView{State: domain.LinkLinked}}
 	if row != nil {
 		s.Link.NotBefore = row.NotBefore
-		switch {
-		case row.Source == app.EcosystemSourceEnv && !env.stored(*row):
+		if row.Source != app.EcosystemSourceEnv || !env.stored(*row) {
 			s.Link.State, s.ConfigurationMismatch = domain.LinkUnlinked, true
 			if !t.mismatch {
 				t.mismatch = true
-				t.cfg.Logger.ErrorContext(ctx, "ecosystem link is stored for another CALL_TOKEN_* configuration: call tokens are refused")
+				t.cfg.Logger.ErrorContext(ctx, "the stored ecosystem link is not of this CALL_TOKEN_* configuration: call tokens are refused")
 			}
 			return s
-		case row.Source == app.EcosystemSourceEnv:
-			s.Link.State = row.State
-		case row.State != domain.LinkUnlinked:
-			s.Link.State = domain.LinkUnlinked
-			return s
 		}
+		s.Link.State = row.State
 	}
 	if s.Link.State == domain.LinkLinked {
 		if t.envVerifier == nil {
