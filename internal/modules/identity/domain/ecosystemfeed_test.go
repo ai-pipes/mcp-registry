@@ -55,6 +55,16 @@ func TestPlanFeedChanges(t *testing.T) {
 			domain.FeedChanges{Agents: []domain.AgentChange{change(feedAgentA, domain.AgentRetired, 100)}},
 		},
 		{
+			"retired then resumed or suspended in one page stays retired",
+			[]domain.FeedEvent{ev("agent.retired", feedAgentA, 100), ev("agent.resumed", feedAgentA, 0), ev("agent.suspended", feedAgentA, 200)},
+			domain.FeedChanges{Agents: []domain.AgentChange{change(feedAgentA, domain.AgentRetired, 200)}},
+		},
+		{
+			"retired then resumed",
+			[]domain.FeedEvent{ev("agent.retired", feedAgentA, 100), ev("agent.resumed", feedAgentA, 0)},
+			domain.FeedChanges{Agents: []domain.AgentChange{change(feedAgentA, domain.AgentRetired, 100)}},
+		},
+		{
 			"access changed keeps the state",
 			[]domain.FeedEvent{ev("agent.access_changed", feedAgentA, 200)},
 			domain.FeedChanges{Agents: []domain.AgentChange{change(feedAgentA, "", 200)}},

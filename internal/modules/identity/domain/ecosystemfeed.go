@@ -74,8 +74,8 @@ const (
 	feedResourceAccessChanged = "resource.access_changed"
 )
 
-// PlanFeedChanges folds a page of events, in the feed's order: the last state of an agent and the
-// largest threshold win. An event of an unknown type is ignored; one of a known type with an agent
+// PlanFeedChanges folds a page of events, in the feed's order: the last state of an agent wins,
+// except that retired is final, and so does its largest threshold. An event of an unknown type is ignored; one of a known type with an agent
 // id that is not a canonical UUID, or without the threshold its type carries, is skipped and counted.
 func PlanFeedChanges(events []FeedEvent, now time.Time) FeedChanges {
 	var out FeedChanges
@@ -114,7 +114,8 @@ func PlanFeedChanges(events []FeedEvent, now time.Time) FeedChanges {
 			index[e.AgentID] = i
 			out.Agents = append(out.Agents, AgentChange{AgentID: e.AgentID})
 		}
-		if state != "" {
+		// Retired is forever: nothing later in the page brings the agent back.
+		if state != "" && out.Agents[i].State != AgentRetired {
 			out.Agents[i].State = state
 		}
 		out.Agents[i].NotBefore = later(out.Agents[i].NotBefore, notBefore)
