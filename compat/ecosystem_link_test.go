@@ -191,6 +191,16 @@ func TestEcosystemLink(t *testing.T) {
 		}
 		// The first poll takes the head of the feed and refuses the tokens issued before it.
 		harness.EventuallyWithin(t, "the first poll of the feed", elWait, func() bool { return status(t).Feed.LastSuccessAt != "" })
+		// The CLI shows the same link.
+		cli := cliOK(t, s, "", "ecosystem", "status")
+		var shown elStatus
+		if err := json.Unmarshal([]byte(cli.Stdout), &shown); err != nil {
+			t.Fatalf("ecosystem status: %v: %v", err, cli)
+		}
+		if want := status(t); shown.Source != want.Source || shown.State != want.State || shown.Issuer != want.Issuer ||
+			shown.ResourceID != want.ResourceID || shown.ResourceName != want.ResourceName || shown.Feed.LastSuccessAt == "" {
+			t.Fatalf("ecosystem status: %v, GET /api/ecosystem: %+v", cli, want)
+		}
 	})
 	if !linked {
 		t.FailNow()

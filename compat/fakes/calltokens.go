@@ -244,8 +244,8 @@ func (i *CallTokenIssuer) putSections(w http.ResponseWriter, r *http.Request) {
 	defer i.mu.Unlock()
 	clientID, known := i.tokens[bearer]
 	switch {
-	case !known:
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+	case !known: // also a refused and an unlinked resource, whose tokens are dropped (S4)
+		writeProblem(w, http.StatusUnauthorized, "invalid-resource-token")
 	case i.failing:
 		i.failures++
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
