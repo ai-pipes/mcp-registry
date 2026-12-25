@@ -142,6 +142,13 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 			})
 		},
 	})
+	// A link made with a link string (the ecosystem command and /api/ecosystem); refused beside
+	// the variables.
+	deps.Links, deps.Box, deps.EnvTrust = pg.EcosystemLinks, rt.Box, env != nil
+	deps.NewResourceKey = idinfra.GenerateResourceKey
+	deps.Registry = idinfra.NewRegistryClient(idinfra.RegistryClientConfig{
+		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
+	})
 	deps.Sections = idinfra.NewResourcePublisher(idinfra.ResourcePublisherConfig{
 		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
 	})

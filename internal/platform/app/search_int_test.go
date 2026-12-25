@@ -451,7 +451,7 @@ func TestShutdownWithAnIndexingRunInFlightKeepsTheVectorsAndClosesTheEmbedderLas
 		id := newIdentityWiring(rt)
 		cat := newCatalogWiring(rt, id)
 		w := searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderHandle{Embedder: probe, close: probe.close}, cat.service, newArtifactsWiring(rt, id).service)
-		return []Module{id.module(), platformModule(rt, id), cat.module(), w.module(), eventsDiscarded(identity.EventTypes())}
+		return []Module{id.module(), platformModule(rt, id), cat.module(), w.module(), eventsDiscarded([]string{identity.EventUserDisabled})}
 	}
 	rs := startRealWith(t, url, newKey(t), catalogConfig, build)
 	admin := person{rs, rs.person("alice", idapp.RoleAdmin)}

@@ -90,6 +90,12 @@ type fakeTrust struct {
 
 func (t *fakeTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return t.Snap, t.Err }
 
+func (*fakeTrust) Invalidate() {}
+
+func (*fakeTrust) CredentialsOf(app.EcosystemLink) (app.ResourceCredentials, bool) {
+	return app.ResourceCredentials{}, false
+}
+
 // fakeAgents is what the feed has said, by agent id.
 type fakeAgents struct {
 	byID map[string]*domain.EcosystemAgent

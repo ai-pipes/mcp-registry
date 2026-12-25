@@ -31,6 +31,11 @@ const (
 	// CodeDirectoryManaged refuses an admin's edit of what the identity provider owns for a person
 	// it manages through SCIM (ErrDirectoryManaged).
 	CodeDirectoryManaged = "directory_managed"
+	// The refusals of the link to an agents registry.
+	CodeAlreadyLinked           = "already_linked"
+	CodeConfiguredByEnvironment = "configured_by_environment"
+	CodeLinkCodeRefused         = "link_code_refused"
+	CodeRegistryUnreachable     = "registry_unreachable"
 
 	// OAuth error codes of RFC 6749 / 7591 / 8707, spelled as the RFCs do.
 	CodeInvalidRedirectURI      = "invalid_redirect_uri"

@@ -155,6 +155,18 @@ func (s *Service) CookieSecure() bool { return s.o.CookieSecure }
 // payload {userId, by, at} (at in RFC 3339 with nanoseconds, UTC).
 const EventUserDisabled = domain.EventUserDisabled
 
+// EventEcosystemLinked is the outbox event written in the transaction that links the gateway to an
+// agents registry; payload {resourceId}.
+const EventEcosystemLinked = domain.EventEcosystemLinked
+
+// ForgetTrust makes the next judgement read the link to the agents registry again, for a
+// subscriber that learnt of a change another process made.
+func (s *Service) ForgetTrust() {
+	if s.d.Trust != nil {
+		s.d.Trust.Invalidate()
+	}
+}
+
 // EventTypes lists every outbox event type identity emits (domain.EventTypes). The composition
 // puts it in the module's Emits, so the worker refuses to start without a handler for each.
 func EventTypes() []string { return domain.EventTypes() }

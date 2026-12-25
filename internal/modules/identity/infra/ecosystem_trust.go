@@ -121,6 +121,28 @@ func (t *EcosystemTrust) Current(ctx context.Context) (app.EcosystemSnapshot, er
 	return *t.cached, nil
 }
 
+// Invalidate implements app.EcosystemTrust.
+func (t *EcosystemTrust) Invalidate() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.read = time.Time{}
+}
+
+// CredentialsOf implements app.EcosystemTrust.
+func (t *EcosystemTrust) CredentialsOf(l app.EcosystemLink) (app.ResourceCredentials, bool) {
+	key, ok := t.openKey(l.KeySealed)
+	if !ok {
+		return app.ResourceCredentials{}, false
+	}
+	return credentialsOf(l, key), true
+}
+
+func credentialsOf(l app.EcosystemLink, key crypto.Signer) app.ResourceCredentials {
+	return app.ResourceCredentials{
+		ID: l.ResourceID, Name: l.ResourceName, Issuer: l.Issuer, Endpoints: l.Endpoints, Key: NewResourceKey(key),
+	}
+}
+
 func (t *EcosystemTrust) refresh(ctx context.Context) {
 	// The read serves every request: the one that started it may be cancelled.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), trustReadTimeout)
@@ -204,9 +226,8 @@ func (t *EcosystemTrust) fromLink(ctx context.Context, row *app.EcosystemLink) a
 		}
 		s.Verifier = t.linkVerifier
 	}
-	s.Resource = &app.ResourceCredentials{
-		ID: row.ResourceID, Name: row.ResourceName, Issuer: row.Issuer, Endpoints: row.Endpoints, Key: NewResourceKey(key),
-	}
+	c := credentialsOf(*row, key)
+	s.Resource = &c
 	return s
 }
 

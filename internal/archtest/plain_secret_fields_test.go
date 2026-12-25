@@ -20,6 +20,8 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"it is validated, never kept or printed",
 	"modules/identity/http.linkLoginRequest.Code": "the wire DTO the sign-in code body is decoded into; wrapped into a kernel.Secret " +
 		"as soon as it is validated, never kept or printed",
+	"modules/identity/http.linkEcosystemRequest.Link": "the wire DTO the link string body is decoded into; wrapped into a " +
+		"kernel.Secret as soon as it is checked, never kept or printed",
 	"modules/identity/http.createTokenResponse.Token": "the wire DTO of the one response that shows a created token, filled by an " +
 		"explicit Reveal and written at once",
 	"modules/identity/http.tokenResponseBody.AccessToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +

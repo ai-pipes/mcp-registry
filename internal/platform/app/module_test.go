@@ -312,7 +312,7 @@ func TestArtifactsServesItsAPIWithTokenAndUploadPrefixes(t *testing.T) {
 // Identity emits identity.user_disabled; connections (module 4) handles it and only it.
 func TestIdentityEmitsUserDisabledAndConnectionsHandlesIt(t *testing.T) {
 	got := modules(bareRuntime(t))
-	if !slices.Equal(got[0].Emits, []string{"identity.user_disabled"}) {
+	if !slices.Equal(got[0].Emits, []string{"identity.user_disabled", "identity.ecosystem_linked"}) {
 		t.Fatalf("identity Emits = %v", got[0].Emits)
 	}
 	if h := got[4].Handlers; len(h) != 1 || h["identity.user_disabled"] == nil {

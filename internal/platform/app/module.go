@@ -65,7 +65,9 @@ type CLICommand struct {
 	Name  string
 	Usage string
 	Guard KeyGuard
-	Run   func(ctx context.Context, io CLIIO, args []string) error
+	// GuardFor, when set, takes the place of Guard for the command's arguments.
+	GuardFor func(args []string) KeyGuard
+	Run      func(ctx context.Context, io CLIIO, args []string) error
 }
 
 // Module is what a module's wiring hands the composition: everything the server and the CLI need

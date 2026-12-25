@@ -190,7 +190,7 @@ func TestConsume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (app.LinkedResource{ResourceID: "r1", Name: "mcp", Audience: "urn:uuid:r1", Issuer: rcIssuer}) {
+	if got != (app.LinkedResource{ResourceID: "r1", Name: "mcp", Audience: "urn:uuid:r1", Issuer: rcIssuer, CredentialThumbprint: "x"}) {
 		t.Fatalf("linked = %+v", got)
 	}
 	sent := reg.requests(routeLink)
@@ -214,6 +214,7 @@ func TestConsume(t *testing.T) {
 		{"redirect", "redirect", app.ErrRegistryUnreachable, reply{307, ""}},
 		{"200", "status_other", app.ErrRegistryUnreachable, reply{200, `{}`}},
 		{"no resource", "malformed_answer", app.ErrRegistryUnreachable, reply{201, `{}`}},
+		{"long thumbprint", "malformed_answer", app.ErrRegistryUnreachable, reply{201, `{"resource_id":"r1","name":"m","audience":"a","issuer":"i","credential_thumbprint":"` + strings.Repeat("a", 129) + `"}`}},
 		{"long name", "malformed_answer", app.ErrRegistryUnreachable, reply{201, `{"resource_id":"r1","name":"` + strings.Repeat("a", 129) + `","audience":"a","issuer":"i"}`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

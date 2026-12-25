@@ -331,13 +331,17 @@ func (c *RegistryClient) Consume(ctx context.Context, e domain.RegistryEndpoints
 		Name       string `json:"name"`
 		Audience   string `json:"audience"`
 		Issuer     string `json:"issuer"`
+		Thumbprint string `json:"credential_thumbprint"`
 	}
 	bounded := func(s string, limit int) bool { return s != "" && len(s) <= limit }
 	if json.Unmarshal(a.body, &doc) != nil || !bounded(doc.ResourceID, feedFieldMax) || !bounded(doc.Name, feedFieldMax) ||
-		!bounded(doc.Audience, 2*feedFieldMax) || !bounded(doc.Issuer, 2048) {
+		!bounded(doc.Audience, 2*feedFieldMax) || !bounded(doc.Issuer, 2048) || len(doc.Thumbprint) > feedFieldMax {
 		return app.LinkedResource{}, c.failed(ctx, msg, app.ErrRegistryUnreachable, reasonMalformed)
 	}
-	return app.LinkedResource{ResourceID: doc.ResourceID, Name: doc.Name, Audience: doc.Audience, Issuer: doc.Issuer}, nil
+	return app.LinkedResource{
+		ResourceID: doc.ResourceID, Name: doc.Name, Audience: doc.Audience, Issuer: doc.Issuer,
+		CredentialThumbprint: doc.Thumbprint,
+	}, nil
 }
 
 // problem is whether the answer is an RFC 9457 problem of one of the codes.

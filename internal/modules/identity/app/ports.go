@@ -689,6 +689,19 @@ type EcosystemSnapshot struct {
 // configured.
 type EcosystemTrust interface {
 	Current(ctx context.Context) (EcosystemSnapshot, error)
+	// Invalidate makes the next Current read the link again: this process has just changed it.
+	Invalidate()
+	// CredentialsOf are the credentials of the stored link l, whether or not it is what the gateway
+	// trusts now; false when it has no key that can be opened.
+	CredentialsOf(l EcosystemLink) (ResourceCredentials, bool)
+}
+
+// NewResourceKey is a freshly made resource key: the private half as PKCS#8 PEM, to be sealed and
+// wiped, and the public half as a JWK with its RFC 7638 thumbprint.
+type NewResourceKey struct {
+	PEM        []byte
+	PublicJWK  []byte
+	Thumbprint string
 }
 
 // Deps is everything the identity use cases need.
@@ -713,6 +726,16 @@ type Deps struct {
 	// Sections publishes this gateway's sections to the agents registry, with the key of Trust's
 	// snapshot; nil: publishing is off.
 	Sections SectionPublisher
+	// Links stores the link to the agents registry; needed by the link use cases.
+	Links EcosystemLinkRepository
+	// Registry talks to the agents registry that a link string names.
+	Registry Registry
+	// Box seals the key of a link.
+	Box kernel.SecretBox
+	// NewResourceKey makes the key of a new link.
+	NewResourceKey func() (NewResourceKey, error)
+	// EnvTrust is whether the CALL_TOKEN_* variables are set: a link cannot be made beside them.
+	EnvTrust bool
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
@@ -870,7 +893,12 @@ type ResourceCredentials struct {
 }
 
 // LinkedResource is the registry's answer to an exchanged link code.
-type LinkedResource struct{ ResourceID, Name, Audience, Issuer string }
+type LinkedResource struct {
+	ResourceID, Name, Audience, Issuer string
+	// CredentialThumbprint is the registry's RFC 7638 thumbprint of the key it stored; "" when it
+	// does not say.
+	CredentialThumbprint string
+}
 
 // FeedPage is one answer of the events feed: continue from Cursor, at once when More.
 type FeedPage struct {

@@ -29,7 +29,7 @@ func UnstorableTextError(err error) bool {
 // (v1.0.1:apps/server/src/platform/http/errors.ts), the artifacts module's codes (the skills
 // registry's table: conflicts 409, a rejected upload 422), plus internal -> 500 and
 // call_token_issuer_unavailable -> 503. Any other invalid_*
-// is 422, everything else 400.
+// is 422, everything else 400. The link to an agents registry adds two conflicts and two 502.
 func StatusFor(code string) int {
 	switch code {
 	case "not_found":
@@ -43,11 +43,12 @@ func StatusFor(code string) int {
 	case "rate_limited":
 		return http.StatusTooManyRequests
 	case "server_exists", "server_conflict", "service_account_exists", "group_exists", "directory_managed",
-		"exists", "version_conflict", "archived", "not_imported", "no_pending":
+		"exists", "version_conflict", "archived", "not_imported", "no_pending",
+		"already_linked", "configured_by_environment":
 		return http.StatusConflict
 	case "missing_entry_file", "name_mismatch", "duplicate_path", "unknown_kind", "content_refused":
 		return http.StatusUnprocessableEntity
-	case "sync_failed":
+	case "sync_failed", "link_code_refused", "registry_unreachable":
 		return http.StatusBadGateway
 	case "call_token_issuer_unavailable":
 		return http.StatusServiceUnavailable

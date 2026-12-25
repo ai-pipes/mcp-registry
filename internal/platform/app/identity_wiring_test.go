@@ -58,12 +58,13 @@ func (memPending) Consume(_ context.Context, state string) (*idapp.PendingLogin,
 // memEcosystemLinks holds no link; SyncEnv remembers what it was given and answers conflict and err.
 type memEcosystemLinks struct {
 	idapp.EcosystemLinkRepository
+	row      *idapp.EcosystemLink
 	synced   []idapp.EcosystemLink
 	conflict bool
 	err      error
 }
 
-func (*memEcosystemLinks) Get(context.Context) (*idapp.EcosystemLink, error) { return nil, nil }
+func (l *memEcosystemLinks) Get(context.Context) (*idapp.EcosystemLink, error) { return l.row, nil }
 
 func (l *memEcosystemLinks) SyncEnv(_ context.Context, link idapp.EcosystemLink) (bool, error) {
 	l.synced = append(l.synced, link)

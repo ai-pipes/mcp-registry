@@ -382,3 +382,55 @@ func TestTrustReadErrorConfigured(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustInvalidate(t *testing.T) {
+	f := newTrust(nil)
+	if f.current(t).Configured {
+		t.Fatal("configured without a row")
+	}
+	f.links.row = linkRow(t, domain.LinkLinked, 1)
+	f.trust.Invalidate()
+	if !f.current(t).Configured || f.links.reads != 2 {
+		t.Fatalf("the new link is not read: %d reads", f.links.reads)
+	}
+}
+
+func TestTrustCredentialsOf(t *testing.T) {
+	f := newTrust(envTrust())
+	row := linkRow(t, domain.LinkLinked, 1)
+	c, ok := f.trust.CredentialsOf(*row)
+	if !ok || c.ID != trustResource || c.Name != "gw" || c.Issuer != row.Issuer || c.Endpoints != row.Endpoints || c.Key == nil {
+		t.Fatalf("%+v %t", c, ok)
+	}
+	row.KeySealed = kernel.NewSecretBytes([]byte("other"))
+	if _, ok := f.trust.CredentialsOf(*row); ok {
+		t.Fatal("credentials without a key that opens")
+	}
+}
+
+func TestGenerateResourceKey(t *testing.T) {
+	k, err := infra.GenerateResourceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(k.PEM)
+	if block == nil {
+		t.Fatal("no PEM")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal("not PKCS#8")
+	}
+	priv, ok := parsed.(ed25519.PrivateKey)
+	if !ok {
+		t.Fatalf("%T", parsed)
+	}
+	jwk, thumbprint, err := infra.PublicJWK(priv)
+	if err != nil || !bytes.Equal(jwk, k.PublicJWK) || thumbprint != k.Thumbprint {
+		t.Fatalf("public half: %s %s, %v", k.PublicJWK, k.Thumbprint, err)
+	}
+	other, err := infra.GenerateResourceKey()
+	if err != nil || other.Thumbprint == k.Thumbprint {
+		t.Fatal("the same key twice", err)
+	}
+}

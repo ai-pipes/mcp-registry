@@ -526,3 +526,29 @@ func (e *keysEnv) noKeyMaterial(r cliRun, extraSealed ...[]byte) {
 		}
 	}
 }
+
+func TestRotateSecretsKeyReSealsTheEcosystemLinksKey(t *testing.T) {
+	e := newKeysEnv(t)
+	const plain = "the-resource-key"
+	e.sql(`insert into identity.ecosystem_link (source, state, issuer, registry_url, endpoints, key_sealed)
+	  values ('link', 'linked', 'https://reg.example', 'https://reg.example', '{}', $1)`, e.seal(e.oldBox, plain))
+	const key = `select key_sealed from identity.ecosystem_link`
+	first := "server secrets: 0 re-sealed, 0 already under the new key\nconnections: 0 re-sealed, 0 already under the new key\n"
+	r := e.run(e.rotate, "rotate-secrets-key")
+	if r.code != 0 || r.stdout != first+"ecosystem link: resealed\nkey check: none stored\n" || r.stderr != "" {
+		t.Fatalf("%+v", r)
+	}
+	if p, ok := e.opens(e.nextBox, e.bytes(key)); !ok || p != plain {
+		t.Fatal("the new key does not open it")
+	}
+	sameJSON(t, e.audits("secrets.rotate")[0], `{"via":"cli","servers":{"resealed":0,"current":0,"failed":0},"connections":{"resealed":0,"current":0,"failed":0},"ecosystemLink":"resealed","keyCheck":"absent"}`)
+	r = e.run(e.rotate, "rotate-secrets-key")
+	if r.code != 0 || r.stdout != first+"ecosystem link: already under the new key\nkey check: none stored\n" {
+		t.Fatalf("second run: %+v", r)
+	}
+	e.sql(`update identity.ecosystem_link set key_sealed = 'garbage'`)
+	r = e.run(e.rotate, "rotate-secrets-key")
+	if r.code != 1 || !strings.Contains(r.stderr, msgNeitherKeyOpen+"\n  ecosystem link") {
+		t.Fatalf("unreadable: %+v", r)
+	}
+}

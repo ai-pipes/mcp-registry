@@ -119,9 +119,9 @@ func (e catalogEcosystem) PublishSections(ctx context.Context, sections []catalo
 }
 
 // module is what the catalog adds to the server: its routes with identity's guards, the jobs and
-// the handler of ecosystem_changed, which publishes the list of the open servers (a failure is
-// retried by the outbox and later made good by the job). Its events tools_changed, tools_removed
-// and server_changed go to platform.outbox in the aggregate's transaction; the search module's
+// the handlers of ecosystem_changed and identity.ecosystem_linked, which publish the list of the
+// open servers (a failure is retried by the outbox and later made good by the job). Its events
+// tools_changed, tools_removed and server_changed go to platform.outbox in the aggregate's transaction; the search module's
 // handlers (registered in search.go) deliver those, and the outbox worker starts because the
 // handler table is not empty.
 func (w catalogWiring) module() Module {
@@ -133,6 +133,12 @@ func (w catalogWiring) module() Module {
 		Emits:    catalog.EventTypes(),
 		Handlers: map[string]outbox.Handler{
 			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
+				return w.publishSections(ctx)
+			},
+			// A new link: its registry has no sections of this gateway yet. The link may have been
+			// made by the CLI or another replica, so it is read again.
+			identity.EventEcosystemLinked: func(ctx context.Context, _ map[string]any) error {
+				w.id.service.ForgetTrust()
 				return w.publishSections(ctx)
 			},
 		},

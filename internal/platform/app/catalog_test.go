@@ -20,6 +20,9 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	iddomain "github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	idinfra "github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
@@ -386,4 +389,42 @@ func TestEcosystemPublicationIsWiredByTheResourceKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A link made a moment ago is published at once: the handler reads the link again, whatever the
+// replica has cached (the clock of the test never lets the cache age).
+func TestEcosystemLinkedEventPublishesAtOnce(t *testing.T) {
+	registry := httptest.NewServer(http.NotFoundHandler())
+	defer registry.Close()
+	e := newWiringEnv(t)
+	rt := e.c.rt
+	links := &memEcosystemLinks{}
+	pg := idinfra.NewPg(nil, rt.Clock)
+	pg.EcosystemLinks = links
+	id := identityWiringOver(rt, pg, rejectingOIDC{})
+	handle := catalogWiringOver(rt, id, catinfraRepos(memServers{}), noUpstream{}).module().Handlers[identity.EventEcosystemLinked]
+	if handle == nil {
+		t.Fatal("no handler")
+	}
+	ctx := context.Background()
+	if on, err := id.service.PublishesSections(ctx); on || err != nil {
+		t.Fatalf("publishes before the link: %t, %v", on, err)
+	}
+	key, err := idinfra.GenerateResourceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := rt.Box.Seal(string(key.PEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links.row = &idapp.EcosystemLink{
+		Source: idapp.EcosystemSourceLink, State: iddomain.LinkLinked, Generation: 1, Issuer: registry.URL,
+		ResourceID: "0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01", ResourceName: "mcp",
+		Endpoints: iddomain.RegistryEndpoints{Issuer: registry.URL, Token: registry.URL + "/t", Sections: registry.URL + "/s"},
+		KeySealed: kernel.NewSecretBytes(sealed),
+	}
+	if err := handle(ctx, map[string]any{"resourceId": links.row.ResourceID}); err == nil {
+		t.Error("nothing was published to a registry that refuses everything")
+	}
 }

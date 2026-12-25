@@ -51,6 +51,7 @@ func (w identityWiring) commands() []CLICommand {
       groups; prints its sub (svc-<name>), for create-token <sub>. A taken name is an error.
 `, Guard: GuardWarn, Run: w.createServiceAccount},
 		resourcePublicKeyCommand(),
+		w.ecosystemCommand(),
 	}
 }
 

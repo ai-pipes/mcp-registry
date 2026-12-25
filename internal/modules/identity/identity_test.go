@@ -753,6 +753,12 @@ type linkTrust struct {
 
 func (l *linkTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return l.snap, l.err }
 
+func (*linkTrust) Invalidate() {}
+
+func (*linkTrust) CredentialsOf(app.EcosystemLink) (app.ResourceCredentials, bool) {
+	return app.ResourceCredentials{}, false
+}
+
 // noAgents: the feed has said nothing.
 type noAgents struct{ app.EcosystemAgents }
 

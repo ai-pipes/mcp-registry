@@ -1,0 +1,184 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+)
+
+// ecosystemWriteTimeout bounds the writes that follow a call to the registry: they are made even
+// when the caller has gone, or a consumed code and a standing attempt would be left behind.
+const ecosystemWriteTimeout = 10 * time.Second
+
+// The refusals of the link use cases. Each text is all a person is told; the cause goes to the
+// server log as a label.
+var (
+	errAlreadyLinked    = domain.Err(domain.CodeAlreadyLinked, "already linked")
+	errByEnvironment    = domain.Err(domain.CodeConfiguredByEnvironment, "configured by environment")
+	errLinkCodeRefused  = domain.Err(domain.CodeLinkCodeRefused, "the link code was refused")
+	errRegistryNoAnswer = domain.Err(domain.CodeRegistryUnreachable, "the agents registry cannot be reached")
+)
+
+// EcosystemStatus is the link to the agents registry as an administrator sees it; "" is none.
+type EcosystemStatus struct {
+	Source, Issuer, ResourceID, ResourceName string
+	State                                    domain.LinkState
+	// FeedEnabled is whether the gateway can read the registry's events feed now.
+	FeedEnabled       bool
+	FeedLastSuccessAt *time.Time
+	// RemoteFailed is set by UnlinkEcosystem when the registry did not take the unlink.
+	RemoteFailed bool
+}
+
+// LinkEcosystem links the gateway to the agents registry of the link string raw: it reads the
+// registry's discovery document, makes the resource's key, stores the attempt with the key sealed,
+// trades the code for a resource and completes the link with its audit record and event. The code
+// is sent to the registry only, and only once the attempt is stored.
+func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *string) (EcosystemStatus, error) {
+	var none EcosystemStatus
+	if deps.EnvTrust {
+		return none, errByEnvironment
+	}
+	link, derr := domain.ParseLinkString(raw.Reveal())
+	if derr != nil {
+		return none, derr
+	}
+	metadata, err := deps.Registry.Discover(ctx, link.DiscoveryURL)
+	if err != nil {
+		return none, errRegistryNoAnswer // the adapter has logged why
+	}
+	endpoints, derr := domain.EcosystemEndpointsOf(metadata, link.Base)
+	if derr != nil {
+		return none, derr
+	}
+	sealed, key, err := newSealedKey(deps)
+	if err != nil {
+		return none, err
+	}
+	attempt := EcosystemLink{
+		Source: EcosystemSourceLink, Issuer: endpoints.Issuer, RegistryURL: link.Base, Endpoints: endpoints, KeySealed: sealed,
+	}
+	generation, ok, err := deps.Links.BeginLink(ctx, attempt)
+	if err != nil {
+		return none, err
+	}
+	if !ok {
+		return none, errAlreadyLinked
+	}
+	attempt.Generation = generation
+
+	answer, err := deps.Registry.Consume(ctx, endpoints, link.Code, key.PublicJWK)
+	// From here on the writes do not depend on the caller.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
+	defer cancel()
+	abort := func(refusal error) (EcosystemStatus, error) {
+		if err := deps.Links.AbortLink(wctx, generation); err != nil {
+			// A standing attempt is taken over after five minutes.
+			warnEcosystem(deps, "abort_failed")
+		}
+		deps.Trust.Invalidate()
+		return none, refusal
+	}
+	if errors.Is(err, ErrLinkCodeRefused) {
+		return abort(errLinkCodeRefused)
+	}
+	if err != nil {
+		return abort(errRegistryNoAnswer)
+	}
+	if reason := domain.JudgeLinkAnswer(domain.LinkAnswer(answer), endpoints.Issuer, key.Thumbprint); reason != "" {
+		warnEcosystem(deps, reason)
+		return abort(errRegistryNoAnswer)
+	}
+
+	attempt.State = domain.LinkLinked
+	attempt.ResourceID, attempt.ResourceName, attempt.Audience = answer.ResourceID, answer.Name, answer.Audience
+	fact := domain.EcosystemLinkedFact(attempt.Issuer, attempt.ResourceID, attempt.ResourceName)
+	err = deps.Links.CompleteLink(wctx, attempt,
+		[]kernel.AuditEntry{{Action: fact.Action, ActorID: actor, Meta: fact.Meta}},
+		[]kernel.Event{domain.EcosystemLinkedEvent(attempt.ResourceID)})
+	if errors.Is(err, ErrLinkAttemptLost) {
+		return none, errAlreadyLinked // a newer attempt replaced this one
+	}
+	if err != nil {
+		return abort(err)
+	}
+	return GetEcosystemStatus(wctx, deps)
+}
+
+// newSealedKey makes the resource's key and seals its private half, whose plain bytes are wiped.
+func newSealedKey(deps Deps) (kernel.SecretBytes, NewResourceKey, error) {
+	key, err := deps.NewResourceKey()
+	if err != nil {
+		return kernel.SecretBytes{}, NewResourceKey{}, errors.New("ecosystem link: the resource key cannot be made")
+	}
+	defer clear(key.PEM)
+	sealed, err := deps.Box.Seal(string(key.PEM))
+	if err != nil {
+		return kernel.SecretBytes{}, NewResourceKey{}, errors.New("ecosystem link: the resource key cannot be sealed")
+	}
+	key.PEM = nil
+	return kernel.NewSecretBytes(sealed), key, nil
+}
+
+func warnEcosystem(deps Deps, reason string) {
+	if deps.Logger != nil {
+		deps.Logger.Warn("agents registry link failed", "reason", reason)
+	}
+}
+
+// UnlinkEcosystem breaks the link: the registry is told, as far as it answers, and the gateway
+// forgets the link whatever came of that. A link of the CALL_TOKEN_* variables is refused: unset
+// them. A link made with a link string is unlinked also while they are set, or the start they stop
+// could not be repaired. Without a link it does nothing.
+func UnlinkEcosystem(ctx context.Context, deps Deps, actor *string) (EcosystemStatus, error) {
+	var none EcosystemStatus
+	row, err := deps.Links.Get(ctx)
+	if err != nil {
+		return none, err
+	}
+	if row != nil && row.Source == EcosystemSourceEnv || row == nil && deps.EnvTrust {
+		return none, errByEnvironment
+	}
+	if row == nil || row.State == domain.LinkUnlinked {
+		return GetEcosystemStatus(ctx, deps)
+	}
+	told := false
+	if c, ok := deps.Trust.CredentialsOf(*row); ok {
+		told = deps.Registry.UnlinkSelf(ctx, c) == nil // the adapter logs why not
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
+	defer cancel()
+	fact := domain.EcosystemUnlinkedFact(row.Issuer, row.ResourceID, told)
+	if err := deps.Links.Unlink(wctx, []kernel.AuditEntry{{Action: fact.Action, ActorID: actor, Meta: fact.Meta}}); err != nil {
+		return none, err
+	}
+	status, err := GetEcosystemStatus(wctx, deps)
+	status.RemoteFailed = !told
+	return status, err
+}
+
+// GetEcosystemStatus reads the link. The feed is off without a key that can be used: in that case
+// an error record of the trust snapshot says why.
+func GetEcosystemStatus(ctx context.Context, deps Deps) (EcosystemStatus, error) {
+	row, err := deps.Links.Get(ctx)
+	if err != nil {
+		return EcosystemStatus{}, err
+	}
+	// This process may just have changed the link: read it, not the cache.
+	deps.Trust.Invalidate()
+	// A row of the variables, with them unset, is no configuration.
+	if row == nil || row.Source == EcosystemSourceEnv && !deps.EnvTrust {
+		return EcosystemStatus{}, nil
+	}
+	snap, err := deps.Trust.Current(ctx)
+	if err != nil {
+		return EcosystemStatus{}, err
+	}
+	return EcosystemStatus{
+		Source: row.Source, State: row.State, Issuer: row.Issuer, ResourceID: row.ResourceID,
+		ResourceName: row.ResourceName, FeedEnabled: snap.Resource != nil, FeedLastSuccessAt: row.FeedOKAt,
+	}, nil
+}
