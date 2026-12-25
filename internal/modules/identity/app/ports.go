@@ -730,6 +730,11 @@ type Deps struct {
 	Links EcosystemLinkRepository
 	// Registry talks to the agents registry that a link string names.
 	Registry Registry
+	// FeedMetrics counts the polls of the events feed, FeedLogger takes their records and
+	// FeedWatch is what this process remembers between them; each may be nil.
+	FeedMetrics FeedMetrics
+	FeedLogger  FeedLogger
+	FeedWatch   *FeedWatch
 	// Box seals the key of a link.
 	Box kernel.SecretBox
 	// NewResourceKey makes the key of a new link.

@@ -63,6 +63,25 @@ func EcosystemUnlinkedFact(issuer, resourceID string, told bool) AuditFact {
 	}}
 }
 
+// EcosystemLinkRefusedFact is the audit record of a registry that stopped taking the resource.
+func EcosystemLinkRefusedFact(issuer, resourceID string) AuditFact {
+	return ecosystemFact("ecosystem.link_refused", issuer, resourceID)
+}
+
+// EcosystemLinkRestoredFact is the audit record of a refused link that works again.
+func EcosystemLinkRestoredFact(issuer, resourceID string) AuditFact {
+	return ecosystemFact("ecosystem.link_restored", issuer, resourceID)
+}
+
+// EcosystemFeedResyncedFact is the audit record of a feed read again from its head.
+func EcosystemFeedResyncedFact(issuer, resourceID string) AuditFact {
+	return ecosystemFact("ecosystem.feed_resynced", issuer, resourceID)
+}
+
+func ecosystemFact(action, issuer, resourceID string) AuditFact {
+	return AuditFact{Action: action, Meta: map[string]any{"issuer": auditValue(issuer), "resourceId": auditValue(resourceID)}}
+}
+
 // auditValue cuts s to ecosystemAuditMax bytes, between characters.
 func auditValue(s string) string {
 	if len(s) <= ecosystemAuditMax {

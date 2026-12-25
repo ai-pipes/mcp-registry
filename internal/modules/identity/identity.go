@@ -120,6 +120,20 @@ func (s *Service) PublishSections(ctx context.Context, sections []Section) error
 	return app.PublishSections(ctx, s.d, sections)
 }
 
+// PollEcosystemFeed reads the agents registry's events feed once (app.PollEcosystemFeed).
+func (s *Service) PollEcosystemFeed(ctx context.Context) error {
+	return app.PollEcosystemFeed(ctx, s.d)
+}
+
+// SweepEcosystemAgents forgets what the feed said about agents and no longer refuses a token.
+func (s *Service) SweepEcosystemAgents(ctx context.Context) error {
+	if s.d.EcosystemAgents == nil {
+		return nil
+	}
+	_, err := s.d.EcosystemAgents.Sweep(ctx)
+	return err
+}
+
 // Options configure the service.
 type Options struct {
 	// CookieSecure is COOKIE_SECURE: the Secure attribute of the cookies and the session cookie's
@@ -132,6 +146,9 @@ type Options struct {
 func New(d app.Deps, o Options) *Service {
 	if d.DirectoryMode == nil {
 		d.DirectoryMode = &app.DirectoryMode{}
+	}
+	if d.FeedWatch == nil && d.Clock != nil {
+		d.FeedWatch = app.NewFeedWatch(d.Clock.Now())
 	}
 	return &Service{d: d, o: o}
 }

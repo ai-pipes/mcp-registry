@@ -50,3 +50,6 @@ func TestLimiterLabelsAreStable(t *testing.T) {
 		}
 	}
 }
+
+func (m *countingMetrics) EcosystemFeedPolled(string)       { m.calls++ }
+func (m *countingMetrics) EcosystemFeedSucceeded(time.Time) { m.calls++ }

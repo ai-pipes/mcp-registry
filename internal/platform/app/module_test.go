@@ -82,7 +82,9 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		!slices.Equal(a.Emits, artifacts.EventTypes()) {
 		t.Errorf("artifacts module: %+v", a)
 	}
-	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
+	if j := got[0].Jobs; len(j) != 4 || j[0].Every != 24*time.Hour || j[1].Every != time.Minute ||
+		j[2].Name != "ecosystem-feed" || j[2].Every != 5*time.Second ||
+		j[3].Name != "ecosystem-agents-retention" || j[3].Every != time.Hour || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
 	}
 }

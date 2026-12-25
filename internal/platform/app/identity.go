@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -41,6 +42,19 @@ const sessionRetentionEvery = 24 * time.Hour
 // rateLimitRetentionEvery is the period of the job that drops finished identity.rate_limits rows:
 // short, so many source addresses cannot grow the table for a day.
 const rateLimitRetentionEvery = time.Minute
+
+// ecosystemFeedEvery is the period of the poll of the agents registry's events feed, and
+// ecosystemAgentsRetentionEvery that of the job that forgets agents it says nothing about any more.
+const (
+	ecosystemFeedEvery            = 5 * time.Second
+	ecosystemAgentsRetentionEvery = time.Hour
+)
+
+// feedMetrics counts the feed's polls in the process's metrics.
+type feedMetrics struct{ m kernel.Metrics }
+
+func (f feedMetrics) Poll(outcome string)  { f.m.EcosystemFeedPolled(outcome) }
+func (f feedMetrics) Success(at time.Time) { f.m.EcosystemFeedSucceeded(at) }
 
 // identityWiring is the identity module built from the runtime. Building it makes no request.
 type identityWiring struct {
@@ -127,8 +141,9 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		CIMDURLLimiter: pg.CIMDURLLimiter,
 	}
 	if rt.Logger != nil {
-		deps.Logger = rt.Logger
+		deps.Logger, deps.FeedLogger = rt.Logger, rt.Logger
 	}
+	deps.FeedMetrics = feedMetrics{kernel.MetricsOr(rt.Metrics)}
 	// Trust is the CALL_TOKEN_* variables or a link; both at once stop the start (checkEcosystem).
 	// Without the variables nothing is logged: the start log stays as it was.
 	env := envTrustOf(rt)
@@ -229,6 +244,10 @@ func (w identityWiring) module() Module {
 			Name: "session-retention", Every: sessionRetentionEvery, Run: w.pruneSessions,
 		}, {
 			Name: "rate-limit-retention", Every: rateLimitRetentionEvery, Run: w.pruneRateLimits,
+		}, {
+			Name: "ecosystem-feed", Every: ecosystemFeedEvery, Run: w.service.PollEcosystemFeed,
+		}, {
+			Name: "ecosystem-agents-retention", Every: ecosystemAgentsRetentionEvery, Run: w.service.SweepEcosystemAgents,
 		}},
 		FirstStart:         w.firstStart,
 		BeforeServingCheck: w.checkEcosystem,

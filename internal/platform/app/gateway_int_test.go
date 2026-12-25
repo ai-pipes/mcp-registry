@@ -1155,6 +1155,12 @@ func newCallTokenIssuer(t *testing.T) *callTokenIssuer {
 // token is a fresh call token of the agent with that scope claim.
 func (i *callTokenIssuer) token(t *testing.T, agent, scope string) string {
 	t.Helper()
+	return i.tokenAt(t, agent, scope, time.Now())
+}
+
+// tokenAt is a call token issued at iat that lives a minute.
+func (i *callTokenIssuer) tokenAt(t *testing.T, agent, scope string, iat time.Time) string {
+	t.Helper()
 	segment := func(v map[string]any) string {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -1162,10 +1168,9 @@ func (i *callTokenIssuer) token(t *testing.T, agent, scope string) string {
 		}
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
-	now := time.Now()
 	input := segment(map[string]any{"alg": "EdDSA", "typ": "at+jwt", "kid": "k1"}) + "." + segment(map[string]any{
 		"iss": i.trust.Issuer, "aud": i.trust.Audience, "sub": agent, "client_id": agent, "scope": scope,
-		"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "jti": fmt.Sprintf("jti-%d", i.n.Add(1)),
+		"iat": iat.Unix(), "exp": iat.Add(time.Minute).Unix(), "jti": fmt.Sprintf("jti-%d", i.n.Add(1)),
 	})
 	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(i.priv, []byte(input)))
 }
@@ -1304,5 +1309,104 @@ func TestACallTokenReachesOnlyItsScopeOnOpenServers(t *testing.T) {
 	}
 	if r := g.callTool(tok(), "git.echo", `{}`); !r.IsError || len(up["git"].seenCalls()) != 1 {
 		t.Fatalf("call_tool after closing: %s", r.Raw)
+	}
+}
+
+// feedRegistry is an agents registry as far as the events feed reaches it: the cursor v1.<n>.<n>
+// stands after the n-th event.
+type feedRegistry struct {
+	*httptest.Server
+	mu     sync.Mutex
+	events []map[string]any
+}
+
+func newFeedRegistry(t *testing.T) *feedRegistry {
+	t.Helper()
+	r := &feedRegistry{}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case "/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "resource-token", "token_type": "Bearer", "expires_in": 60})
+		case "/api/v1/resource/events":
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			from := len(r.events)
+			if after := req.URL.Query().Get("after"); after != "" {
+				_, _ = fmt.Sscanf(after, "v1.%d.", &from)
+			}
+			head := len(r.events)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"events": append([]map[string]any{}, r.events[min(from, head):]...),
+				"cursor": fmt.Sprintf("v1.%d.%d", head, head), "more": false,
+			})
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+// emit appends an event of the agent; a zero notBefore leaves it out.
+func (r *feedRegistry) emit(kind, agent string, notBefore time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := map[string]any{"id": fmt.Sprintf("v1.%d.%d", len(r.events)+1, len(r.events)+1), "type": kind, "agent_id": agent}
+	if !notBefore.IsZero() {
+		e["not_before"] = notBefore.Unix()
+	}
+	r.events = append(r.events, e)
+}
+
+// A suspension read from the feed refuses the agent's accepted token in /mcp after one poll; after
+// the resumption a new token passes and one issued before the threshold is answered as expired.
+func TestFeedSuspendRefusesWithinAPoll(t *testing.T) {
+	issuer, registry := newCallTokenIssuer(t), newFeedRegistry(t)
+	trust := issuer.trust
+	trust.RegistryURL, trust.ResourceKey = registry.URL, ecosystemTrust(t, registry.URL).ResourceKey
+	g := newGwEnvWith(t, func(c *config.Config) { gatewayConfig(c); c.CallTokens = &trust }, nil)
+	poll := func() {
+		t.Helper()
+		if err := idapp.PollEcosystemFeed(context.Background(), g.rs.deps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const agent = "7a1f4b2c-9d8e-4f6a-b3c2-1d0e9f8a7b6c"
+	type answer struct {
+		status          int
+		challenge, body string
+	}
+	ask := func(tok string) answer {
+		t.Helper()
+		status, raw, h := call(t, "POST", g.rs.base+"/mcp", "", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`),
+			"Authorization", "Bearer "+tok, "Accept", "application/json, text/event-stream")
+		return answer{status, h.Get("WWW-Authenticate"), string(raw)}
+	}
+	now := time.Now()
+	old := issuer.tokenAt(t, agent, "mcp:git", now.Add(-20*time.Second))
+	poll() // the cursor: the feed is read from here
+	if got := ask(old); got.status != 200 {
+		t.Fatalf("before: %+v", got)
+	}
+	generic := ask(issuer.token(t, agent, "mcp:git") + "x")
+	expired := ask(issuer.tokenAt(t, agent, "mcp:git", now.Add(-10*time.Minute)))
+	if generic.status != 401 || expired.status != 401 || generic == expired {
+		t.Fatalf("the two refusals: %+v %+v", generic, expired)
+	}
+
+	registry.emit("agent.suspended", agent, now.Add(-10*time.Second))
+	poll()
+	if got := ask(old); got != generic {
+		t.Fatalf("suspended: %+v, want %+v", got, generic)
+	}
+
+	registry.emit("agent.resumed", agent, time.Time{})
+	poll()
+	if got := ask(issuer.token(t, agent, "mcp:git")); got.status != 200 {
+		t.Fatalf("resumed: %+v", got)
+	}
+	if got := ask(old); got != expired {
+		t.Fatalf("a token from before the threshold: %+v, want %+v", got, expired)
 	}
 }
