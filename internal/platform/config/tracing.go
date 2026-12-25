@@ -79,7 +79,7 @@ func tracingEndpoint(set map[string]string, name, join string, c *issues) string
 	case err != nil || (u.Scheme != "http" && u.Scheme != "https"):
 		c.add(name, "must be an http or https URL")
 	case u.User != nil:
-		c.add(name, "must not contain credentials; use OTEL_EXPORTER_OTLP_HEADERS")
+		c.add(name, "must not contain credentials; use "+headersVar(set))
 	case join != "":
 		return u.JoinPath(join).String()
 	default:
@@ -88,14 +88,22 @@ func tracingEndpoint(set map[string]string, name, join string, c *issues) string
 	return ""
 }
 
+// headersVar is the variable the headers of the export come from; the general one when none is set.
+func headersVar(set map[string]string) string {
+	const general, traces = "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
+	for _, name := range []string{traces, traces + "_FILE", general, general + "_FILE"} {
+		if set[name] != "" {
+			return name
+		}
+	}
+	return general
+}
+
 // tracingHeaders reads OTEL_EXPORTER_OTLP_TRACES_HEADERS or, when neither it nor its _FILE twin is
 // set, OTEL_EXPORTER_OTLP_HEADERS: the two lists are never merged. An issue names the entry by its
 // position and never quotes it: any part of it may be the secret.
 func tracingHeaders(set map[string]string, readFile func(string) (string, error), c *issues) []TracingHeader {
-	name := "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
-	if set[name] == "" && set[name+"_FILE"] == "" {
-		name = "OTEL_EXPORTER_OTLP_HEADERS"
-	}
+	name := strings.TrimSuffix(headersVar(set), "_FILE")
 	raw, ok := fromFile(set, name, readFile, c)
 	if _, hasFile := set[name+"_FILE"]; !hasFile {
 		raw = set[name]

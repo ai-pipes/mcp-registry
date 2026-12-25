@@ -92,7 +92,7 @@ The gateway exports OpenTelemetry traces over OTLP/HTTP when it has an endpoint.
 | `OTEL_TRACES_EXPORTER`               | `otlp`                  | `none` turns tracing off with the endpoint left in place; any value but `otlp` and `none` stops the start.                                                                                                                                     |
 | `OTEL_SDK_DISABLED`                  | `false`                 | `true` turns tracing off as well.                                                                                                                                                                                                              |
 
-Without an endpoint, or when tracing is turned off, none of the others is read, so a value meant for another program cannot stop the start. With one, a bad value does. The remaining variables of the OpenTelemetry specification for the export have no effect: neither `OTEL_BSP_*` nor `OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION` and `_CERTIFICATE` (for a private CA use `SSL_CERT_FILE`). There is no OpenTelemetry export of metrics or logs.
+Without an endpoint, or when tracing is turned off, none of the others is read, so a value meant for another program cannot stop the start. With one, a bad value does. The remaining variables of the OpenTelemetry specification have no effect: neither `OTEL_BSP_*`, nor the span limits (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` and the like), nor `OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION` and `_CERTIFICATE` (for a private CA use `SSL_CERT_FILE`). There is no OpenTelemetry export of metrics or logs.
 
 ## OIDC setup
 

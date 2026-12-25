@@ -74,6 +74,13 @@ func TestTracing(t *testing.T) {
 		},
 		{name: "credentials in the endpoint", e: env{general: "https://user:hunter2@host"}, //nolint:gosec // G101: a fake credential the refusal must not echo
 			issue: general, message: "must not contain credentials; use OTEL_EXPORTER_OTLP_HEADERS"},
+		// The advice names the variable that counts: the traces headers replace the general ones.
+		{name: "credentials beside headers for traces", e: env{general: "https://user:hunter2@host", own: "a=1"}, //nolint:gosec // G101: a fake credential the refusal must not echo
+			issue: general, message: "must not contain credentials; use OTEL_EXPORTER_OTLP_TRACES_HEADERS"},
+		{name: "credentials beside a file of headers for traces", e: env{traces: "https://user:hunter2@host/x", own + "_FILE": "/h"}, //nolint:gosec // G101: a fake credential the refusal must not echo
+			issue: traces, message: "must not contain credentials; use OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE"},
+		{name: "credentials beside a file of headers", e: env{general: "https://user:hunter2@host", headers + "_FILE": "/h"}, //nolint:gosec // G101: a fake credential the refusal must not echo
+			issue: general, message: "must not contain credentials; use OTEL_EXPORTER_OTLP_HEADERS_FILE"},
 		{name: "scheme", e: env{traces: "ftp://host/x"}, issue: traces, message: "must be an http or https URL"},
 		{
 			name: "not a URL", e: env{general: "c:4318"}, issue: general,

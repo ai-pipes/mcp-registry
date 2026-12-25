@@ -270,3 +270,29 @@ func TestSamplers(t *testing.T) {
 		}
 	}
 }
+
+// The SDK reads limits of its own from the environment, where they may be meant for another program:
+// they must not cut or drop what a span says.
+func TestTheEnvironmentDoesNotLimitSpans(t *testing.T) {
+	for _, name := range []string{
+		"OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "OTEL_SPAN_LINK_COUNT_LIMIT",
+		"OTEL_SPAN_EVENT_COUNT_LIMIT", "OTEL_LINK_ATTRIBUTE_COUNT_LIMIT", "OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT",
+	} {
+		t.Setenv(name, "1")
+	}
+	c := newCollector(t, nil)
+	p := provider(t, options(c.URL, io.Discard), noPauses)
+	ctx, outer := p.Tracer().StartRoot(context.Background(), "outer", kernel.SpanServer, kernel.TraceContext{})
+	_, inner := p.Tracer().StartRoot(ctx, "inner", kernel.SpanServer, remote("01"), kernel.AttrString("text", "a whole value"), kernel.AttrInt("number", 7))
+	inner.Set(kernel.AttrBool("flag", true))
+	inner.End()
+	outer.End()
+	if err := flush(p); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"text": "a whole value", "number": int64(7), "flag": true}
+	got := exported(t, c)
+	if len(got) != 2 || !maps.Equal(got[0].Attrs, want) || len(got[0].LinkedSpanIDs) != 1 {
+		t.Fatalf("spans %+v, want one with %v and a link", got, want)
+	}
+}

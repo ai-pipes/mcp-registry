@@ -25,11 +25,23 @@ const (
 	maxQueue      = 2048
 	maxBatch      = 512
 	batchDelay    = 5 * time.Second
-	exportTimeout = 30 * time.Second // one batch with its retries
+	exportTimeout = 30 * time.Second // one batch with its retries; a collector that never answers cuts the third attempt short
 )
 
 // shutdownTimeout bounds the last export.
 const shutdownTimeout = 2 * time.Second
+
+// spanLimits are the SDK's defaults, stated so that OTEL_SPAN_*_LIMIT and the like, which may be
+// meant for another program, cannot cut what a span says.
+var spanLimits = sdktrace.SpanLimits{
+	AttributeValueLengthLimit:   sdktrace.DefaultAttributeValueLengthLimit,
+	AttributeValueDepthLimit:    sdktrace.DefaultAttributeValueDepthLimit,
+	AttributeCountLimit:         sdktrace.DefaultAttributeCountLimit,
+	EventCountLimit:             sdktrace.DefaultEventCountLimit,
+	LinkCountLimit:              sdktrace.DefaultLinkCountLimit,
+	AttributePerEventCountLimit: sdktrace.DefaultAttributePerEventCountLimit,
+	AttributePerLinkCountLimit:  sdktrace.DefaultAttributePerLinkCountLimit,
+}
 
 const scopeName = "github.com/ai-pipes/mcp-registry"
 
@@ -83,6 +95,7 @@ func newProvider(o Options, pauses []time.Duration) (*Provider, error) {
 	sdk := sdktrace.NewTracerProvider(
 		sdktrace.WithResource(resourceOf(o)),
 		sdktrace.WithSampler(sampler),
+		sdktrace.WithRawSpanLimits(spanLimits),
 		sdktrace.WithoutPanicRecording(), // a panic's text may quote values
 		sdktrace.WithBatcher(exporter,
 			sdktrace.WithMaxQueueSize(maxQueue), sdktrace.WithMaxExportBatchSize(maxBatch),
