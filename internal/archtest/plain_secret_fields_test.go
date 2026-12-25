@@ -39,6 +39,10 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 	"modules/artifacts/domain.VersionState": "the review state of an artifact version (draft/pending/published/rejected), not a " +
 		"request or OAuth state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
+	"modules/identity/domain.RegistryEndpoints.Token": "the URL of the agents registry's token endpoint, from its public " +
+		"discovery document, not a token",
+	"modules/identity/domain.RegistryEndpoints.Link": "the URL of the agents registry's link endpoint; a link string, which " +
+		"holds a code, is parsed into domain.LinkString with the code as a kernel.Secret",
 }
 
 func TestPlainSecretFieldIsReported(t *testing.T) {
