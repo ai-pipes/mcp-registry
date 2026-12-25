@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
+import { AgentStateBadge } from '@/admin/ecosystem/AgentStateBadge.tsx';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
@@ -240,6 +241,7 @@ export function ServiceAccountPage() {
               {account.ecosystemManaged === true && (
                 <Badge variant="outline">{t.ecosystemManagedBadge}</Badge>
               )}
+              <AgentStateBadge state={account.ecosystemState} />
             </dd>
             {account.ecosystemManaged === true && (
               <>

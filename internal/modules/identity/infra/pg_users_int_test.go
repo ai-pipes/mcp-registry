@@ -419,3 +419,36 @@ func TestSetEcosystemGroupsWritesOnlyAChange(t *testing.T) {
 		t.Fatalf("audit = %v", got)
 	}
 }
+
+// The list carries the feed's state of the agent a service account is named after, joined by the
+// domain's sub prefix; a person, another account and a single read carry none.
+func TestListJoinsTheAgentsState(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	const agentID = "0b6f3c1a-5d0e-4c55-9b57-2f1a9d3c7e10"
+	agent, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: domain.CallTokenSubPrefix + agentID, Name: "agent", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "bot", At: t0.Add(time.Second)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	states := func() []domain.AgentState {
+		rows, err := a.Users.List(ctx)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("%+v %v", rows, err)
+		}
+		return []domain.AgentState{rows[0].EcosystemState, rows[1].EcosystemState}
+	}
+	if got := states(); !slices.Equal(got, []domain.AgentState{"", ""}) {
+		t.Fatalf("before the feed: %v", got)
+	}
+	exec(t, pool, `insert into identity.ecosystem_agents (agent_id, state) values ($1, 'suspended')`, agentID)
+	if got := states(); !slices.Equal(got, []domain.AgentState{domain.AgentSuspended, ""}) {
+		t.Fatalf("after the feed: %v", got)
+	}
+	u, err := a.Users.FindByID(ctx, agent.ID)
+	if err != nil || u == nil || u.EcosystemState != "" {
+		t.Fatalf("single read: %+v %v", u, err)
+	}
+}

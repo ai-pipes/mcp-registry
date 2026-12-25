@@ -40,6 +40,8 @@ type UserSummary struct {
 	EcosystemManaged bool
 	// EcosystemGroups are the ar: groups of the agent's latest token; never nil.
 	EcosystemGroups []string
+	// EcosystemState is the agent's state from the registry's events feed; "" when unknown.
+	EcosystemState domain.AgentState
 }
 
 // summaryOf is the admin's view of u under the directory mode of deps.
@@ -51,6 +53,7 @@ func summaryOf(deps Deps, u domain.User) UserSummary {
 		AccessSuspendedAt: u.AccessSuspendedAt, Kind: kindOf(u), Sub: u.OIDCSub,
 		DirectoryManaged: deps.idpOwns(&u), Linked: u.DirectoryManaged, Blocked: u.Blocked,
 		EcosystemManaged: u.EcosystemManaged, EcosystemGroups: domain.CopyGroups(u.EcosystemGroups),
+		EcosystemState: u.EcosystemState,
 	}
 }
 

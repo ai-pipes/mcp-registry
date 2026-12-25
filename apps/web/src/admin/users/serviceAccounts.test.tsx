@@ -594,3 +594,33 @@ describe('Accounts managed by the agents registry', () => {
     expect(screen.queryByText(strings.serviceAccounts.ecosystemGroupsLabel)).toBeNull();
   });
 });
+
+describe("the agent's state from the agents registry", () => {
+  const suspended: UserSummary = { ...agent, ecosystemState: 'suspended' };
+  const retired: UserSummary = { ...agent, id: 's3', name: 'agent-8', ecosystemState: 'retired' };
+  const active: UserSummary = { ...agent, id: 's4', name: 'agent-9', ecosystemState: 'active' };
+  const { ecosystemSuspendedBadge, ecosystemRetiredBadge } = strings.ecosystem;
+
+  it('marks suspended and retired agents in the list', async () => {
+    server.use(http.get('/api/users', () => HttpResponse.json([suspended, retired, active])));
+    renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const row = (await screen.findByText('agent-7')).closest('tr')!;
+    expect(within(row).getByText(ecosystemSuspendedBadge)).toBeTruthy();
+    const gone = screen.getByText('agent-8').closest('tr')!;
+    expect(within(gone).getByText(ecosystemRetiredBadge)).toBeTruthy();
+    const fine = screen.getByText('agent-9').closest('tr')!;
+    expect(within(fine).queryByText(ecosystemSuspendedBadge)).toBeNull();
+    expect(within(fine).queryByText(ecosystemRetiredBadge)).toBeNull();
+  });
+
+  it("marks a suspended agent on the account's page", async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...suspended, id: 's1' }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+      http.get('/api/groups/known', () => HttpResponse.json([])),
+    );
+    renderAccountPage();
+    expect(await screen.findByText(ecosystemSuspendedBadge)).toBeTruthy();
+  });
+});

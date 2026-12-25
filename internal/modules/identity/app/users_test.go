@@ -385,3 +385,21 @@ func TestUserSummaryOfAManagedAccount(t *testing.T) {
 		t.Fatalf("stored groups changed: %v", got)
 	}
 }
+
+// The agent's state from the events feed is part of the admin's view; an account the feed said
+// nothing about has none.
+func TestUserSummaryCarriesTheAgentsState(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{
+		ID: "s", OIDCSub: "svc-agent-x", Name: "agent-x", Kind: domain.KindService, Role: domain.RoleMember,
+		EcosystemManaged: true, EcosystemState: domain.AgentSuspended,
+	})
+	f.seed(domain.User{ID: "p", OIDCSub: "p", Name: "p", Role: domain.RoleMember})
+	rows, err := app.ListUsers(ctx, f.Deps, adminPrincipal("root"))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if rows[0].EcosystemState != domain.AgentSuspended || rows[1].EcosystemState != "" {
+		t.Fatalf("states = %q, %q", rows[0].EcosystemState, rows[1].EcosystemState)
+	}
+}

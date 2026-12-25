@@ -97,6 +97,9 @@ type User struct {
 	// from the store; for display and the known-groups list only, a request takes them from its
 	// token.
 	EcosystemGroups []string
+	// EcosystemState is what the registry's events feed last said about the agent of a service
+	// account named after one; "" when it said nothing. Read by the list of users only.
+	EcosystemState AgentState
 }
 
 // GroupPolicy names the provider groups that open the door (LoginGroup) and that make a person an admin.

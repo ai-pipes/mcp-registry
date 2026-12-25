@@ -192,6 +192,7 @@ describe('MySkillsPage', () => {
       'Baselines',
       'Call log',
       'Audit',
+      'Agents registry',
     ]);
   });
 });

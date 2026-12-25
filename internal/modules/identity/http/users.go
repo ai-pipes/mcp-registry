@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 )
 
@@ -33,6 +34,8 @@ type userSummary struct {
 	EcosystemManaged bool `json:"ecosystemManaged"`
 	// EcosystemGroups are the ar: groups of the agent's latest token.
 	EcosystemGroups []string `json:"ecosystemGroups"`
+	// EcosystemState is the agent's state from the registry's events feed; absent when unknown.
+	EcosystemState domain.AgentState `json:"ecosystemState,omitempty"`
 }
 
 func userSummaryOf(u app.UserSummary) userSummary {
@@ -50,6 +53,7 @@ func userSummaryOf(u app.UserSummary) userSummary {
 		AccessSuspendedAt: isoPtr(u.AccessSuspendedAt), Kind: string(u.Kind), Sub: u.Sub,
 		DirectoryManaged: u.DirectoryManaged, Linked: u.Linked, Blocked: u.Blocked,
 		EcosystemManaged: u.EcosystemManaged, EcosystemGroups: ecosystem,
+		EcosystemState: u.EcosystemState,
 	}
 }
 

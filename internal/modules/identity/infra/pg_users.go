@@ -25,12 +25,13 @@ var _ app.UserRepository = (*pgUserRepository)(nil)
 // every write that returns the row, carries them in its one statement.
 const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, directory_groups_set, ecosystem_managed, ecosystem_groups, ` + localGroupsOfUser
 
-func scanUser(row pgx.Row) (domain.User, error) {
+// scanUser reads userColumns, then the caller's own extra columns.
+func scanUser(row pgx.Row, extra ...any) (domain.User, error) {
 	var u domain.User
 	var role, kind string
 	var groups, ecosystem, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &u.EcosystemManaged, &ecosystem, &local)
+	err := row.Scan(append([]any{&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &u.EcosystemManaged, &ecosystem, &local}, extra...)...)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -247,17 +248,23 @@ func (r *pgUserRepository) Rekey(ctx context.Context, from, to string, audit []k
 }
 
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
-	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users order by created_at, name`)
+	// Only the list shows the agent's state: the service account named after the agent.
+	rows, err := r.pool.Query(ctx, `select `+userColumns+`, coalesce(a.state, '')
+    from identity.users
+    left join identity.ecosystem_agents a on kind = 'service' and oidc_sub = $1 || a.agent_id::text
+    order by created_at, name`, domain.CallTokenSubPrefix)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []domain.User{}
 	for rows.Next() {
-		u, err := scanUser(rows)
+		var state domain.AgentState
+		u, err := scanUser(rows, &state)
 		if err != nil {
 			return nil, err
 		}
+		u.EcosystemState = state
 		out = append(out, u)
 	}
 	return out, rows.Err()

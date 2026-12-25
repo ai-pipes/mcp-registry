@@ -98,6 +98,8 @@ export const UserSummary = z.object({
   ecosystemManaged: z.boolean().optional(),
   /** The `ar:` groups of the agent's latest call token. Optional for the same reason. */
   ecosystemGroups: z.array(z.string()).optional(),
+  /** The agent's state from the agents registry's feed; absent when the feed said nothing about it. */
+  ecosystemState: z.enum(['active', 'suspended', 'retired']).optional(),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 
