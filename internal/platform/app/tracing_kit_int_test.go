@@ -54,11 +54,15 @@ func (s *tracedServer) send(method, path, cookie string, body any, header ...str
 	return code, string(b), h.Get("X-Request-Id")
 }
 
-// expect is send with the status it must answer; it returns the request id and the body.
+// expect is send with the status it must answer; it returns the request id and the body. A failure
+// quotes no body of the OAuth routes and of a connection's start: it may hold a token, a code or a state.
 func (s *tracedServer) expect(want int, method, path, cookie string, body any, header ...string) (requestID, raw string) {
 	s.t.Helper()
 	status, raw, id := s.send(method, path, cookie, body, header...)
 	if status != want {
+		if strings.Contains(path, "/oauth/") || strings.HasSuffix(path, "/start") {
+			raw = "(body withheld)"
+		}
 		s.t.Fatalf("%s %s: %d %s, want %d", method, strings.SplitN(path, "?", 2)[0], status, raw, want)
 	}
 	return id, raw

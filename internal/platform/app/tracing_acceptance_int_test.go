@@ -39,9 +39,10 @@ func (s *tracedServer) requestRecord(id string) map[string]any {
 	return found[0]
 }
 
-// A call with everything it can need (a personal token that is due, a daily limit) is one tree, in
-// the trace of the agent that made it, and the upstream continues that trace from the span of the
-// request it got.
+// A call with everything it can need (a personal token that is due, a daily limit, an upstream that
+// changed its protocol since the sync, so that the version is negotiated anew) is one tree, in the
+// trace of the agent that made it, and the upstream continues that trace from the span of the request
+// it got.
 func TestACallIsOneTrace(t *testing.T) {
 	s := startTraced(t)
 	admin, tok := s.adminOf("alice")
@@ -49,6 +50,7 @@ func TestACallIsOneTrace(t *testing.T) {
 	serve(up, "done")
 	prov.set(func(p *oauthProvider) { p.expiresIn = 30 }) // within the margin: due at once
 	s.oauthReady(admin, "gitea", prov, up, 5)
+	up.setModern(true)
 	id := s.mcp(tok, "call_tool", `{"tool":"gitea.create_issue","arguments":{}}`, "traceparent", agentParent)
 	spans := s.finish(agentSpan)
 
@@ -63,6 +65,8 @@ func TestACallIsOneTrace(t *testing.T) {
 		call+" > call_tool.validate",
 		call+" > call_tool.credentials > credentials.renewal > oauth.refresh > HTTP POST [oauth]",
 		call+" > call_tool.quota > INSERT gateway.quota",
+		call+" > tools/call create_issue > upstream.request [initialize]",
+		call+" > tools/call create_issue > upstream.request [server/discover]",
 		call+" > tools/call create_issue > upstream.request [tools/call]",
 		call+" > INSERT gateway.calls",
 	)
@@ -93,8 +97,11 @@ func TestACallIsOneTrace(t *testing.T) {
 		t.Errorf("the access record names trace %v and span %v", r["traceId"], r["spanId"])
 	}
 	seen, sent := up.seenCalls(), spans.At(root, call+" > tools/call create_issue")
-	if len(seen) != 1 || len(sent) != 1 || seen[0].Traceparent != "00-"+agentTrace+"-"+sent[0].SpanID+"-01" {
-		t.Errorf("the upstream saw %+v, the spans of its request are %+v", seen, sent)
+	if len(seen) != 1 || len(sent) != 1 {
+		t.Fatalf("the upstream saw %d calls, %d spans of them, want one of each", len(seen), len(sent))
+	}
+	if want := "00-" + agentTrace + "-" + sent[0].SpanID + "-01"; seen[0].Traceparent != want {
+		t.Errorf("the upstream saw traceparent %q, want %q", seen[0].Traceparent, want)
 	}
 }
 
@@ -348,8 +355,10 @@ func TestTracingOffLogsNoSpanId(t *testing.T) {
 	if code := g.rs.stop("SIGTERM"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if seen := up.seenCalls(); len(seen) != 1 || seen[0].Traceparent != agentParent {
-		t.Errorf("the upstream saw %+v, want the agent's own traceparent", seen)
+	if seen := up.seenCalls(); len(seen) != 1 {
+		t.Errorf("the upstream saw %d calls, want one", len(seen))
+	} else if seen[0].Traceparent != agentParent {
+		t.Errorf("the upstream saw traceparent %q, want the agent's own", seen[0].Traceparent)
 	}
 	for _, r := range g.rs.logs.records(t) {
 		_, spanned := r["spanId"]

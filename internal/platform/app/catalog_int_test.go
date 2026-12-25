@@ -49,7 +49,9 @@ type mcpFake struct {
 	// listChanged: initialize announces tools.listChanged and a GET opens an event stream that
 	// notify writes notifications/tools/list_changed on (the watcher's tests); otherwise GET is 405.
 	listChanged bool
-	streams     map[chan struct{}]bool
+	// modern: the fake speaks MCP 2026-07-28 only: it answers server/discover and refuses initialize.
+	modern  bool
+	streams map[chan struct{}]bool
 }
 
 // upstreamCall is one tools/call as the fake saw it: the Authorization header, the tool name and
@@ -130,7 +132,7 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(body, &in)
 	f.mu.Lock()
 	down, hold, tools, suffix, reject := f.down, f.hold, slices.Clone(f.tools), f.suffix, f.reject
-	callFn, schema := f.call, f.schema
+	callFn, schema, modern := f.call, f.schema, f.modern
 	if schema == "" {
 		schema = `{"type":"object"}`
 	}
@@ -155,6 +157,16 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply := func(result string) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, in.ID, result)
+	}
+	switch {
+	case modern && in.Method == "initialize":
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32022,"message":"unsupported","data":{"supported":["2026-07-28"]}}}`, in.ID)
+		return
+	case modern && in.Method == "server/discover":
+		reply(`{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"},"resultType":"complete"}`)
+		return
 	}
 	switch in.Method {
 	case "initialize":
@@ -211,6 +223,8 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 	}
 }
+
+func (f *mcpFake) setModern(v bool) { f.mu.Lock(); f.modern = v; f.mu.Unlock() }
 
 func (f *mcpFake) setListChanged(v bool) { f.mu.Lock(); f.listChanged = v; f.mu.Unlock() }
 

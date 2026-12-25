@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
+	"runtime/pprof"
 	"sync"
 	"testing"
 
@@ -310,18 +312,29 @@ func (s *tracedServer) callsSharingARenewal(tok string, prov *oauthProvider) []s
 	const callers = 5
 	release := make(chan struct{})
 	prov.set(func(p *oauthProvider) { p.expiresIn, p.hold = 3600, release })
-	const read = "SELECT connections.connections" // the last thing a caller does before it joins, or nearly
-	before := len(s.collector.Spans().Named(read))
 	ids := make([]string, callers)
 	var wg sync.WaitGroup
 	for i := range callers {
 		wg.Go(func() { ids[i] = mcpCallTool(s.t, s.rs.base, tok, "tracker.echo", `{}`).RequestID })
 	}
-	// The one that renews reads twice. An export follows the read by seconds: all have joined by then.
-	eventually(s.t, waitLimit, "the callers", func() bool { return len(s.collector.Spans().Named(read)) >= before+callers+1 })
+	eventually(s.t, waitLimit, "the callers", func() bool { return waitingForRenewal(s.t) == callers })
 	close(release)
 	wg.Wait()
 	return ids
+}
+
+// flightWaiter is a goroutine blocked in SingleFlight.Do: it has joined the renewal and waits for its result.
+var flightWaiter = regexp.MustCompile(`(?m)^goroutine \d+ [^\n]*\[select[^\n]*\n\S+/connections/app\.\(\*SingleFlight\[\.\.\.\]\)\.Do\(`)
+
+// waitingForRenewal counts the callers that wait for a renewal now. The server runs in this process,
+// so its goroutines tell; a span would not: that of the wait is exported only once it is over.
+func waitingForRenewal(t *testing.T) int {
+	t.Helper()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	return len(flightWaiter.FindAll(stacks.Bytes(), -1))
 }
 
 func traceOutboxEvent(t *testing.T) {
