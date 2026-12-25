@@ -53,11 +53,13 @@ type mcpFake struct {
 }
 
 // upstreamCall is one tools/call as the fake saw it: the Authorization header, the tool name and
-// the raw arguments.
+// the raw arguments, and the trace context the request carried.
 type upstreamCall struct {
 	Auth string
 	Name string
 	Args string
+
+	Traceparent, Tracestate string
 }
 
 // callAnswer is what the fake sends for a tools/call: a non-zero Status answers with that bare
@@ -133,7 +135,10 @@ func (f *mcpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		schema = `{"type":"object"}`
 	}
 	if in.Method == "tools/call" {
-		f.calls = append(f.calls, upstreamCall{Auth: r.Header.Get("Authorization"), Name: in.Params.Name, Args: string(in.Params.Arguments)})
+		f.calls = append(f.calls, upstreamCall{
+			Auth: r.Header.Get("Authorization"), Name: in.Params.Name, Args: string(in.Params.Arguments),
+			Traceparent: r.Header.Get("traceparent"), Tracestate: r.Header.Get("tracestate"),
+		})
 	}
 	if in.Method == "tools/list" {
 		f.auths = append(f.auths, r.Header.Get("Authorization"))
