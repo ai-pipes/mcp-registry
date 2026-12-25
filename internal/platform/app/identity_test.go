@@ -246,3 +246,42 @@ func TestMaxLoginAgeWithOIDCIsInDaysAndSilent(t *testing.T) {
 		t.Fatalf("not set = %v", got)
 	}
 }
+
+// The variables and a link at once stop the start; the variables alone are stored as the env row.
+func TestBeforeServingCheckStoresEnv(t *testing.T) {
+	const conflict = "CALL_TOKEN_ISSUER is set but the gateway is linked to an agents registry: " +
+		"unset CALL_TOKEN_* or run mcp-registry ecosystem unlink"
+	trust := &config.CallTokenTrust{
+		Issuer: "https://reg.example", Audience: "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01",
+		JWKSURL: "https://reg.example/jwks", ResourceName: "mcp", RegistryURL: "https://reg.internal",
+	}
+	check := func(links *memEcosystemLinks, t2 *config.CallTokenTrust) error {
+		rt := Runtime{Config: config.Config{PublicURL: wiringOrigin, CallTokens: t2}, Clock: kernel.SystemClock{}}
+		m := identityWiringOver(rt, idinfra.Adapters{EcosystemLinks: links}, rejectingOIDC{}).module()
+		if m.BeforeServingCheck == nil {
+			t.Fatal("no BeforeServingCheck")
+		}
+		return m.BeforeServingCheck(context.Background())
+	}
+
+	links := &memEcosystemLinks{}
+	if err := check(links, trust); err != nil {
+		t.Fatal(err)
+	}
+	if len(links.synced) != 1 || links.synced[0].Source != idapp.EcosystemSourceEnv ||
+		links.synced[0].Issuer != trust.Issuer || links.synced[0].ResourceID != "0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01" ||
+		links.synced[0].Endpoints.Events != "https://reg.internal/api/v1/resource/events" || links.synced[0].KeySealed.IsSet() {
+		t.Fatalf("synced = %+v", links.synced)
+	}
+	if err := check(&memEcosystemLinks{conflict: true}, trust); err == nil || err.Error() != conflict {
+		t.Fatalf("err = %v, want %q", err, conflict)
+	}
+	boom := errors.New("boom")
+	if err := check(&memEcosystemLinks{err: boom}, trust); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	off := &memEcosystemLinks{conflict: true}
+	if err := check(off, nil); err != nil || len(off.synced) != 0 {
+		t.Fatalf("without the variables: %v, synced %v", err, off.synced)
+	}
+}

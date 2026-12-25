@@ -94,6 +94,12 @@ export const UserSummary = z.object({
   linked: z.boolean().optional(),
   /** Whether an admin blocked a directory-managed person; the identity provider cannot lift it. Sent as `directoryManaged`. */
   blocked: z.boolean().optional(),
+  /** Whether the agents registry manages the service account. Optional for the same reason. */
+  ecosystemManaged: z.boolean().optional(),
+  /** The `ar:` groups of the agent's latest call token. Optional for the same reason. */
+  ecosystemGroups: z.array(z.string()).optional(),
+  /** The agent's state from the agents registry's feed; absent when the feed said nothing about it. */
+  ecosystemState: z.enum(['active', 'suspended', 'retired']).optional(),
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 

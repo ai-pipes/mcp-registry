@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -272,4 +273,34 @@ func TestTheBaseBodiesAreValid(t *testing.T) {
 	if r := e.admin("POST", "/api/servers", b); r.Status != 201 {
 		t.Fatalf("oauth_user: %d %s", r.Status, r.Body)
 	}
+}
+
+func TestOpenToEcosystemValidation(t *testing.T) {
+	e := newEnv(t)
+	view := func(r reply, status int, open bool) {
+		t.Helper()
+		if r.Status != status || !strings.Contains(r.Body, `"openToEcosystem":`+strconv.FormatBool(open)) {
+			t.Fatalf("%d %s, want %d with openToEcosystem %v", r.Status, r.Body, status, open)
+		}
+	}
+	view(e.admin("POST", "/api/servers", bodyOf("none", set("slug", "gitea"), set("openToEcosystem", true))), 201, true)
+	put := func(mut ...func(map[string]any)) reply {
+		b := bodyOf("none", mut...)
+		delete(b, "slug")
+		return e.admin("PUT", "/api/servers/gitea", b)
+	}
+	// A client that does not know the field never closes the server.
+	view(put(), 200, true)
+	view(put(set("openToEcosystem", false)), 200, false)
+	view(put(), 200, false)
+	for value, received := range map[string]any{"string": "yes", "null": nil, "number": 1, "array": []any{}, "object": map[string]any{}} {
+		wantReply(t, put(set("openToEcosystem", received)), 422,
+			errBody("invalid_request", "openToEcosystem: Invalid input: expected boolean, received "+value))
+	}
+	// Schema order: after newTools.
+	wantReply(t, put(set("openToEcosystem", "yes"), set("newTools", "ask")), 422, errBody("invalid_request", "newTools: must be one of show, hide"))
+	pat := bodyOf("pat_user", set("slug", "pat"), set("openToEcosystem", true))
+	delete(pat, "secret")
+	wantReply(t, e.admin("POST", "/api/servers", pat), 422,
+		errBody("invalid_server", "a server with personal credentials cannot be open to the ecosystem"))
 }

@@ -82,3 +82,6 @@ func TestLimiterRefusalsNeedNoMetrics(t *testing.T) {
 	_, err := app.AuthenticateToken(ctx, f.Deps, "sk_nope", "203.0.113.1")
 	_ = wantCode(t, err, domain.CodeRateLimited)
 }
+
+func (m *limiterMetrics) EcosystemFeedPolled(string)       {}
+func (m *limiterMetrics) EcosystemFeedSucceeded(time.Time) {}

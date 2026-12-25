@@ -14,7 +14,7 @@ const EventUserDisabled = "identity.user_disabled"
 
 // EventTypes lists every event type identity writes to the outbox; the composition checks the
 // outbox handler table against it.
-func EventTypes() []string { return []string{EventUserDisabled} }
+func EventTypes() []string { return []string{EventUserDisabled, EventEcosystemLinked} }
 
 // UserDisabledEvent is the event of disabling userID by the admin by at the time at. An empty by
 // (the identity provider deactivated the person through SCIM: nobody of the gateway did) leaves

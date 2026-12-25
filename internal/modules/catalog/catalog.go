@@ -37,6 +37,10 @@ type (
 	// SyncCredentials is the port the connections module implements for the synchronisation of
 	// a server that authenticates per person.
 	SyncCredentials = app.SyncCredentials
+	// EcosystemSection is a server open to the ecosystem, as the agents registry is told of it.
+	EcosystemSection = app.EcosystemSection
+	// EcosystemPublisher is the port of Deps.Ecosystem, implemented by the composition.
+	EcosystemPublisher = app.EcosystemPublisher
 	// PersonalCredential is the answer of SyncCredentials.PersonalSecret.
 	PersonalCredential = app.PersonalCredential
 	// PersonalCredentialFailure is why a personal credential could not be had.
@@ -143,6 +147,9 @@ const (
 	// EventServerChanged: the name, description, access or status of a server changed, or it was
 	// created. Payload {server}.
 	EventServerChanged = domain.EventServerChanged
+	// EventEcosystemChanged: a server was opened or closed to the ecosystem, or an open one was
+	// renamed. Payload {server}. The catalog's wiring handles it, not search.
+	EventEcosystemChanged = domain.EventEcosystemChanged
 )
 
 // ToolsEvent is the payload of EventToolsChanged and EventToolsRemoved.
@@ -254,6 +261,13 @@ func (s *Service) Watch(ctx context.Context) error { return app.Watch(ctx, s.d) 
 // the first sync returns the created server's view with ErrFirstSyncInterrupted.
 func (s *Service) RegisterServer(ctx context.Context, cmd CreateServerCommand) (ServerView, error) {
 	return app.RegisterServer(ctx, s.d, cmd)
+}
+
+// PublishEcosystemSections tells the agents registry which servers are open to the ecosystem (the
+// outbox handler of ecosystem_changed and the leader's job ecosystem-sections). It does nothing
+// without Deps.Ecosystem.
+func (s *Service) PublishEcosystemSections(ctx context.Context) error {
+	return app.PublishEcosystemSections(ctx, s.d)
 }
 
 // ResealServerSecrets re-seals every stored server secret from one key to the other (the CLI's

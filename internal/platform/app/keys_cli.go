@@ -29,9 +29,12 @@ type keysWiring struct {
 	cfgKeys       func() (current, previous []byte, previousSet bool)
 	resealServers func(ctx context.Context, from, to kernel.SecretBox) (catalog.ResealSummary, error)
 	resealConns   func(ctx context.Context, from, to kernel.SecretBox) (connections.ResealSummary, error)
-	resealCheck   func(ctx context.Context, k crypto.Keys) (string, error)
-	removeCheck   func(ctx context.Context) (bool, error)
-	audit         kernel.AuditLog
+	// resealEcosystem re-seals the key of the link to the agents registry; the zero outcome: there
+	// is none.
+	resealEcosystem func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
+	resealCheck     func(ctx context.Context, k crypto.Keys) (string, error)
+	removeCheck     func(ctx context.Context) (bool, error)
+	audit           kernel.AuditLog
 }
 
 func newKeysWiring(rt Runtime, cat catalogWiring, con connectionsWiring) keysWiring {
@@ -41,6 +44,9 @@ func newKeysWiring(rt Runtime, cat catalogWiring, con connectionsWiring) keysWir
 		},
 		resealServers: cat.service.ResealServerSecrets,
 		resealConns:   con.service.ResealConnections,
+		resealEcosystem: func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return cat.id.links.ResealKey(ctx, from, to)
+		},
 		resealCheck: func(ctx context.Context, k crypto.Keys) (string, error) {
 			return crypto.ResealCheck(ctx, rt.Pool, k)
 		},
@@ -55,8 +61,8 @@ func (w keysWiring) module() Module { return Module{Commands: w.commands()} }
 func (w keysWiring) commands() []CLICommand {
 	return []CLICommand{
 		{Name: "rotate-secrets-key", Usage: `  rotate-secrets-key
-      Re-seal every stored secret (server secrets and people's tokens) from SECRETS_KEY_OLD
-      to SECRETS_KEY. Safe to repeat.
+      Re-seal every stored secret (server secrets, people's tokens and the key of the agents
+      registry link) from SECRETS_KEY_OLD to SECRETS_KEY. Safe to repeat.
 `, Guard: GuardNone, Run: w.rotate},
 		{Name: "reset-key-check", Usage: `  reset-key-check --yes
       Remove the stored key check, so the next start records the configured SECRETS_KEY. Use it
@@ -108,9 +114,9 @@ func (w keysWiring) recordDone(ctx context.Context, e kernel.AuditEntry) error {
 }
 
 // rotate is `rotate-secrets-key`: arguments, SECRETS_KEY_OLD, the two single-key boxes, the
-// catalog, connections, the key check (a cancel up to here is `error: interrupted`, nothing printed
-// or audited), then the audit record on a context that cannot be cancelled, and only then the
-// three lines and the failures (the reference prints the lines first; ruling 2 and its amendment).
+// catalog, connections, the ecosystem link, the key check (a cancel up to here is
+// `error: interrupted`, nothing printed or audited), then the audit record on a context that cannot be cancelled, and only then the
+// lines and the failures (the reference prints the lines first; ruling 2 and its amendment).
 // The boxes must each hold ONE key: the process's own box also opens with the old key, as the
 // "new" side it would call every old secret already current.
 func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error {
@@ -142,6 +148,10 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	if err != nil {
 		return interrupted(ctx, err)
 	}
+	link, err := w.resealEcosystem(ctx, from, to)
+	if err != nil {
+		return interrupted(ctx, err)
+	}
 	if ctx.Err() != nil {
 		return CommandError(msgInterrupted)
 	}
@@ -152,19 +162,30 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 
 	// The state has changed: from here the context no longer matters (see recordDone).
 	// Audited also when something failed; `failed` is a count, keyCheck the raw verdict.
-	if err := w.recordDone(ctx, kernel.AuditEntry{Action: "secrets.rotate", Meta: map[string]any{
+	meta := map[string]any{
 		"via":         "cli",
 		"servers":     map[string]any{"resealed": servers.Resealed, "current": servers.Current, "failed": len(servers.Failed)},
 		"connections": map[string]any{"resealed": conns.Resealed, "current": conns.Current, "failed": len(conns.Failed)},
 		"keyCheck":    verdict,
-	}}); err != nil {
+	}
+	// Without a link there is nothing to say about it, here and in the output.
+	if link.Kind != "" {
+		meta["ecosystemLink"] = link.Kind
+	}
+	if err := w.recordDone(ctx, kernel.AuditEntry{Action: "secrets.rotate", Meta: meta}); err != nil {
 		return err
 	}
 
-	// The work is done and recorded: now the three lines (an interrupt never leaves a success line
+	// The work is done and recorded: now the lines (an interrupt never leaves a success line
 	// before that point).
 	out(cio, resealLine("server secrets", servers.Resealed, servers.Current))
 	out(cio, resealLine("connections", conns.Resealed, conns.Current))
+	switch link.Kind {
+	case kernel.ResealResealed:
+		out(cio, "ecosystem link: resealed")
+	case kernel.ResealCurrent:
+		out(cio, "ecosystem link: already under the new key")
+	}
 	out(cio, "key check: "+keyCheckText(verdict))
 
 	var failed []string
@@ -173,6 +194,9 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	}
 	for _, key := range conns.Failed {
 		failed = append(failed, "connection "+key)
+	}
+	if link.Kind == kernel.ResealUnreadable {
+		failed = append(failed, "ecosystem link")
 	}
 	if verdict == kernel.ResealUnreadable {
 		failed = append(failed, "key check")

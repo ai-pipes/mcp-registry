@@ -454,6 +454,11 @@ export const strings = {
       service_account_exists: 'This name is already in use. Choose another.',
       group_exists: 'A group with this name already exists.',
       directory_managed: 'Managed by the identity provider: change it there.',
+      already_linked: 'The gateway is already linked. Unlink it first.',
+      configured_by_environment: 'Configured by environment variables (CALL_TOKEN_*)',
+      link_code_refused:
+        'The agents registry refused the link code. Ask for a new link string and try again.',
+      registry_unreachable: 'The agents registry cannot be reached.',
     } as Record<string, string>,
   },
   login: {
@@ -725,6 +730,10 @@ export const strings = {
     flagged: (n: number) =>
       `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
+  serverOpenToEcosystem: 'Open to the agents ecosystem',
+  serverOpenToEcosystemHint:
+    'Agents of the agents registry may use this server when their token names it. Servers open to everyone are not open to agents.',
+  serverOpenToEcosystemPersonal: 'Servers with personal credentials cannot be open to agents.',
   form: {
     slug: 'Slug',
     slugHint: 'Prefix of tool names; cannot be changed later.',
@@ -868,6 +877,31 @@ export const strings = {
       'Its members lose the group at once, and with it every server open to it alone.',
     deletedToast: 'Group deleted',
   },
+  ecosystem: {
+    ecosystemTitle: 'Agents registry',
+    ecosystemLinkLabel: 'Link string',
+    ecosystemLinkHint:
+      'Paste the link string an agents registry admin gave you. It works once, for 15 minutes.',
+    ecosystemUnlink: 'Unlink',
+    ecosystemConfiguredByEnv: 'Configured by environment variables (CALL_TOKEN_*)',
+    ecosystemSuspendedBadge: 'Suspended in the agents registry',
+    ecosystemRetiredBadge: 'Retired in the agents registry',
+    link: 'Link',
+    linking: 'Linking…',
+    linkRequired: 'Paste the link string.',
+    linkedToast: 'Linked to the agents registry',
+    unlinkedToast: 'Unlinked from the agents registry',
+    unlinkTitle: 'Unlink from the agents registry?',
+    unlinkDescription:
+      'Agents’ call tokens stop being accepted at once. Linking again needs a new link string.',
+    status: 'Status',
+    states: { linking: 'linking', linked: 'linked', refused: 'refused', unlinked: 'unlinked' },
+    resource: 'Resource',
+    registry: 'Registry',
+    lastFeedSuccess: 'Last feed success',
+    refused:
+      'The agents registry refuses this gateway, so agents’ call tokens are refused until it accepts it again.',
+  },
   serviceAccounts: {
     title: 'Service accounts',
     hint: 'Accounts for bots and CI jobs: they never sign in and act only through their API tokens.',
@@ -890,6 +924,8 @@ export const strings = {
       status: 'Status',
     },
     noGroups: 'No groups',
+    ecosystemManagedBadge: 'Managed by the agents registry',
+    ecosystemGroupsLabel: 'Groups from the agents registry',
     back: 'All users',
     notFound: 'Service account not found',
     sub: 'Sub',

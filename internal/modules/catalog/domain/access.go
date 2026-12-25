@@ -50,16 +50,20 @@ type Actor struct {
 	Groups []string
 	// UserID is the person's id (identity's), matched against Access.Users.
 	UserID string
+	// Ecosystem is set for an agent of the agents registry (a call token), nil for a person or a
+	// service account: an agent's servers are decided by it and never by a server's Access.
+	Ecosystem *EcosystemScope
 }
 
-// IsAdmin reports whether the actor is an administrator.
-func IsAdmin(a Actor) bool { return a.Role == RoleAdmin }
+// IsAdmin reports whether the actor is an administrator; an agent never is.
+func IsAdmin(a Actor) bool { return a.Role == RoleAdmin && a.Ecosystem == nil }
 
-// CanUse reports whether the actor may use the server: an admin can use any active server; a
-// member only an active one open to all, to one of their groups or to them by id; a disabled
-// server nobody.
+// CanUse is the rule of a server's access, for people and service accounts: an admin can use any
+// active server; a member only an active one open to all, to one of their groups or to them by id;
+// a disabled server nobody. An agent of the agents registry (Actor.Ecosystem) is judged by the other
+// rule, EcosystemAllows, which needs more than a server's access: CanUse refuses it.
 func CanUse(access Access, status ServerStatus, actor Actor) bool {
-	return status == StatusActive && allows(access, actor)
+	return actor.Ecosystem == nil && status == StatusActive && allows(access, actor)
 }
 
 func allows(access Access, actor Actor) bool {
@@ -67,8 +71,9 @@ func allows(access Access, actor Actor) bool {
 }
 
 // ToolRuleAllows reports whether a tool's own rule lets the actor through: no rule (nil) means the
-// server's access is enough. It judges the rule alone: a tool is usable only when its server is too
-// (CanUse), so a rule narrows the server's access and never widens it.
+// server is enough. It judges the rule alone: a tool is usable only when its server is too
+// (Server.CanBeUsedBy: CanUse for a person or service account, EcosystemAllows for an agent), so a
+// rule narrows that and never widens it.
 func ToolRuleAllows(rule *Access, actor Actor) bool { return rule == nil || allows(*rule, actor) }
 
 // ParseToolRule validates a tool's rule like a server's access. Open to all is no rule (nil).

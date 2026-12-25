@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -164,6 +165,15 @@ type NewServiceAccount struct {
 	At      time.Time
 }
 
+// NewManagedAgent is the service account an agent's first call token creates. Groups carry the
+// ar: prefix and are sorted.
+type NewManagedAgent struct {
+	Sub    string
+	Name   string
+	Groups []string
+	At     time.Time
+}
+
 // AuditFor builds the audit records of a write from what the write stored (kernel.AuditFor: the
 // repository calls it inside the write's transaction, after the write, and appends what it returns
 // there with auditlog.Append; not called when nothing was stored).
@@ -196,6 +206,17 @@ type UserRepository interface {
 	// created at At). created is false, and nothing is written, when the sub is taken (by a person
 	// or by another service account); audit is called with the stored row only when it was created.
 	CreateServiceAccount(ctx context.Context, in NewServiceAccount, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
+	// CreateManagedAgent stores a service account the agents registry manages: as
+	// CreateServiceAccount with no owner and no groups of its own, EcosystemManaged and in.Groups
+	// as EcosystemGroups. created is false, and nothing is written or recorded, when the sub is
+	// taken.
+	CreateManagedAgent(ctx context.Context, in NewManagedAgent, audit AuditFor[domain.User]) (u domain.User, created bool, err error)
+	// SetEcosystemGroups marks an enabled service account managed and replaces its
+	// EcosystemGroups; its own Groups stay. It returns the stored account after a write, or nil,
+	// with nothing written or recorded, when there is nothing to write: id is not an enabled
+	// service account, or it is already managed with these groups (another request wrote them
+	// first). The caller reads the account to tell which.
+	SetEcosystemGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error)
 	// SetGroups replaces the groups of a service account; found is false, and nothing is written,
 	// when id is not a service account (a person's groups come from the identity provider), the
 	// audit records included.
@@ -624,6 +645,69 @@ type OAuthStore interface {
 	Prune(ctx context.Context, now time.Time, maxSession time.Duration) error
 }
 
+// CallTokenVerifier checks a call token of the configured agents registry (adapter:
+// infra.CallTokenVerifier): compact JWS, alg EdDSA, typ at+jwt, signature by a key of the
+// registry's JWKS, iss and aud as configured. It returns the claims without judging them further.
+type CallTokenVerifier interface {
+	Verify(ctx context.Context, raw string) (domain.CallTokenClaims, error)
+}
+
+// The refusals of CallTokenVerifier.
+var (
+	// ErrCallTokenInvalid is anything wrong with the token itself, iss and aud included.
+	ErrCallTokenInvalid = errors.New("call token invalid")
+	// ErrCallTokenUnavailable is that the JWKS could not be fetched.
+	ErrCallTokenUnavailable = errors.New("call token keys unavailable")
+)
+
+// SectionPublisher replaces the sections of this gateway's resource in the agents registry, as that
+// resource (adapter: infra.ResourcePublisher).
+type SectionPublisher interface {
+	PublishSections(ctx context.Context, c ResourceCredentials, sections []Section) error
+}
+
+// EcosystemSnapshot is what the gateway trusts at the moment: the link to the agents registry or
+// the CALL_TOKEN_* variables.
+type EcosystemSnapshot struct {
+	// Configured is false when call tokens were never configured: a value is refused and counted.
+	Configured bool
+	// Verifier is nil when !Configured or the link is not usable.
+	Verifier CallTokenVerifier
+	// ResourceName is the name of this gateway's resource in the registry: a call token's scope
+	// names its sections under it.
+	ResourceName string
+	Link         domain.LinkView
+	// Resource is nil without a resource key: no feed, no publication.
+	Resource *ResourceCredentials
+	// KeyUnreadable is that the link's stored key cannot be opened. Such a link is not usable
+	// (no Verifier): without the key the feed cannot be read, and revocations would go unseen.
+	KeyUnreadable bool
+	// ConfigurationMismatch is that the CALL_TOKEN_* variables are set and the stored row is not the
+	// one they store: a link made with a link string, or other values of the variables. Nothing is trusted then (no Verifier, no Resource): the feed that is
+	// read is not that of what this process would accept.
+	ConfigurationMismatch bool
+}
+
+// EcosystemTrust tells what the gateway trusts (adapter: infra.EcosystemTrust). An error means that
+// it cannot be told; the snapshot beside it says only whether call tokens are known to be
+// configured.
+type EcosystemTrust interface {
+	Current(ctx context.Context) (EcosystemSnapshot, error)
+	// Invalidate makes the next Current read the link again: this process has just changed it.
+	Invalidate()
+	// CredentialsOf are the credentials of the stored link l, whether or not it is what the gateway
+	// trusts now; false when it has no key that can be opened.
+	CredentialsOf(l EcosystemLink) (ResourceCredentials, bool)
+}
+
+// NewResourceKey is a freshly made resource key: the private half as PKCS#8 PEM, to be sealed and
+// wiped, and the public half as a JWK with its RFC 7638 thumbprint.
+type NewResourceKey struct {
+	PEM        []byte
+	PublicJWK  []byte
+	Thumbprint string
+}
+
 // Deps is everything the identity use cases need.
 type Deps struct {
 	Users UserRepository
@@ -638,6 +722,29 @@ type Deps struct {
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
 	LoginLinks    LoginLinkRepository
+	// Trust is what call tokens are judged against and what the gateway publishes as; nil: call
+	// tokens are off.
+	Trust EcosystemTrust
+	// EcosystemAgents is what the feed has said about agents; needed with Trust.
+	EcosystemAgents EcosystemAgents
+	// Sections publishes this gateway's sections to the agents registry, with the key of Trust's
+	// snapshot; nil: publishing is off.
+	Sections SectionPublisher
+	// Links stores the link to the agents registry; needed by the link use cases.
+	Links EcosystemLinkRepository
+	// Registry talks to the agents registry that a link string names.
+	Registry Registry
+	// FeedMetrics counts the polls of the events feed, FeedLogger takes their records and
+	// FeedWatch is what this process remembers between them; each may be nil.
+	FeedMetrics FeedMetrics
+	FeedLogger  FeedLogger
+	FeedWatch   *FeedWatch
+	// Box seals the key of a link.
+	Box kernel.SecretBox
+	// NewResourceKey makes the key of a new link.
+	NewResourceKey func() (NewResourceKey, error)
+	// EnvTrust is whether the CALL_TOKEN_* variables are set: a link cannot be made beside them.
+	EnvTrust bool
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
@@ -709,3 +816,143 @@ func (d Deps) sessionPolicy() domain.SessionPolicy {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// The sources of the link to the agents registry.
+const (
+	EcosystemSourceLink = "link" // made with a link string
+	EcosystemSourceEnv  = "env"  // configured by the CALL_TOKEN_* variables
+)
+
+// EcosystemLink is the gateway's link to the agents registry, as stored.
+type EcosystemLink struct {
+	// Abandoned is set by Get for a linking row whose attempt cannot be alive any more.
+	Abandoned   bool
+	Source      string // EcosystemSourceLink or EcosystemSourceEnv
+	State       domain.LinkState
+	Issuer      string
+	RegistryURL string
+	Endpoints   domain.RegistryEndpoints
+
+	ResourceID, ResourceName, Audience string
+
+	KeySealed  kernel.SecretBytes // unset for env (the key is the file) and once unlinked
+	Generation int64              // the store's: grows when the link changes
+	FeedCursor *string
+	FeedOKAt   *time.Time
+	NotBefore  time.Time // zero refuses none
+}
+
+// ErrLinkAttemptLost means that the link attempt was aborted, unlinked, completed or replaced by a newer one.
+var ErrLinkAttemptLost = errors.New("the ecosystem link attempt is no longer in progress")
+
+// EcosystemLinkRepository stores the one link. Its times are the database's.
+type EcosystemLinkRepository interface {
+	// Get returns nil when there is no row.
+	Get(ctx context.Context) (*EcosystemLink, error)
+	// BeginLink stores l in state linking. It replaces an unlinked row, or a linking one older than
+	// 5 minutes, or an env one; ok is false otherwise. generation identifies this attempt.
+	// Replacing a row refuses every token issued before now and forgets the agents.
+	BeginLink(ctx context.Context, l EcosystemLink) (generation int64, ok bool, err error)
+	// CompleteLink turns the linking row of the attempt l.Generation into l, linked.
+	// ErrLinkAttemptLost: there is none, and nothing is written.
+	CompleteLink(ctx context.Context, l EcosystemLink, audit []kernel.AuditEntry, events []kernel.Event) error
+	// AbortLink drops the linking row of the attempt; without one it does nothing. A row with a
+	// threshold stays, as unlinked, to keep it.
+	AbortLink(ctx context.Context, generation int64) error
+	// Unlink keeps the row as unlinked, wipes its key, forgets the agents and refuses every token
+	// issued before now (as CompleteLink does). Nothing is written when there is no link.
+	Unlink(ctx context.Context, audit []kernel.AuditEntry) error
+	// SyncEnv stores the link of the environment's configuration. conflict: a link made with a link
+	// string stands, nothing is written. A changed issuer or audience resets the cursor and the
+	// agents and, like replacing another row, refuses every token issued before now. feed is
+	// whether this process has a resource key: without one a refusal is not kept.
+	SyncEnv(ctx context.Context, l EcosystemLink, feed bool) (conflict bool, err error)
+	// ApplyFeed applies a page of the feed if the cursor is still oldCursor (nil: none yet) and
+	// records the successful poll. false: another writer was first, or the link is gone or no longer
+	// the one of generation; nothing is written. Thresholds never move back and a retired agent stays retired.
+	ApplyFeed(ctx context.Context, generation int64, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error)
+	// SetState moves the standing link of generation between linked and refused.
+	SetState(ctx context.Context, generation int64, s domain.LinkState, audit []kernel.AuditEntry) (changed bool, err error)
+	// Resync moves the cursor of the standing link of generation to head and refuses every token
+	// issued before now.
+	Resync(ctx context.Context, generation int64, head string, audit []kernel.AuditEntry) (changed bool, err error)
+	// ResealKey re-seals the resource key for a SECRETS_KEY rotation. The zero outcome: there is no
+	// key.
+	ResealKey(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
+}
+
+// EcosystemAgents reads what the feed has said about agents.
+type EcosystemAgents interface {
+	// Get returns nil for an agent the feed has said nothing about.
+	Get(ctx context.Context, agentID string) (*domain.EcosystemAgent, error)
+	// Sweep forgets active agents whose threshold is unset or older than
+	// domain.EcosystemThresholdRetention: every token it refused has expired.
+	Sweep(ctx context.Context) (int, error)
+}
+
+// ResourceKey is the resource's private key, opaque here: the adapter that makes one
+// (infra.ResourceKey) is the one that signs with it. It prints and marshals as redacted.
+type ResourceKey interface {
+	fmt.Formatter
+	IsResourceKey()
+}
+
+// ResourceCredentials is what the gateway needs to act as its resource in the agents registry.
+type ResourceCredentials struct {
+	ID, Name, Issuer string
+	Endpoints        domain.RegistryEndpoints
+	Key              ResourceKey
+}
+
+// LinkedResource is the registry's answer to an exchanged link code.
+type LinkedResource struct {
+	ResourceID, Name, Audience, Issuer string
+	// CredentialThumbprint is the registry's RFC 7638 thumbprint of the key it stored; "" when it
+	// does not say.
+	CredentialThumbprint string
+}
+
+// FeedPage is one answer of the events feed: continue from Cursor, at once when More.
+type FeedPage struct {
+	Events []domain.FeedEvent
+	Cursor string
+	More   bool
+}
+
+// The failures of Registry. Each comes as a *RegistryError.
+var (
+	// ErrRegistryUnreachable is no usable answer: nothing was learnt.
+	ErrRegistryUnreachable = errors.New("the agents registry cannot be reached")
+	// ErrFeedUnavailable is ErrRegistryUnreachable as the feed's reader names it.
+	ErrFeedUnavailable = ErrRegistryUnreachable
+	// ErrLinkCodeRefused is that the registry does not take the link code.
+	ErrLinkCodeRefused = errors.New("the link code was refused")
+	// ErrFeedRefused is that the registry does not take the resource's credentials.
+	ErrFeedRefused = errors.New("the agents registry refused the resource")
+	// ErrFeedCursor is that the registry cannot continue from the cursor: start again from its head.
+	ErrFeedCursor = errors.New("the agents registry refused the feed cursor")
+)
+
+// RegistryError is a failure of Registry: one of the errors above with a reason from a small fixed
+// set, safe to log. Nothing the registry said is in it.
+type RegistryError struct {
+	Err    error
+	Reason string
+}
+
+func (e *RegistryError) Error() string { return e.Err.Error() + ": " + e.Reason }
+
+// Unwrap implements errors.Unwrap.
+func (e *RegistryError) Unwrap() error { return e.Err }
+
+// Registry talks to the agents registry the gateway is linked to (adapter: infra.RegistryClient).
+type Registry interface {
+	// Discover reads the discovery document; domain.EcosystemEndpointsOf judges it.
+	Discover(ctx context.Context, discoveryURL string) (domain.RegistryMetadata, error)
+	// Consume trades a link code for a resource whose key is publicJWK.
+	Consume(ctx context.Context, e domain.RegistryEndpoints, code kernel.Secret, publicJWK []byte) (LinkedResource, error)
+	// UnlinkSelf tells the registry that the resource unlinks itself.
+	UnlinkSelf(ctx context.Context, c ResourceCredentials) error
+	// Events reads one page of the events feed after the cursor; a nil cursor asks for the head.
+	Events(ctx context.Context, c ResourceCredentials, after *string) (FeedPage, error)
+}

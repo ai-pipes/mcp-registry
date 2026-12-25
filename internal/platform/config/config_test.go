@@ -1,8 +1,15 @@
 package config_test
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -924,5 +931,303 @@ func TestAllowEEDowngradeIsStrict(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "ALLOW_EE_DOWNGRADE: must be true or false") {
 			t.Fatalf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestCallTokenConfig(t *testing.T) {
+	const (
+		issuer  = "https://reg.example"
+		aud     = "urn:uuid:7b0c1f2a-3d4e-4f50-8a9b-0c1d2e3f4a5b"
+		jwks    = issuer + "/.well-known/jwks.json"
+		badURL  = "must be the agents registry's PUBLIC_BASE_URL without a trailing slash (the registry's iss claim), https (http only on a loopback host)"
+		badJWKS = "must be https (http only on a loopback host), without credentials, query or fragment"
+	)
+	both := func(t *testing.T, iss string) env {
+		return baseEnv(t).with("CALL_TOKEN_ISSUER", iss, "CALL_TOKEN_AUDIENCE", aud)
+	}
+	for _, tc := range []struct {
+		name string
+		env  env
+		want *config.CallTokenTrust
+	}{
+		{"none set", baseEnv(t), nil},
+		{"empty counts as unset", both(t, "").with("CALL_TOKEN_AUDIENCE", "", "CALL_TOKEN_JWKS_URL", ""), nil},
+		{"the default JWKS URL", both(t, issuer), &config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks, ResourceName: "mcp"}},
+		{"an issuer with a path", both(t, issuer+"/agents"), &config.CallTokenTrust{Issuer: issuer + "/agents", Audience: aud, JWKSURL: issuer + "/agents/.well-known/jwks.json", ResourceName: "mcp"}},
+		{
+			"an explicit JWKS URL wins", both(t, issuer).with("CALL_TOKEN_JWKS_URL", "https://keys.internal/jwks"),
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: "https://keys.internal/jwks", ResourceName: "mcp"},
+		},
+		{
+			"http on localhost", both(t, "http://localhost:8080"),
+			&config.CallTokenTrust{Issuer: "http://localhost:8080", Audience: aud, JWKSURL: "http://localhost:8080/.well-known/jwks.json", ResourceName: "mcp"},
+		},
+		{
+			"http on the IPv4 loopback", both(t, "http://127.0.0.1:8080"),
+			&config.CallTokenTrust{Issuer: "http://127.0.0.1:8080", Audience: aud, JWKSURL: "http://127.0.0.1:8080/.well-known/jwks.json", ResourceName: "mcp"},
+		},
+		{
+			"http on the IPv6 loopback", both(t, "http://[::1]:8080"),
+			&config.CallTokenTrust{Issuer: "http://[::1]:8080", Audience: aud, JWKSURL: "http://[::1]:8080/.well-known/jwks.json", ResourceName: "mcp"},
+		},
+		{
+			"the audience is trimmed", both(t, issuer).with("CALL_TOKEN_AUDIENCE", " "+aud+"\n"),
+			&config.CallTokenTrust{Issuer: issuer, Audience: aud, JWKSURL: jwks, ResourceName: "mcp"},
+		},
+		{
+			"an audience of 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 512)),
+			&config.CallTokenTrust{Issuer: issuer, Audience: strings.Repeat("a", 512), JWKSURL: jwks, ResourceName: "mcp"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Load(tc.env, noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.want == nil && c.CallTokens != nil:
+				t.Fatalf("CallTokens = %+v, want nil", *c.CallTokens)
+			case tc.want != nil && c.CallTokens == nil:
+				t.Fatalf("CallTokens = nil, want %+v", *tc.want)
+			case tc.want != nil:
+				want := *tc.want
+				want.RegistryURL = want.Issuer
+				if got := *c.CallTokens; got.ResourceKey.IsSet() || got.Issuer != want.Issuer || got.Audience != want.Audience ||
+					got.JWKSURL != want.JWKSURL || got.ResourceName != want.ResourceName || got.RegistryURL != want.RegistryURL {
+					t.Fatalf("CallTokens = %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, variable, msg string
+		env                 env
+	}{
+		{
+			"only the issuer", "CALL_TOKEN_AUDIENCE", "required when CALL_TOKEN_ISSUER is set (both or neither)",
+			baseEnv(t).with("CALL_TOKEN_ISSUER", issuer),
+		},
+		{
+			"only the audience", "CALL_TOKEN_ISSUER", "required when CALL_TOKEN_AUDIENCE is set (both or neither)",
+			baseEnv(t).with("CALL_TOKEN_AUDIENCE", aud),
+		},
+		{"a trailing slash", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"/")},
+		{"a path with a trailing slash", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"/agents/")},
+		{"http on another host", "CALL_TOKEN_ISSUER", badURL, both(t, "http://reg.example")},
+		{"another scheme", "CALL_TOKEN_ISSUER", badURL, both(t, "ftp://reg.example")},
+		{"a query", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"?a=1")},
+		{"an empty query", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"?")},
+		{"a fragment", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"#x")},
+		{"an empty fragment", "CALL_TOKEN_ISSUER", badURL, both(t, issuer+"#")},
+		{"credentials", "CALL_TOKEN_ISSUER", badURL, both(t, "https://u:p@reg.example")},
+		{"a blank audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", "  ")},
+		{"a long audience", "CALL_TOKEN_AUDIENCE", "must be 1 to 512 bytes", both(t, issuer).with("CALL_TOKEN_AUDIENCE", strings.Repeat("a", 513))},
+		{"a JWKS URL over http", "CALL_TOKEN_JWKS_URL", badJWKS, both(t, issuer).with("CALL_TOKEN_JWKS_URL", "http://keys.internal/jwks")},
+		{"a JWKS URL with a query", "CALL_TOKEN_JWKS_URL", badJWKS, both(t, issuer).with("CALL_TOKEN_JWKS_URL", issuer+"/jwks?a=1")},
+		{
+			"a JWKS URL without the issuer", "CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER",
+			baseEnv(t).with("CALL_TOKEN_JWKS_URL", jwks),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, noFiles)
+			got := issueOf(err)
+			if len(got) != 1 || got[0].Name != tc.variable || got[0].Message != tc.msg {
+				t.Fatalf("issues = %+v, want one %s: %s", got, tc.variable, tc.msg)
+			}
+		})
+	}
+
+	t.Run("a value that is no URL is reported once", func(t *testing.T) {
+		_, err := config.Load(both(t, "reg.example"), noFiles)
+		if got := issueOf(err); len(got) != 1 || got[0].Name != "CALL_TOKEN_ISSUER" {
+			t.Fatalf("issues = %+v", got)
+		}
+	})
+}
+
+func TestCallTokenAudienceMustNotBeTheIssuer(t *testing.T) {
+	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "https://reg.example"), noFiles)
+	got := issueOf(err)
+	want := config.Issue{Name: "CALL_TOKEN_AUDIENCE", Message: "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
+
+func TestCallTokenResourceName(t *testing.T) {
+	const badName = "must match ^[a-z][a-z0-9-]{0,62}$"
+	configured := func(t *testing.T) env {
+		return baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "urn:uuid:gw")
+	}
+	longest := "a" + strings.Repeat("-", 62)
+	for _, tc := range []struct{ given, want string }{{"", "mcp"}, {"gateway-2", "gateway-2"}, {longest, longest}} {
+		c, err := config.Load(configured(t).with("CALL_TOKEN_RESOURCE_NAME", tc.given), noFiles)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.given, err)
+		}
+		if c.CallTokens.ResourceName != tc.want {
+			t.Fatalf("%q: ResourceName = %q, want %q", tc.given, c.CallTokens.ResourceName, tc.want)
+		}
+	}
+	for _, bad := range []string{"Mcp", "1mcp", "-mcp", "m:cp", "mcp ", longest + "a"} {
+		_, err := config.Load(configured(t).with("CALL_TOKEN_RESOURCE_NAME", bad), noFiles)
+		got := issueOf(err)
+		want := config.Issue{Name: "CALL_TOKEN_RESOURCE_NAME", Message: badName}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("%q: issues = %+v, want %+v", bad, got, want)
+		}
+	}
+	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_RESOURCE_NAME", "mcp"), noFiles)
+	got := issueOf(err)
+	want := config.Issue{Name: "CALL_TOKEN_RESOURCE_NAME", Message: "needs CALL_TOKEN_ISSUER"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
+
+// resourceKeyPEM is a PKCS#8 PEM of key.
+func resourceKeyPEM(t *testing.T, blockType string, key any) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}))
+}
+
+const resourceAudience = "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01"
+
+func resourceEnv(t *testing.T) env {
+	return baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", resourceAudience,
+		"CALL_TOKEN_RESOURCE_KEY_FILE", "/run/key.pem")
+}
+
+func keyFile(content string) func(string) (string, error) {
+	return func(path string) (string, error) {
+		if path != "/run/key.pem" {
+			return "", errors.New("no such file")
+		}
+		return content, nil
+	}
+}
+
+func TestCallTokenResourceKey(t *testing.T) {
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]crypto.Signer{"Ed25519": edKey, "P-256": ecKey} {
+		t.Run(name, func(t *testing.T) {
+			text := resourceKeyPEM(t, "PRIVATE KEY", key)
+			c, err := config.Load(resourceEnv(t), keyFile(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.CallTokens.ResourceKey.Reveal() != strings.TrimSpace(text) || c.CallTokens.RegistryURL != "https://reg.example" {
+				t.Fatalf("CallTokens = %+v", *c.CallTokens)
+			}
+			signer, err := config.ParseResourceKey(c.CallTokens.ResourceKey)
+			if err != nil || !signer.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(key.Public()) {
+				t.Fatalf("ParseResourceKey: %v", err)
+			}
+			if dump := fmt.Sprintf("%v %+v %s", c, *c.CallTokens, c.CallTokens.ResourceKey); strings.Contains(dump, "PRIVATE") {
+				t.Fatalf("the key is printed: %s", dump)
+			}
+		})
+	}
+
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := resourceKeyPEM(t, "PRIVATE KEY", edKey)
+	const bad = "must be a PKCS#8 PEM Ed25519 or P-256 private key (the file /run/key.pem)"
+	const badAud = "must be urn:uuid:<resource id> when CALL_TOKEN_RESOURCE_KEY_FILE is set"
+	for _, tc := range []struct {
+		name, variable, msg, content string
+		env                          env
+	}{
+		{"not a PEM", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, "hello", resourceEnv(t)},
+		{"another block type", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "EC PRIVATE KEY", ecKey), resourceEnv(t)},
+		{"two blocks", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, good + good, resourceEnv(t)},
+		{"P-384", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "PRIVATE KEY", p384), resourceEnv(t)},
+		{"RSA", "CALL_TOKEN_RESOURCE_KEY_FILE", bad, resourceKeyPEM(t, "PRIVATE KEY", rsaKey), resourceEnv(t)},
+		{"an empty file", "CALL_TOKEN_RESOURCE_KEY_FILE", "the file /run/key.pem is empty", "\n", resourceEnv(t)},
+		{
+			"an unreadable file", "CALL_TOKEN_RESOURCE_KEY_FILE", "cannot read the file /nope", good,
+			resourceEnv(t).with("CALL_TOKEN_RESOURCE_KEY_FILE", "/nope"),
+		},
+		{
+			"without the issuer", "CALL_TOKEN_RESOURCE_KEY_FILE", "needs CALL_TOKEN_ISSUER", good,
+			baseEnv(t).with("CALL_TOKEN_RESOURCE_KEY_FILE", "/run/key.pem"),
+		},
+		{"an audience that is no URN", "CALL_TOKEN_AUDIENCE", badAud, good, resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "gateway")},
+		{
+			"an upper-case UUID", "CALL_TOKEN_AUDIENCE", badAud, good,
+			resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "urn:uuid:0D6E3F9A-1B2C-4D3E-8F4A-5B6C7D8E9F01"),
+		},
+		{"a UUID that is not canonical", "CALL_TOKEN_AUDIENCE", badAud, good, resourceEnv(t).with("CALL_TOKEN_AUDIENCE", "urn:uuid:0d6e3f9a1b2c4d3e8f4a5b6c7d8e9f01")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, keyFile(tc.content))
+			got := issueOf(err)
+			want := config.Issue{Name: tc.variable, Message: tc.msg}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("issues = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	t.Run("there is no variant without _FILE", func(t *testing.T) {
+		c, err := config.Load(baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", "gateway",
+			"CALL_TOKEN_RESOURCE_KEY", good), noFiles)
+		if err != nil || c.CallTokens.ResourceKey.IsSet() {
+			t.Fatalf("err=%v", err)
+		}
+	})
+}
+
+func TestCallTokenRegistryURL(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := keyFile(resourceKeyPEM(t, "PRIVATE KEY", key))
+	for _, given := range []string{"https://agents.internal", "http://localhost:8080"} {
+		c, err := config.Load(resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", given), file)
+		if err != nil || c.CallTokens.RegistryURL != given || c.CallTokens.Issuer != "https://reg.example" {
+			t.Fatalf("%q: err=%v", given, err)
+		}
+	}
+	const badURL = "must be https (http only on a loopback host), without credentials, query or fragment"
+	for _, tc := range []struct {
+		name, msg string
+		env       env
+	}{
+		{"http on another host", badURL, resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", "http://agents.internal")},
+		{"a query", badURL, resourceEnv(t).with("CALL_TOKEN_REGISTRY_URL", "https://agents.internal?a=1")},
+		{
+			"without the key", "needs CALL_TOKEN_RESOURCE_KEY_FILE",
+			baseEnv(t).with("CALL_TOKEN_ISSUER", "https://reg.example", "CALL_TOKEN_AUDIENCE", resourceAudience, "CALL_TOKEN_REGISTRY_URL", "https://agents.internal"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, file)
+			got := issueOf(err)
+			want := config.Issue{Name: "CALL_TOKEN_REGISTRY_URL", Message: tc.msg}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("issues = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

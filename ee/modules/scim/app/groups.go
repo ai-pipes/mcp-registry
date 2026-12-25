@@ -159,7 +159,7 @@ func writeGroup(ctx context.Context, d Deps, id string, plan func(stored *GroupR
 			return err
 		}
 		if after != nil {
-			if err := normalise(after, groupName(d)); err != nil {
+			if err := normalise(before, after, groupName(d)); err != nil {
 				return err
 			}
 		}
@@ -192,11 +192,20 @@ func writeGroup(ctx context.Context, d Deps, id string, plan func(stored *GroupR
 }
 
 // normalise trims the Group's names and turns its members into distinct lower-case user ids; a
-// member that is not a resource id is an unknown member, and a Group refused by domain.CheckGroup
-// or without a name under the configured source (domain.CheckGroupName) is refused.
-func normalise(g *domain.GroupResource, source string) error {
+// member that is not a resource id is an unknown member, and a Group refused by domain.CheckGroup,
+// bringing in an ar: name against before, the stored Group (nil for a create:
+// domain.CheckEcosystemNames), or without a name under the configured source
+// (domain.CheckGroupName) is refused.
+func normalise(before, g *domain.GroupResource, source string) error {
 	g.DisplayName, g.ExternalID = kernel.JSTrim(g.DisplayName), kernel.JSTrim(g.ExternalID)
 	if err := domain.CheckGroup(*g); err != nil {
+		return err
+	}
+	var stored domain.GroupResource
+	if before != nil {
+		stored = *before
+	}
+	if err := domain.CheckEcosystemNames(stored, *g); err != nil {
 		return err
 	}
 	members := make([]string, 0, len(g.Members))
@@ -240,7 +249,7 @@ func planned(stored *GroupRecord, d Deps, plan func(stored *GroupRecord) (*domai
 	if after != nil {
 		c := *after
 		c.Members = slices.Clone(after.Members)
-		if err := normalise(&c, groupName(d)); err != nil {
+		if err := normalise(before, &c, groupName(d)); err != nil {
 			return nil, err
 		}
 		after = &c

@@ -501,3 +501,90 @@ func TestAMemberOfANamelessGroupIsRefused(t *testing.T) {
 		t.Fatal("identity was asked")
 	}
 }
+
+// A Group named ar:... stored before the prefix was reserved gives its members nothing, and never
+// stands in the way of a removal from another group.
+func TestAStoredEcosystemGroupDoesNotBlockARemoval(t *testing.T) {
+	s := newGroupsSetup()
+	ann, bob := s.member(t, "ann"), s.member(t, "bob")
+	admins := s.mustCreateGroup(t, domain.GroupResource{DisplayName: adminGroup, Members: []string{ann, bob}})
+	old := "6a000000-0000-4000-8000-999999999999"
+	s.groups.rows[old] = &GroupRecord{ID: old, Resource: domain.GroupResource{DisplayName: "ar:ops", Members: []string{ann}}}
+	s.mustPatchGroup(t, admins.ID, []domain.PatchOp{memberOp("remove", ann)})
+	if got := s.groupsOf(ann); !reflect.DeepEqual(got, []string{}) {
+		t.Fatalf("ann groups %#v", got)
+	}
+	if got := s.groupsOf(bob); !reflect.DeepEqual(got, []string{adminGroup}) {
+		t.Fatalf("bob groups %v", got)
+	}
+}
+
+// Groups holding an ar: displayName or externalId from before the prefix was reserved still take
+// writes that keep it, so a member can be removed through them.
+func TestAStoredEcosystemNameDoesNotBlockMemberChanges(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored domain.GroupResource
+	}{
+		{"an ar: externalId", domain.GroupResource{DisplayName: adminGroup, ExternalID: "ar:x"}},
+		{"an ar: displayName", domain.GroupResource{DisplayName: "ar:ops"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newGroupsSetup()
+			ann, bob := s.member(t, "ann"), s.member(t, "bob")
+			id := "6a000000-0000-4000-8000-999999999999"
+			stored := c.stored
+			stored.Members = []string{ann, bob}
+			s.groups.rows[id] = &GroupRecord{ID: id, Resource: stored}
+			// Another group brings identity up to date with what the stored one gives.
+			s.mustCreateGroup(t, domain.GroupResource{DisplayName: "Ops", Members: []string{ann, bob}})
+			if got := slices.Contains(s.groupsOf(ann), adminGroup); got != (c.stored.DisplayName == adminGroup) {
+				t.Fatalf("ann groups before %#v", s.groupsOf(ann))
+			}
+
+			s.mustPatchGroup(t, id, []domain.PatchOp{memberOp("remove", ann)})
+			if got := s.groupsOf(ann); !reflect.DeepEqual(got, []string{"Ops"}) {
+				t.Fatalf("ann groups after PATCH %#v", got)
+			}
+
+			// PUT with the stored names, in another case and padded, is no new name either.
+			put := c.stored
+			put.Members = []string{ann}
+			for _, name := range []*string{&put.DisplayName, &put.ExternalID} {
+				if strings.HasPrefix(*name, "ar:") {
+					*name = " " + strings.ToUpper(*name)
+				}
+			}
+			if _, err := ReplaceGroup(s.ctx, s.d, id, put); err != nil {
+				t.Fatalf("PUT: %v", err)
+			}
+			if got := s.groupsOf(bob); !reflect.DeepEqual(got, []string{"Ops"}) {
+				t.Fatalf("bob groups after PUT %#v", got)
+			}
+		})
+	}
+}
+
+func TestAWriteThatBringsInAnEcosystemNameIsRefused(t *testing.T) {
+	s := newGroupsSetup()
+	ann := s.member(t, "ann")
+	for _, g := range []domain.GroupResource{{DisplayName: "ar:ops"}, {DisplayName: "Ops", ExternalID: "ar:ops"}} {
+		_, err := CreateGroup(s.ctx, s.d, g)
+		wantErr(t, err, 400, domain.ScimTypeInvalidValue)
+	}
+	id := "6a000000-0000-4000-8000-999999999999"
+	s.groups.rows[id] = &GroupRecord{ID: id, Resource: domain.GroupResource{DisplayName: "Sales", ExternalID: "ar:x", Members: []string{ann}}}
+	for _, g := range []domain.GroupResource{
+		{DisplayName: "ar:ops", ExternalID: "ar:x"},
+		{DisplayName: "Sales", ExternalID: "ar:y"},
+		{DisplayName: "ar:x", ExternalID: "ar:x"},
+	} {
+		_, err := ReplaceGroup(s.ctx, s.d, id, g)
+		wantErr(t, err, 400, domain.ScimTypeInvalidValue)
+		_, err = PatchGroup(s.ctx, s.d, id, []domain.PatchOp{
+			{Op: "replace", Value: map[string]any{"displayName": g.DisplayName, "externalId": g.ExternalID}},
+		})
+		wantErr(t, err, 400, domain.ScimTypeInvalidValue)
+	}
+}

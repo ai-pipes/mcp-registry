@@ -55,6 +55,22 @@ func (memPending) Consume(_ context.Context, state string) (*idapp.PendingLogin,
 	return &idapp.PendingLogin{State: kernel.NewSecret(state), ReturnTo: "/", ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
 }
 
+// memEcosystemLinks holds no link; SyncEnv remembers what it was given and answers conflict and err.
+type memEcosystemLinks struct {
+	idapp.EcosystemLinkRepository
+	row      *idapp.EcosystemLink
+	synced   []idapp.EcosystemLink
+	conflict bool
+	err      error
+}
+
+func (l *memEcosystemLinks) Get(context.Context) (*idapp.EcosystemLink, error) { return l.row, nil }
+
+func (l *memEcosystemLinks) SyncEnv(_ context.Context, link idapp.EcosystemLink, _ bool) (bool, error) {
+	l.synced = append(l.synced, link)
+	return l.conflict, l.err
+}
+
 // memOAuth registers every client under one id; the other methods are not reached.
 type memOAuth struct{ idapp.OAuthStore }
 
@@ -143,6 +159,7 @@ func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *
 	}}
 	pg.Sessions, pg.Tokens, pg.PendingLogins, pg.LoginLinks = sessions, memTokens{}, memPending{}, memLinks{}
 	pg.OAuth = memOAuth{}
+	pg.EcosystemLinks = &memEcosystemLinks{}
 
 	w := identityWiringOver(rt, pg, rejectingOIDC{})
 	cw := catalogWiringOver(rt, w, catinfra.Repos{Servers: memServers{}, Tools: memTools{}}, noUpstream{})
@@ -348,4 +365,39 @@ func TestRateLimitRetentionJobRunsEveryMinute(t *testing.T) {
 		}
 	}
 	t.Fatal("no rate-limit-retention job")
+}
+
+// Off, call tokens leave no trace, the start log included; on, one record names what is trusted.
+func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
+	const said = "call tokens: accepting tokens of"
+	snapshot := func(e *wiringEnv) idapp.EcosystemSnapshot {
+		s, err := e.w.deps.Trust.Current(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	off := newWiringEnv(t)
+	if s := snapshot(off); s.Configured || strings.Contains(off.logs.String(), said) {
+		t.Fatalf("without configuration: %+v, log %q", s, off.logs.String())
+	}
+	on := newWiringEnvWith(t, func(c *config.Config) {
+		c.CallTokens = &config.CallTokenTrust{Issuer: "https://reg.example", Audience: "urn:uuid:gw", JWKSURL: "https://reg.example/.well-known/jwks.json", ResourceName: "gw-name"}
+	}, t.TempDir())
+	if s := snapshot(on); !s.Configured || s.Verifier == nil || s.ResourceName != "gw-name" || s.Resource != nil {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	if on.w.deps.EcosystemAgents == nil || on.w.deps.Sections == nil {
+		t.Fatal("EcosystemAgents or Sections is not wired")
+	}
+	var found []map[string]any
+	for _, r := range on.logs.records(t) {
+		if msg, _ := r["msg"].(string); strings.Contains(msg, said) {
+			found = append(found, r)
+		}
+	}
+	const want = "call tokens: accepting tokens of https://reg.example for audience urn:uuid:gw"
+	if len(found) != 1 || found[0]["msg"] != want || found[0]["level"] != float64(30) {
+		t.Fatalf("records = %v, want one info %q", found, want)
+	}
 }

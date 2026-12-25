@@ -225,6 +225,9 @@
       ],
       "type": "string"
     },
+    "openToEcosystem": {
+      "type": "boolean"
+    },
     "slug": {
       "maxLength": 64,
       "minLength": 1,

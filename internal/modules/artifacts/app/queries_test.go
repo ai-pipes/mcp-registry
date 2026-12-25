@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -300,6 +301,41 @@ func TestProviderOwnedPersonIgnoresGrantsByName(t *testing.T) {
 	p.ProviderOwned = false
 	if _, err := app.GetArtifact(context.Background(), e.deps, p, domain.KindSkill, "alpha"); err != nil {
 		t.Fatalf("local: %v", err)
+	}
+}
+
+// An agent of the agents registry (a call token) is never an admin here, whatever role its account
+// has; folder rules for members still apply to it.
+func TestAnAdminRoleAgentGetsNoAdminBypass(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	open := e.addFolder(t, "open", nil)
+	secret := e.addFolder(t, "secret", hiddenPolicy())
+	e.addSkill(t, "plain", open)
+	hidden := e.addSkill(t, "hidden", secret)
+	e.addArtifact(t, domain.KindSkill, "unpublished", e.addFolder(t, "reviewed", reviewPolicy()), true)
+	agent := app.Principal{UserID: "u-agent", Role: identity.RoleAdmin, Via: identity.ViaCallToken, TokenID: "jkt", Sections: []string{}}
+
+	for _, slug := range []string{"hidden", "unpublished"} {
+		if _, err := app.GetArtifact(ctx, e.deps, agent, domain.KindSkill, slug); code(t, err) != domain.CodeNotFound {
+			t.Errorf("get %s: %v", slug, err)
+		}
+		if v, err := app.ServedSkill(ctx, e.deps, agent, slug); v != nil || err != nil {
+			t.Errorf("served %s = %+v, %v", slug, v, err)
+		}
+	}
+	if ok, err := app.CanSee(ctx, e.deps, agent, hidden); ok || err != nil {
+		t.Errorf("CanSee = %v, %v", ok, err)
+	}
+	folders, err := app.ListFolders(ctx, e.deps, agent, "all")
+	if err != nil || slices.Contains(folderSlugs(folders), "secret") {
+		t.Errorf("folders = %v, %v", folderSlugs(folders), err)
+	}
+	if _, err := app.ListBaselines(ctx, e.deps, agent); code(t, err) != domain.CodeForbidden {
+		t.Errorf("admin use case: %v", err)
+	}
+	if _, err := app.GetArtifact(ctx, e.deps, agent, domain.KindSkill, "plain"); err != nil {
+		t.Errorf("a skill open to everyone: %v", err)
 	}
 }
 

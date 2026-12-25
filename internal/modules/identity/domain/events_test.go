@@ -17,7 +17,7 @@ func TestUserDisabledEventCarriesThePersonTheAdminAndTheTimeInUTC(t *testing.T) 
 	if e.Payload["userId"] != "u-1" || e.Payload["by"] != "admin-1" || e.Payload["at"] != "2026-12-04T09:11:12.3456789Z" {
 		t.Fatalf("payload %v", e.Payload)
 	}
-	if !slices.Equal(domain.EventTypes(), []string{"identity.user_disabled"}) {
+	if !slices.Equal(domain.EventTypes(), []string{"identity.user_disabled", "identity.ecosystem_linked"}) {
 		t.Fatalf("EventTypes %v", domain.EventTypes())
 	}
 }

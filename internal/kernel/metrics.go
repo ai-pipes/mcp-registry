@@ -24,6 +24,11 @@ type Metrics interface {
 	// EmbedWait observes how long one text waited for a run slot of the local embedder before its
 	// run started; lane is EmbedLaneQuery or EmbedLanePassage.
 	EmbedWait(lane string, d time.Duration)
+	// EcosystemFeedPolled counts one poll of the agents registry's events feed; outcome is ok,
+	// unavailable, refused or resynced.
+	EcosystemFeedPolled(outcome string)
+	// EcosystemFeedSucceeded records when the events feed was last read and applied.
+	EcosystemFeedSucceeded(at time.Time)
 }
 
 // The values of EmbedWait's label: a search query, or a document being indexed.
@@ -72,3 +77,5 @@ func (noMetrics) LimiterHit(string)                          {}
 func (noMetrics) CallLogWriteFailed()                        {}
 func (noMetrics) LeaseHeld(string, bool)                     {}
 func (noMetrics) EmbedWait(string, time.Duration)            {}
+func (noMetrics) EcosystemFeedPolled(string)                 {}
+func (noMetrics) EcosystemFeedSucceeded(time.Time)           {}

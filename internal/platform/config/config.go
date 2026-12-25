@@ -4,7 +4,14 @@ package config
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -39,14 +46,36 @@ const (
 	maxSyncIntervalHours  = 24 * 365
 	maxAuditRetentionDays = 36500
 	defaultOIDCScopes     = "openid profile email groups"
+	// The longest CALL_TOKEN_AUDIENCE, bytes.
+	maxCallTokenAudienceBytes = 512
+	defaultCallTokenResource  = "mcp"
 	// maxSafeInteger is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
+)
+
+var (
+	// resourceURN is the audience of a resource's call tokens: its id in the registry.
+	resourceURN    = regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errResourceKey = errors.New("not a PKCS#8 PEM Ed25519 or P-256 private key")
 )
 
 // OIDCClient is the gateway's client at the identity provider.
 type OIDCClient struct {
 	Issuer, ClientID string
 	ClientSecret     Secret
+}
+
+// CallTokenTrust is the agents registry whose call tokens /mcp accepts. Issuer and Audience are
+// compared byte for byte with a token's iss and aud. ResourceName is the name of this gateway's
+// resource in the agents registry, the prefix of the sections in a token's scope.
+type CallTokenTrust struct {
+	Issuer, Audience, JWKSURL, ResourceName string
+	// RegistryURL is where the gateway reaches the registry to publish its sections
+	// (CALL_TOKEN_REGISTRY_URL, the Issuer by default).
+	RegistryURL string
+	// ResourceKey is the private key of the gateway's resource, as PEM (ParseResourceKey); unset:
+	// no sections are published.
+	ResourceKey Secret
 }
 
 // Config is the validated configuration.
@@ -73,12 +102,13 @@ type Config struct {
 	OIDCMaxLoginAgeDays       int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
 	OIDCScopes                string
 	OIDCGroupsClaim           string
-	OIDCSubjectClaim          string // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
-	LoginLinks                string // "auto" | "off"
-	MCPOAuth                  string // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
-	MCPOAuthCIMD              string // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
-	AllowEEDowngrade          bool   // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
-	OAuthMaxSessionDays       int    // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
+	OIDCSubjectClaim          string          // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
+	CallTokens                *CallTokenTrust // nil unless CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are both set
+	LoginLinks                string          // "auto" | "off"
+	MCPOAuth                  string          // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD              string          // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
+	AllowEEDowngrade          bool            // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
+	OAuthMaxSessionDays       int             // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
 	SyncIntervalHours         int
 	SyncMaxTools              int
 	CallLogRetentionDays      int
@@ -103,8 +133,9 @@ type Config struct {
 }
 
 var (
-	scopeSplit = regexp.MustCompile(`[\s,]+`)
-	logLevels  = []string{"fatal", "error", "warn", "info", "debug", "trace", "silent"}
+	scopeSplit   = regexp.MustCompile(`[\s,]+`)
+	resourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	logLevels    = []string{"fatal", "error", "warn", "info", "debug", "trace", "silent"}
 )
 
 // Load validates env (an empty value counts as unset) and returns the configuration, or an *Error
@@ -144,6 +175,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
+	loadCallTokens(set, readFile, &cfg, &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
 	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
@@ -311,6 +343,147 @@ func loadOIDC(set map[string]string, readFile func(string) (string, error), cfg 
 	if cfg.OIDCSubjectClaim == "" {
 		cfg.OIDCSubjectClaim = "sub"
 	}
+}
+
+// loadCallTokens: CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE, both or neither; CALL_TOKEN_JWKS_URL
+// only beside the issuer, whose /.well-known/jwks.json it defaults to; CALL_TOKEN_RESOURCE_NAME
+// only beside the issuer too, default mcp.
+func loadCallTokens(set map[string]string, readFile func(string) (string, error), cfg *Config, c *issues) {
+	before := len(c.list)
+	_, issuerGiven := set["CALL_TOKEN_ISSUER"]
+	audience, audienceGiven := set["CALL_TOKEN_AUDIENCE"]
+	audience = kernel.JSTrim(audience)
+	keyPath, keyGiven := set["CALL_TOKEN_RESOURCE_KEY_FILE"]
+
+	issuer := callTokenURLVar(set, "CALL_TOKEN_ISSUER", c)
+	if !issuerGiven && audienceGiven {
+		c.add("CALL_TOKEN_ISSUER", "required when CALL_TOKEN_AUDIENCE is set (both or neither)")
+	}
+	switch {
+	case !audienceGiven:
+		if issuerGiven {
+			c.add("CALL_TOKEN_AUDIENCE", "required when CALL_TOKEN_ISSUER is set (both or neither)")
+		}
+	case audience == "" || len(audience) > maxCallTokenAudienceBytes:
+		c.add("CALL_TOKEN_AUDIENCE", fmt.Sprintf("must be 1 to %d bytes", maxCallTokenAudienceBytes))
+	case audience == issuer:
+		c.add("CALL_TOKEN_AUDIENCE", "must not be CALL_TOKEN_ISSUER: that audience is the agents registry's own API")
+	case keyGiven && issuerGiven && !resourceURN.MatchString(audience):
+		c.add("CALL_TOKEN_AUDIENCE", "must be urn:uuid:<resource id> when CALL_TOKEN_RESOURCE_KEY_FILE is set")
+	}
+	jwks := callTokenURLVar(set, "CALL_TOKEN_JWKS_URL", c)
+	if _, ok := set["CALL_TOKEN_JWKS_URL"]; ok && !issuerGiven {
+		c.add("CALL_TOKEN_JWKS_URL", "needs CALL_TOKEN_ISSUER")
+	}
+	resource, resourceGiven := set["CALL_TOKEN_RESOURCE_NAME"]
+	switch {
+	case !resourceGiven:
+		resource = defaultCallTokenResource
+	case !issuerGiven:
+		c.add("CALL_TOKEN_RESOURCE_NAME", "needs CALL_TOKEN_ISSUER")
+	case !resourceName.MatchString(resource):
+		c.add("CALL_TOKEN_RESOURCE_NAME", "must match "+resourceName.String())
+	}
+	var key Secret
+	switch {
+	case !keyGiven:
+	case !issuerGiven:
+		c.add("CALL_TOKEN_RESOURCE_KEY_FILE", "needs CALL_TOKEN_ISSUER")
+	default:
+		key = resourceKeyVar(keyPath, readFile, c)
+	}
+	registry := callTokenURLVar(set, "CALL_TOKEN_REGISTRY_URL", c)
+	if _, ok := set["CALL_TOKEN_REGISTRY_URL"]; ok && !keyGiven {
+		c.add("CALL_TOKEN_REGISTRY_URL", "needs CALL_TOKEN_RESOURCE_KEY_FILE")
+	}
+
+	if !issuerGiven || !audienceGiven || len(c.list) > before {
+		return
+	}
+	if jwks == "" {
+		jwks = issuer + "/.well-known/jwks.json"
+	}
+	if registry == "" {
+		registry = issuer
+	}
+	cfg.CallTokens = &CallTokenTrust{
+		Issuer: issuer, Audience: audience, JWKSURL: jwks, ResourceName: resource, RegistryURL: registry, ResourceKey: key,
+	}
+}
+
+// resourceKeyVar reads CALL_TOKEN_RESOURCE_KEY_FILE. There is no variant without _FILE: a PEM
+// does not travel well through a variable, so only the file is read.
+func resourceKeyVar(path string, readFile func(string) (string, error), c *issues) Secret {
+	text, ok := fromFile(map[string]string{"CALL_TOKEN_RESOURCE_KEY_FILE": path}, "CALL_TOKEN_RESOURCE_KEY", readFile, c)
+	if !ok {
+		return Secret{}
+	}
+	key := NewSecret(text)
+	if _, err := ParseResourceKey(key); err != nil {
+		c.add("CALL_TOKEN_RESOURCE_KEY_FILE", "must be a PKCS#8 PEM Ed25519 or P-256 private key (the file "+path+")")
+		return Secret{}
+	}
+	return key
+}
+
+// ReadResourceKey reads the resource's private key from the file at path outside Load, for a
+// command that needs nothing else of the configuration. The refusals are Load's: an Issue named
+// CALL_TOKEN_RESOURCE_KEY_FILE that names the path, never the content.
+func ReadResourceKey(path string, readFile func(string) (string, error)) (Secret, error) {
+	var c issues
+	key := resourceKeyVar(path, readFile, &c)
+	if len(c.list) > 0 {
+		return Secret{}, c.list[0]
+	}
+	return key, nil
+}
+
+// ParseResourceKey reads CallTokenTrust.ResourceKey: one PEM block PRIVATE KEY (PKCS#8) holding an
+// Ed25519 or ECDSA P-256 key. The error never quotes the value.
+func ParseResourceKey(key Secret) (crypto.Signer, error) {
+	block, rest := pem.Decode([]byte(key.Reveal()))
+	if block == nil || block.Type != "PRIVATE KEY" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errResourceKey
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, errResourceKey
+	}
+	switch k := parsed.(type) {
+	case ed25519.PrivateKey:
+		return k, nil
+	case *ecdsa.PrivateKey:
+		if k.Curve == elliptic.P256() {
+			return k, nil
+		}
+	}
+	return nil, errResourceKey
+}
+
+// callTokenURLVar is urlVar for an address of the agents registry: https, or http on a loopback
+// host, without credentials, query or fragment. The value is kept as given. The issuer is compared
+// with iss byte for byte, and the registry trims every trailing slash from its iss, so an issuer
+// ending in one is refused.
+func callTokenURLVar(set map[string]string, name string, c *issues) string {
+	v := urlVar(set, name, false, c)
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	ok := err == nil && u.User == nil && !strings.ContainsAny(v, "?#") &&
+		(u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))
+	if name == "CALL_TOKEN_ISSUER" && strings.HasSuffix(v, "/") {
+		ok = false
+	}
+	if !ok {
+		msg := "must be https (http only on a loopback host), without credentials, query or fragment"
+		if name == "CALL_TOKEN_ISSUER" {
+			msg = "must be the agents registry's PUBLIC_BASE_URL without a trailing slash (the registry's iss claim), https (http only on a loopback host)"
+		}
+		c.add(name, msg)
+		return ""
+	}
+	return v
 }
 
 // loginLinksVar: LOGIN_LINKS is auto (default) or off; off needs OIDC, or nobody could sign in.

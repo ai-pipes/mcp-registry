@@ -1293,3 +1293,32 @@ func TestSaveSyncStateWritesListChanged(t *testing.T) {
 		t.Fatalf("false stored as false: %v", stored)
 	}
 }
+
+func TestOpenToEcosystemIsStoredWithItsEvent(t *testing.T) {
+	ctx := context.Background()
+	pool, r := setup(t)
+	none := withAuth(domain.AuthMode{Kind: domain.AuthNone})
+	open := newServer(t, "open", none, func(p *domain.NewServerParams) { p.OpenToEcosystem = true })
+	create(t, r, open)
+	create(t, r, newServer(t, "closed", none))
+	if !must(r.Servers.FindBySlug(ctx, "open")).OpenToEcosystem() || must(r.Servers.FindBySlug(ctx, "closed")).OpenToEcosystem() {
+		t.Fatal("the flag was not stored by create")
+	}
+	if got := outboxTypes(t, pool); !slices.Equal(got, []string{domain.EventServerChanged, domain.EventEcosystemChanged, domain.EventServerChanged}) {
+		t.Fatalf("outbox %v", got)
+	}
+	clearOutbox(t, pool)
+
+	s := load(t, r, "closed")
+	_, err := s.Update(domain.Changes{OpenToEcosystem: domain.Some(true)}, t1)
+	mustOK(t, err)
+	mustOK(t, save(t, r, s))
+	if got := outboxTypes(t, pool); !slices.Equal(got, []string{domain.EventEcosystemChanged}) {
+		t.Fatalf("outbox %v", got)
+	}
+	for _, l := range must(r.Servers.List(ctx)) {
+		if !l.Server.OpenToEcosystem() {
+			t.Fatalf("%s is listed closed", l.Server.Slug())
+		}
+	}
+}

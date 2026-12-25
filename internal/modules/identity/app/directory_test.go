@@ -460,3 +460,30 @@ func TestTheGroupMarkerOnCreateAndUnlink(t *testing.T) {
 		t.Fatalf("relink %+v %v", f.Store.userByID(res.UserID), err)
 	}
 }
+
+// An ar: name in a person's set is left out; the rest, a removal from the admin group included,
+// applies to the whole batch.
+func TestApplyDirectoryGroupsDropsEcosystemNamesAndAppliesTheRest(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	f.linked("a", "mcp-admins")
+	f.linked("b", "mcp-admins", "mcp-users")
+	f.linked("m", "mcp-users")
+	log := &fakeWarnLog{}
+	f.Deps.Logger = log
+	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{
+		{UserID: "b", Groups: []string{"ar:ops", "mcp-users"}},
+		{UserID: "m", Groups: []string{"mcp-users", "dev"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.Store.userByID("b"); b.Role != domain.RoleMember || !slices.Equal(b.Groups, []string{"mcp-users"}) {
+		t.Fatalf("b %+v", b)
+	}
+	if m := f.Store.userByID("m"); !slices.Equal(m.Groups, []string{"mcp-users", "dev"}) {
+		t.Fatalf("m %+v", m)
+	}
+	if len(log.records) != 1 {
+		t.Fatalf("warns %v", log.records)
+	}
+}

@@ -23,20 +23,22 @@ var _ app.UserRepository = (*pgUserRepository)(nil)
 
 // userColumns end with the user's local groups (localGroupsOfUser), so every read of a user, and
 // every write that returns the row, carries them in its one statement.
-const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, directory_groups_set, ` + localGroupsOfUser
+const userColumns = `id::text, oidc_sub, name, email, groups, role, disabled, created_at, last_login_at, access_suspended_at, kind, owner_id::text, directory_managed, blocked, directory_active, directory_groups_set, ecosystem_managed, ecosystem_groups, ` + localGroupsOfUser
 
-func scanUser(row pgx.Row) (domain.User, error) {
+// scanUser reads userColumns, then the caller's own extra columns.
+func scanUser(row pgx.Row, extra ...any) (domain.User, error) {
 	var u domain.User
 	var role, kind string
-	var groups, local []string
+	var groups, ecosystem, local []string
 	var created time.Time
-	err := row.Scan(&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &local)
+	err := row.Scan(append([]any{&u.ID, &u.OIDCSub, &u.Name, &u.Email, &groups, &role, &u.Disabled, &created, &u.LastLoginAt, &u.AccessSuspendedAt, &kind, &u.OwnerID, &u.DirectoryManaged, &u.Blocked, &u.DirectoryActive, &u.DirectoryGroupsSet, &u.EcosystemManaged, &ecosystem, &local}, extra...)...)
 	if err != nil {
 		return domain.User{}, err
 	}
 	u.Role = domain.Role(role)
 	u.Kind = domain.Kind(kind)
 	u.Groups = domain.CopyGroups(groups)
+	u.EcosystemGroups = domain.CopyGroups(ecosystem)
 	u.LocalGroups = domain.CopyGroups(local)
 	u.CreatedAt = created.UTC()
 	u.LastLoginAt = utcPtr(u.LastLoginAt)
@@ -151,15 +153,32 @@ func (r rowWithTail) Scan(dest ...any) error { return r.Row.Scan(append(dest, r.
 // on identity.users.oidc_sub (0002_identity.sql), one namespace for people and service accounts: a
 // person's sub is taken too, and two concurrent creations of one name store one row.
 func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
-	var u domain.User
-	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		var err error
-		u, err = scanUser(tx.QueryRow(ctx, `
+	return r.insertUnlessTaken(ctx, audit, `
       insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, owner_id)
       values ($1, $2, null, $3, 'member', $4, null, 'service', $5::uuid)
       on conflict (oidc_sub) do nothing
       returning `+userColumns,
-			in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID))
+		in.Sub, in.Name, domain.CopyGroups(in.Groups), us(in.At), in.OwnerID)
+}
+
+// CreateManagedAgent is CreateServiceAccount for an account the agents registry manages: no owner,
+// no groups of its own, and the groups of the token that created it.
+func (r *pgUserRepository) CreateManagedAgent(ctx context.Context, in app.NewManagedAgent, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
+	return r.insertUnlessTaken(ctx, audit, `
+      insert into identity.users (oidc_sub, name, email, groups, role, created_at, last_login_at, kind, ecosystem_managed, ecosystem_groups)
+      values ($1, $2, null, '{}', 'member', $3, null, 'service', true, $4)
+      on conflict (oidc_sub) do nothing
+      returning `+userColumns,
+		in.Sub, in.Name, us(in.At), domain.CopyGroups(in.Groups))
+}
+
+// insertUnlessTaken runs an insert of one user that does nothing on a taken sub and returns
+// userColumns, with the audit records of the stored row in its transaction.
+func (r *pgUserRepository) insertUnlessTaken(ctx context.Context, audit app.AuditFor[domain.User], query string, args ...any) (domain.User, bool, error) {
+	var u domain.User
+	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx, query, args...))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNothingStored
 		}
@@ -175,6 +194,33 @@ func (r *pgUserRepository) CreateServiceAccount(ctx context.Context, in app.NewS
 		return domain.User{}, false, err
 	}
 	return u, true, nil
+}
+
+// SetEcosystemGroups writes the groups of an agent's token to its account and marks it managed; a
+// disabled account, a person, an unknown id and an account that already agrees are not written,
+// and nothing is recorded. The condition is part of the update, so of concurrent requests with the
+// same groups one writes and one records.
+func (r *pgUserRepository) SetEcosystemGroups(ctx context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error) {
+	if !isUUID(id) {
+		return nil, nil
+	}
+	var u domain.User
+	err := writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx, `
+      update identity.users set ecosystem_managed = true, ecosystem_groups = $2
+      where id = $1 and kind = 'service' and not disabled
+        and (not ecosystem_managed or ecosystem_groups is distinct from $2)
+      returning `+userColumns, id, domain.CopyGroups(groups)))
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 // SetGroups replaces the groups of a service account; a person's row is never written (where kind
@@ -202,17 +248,23 @@ func (r *pgUserRepository) Rekey(ctx context.Context, from, to string, audit []k
 }
 
 func (r *pgUserRepository) List(ctx context.Context) ([]domain.User, error) {
-	rows, err := r.pool.Query(ctx, `select `+userColumns+` from identity.users order by created_at, name`)
+	// Only the list shows the agent's state: the service account named after the agent.
+	rows, err := r.pool.Query(ctx, `select `+userColumns+`, coalesce(a.state, '')
+    from identity.users
+    left join identity.ecosystem_agents a on kind = 'service' and oidc_sub = $1 || a.agent_id::text
+    order by created_at, name`, domain.CallTokenSubPrefix)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []domain.User{}
 	for rows.Next() {
-		u, err := scanUser(rows)
+		var state domain.AgentState
+		u, err := scanUser(rows, &state)
 		if err != nil {
 			return nil, err
 		}
+		u.EcosystemState = state
 		out = append(out, u)
 	}
 	return out, rows.Err()

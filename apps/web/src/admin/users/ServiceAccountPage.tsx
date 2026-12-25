@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
+import { AgentStateBadge } from '@/admin/ecosystem/AgentStateBadge.tsx';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
@@ -233,11 +234,21 @@ export function ServiceAccountPage() {
             <dt className="text-muted-foreground">{t.sub}</dt>
             <dd className="font-mono">{account.sub}</dd>
             <dt className="text-muted-foreground">{t.status}</dt>
-            <dd>
+            <dd className="flex flex-wrap gap-1">
               <Badge variant={account.disabled ? 'secondary' : 'outline'}>
                 {account.disabled ? strings.users.disabled : strings.users.active}
               </Badge>
+              {account.ecosystemManaged === true && (
+                <Badge variant="outline">{t.ecosystemManagedBadge}</Badge>
+              )}
+              <AgentStateBadge state={account.ecosystemState} />
             </dd>
+            {account.ecosystemManaged === true && (
+              <>
+                <dt className="text-muted-foreground">{t.ecosystemGroupsLabel}</dt>
+                <dd>{account.ecosystemGroups?.join(', ') || t.noGroups}</dd>
+              </>
+            )}
           </dl>
           <GroupsEditor key={formatGroups(account.groups)} account={account} />
           <ServiceAccountTokens account={account} />

@@ -8,11 +8,12 @@ Servers and the snapshots of their tools. Schema `catalog.*`.
 - **Tool**: a snapshot of an upstream tool with an admin's `hidden` flag, which survives syncs. A hidden tool is neither found nor callable.
 - **ToolRef**: `<server>.<tool>`, split at the **first** dot: upstream names may contain dots.
 - **Auth mode**: `none`, `shared_secret`, `pat_user`, `oauth_user`. The outgoing header is built only by `catalog.HeaderFor`.
-- **Access / CanUse**: everyone, or groups and named people. Admins may use any active server; nobody a disabled one. A person the directory owns is matched by groups only.
+- **Access / CanUse**: everyone, or groups and named people. Admins may use any active server; nobody a disabled one. A person the directory owns is matched by groups only. This is the rule for people and service accounts; `Server.CanBeUsedBy` picks it or the agent rule (`EcosystemAllows`, see "Rules that surprise").
 - **Tool access rule**: narrows one tool to groups and people, never opens a server. It belongs to the tool's name, so a tool the upstream renames has none; only `newTools: hide` covers that.
 
 ## Rules that surprise
 
+- **An agent of the agents registry (call token) is judged by its token's scope and the server's ecosystem flag only**; a server's access and "open to all" never apply to it; tool rules do, with its `ar:` groups. It is always a member, and a server with personal credentials is closed to it even with the flag on.
 - **The stored secret is cleared when the place it would be sent to changes** (auth kind; the URL for `shared_secret`; token URL, revoke URL or client id for `oauth_user`). Otherwise an edit could redirect a secret to another host. The form saves the server first and the secret after it, so a secret entered in the same save is kept. `formModel.ts` in the web UI only mirrors the rule for its warning.
 - **Reserved header names** (transport, `proxy-`, `x-forwarded-`, MCP protocol and trace headers) are refused only when they are chosen. A server stored with one before it was reserved keeps loading and saving.
 - **Optimistic concurrency:** edits are written only at the version that was read, else 409 `server_conflict`. The secret is written only when it was changed, so an edit does not undo a concurrent `rotate-secrets-key`.

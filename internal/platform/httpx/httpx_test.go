@@ -176,7 +176,8 @@ func TestStatusTable(t *testing.T) {
 		"not_found": 404, "invalid_token": 401, "unauthenticated": 401, "forbidden": 403, "csrf": 403,
 		"limit_exceeded": 413, "rate_limited": 429, "server_exists": 409, "server_conflict": 409, "service_account_exists": 409, "service_account": 400,
 		"sync_failed": 502, "directory_managed": 409, "invalid_request": 422, "invalid_anything": 422, "whatever": 400, "": 400,
-		"internal": 500,
+		"internal": 500, "call_token_issuer_unavailable": 503,
+		"already_linked": 409, "configured_by_environment": 409, "link_code_refused": 502, "registry_unreachable": 502,
 	}
 	for code, status := range want {
 		if got := httpx.StatusFor(code); got != status {

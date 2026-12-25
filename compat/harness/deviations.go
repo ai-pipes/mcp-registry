@@ -54,7 +54,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_identity_ecosystem.sql, 0032_catalog_ecosystem.sql, 0033_identity_ecosystem_link.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_identity_ecosystem.sql, 0032_catalog_ecosystem.sql, 0033_identity_ecosystem_link.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -84,6 +84,22 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevConnectAnySite,
 		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
 	},
+	{
+		ID:          DevCallTokens,
+		Description: "CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are set and /mcp gets an EdDSA at+jwt call token of that issuer: the reference ignores the variables and answers 401 invalid_token as to any unknown bearer value -> the image under test acts as the service account svc-agent-<sub> (401 invalid_token for another aud or typ and a disabled account, 401 \"token expired\", 401 \"call tokens work only at /mcp\" on other routes, 503 call_token_issuer_unavailable when the keys cannot be had); the image under test creates the managed service account svc-agent-<sub> on the first valid token, adds ar:<group> from the token's groups, lets it use only servers named by `scope` (`<CALL_TOKEN_RESOURCE_NAME>:<slug>`) and open to the ecosystem, and publishes those servers to the registry; an administrator cannot give a service account an ar: group over the API (422) or with create-service-account (dropped), the reference stores it in both; GET /api/users answers ecosystemManaged and ecosystemGroups on every account (false and [] on an account the registry does not manage), the reference has neither member",
+	},
+	{
+		ID:          DevClassicMetaTrace,
+		Description: "a classic (2025) request's params._meta.traceparent/tracestate are read like a 2026-07-28 request's, before the headers; the reference forwards nothing -> the image under test forwards them to the upstream of the call and logs the trace id",
+	},
+	{
+		ID:          DevEcosystem,
+		Description: "openToEcosystem of a server: the reference drops the field of POST and PUT /api/servers and answers no such member -> the image under test stores and returns openToEcosystem (false unless set), refuses a value that is no boolean and refuses it for a server with personal credentials",
+	},
+	{
+		ID:          DevEcosystemLink,
+		Description: "the link to an agents registry: the reference has no /api/ecosystem (404) and no `ecosystem` command -> the image under test links to an agents registry with a link string (/api/ecosystem, `mcp-registry ecosystem`), polls its events feed and refuses call tokens of suspended agents and tokens issued before a feed event's not_before; while the registry refuses the resource and after an unlink it refuses every call token, and CALL_TOKEN_* beside a link made with a link string stop the start",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -92,7 +108,7 @@ const (
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
 	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
-	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql and 0030_tool_access.sql, which 2.4.0 lacks. The
+	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_identity_ecosystem.sql, 0032_catalog_ecosystem.sql and 0033_identity_ecosystem_link.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.
@@ -131,6 +147,21 @@ const (
 	// with the gateway's own page, whose navigation brings the cookie. Judged by
 	// TestConnectionsConnectCallbackRefusals.
 	DevConnectAnySite Deviation = "connect-any-site"
+	// DevCallTokens: owner task of 2026-12-24 (agents registry STS): with CALL_TOKEN_ISSUER and
+	// CALL_TOKEN_AUDIENCE set, /mcp accepts the issuer's EdDSA at+jwt call tokens as the service
+	// account svc-agent-<sub>, which the first token creates, and publishes the servers open to the
+	// ecosystem to the registry. Judged by TestIdentityCallTokens.
+	DevCallTokens Deviation = "call-tokens"
+	// DevClassicMetaTrace: a classic (2025) request's params._meta.traceparent and tracestate are
+	// read like a 2026-07-28 request's, before the headers. Judged by TestGatewayTraceContext.
+	DevClassicMetaTrace Deviation = "classic-meta-trace"
+	// DevEcosystem: owner task of 2026-12-24 (agents registry, slice 0): an administrator opens a
+	// server to the agents of the agents registry. Judged by TestCatalogEcosystemFlag.
+	DevEcosystem Deviation = "ecosystem"
+	// DevEcosystemLink: owner task of 2026-12-25 (agents ecosystem, stage 1): the gateway links to
+	// an agents registry with one string and applies the registry's events feed to call tokens.
+	// Judged by TestEcosystemLink.
+	DevEcosystemLink Deviation = "ecosystem-link"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

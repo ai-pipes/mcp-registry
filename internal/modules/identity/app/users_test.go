@@ -357,3 +357,49 @@ func TestUserNames(t *testing.T) {
 		t.Fatalf("failure: %v", err)
 	}
 }
+
+// A managed account is shown with the agents registry's groups; a reserved ar: name among its own
+// stored groups (written before the rule) gives no access and is not listed, so the UI never sends
+// it back.
+func TestUserSummaryOfAManagedAccount(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{
+		ID: "s", OIDCSub: "svc-agent-x", Name: "agent-x", Kind: domain.KindService, Role: domain.RoleMember,
+		Groups: []string{"ct-ops", "AR:old", "local:x"}, EcosystemManaged: true, EcosystemGroups: []string{"ar:ops"},
+	})
+	f.seed(domain.User{ID: "p", OIDCSub: "p", Name: "p", Role: domain.RoleMember})
+	rows, err := app.ListUsers(ctx, f.Deps, adminPrincipal("root"))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if !rows[0].EcosystemManaged || !slices.Equal(rows[0].EcosystemGroups, []string{"ar:ops"}) {
+		t.Fatalf("managed = %+v", rows[0])
+	}
+	if !slices.Equal(rows[0].Groups, []string{"ct-ops", "local:x"}) {
+		t.Fatalf("groups = %v", rows[0].Groups)
+	}
+	if rows[1].EcosystemManaged || rows[1].EcosystemGroups == nil || len(rows[1].EcosystemGroups) != 0 {
+		t.Fatalf("other = %+v", rows[1])
+	}
+	if got := f.Store.userByID("s").Groups; len(got) != 3 {
+		t.Fatalf("stored groups changed: %v", got)
+	}
+}
+
+// The agent's state from the events feed is part of the admin's view; an account the feed said
+// nothing about has none.
+func TestUserSummaryCarriesTheAgentsState(t *testing.T) {
+	f := newFixture()
+	f.seed(domain.User{
+		ID: "s", OIDCSub: "svc-agent-x", Name: "agent-x", Kind: domain.KindService, Role: domain.RoleMember,
+		EcosystemManaged: true, EcosystemState: domain.AgentSuspended,
+	})
+	f.seed(domain.User{ID: "p", OIDCSub: "p", Name: "p", Role: domain.RoleMember})
+	rows, err := app.ListUsers(ctx, f.Deps, adminPrincipal("root"))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if rows[0].EcosystemState != domain.AgentSuspended || rows[1].EcosystemState != "" {
+		t.Fatalf("states = %q, %q", rows[0].EcosystemState, rows[1].EcosystemState)
+	}
+}

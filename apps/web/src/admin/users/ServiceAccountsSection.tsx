@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { AgentStateBadge } from '@/admin/ecosystem/AgentStateBadge.tsx';
 import { api } from '@/api/client.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -218,9 +219,15 @@ export function ServiceAccountsSection({ accounts }: { accounts: UserSummaryType
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={a.disabled ? 'secondary' : 'outline'}>
-                    {a.disabled ? strings.users.disabled : strings.users.active}
-                  </Badge>
+                  <div className="flex flex-wrap gap-1">
+                    <Badge variant={a.disabled ? 'secondary' : 'outline'}>
+                      {a.disabled ? strings.users.disabled : strings.users.active}
+                    </Badge>
+                    {a.ecosystemManaged === true && (
+                      <Badge variant="outline">{t.ecosystemManagedBadge}</Badge>
+                    )}
+                    <AgentStateBadge state={a.ecosystemState} />
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

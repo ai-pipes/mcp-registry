@@ -341,7 +341,11 @@ func TestABacklogOfCatalogEventsIsIndexedAtTheFirstStartWithSearch(t *testing.T)
 	emb := newFakeEmbeddingServer(t)
 
 	// A server without the search module: the events pile up in the outbox.
-	without := startRealWith(t, url, key, remoteEmbedder(emb), func(rt Runtime) []Module { return modules(rt)[:3] })
+	without := startRealWith(t, url, key, remoteEmbedder(emb), func(rt Runtime) []Module {
+		m := modules(rt)[:3]
+		m[2].Handlers = nil // the catalog's own one would make the table partial
+		return m
+	})
 	admin := person{without, without.person("alice", idapp.RoleAdmin)}
 	registerFiles(t, admin, newMCPFake(t, "alpha", "beta"))
 	if len(without.logs.find(t, msgNoOutboxWorker)) != 1 {
@@ -447,7 +451,7 @@ func TestShutdownWithAnIndexingRunInFlightKeepsTheVectorsAndClosesTheEmbedderLas
 		id := newIdentityWiring(rt)
 		cat := newCatalogWiring(rt, id)
 		w := searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderHandle{Embedder: probe, close: probe.close}, cat.service, newArtifactsWiring(rt, id).service)
-		return []Module{id.module(), platformModule(rt, id), cat.module(), w.module(), eventsDiscarded(identity.EventTypes())}
+		return []Module{id.module(), platformModule(rt, id), cat.module(), w.module(), eventsDiscarded([]string{identity.EventUserDisabled})}
 	}
 	rs := startRealWith(t, url, newKey(t), catalogConfig, build)
 	admin := person{rs, rs.person("alice", idapp.RoleAdmin)}

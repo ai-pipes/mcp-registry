@@ -70,6 +70,44 @@ func (l *fakeLimiter) Hit(_ context.Context, key string) (bool, int, bool, error
 	return !l.Deny, l.RetryAfter, l.LockNow, nil
 }
 
+// fakeCallTokens answers every verification with Claims and Err and records the raw values it got.
+type fakeCallTokens struct {
+	Claims domain.CallTokenClaims
+	Err    error
+	Got    []string
+}
+
+func (v *fakeCallTokens) Verify(_ context.Context, raw string) (domain.CallTokenClaims, error) {
+	v.Got = append(v.Got, raw)
+	return v.Claims, v.Err
+}
+
+// fakeTrust answers every read with Snap and Err.
+type fakeTrust struct {
+	Snap app.EcosystemSnapshot
+	Err  error
+}
+
+func (t *fakeTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return t.Snap, t.Err }
+
+func (*fakeTrust) Invalidate() {}
+
+func (*fakeTrust) CredentialsOf(app.EcosystemLink) (app.ResourceCredentials, bool) {
+	return app.ResourceCredentials{}, false
+}
+
+// fakeAgents is what the feed has said, by agent id.
+type fakeAgents struct {
+	byID map[string]*domain.EcosystemAgent
+	err  error
+}
+
+func (a *fakeAgents) Get(_ context.Context, id string) (*domain.EcosystemAgent, error) {
+	return a.byID[id], a.err
+}
+
+func (a *fakeAgents) Sweep(context.Context) (int, error) { return 0, nil }
+
 type fakeHasher struct{}
 
 func (fakeHasher) Hex(s string) string       { return "h:" + s }
@@ -433,6 +471,44 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time, aud
 	}
 	u.AccessSuspendedAt = &at
 	return true, nil
+}
+
+// CreateManagedAgent inserts unless the sub is taken, as CreateServiceAccount does.
+func (r fakeUsers) CreateManagedAgent(_ context.Context, in app.NewManagedAgent, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
+	for _, u := range r.s.users {
+		if u.OIDCSub == in.Sub {
+			return domain.User{}, false, nil
+		}
+	}
+	u := &domain.User{
+		ID: fmt.Sprintf("user-%d", r.s.nextID+1), OIDCSub: in.Sub, Name: in.Name, Groups: []string{},
+		Role: domain.RoleMember, CreatedAt: in.At, Kind: domain.KindService,
+		EcosystemManaged: true, EcosystemGroups: domain.CopyGroups(in.Groups),
+	}
+	if err := r.s.commit("users.createManagedAgent", auditOf(audit, *u)); err != nil {
+		return domain.User{}, false, err
+	}
+	r.s.nextID++
+	r.s.calls = append(r.s.calls, "users.createManagedAgent")
+	r.s.users = append(r.s.users, u)
+	return *u, true, nil
+}
+
+// SetEcosystemGroups writes a change to an enabled service account only, as the store's where
+// clause.
+func (r fakeUsers) SetEcosystemGroups(_ context.Context, id string, groups []string, audit []kernel.AuditEntry) (*domain.User, error) {
+	u := r.s.userByID(id)
+	if u == nil || u.Kind != domain.KindService || u.Disabled || u.EcosystemManaged && slices.Equal(u.EcosystemGroups, groups) {
+		return nil, nil
+	}
+	if err := r.s.commit("users.setEcosystemGroups", audit); err != nil {
+		return nil, err
+	}
+	u.EcosystemManaged = true
+	u.EcosystemGroups = domain.CopyGroups(groups)
+	r.s.calls = append(r.s.calls, "users.setEcosystemGroups")
+	c := *u
+	return &c, nil
 }
 
 // CreateServiceAccount inserts unless the sub is taken (then false, nothing changed).

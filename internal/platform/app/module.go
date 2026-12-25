@@ -65,7 +65,9 @@ type CLICommand struct {
 	Name  string
 	Usage string
 	Guard KeyGuard
-	Run   func(ctx context.Context, io CLIIO, args []string) error
+	// GuardFor, when set, takes the place of Guard for the command's arguments.
+	GuardFor func(args []string) KeyGuard
+	Run      func(ctx context.Context, io CLIIO, args []string) error
 }
 
 // Module is what a module's wiring hands the composition: everything the server and the CLI need
@@ -119,6 +121,11 @@ type Module struct {
 	// module logs its own record. A panic is recovered like FirstStart's. The server only; the CLI
 	// never runs it.
 	BeforeServing func(ctx context.Context)
+	// BeforeServingCheck refuses the start: it runs after the secrets key check and before the
+	// leader election, on every replica, and its error is the fatal record of the start (so it
+	// quotes no secret; an error it wraps is logged by its neutral fields only). The server only;
+	// the CLI never runs it.
+	BeforeServingCheck func(ctx context.Context) error
 	// Closers release what the module holds (the embedder's native session). The server runs them
 	// at the very end of the shutdown, one after another, only after the HTTP server, the outbox
 	// worker and the scheduler have stopped (all of them may still use what a closer releases),
@@ -355,6 +362,7 @@ type assembled struct {
 	firstStart     []func(ctx context.Context)
 	// beforeServing and closers: see Module.
 	beforeServing []func(ctx context.Context)
+	checks        []func(context.Context) error
 	closers       []func(ctx context.Context) error
 	commands      map[string]CLICommand
 	commandOrder  []string // the names in registration order (the usage text of extensions)
@@ -431,6 +439,9 @@ func assemble(mods []Module) (assembled, error) {
 		}
 		if m.FirstStart != nil {
 			a.firstStart = append(a.firstStart, m.FirstStart)
+		}
+		if m.BeforeServingCheck != nil {
+			a.checks = append(a.checks, m.BeforeServingCheck)
 		}
 		if m.BeforeServing != nil {
 			a.beforeServing = append(a.beforeServing, m.BeforeServing)

@@ -20,6 +20,23 @@
     "disabled": {
       "type": "boolean"
     },
+    "ecosystemGroups": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "ecosystemManaged": {
+      "type": "boolean"
+    },
+    "ecosystemState": {
+      "enum": [
+        "active",
+        "suspended",
+        "retired"
+      ],
+      "type": "string"
+    },
     "email": {
       "type": [
         "string",

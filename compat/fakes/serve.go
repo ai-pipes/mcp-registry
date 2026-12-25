@@ -8,6 +8,7 @@ package fakes
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -73,9 +74,12 @@ func listenPair(port string) (all, loopback net.Listener, err error) {
 
 // selfCheck dials 127.0.0.1:port and asks for the identity the fake serves on identityPath: the
 // connection must have been accepted by the fake's own listener, on every operating system.
-func selfCheck(port int, token string) error {
-	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, identityPath))
+func selfCheck(port int, token string) error { return selfCheckOver("http", nil, port, token) }
+
+// selfCheckOver is selfCheck over scheme; tlsCfg is the client's TLS configuration for https.
+func selfCheckOver(scheme string, tlsCfg *tls.Config, port int, token string) error {
+	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, TLSClientConfig: tlsCfg}}
+	resp, err := c.Get(fmt.Sprintf(scheme+"://127.0.0.1:%d%s", port, identityPath))
 	if err != nil {
 		return err
 	}
@@ -111,7 +115,7 @@ func serve(t *testing.T, h http.Handler) int {
 func serveE(cleanup func(func()), h http.Handler) (int, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxBindAttempts; attempt++ {
-		port, stop, err := tryServe(h)
+		port, stop, err := tryServe(h, nil, nil)
 		if err == nil {
 			cleanup(stop)
 			return port, nil
@@ -121,8 +125,26 @@ func serveE(cleanup func(func()), h http.Handler) (int, error) {
 	return 0, fmt.Errorf("no usable port in %d attempts, last error: %w", maxBindAttempts, lastErr)
 }
 
-// tryServe makes one attempt: listeners, server, self-check. stop closes everything.
-func tryServe(h http.Handler) (port int, stop func(), err error) {
+// serveTLS is serve over https: server is the listener's configuration, client the one the
+// self-check verifies it with. There is one attempt per port as in serve.
+func serveTLS(t *testing.T, h http.Handler, server, client *tls.Config) int {
+	t.Helper()
+	var lastErr error
+	for attempt := 1; attempt <= maxBindAttempts; attempt++ {
+		port, stop, err := tryServe(h, server, client)
+		if err == nil {
+			t.Cleanup(stop)
+			return port
+		}
+		lastErr = err
+	}
+	t.Fatalf("fake listen: no usable port in %d attempts, last error: %v", maxBindAttempts, lastErr)
+	return 0
+}
+
+// tryServe makes one attempt: listeners, server, self-check. stop closes everything. With a
+// server TLS configuration the fake speaks https.
+func tryServe(h http.Handler, server, client *tls.Config) (port int, stop func(), err error) {
 	ls, err := listenersFor(runtime.GOOS)
 	if err != nil {
 		return 0, nil, err
@@ -133,6 +155,13 @@ func tryServe(h http.Handler) (port int, stop func(), err error) {
 			_ = l.Close()
 		}
 		return 0, nil, fmt.Errorf("unexpected address %v", ls[0].Addr())
+	}
+	scheme := "http"
+	if server != nil {
+		scheme = "https"
+		for i := range ls {
+			ls[i] = tls.NewListener(ls[i], server)
+		}
 	}
 	token := randomToken("fake-")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -160,7 +189,7 @@ func tryServe(h http.Handler) (port int, stop func(), err error) {
 		_ = srv.Close()
 		wg.Wait()
 	}
-	if err := selfCheck(tcp.Port, token); err != nil {
+	if err := selfCheckOver(scheme, client, tcp.Port, token); err != nil {
 		stop()
 		return 0, nil, err
 	}

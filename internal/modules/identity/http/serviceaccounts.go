@@ -22,8 +22,8 @@ type setGroupsRequest struct {
 
 // groupsField is z.array(z.string()).max(domain.ServiceGroupsMax) for a member decoded into a
 // pointer: absent (or null) is "is required". Trimming, empties and repeats are the domain's. A
-// name with the reserved local: prefix is refused here (the domain would drop it silently): a
-// local group's members are set under /api/groups.
+// name with a reserved prefix is refused here (the domain would drop it silently): a local:
+// group's members are set under /api/groups, and ar: groups come from the agents registry.
 func groupsField(f *httpx.Fields, value *[]string) []string {
 	if value == nil {
 		f.Check(false, "groups", "is required")
@@ -31,6 +31,7 @@ func groupsField(f *httpx.Fields, value *[]string) []string {
 	}
 	f.Check(len(*value) <= domain.ServiceGroupsMax, "groups", "must have at most "+itoa(domain.ServiceGroupsMax)+" items")
 	f.Check(!slices.ContainsFunc(*value, domain.IsLocalGroup), "groups", "local groups are managed under /admin/groups")
+	f.Check(!slices.ContainsFunc(*value, domain.IsEcosystemGroup), "groups", "ar: groups come from the agents registry")
 	return *value
 }
 

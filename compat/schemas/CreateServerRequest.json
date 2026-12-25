@@ -225,6 +225,9 @@
       ],
       "type": "string"
     },
+    "openToEcosystem": {
+      "type": "boolean"
+    },
     "secret": {
       "anyOf": [
         {

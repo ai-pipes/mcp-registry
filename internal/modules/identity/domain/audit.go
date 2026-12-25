@@ -11,8 +11,8 @@ type AuditFact struct {
 	Meta   map[string]any
 }
 
-// MaxAuditGroupNames is how many group names each side of user.groups_changed lists; a longer side
-// is cut (in sorted order) and the record says truncated.
+// MaxAuditGroupNames is how many group names each group list of an audit record holds (both sides
+// of user.groups_changed, the records of ManagedAgentFact); a longer list is cut (in sorted order) and the record says truncated.
 const MaxAuditGroupNames = 50
 
 const (
@@ -41,16 +41,42 @@ func LoginChanges(before *User, after User) []AuditFact {
 	// Only the provider's groups: a local: name a row stored before the rule is not one of them.
 	added, removed := groupDifference(IDPGroups(before.Groups), IDPGroups(after.Groups))
 	if len(added) > 0 || len(removed) > 0 {
-		meta := map[string]any{}
-		cut := false
-		meta["added"], cut = capNames(added, cut)
-		meta["removed"], cut = capNames(removed, cut)
-		if cut {
-			meta["truncated"] = true
-		}
-		facts = append(facts, AuditFact{Action: "user.groups_changed", Meta: meta})
+		facts = append(facts, AuditFact{Action: "user.groups_changed", Meta: groupChanges(map[string]any{}, added, removed)})
 	}
 	return facts
+}
+
+// ManagedAgentFact is the record of a write a call token made to the account of the agent agentID
+// (sub): before are the account's stored ar: groups, after the token's. AgentCreate is
+// user.agent_provisioned and AgentAdopt user.agent_adopted, both with the groups; AgentRegroup is
+// user.agent_groups_changed with what was added and removed. The lists are cut as in LoginChanges.
+func ManagedAgentFact(step ManagedAgentStep, sub, agentID string, before, after []string) AuditFact {
+	if step == AgentRegroup {
+		added, removed := groupDifference(before, after)
+		return AuditFact{Action: "user.agent_groups_changed", Meta: groupChanges(map[string]any{"sub": sub}, added, removed)}
+	}
+	action := "user.agent_provisioned"
+	if step == AgentAdopt {
+		action = "user.agent_adopted"
+	}
+	groups, cut := capNames(CopyGroups(after), false)
+	meta := map[string]any{"sub": sub, "agentId": agentID, "groups": groups}
+	if cut {
+		meta["truncated"] = true
+	}
+	return AuditFact{Action: action, Meta: meta}
+}
+
+// groupChanges puts the capped added and removed names into meta, with truncated: true when either
+// was cut.
+func groupChanges(meta map[string]any, added, removed []string) map[string]any {
+	cut := false
+	meta["added"], cut = capNames(added, cut)
+	meta["removed"], cut = capNames(removed, cut)
+	if cut {
+		meta["truncated"] = true
+	}
+	return meta
 }
 
 // TokenIPLockedFact is the record of an address the sk_ token limiter has just locked out for

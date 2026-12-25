@@ -50,6 +50,8 @@ func (w identityWiring) commands() []CLICommand {
       Create a service account (a bot or CI job that never signs in) with exactly the given
       groups; prints its sub (svc-<name>), for create-token <sub>. A taken name is an error.
 `, Guard: GuardWarn, Run: w.createServiceAccount},
+		resourcePublicKeyCommand(),
+		w.ecosystemCommand(),
 	}
 }
 

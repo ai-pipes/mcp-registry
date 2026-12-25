@@ -14,8 +14,12 @@ const (
 	GroupNameExternalID  = "externalId"
 )
 
-// localPrefix marks the gateway's own groups (identity's local groups): never a directory's.
-const localPrefix = "local:"
+// The group name prefixes identity reserves, never a directory's: localPrefix marks the gateway's
+// own groups (identity's local groups), ecosystemPrefix the groups of the agents registry.
+const (
+	localPrefix     = "local:"
+	ecosystemPrefix = "ar:"
+)
 
 // GroupResource is the SCIM Group as this module keeps it: its names and its members' user ids
 // (the SCIM ids of Users), in the order they were added.
@@ -33,10 +37,10 @@ type MemberChange struct {
 }
 
 // NewGroup reads a POST or PUT body: a full resource (what the body leaves out is empty;
-// attributes the module does not keep are ignored). displayName is required.
+// attributes the module does not keep are ignored). displayName is required. CheckEcosystemNames
+// is left to the write, which knows the stored Group.
 func NewGroup(attrs map[string]any) (GroupResource, error) {
-	g, _, err := ApplyGroupPatch(GroupResource{}, []PatchOp{{Op: opReplace, Value: attrs}})
-	return g, err
+	return patched(GroupResource{}, []PatchOp{{Op: opReplace, Value: attrs}})
 }
 
 // ApplyGroupPatch applies a PATCH request to g and returns the result and the members change (g is
@@ -45,27 +49,38 @@ func NewGroup(attrs map[string]any) (GroupResource, error) {
 // remove takes the users given, every member without a value, or the one Entra ID's
 // `members[value eq "<id>"]` path names). Members are Users: a member of type Group is a 400
 // invalidValue (no nested groups). Other attributes are ignored. A removed or empty displayName
-// and a displayName or externalId starting with local: (the gateway's own groups) are a 400
-// invalidValue.
+// and a result CheckGroup or CheckEcosystemNames (against g) refuses are a 400 invalidValue.
 func ApplyGroupPatch(g GroupResource, ops []PatchOp) (GroupResource, MemberChange, error) {
-	targets, err := targetsOf(ops, groupURN)
+	out, err := patched(g, ops)
+	if err == nil {
+		err = CheckEcosystemNames(g, out)
+	}
 	if err != nil {
 		return g, MemberChange{}, err
+	}
+	return out, MemberChange{Add: missing(out.Members, g.Members), Remove: missing(g.Members, out.Members)}, nil
+}
+
+// patched is g with the operations applied, refused as CheckGroup refuses it.
+func patched(g GroupResource, ops []PatchOp) (GroupResource, error) {
+	targets, err := targetsOf(ops, groupURN)
+	if err != nil {
+		return g, err
 	}
 	out := g
 	out.Members = append([]string(nil), g.Members...)
 	for _, t := range targets {
 		if err := out.apply(t); err != nil {
-			return g, MemberChange{}, err
+			return g, err
 		}
 	}
 	if err := CheckGroup(out); err != nil {
-		return g, MemberChange{}, err
+		return g, err
 	}
 	if len(out.Members) == 0 {
 		out.Members = nil
 	}
-	return out, MemberChange{Add: missing(out.Members, g.Members), Remove: missing(g.Members, out.Members)}, nil
+	return out, nil
 }
 
 func (g *GroupResource) apply(t target) error {
@@ -150,17 +165,33 @@ func (g *GroupResource) remove(ids ...string) {
 
 // CheckGroup refuses a Group without a displayName, whose displayName or externalId starts with
 // local: (the gateway's own groups) or is over MaxGroupChars characters, each a 400 invalidValue.
+// The ar: prefix is CheckEcosystemNames's: it depends on the Group as stored.
 func CheckGroup(g GroupResource) error {
 	if strings.TrimSpace(g.DisplayName) == "" {
 		return badRequest(ScimTypeInvalidValue, "displayName is required")
 	}
-	if isLocal(g.DisplayName) || isLocal(g.ExternalID) {
+	if hasPrefix(g.DisplayName, localPrefix) || hasPrefix(g.ExternalID, localPrefix) {
 		return badRequest(ScimTypeInvalidValue, "a group name may not start with local: (the gateway's own groups)")
 	}
 	if err := tooLong("displayName", g.DisplayName, MaxGroupChars); err != nil {
 		return err
 	}
 	return tooLong("externalId", g.ExternalID, MaxGroupChars)
+}
+
+// CheckEcosystemNames refuses a write that brings in a displayName or externalId starting with ar:
+// (groups of the agents registry), a 400 invalidValue; before is the stored Group, zero for a
+// create. A stored ar: value kept as it is (without case and surrounding spaces) passes: refusing
+// it would block the removal of a member. It names no directory group (GroupNames).
+func CheckEcosystemNames(before, after GroupResource) error {
+	if bringsIn(before.DisplayName, after.DisplayName) || bringsIn(before.ExternalID, after.ExternalID) {
+		return badRequest(ScimTypeInvalidValue, "a group name may not start with ar: (groups of the agents registry)")
+	}
+	return nil
+}
+
+func bringsIn(before, after string) bool {
+	return hasPrefix(after, ecosystemPrefix) && !strings.EqualFold(strings.TrimSpace(before), strings.TrimSpace(after))
 }
 
 // memberIDsOf reads the members given: objects with a non-empty value, never of type Group.
@@ -192,8 +223,9 @@ func GroupNameOf(g GroupResource, source string) string {
 	return g.DisplayName
 }
 
-func isLocal(name string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), localPrefix)
+// hasPrefix judges a reserved prefix without case, after trimming.
+func hasPrefix(name, prefix string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), prefix)
 }
 
 // missing lists the ids of a that b does not hold, in a's order.
