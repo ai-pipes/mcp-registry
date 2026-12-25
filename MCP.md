@@ -39,7 +39,7 @@ The metadata documents, `/oauth/register`, `/oauth/token` and `/oauth/revoke` an
 
 ## Agents from an agents registry
 
-An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `grant_type=client_credentials`, its client assertion (signed with its key, or its Kubernetes ServiceAccount token) and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request). The token's `scope` must name each server the agent uses as `mcp:<slug>` (`mcp` is `CALL_TOKEN_RESOURCE_NAME`). The agent then sends that call token as the bearer of every request to `/mcp`:
+An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `grant_type=client_credentials`, its client assertion (signed with its key, or its Kubernetes ServiceAccount token) and `resource=<the gateway's audience>` (`CALL_TOKEN_AUDIENCE`, or `urn:uuid:<resource id>` of a linked gateway) (the agents registry's documentation and SDKs describe the request). The token's `scope` must name each server the agent uses as `mcp:<slug>` (`mcp` is the resource's name: `CALL_TOKEN_RESOURCE_NAME`, or the one it was linked under). The agent then sends that call token as the bearer of every request to `/mcp`:
 
 ```http
 POST /mcp HTTP/1.1

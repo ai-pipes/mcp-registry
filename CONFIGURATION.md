@@ -116,6 +116,8 @@ A sign-in the provider refuses suspends a person who already exists: when their 
 
 Optional. An agents registry identifies agents by their own keys. With it, an agent needs no `sk_` token here: it asks the registry's token service (STS) for a **call token** meant for this gateway, a short-lived signed JWT (`typ` `at+jwt`, `alg` `EdDSA`), and sends it to `/mcp` as `Authorization: Bearer <token>`. Call tokens work only at `/mcp`: everywhere else they are answered 401. The gateway takes one as a bearer token (it does not ask the agent to prove possession of its key), and refuses one that lives longer than 60 minutes or is longer than 16 KiB; clocks may differ by 30 seconds.
 
+Instead of these variables the gateway can be **linked** to the registry with one string, with nothing to set here: see [Linking with one string](OPERATIONS.md#linking-with-one-string). Use one way or the other: a start with the variables beside a link is refused.
+
 | Variable                       | Default                          | Rules                                                                                                                                                                                                                                          |
 | ------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CALL_TOKEN_ISSUER`            | unset                            | The agents registry's `PUBLIC_BASE_URL` without a trailing slash (the registry's `iss` claim), compared byte for byte (a trailing slash is refused at startup): `https`, or `http` only on a loopback host. No credentials, query or fragment. |
@@ -135,7 +137,7 @@ Set the issuer and the audience together, or neither: neither leaves call tokens
 
 ### Publishing sections
 
-Optional. The agents registry can keep this gateway as a **resource** with **sections**, one per server, named by the server's slug: the names a token's `scope` uses. With `CALL_TOKEN_RESOURCE_KEY_FILE` set, the gateway publishes that list itself, authenticating as the resource with its own key.
+Optional. The agents registry can keep this gateway as a **resource** with **sections**, one per server, named by the server's slug: the names a token's `scope` uses. With `CALL_TOKEN_RESOURCE_KEY_FILE` set, the gateway publishes that list itself, authenticating as the resource with its own key. It then also reads the registry's [events feed](OPERATIONS.md#the-events-feed) every 5 seconds, so that a suspension or a withdrawn access reaches tokens already issued within 30 seconds. A [linked](OPERATIONS.md#linking-with-one-string) gateway does both with the key it made itself.
 
 1. Make a key pair and keep the private half readable by the gateway only (the image runs as uid 1000):
 
