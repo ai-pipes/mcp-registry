@@ -46,6 +46,26 @@ func ctAccount(t *testing.T, admin *harness.Client, sub string) (ctUser, bool) {
 	return users[i], true
 }
 
+// ctAPIUsers is the raw body of GET /api/users.
+func ctAPIUsers(t *testing.T, admin *harness.Client) []byte {
+	t.Helper()
+	r := admin.Do(t, "GET", "/api/users", nil)
+	if r.Status != 200 {
+		t.Fatalf("GET /api/users: %d %.300s", r.Status, r.Body)
+	}
+	return r.Body
+}
+
+// ctStoredGroups are the groups the database holds for the account with that sub.
+func ctStoredGroups(t *testing.T, s *harness.Stack, sub string) []string {
+	t.Helper()
+	var groups []string
+	if err := s.DB.QueryRow(t.Context(), `select groups from identity.users where oidc_sub = $1`, sub).Scan(&groups); err != nil {
+		t.Fatal(err)
+	}
+	return groups
+}
+
 // TestIdentityCallTokens: the subtests are steps of one scenario; run the test as a whole.
 func TestIdentityCallTokens(t *testing.T) {
 	const (
@@ -57,7 +77,7 @@ func TestIdentityCallTokens(t *testing.T) {
 		caFile     = "/tmp/compat-agents-registry-ca.pem"
 		keyFile    = "/tmp/compat-agents-registry-resource.pem"
 	)
-	iss := fakes.StartCallTokenIssuer(t)
+	iss := fakes.StartCallTokenIssuer(t, resourceID)
 	// options is a gateway that trusts the issuer's authority, takes its keys from jwks and
 	// publishes its sections with the resource's key.
 	options := func(jwks string) harness.Options {
@@ -89,6 +109,11 @@ func TestIdentityCallTokens(t *testing.T) {
 			if !ok || !slices.Equal(u.Groups, []string{"ar:ops"}) {
 				t.Fatalf("reference: the account: %v %+v", ok, u)
 			}
+			for _, member := range []string{"ecosystemManaged", "ecosystemGroups"} {
+				if body := ctAPIUsers(t, admin); bytes.Contains(body, []byte(member)) {
+					t.Fatalf("reference: GET /api/users has %s: %.300s", member, body)
+				}
+			}
 			if r := admin.Do(t, "PUT", "/api/users/"+u.ID+"/groups", map[string]any{"groups": []string{"ar:dev"}}); r.Status != 204 {
 				t.Fatalf("reference: set an ar: group: %d %.300s", r.Status, r.Body)
 			}
@@ -108,7 +133,32 @@ func TestIdentityCallTokens(t *testing.T) {
 		if !ok {
 			t.Fatalf("no account svc-%s", name)
 		}
+		// Every account has the two members, an unmanaged one empty.
+		var raw []map[string]json.RawMessage
+		if err := json.Unmarshal(ctAPIUsers(t, admin), &raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, account := range raw {
+			if string(account["sub"]) != `"svc-`+name+`"` {
+				continue
+			}
+			if string(account["ecosystemManaged"]) != "false" || string(account["ecosystemGroups"]) != "[]" {
+				t.Fatalf("an unmanaged account: ecosystemManaged %s, ecosystemGroups %s", account["ecosystemManaged"], account["ecosystemGroups"])
+			}
+		}
 		refusal("set an ar: group", admin.Do(t, "PUT", "/api/users/"+u.ID+"/groups", map[string]any{"groups": []string{"ar:dev"}}))
+	})
+
+	t.Run("the CLI gives a service account no ar: group", func(t *testing.T) {
+		name := harness.Unique("ct-cli")
+		cliOK(t, s, "", "create-service-account", "--name", name, "--group", "ar:ops", "--group", "ct-ops")
+		want := []string{"ar:ops", "ct-ops"}
+		if s.Fixed(harness.DevCallTokens) {
+			want = []string{"ct-ops"} // dropped, as a local: name is
+		}
+		if got := ctStoredGroups(t, s, "svc-"+name); !slices.Equal(got, want) {
+			t.Fatalf("create-service-account stored %v, want %v", got, want)
+		}
 	})
 
 	up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("alpha", "beta")})
@@ -130,10 +180,11 @@ func TestIdentityCallTokens(t *testing.T) {
 			Sub: sub, Aud: audience, TTL: 5 * time.Minute, Scope: "mcp:" + slug, Groups: []string{"ops"}, NoCnf: true,
 		})
 	}
-	token := valid(t, agentID)
 
 	if !s.Fixed(harness.DevCallTokens) {
-		got := identityMCPInitialize(t, anon, token)
+		// The agent's account exists, made by hand: the reference refuses its token all the same.
+		cliOK(t, s, "", "create-service-account", "--name", "agent-"+agentID)
+		got := identityMCPInitialize(t, anon, valid(t, agentID))
 		apiKey := identityMCPInitialize(t, anon, "sk_"+harness.Unique("nobody"))
 		if got.Status != 401 || errorCode(t, got) != "invalid_token|invalid token" {
 			t.Fatalf("reference: a call token: %d %s", got.Status, got.Body)
@@ -145,9 +196,38 @@ func TestIdentityCallTokens(t *testing.T) {
 		return
 	}
 
+	// Neither a call token nor the resource's key may reach an answer of /mcp or the log.
+	led := newMCPLedger(t, s)
+	led.note(strings.Split(string(iss.ResourceKeyPEM()), "\n")[1])
+	// sign is a token the ledger watches for.
+	sign := func(t *testing.T, c fakes.CallTokenClaimsInput) string {
+		t.Helper()
+		bearer := iss.Token(t, c)
+		led.note(bearer)
+		return bearer
+	}
+	// fresh is a new valid token: the steps wait and restart, so none lives on an older step's.
+	fresh := func(t *testing.T, sub string) string {
+		t.Helper()
+		bearer := valid(t, sub)
+		led.note(bearer)
+		return bearer
+	}
+	// session and initialize are s.MCP and identityMCPInitialize with their answers in the ledger.
+	session := func(t *testing.T, bearer string) *mcp.ClientSession {
+		t.Helper()
+		return s.MCPRecording(t, bearer, led.record)
+	}
+	initialize := func(t *testing.T, c *harness.Client, bearer string) harness.Response {
+		t.Helper()
+		r := identityMCPInitialize(t, c, bearer)
+		led.record(r.Body)
+		return r
+	}
+
 	call := func(t *testing.T, bearer, server string) *mcp.CallToolResult {
 		t.Helper()
-		return catalogCallMCP(t, s.MCP(t, bearer), "call_tool", map[string]any{"tool": server + ".alpha", "arguments": map[string]any{}})
+		return catalogCallMCP(t, session(t, bearer), "call_tool", map[string]any{"tool": server + ".alpha", "arguments": map[string]any{}})
 	}
 	// hidden asserts that the agent is told what it is told of any tool it may not use.
 	hidden := func(t *testing.T, bearer, server string) {
@@ -181,7 +261,8 @@ func TestIdentityCallTokens(t *testing.T) {
 		if _, ok := ctAccount(t, admin, "svc-agent-"+agentID); ok {
 			t.Fatal("the account exists before the first token")
 		}
-		if r := identityMCPInitialize(t, anon, token); r.Status != 200 {
+		token := fresh(t, agentID)
+		if r := initialize(t, anon, token); r.Status != 200 {
 			t.Fatalf("initialize with a call token: %d, want 200: %s", r.Status, r.Body)
 		}
 		u, ok := ctAccount(t, admin, "svc-agent-"+agentID)
@@ -189,7 +270,7 @@ func TestIdentityCallTokens(t *testing.T) {
 			t.Fatalf("the account: %v %+v", ok, u)
 		}
 		account = u.ID
-		if list := catalogListServers(t, s.MCP(t, token)); len(list) != 0 {
+		if list := catalogListServers(t, session(t, token)); len(list) != 0 {
 			t.Fatalf("list_servers with no server open to the ecosystem: %+v", list)
 		}
 		hidden(t, token, slug)
@@ -198,13 +279,10 @@ func TestIdentityCallTokens(t *testing.T) {
 		t.FailNow()
 	}
 
-	// Neither a call token nor the resource's key may reach an answer of /mcp or the log.
-	led := newMCPLedger(t, s)
-	led.note(token, strings.Split(string(iss.ResourceKeyPEM()), "\n")[1])
-
 	t.Run("an opened server in the scope works, and is published once the registry takes it", func(t *testing.T) {
 		iss.FailPublications(true)
 		defer iss.FailPublications(false)
+		token := fresh(t, agentID)
 		setOpen(t, true)
 		// The registry refuses the publication; the agent works meanwhile.
 		harness.EventuallyWithin(t, "a refused publication", time.Minute, func() bool { return iss.FailedPublications() > 0 })
@@ -213,13 +291,13 @@ func TestIdentityCallTokens(t *testing.T) {
 		}
 		iss.FailPublications(false)
 		awaitPublished(t, []map[string]string{{"name": slug, "title": catalogGet(t, admin, slug).Name}})
-		list := catalogListServers(t, s.MCP(t, token))
+		list := catalogListServers(t, session(t, token))
 		if !catalogListedHas(list, slug) || catalogListedHas(list, openSlug) {
 			t.Fatalf("list_servers %+v, want %s without %s", list, slug, openSlug)
 		}
 		hidden(t, token, openSlug)
-		noScope := iss.Token(t, fakes.CallTokenClaimsInput{Sub: agentID, Aud: audience, TTL: 5 * time.Minute, Groups: []string{"ops"}, NoCnf: true})
-		if list := catalogListServers(t, s.MCP(t, noScope)); len(list) != 0 {
+		noScope := sign(t, fakes.CallTokenClaimsInput{Sub: agentID, Aud: audience, TTL: 5 * time.Minute, Groups: []string{"ops"}, NoCnf: true})
+		if list := catalogListServers(t, session(t, noScope)); len(list) != 0 {
 			t.Fatalf("list_servers with a token without scope: %+v", list)
 		}
 		// The call before the server was opened is in the log too, as denied.
@@ -238,11 +316,12 @@ func TestIdentityCallTokens(t *testing.T) {
 			{"ar:dev", []string{slug + ".alpha"}},
 			{"ar:ops", []string{slug + ".alpha", slug + ".beta"}},
 		} {
+			token := fresh(t, agentID)
 			rule := map[string]any{"kind": "groups", "groups": []string{c.group}, "users": []string{}}
 			if r := admin.Do(t, "PUT", "/api/servers/"+slug+"/tools/access", map[string]any{"tools": []string{"beta"}, "access": rule}); r.Status != 204 {
 				t.Fatalf("PUT access: %d %s", r.Status, r.Body)
 			}
-			hits := catalogHitRefs(catalogSearch(t, s.MCP(t, token), "test tool", 10, []string{slug}))
+			hits := catalogHitRefs(catalogSearch(t, session(t, token), "test tool", 10, []string{slug}))
 			slices.Sort(hits)
 			if !slices.Equal(hits, c.want) {
 				t.Fatalf("rule %s: search_tools %v, want %v", c.group, hits, c.want)
@@ -255,7 +334,7 @@ func TestIdentityCallTokens(t *testing.T) {
 		if u, ok := ctAccount(t, admin, "svc-agent-"+handMade); !ok || u.EcosystemManaged {
 			t.Fatalf("before the first token: %v %+v", ok, u)
 		}
-		if r := identityMCPInitialize(t, anon, valid(t, handMade)); r.Status != 200 {
+		if r := initialize(t, anon, fresh(t, handMade)); r.Status != 200 {
 			t.Fatalf("initialize: %d %s", r.Status, r.Body)
 		}
 		u, ok := ctAccount(t, admin, "svc-agent-"+handMade)
@@ -266,10 +345,9 @@ func TestIdentityCallTokens(t *testing.T) {
 
 	t.Run("a token without cnf is logged by its jti, with the trace of the request", func(t *testing.T) {
 		jti := harness.Unique("ct-jti")
-		bearer := iss.Token(t, fakes.CallTokenClaimsInput{
+		bearer := sign(t, fakes.CallTokenClaimsInput{
 			Sub: agentID, Aud: audience, TTL: 5 * time.Minute, Scope: "mcp:" + slug, Groups: []string{"ops"}, NoCnf: true, JTI: jti,
 		})
-		led.note(bearer)
 		up.Reset()
 		params := map[string]any{"name": "call_tool", "arguments": map[string]any{"tool": slug + ".alpha", "arguments": map[string]any{}}}
 		r := mcpPost(t, led, anon, bearer, mcpClassicBody(1, "tools/call", params), "traceparent: "+traceParent)
@@ -286,6 +364,7 @@ func TestIdentityCallTokens(t *testing.T) {
 	})
 
 	t.Run("closing the server takes it away at once and from the registry", func(t *testing.T) {
+		token := fresh(t, agentID)
 		setOpen(t, false)
 		hidden(t, token, slug)
 		awaitPublished(t, []map[string]string{})
@@ -294,7 +373,7 @@ func TestIdentityCallTokens(t *testing.T) {
 	// refused asserts the answer to a token that is not good.
 	refused := func(t *testing.T, what, bearer, text, description string) {
 		t.Helper()
-		r := identityMCPInitialize(t, anon, bearer)
+		r := initialize(t, anon, bearer)
 		if r.Status != 401 || errorCode(t, r) != "invalid_token|"+text {
 			t.Fatalf("%s: %d %s", what, r.Status, r.Body)
 		}
@@ -304,11 +383,11 @@ func TestIdentityCallTokens(t *testing.T) {
 	}
 
 	t.Run("another audience, another typ and an expired token are refused and create nothing", func(t *testing.T) {
-		wrongAud := iss.Token(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: iss.URL(), TTL: 5 * time.Minute})
+		wrongAud := sign(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: iss.URL(), TTL: 5 * time.Minute})
 		refused(t, "aud of the registry's own API", wrongAud, "invalid token", "")
-		jwt := iss.Token(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: audience, TTL: 5 * time.Minute, Typ: "JWT"})
+		jwt := sign(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: audience, TTL: 5 * time.Minute, Typ: "JWT"})
 		refused(t, "typ JWT", jwt, "invalid token", "")
-		expired := iss.Token(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: audience, TTL: -2 * time.Minute})
+		expired := sign(t, fakes.CallTokenClaimsInput{Sub: stranger, Aud: audience, TTL: -2 * time.Minute})
 		refused(t, "expired", expired, "token expired", "token expired")
 		if u, ok := ctAccount(t, admin, "svc-agent-"+stranger); ok {
 			t.Fatalf("a refused token made an account: %+v", u)
@@ -316,18 +395,22 @@ func TestIdentityCallTokens(t *testing.T) {
 	})
 
 	t.Run("a call token works only at /mcp", func(t *testing.T) {
-		r := anon.Do(t, "GET", "/api/artifacts", nil, "Authorization: Bearer "+token)
+		r := anon.Do(t, "GET", "/api/artifacts", nil, "Authorization: Bearer "+fresh(t, agentID))
 		if r.Status != 401 || errorCode(t, r) != "invalid_token|call tokens work only at /mcp" {
 			t.Fatalf("GET /api/artifacts: %d %s", r.Status, r.Body)
 		}
 	})
 
 	t.Run("a disabled account refuses the agent, and its next token does not enable it", func(t *testing.T) {
+		token := fresh(t, agentID)
+		if r := initialize(t, anon, token); r.Status != 200 {
+			t.Fatalf("initialize before disabling: %d %s", r.Status, r.Body)
+		}
 		if r := admin.Do(t, "POST", "/api/users/"+account+"/disabled", map[string]bool{"disabled": true}); r.Status != 204 {
 			t.Fatalf("disable: %d %s", r.Status, r.Body)
 		}
 		refused(t, "disabled account", token, "invalid token", "")
-		refused(t, "a new token of a disabled account", valid(t, agentID), "invalid token", "")
+		refused(t, "a new token of a disabled account", fresh(t, agentID), "invalid token", "")
 		if u, ok := ctAccount(t, admin, "svc-agent-"+agentID); !ok || !u.Disabled {
 			t.Fatalf("the account: %v %+v", ok, u)
 		}
@@ -337,7 +420,8 @@ func TestIdentityCallTokens(t *testing.T) {
 		// Nothing listens on the discard port of the container's loopback.
 		down := harness.Start(t, options("http://127.0.0.1:9/.well-known/jwks.json"))
 		down.Answers(t)
-		r := identityMCPInitialize(t, down.Anonymous(), token)
+		r := identityMCPInitialize(t, down.Anonymous(), fresh(t, agentID))
+		led.record(r.Body)
 		if r.Status != 503 || errorCode(t, r) != "call_token_issuer_unavailable|the agents registry cannot be reached" {
 			t.Fatalf("with the registry down: %d %s", r.Status, r.Body)
 		}

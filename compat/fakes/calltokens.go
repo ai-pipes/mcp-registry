@@ -36,6 +36,7 @@ type CallTokenIssuer struct {
 	url   string
 	caPEM []byte
 
+	resourceID     string // the client id of the gateway's resource
 	resourceName   string
 	resourcePublic ed25519.PublicKey
 	resourceKeyPEM []byte
@@ -64,8 +65,9 @@ type CallTokenClaimsInput struct {
 // CALL_TOKEN_RESOURCE_NAME).
 const resourceName = "mcp"
 
-// StartCallTokenIssuer starts an issuer that stops with the test.
-func StartCallTokenIssuer(t *testing.T) *CallTokenIssuer {
+// StartCallTokenIssuer starts an issuer that stops with the test. resourceID is the client id of
+// the gateway's resource: the only iss and sub a client assertion may name.
+func StartCallTokenIssuer(t *testing.T, resourceID string) *CallTokenIssuer {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -76,7 +78,7 @@ func StartCallTokenIssuer(t *testing.T) *CallTokenIssuer {
 	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
 	i := &CallTokenIssuer{
 		key: private, kid: b64(sum[:]),
-		resourceName: resourceName, assertions: map[string]bool{}, tokens: map[string]string{},
+		resourceID: resourceID, resourceName: resourceName, assertions: map[string]bool{}, tokens: map[string]string{},
 	}
 	resourcePublic, resourcePrivate, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -188,7 +190,7 @@ func (i *CallTokenIssuer) assertionClient(assertion string) (string, bool) {
 	now := time.Now().Unix()
 	if header.Alg != "EdDSA" || header.Kid != b64(thumbprint[:]) ||
 		!ed25519.Verify(i.resourcePublic, []byte(parts[0]+"."+parts[1]), signature) ||
-		claims.Iss == "" || claims.Sub != claims.Iss || claims.Aud != i.url+"/oauth/token" || claims.JTI == "" ||
+		claims.Iss != i.resourceID || claims.Sub != claims.Iss || claims.Aud != i.url+"/oauth/token" || claims.JTI == "" ||
 		claims.Exp <= now || claims.Exp-claims.Iat > 300 {
 		return "", false
 	}
