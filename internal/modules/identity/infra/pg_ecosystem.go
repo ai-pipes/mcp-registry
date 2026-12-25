@@ -28,6 +28,10 @@ const (
 	thresholdNow = `date_trunc('second', now()) + interval '2 seconds'`
 	// abandonedLinking is a linking row whose link attempt cannot be alive any more.
 	abandonedLinking = `ecosystem_link.state = 'linking' and ecosystem_link.updated_at < now() - interval '5 minutes'`
+	// nextGeneration: every change of the link takes a generation no link has had before.
+	nextGeneration = `nextval('identity.ecosystem_link_generation')`
+	// raisedThreshold refuses every token issued before now and never moves the threshold back.
+	raisedThreshold = `greatest(not_before, ` + thresholdNow + `)`
 	// standing is a link the feed applies to.
 	standing = `state in ('linked', 'refused')`
 )
@@ -81,7 +85,8 @@ func linkArgs(l app.EcosystemLink) ([]any, error) {
 	}, nil
 }
 
-// BeginLink keeps the replaced row's generation and threshold: neither moves back.
+// BeginLink keeps the replaced row's threshold: it never moves back. An env row is replaced in any
+// state: the caller refuses first while the variables that made it are set.
 func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.EcosystemLink) (bool, error) {
 	args, err := linkArgs(l)
 	if err != nil {
@@ -96,8 +101,8 @@ func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.Ecosyst
       registry_url = excluded.registry_url, endpoints = excluded.endpoints,
       resource_id = excluded.resource_id, resource_name = excluded.resource_name,
       audience = excluded.audience, key_sealed = excluded.key_sealed,
-      feed_cursor = null, feed_ok_at = null, updated_at = now()
-    where ecosystem_link.state = 'unlinked' or `+abandonedLinking, args...)
+      generation = excluded.generation, feed_cursor = null, feed_ok_at = null, updated_at = now()
+    where ecosystem_link.source = 'env' or ecosystem_link.state = 'unlinked' or `+abandonedLinking, args...)
 	if err != nil {
 		return false, err
 	}
@@ -114,8 +119,8 @@ func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.Ecos
       update identity.ecosystem_link set
         source = $1, state = 'linked', issuer = $2, registry_url = $3, endpoints = $4::jsonb,
         resource_id = nullif($5, '')::uuid, resource_name = nullif($6, ''), audience = nullif($7, ''),
-        key_sealed = $8, generation = generation + 1, feed_cursor = null, feed_ok_at = null,
-        updated_at = now()
+        key_sealed = $8, generation = `+nextGeneration+`, feed_cursor = null, feed_ok_at = null,
+        not_before = `+raisedThreshold+`, updated_at = now()
       where id = 1 and state = 'linking'`, args...)
 		if err != nil {
 			return err
@@ -130,16 +135,28 @@ func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.Ecos
 	})
 }
 
+// AbortLink deletes a linking row that carries no threshold. One that does stays as unlinked: an
+// abandoned attempt must not forget which tokens are refused.
 func (r *pgEcosystemLinkRepository) AbortLink(ctx context.Context) error {
-	_, err := r.pool.Exec(ctx, `delete from identity.ecosystem_link where id = 1 and state = 'linking'`)
-	return err
+	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+      update identity.ecosystem_link set state = 'unlinked', key_sealed = null,
+        generation = `+nextGeneration+`, feed_cursor = null, feed_ok_at = null, updated_at = now()
+      where id = 1 and state = 'linking' and not_before is not null`)
+		if err != nil || tag.RowsAffected() > 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `delete from identity.ecosystem_link where id = 1 and state = 'linking' and not_before is null`)
+		return err
+	})
 }
 
 func (r *pgEcosystemLinkRepository) Unlink(ctx context.Context, audit []kernel.AuditEntry) error {
 	_, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		tag, err := tx.Exec(ctx, `
       update identity.ecosystem_link set state = 'unlinked', key_sealed = null,
-        generation = generation + 1, feed_cursor = null, feed_ok_at = null, updated_at = now()
+        generation = `+nextGeneration+`, feed_cursor = null, feed_ok_at = null,
+        not_before = `+raisedThreshold+`, updated_at = now()
       where id = 1 and state <> 'unlinked'`)
 		if err != nil || tag.RowsAffected() == 0 {
 			return tag, err
@@ -151,7 +168,8 @@ func (r *pgEcosystemLinkRepository) Unlink(ctx context.Context, audit []kernel.A
 }
 
 // SyncEnv keeps a refusal of the same registry and resource: only a successful poll lifts it. A
-// link row that is unlinked or abandoned in linking is replaced; its cursor is gone already.
+// link row that is unlinked or abandoned in linking is replaced; its cursor is gone already. The
+// threshold is raised whenever the row becomes another link.
 func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.EcosystemLink) (bool, error) {
 	l.Source, l.KeySealed = app.EcosystemSourceEnv, kernel.SecretBytes{}
 	args, err := linkArgs(l)
@@ -183,23 +201,24 @@ func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.Ecosystem
 			return nil
 		}
 		reset := source == app.EcosystemSourceEnv && (issuer != l.Issuer || audience != l.Audience)
-		// The generation grows only when something a reader of the link uses has changed.
+		relinked := reset || source == app.EcosystemSourceLink || state == domain.LinkUnlinked || state == domain.LinkLinking
+		// The generation changes only when something a reader of the link uses has changed.
 		_, err = tx.Exec(ctx, `
       update identity.ecosystem_link set
         source = $1, issuer = $2, registry_url = $3, endpoints = $4::jsonb,
         resource_id = nullif($5, '')::uuid, resource_name = nullif($6, ''), audience = nullif($7, ''),
         key_sealed = $8,
         state = case when source = 'env' and state = 'refused' and not $9 then state else 'linked' end,
-        generation = generation + case when $9
+        generation = case when $9
           or (source, issuer, registry_url, endpoints) is distinct from ($1, $2, $3, $4::jsonb)
           or (resource_id, resource_name, audience)
              is distinct from (nullif($5, '')::uuid, nullif($6, ''), nullif($7, ''))
-          or state in ('linking', 'unlinked') then 1 else 0 end,
+          or state in ('linking', 'unlinked') then `+nextGeneration+` else generation end,
         feed_cursor = case when $9 then null else feed_cursor end,
         feed_ok_at = case when $9 then null else feed_ok_at end,
-        not_before = case when $9 then greatest(not_before, `+thresholdNow+`) else not_before end,
+        not_before = case when $10 then `+raisedThreshold+` else not_before end,
         updated_at = now()
-      where id = 1`, append(args, reset)...)
+      where id = 1`, append(args, reset, relinked)...)
 		if err != nil || !reset {
 			return err
 		}
@@ -213,14 +232,14 @@ func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.Ecosystem
 }
 
 // ApplyFeed takes the row first: a second writer with the same cursor waits for it and then finds
-// the cursor moved. greatest ignores nulls, so a zero threshold (null) leaves the stored one.
-func (r *pgEcosystemLinkRepository) ApplyFeed(ctx context.Context, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error) {
+// the cursor moved. The generation tells a link from a later one with the same cursor. greatest ignores nulls, so a zero threshold (null) leaves the stored one.
+func (r *pgEcosystemLinkRepository) ApplyFeed(ctx context.Context, generation int64, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error) {
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		tag, err := tx.Exec(ctx, `
       update identity.ecosystem_link set feed_cursor = $2, feed_ok_at = now(),
         not_before = greatest(not_before, $3::timestamptz), updated_at = now()
-      where id = 1 and `+standing+` and feed_cursor is not distinct from $1::text`,
-			oldCursor, newCursor, threshold(ch.LinkNotBefore))
+      where id = 1 and `+standing+` and generation = $4 and feed_cursor is not distinct from $1::text`,
+			oldCursor, newCursor, threshold(ch.LinkNotBefore), generation)
 		if err != nil || tag.RowsAffected() == 0 || len(ch.Agents) == 0 {
 			return tag, err
 		}
@@ -248,20 +267,19 @@ func threshold(t time.Time) *time.Time {
 	return &v
 }
 
-func (r *pgEcosystemLinkRepository) SetState(ctx context.Context, s domain.LinkState, audit []kernel.AuditEntry) (bool, error) {
+func (r *pgEcosystemLinkRepository) SetState(ctx context.Context, generation int64, s domain.LinkState, audit []kernel.AuditEntry) (bool, error) {
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		return tx.Exec(ctx, `update identity.ecosystem_link set state = $1, updated_at = now()
-      where id = 1 and `+standing+` and state <> $1`, string(s))
+      where id = 1 and `+standing+` and generation = $2 and state <> $1`, string(s), generation)
 	})
 }
 
-func (r *pgEcosystemLinkRepository) Resync(ctx context.Context, head string, audit []kernel.AuditEntry) error {
-	_, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
+func (r *pgEcosystemLinkRepository) Resync(ctx context.Context, generation int64, head string, audit []kernel.AuditEntry) (bool, error) {
+	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		return tx.Exec(ctx, `update identity.ecosystem_link set feed_cursor = $1,
-      not_before = greatest(not_before, `+thresholdNow+`), updated_at = now()
-      where id = 1 and `+standing, head)
+      not_before = `+raisedThreshold+`, updated_at = now()
+      where id = 1 and `+standing+` and generation = $2`, head, generation)
 	})
-	return err
 }
 
 // resealAttempts: a compare-and-set lost to a concurrent write is retried this many times in all.
@@ -316,14 +334,12 @@ func (r *pgEcosystemAgents) Get(ctx context.Context, agentID string) (*domain.Ec
 
 func (r *pgEcosystemAgents) Sweep(ctx context.Context) (int, error) {
 	// The outer condition is checked again on a row a poll changed meanwhile.
+	const stale = `state = 'active' and (not_before is null or not_before < now() - $2::interval)`
 	n, err := kernel.InBatches(ctx, r.batch, func(ctx context.Context, limit int) (int64, error) {
 		tag, err := r.pool.Exec(ctx, `
       delete from identity.ecosystem_agents
-      where agent_id in (
-          select agent_id from identity.ecosystem_agents
-          where state = 'active' and (not_before is null or not_before < now() - interval '1 hour')
-          limit $1)
-        and state = 'active' and (not_before is null or not_before < now() - interval '1 hour')`, limit)
+      where agent_id in (select agent_id from identity.ecosystem_agents where `+stale+` limit $1)
+        and `+stale, limit, domain.EcosystemThresholdRetention)
 		return tag.RowsAffected(), err
 	})
 	return int(n), err

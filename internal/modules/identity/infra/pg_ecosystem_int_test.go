@@ -68,6 +68,11 @@ func getAgent(t *testing.T, a app.EcosystemAgents, id string) *domain.EcosystemA
 	return v
 }
 
+func generationOf(t *testing.T, r app.EcosystemLinkRepository) int64 {
+	t.Helper()
+	return getLink(t, r).Generation
+}
+
 func count(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -86,7 +91,7 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 
 func apply(t *testing.T, r app.EcosystemLinkRepository, old *string, next string, ch domain.FeedChanges) bool {
 	t.Helper()
-	ok, err := r.ApplyFeed(context.Background(), old, next, ch, nil)
+	ok, err := r.ApplyFeed(context.Background(), generationOf(t, r), old, next, ch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +198,8 @@ func TestCompleteAndUnlink(t *testing.T) {
 	}
 	want := l
 	want.Generation = got.Generation
+	dbThreshold(t, pool, got.NotBefore)
+	want.NotBefore = got.NotBefore
 	if string(got.KeySealed.Reveal()) != "sealed" {
 		t.Fatal("the key is not stored")
 	}
@@ -210,14 +217,16 @@ func TestCompleteAndUnlink(t *testing.T) {
 
 	apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
 	unlinked := []kernel.AuditEntry{{Action: "ecosystem.unlinked"}}
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 	if err := r.Unlink(ctx, unlinked); err != nil {
 		t.Fatal(err)
 	}
 	after := getLink(t, r)
-	if after.State != domain.LinkUnlinked || after.KeySealed.IsSet() || after.Generation != got.Generation+1 ||
+	if after.State != domain.LinkUnlinked || after.KeySealed.IsSet() || after.Generation <= got.Generation ||
 		after.FeedCursor != nil || after.FeedOKAt != nil {
 		t.Fatalf("after unlink = %+v", after)
 	}
+	dbThreshold(t, pool, after.NotBefore)
 	if n := count(t, pool, `select count(*) from identity.ecosystem_link where key_sealed is null`); n != 1 {
 		t.Fatal("the key is still stored")
 	}
@@ -235,16 +244,27 @@ func TestCompleteAndUnlink(t *testing.T) {
 	if apply(t, r, nil, "late", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA}}}) {
 		t.Fatal("ApplyFeed wrote to an unlinked row")
 	}
-	if changed := must(r.SetState(ctx, domain.LinkLinked, nil)); changed {
+	if changed := must(r.SetState(ctx, generationOf(t, r), domain.LinkLinked, nil)); changed {
 		t.Fatal("SetState revived an unlinked row")
 	}
-	if err := r.Resync(ctx, "head", []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}); err != nil {
+	if _, err := r.Resync(ctx, generationOf(t, r), "head", []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}); err != nil {
 		t.Fatal(err)
 	}
 	if l := getLink(t, r); l.FeedCursor != nil || count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.feed_resynced'`) != 0 {
 		t.Fatalf("Resync wrote to an unlinked row: %+v", l)
 	}
 	linked(t, r, []byte("sealed again"))
+
+	// Neither raise moves a later threshold back.
+	exec(t, pool, `update identity.ecosystem_link set not_before = date_trunc('second', now()) + interval '1 hour'`)
+	ahead := getLink(t, r).NotBefore
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	linked(t, r, []byte("sealed once more"))
+	if l := getLink(t, r); !l.NotBefore.Equal(ahead) {
+		t.Fatalf("threshold %v moved back to %v", ahead, l.NotBefore)
+	}
 }
 
 func TestApplyFeedIsCompareAndSet(t *testing.T) {
@@ -252,6 +272,9 @@ func TestApplyFeedIsCompareAndSet(t *testing.T) {
 	pool, a := setup(t)
 	r, agents := a.EcosystemLinks, a.EcosystemAgents
 	linked(t, r, []byte("sealed"))
+
+	// The link's own threshold is out of the way: this test watches the feed's.
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 
 	nb := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	ch := domain.FeedChanges{
@@ -261,12 +284,13 @@ func TestApplyFeedIsCompareAndSet(t *testing.T) {
 		},
 		LinkNotBefore: nb,
 	}
+	gen := generationOf(t, r)
 	var wg sync.WaitGroup
 	won := make([]bool, 2)
 	errs := make([]error, 2)
 	for i := range won {
 		wg.Go(func() {
-			won[i], errs[i] = r.ApplyFeed(ctx, nil, "c1", ch, []kernel.AuditEntry{{Action: "ecosystem.link_restored"}})
+			won[i], errs[i] = r.ApplyFeed(ctx, gen, nil, "c1", ch, []kernel.AuditEntry{{Action: "ecosystem.link_restored"}})
 		})
 	}
 	wg.Wait()
@@ -352,14 +376,14 @@ func TestSetStateAndResyncEcosystem(t *testing.T) {
 	r := a.EcosystemLinks
 	audit := []kernel.AuditEntry{{Action: "ecosystem.link_refused"}}
 
-	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); changed {
+	if changed := must(r.SetState(ctx, 1, domain.LinkRefused, audit)); changed {
 		t.Fatal("SetState without a row changed")
 	}
 	linked(t, r, []byte("sealed"))
-	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); !changed {
+	if changed := must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, audit)); !changed {
 		t.Fatal("linked -> refused did not change")
 	}
-	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); changed {
+	if changed := must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, audit)); changed {
 		t.Fatal("refused -> refused changed")
 	}
 	if n := count(t, pool, `select count(*) from platform.audit_log`); n != 1 {
@@ -371,7 +395,7 @@ func TestSetStateAndResyncEcosystem(t *testing.T) {
 	}
 
 	resynced := []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}
-	if err := r.Resync(ctx, "head", resynced); err != nil {
+	if _, err := r.Resync(ctx, generationOf(t, r), "head", resynced); err != nil {
 		t.Fatal(err)
 	}
 	l := getLink(t, r)
@@ -385,7 +409,7 @@ func TestSetStateAndResyncEcosystem(t *testing.T) {
 	// ... and never moves a later threshold back.
 	exec(t, pool, `update identity.ecosystem_link set not_before = date_trunc('second', now()) + interval '1 hour'`)
 	ahead := getLink(t, r).NotBefore
-	if err := r.Resync(ctx, "head2", resynced); err != nil {
+	if _, err := r.Resync(ctx, generationOf(t, r), "head2", resynced); err != nil {
 		t.Fatal(err)
 	}
 	if l := getLink(t, r); !l.NotBefore.Equal(ahead) || *l.FeedCursor != "head2" {
@@ -413,10 +437,12 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	if err := r.Unlink(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 	if conflict := must(r.SyncEnv(ctx, env)); conflict {
 		t.Fatal("conflict with an unlinked row")
 	}
 	l := getLink(t, r)
+	dbThreshold(t, pool, l.NotBefore)
 	if l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked || l.KeySealed.IsSet() ||
 		l.ResourceID != "" || l.Issuer != env.Issuer || l.Audience != env.Audience {
 		t.Fatalf("env over unlinked = %+v", l)
@@ -424,20 +450,21 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 
 	// The same configuration again keeps the cursor, the agents and a refusal.
 	apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
-	must(r.SetState(ctx, domain.LinkRefused, nil))
+	must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, nil))
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 	before := getLink(t, r)
 	if conflict := must(r.SyncEnv(ctx, env)); conflict {
 		t.Fatal("conflict with itself")
 	}
 	l = getLink(t, r)
 	if l.State != domain.LinkRefused || l.FeedCursor == nil || *l.FeedCursor != "c1" || l.Generation != before.Generation ||
-		getAgent(t, agents, agentA) == nil {
+		!l.NotBefore.IsZero() || getAgent(t, agents, agentA) == nil {
 		t.Fatalf("after the same env = %+v", l)
 	}
 	moved := env
 	moved.Endpoints.Events, moved.RegistryURL = "https://reg2.internal/events", "https://reg2.internal"
 	must(r.SyncEnv(ctx, moved))
-	if l = getLink(t, r); l.Endpoints != moved.Endpoints || l.Generation != before.Generation+1 || l.FeedCursor == nil {
+	if l = getLink(t, r); l.Endpoints != moved.Endpoints || l.Generation <= before.Generation || l.FeedCursor == nil {
 		t.Fatalf("after new addresses = %+v", l)
 	}
 
@@ -446,12 +473,13 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 		func(l *app.EcosystemLink) { l.Audience = "https://new.example/mcp" },
 	} {
 		change(&env)
+		exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 		before = getLink(t, r)
 		if conflict := must(r.SyncEnv(ctx, env)); conflict {
 			t.Fatal("conflict")
 		}
 		l = getLink(t, r)
-		if l.State != domain.LinkLinked || l.FeedCursor != nil || l.FeedOKAt != nil || l.Generation != before.Generation+1 {
+		if l.State != domain.LinkLinked || l.FeedCursor != nil || l.FeedOKAt != nil || l.Generation <= before.Generation {
 			t.Fatalf("change %d: %+v", i, l)
 		}
 		if getAgent(t, agents, agentA) != nil {
@@ -481,11 +509,21 @@ func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
 	if conflict := must(r.SyncEnv(ctx, env)); conflict {
 		t.Fatal("conflict with an abandoned linking row")
 	}
-	if l := getLink(t, r); l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked {
+	l = getLink(t, r)
+	if l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked {
 		t.Fatalf("env over abandoned = %+v", l)
 	}
+	dbThreshold(t, pool, l.NotBefore)
+
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
+	must(r.SyncEnv(ctx, env))
+	dbThreshold(t, pool, getLink(t, r).NotBefore)
 }
 
+// The window is past the longest a call token is accepted: 2 * (60 min + 30 s) = 121 min.
 func TestSweepKeepsRetired(t *testing.T) {
 	ctx := context.Background()
 	pool, a := setup(t)
@@ -493,9 +531,9 @@ func TestSweepKeepsRetired(t *testing.T) {
 		id, state, notBefore string
 		keep                 bool
 	}{
-		{"a0000000-0000-4000-8000-000000000001", "active", "now() - interval '61 minutes'", false},
+		{"a0000000-0000-4000-8000-000000000001", "active", "now() - interval '122 minutes'", false},
 		{"a0000000-0000-4000-8000-000000000002", "active", "null", false},
-		{"a0000000-0000-4000-8000-000000000003", "active", "now() - interval '59 minutes'", true},
+		{"a0000000-0000-4000-8000-000000000003", "active", "now() - interval '120 minutes'", true},
 		{"a0000000-0000-4000-8000-000000000004", "suspended", "now() - interval '2 days'", true},
 		{"a0000000-0000-4000-8000-000000000005", "suspended", "null", true},
 		{"a0000000-0000-4000-8000-000000000006", "retired", "now() - interval '2 days'", true},
@@ -514,6 +552,153 @@ func TestSweepKeepsRetired(t *testing.T) {
 		if got := getAgent(t, a.EcosystemAgents, row.id) != nil; got != row.keep {
 			t.Errorf("%s %s %s: kept = %v", row.id, row.state, row.notBefore, got)
 		}
+	}
+}
+
+// An env row left behind by removed CALL_TOKEN_* variables does not block a link string.
+func TestBeginLinkReplacesAnEnvRow(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv)))
+	for _, state := range []string{"linked", "refused", "unlinked"} {
+		exec(t, pool, `update identity.ecosystem_link set source = 'env', state = $1, updated_at = now()`, state)
+		before := getLink(t, r)
+		if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); !ok {
+			t.Fatalf("a %s env row was kept", state)
+		}
+		l := getLink(t, r)
+		if l.Source != app.EcosystemSourceLink || l.State != domain.LinkLinking || l.Generation <= before.Generation {
+			t.Fatalf("over a %s env row = %+v", state, l)
+		}
+	}
+}
+
+func TestGenerationIsNeverReused(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	var highest int64
+	grew := func(step string) {
+		t.Helper()
+		g := generationOf(t, r)
+		if g <= highest {
+			t.Fatalf("%s: generation %d, seen %d", step, g, highest)
+		}
+		highest = g
+	}
+	begin := func() {
+		t.Helper()
+		if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); !ok {
+			t.Fatal("BeginLink refused")
+		}
+	}
+	abort := func() {
+		t.Helper()
+		if err := r.AbortLink(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin()
+	grew("begin")
+	if err := r.CompleteLink(ctx, ecoLink(app.EcosystemSourceLink), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	grew("complete")
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	grew("unlink")
+	begin()
+	grew("begin again")
+	abort()
+	begin()
+	grew("begin after abort")
+	// ... also when the abort deletes the row.
+	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
+	abort()
+	if l := must(r.Get(ctx)); l != nil {
+		t.Fatalf("after abort = %+v", l)
+	}
+	begin()
+	grew("begin after a deleted row")
+}
+
+// An aborted attempt does not take the revocation state of the earlier link with it.
+func TestAbortLinkKeepsTheThreshold(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	linked(t, r, []byte("sealed"))
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	threshold := getLink(t, r).NotBefore
+	l := ecoLink(app.EcosystemSourceLink)
+	l.KeySealed = kernel.NewSecretBytes([]byte("attempt"))
+	must(r.BeginLink(ctx, l))
+	exec(t, pool, `update identity.ecosystem_link set feed_cursor = 'c', feed_ok_at = now()`)
+	before := getLink(t, r)
+	if err := r.AbortLink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := getLink(t, r)
+	if after.State != domain.LinkUnlinked || after.KeySealed.IsSet() || after.FeedCursor != nil || after.FeedOKAt != nil ||
+		threshold.IsZero() || !after.NotBefore.Equal(threshold) || after.Generation <= before.Generation {
+		t.Fatalf("after abort = %+v, threshold was %v", after, threshold)
+	}
+
+	// Nothing to keep: the fresh row goes.
+	exec(t, pool, `delete from identity.ecosystem_link`)
+	must(r.BeginLink(ctx, l))
+	if err := r.AbortLink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l := must(r.Get(ctx)); l != nil {
+		t.Fatalf("after aborting a fresh attempt = %+v", l)
+	}
+}
+
+// A poll of the previous link, still in flight across a relink, writes nothing to the new one.
+func TestStaleGenerationWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r, agents := a.EcosystemLinks, a.EcosystemAgents
+	linked(t, r, []byte("sealed"))
+	old := generationOf(t, r)
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	linked(t, r, []byte("sealed again"))
+	before := getLink(t, r)
+
+	audit := []kernel.AuditEntry{{Action: "ecosystem.stale"}}
+	// The new link has no cursor yet either: only the generation tells the two apart.
+	ch := domain.FeedChanges{
+		Agents:        []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}},
+		LinkNotBefore: before.NotBefore.Add(time.Minute),
+	}
+	if must(r.ApplyFeed(ctx, old, nil, "old", ch, audit)) {
+		t.Fatal("ApplyFeed with an old generation applied")
+	}
+	if must(r.SetState(ctx, old, domain.LinkRefused, audit)) {
+		t.Fatal("SetState with an old generation changed")
+	}
+	if must(r.Resync(ctx, old, "old-head", audit)) {
+		t.Fatal("Resync with an old generation changed")
+	}
+	if after := getLink(t, r); after.FeedCursor != nil || after.FeedOKAt != nil || after.State != domain.LinkLinked ||
+		!after.NotBefore.Equal(before.NotBefore) || after.Generation != before.Generation {
+		t.Fatalf("a stale writer wrote: %+v", after)
+	}
+	if getAgent(t, agents, agentA) != nil {
+		t.Fatal("a stale writer changed an agent")
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.stale'`); n != 0 {
+		t.Fatalf("%d audit records of stale writes", n)
+	}
+	if !must(r.Resync(ctx, before.Generation, "head", audit)) {
+		t.Fatal("Resync with the current generation did not change")
 	}
 }
 

@@ -11,6 +11,9 @@ const (
 	CallTokenLeeway = 30 * time.Second
 	// CallTokenMaxLifetime is the longest exp - iat a call token may have.
 	CallTokenMaxLifetime = 60 * time.Minute
+	// EcosystemThresholdRetention is how long an active agent's threshold is kept: well past the
+	// longest a token issued before it can still be accepted (lifetime plus leeway).
+	EcosystemThresholdRetention = 2 * (CallTokenMaxLifetime + CallTokenLeeway)
 	// CallTokenJTIMax is the longest jti, in bytes.
 	CallTokenJTIMax = 128
 

@@ -787,27 +787,28 @@ type EcosystemLinkRepository interface {
 	// Get returns nil when there is no row.
 	Get(ctx context.Context) (*EcosystemLink, error)
 	// BeginLink stores l in state linking. It replaces an unlinked row, or a linking one older than
-	// 5 minutes; false otherwise.
+	// 5 minutes, or an env one; false otherwise.
 	BeginLink(ctx context.Context, l EcosystemLink) (bool, error)
 	// CompleteLink turns the linking row into l, linked. It fails when no link is in progress.
 	CompleteLink(ctx context.Context, l EcosystemLink, audit []kernel.AuditEntry, events []kernel.Event) error
-	// AbortLink deletes a linking row.
+	// AbortLink drops a linking row. One with a threshold stays, as unlinked, to keep it.
 	AbortLink(ctx context.Context) error
-	// Unlink keeps the row as unlinked, wipes its key and forgets the agents. Nothing is written
-	// when there is no link.
+	// Unlink keeps the row as unlinked, wipes its key, forgets the agents and refuses every token
+	// issued before now (as CompleteLink does). Nothing is written when there is no link.
 	Unlink(ctx context.Context, audit []kernel.AuditEntry) error
 	// SyncEnv stores the link of the environment's configuration. conflict: a link made with a link
-	// string stands, nothing is written. A changed issuer or audience resets the cursor, the
-	// threshold and the agents.
+	// string stands, nothing is written. A changed issuer or audience resets the cursor and the
+	// agents and, like replacing another row, refuses every token issued before now.
 	SyncEnv(ctx context.Context, l EcosystemLink) (conflict bool, err error)
 	// ApplyFeed applies a page of the feed if the cursor is still oldCursor (nil: none yet) and
-	// records the successful poll. false: another writer was first, or the link is gone; nothing is
-	// written. Thresholds never move back and a retired agent stays retired.
-	ApplyFeed(ctx context.Context, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error)
-	// SetState moves a standing link between linked and refused.
-	SetState(ctx context.Context, s domain.LinkState, audit []kernel.AuditEntry) (changed bool, err error)
-	// Resync moves the cursor to head and refuses every token issued before now.
-	Resync(ctx context.Context, head string, audit []kernel.AuditEntry) error
+	// records the successful poll. false: another writer was first, or the link is gone or no longer
+	// the one of generation; nothing is written. Thresholds never move back and a retired agent stays retired.
+	ApplyFeed(ctx context.Context, generation int64, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error)
+	// SetState moves the standing link of generation between linked and refused.
+	SetState(ctx context.Context, generation int64, s domain.LinkState, audit []kernel.AuditEntry) (changed bool, err error)
+	// Resync moves the cursor of the standing link of generation to head and refuses every token
+	// issued before now.
+	Resync(ctx context.Context, generation int64, head string, audit []kernel.AuditEntry) (changed bool, err error)
 	// ResealKey re-seals the resource key for a SECRETS_KEY rotation. The zero outcome: there is no
 	// key.
 	ResealKey(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
@@ -817,7 +818,7 @@ type EcosystemLinkRepository interface {
 type EcosystemAgents interface {
 	// Get returns nil for an agent the feed has said nothing about.
 	Get(ctx context.Context, agentID string) (*domain.EcosystemAgent, error)
-	// Sweep forgets active agents whose threshold is more than an hour old or unset: every token it
-	// refused has expired.
+	// Sweep forgets active agents whose threshold is unset or older than
+	// domain.EcosystemThresholdRetention: every token it refused has expired.
 	Sweep(ctx context.Context) (int, error)
 }
