@@ -23,12 +23,13 @@ import { SidebarFooter } from '@edition';
 import { useState } from 'react';
 import { NavLink, Outlet, ScrollRestoration } from 'react-router';
 import { api } from '@/api/client.ts';
+import { ThemeSwitch } from '@/app/ThemeSwitch.tsx';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { useHasUnsavedChanges } from '@/lib/unsavedChanges.ts';
 import { cn } from '@/lib/utils.ts';
-import { useSystemTheme } from '@/lib/useSystemTheme.ts';
+import { useTheme } from '@/lib/theme.ts';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { strings } from '@/strings.ts';
@@ -114,6 +115,7 @@ function Sidebar() {
       {logoutError !== null && <ErrorAlert error={logoutError} />}
       <div className="flex flex-col gap-1 border-t pt-3">
         <SidebarFooter />
+        <ThemeSwitch />
         {me && (
           <div className="px-2.5 text-sm">
             <div className="truncate font-medium">{me.name}</div>
@@ -155,7 +157,7 @@ function Sidebar() {
  */
 export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
-  useSystemTheme();
+  useTheme();
   return (
     <div className="flex min-h-svh">
       <aside className="hidden w-60 shrink-0 border-r md:block">

@@ -1,7 +1,7 @@
 /*
- * The only stylesheet: Tailwind, the theme (shadcn's variable names; `.dark` on <html> follows
- * prefers-color-scheme via useSystemTheme), `.prose` for rendered Markdown and the diff line
- * classes. Changing the values of the variables must be enough to recolour the whole UI.
+ * The only stylesheet: Tailwind, the theme (shadcn's variable names; `.dark` on <html> follows the
+ * choice kept by lib/theme.ts, the system's scheme by default), `.prose` for rendered Markdown and
+ * the diff line classes. Changing the values of the variables must be enough to recolour the whole UI.
  * Everything is bundled (fonts included): the CSP allows no external origins.
  */
 /* Classes are looked for in src only: visual/ and test/ must not add rules to the product. */

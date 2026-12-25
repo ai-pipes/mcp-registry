@@ -3,7 +3,7 @@ import { useAuthMethods } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useSystemTheme } from '@/lib/useSystemTheme.ts';
+import { useTheme } from '@/lib/theme.ts';
 import { strings } from '@/strings.ts';
 
 const DEFAULT_RETURN = '/catalog';
@@ -25,7 +25,7 @@ function safeReturnTo(path: string): string {
  * `returnTo`. A failed login comes back as `/?loginError=<code>` (a fixed set of codes).
  */
 export function LoginPage({ returnTo }: { returnTo: string }) {
-  useSystemTheme();
+  useTheme();
   const [params] = useSearchParams();
   // No answer (yet, or failed) is treated as SSO: the button is the safe default.
   const methods = useAuthMethods();

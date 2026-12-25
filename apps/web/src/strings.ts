@@ -19,6 +19,12 @@ export const strings = {
     never: 'never',
     empty: '—',
   },
+  theme: {
+    label: 'Theme',
+    system: 'System',
+    light: 'Light',
+    dark: 'Dark',
+  },
   nav: {
     label: 'Navigation',
     openMenu: 'Open menu',
