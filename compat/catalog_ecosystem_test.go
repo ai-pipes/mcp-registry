@@ -46,10 +46,15 @@ func TestCatalogEcosystemFlag(t *testing.T) {
 		if r.Status != 200 || strings.Contains(string(r.Body), "openToEcosystem") {
 			t.Fatalf("reference: PUT with a string: %d %.300s", r.Status, r.Body)
 		}
-		personal := fakes.ServerInput(up, harness.Unique("eco-pat"), "pat_user")
+		pat := harness.Unique("eco-pat")
+		personal := fakes.ServerInput(up, pat, "pat_user")
 		personal["openToEcosystem"] = true
 		if r := admin.Do(t, "POST", "/api/servers", personal); r.Status != 201 || strings.Contains(string(r.Body), "openToEcosystem") {
 			t.Fatalf("reference: personal credentials: %d %.300s", r.Status, r.Body)
+		}
+		r = admin.Do(t, "PUT", "/api/servers/"+pat, catalogPutBody(catalogGet(t, admin, pat), open))
+		if r.Status != 200 || strings.Contains(string(r.Body), "openToEcosystem") {
+			t.Fatalf("reference: PUT with personal credentials: %d %.300s", r.Status, r.Body)
 		}
 		return
 	}
@@ -80,5 +85,13 @@ func TestCatalogEcosystemFlag(t *testing.T) {
 	if r := admin.Do(t, "POST", "/api/servers", body); r.Status != 422 ||
 		!strings.Contains(string(r.Body), "a server with personal credentials cannot be open to the ecosystem") {
 		t.Fatalf("personal credentials: %d %.300s", r.Status, r.Body)
+	}
+	body["openToEcosystem"] = false
+	if r := admin.Do(t, "POST", "/api/servers", body); r.Status != 201 {
+		t.Fatalf("personal credentials, not open: %d %.300s", r.Status, r.Body)
+	}
+	r := admin.Do(t, "PUT", "/api/servers/"+personal, catalogPutBody(catalogGet(t, admin, personal), open))
+	if r.Status != 422 || errorCode(t, r) != "invalid_server|a server with personal credentials cannot be open to the ecosystem" {
+		t.Fatalf("opening a server with personal credentials: %d %.300s", r.Status, r.Body)
 	}
 }

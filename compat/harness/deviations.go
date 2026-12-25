@@ -86,7 +86,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevCallTokens,
-		Description: "CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are set and /mcp gets an EdDSA at+jwt call token of that issuer: the reference ignores the variables and answers 401 invalid_token as to any unknown bearer value -> the image under test acts as the service account svc-agent-<sub> (401 invalid_token for another aud or typ and a missing or disabled account, 401 \"token expired\", 401 \"call tokens work only at /mcp\" on other routes, 503 call_token_issuer_unavailable when the keys cannot be had)",
+		Description: "CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are set and /mcp gets an EdDSA at+jwt call token of that issuer: the reference ignores the variables and answers 401 invalid_token as to any unknown bearer value -> the image under test acts as the service account svc-agent-<sub> (401 invalid_token for another aud or typ and a missing or disabled account, 401 \"token expired\", 401 \"call tokens work only at /mcp\" on other routes, 503 call_token_issuer_unavailable when the keys cannot be had); the image under test creates the managed service account svc-agent-<sub> on the first valid token, adds ar:<group> from the token's groups, lets it use only servers named by `scope` (`<CALL_TOKEN_RESOURCE_NAME>:<slug>`) and open to the ecosystem, and publishes those servers to the registry; an administrator cannot give a service account an ar: group (422; the reference stores it)",
 	},
 	{
 		ID:          DevClassicMetaTrace,
@@ -145,7 +145,8 @@ const (
 	DevConnectAnySite Deviation = "connect-any-site"
 	// DevCallTokens: owner task of 2026-12-24 (agents registry STS): with CALL_TOKEN_ISSUER and
 	// CALL_TOKEN_AUDIENCE set, /mcp accepts the issuer's EdDSA at+jwt call tokens as the service
-	// account svc-agent-<sub>. Judged by TestIdentityCallTokens.
+	// account svc-agent-<sub>, which the first token creates, and publishes the servers open to the
+	// ecosystem to the registry. Judged by TestIdentityCallTokens.
 	DevCallTokens Deviation = "call-tokens"
 	// DevClassicMetaTrace: a classic (2025) request's params._meta.traceparent and tracestate are
 	// read like a 2026-07-28 request's, before the headers. Judged by TestGatewayTraceContext.
