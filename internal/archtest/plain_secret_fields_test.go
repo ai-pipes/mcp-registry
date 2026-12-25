@@ -38,6 +38,10 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"and marshalled into the request at once, never kept or printed",
 	"modules/artifacts/domain.VersionState": "the review state of an artifact version (draft/pending/published/rejected), not a " +
 		"request or OAuth state",
+	"modules/identity/domain.LinkState": "the state of the link to the agents registry (linking/linked/refused/unlinked), not " +
+		"an OAuth state",
+	"modules/identity/domain.AgentState": "an agent's lifecycle state in the events feed (active/suspended/retired), not an " +
+		"OAuth state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
 	"modules/identity/domain.RegistryEndpoints.Token": "the URL of the agents registry's token endpoint, from its public " +
 		"discovery document, not a token",
