@@ -164,7 +164,9 @@ func TestTrustFromEnv(t *testing.T) {
 	for _, state := range []domain.LinkState{domain.LinkLinked, domain.LinkRefused} {
 		t.Run("the env row gives the state and the threshold: "+string(state), func(t *testing.T) {
 			f := newTrust(envTrust())
-			f.links.row = &app.EcosystemLink{Source: app.EcosystemSourceEnv, State: state, NotBefore: trustThreshold, Generation: 4}
+			row := envTrust().Link()
+			row.State, row.NotBefore, row.Generation = state, trustThreshold, 4
+			f.links.row = &row
 			s := f.current(t)
 			if s.Link != (domain.LinkView{State: state, NotBefore: trustThreshold}) {
 				t.Fatalf("link = %+v", s.Link)
@@ -195,6 +197,49 @@ func TestTrustFromEnv(t *testing.T) {
 			t.Fatalf("snapshot = %+v", s)
 		}
 	})
+}
+
+// The stored env row is another configuration's than this process's: another replica stored it, and
+// this one reads no revocations for what it trusts.
+func TestTrustEnvRowOfAnotherConfiguration(t *testing.T) {
+	for name, change := range map[string]func(*app.EcosystemLink){
+		"issuer":   func(l *app.EcosystemLink) { l.Issuer = "https://other.example" },
+		"resource": func(l *app.EcosystemLink) { l.ResourceID = "1d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01" },
+		"audience": func(l *app.EcosystemLink) { l.Audience = "urn:other" },
+		"feed":     func(l *app.EcosystemLink) { l.Endpoints.Events = "https://other.example/events" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := envTrust()
+			env.Key = infra.NewResourceKey(rcEdKey(t))
+			f := newTrust(env)
+			row := env.Link()
+			other := row
+			change(&other)
+			f.links.row = &other
+			for range 2 {
+				s := f.current(t)
+				if !s.Configured || !s.ConfigurationMismatch || s.Verifier != nil || s.Resource != nil || s.Link.State != domain.LinkUnlinked {
+					t.Fatalf("snapshot = %+v", s)
+				}
+				f.clock.Advance(infra.EcosystemTrustTTL)
+			}
+			logged := f.log.String()
+			if strings.Count(logged, "level=ERROR") != 1 || strings.Contains(logged, "example") || strings.Contains(logged, trustResource) {
+				t.Fatalf("log = %s", logged)
+			}
+			// The episode ends with the row of this configuration; the next one is logged again.
+			f.links.row = &row
+			if s := f.current(t); s.ConfigurationMismatch || s.Verifier == nil {
+				t.Fatalf("snapshot = %+v", s)
+			}
+			f.clock.Advance(infra.EcosystemTrustTTL)
+			f.links.row = &other
+			f.current(t)
+			if n := strings.Count(f.log.String(), "level=ERROR"); n != 2 {
+				t.Fatalf("%d errors", n)
+			}
+		})
+	}
 }
 
 func TestTrustFromLink(t *testing.T) {

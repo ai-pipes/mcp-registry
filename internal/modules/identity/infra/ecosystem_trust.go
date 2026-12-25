@@ -64,6 +64,12 @@ func (e EnvTrust) Link() app.EcosystemLink {
 	}
 }
 
+// stored is whether the env row l is the one these variables store.
+func (e EnvTrust) stored(l app.EcosystemLink) bool {
+	return l.Issuer == e.Issuer && l.ResourceID == e.resourceID() && l.Audience == e.Audience &&
+		l.Endpoints.Events == e.endpoints().Events
+}
+
 // EcosystemTrustConfig is what the trust snapshot is built from.
 type EcosystemTrustConfig struct {
 	Env       *EnvTrust // nil: the variables are unset
@@ -91,6 +97,8 @@ type EcosystemTrust struct {
 	generation   int64
 	// keyUnreadable is that the current episode of a key that cannot be opened has been logged.
 	keyUnreadable bool
+	// mismatch is that the current episode of a row of other variables has been logged.
+	mismatch bool
 }
 
 var _ app.EcosystemTrust = (*EcosystemTrust)(nil)
@@ -159,7 +167,7 @@ func (t *EcosystemTrust) refresh(ctx context.Context) {
 	var s app.EcosystemSnapshot
 	switch {
 	case t.cfg.Env != nil:
-		s = t.fromEnv(row)
+		s = t.fromEnv(ctx, row)
 	// A row of the variables, with them unset, is no configuration.
 	case row != nil && row.Source == app.EcosystemSourceLink:
 		s = t.fromLink(ctx, row)
@@ -168,19 +176,30 @@ func (t *EcosystemTrust) refresh(ctx context.Context) {
 	if !s.KeyUnreadable {
 		t.keyUnreadable = false
 	}
+	if !s.ConfigurationMismatch {
+		t.mismatch = false
+	}
 	t.cached, t.err = &s, nil
 }
 
 // fromEnv is the snapshot of the variables. row is the stored link: the variables' own row gives
 // the state and the threshold the feed left, an unlinked link its threshold only. Any other link
 // beside the variables refuses every token: the start refuses that pair, and a replica that still
-// runs with the variables must not trust a registry whose revocations are no longer read.
-func (t *EcosystemTrust) fromEnv(row *app.EcosystemLink) app.EcosystemSnapshot {
+// runs with the variables must not trust a registry whose revocations are no longer read. The same
+// holds for a row of the variables stored with other values (another replica's configuration).
+func (t *EcosystemTrust) fromEnv(ctx context.Context, row *app.EcosystemLink) app.EcosystemSnapshot {
 	env := t.cfg.Env
 	s := app.EcosystemSnapshot{Configured: true, ResourceName: env.ResourceName, Link: domain.LinkView{State: domain.LinkLinked}}
 	if row != nil {
 		s.Link.NotBefore = row.NotBefore
 		switch {
+		case row.Source == app.EcosystemSourceEnv && !env.stored(*row):
+			s.Link.State, s.ConfigurationMismatch = domain.LinkUnlinked, true
+			if !t.mismatch {
+				t.mismatch = true
+				t.cfg.Logger.ErrorContext(ctx, "ecosystem link is stored for another CALL_TOKEN_* configuration: call tokens are refused")
+			}
+			return s
 		case row.Source == app.EcosystemSourceEnv:
 			s.Link.State = row.State
 		case row.State != domain.LinkUnlinked:

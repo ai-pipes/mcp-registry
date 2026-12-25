@@ -253,6 +253,37 @@ func TestPollRefusedAfterAppliedPages(t *testing.T) {
 	}
 }
 
+// A skipped poll leaves revocations unread: it is counted, warned about and goes stale.
+func TestPollReportsAConfigurationMismatch(t *testing.T) {
+	for name, arrange := range map[string]func(*feedEnv){
+		// The snapshot itself says so: it has no resource then.
+		"snapshot": func(e *feedEnv) {
+			e.trust.snap = app.EcosystemSnapshot{Configured: true, ConfigurationMismatch: true}
+		},
+		"row": func(e *feedEnv) { e.trust.snap.Resource.ID = "other" },
+	} {
+		e := newFeedEnv("v1.1.1")
+		arrange(e)
+		// The replicas of the other configuration keep the stored success fresh.
+		for range 13 {
+			ok := e.clock.t
+			e.links.row.FeedOKAt = &ok
+			e.poll(t)
+			e.clock.Advance(5 * time.Second)
+		}
+		if len(e.reg.asked) != 0 || e.links.audit != nil || len(e.links.applied) != 0 {
+			t.Errorf("%s: asked %v", name, e.reg.asked)
+		}
+		if len(e.metrics.polls) != 13 || e.metrics.polls[0] != "unavailable" || len(e.metrics.successes) != 0 {
+			t.Errorf("%s: metrics %+v", name, e.metrics)
+		}
+		if e.log.count("warn ecosystem feed unavailable reasonconfiguration_mismatch") != 2 ||
+			e.log.count("error ecosystem feed stale") != 1 {
+			t.Errorf("%s: %v", name, e.log.lines)
+		}
+	}
+}
+
 // A replica whose configuration is not the stored link's must not write that link's feed state.
 func TestPollSkipsARowOfAnotherConfiguration(t *testing.T) {
 	for _, source := range []string{app.EcosystemSourceEnv, app.EcosystemSourceLink} {
@@ -265,7 +296,7 @@ func TestPollSkipsARowOfAnotherConfiguration(t *testing.T) {
 			e.links.row.Source = source
 			change(e.trust.snap.Resource)
 			e.poll(t)
-			if len(e.reg.asked) != 0 || e.metrics.polls != nil || e.links.audit != nil || len(e.links.applied) != 0 {
+			if len(e.reg.asked) != 0 || e.links.audit != nil || len(e.links.applied) != 0 {
 				t.Errorf("%s %s: asked %v polls %v", source, name, e.reg.asked, e.metrics.polls)
 			}
 		}

@@ -77,6 +77,10 @@ func PollEcosystemFeed(ctx context.Context, deps Deps) error {
 	if err != nil {
 		return feedStoreFailed(ctx, deps, watch, nil, err)
 	}
+	if snap.ConfigurationMismatch {
+		feedMismatch(deps, watch)
+		return nil
+	}
 	if snap.Resource == nil {
 		return nil
 	}
@@ -92,6 +96,7 @@ func PollEcosystemFeed(ctx context.Context, deps Deps) error {
 	// new link) must not write it.
 	if row.Issuer != snap.Resource.Issuer || row.ResourceID != snap.Resource.ID ||
 		row.Endpoints.Events != snap.Resource.Endpoints.Events {
+		feedMismatch(deps, watch)
 		return nil
 	}
 	run := feedRun{deps: deps, watch: watch, link: *row, as: *snap.Resource}
@@ -235,6 +240,17 @@ func (r *feedRun) count(outcome string) {
 func (r *feedRun) audit(fact func(issuer, resourceID string) domain.AuditFact) []kernel.AuditEntry {
 	f := fact(r.link.Issuer, r.link.ResourceID)
 	return []kernel.AuditEntry{{Action: f.Action, Meta: f.Meta}}
+}
+
+// feedMismatch is a poll skipped because the stored link is not this process's configuration: the
+// feed goes unread. The stored success is not looked at, since a process of the other configuration
+// may keep it fresh.
+func feedMismatch(deps Deps, watch *FeedWatch) {
+	if deps.FeedMetrics != nil {
+		deps.FeedMetrics.Poll(feedUnavailable)
+	}
+	watch.unavailable(deps, "configuration_mismatch")
+	watch.staleness(deps, nil)
 }
 
 // feedStoreFailed is a poll the gateway's own store stopped: the feed goes unread all the same.
