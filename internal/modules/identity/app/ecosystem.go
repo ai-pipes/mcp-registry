@@ -46,6 +46,14 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 	if derr != nil {
 		return none, derr
 	}
+	// An early answer, before a request to the registry and a key: BeginLink is the guard.
+	row, err := deps.Links.Get(ctx)
+	if err != nil {
+		return none, err
+	}
+	if standingLink(row) {
+		return none, errAlreadyLinked
+	}
 	metadata, err := deps.Registry.Discover(ctx, link.DiscoveryURL)
 	if err != nil {
 		return none, errRegistryNoAnswer // the adapter has logged why
@@ -72,8 +80,9 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 	}
 	attempt.Generation = generation
 
-	answer, err := deps.Registry.Consume(ctx, endpoints, link.Code, key.PublicJWK)
-	// From here on the writes do not depend on the caller.
+	// Once the code is sent it is spent: neither the exchange nor the writes after it depend on
+	// the caller. The registry client's timeout bounds the exchange.
+	answer, err := deps.Registry.Consume(context.WithoutCancel(ctx), endpoints, link.Code, key.PublicJWK)
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
 	defer cancel()
 	abort := func(refusal error) (EcosystemStatus, error) {
@@ -109,6 +118,11 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 	}
 	invalidateTrust(deps)
 	return GetEcosystemStatus(wctx, deps)
+}
+
+// standingLink is whether row is a link made with a link string that a new one may not replace.
+func standingLink(row *EcosystemLink) bool {
+	return row != nil && row.Source == EcosystemSourceLink && row.State != domain.LinkUnlinked && !row.Abandoned
 }
 
 // lostAttempt ends an attempt whose row is no longer its own: the registry has made a resource for

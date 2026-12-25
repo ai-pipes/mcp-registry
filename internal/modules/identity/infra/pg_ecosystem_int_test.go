@@ -427,6 +427,7 @@ func TestSetStateAndResyncEcosystem(t *testing.T) {
 	}
 
 	resynced := []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}
+	exec(t, pool, `update identity.ecosystem_link set feed_ok_at = null`)
 	if _, err := r.Resync(ctx, generationOf(t, r), "head", resynced); err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +460,7 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	linked(t, r, []byte("sealed"))
 	for _, state := range []string{"linked", "refused", "linking"} {
 		exec(t, pool, `update identity.ecosystem_link set state = $1`, state)
-		if conflict := must(r.SyncEnv(ctx, env)); !conflict {
+		if conflict := must(r.SyncEnv(ctx, env, true)); !conflict {
 			t.Fatalf("no conflict with a %s link", state)
 		}
 		if l := getLink(t, r); l.Source != app.EcosystemSourceLink || string(l.KeySealed.Reveal()) != "sealed" {
@@ -470,7 +471,7 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
-	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+	if conflict := must(r.SyncEnv(ctx, env, true)); conflict {
 		t.Fatal("conflict with an unlinked row")
 	}
 	l := getLink(t, r)
@@ -485,7 +486,7 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, nil))
 	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 	before := getLink(t, r)
-	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+	if conflict := must(r.SyncEnv(ctx, env, true)); conflict {
 		t.Fatal("conflict with itself")
 	}
 	l = getLink(t, r)
@@ -495,7 +496,7 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	}
 	moved := env
 	moved.Endpoints.Events, moved.RegistryURL = "https://reg2.internal/events", "https://reg2.internal"
-	must(r.SyncEnv(ctx, moved))
+	must(r.SyncEnv(ctx, moved, true))
 	if l = getLink(t, r); l.Endpoints != moved.Endpoints || l.Generation <= before.Generation || l.FeedCursor == nil {
 		t.Fatalf("after new addresses = %+v", l)
 	}
@@ -507,7 +508,7 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 		change(&env)
 		exec(t, pool, `update identity.ecosystem_link set not_before = null`)
 		before = getLink(t, r)
-		if conflict := must(r.SyncEnv(ctx, env)); conflict {
+		if conflict := must(r.SyncEnv(ctx, env, true)); conflict {
 			t.Fatal("conflict")
 		}
 		l = getLink(t, r)
@@ -522,13 +523,41 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	}
 }
 
+// Without a resource key there is no feed, so nothing would ever lift a refusal.
+func TestSyncEnvWithoutAKeyLiftsARefusal(t *testing.T) {
+	ctx := context.Background()
+	_, a := setup(t)
+	r := a.EcosystemLinks
+	env := ecoLink(app.EcosystemSourceEnv)
+	must(r.SyncEnv(ctx, env, true))
+	apply(t, r, nil, "c1", domain.FeedChanges{})
+	must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, nil))
+	before := getLink(t, r)
+
+	if conflict := must(r.SyncEnv(ctx, env, true)); conflict || getLink(t, r).State != domain.LinkRefused {
+		t.Fatalf("with a key the refusal was lifted: %+v", getLink(t, r))
+	}
+	if conflict := must(r.SyncEnv(ctx, env, false)); conflict {
+		t.Fatal("conflict with itself")
+	}
+	l := getLink(t, r)
+	if l.State != domain.LinkLinked || l.Generation != before.Generation || !l.NotBefore.Equal(before.NotBefore) ||
+		l.FeedCursor == nil || *l.FeedCursor != "c1" {
+		t.Fatalf("without a key = %+v", l)
+	}
+	// The last success is forgotten: a replica that still has the key stores it again.
+	if l.FeedOKAt != nil {
+		t.Fatalf("feed_ok_at = %v", l.FeedOKAt)
+	}
+}
+
 func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
 	ctx := context.Background()
 	pool, a := setup(t)
 	r := a.EcosystemLinks
 	env := ecoLink(app.EcosystemSourceEnv)
 
-	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+	if conflict := must(r.SyncEnv(ctx, env, true)); conflict {
 		t.Fatal("conflict with nothing")
 	}
 	l := getLink(t, r)
@@ -538,7 +567,7 @@ func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
 	exec(t, pool, `delete from identity.ecosystem_link`)
 	begin(t, r, ecoLink(app.EcosystemSourceLink))
 	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
-	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+	if conflict := must(r.SyncEnv(ctx, env, true)); conflict {
 		t.Fatal("conflict with an abandoned linking row")
 	}
 	l = getLink(t, r)
@@ -551,7 +580,7 @@ func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
-	must(r.SyncEnv(ctx, env))
+	must(r.SyncEnv(ctx, env, true))
 	dbThreshold(t, pool, getLink(t, r).NotBefore)
 }
 
@@ -587,12 +616,29 @@ func TestSweepKeepsRetired(t *testing.T) {
 	}
 }
 
+func TestGetTellsAnAbandonedEcosystemAttempt(t *testing.T) {
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	begin(t, r, ecoLink(app.EcosystemSourceLink))
+	if getLink(t, r).Abandoned {
+		t.Fatal("a fresh attempt is abandoned")
+	}
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+	if !getLink(t, r).Abandoned {
+		t.Fatal("an old attempt is not abandoned")
+	}
+	exec(t, pool, `update identity.ecosystem_link set state = 'linked'`)
+	if getLink(t, r).Abandoned {
+		t.Fatal("a standing link is abandoned")
+	}
+}
+
 // An env row left behind by removed CALL_TOKEN_* variables does not block a link string.
 func TestBeginLinkReplacesAnEnvRow(t *testing.T) {
 	ctx := context.Background()
 	pool, a := setup(t)
 	r := a.EcosystemLinks
-	must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv)))
+	must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv), true))
 	for _, state := range []string{"linked", "refused", "unlinked"} {
 		exec(t, pool, `update identity.ecosystem_link set source = 'env', state = $1, updated_at = now()`, state)
 		before := getLink(t, r)
@@ -815,7 +861,7 @@ func TestReplacingALinkKeepsRefusing(t *testing.T) {
 		`source = 'link', state = 'linking', updated_at = now() - interval '6 minutes'`,
 	} {
 		exec(t, pool, `delete from identity.ecosystem_link`)
-		must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv)))
+		must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv), true))
 		apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
 		exec(t, pool, `update identity.ecosystem_link set not_before = null, `+row)
 

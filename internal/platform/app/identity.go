@@ -264,7 +264,7 @@ func (w identityWiring) checkEcosystem(ctx context.Context) error {
 	if w.env == nil {
 		return nil
 	}
-	conflict, err := w.links.SyncEnv(ctx, w.env.Link())
+	conflict, err := w.links.SyncEnv(ctx, w.env.Link(), w.env.Key != nil)
 	if err != nil {
 		return &startError{text: "cannot store the agents registry configuration", cause: err}
 	}

@@ -100,12 +100,15 @@ type ecoRegistry struct {
 	answer                                 func(*app.LinkedResource)
 	code                                   kernel.Secret
 	jwk                                    []byte
-	during                                 func()
+	during, discovering                    func()
 	noEcosystem                            bool
 }
 
 func (r *ecoRegistry) Discover(_ context.Context, url string) (domain.RegistryMetadata, error) {
 	r.calls = append(r.calls, "discover "+url)
+	if r.discovering != nil {
+		r.discovering()
+	}
 	if r.discoverErr != nil {
 		return domain.RegistryMetadata{}, r.discoverErr
 	}
@@ -122,11 +125,15 @@ func (r *ecoRegistry) Discover(_ context.Context, url string) (domain.RegistryMe
 	return m, err
 }
 
-func (r *ecoRegistry) Consume(_ context.Context, e domain.RegistryEndpoints, code kernel.Secret, jwk []byte) (app.LinkedResource, error) {
+func (r *ecoRegistry) Consume(ctx context.Context, e domain.RegistryEndpoints, code kernel.Secret, jwk []byte) (app.LinkedResource, error) {
 	r.calls = append(r.calls, "consume "+e.Link)
 	r.code, r.jwk = code, jwk
 	if r.during != nil {
 		r.during()
+	}
+	// A real client gives the request up with its context.
+	if ctx.Err() != nil {
+		return app.LinkedResource{}, &app.RegistryError{Err: app.ErrRegistryUnreachable, Reason: "network"}
 	}
 	if r.consumeErr != nil {
 		return app.LinkedResource{}, r.consumeErr
@@ -299,6 +306,16 @@ func TestLinkEcosystemRefusals(t *testing.T) {
 		{"configured by environment", func(e *ecoEnv) { e.f.Deps.EnvTrust = true }, "configured_by_environment", "configured by environment", 0, 0},
 		{"already linked", func(e *ecoEnv) {
 			e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkLinked}
+		}, "already_linked", "already linked", 0, 0},
+		{"refused by the registry", func(e *ecoEnv) {
+			e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkRefused}
+		}, "already_linked", "already linked", 0, 0},
+		{"another attempt in flight", func(e *ecoEnv) {
+			e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkLinking}
+		}, "already_linked", "already linked", 0, 0},
+		// The early look found nothing; BeginLink is the guard.
+		{"linked meanwhile", func(e *ecoEnv) {
+			e.reg.discovering = func() { e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkLinked} }
 		}, "already_linked", "already linked", 1, 0},
 		{"unreachable at discovery", func(e *ecoEnv) { e.reg.discoverErr = unreachable("network") }, "registry_unreachable", noRegistry, 1, 0},
 		{"a registry that cannot link", func(e *ecoEnv) { e.reg.noEcosystem = true }, "registry_unreachable", noRegistry, 1, 0},
@@ -416,6 +433,38 @@ func TestLinkEcosystemCallerGone(t *testing.T) {
 		if !fails && (e.links.row == nil || e.links.row.State != domain.LinkLinked) {
 			t.Errorf("not completed: %+v", e.links.row)
 		}
+	}
+}
+
+// A newer link of the same resource stands where the attempt was: giving the attempt's resource
+// back would unlink that link too.
+func TestLinkEcosystemLostToALinkOfTheSameResource(t *testing.T) {
+	e := newEcoEnv()
+	e.reg.during = func() { e.links.row = linkedRow() }
+	_, err := e.link(context.Background())
+	wantRefusal(t, err, "already_linked", "already linked")
+	if slices.Contains(e.reg.calls, "unlink-self "+ecoRID) {
+		t.Errorf("the standing link's resource was unlinked: %v", e.reg.calls)
+	}
+}
+
+// An abandoned attempt and a row of the variables do not stop a new link.
+func TestLinkEcosystemOverARowThatDoesNotStand(t *testing.T) {
+	for _, row := range []app.EcosystemLink{
+		{Source: "link", State: domain.LinkUnlinked},
+		{Source: "env", State: domain.LinkLinked},
+	} {
+		e := newEcoEnv()
+		e.links.row = &row
+		if s, err := e.link(context.Background()); err != nil || s.State != domain.LinkLinked {
+			t.Errorf("%s %s: %+v, %v", row.Source, row.State, s, err)
+		}
+	}
+	e := newEcoEnv()
+	e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkLinking, Abandoned: true}
+	_, _ = e.link(context.Background())
+	if len(e.reg.calls) == 0 {
+		t.Error("an abandoned attempt stopped a new one before discovery")
 	}
 }
 

@@ -66,7 +66,7 @@ type memEcosystemLinks struct {
 
 func (l *memEcosystemLinks) Get(context.Context) (*idapp.EcosystemLink, error) { return l.row, nil }
 
-func (l *memEcosystemLinks) SyncEnv(_ context.Context, link idapp.EcosystemLink) (bool, error) {
+func (l *memEcosystemLinks) SyncEnv(_ context.Context, link idapp.EcosystemLink, _ bool) (bool, error) {
 	l.synced = append(l.synced, link)
 	return l.conflict, l.err
 }

@@ -276,6 +276,28 @@ func TestEventsUsesCachedToken(t *testing.T) {
 	}
 }
 
+// One unusable not_before must not hide the rest of the page: it is read as absent, and the
+// domain's fallback applies.
+func TestEventsUnusableNotBefore(t *testing.T) {
+	reg, log := newFakeRegistry(t), &rcLog{}
+	var events []string
+	for _, v := range []string{`"7"`, `7.5`, `1e30`, `99999999999999999999`, `{}`, `true`, `null`, `9`} {
+		events = append(events, `{"id":"v1","type":"agent.suspended","agent_id":"a1","not_before":`+v+`}`)
+	}
+	reg.set(routeEvents, reply{200, `{"events":[` + strings.Join(events, ",") + `],"cursor":"v1.2.4","more":false}`})
+	page, err := registryUnderTest(log, &ctClock{t: ctStart}).Events(context.Background(), reg.credentials(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for _, e := range page.Events {
+		got = append(got, e.NotBefore)
+	}
+	if want := []int64{0, 0, 0, 0, 0, 0, 0, 9}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("not_before = %v", got)
+	}
+}
+
 func TestEventsRefusals(t *testing.T) {
 	problem := func(status int, kind string) reply {
 		return reply{status, `{"type":"/problems/` + kind + `"}`}

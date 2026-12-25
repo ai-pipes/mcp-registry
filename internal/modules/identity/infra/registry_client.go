@@ -416,10 +416,10 @@ func (c *RegistryClient) events(ctx context.Context, r app.ResourceCredentials, 
 	}
 	var doc struct {
 		Events []struct {
-			ID        string `json:"id"`
-			Type      string `json:"type"`
-			AgentID   string `json:"agent_id"`
-			NotBefore int64  `json:"not_before"`
+			ID        string          `json:"id"`
+			Type      string          `json:"type"`
+			AgentID   string          `json:"agent_id"`
+			NotBefore json.RawMessage `json:"not_before"`
 		} `json:"events"`
 		Cursor string `json:"cursor"`
 		More   bool   `json:"more"`
@@ -433,7 +433,17 @@ func (c *RegistryClient) events(ctx context.Context, r app.ResourceCredentials, 
 		if max(len(e.ID), len(e.Type), len(e.AgentID)) > feedFieldMax {
 			return app.FeedPage{}, malformed
 		}
-		page.Events = append(page.Events, domain.FeedEvent{ID: e.ID, Type: e.Type, AgentID: e.AgentID, NotBefore: e.NotBefore})
+		page.Events = append(page.Events, domain.FeedEvent{ID: e.ID, Type: e.Type, AgentID: e.AgentID, NotBefore: unixSeconds(e.NotBefore)})
 	}
 	return page, nil
+}
+
+// unixSeconds is an event's not_before, 0 when it is absent or not an integer of 64 bits: one
+// unusable value must not hide the rest of the page, and the domain has a fallback for it.
+func unixSeconds(raw json.RawMessage) int64 {
+	var v int64
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
+	}
+	return v
 }

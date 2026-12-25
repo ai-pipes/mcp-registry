@@ -47,7 +47,7 @@ func (r *pgEcosystemLinkRepository) Get(ctx context.Context) (*app.EcosystemLink
 const selectEcosystemLink = `
   select source, state, issuer, registry_url, endpoints, coalesce(resource_id::text, ''),
          coalesce(resource_name, ''), coalesce(audience, ''), key_sealed, generation,
-         feed_cursor, feed_ok_at, not_before
+         feed_cursor, feed_ok_at, not_before, ` + abandonedLinking + `
   from identity.ecosystem_link where id = 1`
 
 func scanEcosystemLink(row pgx.Row) (app.EcosystemLink, error) {
@@ -55,7 +55,7 @@ func scanEcosystemLink(row pgx.Row) (app.EcosystemLink, error) {
 	var endpoints, key []byte
 	var notBefore *time.Time
 	if err := row.Scan(&l.Source, &l.State, &l.Issuer, &l.RegistryURL, &endpoints, &l.ResourceID,
-		&l.ResourceName, &l.Audience, &key, &l.Generation, &l.FeedCursor, &l.FeedOKAt, &notBefore); err != nil {
+		&l.ResourceName, &l.Audience, &key, &l.Generation, &l.FeedCursor, &l.FeedOKAt, &notBefore, &l.Abandoned); err != nil {
 		return app.EcosystemLink{}, err
 	}
 	if err := json.Unmarshal(endpoints, &l.Endpoints); err != nil {
@@ -192,10 +192,12 @@ func (r *pgEcosystemLinkRepository) Unlink(ctx context.Context, audit []kernel.A
 	return err
 }
 
-// SyncEnv keeps a refusal of the same registry and resource: only a successful poll lifts it. A
+// SyncEnv keeps a refusal of the same registry and resource: only a successful poll lifts it.
+// Without feed (no resource key) no poll can, so the row is linked, and the last success of the
+// feed is forgotten: a replica that still has the key stores it again at its next poll. A
 // link row that is unlinked or abandoned in linking is replaced; its cursor is gone already. The
 // threshold is raised whenever the row becomes another link.
-func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.EcosystemLink) (bool, error) {
+func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.EcosystemLink, feed bool) (bool, error) {
 	l.Source, l.KeySealed = app.EcosystemSourceEnv, kernel.SecretBytes{}
 	args, err := linkArgs(l)
 	if err != nil {
@@ -233,17 +235,17 @@ func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.Ecosystem
         source = $1, issuer = $2, registry_url = $3, endpoints = $4::jsonb,
         resource_id = nullif($5, '')::uuid, resource_name = nullif($6, ''), audience = nullif($7, ''),
         key_sealed = $8,
-        state = case when source = 'env' and state = 'refused' and not $9 then state else 'linked' end,
+        state = case when source = 'env' and state = 'refused' and not $9 and $11 then state else 'linked' end,
         generation = case when $9
           or (source, issuer, registry_url, endpoints) is distinct from ($1, $2, $3, $4::jsonb)
           or (resource_id, resource_name, audience)
              is distinct from (nullif($5, '')::uuid, nullif($6, ''), nullif($7, ''))
           or state in ('linking', 'unlinked') then `+nextGeneration+` else generation end,
         feed_cursor = case when $9 then null else feed_cursor end,
-        feed_ok_at = case when $9 then null else feed_ok_at end,
+        feed_ok_at = case when $9 or not $11 then null else feed_ok_at end,
         not_before = case when $10 then `+raisedThreshold+` else not_before end,
         updated_at = now()
-      where id = 1`, append(args, reset, relinked)...)
+      where id = 1`, append(args, reset, relinked, feed)...)
 		if err != nil || !reset {
 			return err
 		}
@@ -307,7 +309,7 @@ func (r *pgEcosystemLinkRepository) SetState(ctx context.Context, generation int
 
 func (r *pgEcosystemLinkRepository) Resync(ctx context.Context, generation int64, head string, audit []kernel.AuditEntry) (bool, error) {
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		return tx.Exec(ctx, `update identity.ecosystem_link set feed_cursor = $1,
+		return tx.Exec(ctx, `update identity.ecosystem_link set feed_cursor = $1, feed_ok_at = now(),
       not_before = `+raisedThreshold+`, updated_at = now()
       where id = 1 and `+standing+` and generation = $2`, head, generation)
 	})

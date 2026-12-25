@@ -825,6 +825,8 @@ const (
 
 // EcosystemLink is the gateway's link to the agents registry, as stored.
 type EcosystemLink struct {
+	// Abandoned is set by Get for a linking row whose attempt cannot be alive any more.
+	Abandoned   bool
 	Source      string // EcosystemSourceLink or EcosystemSourceEnv
 	State       domain.LinkState
 	Issuer      string
@@ -862,8 +864,9 @@ type EcosystemLinkRepository interface {
 	Unlink(ctx context.Context, audit []kernel.AuditEntry) error
 	// SyncEnv stores the link of the environment's configuration. conflict: a link made with a link
 	// string stands, nothing is written. A changed issuer or audience resets the cursor and the
-	// agents and, like replacing another row, refuses every token issued before now.
-	SyncEnv(ctx context.Context, l EcosystemLink) (conflict bool, err error)
+	// agents and, like replacing another row, refuses every token issued before now. feed is
+	// whether this process has a resource key: without one a refusal is not kept.
+	SyncEnv(ctx context.Context, l EcosystemLink, feed bool) (conflict bool, err error)
 	// ApplyFeed applies a page of the feed if the cursor is still oldCursor (nil: none yet) and
 	// records the successful poll. false: another writer was first, or the link is gone or no longer
 	// the one of generation; nothing is written. Thresholds never move back and a retired agent stays retired.

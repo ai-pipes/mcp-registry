@@ -489,6 +489,39 @@ func TestPollWithoutResourceKey(t *testing.T) {
 	}
 }
 
+// A replica with the variables and no key beside replicas that have one: while it leads, nobody
+// reads the feed, and that must be heard.
+func TestPollWithoutTheKeyOfAFeedThatWasRead(t *testing.T) {
+	e := newFeedEnv("v1.1.1")
+	e.deps.EnvTrust = true
+	e.trust.snap.Resource = nil
+	e.links.row.Source = app.EcosystemSourceEnv
+	ok := e.clock.t
+	e.links.row.FeedOKAt = &ok
+	e.poll(t)
+	e.clock.Advance(app.FeedStaleAfter)
+	e.poll(t)
+	if len(e.reg.asked) != 0 || !slices.Equal(e.metrics.polls, []string{"unavailable", "unavailable"}) {
+		t.Fatalf("asked %v polls %v", e.reg.asked, e.metrics.polls)
+	}
+	if e.log.count("warn ecosystem feed unavailable reasonno_resource_key") != 2 || e.log.count("error ecosystem feed stale") != 1 {
+		t.Fatalf("%q", e.log.lines)
+	}
+}
+
+// Variables that never had a key have no feed to miss.
+func TestPollWithVariablesThatNeverHadAFeed(t *testing.T) {
+	e := newFeedEnv("")
+	e.deps.EnvTrust = true
+	e.trust.snap.Resource = nil
+	e.links.row.Source = app.EcosystemSourceEnv
+	e.clock.Advance(time.Hour)
+	e.poll(t)
+	if len(e.reg.asked) != 0 || e.metrics.polls != nil || e.log.lines != nil {
+		t.Fatalf("%v %v %q", e.reg.asked, e.metrics.polls, e.log.lines)
+	}
+}
+
 func TestPollWarnsWithCountsOnly(t *testing.T) {
 	e := newFeedEnv("v1.1.1")
 	e.reg.answers = []feedAnswer{page("v1.2.2", false,

@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -16,8 +15,6 @@ const EventEcosystemLinked = "identity.ecosystem_linked"
 // ecosystemAuditMax is the most bytes of a value the registry chose that an audit record holds.
 const ecosystemAuditMax = 512
 
-var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
 // LinkAnswer is the registry's answer to an exchanged link code.
 type LinkAnswer struct{ ResourceID, Name, Audience, Issuer, CredentialThumbprint string }
 
@@ -26,7 +23,7 @@ type LinkAnswer struct{ ResourceID, Name, Audience, Issuer, CredentialThumbprint
 // gateway sent; an answer may leave its own thumbprint out.
 func JudgeLinkAnswer(a LinkAnswer, issuer, thumbprint string) string {
 	switch {
-	case !canonicalUUID.MatchString(a.ResourceID):
+	case !isCanonicalUUID(a.ResourceID):
 		return "resource_id"
 	case a.Audience != "urn:uuid:"+a.ResourceID:
 		return "audience_mismatch"
