@@ -2,6 +2,7 @@ package infra
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"math/big"
@@ -29,7 +30,7 @@ const schemaBase = "https://gateway.invalid/tool-input-schema.json"
 // Warner receives the one warning per schema that cannot be compiled. *slog.Logger fits. The
 // record carries the server, the tool and the compile error, never the arguments.
 type Warner interface {
-	Warn(msg string, args ...any)
+	WarnContext(ctx context.Context, msg string, args ...any)
 }
 
 // ArgsValidator is app.ArgsValidator on santhosh-tekuri/jsonschema (ruling 5). It is advisory (the
@@ -90,8 +91,8 @@ func NewArgsValidator(warn Warner) *ArgsValidator {
 // Validate implements app.ArgsValidator: only the first offence is reported, as its JSON pointer
 // ("/" for the root) and the library's message. A nil or empty schema accepts everything; nil or
 // empty args are {}.
-func (v *ArgsValidator) Validate(ref string, schema, args json.RawMessage) app.ArgsCheck {
-	e := v.entryFor(ref, schema)
+func (v *ArgsValidator) Validate(ctx context.Context, ref string, schema, args json.RawMessage) app.ArgsCheck {
+	e := v.entryFor(ctx, ref, schema)
 	compiled := e.sch
 	if compiled == nil || e.disabled.Load() {
 		return app.ArgsCheck{OK: true}
@@ -118,7 +119,7 @@ func (v *ArgsValidator) Validate(ref string, schema, args json.RawMessage) app.A
 	if err != nil {
 		return app.ArgsCheck{Path: "/", Message: "the arguments are not valid JSON"}
 	}
-	verr, err := v.apply(e, ref, compiled, value)
+	verr, err := v.apply(ctx, e, ref, compiled, value)
 	if err != nil {
 		return app.ArgsCheck{OK: true} // the schema could not be applied: not enforced
 	}
@@ -130,7 +131,7 @@ func (v *ArgsValidator) Validate(ref string, schema, args json.RawMessage) app.A
 		// never a refusal (its text would name the internal base address). checkBounds already
 		// refuses every reference cycle at compile time; this stays as a second line.
 		if e.disabled.CompareAndSwap(false, true) {
-			v.warnOnce(ref, errRefCycle)
+			v.warnOnce(ctx, ref, errRefCycle)
 		}
 		return app.ArgsCheck{OK: true}
 	}
@@ -144,11 +145,11 @@ var errApplyPanic = fixedError("applying the schema failed unexpectedly")
 
 // apply runs the compiled schema on the arguments. A panic inside the library disables the schema
 // (one warning, the panic value is never logged) instead of reaching the caller.
-func (v *ArgsValidator) apply(e *cacheSlot, ref string, sch *jsonschema.Schema, value any) (verr *jsonschema.ValidationError, err error) {
+func (v *ArgsValidator) apply(ctx context.Context, e *cacheSlot, ref string, sch *jsonschema.Schema, value any) (verr *jsonschema.ValidationError, err error) {
 	defer func() {
 		if recover() != nil {
 			if e.disabled.CompareAndSwap(false, true) {
-				v.warnOnce(ref, errApplyPanic)
+				v.warnOnce(ctx, ref, errApplyPanic)
 			}
 			verr, err = nil, errApplyPanic
 		}
@@ -176,7 +177,7 @@ func refusalLocation(e *jsonschema.ValidationError) []string {
 var errRefCycle = fixedError("the schema's references form a cycle")
 
 // entryFor returns the cache slot of the schema, compiling it (once, outside the lock) on a miss.
-func (v *ArgsValidator) entryFor(ref string, schema json.RawMessage) *cacheSlot {
+func (v *ArgsValidator) entryFor(ctx context.Context, ref string, schema json.RawMessage) *cacheSlot {
 	if len(strings.TrimSpace(string(schema))) == 0 {
 		return &cacheSlot{} // no schema: nothing to enforce
 	}
@@ -206,12 +207,12 @@ func (v *ArgsValidator) entryFor(ref string, schema json.RawMessage) *cacheSlot 
 	defer close(e.done)
 	sch, err := v.safeCompile(schema)
 	if err != nil {
-		v.warnOnce(ref, err)
+		v.warnOnce(ctx, ref, err)
 		return e
 	}
 	_, work, err := expandedSize(sch)
 	if err != nil {
-		v.warnOnce(ref, err)
+		v.warnOnce(ctx, ref, err)
 		return e
 	}
 	e.sch, e.work = sch, work
@@ -241,7 +242,7 @@ func cacheKey(schema json.RawMessage) [sha256.Size]byte {
 	return sha256.Sum256(buf.Bytes())
 }
 
-func (v *ArgsValidator) warnOnce(ref string, err error) {
+func (v *ArgsValidator) warnOnce(ctx context.Context, ref string, err error) {
 	if v.warn == nil {
 		return
 	}
@@ -253,7 +254,7 @@ func (v *ArgsValidator) warnOnce(ref string, err error) {
 	if r := []rune(text); len(r) > maxWarnedError {
 		text = string(r[:maxWarnedError])
 	}
-	v.warn.Warn("gateway: tool input schema not compiled, not validating", "server", server, "tool", tool, "error", text)
+	v.warn.WarnContext(ctx, "gateway: tool input schema not compiled, not validating", "server", server, "tool", tool, "error", text)
 }
 
 func compile(raw json.RawMessage) (*jsonschema.Schema, error) {

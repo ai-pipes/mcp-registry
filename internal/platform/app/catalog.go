@@ -42,7 +42,7 @@ type failedSync struct {
 func newCatalogWiring(rt Runtime, id identityWiring) catalogWiring {
 	// The one client of the process: the catalog (the scheduler, the REST sync, the CLI) and the
 	// gateway (call_tool) share it, and with it the pooled connections of each upstream URL.
-	return catalogWiringOver(rt, id, catinfra.NewPg(rt.Pool), upstream.New(upstream.Options{DenyPrivate: rt.Config.UpstreamDenyPrivate}))
+	return catalogWiringOver(rt, id, catinfra.NewPg(rt.Pool), upstream.New(upstream.Options{DenyPrivate: rt.Config.UpstreamDenyPrivate, Tracer: rt.Tracer}))
 }
 
 // catalogWiringOver builds the module over the given repositories and upstream client (tests hand
@@ -62,6 +62,7 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		MaxResponseBytes: int64(rt.Config.UpstreamMaxResponseBytes),
 		MaxTools:         rt.Config.SyncMaxTools,
 		Logger:           rt.Logger,
+		Tracer:           rt.Tracer,
 		Checker:          toolChecker{},
 	}
 	// UPSTREAM_WATCH=on: the same client follows the upstreams' change streams (design Part H).
@@ -133,7 +134,7 @@ const watchRestart = time.Minute
 func (w catalogWiring) jobs() []scheduler.Job {
 	jobs := []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}}
 	if w.rt.Config.UpstreamWatch {
-		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
+		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch, OwnSpans: true})
 	}
 	return jobs
 }
@@ -141,14 +142,16 @@ func (w catalogWiring) jobs() []scheduler.Job {
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every
 // SYNC_INTERVAL_HOURS (after the run ends). A failure is logged here and does not stop the
 // schedule; one caused by the shutdown is left to the scheduler, which does not log it (and a
-// run in flight is cancelled through ctx, with its upstream calls).
+// run in flight is cancelled through ctx, with its upstream calls). A server that failed does not
+// fail the run: its catalog.sync span and the record's list name it.
 func (w catalogWiring) syncAll(ctx context.Context) error {
 	outcomes, err := w.service.SyncAllServers(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgCatalogSyncFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgCatalogSyncFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
 	failed := []failedSync{}
@@ -157,6 +160,6 @@ func (w catalogWiring) syncAll(ctx context.Context) error {
 			failed = append(failed, failedSync{Server: o.Slug, Code: o.Code})
 		}
 	}
-	w.rt.Logger.Info(msgCatalogSyncDone, "servers", len(outcomes), "failed", failed)
+	w.rt.Logger.InfoContext(ctx, msgCatalogSyncDone, "servers", len(outcomes), "failed", failed)
 	return nil
 }

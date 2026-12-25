@@ -56,7 +56,7 @@ Rules, enforced by `.go-arch-lint.yml`, depguard (`.golangci.yml`) and `internal
 
 - `domain` imports only itself and `kernel`; `app` adds other modules' root packages; neither imports `infra`, `http` or `platform`. A module reaches another one only through its root package or outbox events.
 - A module's `http` and `infra` may use the platform leaves (`httpx`, `outbox`, `auditlog`, `logging`, `db`); `netguard` only `infra` and the upstream client. Leaves import neither modules nor the composition.
-- Drivers stay where they belong: `pgx` and OIDC in `infra`/`platform`, the MCP Go SDK only in `platform/upstream`, JSON Schema only in `gateway/infra`, the embedder's libraries only in `search/infra`, YAML only in `artifacts/infra` and the client CLI, Prometheus only in `platform/metrics`, `crypto/*` never in `domain` or `app`.
+- Drivers stay where they belong: `pgx` and OIDC in `infra`/`platform`, the MCP Go SDK only in `platform/upstream`, JSON Schema only in `gateway/infra`, the embedder's libraries only in `search/infra`, YAML only in `artifacts/infra` and the client CLI, Prometheus only in `platform/metrics`, OpenTelemetry only in `platform/tracing`, `crypto/*` never in `domain` or `app`.
 - **Schema ownership:** a module reads and writes only its own schema (`identity.*`, `catalog.*`, ...), not even another's in a join. Cross-cutting tables are in `platform.*`; enterprise modules own `ee_<m>.*`. User ids in other schemas are `uuid` without a foreign key.
 - The core never imports `ee/**`; the client CLI imports nothing of `internal/**` or `ee/**`.
 - **A rule without a failing fixture does not count: add both together** (`internal/archtest/testdata/<rule>/`).

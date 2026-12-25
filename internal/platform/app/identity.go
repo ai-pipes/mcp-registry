@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -16,6 +17,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // Operator-facing texts of the reference v1.0.1:apps/server/src/platform/{bootstrap,scheduler}.ts.
@@ -80,7 +82,9 @@ func newIdentityWiring(rt Runtime) identityWiring {
 	pg := idinfra.NewPg(rt.Pool, rt.Clock)
 	var provider idapp.OIDCProvider = unconfiguredOIDC{}
 	if cfg.OIDC != nil {
-		provider = idinfra.NewOIDCProvider(oidcConfigFor(cfg, rt.Logger))
+		oc := oidcConfigFor(cfg, rt.Logger)
+		oc.Wrap = tracing.Transport(rt.Tracer, "oidc")
+		provider = idinfra.NewOIDCProvider(oc)
 	}
 	return identityWiringOver(rt, pg, provider)
 }
@@ -114,7 +118,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		// MCP_OAUTH_CIMD: a client_id may be the URL of a client ID metadata document, fetched
 		// through netguard only (whatever UPSTREAM_DENY_PRIVATE says).
 		OAuthCIMD:      oauthEnabled(cfg) && cfg.MCPOAuthCIMD == "on",
-		ClientMetadata: idinfra.NewClientMetadataFetcher(),
+		ClientMetadata: idinfra.NewClientMetadataFetcher(tracing.Transport(rt.Tracer, "client_metadata")),
 		CIMDURLLimiter: pg.CIMDURLLimiter,
 	}
 	if rt.Logger != nil {
@@ -177,26 +181,26 @@ func (w identityWiring) module() Module {
 // OIDC the next start tries again while local-admin has never signed in.
 func (w identityWiring) firstStart(ctx context.Context) {
 	if w.rt.Config.OIDC == nil && w.rt.Config.OIDCMaxLoginAgeDays != 0 {
-		w.rt.Logger.Warn(msgMaxLoginAgeIgnored)
+		w.rt.Logger.WarnContext(ctx, msgMaxLoginAgeIgnored)
 	}
 	if w.rt.Config.OIDC != nil {
 		on, err := idapp.LocalAdminEnabled(ctx, w.deps)
 		if err != nil {
-			w.rt.Logger.Error(msgLocalAdminCheckFailed, logging.ErrAttr(err))
+			w.rt.Logger.ErrorContext(ctx, msgLocalAdminCheckFailed, logging.ErrAttr(err))
 		} else if on {
-			w.rt.Logger.Warn(msgLocalAdminEnabled)
+			w.rt.Logger.WarnContext(ctx, msgLocalAdminEnabled)
 		}
 		return
 	}
 	code, issued, err := idapp.BootstrapLocalAdmin(ctx, w.deps)
 	if err != nil {
-		w.rt.Logger.Error(msgFirstStartFailed, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgFirstStartFailed, logging.ErrAttr(err))
 		return
 	}
 	if !issued {
 		return
 	}
-	w.rt.Logger.Warn(msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
+	w.rt.Logger.WarnContext(ctx, msgFirstStartLink, "url", domain.LoginLinkURL(w.rt.Config.PublicURL, code))
 }
 
 // pruneSessions is the job of v1.0.1:apps/server/src/platform/scheduler.ts pruneSessions: expired
@@ -208,10 +212,11 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgSessionRetentionFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgSessionRetentionFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
-	w.rt.Logger.Info(msgSessionRetentionDone, "sessions", n)
+	w.rt.Logger.InfoContext(ctx, msgSessionRetentionDone, "sessions", n)
 	return nil
 }
 
@@ -224,11 +229,12 @@ func (w identityWiring) pruneRateLimits(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		w.rt.Logger.Error(msgRateLimitFail, logging.ErrAttr(err))
+		w.rt.Logger.ErrorContext(ctx, msgRateLimitFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
 	if n > 0 {
-		w.rt.Logger.Info(msgRateLimitDone, "deleted", n)
+		w.rt.Logger.InfoContext(ctx, msgRateLimitDone, "deleted", n)
 	}
 	return nil
 }

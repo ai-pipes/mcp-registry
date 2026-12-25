@@ -191,4 +191,6 @@ type Deps struct {
 	ContentChecks domain.CheckMode
 	// Checks bounds the cost of the content checks; artifacts.New makes it, one per service.
 	Checks *CheckRuns
+	// Tracer opens the span of the wait for the content checks; nil is no tracing.
+	Tracer kernel.Tracer
 }

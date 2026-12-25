@@ -23,6 +23,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
@@ -528,7 +529,7 @@ func TestInFlightRequestCompletesOnShutdown(t *testing.T) {
 func TestReadyzFailsOnceTheShutdownBegins(t *testing.T) {
 	pool := pgtest.Start(t)
 	var draining drain
-	h := handler(testConfig(), discardLogger(), pool, t.TempDir(), nil, nil, &draining, modulePaths{})
+	h := handler(testConfig(), discardLogger(), kernel.NoTracer, pool, t.TempDir(), nil, nil, &draining, modulePaths{})
 	ready := func() (int, string) {
 		w := do(h, httptest.NewRequest("GET", "/readyz", nil))
 		return w.Code, w.Body.String()

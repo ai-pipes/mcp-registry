@@ -135,7 +135,7 @@ func orDefault(d, def time.Duration) time.Duration {
 func (e *Elector) TryFirst(ctx context.Context) bool {
 	e.attempt(ctx)
 	leading, why := e.state()
-	e.report(leading, why)
+	e.report(ctx, leading, why)
 	return leading
 }
 
@@ -180,7 +180,7 @@ func (e *Elector) Run(ctx context.Context, onLead func(ctx context.Context)) {
 	defer stopLead()
 	follow := func() {
 		leading, why := e.state()
-		e.report(leading, why)
+		e.report(ctx, leading, why)
 		switch {
 		case leading && lead == nil:
 			lead = startLead(ctx, onLead)
@@ -274,7 +274,7 @@ func (e *Elector) attempt(ctx context.Context) {
 	switch {
 	case err != nil:
 		if !e.failing && ctx.Err() == nil {
-			e.logger.Warn("leader: lease renewal failed", "lease", e.name, logging.ErrAttr(err))
+			e.logger.WarnContext(ctx, "leader: lease renewal failed", "lease", e.name, logging.ErrAttr(err))
 		}
 		e.failing = true
 	case held:
@@ -287,7 +287,7 @@ func (e *Elector) attempt(ctx context.Context) {
 }
 
 // report records a change of the lead in the log and the metrics (the first call always reports).
-func (e *Elector) report(leading bool, why string) {
+func (e *Elector) report(ctx context.Context, leading bool, why string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.reported != nil && *e.reported == leading {
@@ -298,9 +298,9 @@ func (e *Elector) report(leading bool, why string) {
 	e.metrics.LeaseHeld(e.name, leading)
 	switch {
 	case leading:
-		e.logger.Info("leader: lease acquired", "lease", e.name)
+		e.logger.InfoContext(ctx, "leader: lease acquired", "lease", e.name)
 	case !first:
-		e.logger.Info("leader: lease lost", "lease", e.name, "reason", why)
+		e.logger.InfoContext(ctx, "leader: lease lost", "lease", e.name, "reason", why)
 	}
 }
 
@@ -318,12 +318,12 @@ func (e *Elector) Release(ctx context.Context) {
 	}
 	if wasLeading {
 		// Given up on purpose, not lost: said apart from a lost lead.
-		e.logger.Info("leader: lease released", "lease", e.name)
+		e.logger.InfoContext(ctx, "leader: lease released", "lease", e.name)
 	}
 	e.mu.Unlock()
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseBound)
 	defer cancel()
 	if err := e.store.Release(rctx, e.name, e.holder); err != nil {
-		e.logger.Warn("leader: lease release failed", "lease", e.name, logging.ErrAttr(err))
+		e.logger.WarnContext(ctx, "leader: lease release failed", "lease", e.name, logging.ErrAttr(err))
 	}
 }

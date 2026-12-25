@@ -68,4 +68,12 @@ func TestTheDefaultOIDCTransportUsesNoProxyFromTheEnvironment(t *testing.T) {
 	if tr == http.DefaultTransport {
 		t.Fatal("the shared default transport is used")
 	}
+	spy := &wrapSpy{}
+	NewOIDCProvider(OIDCConfig{Wrap: spy.wrap})
+	if w, ok = spy.inner.(*watchTransport); !ok {
+		t.Fatalf("Wrap got a %T, not the finished transport", spy.inner)
+	}
+	if tr, ok = w.next.(*http.Transport); !ok || tr.Proxy != nil {
+		t.Fatal("with Wrap the transport is another one")
+	}
 }

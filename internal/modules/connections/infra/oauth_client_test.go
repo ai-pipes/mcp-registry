@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,8 +73,27 @@ func status(code int, contentType, body string) func(http.ResponseWriter, *http.
 	}
 }
 
-func testClient() *OAuthClient {
-	return NewOAuthClient(kernel.FixedClock{T: clientNow}, 10*time.Second, false)
+// wrapSpy is a Wrap that counts the requests that pass through it and keeps the transport it was
+// given. One spy serves one client at a time.
+type wrapSpy struct {
+	inner http.RoundTripper
+	seen  atomic.Int32
+}
+
+func (s *wrapSpy) wrap(next http.RoundTripper) http.RoundTripper {
+	s.inner = next
+	return s
+}
+
+func (s *wrapSpy) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.seen.Add(1)
+	return s.inner.RoundTrip(r)
+}
+
+func testClient() *OAuthClient { return testClientWrapped(nil) }
+
+func testClientWrapped(wrap func(http.RoundTripper) http.RoundTripper) *OAuthClient {
+	return NewOAuthClient(kernel.FixedClock{T: clientNow}, 10*time.Second, false, wrap)
 }
 
 func cfgFor(base string) catalog.OAuthClientConfig {
@@ -384,20 +404,29 @@ func TestExpiresAtIsReceiveTimePlusExpiresIn(t *testing.T) {
 
 func TestRedirectsAreAnswersAndNeverFollowed(t *testing.T) {
 	target := newProvider(t, okJSON(`{"access_token":"stolen","token_type":"bearer"}`))
-	for _, code := range []int{301, 302, 303, 307, 308} {
-		p := newProvider(t, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, target.URL+"/token", code)
-		})
-		_, err := testClient().Refresh(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("r"))
-		if got := describe(err); got != fmt.Sprintf("HTTP %d", code) {
-			t.Errorf("%d: %s", code, got)
-		}
-		if err := testClient().Revoke(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("tok")); err == nil {
-			t.Errorf("%d: revoke through a redirect reported success", code)
+	spy := &wrapSpy{}
+	for name, client := range map[string]*OAuthClient{"plain": testClient(), "wrapped": testClientWrapped(spy.wrap)} {
+		for _, code := range []int{301, 302, 303, 307, 308} {
+			p := newProvider(t, func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+"/token", code)
+			})
+			_, err := client.Refresh(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("r"))
+			if got := describe(err); got != fmt.Sprintf("HTTP %d", code) {
+				t.Errorf("%s: %d: %s", name, code, got)
+			}
+			if err := client.Revoke(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("tok")); err == nil {
+				t.Errorf("%s: %d: revoke through a redirect reported success", name, code)
+			}
 		}
 	}
 	if n := len(target.requests()); n != 0 {
 		t.Fatalf("the redirect target received %d requests (secrets would have gone with them)", n)
+	}
+	if n := spy.seen.Load(); n != 10 {
+		t.Errorf("%d requests through Wrap, want 10", n)
+	}
+	if tr, ok := spy.inner.(*http.Transport); !ok || tr.Proxy != nil || !tr.DisableCompression {
+		t.Errorf("Wrap got a %T, not the client's own transport", spy.inner)
 	}
 }
 
@@ -430,7 +459,7 @@ func TestTimeoutCoversTheWholeExchangeIncludingTheBody(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { close(release) })
-	c := NewOAuthClient(kernel.FixedClock{T: clientNow}, 150*time.Millisecond, false)
+	c := NewOAuthClient(kernel.FixedClock{T: clientNow}, 150*time.Millisecond, false, nil)
 	for name, p := range map[string]*provider{"no answer at all": hang, "body never finishes": stall} {
 		start := time.Now()
 		_, err := c.Refresh(context.Background(), cfgFor(p.URL), app.NewClientSecret("s"), kernel.NewSecret("r"))
@@ -444,7 +473,7 @@ func TestTimeoutCoversTheWholeExchangeIncludingTheBody(t *testing.T) {
 }
 
 func TestTheDefaultTimeoutIsTenSeconds(t *testing.T) {
-	if c := NewOAuthClient(nil, 0, false); c.timeout != 10*time.Second {
+	if c := NewOAuthClient(nil, 0, false, nil); c.timeout != 10*time.Second {
 		t.Errorf("timeout %v", c.timeout)
 	}
 }

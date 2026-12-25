@@ -17,7 +17,7 @@ import (
 func TestTheLeadsJobsStopPromptlyWhenTheLeadEnds(t *testing.T) {
 	started := make(chan struct{}, 1)
 	var ended atomic.Bool
-	onLead := runJobsWhileLeading(discardLogger(), nil, []scheduler.Job{{Name: "blocked", Every: time.Hour, Run: func(ctx context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, nil, []scheduler.Job{{Name: "blocked", Every: time.Hour, Run: func(ctx context.Context) error {
 		started <- struct{}{}
 		<-ctx.Done()
 		ended.Store(true)
@@ -45,7 +45,7 @@ func TestTheLeadsJobsStopPromptlyWhenTheLeadEnds(t *testing.T) {
 // Each lead runs the jobs' at-start runs again: a second lead is a fresh schedule.
 func TestEveryLeadRunsTheJobsAtStart(t *testing.T) {
 	runs := make(chan struct{}, 4)
-	onLead := runJobsWhileLeading(discardLogger(), nil, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, nil, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		runs <- struct{}{}
 		return nil
 	}}}, servingNow())
@@ -68,7 +68,7 @@ func TestEveryLeadRunsTheJobsAtStart(t *testing.T) {
 func TestTheFirstLeadRunsFirstStartOnceBeforeItsJobs(t *testing.T) {
 	events := make(chan string, 8)
 	first := onceFirstStart(discardLogger(), []func(context.Context){func(context.Context) { events <- "first start" }})
-	onLead := runJobsWhileLeading(discardLogger(), first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		events <- "job"
 		return nil
 	}}}, servingNow())
@@ -107,7 +107,7 @@ func TestFirstStartRunsOncePerProcessAndSurvivesAPanic(t *testing.T) {
 		panic("boom")
 	}})
 	jobRan := make(chan struct{}, 1)
-	onLead := runJobsWhileLeading(logger, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	onLead := runJobsWhileLeading(logger, nil, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		jobRan <- struct{}{}
 		return nil
 	}}}, servingNow())
@@ -143,7 +143,7 @@ func TestALeadWaitsForServing(t *testing.T) {
 	events := make(chan string, 8)
 	first := onceFirstStart(discardLogger(), []func(context.Context){func(context.Context) { events <- "first start" }})
 	serving := make(chan struct{})
-	onLead := runJobsWhileLeading(discardLogger(), first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
+	onLead := runJobsWhileLeading(discardLogger(), nil, first, []scheduler.Job{{Name: "j", Every: time.Hour, Run: func(context.Context) error {
 		events <- "job"
 		return nil
 	}}}, serving)

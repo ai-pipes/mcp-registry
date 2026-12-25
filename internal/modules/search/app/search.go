@@ -61,7 +61,10 @@ func hybrid(
 				fts, ftsErr = nil, ErrPanicked
 			}
 		}()
-		fts, ftsErr = textHalf(ctx)
+		ftsErr = step(ctx, d, "search.fts", kernel.ErrorLabel, func(ctx context.Context) (err error) {
+			fts, err = textHalf(ctx)
+			return err
+		})
 	}()
 	vector = vectorCandidates(ctx, d, q, vectorHalf)
 	<-done
@@ -77,15 +80,22 @@ func vectorCandidates(ctx context.Context, d Deps, query string, vectorHalf func
 	defer func() {
 		if recover() != nil { // treated like any vector failure; the value is dropped
 			found = nil
-			warnFallback(d, ErrPanicked)
+			warnFallback(ctx, d, ErrPanicked)
 		}
 	}()
 	if !domain.QueryFitsTheEmbedder(query) || !d.Embedder.Ready(ctx) {
 		return nil
 	}
-	embedding, err := d.Embedder.EmbedQuery(ctx, query)
+	var embedding []float32
+	err := step(ctx, d, "search.embed", embedFailed, func(ctx context.Context) (err error) {
+		embedding, err = d.Embedder.EmbedQuery(ctx, query)
+		return err
+	})
 	if err == nil {
-		found, err = vectorHalf(ctx, embedding)
+		err = step(ctx, d, "search.vector", kernel.ErrorLabel, func(ctx context.Context) (err error) {
+			found, err = vectorHalf(ctx, embedding)
+			return err
+		})
 		if err == nil {
 			if found == nil {
 				found = []domain.Candidate{}
@@ -93,12 +103,31 @@ func vectorCandidates(ctx context.Context, d Deps, query string, vectorHalf func
 			return found
 		}
 	}
-	warnFallback(d, err)
+	warnFallback(ctx, d, err)
 	return nil
 }
 
-func warnFallback(d Deps, err error) {
+// embedFailed is the error.type of every failed embedding of a query.
+func embedFailed(error) string { return "embed_failed" }
+
+// step runs one step of a search in a span of its own, which carries no attribute: nothing about
+// the query or its hits. label gives the error.type of fn's error; a panic of fn passes through to
+// the half's recovery with the span failed as ErrPanicked and ended.
+func step(ctx context.Context, d Deps, name string, label func(error) string, fn func(ctx context.Context) error) error {
+	ctx, span := kernel.TracerOr(d.Tracer).Start(ctx, name, kernel.SpanInternal)
+	err := ErrPanicked
+	defer func() {
+		if err != nil {
+			span.Fail(label(err))
+		}
+		span.End()
+	}()
+	err = fn(ctx)
+	return err
+}
+
+func warnFallback(ctx context.Context, d Deps, err error) {
 	if d.Logger != nil {
-		d.Logger.Warn(MsgVectorFallback, "err", kernel.ErrorLabel(err))
+		d.Logger.WarnContext(ctx, MsgVectorFallback, "err", kernel.ErrorLabel(err))
 	}
 }

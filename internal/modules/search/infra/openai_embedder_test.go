@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func rawAnswer(status int, body string) func(http.ResponseWriter, *http.Request)
 
 func TestOpenAIEmbedderSendsExactlyWhatTypeScriptSends(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL+"/v1/", "e5", nil)
+	e := NewOpenAIEmbedder(s.URL+"/v1/", "e5", nil, nil)
 	got, err := e.EmbedPassage(t.Context(), "hello <world> & more")
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +139,7 @@ func TestOpenAIEmbedderSendsExactlyWhatTypeScriptSends(t *testing.T) {
 
 func TestOpenAIEmbedderPrefixesQueriesAndPassages(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	if _, err := e.EmbedQuery(t.Context(), "create issue"); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestOpenAIEmbedderPrefixesQueriesAndPassages(t *testing.T) {
 
 func TestOpenAIEmbedderSendsOneTextPerRequestAsAnArrayOfOne(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	for _, text := range []string{"a", "b", "c"} {
 		if _, err := e.EmbedPassage(t.Context(), text); err != nil {
 			t.Fatal(err)
@@ -187,7 +188,7 @@ func TestOpenAIEmbedderJoinsTheURLLikeTypeScript(t *testing.T) {
 		{"/a/b//", "/a/b/embeddings"},
 	} {
 		before := len(s.requests())
-		if _, err := NewOpenAIEmbedder(s.URL+tc.suffix, "m", nil).EmbedQuery(t.Context(), "q"); err != nil {
+		if _, err := NewOpenAIEmbedder(s.URL+tc.suffix, "m", nil, nil).EmbedQuery(t.Context(), "q"); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.requests()[before].Path; got != tc.path {
@@ -202,7 +203,7 @@ func TestOpenAIEmbedderReturnsTheNumbersAsGiven(t *testing.T) {
 	v[0], v[1], v[383] = 0.10000000149011612, -3.5e-8, 1
 	body, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": v}}})
 	s.answer(rawAnswer(200, string(body)))
-	got, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedQuery(t.Context(), "q")
+	got, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedQuery(t.Context(), "q")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestOpenAIEmbedderReturnsTheNumbersAsGiven(t *testing.T) {
 	}
 	// Not normalised, not checked for unit length: used as given.
 	s.answer(func(w http.ResponseWriter, _ *http.Request) { writeVectors(w, 1, 7) })
-	got, _ = NewOpenAIEmbedder(s.URL, "m", nil).EmbedQuery(t.Context(), "q")
+	got, _ = NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedQuery(t.Context(), "q")
 	if got[0] != 7 {
 		t.Fatalf("%v", got[0])
 	}
@@ -228,7 +229,7 @@ func TestOpenAIEmbedderAcceptsWhatTheSchemaAccepts(t *testing.T) {
 		"extra keys":                `{"object":"list","usage":{"n":1},"data":[{"object":"embedding","embedding":` + string(vec) + `,"x":null}]}`,
 	} {
 		s.answer(rawAnswer(200, body))
-		if _, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedQuery(t.Context(), "q"); err != nil {
+		if _, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedQuery(t.Context(), "q"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -275,7 +276,7 @@ func TestOpenAIEmbedderFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.answer(rawAnswer(tc.status, tc.body))
-			_, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedPassage(t.Context(), "TEXTSECRET")
+			_, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedPassage(t.Context(), "TEXTSECRET")
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -293,7 +294,7 @@ func TestOpenAIEmbedderTransportErrorsCarryNoURLOrText(t *testing.T) {
 	s := startEmbeddingServer(t)
 	url := s.URL + "/v1"
 	s.Close()
-	_, err := NewOpenAIEmbedder(url, "m", nil).EmbedPassage(t.Context(), "TEXTSECRET")
+	_, err := NewOpenAIEmbedder(url, "m", nil, nil).EmbedPassage(t.Context(), "TEXTSECRET")
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -310,7 +311,7 @@ func TestOpenAIEmbedderTransportErrorsCarryNoURLOrText(t *testing.T) {
 func TestOpenAIEmbedderTimeout(t *testing.T) {
 	s := startEmbeddingServer(t)
 	s.answer(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	if e.timeout != 20*time.Second {
 		t.Fatalf("timeout %v, want 20s as in TypeScript", e.timeout)
 	}
@@ -336,7 +337,7 @@ func TestOpenAIEmbedderTimeoutCoversReadingTheBody(t *testing.T) {
 		w.(http.Flusher).Flush()
 		<-r.Context().Done() // the rest never comes
 	})
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	e.timeout = 100 * time.Millisecond
 	if _, err := e.EmbedQuery(t.Context(), "q"); err == nil || err.Error() != "embedder request timed out" {
 		t.Fatalf("error %v", err)
@@ -356,7 +357,7 @@ func TestOpenAIEmbedderCancellationReturnsTheContextError(t *testing.T) {
 		<-arrived
 		cancel()
 	}()
-	_, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedPassage(ctx, "q")
+	_, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedPassage(ctx, "q")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v", err)
 	}
@@ -374,9 +375,49 @@ func TestOpenAIEmbedderResponseSizeIsBounded(t *testing.T) {
 			}
 		}
 	})
-	_, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedQuery(t.Context(), "q")
+	_, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedQuery(t.Context(), "q")
 	if err == nil || err.Error() != "embedder response is too large" {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// wrapSpy is a Wrap that counts the requests that pass through it and keeps the transport it was
+// given. One spy serves one client at a time.
+type wrapSpy struct {
+	inner http.RoundTripper
+	seen  atomic.Int32
+}
+
+func (s *wrapSpy) wrap(next http.RoundTripper) http.RoundTripper {
+	s.inner = next
+	return s
+}
+
+func (s *wrapSpy) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.seen.Add(1)
+	return s.inner.RoundTrip(r)
+}
+
+// Wrap goes around the client's transport, own or given; a given client itself is left alone.
+func TestOpenAIEmbedderWrapsItsTransport(t *testing.T) {
+	target := startEmbeddingServer(t)
+	hop := httptest.NewServer(http.RedirectHandler(target.URL+"/moved/embeddings", http.StatusTemporaryRedirect))
+	t.Cleanup(hop.Close)
+	given := &http.Client{}
+	for name, client := range map[string]*http.Client{"own": nil, "given": given} {
+		spy := &wrapSpy{}
+		if _, err := NewOpenAIEmbedder(hop.URL, "m", client, spy.wrap).EmbedQuery(t.Context(), "q"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := spy.seen.Load(); n != 2 {
+			t.Errorf("%s: %d requests through Wrap, want 2 (the redirect is followed)", name, n)
+		}
+		if tr, ok := spy.inner.(*http.Transport); !ok || (client == nil && tr.Proxy != nil) {
+			t.Errorf("%s: Wrap got a %T, not the client's own transport", name, spy.inner)
+		}
+	}
+	if given.Transport != nil {
+		t.Error("the given client was changed")
 	}
 }
 
@@ -386,7 +427,7 @@ func TestOpenAIEmbedderFollowsRedirectsLikeFetch(t *testing.T) {
 		http.Redirect(w, r, target.URL+"/moved/embeddings", http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(hop.Close)
-	if _, err := NewOpenAIEmbedder(hop.URL, "m", nil).EmbedQuery(t.Context(), "q"); err != nil {
+	if _, err := NewOpenAIEmbedder(hop.URL, "m", nil, nil).EmbedQuery(t.Context(), "q"); err != nil {
 		t.Fatal(err)
 	}
 	r := target.requests()
@@ -397,7 +438,7 @@ func TestOpenAIEmbedderFollowsRedirectsLikeFetch(t *testing.T) {
 }
 
 func TestOpenAIEmbedderIsAlwaysReady(t *testing.T) {
-	e := NewOpenAIEmbedder("http://127.0.0.1:1", "m", nil)
+	e := NewOpenAIEmbedder("http://127.0.0.1:1", "m", nil, nil)
 	if !e.Ready(t.Context()) {
 		t.Fatal("not ready")
 	}
@@ -405,7 +446,7 @@ func TestOpenAIEmbedderIsAlwaysReady(t *testing.T) {
 
 func TestOpenAIEmbedderSplitPairStandIn(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	stand := domain.SplitPairStandIn
 	for _, tc := range []struct {
 		name, text, wantInput string
@@ -442,7 +483,7 @@ func TestOpenAIEmbedderSplitPairStandIn(t *testing.T) {
 
 func TestOpenAIEmbedderWorksWhenCalledConcurrently(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	var wg sync.WaitGroup
 	errs := make(chan error, 16)
 	for i := 0; i < 16; i++ {
@@ -470,7 +511,7 @@ func TestOpenAIEmbedderWorksWhenCalledConcurrently(t *testing.T) {
 // float32 values goes where the decimal text points, not to the even neighbour.
 func TestOpenAIEmbedderConvertsNumbersAsTheReferenceDoes(t *testing.T) {
 	s := startEmbeddingServer(t)
-	e := NewOpenAIEmbedder(s.URL, "m", nil)
+	e := NewOpenAIEmbedder(s.URL, "m", nil, nil)
 	above := 1 + math.Ldexp(1, -24)   // halfway between 1 and 1+2^-23; its shortest text, 1.0000000596046448, is above it
 	below := 1 + 3*math.Ldexp(1, -24) // halfway between 1+2^-23 and 1+2^-22; its text, 1.0000001788139343, is below it
 	for name, tc := range map[string]struct {
@@ -508,7 +549,7 @@ func TestOpenAIEmbedderRefusesACredentialedURLWithoutSendingAnything(t *testing.
 		strings.Replace(s.URL, "http://", "http://user@", 1),
 		strings.Replace(s.URL, "http://", "http://:pw-SECRET@", 1),
 	} {
-		e := NewOpenAIEmbedder(base, "m", nil)
+		e := NewOpenAIEmbedder(base, "m", nil, nil)
 		for _, call := range []func() error{
 			func() error { _, err := e.EmbedPassage(t.Context(), "TEXTSECRET"); return err },
 			func() error { _, err := e.EmbedQuery(t.Context(), "TEXTSECRET"); return err },
@@ -529,7 +570,7 @@ func TestOpenAIEmbedderRefusesACredentialedURLWithoutSendingAnything(t *testing.
 
 func TestOpenAIEmbedderNamesNoProductInItsHeaders(t *testing.T) {
 	s := startEmbeddingServer(t)
-	if _, err := NewOpenAIEmbedder(s.URL, "m", nil).EmbedQuery(t.Context(), "q"); err != nil {
+	if _, err := NewOpenAIEmbedder(s.URL, "m", nil, nil).EmbedQuery(t.Context(), "q"); err != nil {
 		t.Fatal(err)
 	}
 	allowed := map[string]bool{"Content-Type": true, "Content-Length": true, "User-Agent": true, "Accept-Encoding": true}
@@ -570,7 +611,7 @@ func TestOpenAIEmbedderIgnoresProxyVariables(t *testing.T) {
 	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, target.Listener.Addr().String())
 	}
-	e := NewOpenAIEmbedder("http://embedder.example.test:8080/v1", "m", &http.Client{Transport: tr})
+	e := NewOpenAIEmbedder("http://embedder.example.test:8080/v1", "m", &http.Client{Transport: tr}, nil)
 	if _, err := e.EmbedPassage(context.Background(), "hello"); err != nil {
 		t.Fatal(err)
 	}
@@ -580,7 +621,7 @@ func TestOpenAIEmbedderIgnoresProxyVariables(t *testing.T) {
 	if n := len(proxy.requests()); n != 0 {
 		t.Fatalf("the environment proxy saw %d requests: the adapter must ignore the proxy variables", n)
 	}
-	if got := NewOpenAIEmbedder("http://x/v1", "m", nil).client.Transport.(*http.Transport).Proxy; got != nil {
+	if got := NewOpenAIEmbedder("http://x/v1", "m", nil, nil).client.Transport.(*http.Transport).Proxy; got != nil {
 		t.Fatal("NewOpenAIEmbedder(nil client) must use a transport without Proxy")
 	}
 }

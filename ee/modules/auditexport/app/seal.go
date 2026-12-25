@@ -58,13 +58,20 @@ func headRefusal(v domain.HeadVerdict) error {
 }
 
 // SealPass seals the records the window shows unsealed (at most SealBatch) in the order read,
-// after the chain's head: the number sealed.
-func SealPass(ctx context.Context, d Deps) (int, error) {
+// after the chain's head: the number sealed. The sealing is a trace of its own; a pass that finds
+// nothing is none.
+func SealPass(ctx context.Context, d Deps) (sealed int, err error) {
 	recs, err := d.Journal.Unsealed(ctx, SealWindow, SealMargin, SealBatch)
 	if err != nil || len(recs) == 0 {
 		return 0, err
 	}
-	return d.Chain.Append(ctx, recs, d.plan)
+	ctx, span := kernel.TracerOr(d.Tracer).StartRoot(ctx, "audit_export.seal", kernel.SpanInternal, kernel.TraceContext{},
+		kernel.AttrInt("mcp_registry.records", int64(len(recs))))
+	failure := failurePanic
+	defer func() { endSpan(ctx, span, failure, err) }()
+	sealed, err = d.Chain.Append(ctx, recs, d.plan)
+	failure = ""
+	return sealed, err
 }
 
 // CatchUp seals every record still without a chain entry anywhere in the log, in passes of at

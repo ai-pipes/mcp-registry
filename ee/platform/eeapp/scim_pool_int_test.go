@@ -15,6 +15,7 @@ import (
 	eemigrations "github.com/ai-pipes/mcp-registry/ee/migrations"
 	scimapp "github.com/ai-pipes/mcp-registry/ee/modules/scim/app"
 	scimhttp "github.com/ai-pipes/mcp-registry/ee/modules/scim/http"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
@@ -51,7 +52,7 @@ func smallMainPool(t *testing.T, maxConns int32) (*pgxpool.Pool, string) {
 func withOwnPool(t *testing.T, url string) func(app.Runtime) scimapp.Deps {
 	return func(rt app.Runtime) scimapp.Deps {
 		rt.Config = config.Config{DatabaseURL: config.NewSecret(url)}
-		p := newSCIMPool(rt.Config)
+		p := newSCIMPool(rt.Config, kernel.NoTracer)
 		t.Cleanup(func() { _ = p.Close(context.Background()) })
 		return scimDeps(rt, p)
 	}

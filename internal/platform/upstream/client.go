@@ -83,6 +83,8 @@ type Options struct {
 	// the address each connection is really opened to (netguard.Dialer): a transport failure,
 	// nothing sent.
 	DenyPrivate bool
+	// Tracer opens a span per operation and one per JSON-RPC request in it (trace.go); nil: none.
+	Tracer kernel.Tracer
 }
 
 // Client implements kernel.UpstreamClient and is safe for concurrent use. Between operations it
@@ -90,6 +92,7 @@ type Options struct {
 type Client struct {
 	denyPrivate bool
 	pool        *pool
+	tracer      kernel.Tracer
 	ending      sync.WaitGroup // the session-ending DELETEs in flight (endsession.go)
 	// endingMu guards closed and every ending.Add, so no Add can meet Close's Wait: once Close
 	// has begun, an operation that ends sends no DELETE.
@@ -101,7 +104,7 @@ var _ kernel.UpstreamClient = (*Client)(nil)
 
 // New returns a Client. It starts nothing and opens no connection.
 func New(o Options) *Client {
-	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now)}
+	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now), tracer: kernel.TracerOr(o.Tracer)}
 }
 
 // Close waits for the session-ending DELETEs in flight (each at most endSessionTimeout), then
@@ -134,9 +137,10 @@ func (c *Client) ListTools(ctx context.Context, t kernel.UpstreamTarget) (kernel
 	var tools []kernel.UpstreamTool
 	var negotiated string
 	var listChanged bool
-	// A sync is no agent's request: it forwards no trace context, whatever ctx carries.
+	// A sync is no agent's request: it never forwards the trace context ctx carries, only the
+	// traceparent of the span run opens, when there is one.
 	ctx = kernel.WithTraceContext(ctx, kernel.TraceContext{})
-	used, err := c.run(ctx, t, eraUnknown, false, func(s *session) error {
+	used, err := c.run(ctx, "tools/list", t, eraUnknown, false, func(s *session) error {
 		negotiated, listChanged = modernVersion, s.toolsListChanged
 		if !s.modern {
 			if pv := s.op.protocol.Load(); pv != nil {
@@ -218,7 +222,7 @@ func (c *Client) CallTool(ctx context.Context, t kernel.UpstreamTarget, call ker
 		return kernel.UpstreamCallAnswer{}, errors.New("upstream: arguments are not valid JSON") // the caller's bug, nothing was sent
 	}
 	var answer kernel.UpstreamCallAnswer
-	_, err := c.run(ctx, t, eraOfStored(t.Protocol), true, func(s *session) error {
+	_, err := c.run(ctx, "tools/call "+call.Name, t, eraOfStored(t.Protocol), true, func(s *session) error {
 		params := callParams{Name: call.Name, Arguments: args}
 		var headers map[string]string
 		if s.modern {
@@ -275,7 +279,7 @@ func (c *Client) TaskRequest(ctx context.Context, t kernel.UpstreamTarget, metho
 	}
 	headers := map[string]string{"Mcp-Name": encodeHeaderValue(*p.TaskID)}
 	var result json.RawMessage
-	_, err := c.run(ctx, t, eraModernOnly, false, func(s *session) error {
+	_, err := c.run(ctx, method, t, eraModernOnly, false, func(s *session) error {
 		s.capabilities = caps
 		res, err := s.callWith(method, params, headers)
 		if err != nil {
@@ -304,17 +308,34 @@ type callParams struct {
 // run is one operation inside one deadline and one byte budget, in the era given (eraUnknown:
 // probe first, see converse). With follow (a call) the era cached for the URL, when there is one,
 // replaces start. It returns the era it spoke and the failure classified (see classify); an
-// unsupported-version answer is returned as the port's error as it is.
-func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era, follow bool, fn func(*session) error) (era, error) {
+// unsupported-version answer is returned as the port's error as it is. The whole of it, the wait for
+// its bodies included, is one client span called name, whose trace context the operation forwards.
+func (c *Client) run(ctx context.Context, name string, t kernel.UpstreamTarget, start era, follow bool, fn func(*session) error) (era, error) {
+	caller, _ := kernel.TraceContextOf(ctx)
+	ctx, span := c.tracer.Start(ctx, name, kernel.SpanClient, serverAttrs(t.URL)...)
+	// A span takes over the tracestate of the span around it, also when a sync cleared ctx's trace
+	// context: the upstream gets only the one ctx carried.
+	forwarded, _ := kernel.TraceContextOf(ctx)
+	forwarded.Tracestate = caller.Tracestate
+	ctx = kernel.WithTraceContext(ctx, forwarded)
+	failure := failurePanic
+	defer func() { endSpan(span, failure) }()
+	used, err := c.operate(ctx, span, t, start, follow, fn)
+	failure = operationFailure(err)
+	return used, err
+}
+
+// operate is run inside its span, on which it puts the protocol version spoken.
+func (c *Client) operate(parent context.Context, span kernel.Span, t kernel.UpstreamTarget, start era, follow bool, fn func(*session) error) (era, error) {
 	if err := parent.Err(); err != nil {
 		return start, cancelled(err)
 	}
 	if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return start, kernel.NewUpstreamError(kernel.UpstreamTransport)
 	}
-	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
+	opCtx, cancel := context.WithTimeoutCause(parent, t.Timeout, errOperationTimeout)
 	defer cancel()
-	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
+	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes, tracer: c.tracer}
 	op.trace, _ = kernel.TraceContextOf(parent)
 	entry := c.pool.entry(t.URL)
 	client := newHTTPClient(op, entry.tr)
@@ -333,6 +354,9 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 		}
 	} else {
 		used, err = c.converse(op, client, t.URL, start, entry, fn)
+	}
+	if op.spoken != "" {
+		span.Set(kernel.AttrString("mcp.protocol.version", op.spoken))
 	}
 	// The deferred cancel would abort a body the SDK is still draining (the final chunk of an SSE
 	// answer) and lose its connection: wait for it first, briefly (drainWait).
@@ -375,6 +399,7 @@ func (c *Client) detectThen(op *operation, client *http.Client, endpoint string,
 		return assumed, err
 	}
 	op.protocol.Store(nil)
+	op.spoken = "" // an era that needs a probe is not known
 	s := &session{conn: conn, op: op, modern: true, toolsCapability: true}
 	v, err := c.detect(s)
 	if err != nil {
@@ -382,6 +407,9 @@ func (c *Client) detectThen(op *operation, client *http.Client, endpoint string,
 		return assumed, err
 	}
 	c.pool.remember(entry, v.era)
+	if v.era == eraModern {
+		op.spoken = modernVersion
+	}
 	switch v.era {
 	case assumed:
 		_ = conn.Close()
@@ -561,6 +589,7 @@ func (c *Client) handshake(s *session) error {
 	s.toolsCapability, s.toolsListChanged = toolsCapsOf(init.Capabilities.Tools)
 	pv := init.ProtocolVersion
 	s.op.protocol.Store(&pv)
+	s.op.spoken = pv
 	return s.conn.Write(s.op.ctx, &jsonrpc.Request{Method: "notifications/initialized"})
 }
 
@@ -637,7 +666,8 @@ func (s *session) call(method string, params any) (json.RawMessage, error) {
 }
 
 // callWith is call with the request's own protocol headers (modern era only; MCP-Protocol-Version
-// and Mcp-Method are added to them). In the modern era params, an object, gains _meta.
+// and Mcp-Method are added to them). In the modern era params, an object, gains _meta. The request
+// and its answer are one upstream.request span.
 func (s *session) callWith(method string, params any, headers map[string]string) (json.RawMessage, error) {
 	s.next++
 	id, err := jsonrpc.MakeID(float64(s.next))
@@ -660,7 +690,29 @@ func (s *session) callWith(method string, params any, headers map[string]string)
 		ctx = context.WithValue(ctx, eraHeadersKey{}, h)
 	}
 	s.op.status.Store(0) // the status and error body of this request alone
+	s.op.answered.Store(0)
 	s.op.wireErr.Store(nil)
+
+	// The span's context goes nowhere: the upstream gets the operation's.
+	_, span := kernel.TracerOr(s.op.tracer).Start(s.op.ctx, "upstream.request", kernel.SpanInternal, kernel.AttrString("mcp.method.name", method))
+	failure := failurePanic
+	defer func() {
+		if status := s.op.answered.Load(); status != 0 {
+			span.Set(kernel.AttrInt("http.response.status_code", status))
+		}
+		endSpan(span, failure)
+	}()
+	res, err := s.exchange(ctx, id, method, raw)
+	failure = requestFailure(s.op, err)
+	var rpc *rpcError
+	if s.modern && method != "server/discover" && (err == nil || errors.As(err, &rpc)) {
+		s.op.spoken = modernVersion // answered in it (what a probe's answer means is the verdict's to say)
+	}
+	return res, err
+}
+
+// exchange writes one request and reads until its answer.
+func (s *session) exchange(ctx context.Context, id jsonrpc.ID, method string, raw json.RawMessage) (json.RawMessage, error) {
 	if err := s.conn.Write(ctx, &jsonrpc.Request{ID: id, Method: method, Params: raw}); err != nil {
 		return nil, err
 	}

@@ -257,6 +257,18 @@ func TestSearchToolsAPanicInTheFullTextQueryBecomesAnError(t *testing.T) {
 	}
 }
 
+func TestTheFallbackWarningKeepsTheSearchsSpan(t *testing.T) {
+	w := searchWorld(t)
+	w.emb.panicQuery = true
+	span := kernel.TraceContext{Traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	if _, err := app.SearchTools(kernel.WithActiveSpan(ctx, span), w.d, "merge", 10, domain.ToolFilter{Servers: []string{"gitea"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.log.logs) != 1 || w.log.span != span {
+		t.Fatalf("logs %+v, span %+v", w.log.logs, w.log.span)
+	}
+}
+
 func TestSearchToolsAPanicInTheVectorHalfIsTheTextOnlyFallbackWithTheUsualWarning(t *testing.T) {
 	w := searchWorld(t)
 	w.emb.panicQuery = true

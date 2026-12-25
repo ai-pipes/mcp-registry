@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
@@ -218,6 +220,12 @@ func TestAuditExportWithTheFeature(t *testing.T) {
 	if got := jobNames(m); !slices.Equal(got, []string{"audit-seal/5s", "audit-seal-catchup/24h0m0s", "audit-chain-prune/24h0m0s", "audit-export-stdout/2s"}) {
 		t.Fatalf("jobs %v", got)
 	}
+	// The sealer and the delivery look for records every few seconds: only what they find is a trace.
+	for i, j := range m.Jobs {
+		if j.OwnSpans != (i == 0 || i == 3) {
+			t.Errorf("%s: OwnSpans %v", j.Name, j.OwnSpans)
+		}
+	}
 	stdoutClock.set(time.Now().Add(2 * time.Hour))
 	if err := m.Jobs[3].Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -292,5 +300,23 @@ func TestStdoutNeedsALogLevelThatWritesInfo(t *testing.T) {
 	// With the sink off the level does not matter.
 	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_STDOUT": "off", "LOG_LEVEL": "silent"}); err != nil {
 		t.Error(err)
+	}
+}
+
+// A run of a job in a span of the scheduler (the daily catch-up) that is refused by the chain's head
+// fails that span each time, while the log has one record of the streak.
+func TestARefusedHeadFailsEveryRunAndIsLoggedOnce(t *testing.T) {
+	for want, refusal := range map[string]error{"head_unverified": auditapp.ErrHeadUnverified, "head_key_not_held": auditapp.ErrHeadKeyNotHeld} {
+		var logs bytes.Buffer
+		a := &headAlarm{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+		for range 2 {
+			ctx, told := kernel.WithJobRun(context.Background())
+			if err := a.judge(ctx, fmt.Errorf("wrapped: %w", refusal)); err != nil || told.Failure() != want {
+				t.Errorf("%v, failure %q, want %q", err, told.Failure(), want)
+			}
+		}
+		if n := strings.Count(logs.String(), "\n"); n != 1 {
+			t.Errorf("%d records: %s", n, logs.String())
+		}
 	}
 }

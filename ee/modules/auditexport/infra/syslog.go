@@ -182,7 +182,7 @@ func (s *SyslogSink) Send(ctx context.Context, batch [][]byte) error {
 		} else {
 			s.drop()
 			if n := s.unconfirmedRecords(); n > 0 && s.cfg.Logger != nil {
-				s.cfg.Logger.Warn("audit export: syslog receiver closed the connection; unconfirmed records sent again", "records", n)
+				s.cfg.Logger.WarnContext(ctx, "audit export: syslog receiver closed the connection; unconfirmed records sent again", "records", n)
 			}
 		}
 	}

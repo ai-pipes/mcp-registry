@@ -13,6 +13,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // The sweep that fills the vectors an embedder outage left empty: v1.0.1:apps/server/src/platform/main.ts
@@ -49,13 +50,15 @@ type embedderHandle struct {
 
 // embedderFor is the embedder named by EMBEDDER: `local` (the default) is the ONNX model read
 // from MODEL_DIR, the library at the image's fixed path, running up to EMBED_CONCURRENCY texts at
-// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m; `openai-compatible` is the HTTP adapter at EMBEDDER_URL.
+// once (at most EMBED_INDEX_CONCURRENCY of them passages) and reporting its slot waits to m
+// and, as spans, to tracer; `openai-compatible` is the HTTP adapter at EMBEDDER_URL, its requests
+// spans of tracer.
 // Building one loads nothing (the CLI builds every module for every command).
-func embedderFor(cfg config.Config, m kernel.Metrics) embedderHandle {
+func embedderFor(cfg config.Config, m kernel.Metrics, tracer kernel.Tracer) embedderHandle {
 	if cfg.Embedder == "openai-compatible" {
-		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil)}
+		return embedderHandle{Embedder: searchinfra.NewOpenAIEmbedder(cfg.EmbedderURL, cfg.EmbedderModel, nil, tracing.Transport(tracer, "embedder"))}
 	}
-	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m)})
+	e := onnx.NewLocal(onnx.Options{ModelDir: cfg.ModelDir, Concurrency: cfg.EmbedConcurrency, IndexConcurrency: cfg.EmbedIndexConcurrency, OnWait: embedWaitReporter(m), Tracer: tracer})
 	return embedderHandle{Embedder: e, load: e.Load, close: e.Close}
 }
 
@@ -76,7 +79,7 @@ type searchWiring struct {
 }
 
 func newSearchWiring(rt Runtime, cat catalogWiring, art artifactsWiring) searchWiring {
-	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics), cat.service, art.service)
+	return searchWiringOver(rt, searchinfra.NewPgIndex(rt.Pool), embedderFor(rt.Config, rt.Metrics, rt.Tracer), cat.service, art.service)
 }
 
 // searchWiringOver builds the module over the given index, embedder, catalog and artifacts (tests
@@ -90,6 +93,7 @@ func searchWiringOver(rt Runtime, index search.Index, emb embedderHandle, tools 
 			SkillsMinSimilarity: rt.Config.SearchSkillsMinSimilarity,
 			// No more documents at once than the embedder lets passages run.
 			Parallelism: rt.Config.EmbedIndexConcurrency,
+			Tracer:      rt.Tracer,
 		}),
 	}
 }
@@ -154,7 +158,7 @@ func (w searchWiring) loadModel(ctx context.Context) {
 	select {
 	case err = <-done:
 	case <-timer.C:
-		w.rt.Logger.Warn(msgEmbedderUnavailable, "reason", reasonLoadTimeout)
+		w.rt.Logger.WarnContext(ctx, msgEmbedderUnavailable, "reason", reasonLoadTimeout)
 		return
 	case <-ctx.Done():
 		return
@@ -165,7 +169,7 @@ func (w searchWiring) loadModel(ctx context.Context) {
 	if errors.Is(err, onnx.ErrNotBuilt) {
 		reason = reasonNotBuilt
 	}
-	w.rt.Logger.Warn(msgEmbedderUnavailable, "reason", reason, logging.ErrAttr(err))
+	w.rt.Logger.WarnContext(ctx, msgEmbedderUnavailable, "reason", reason, logging.ErrAttr(err))
 }
 
 // reindexCommand is `reindex` (v1.0.1:apps/server/src/platform/cli-commands.ts reindexCommand; the guard only warns).

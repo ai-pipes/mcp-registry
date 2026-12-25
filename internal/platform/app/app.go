@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
 	"github.com/ai-pipes/mcp-registry/internal/platform/metrics"
@@ -99,7 +100,8 @@ func signalName(ctx context.Context) string {
 	return string(Signal("SIGTERM"))
 }
 
-// handler assembles the HTTP handler: request id and access log, security headers, body limit
+// handler assembles the HTTP handler: request id and access log, the span of a module's
+// route (none for a probe, a static file or the shell), security headers, body limit
 // (1 MiB, MCP_MAX_BODY_BYTES for /mcp and artifactUploadLimit under the upload prefixes), client
 // address, CSRF (with the token prefixes' exemption); then the probes (/healthz,
 // /readyz, /livez), the modules' routes (with their prefix middleware), the static files, the SPA
@@ -108,7 +110,7 @@ func signalName(ctx context.Context) string {
 // shutdown has begun (/readyz answers 503 from then on), nil is never draining. paths are the
 // merged modules' path lists: the reserved paths (Module.Reserved) are kept from the shell like
 // /oauth, the token prefixes go to httpx.CSRF and the upload prefixes get the upload cap.
-func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining *drain, paths modulePaths) http.Handler {
+func handler(cfg config.Config, logger *slog.Logger, tracer kernel.Tracer, pool *pgxpool.Pool, webRoot string, routes []httpx.Route, prefixes []httpx.Prefix, draining *drain, paths modulePaths) http.Handler {
 	reserved := paths.reserved
 	probes := map[string]http.Handler{
 		"/healthz": httpx.Healthz(pool),
@@ -132,6 +134,7 @@ func handler(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, webRoot
 	return httpx.Chain(mux,
 		draining.lastAnswer,
 		httpx.RequestID(logger),
+		httpx.Trace(tracer, modulesRouter.Pattern),
 		httpx.SecurityHeaders(),
 		bodyLimits(int64(cfg.MCPMaxBodyBytes), paths.uploadPrefixes),
 		httpx.ClientIP(cfg.TrustProxy, cfg.TrustProxyHops),

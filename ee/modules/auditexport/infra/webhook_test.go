@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,17 +132,42 @@ func TestWebhookStatuses(t *testing.T) {
 	}
 }
 
-// A redirect is not followed: it is the failure status_302, and the target is never asked.
+// wrapSpy is a Wrap that counts the requests that pass through it and keeps the transport it was
+// given. One spy serves one client at a time.
+type wrapSpy struct {
+	inner http.RoundTripper
+	seen  atomic.Int32
+}
+
+func (s *wrapSpy) wrap(next http.RoundTripper) http.RoundTripper {
+	s.inner = next
+	return s
+}
+
+func (s *wrapSpy) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.seen.Add(1)
+	return s.inner.RoundTrip(r)
+}
+
+// A redirect is not followed: it is the failure status_302, and the target is never asked. A Wrap
+// changes nothing of it.
 func TestWebhookRefusesRedirects(t *testing.T) {
 	target := &seen{}
 	dst := receiver(t, http.StatusOK, target)
 	src := httptest.NewServer(http.RedirectHandler(dst.URL, http.StatusFound))
 	defer src.Close()
-	if err := sink(src.URL, kernel.Secret{}).Send(context.Background(), [][]byte{[]byte(`{}`)}); reasonOf(t, err) != "status_302" {
-		t.Fatal(err)
+	spy := &wrapSpy{}
+	for _, wrap := range []func(http.RoundTripper) http.RoundTripper{nil, spy.wrap} {
+		s := NewWebhookSink(WebhookConfig{URL: src.URL, Signer: tagSigner{}, Clock: kernel.FixedClock{T: at}, Wrap: wrap})
+		if err := s.Send(context.Background(), [][]byte{[]byte(`{}`)}); reasonOf(t, err) != "status_302" {
+			t.Fatal(err)
+		}
 	}
 	if len(target.reqs) != 0 {
 		t.Fatal("the redirect was followed")
+	}
+	if tr, ok := spy.inner.(*http.Transport); !ok || tr.Proxy != nil || spy.seen.Load() != 1 {
+		t.Fatalf("Wrap got a %T and saw %d requests", spy.inner, spy.seen.Load())
 	}
 }
 
@@ -319,12 +345,18 @@ func serveDNS(c net.Conn, names map[string]netip.Addr) {
 // a public address is refused before any connection (http_public_address), one resolving to
 // loopback is delivered. https is not restricted.
 func TestPlainHTTPIsCheckedOnTheDialledAddress(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { testPlainHTTPCheck(t, nil) })
+	t.Run("wrapped", func(t *testing.T) { testPlainHTTPCheck(t, (&wrapSpy{}).wrap) })
+}
+
+func testPlainHTTPCheck(t *testing.T, wrap func(http.RoundTripper) http.RoundTripper) {
+	t.Helper()
 	got := &seen{}
 	srv := receiver(t, http.StatusOK, got)
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
 	res := fakeResolver(map[string]netip.Addr{"public.example.com": v4(192, 0, 2, 10), "local.example.com": v4(127, 0, 0, 1)})
 	send := func(url string) error {
-		s := newWebhookSink(WebhookConfig{URL: url, Signer: tagSigner{}, Clock: kernel.SystemClock{}}, webhookSeams{resolver: res, timeout: 2 * time.Second})
+		s := newWebhookSink(WebhookConfig{URL: url, Signer: tagSigner{}, Clock: kernel.SystemClock{}, Wrap: wrap}, webhookSeams{resolver: res, timeout: 2 * time.Second})
 		return s.Send(context.Background(), [][]byte{[]byte(`{}`)})
 	}
 	if err := send("http://local.example.com:" + port + "/hook"); err != nil || len(got.reqs) != 1 {
@@ -341,7 +373,7 @@ func TestPlainHTTPIsCheckedOnTheDialledAddress(t *testing.T) {
 		t.Fatal("a refused address was asked")
 	}
 	// https to the same public address is dialled (and fails for want of a receiver, not by the rule).
-	s := newWebhookSink(WebhookConfig{URL: "https://public.example.com:" + port + "/hook", Signer: tagSigner{}, Clock: kernel.SystemClock{}},
+	s := newWebhookSink(WebhookConfig{URL: "https://public.example.com:" + port + "/hook", Signer: tagSigner{}, Clock: kernel.SystemClock{}, Wrap: wrap},
 		webhookSeams{resolver: res, timeout: 300 * time.Millisecond})
 	if err := s.Send(context.Background(), [][]byte{[]byte(`{}`)}); reasonOf(t, err) == "http_public_address" {
 		t.Fatal(err)

@@ -138,7 +138,7 @@ type SearchIndex interface {
 // Logger receives the warnings the module absorbs. Fields never carry query text or document
 // content. *slog.Logger satisfies it.
 type Logger interface {
-	Warn(msg string, args ...any)
+	WarnContext(ctx context.Context, msg string, args ...any)
 }
 
 // Deps is everything the use cases need: ports and plain values.
@@ -161,6 +161,8 @@ type Deps struct {
 	// (IndexTools, IndexToolRefs, ReindexAll per server) and the artifacts of ReindexArtifacts.
 	// Below 1 means 1, one after another. The composition passes EMBED_INDEX_CONCURRENCY.
 	Parallelism int
+	// Tracer opens a span per step of a search; nil: none.
+	Tracer kernel.Tracer
 }
 
 func (d Deps) clock() kernel.Clock {

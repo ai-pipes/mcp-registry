@@ -22,6 +22,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/migrate"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -62,16 +63,36 @@ func Run(ctx context.Context, o Options) int {
 	// First record of every start: a failed start shows which version failed.
 	// instance is this process's holder of the leader lease.
 	holder := leader.NewHolder()
-	logger.Info("starting", "version", o.Version, "edition", editionOf(o), "instance", holder)
+	logger.InfoContext(ctx, "starting", "version", o.Version, "edition", editionOf(o), "instance", holder)
 	if cfg.SecretsKeyOld.IsSet() {
-		logger.Warn(msgKeyOldSet)
+		logger.WarnContext(ctx, msgKeyOldSet)
+	}
+
+	// Without an endpoint there is no provider, and pgx gets no tracer at all. The provider is
+	// shut down by the last closer: before the modules are assembled nothing opens a span.
+	dbOptions := db.Options{
+		MaxConns:         cfg.DBPoolMax,
+		StatementTimeout: time.Duration(cfg.DBStatementTimeoutMS) * time.Millisecond,
+	}
+	tracer := kernel.NoTracer
+	var provider *tracing.Provider
+	if cfg.Tracing.Endpoint != "" {
+		var err error
+		provider, err = tracing.New(tracingOptions(cfg.Tracing, o.Version, holder, logger))
+		if err != nil {
+			// The text is fixed and never quotes the endpoint.
+			logging.Fatal(logger, err.Error())
+			return 1
+		}
+		tracer = provider.Tracer()
+		dbOptions.Tracer = tracing.PgxTracer(tracer)
+		// The provider keeps the logger as it was: its own warnings belong to no span.
+		logger = slog.New(logging.WithTrace(logger.Handler()))
+		logger.InfoContext(ctx, "tracing enabled", "endpointHost", endpointHost(cfg.Tracing.Endpoint), "sampler", cfg.Tracing.Sampler)
 	}
 
 	openCtx, cancelOpen := context.WithTimeout(ctx, connectTimeout)
-	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), db.Options{
-		MaxConns:         cfg.DBPoolMax,
-		StatementTimeout: time.Duration(cfg.DBStatementTimeoutMS) * time.Millisecond,
-	})
+	pool, err := db.Open(openCtx, cfg.DatabaseURL.Reveal(), databasePassword(cfg), dbOptions)
 	cancelOpen()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -100,6 +121,7 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	}
+	rt.Tracer = tracer
 	// The gateway's calls in flight are cancelled when the shutdown begins (and write their
 	// transport_error row before the pool closes).
 	callsCtx, cancelCalls := context.WithCancel(context.Background())
@@ -118,6 +140,13 @@ func Run(ctx context.Context, o Options) int {
 		pool.Close()
 		return 1
 	}
+	if provider != nil {
+		// The last closer, so that the spans of the calls that ended during the stop are exported.
+		// The shutdown's limit may have run out, and Shutdown bounds itself.
+		asm.closers = append(asm.closers, func(ctx context.Context) error {
+			return provider.Shutdown(context.WithoutCancel(ctx))
+		})
+	}
 	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, on this process's
 	// first lead, FirstStart. Every replica serves, delivers the outbox and prepares.
 	elector := newElector(o, logger, pool, holder, rt.Metrics)
@@ -131,7 +160,7 @@ func Run(ctx context.Context, o Options) int {
 	// take minutes to load, longer than the lease's TTL); its jobs (and a later first lead's
 	// FirstStart) wait for serving, which is closed once the port is open.
 	serving := make(chan struct{})
-	stopElection := startElection(elector, logger, firstStart, asm.jobs, serving)
+	stopElection := startElection(elector, logger, tracer, firstStart, asm.jobs, serving)
 	if leading {
 		// After the key check, before the first request: a module's one-time provisioning. A
 		// process that does not lead yet (another replica leads, or a holder that died has not
@@ -149,7 +178,7 @@ func Run(ctx context.Context, o Options) int {
 		// The election stops and the lease is given up as in a shutdown.
 		return stopBeforeServing(ctx, logger, pool, []func(context.Context) error{releasingAfter(release, stopElection)}, asm.closers)
 	}
-	stopWorker := startOutbox(logger, pool, asm, cfg.EmbedIndexConcurrency, elector.IsLeader)
+	stopWorker := startOutbox(logger, tracer, pool, asm, cfg.EmbedIndexConcurrency, elector.IsLeader)
 	stops := []func(context.Context) error{releasingAfter(release, stopElection, stopWorker)}
 
 	ln := o.listener
@@ -182,29 +211,29 @@ func Run(ctx context.Context, o Options) int {
 		go func() { metricsServed <- msrv.Serve(mln) }()
 		// The metrics listener stops with the main one, in the same shutdown.
 		stops = append(stops, msrv.Shutdown)
-		logger.Info("metrics listening", "port", mln.Addr().(*net.TCPAddr).Port)
+		logger.InfoContext(ctx, "metrics listening", "port", mln.Addr().(*net.TCPAddr).Port)
 	}
 
 	// draining turns /readyz to 503 as the first step of the shutdown.
 	var draining drain
-	srv := newHTTPServer(handler(cfg, logger, pool, webRootOf(o), asm.routes, asm.prefixes, &draining, asm.paths()), &draining, logger)
+	srv := newHTTPServer(handler(cfg, logger, tracer, pool, webRootOf(o), asm.routes, asm.prefixes, &draining, asm.paths()), &draining, logger)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	logger.Info("listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
+	logger.InfoContext(ctx, "listening", "port", ln.Addr().(*net.TCPAddr).Port, "version", o.Version)
 	// The jobs start once the port is open.
 	close(serving)
 
 	exit := 0
 	select {
 	case <-ctx.Done():
-		logger.Info("shutting down", "signal", signalName(ctx))
+		logger.InfoContext(ctx, "shutting down", "signal", signalName(ctx))
 	case err := <-served:
 		// Serve returns before Shutdown only when the listener broke.
-		logger.Error("server stopped unexpectedly", logging.ErrAttr(err))
+		logger.ErrorContext(ctx, "server stopped unexpectedly", logging.ErrAttr(err))
 		exit = 1
 	case err := <-metricsServed:
 		// Nil (no METRICS_PORT) blocks for good; otherwise as the main listener.
-		logger.Error("metrics server stopped unexpectedly", logging.ErrAttr(err))
+		logger.ErrorContext(ctx, "metrics server stopped unexpectedly", logging.ErrAttr(err))
 		exit = 1
 	}
 
@@ -241,7 +270,7 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 		func() {
 			defer func() {
 				if recover() != nil {
-					logger.Error(msg, "stack", logging.PanicFrames())
+					logger.ErrorContext(ctx, msg, "stack", logging.PanicFrames())
 				}
 			}()
 			f(ctx)
@@ -259,7 +288,7 @@ func runHooks(ctx context.Context, logger *slog.Logger, funcs []func(context.Con
 // concurrency aggregates at once (EMBED_INDEX_CONCURRENCY: indexing is what the handlers spend
 // their time on, and more workers than passage slots would only wait for the embedder while
 // holding database connections).
-func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
+func startOutbox(logger *slog.Logger, tracer kernel.Tracer, pool *pgxpool.Pool, asm assembled, concurrency int, leading func() bool) func(context.Context) error {
 	handlers, sweep := asm.handlers, asm.sweep
 	if len(handlers) == 0 {
 		logger.Info(msgNoOutboxWorker)
@@ -274,6 +303,7 @@ func startOutbox(logger *slog.Logger, pool *pgxpool.Pool, asm assembled, concurr
 		Leading:     leading,
 		Concurrency: concurrency,
 		Key:         asm.eventKey,
+		Tracer:      tracer,
 	})
 }
 
@@ -294,19 +324,19 @@ func shutdownLimitOf(o Options) time.Duration {
 // stopBeforeServing ends a start that was cancelled before the port was opened: the stops (the
 // election, when it runs) at once, then, when they all returned, the closers.
 func stopBeforeServing(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, stops, closers []func(context.Context) error) int {
-	logger.Info("shutting down", "signal", signalName(ctx))
+	logger.InfoContext(ctx, "shutting down", "signal", signalName(ctx))
 	if len(stops) > 0 || len(closers) > 0 {
 		// Nothing else was started; release what the modules built (the embedder may be loading).
 		limit, cancel := context.WithTimeout(context.Background(), shutdownLimit)
 		if err := stopAllThenClose(limit, stops, closers); err != nil {
-			logger.Error("shutdown failed", logging.ErrAttr(err))
+			logger.ErrorContext(ctx, "shutdown failed", logging.ErrAttr(err))
 		}
 		cancel()
 	}
 	if pool != nil {
 		pool.Close()
 	}
-	logger.Info("stopped")
+	logger.InfoContext(ctx, "stopped")
 	return 0
 }
 
@@ -369,7 +399,7 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 		logging.Fatal(logger, msgEERestrictions)
 		return startRefused
 	case v == eeWarn:
-		logger.Warn(msgEEDowngradeAllowed)
+		logger.WarnContext(ctx, msgEEDowngradeAllowed)
 	}
 	applied, err := applyMigrations(ctx, o.Config, pool, o.MigrationSets)
 	if err != nil {
@@ -386,7 +416,7 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	if applied == nil {
 		applied = []string{}
 	}
-	logger.Info("migrations applied", "applied", applied)
+	logger.InfoContext(ctx, "migrations applied", "applied", applied)
 
 	verdict, err := crypto.Verify(context.WithoutCancel(ctx), pool, crypto.NewKeys(o.Config.SecretsKey.Reveal(), o.Config.SecretsKeyOld.Reveal()))
 	if err != nil {
@@ -395,9 +425,9 @@ func prepare(ctx context.Context, o Options, logger *slog.Logger, pool *pgxpool.
 	}
 	switch verdict {
 	case crypto.KeyCheckCreated:
-		logger.Info(msgKeyCreated)
+		logger.InfoContext(ctx, msgKeyCreated)
 	case crypto.KeyCheckNeedsRotation:
-		logger.Warn(msgKeyNeedsRotation)
+		logger.WarnContext(ctx, msgKeyNeedsRotation)
 	case crypto.KeyCheckMismatch:
 		logging.Fatal(logger, msgKeyMismatch)
 		return startRefused
@@ -499,7 +529,7 @@ func onceFirstStart(logger *slog.Logger, funcs []func(context.Context)) func(con
 // first, at every lead) until ctx ends with the lead, then stops them. The elector waits for it
 // to return before it renews again, so it returns as soon as the running jobs have honoured their
 // cancelled context, without waiting for a next period.
-func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) func(ctx context.Context) {
+func runJobsWhileLeading(logger *slog.Logger, tracer kernel.Tracer, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) func(ctx context.Context) {
 	return func(ctx context.Context) {
 		select {
 		case <-serving:
@@ -512,7 +542,7 @@ func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), 
 		if ctx.Err() != nil {
 			return
 		}
-		stop := scheduler.Start(logger, jobs)
+		stop := scheduler.Start(logger, tracer, jobs)
 		<-ctx.Done()
 		_ = stop(context.Background())
 	}
@@ -522,12 +552,12 @@ func runJobsWhileLeading(logger *slog.Logger, firstStart func(context.Context), 
 // lead) run while this process leads, once serving is closed. stop ends the run (cancelling the
 // jobs) and waits for it within its context; Release is the caller's, after the worker has
 // stopped too.
-func startElection(e *leader.Elector, logger *slog.Logger, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) (stop func(context.Context) error) {
+func startElection(e *leader.Elector, logger *slog.Logger, tracer kernel.Tracer, firstStart func(context.Context), jobs []scheduler.Job, serving <-chan struct{}) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		e.Run(ctx, runJobsWhileLeading(logger, firstStart, jobs, serving))
+		e.Run(ctx, runJobsWhileLeading(logger, tracer, firstStart, jobs, serving))
 	}()
 	return func(stopCtx context.Context) error {
 		cancel()

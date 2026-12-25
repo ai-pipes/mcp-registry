@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Upgrade notes
+
+1. **`OTEL_*` variables that are already in the gateway's environment now take effect.** If something sets `OTEL_EXPORTER_OTLP_ENDPOINT` for every container or shell, the gateway starts to export traces there, and it does not start when `OTEL_EXPORTER_OTLP_PROTOCOL` is `grpc`. `OTEL_SDK_DISABLED=true` keeps tracing off.
+
+### Added
+
+- **OpenTelemetry tracing.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the address of your Collector (OTLP over HTTP, port 4318) and each request, tool call, search, token renewal, synchronisation, scheduled job and audit export becomes a trace that shows where its time went. What a change causes later, such as indexing, is in the trace of that change. Log records then carry `traceId` and `spanId`, and the root span of a request carries its `X-Request-Id`, so logs, audit records and traces lead to each other. Traces hold no arguments, results, search texts, people, tokens or SQL text; they do name your upstream hosts, servers and tools. Off by default; a Collector that is down costs traces, never a call. No migration. See OPERATIONS.md, ["Tracing"](OPERATIONS.md#tracing), and CONFIGURATION.md, ["Tracing"](CONFIGURATION.md#tracing).
+- **Chart value** `tracing.headers`: the credential of the trace receiver comes from the Secret's key `otlp-headers`; the chart refuses it in `env`.
+
+### Changed
+
+- With tracing on, an upstream receives the `traceparent` of the gateway's own span instead of the agent's (it stays in the agent's trace), and a synchronisation and the opening of a change stream send one too. Without tracing nothing changes: an agent's trace context is forwarded as it came, and a synchronisation sends none.
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

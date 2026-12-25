@@ -7,7 +7,6 @@ package eeapp
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +37,7 @@ type scimUsers struct {
 
 // routes builds the handler of the User and Group resources over d, with the audit via scim.
 func routes(d scimapp.Deps) http.Handler {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	viaSCIM := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(kernel.WithAuditVia(r.Context(), kernel.AuditViaSCIM)))

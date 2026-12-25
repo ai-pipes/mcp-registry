@@ -22,8 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The registry holds ten deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
+// connect-any-site and tracing.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -84,6 +85,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevConnectAnySite,
 		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
 	},
+	{
+		ID:          DevTracing,
+		Description: "OTEL_EXPORTER_OTLP_ENDPOINT: the reference ignores the variable, exports nothing and forwards no trace context -> the image under test exports its spans there as OTLP/HTTP protobuf, continues an agent's trace with a span of its own in the traceparent the upstream gets, and names traceId and spanId in the access record; without the variable it behaves as mcp-2026 says",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -131,6 +136,9 @@ const (
 	// with the gateway's own page, whose navigation brings the cookie. Judged by
 	// TestConnectionsConnectCallbackRefusals.
 	DevConnectAnySite Deviation = "connect-any-site"
+	// DevTracing: owner decision of 2026-12-24 (issue #146): spans over OTLP, off until an endpoint
+	// is set, so only a stack that sets one shows it. Judged by TestGatewayTracing.
+	DevTracing Deviation = "tracing"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
@@ -261,4 +266,92 @@ func TestTheLeastRecentlyUsedReportIsDropped(t *testing.T) {
 	ask(limit+1, 1)
 	ask(1, 0)
 	ask(2, 1)
+}
+
+// askTraced asks for version 2 inside a request's span and returns the span id of that request.
+func askTraced(ctx context.Context, e *env, r *tracetest.Recorder) (string, error) {
+	ctx, request := r.StartRoot(ctx, "request", kernel.SpanServer, kernel.TraceContext{})
+	defer request.End()
+	_, err := askVersion(ctx, e, 2)
+	return request.Context().SpanID(), err
+}
+
+func checkSpans(r *tracetest.Recorder) []tracetest.Span {
+	return slices.DeleteFunc(r.Spans(), func(s tracetest.Span) bool { return s.Name != "artifact.checks" })
+}
+
+// Every caller that waits for the checks has a span in its own request: the one whose run it is,
+// and those who joined it. A remembered report is no wait.
+func TestTheWaitForTheChecksIsASpanOfEveryCaller(t *testing.T) {
+	e, b := checkedEnv(t, 2)
+	r := tracetest.New()
+	e.deps.Tracer = r
+	requests := make(chan string, 3)
+	synctest.Test(t, func(t *testing.T) {
+		e.deps.Checks, b.gate = app.NewCheckRuns(), make(chan struct{}) // channels of this bubble
+		done := make(chan error, cap(requests))
+		for range cap(requests) {
+			go func() { id, err := askTraced(context.Background(), e, r); requests <- id; done <- err }()
+			synctest.Wait()
+		}
+		close(b.gate)
+		for range cap(requests) {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := askTraced(context.Background(), e, r); err != nil {
+			t.Error(err)
+		}
+	})
+	close(requests)
+	spans := checkSpans(r)
+	if len(spans) != cap(requests) {
+		t.Fatalf("spans %+v", spans)
+	}
+	own := 0
+	for id := range requests {
+		i := slices.IndexFunc(spans, func(s tracetest.Span) bool { return s.ParentID == id })
+		if i < 0 {
+			t.Fatalf("no span in the request %s: %+v", id, spans)
+		}
+		s := spans[i]
+		if s.Attrs["mcp_registry.shared"] == false {
+			own++
+		}
+		if s.Kind != kernel.SpanInternal || s.ErrorType != "" || !slices.Equal(slices.Collect(maps.Keys(s.Attrs)), []string{"mcp_registry.shared"}) {
+			t.Errorf("span %+v", s)
+		}
+	}
+	if own != 1 {
+		t.Errorf("%d spans ran the checks, want 1: %+v", own, spans)
+	}
+}
+
+func TestAFailedCheckFailsTheSpanOfItsCaller(t *testing.T) {
+	left, leave := context.WithCancel(context.Background())
+	defer leave()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		boom bool
+	}{"panic": {context.Background(), true}, "the caller left": {left, false}} {
+		t.Run(name, func(t *testing.T) {
+			e, b := checkedEnv(t, 2)
+			r := tracetest.New()
+			e.deps.Tracer, b.boom = r, c.boom
+			if !c.boom {
+				b.gate = make(chan struct{})
+				go func() {
+					for b.reads.Load() == 0 {
+						runtime.Gosched()
+					}
+					leave()
+				}()
+			}
+			_, err := askTraced(c.ctx, e, r)
+			if spans := checkSpans(r); err == nil || len(spans) != 1 || spans[0].ErrorType != kernel.ErrorLabel(err) {
+				t.Errorf("%v, spans %+v", err, spans)
+			}
+		})
+	}
 }

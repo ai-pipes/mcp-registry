@@ -458,7 +458,7 @@ type FetchedMetadata struct {
 // Logger is where the module writes the operator-facing records it does not return (an unusable
 // client metadata document). *slog.Logger satisfies it.
 type Logger interface {
-	Warn(msg string, args ...any)
+	WarnContext(ctx context.Context, msg string, args ...any)
 }
 
 // FetchError is a failed fetch of a metadata document; Reason is a label (denied_address, timeout,

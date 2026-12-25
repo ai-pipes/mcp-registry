@@ -87,22 +87,30 @@ var taskNotFound = TaskReply{Failure: &TaskFailure{NotFound: true}}
 // of the person's calls in flight; the credentials; the upstream request (a 401 as a call's). No
 // quota is spent. The request runs detached from the client, as a call does.
 func taskRequest(ctx context.Context, d Deps, c TaskCommand, method string) (TaskReply, error) {
+	ctx, span := kernel.TracerOr(d.Tracer).Start(ctx, "task_request", kernel.SpanInternal)
+	defer span.End()
 	now := d.Clock.Now()
 	h, ok := openTask(d, c, now)
 	if !ok {
+		span.Fail("not_found")
 		return taskNotFound, nil
 	}
 	startedAt := now.Truncate(time.Millisecond)
 	call, cancel := detach(ctx, d.BaseContext)
 	defer cancel()
-	var reached string
-	res, err := guardedTask(call, d, c, h, method, &reached)
+	var to reached
+	res, err := guardedTask(call, d, c, h, method, &to)
 	if err != nil {
+		describeCall(span, to, domain.OutcomeTransportError)
 		return TaskReply{}, err
+	}
+	describeCall(span, to, res.outcome)
+	if res.notFound {
+		span.Fail("not_found")
 	}
 	if res.terminal {
 		elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
-		kernel.MetricsOr(d.Metrics).CallFinished(reached, string(res.outcome), elapsed)
+		kernel.MetricsOr(d.Metrics).CallFinished(to.server, string(res.outcome), elapsed)
 		record(call, d, CallLogEntry{
 			UserID: c.Principal.UserID, TokenID: loggedTokenID(c.Principal),
 			Server: domain.BoundName(h.Server), Tool: domain.BoundName(h.Tool),
@@ -138,16 +146,16 @@ func openTask(d Deps, c TaskCommand, now time.Time) (domain.TaskHandle, bool) {
 
 // guardedTask is runTask with a panic turned into errCallPanicked (the caller answers Internal
 // error.).
-func guardedTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, method string, reached *string) (res ended, err error) {
+func guardedTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, method string, to *reached) (res ended, err error) {
 	defer func() {
 		if recover() != nil {
 			res, err = ended{}, errCallPanicked{}
 		}
 	}()
-	return runTask(ctx, d, c, h, method, reached)
+	return runTask(ctx, d, c, h, method, to)
 }
 
-func runTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, method string, reached *string) (ended, error) {
+func runTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, method string, to *reached) (ended, error) {
 	tool, ok, err := d.Catalog.ToolFor(ctx, c.Principal, h.Server+"."+h.Tool)
 	if err != nil {
 		return ended{}, err
@@ -162,7 +170,7 @@ func runTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, me
 	if server == nil {
 		return ended{notFound: true}, nil
 	}
-	*reached = server.Slug
+	*to = reached{server: server.Slug, tool: tool.Name}
 	if d.Concurrency != nil {
 		release, ok := d.Concurrency.Acquire(c.Principal.UserID)
 		if !ok {

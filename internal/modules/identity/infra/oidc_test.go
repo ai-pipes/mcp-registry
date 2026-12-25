@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/kernel/tracetest"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
@@ -586,6 +588,18 @@ func parseJSON(t *testing.T, line string) map[string]any {
 }
 
 func TestRedirectsAreNeverFollowed(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { testRedirects(t, nil) })
+	t.Run("wrapped", func(t *testing.T) {
+		spans := &spanLog{}
+		testRedirects(t, spans.wrap)
+		if len(spans.seen) == 0 {
+			t.Error("no request went through Wrap")
+		}
+	})
+}
+
+func testRedirects(t *testing.T, wrap func(http.RoundTripper) http.RoundTripper) {
+	t.Helper()
 	for _, ep := range []oidctest.Endpoint{oidctest.Discovery, oidctest.JWKS, oidctest.Token, oidctest.UserInfo} {
 		t.Run(string(ep), func(t *testing.T) {
 			var hits atomic.Int64
@@ -599,6 +613,7 @@ func TestRedirectsAreNeverFollowed(t *testing.T) {
 			// The injected client follows redirects; the adapter must not trust it.
 			r := newRig(t, func(c *infra.OIDCConfig) {
 				c.HTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
+				c.Wrap = wrap
 			})
 			r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("g"), Where: oidctest.InUserInfo})
 			r.idp.SetRedirect(ep, other.URL)
@@ -615,6 +630,73 @@ func TestRedirectsAreNeverFollowed(t *testing.T) {
 				t.Fatalf("the redirect target received %d requests: %v", n, seen.Load())
 			}
 		})
+	}
+}
+
+// spanLog is a Wrap that keeps the span around each request, "" for none, by path.
+type spanLog struct {
+	next http.RoundTripper
+	mu   sync.Mutex
+	seen map[string][]string
+}
+
+func (l *spanLog) wrap(next http.RoundTripper) http.RoundTripper {
+	l.next, l.seen = next, map[string][]string{}
+	return l
+}
+
+func (l *spanLog) RoundTrip(r *http.Request) (*http.Response, error) {
+	span, _ := kernel.ActiveSpanOf(r.Context())
+	l.mu.Lock()
+	l.seen[r.URL.Path] = append(l.seen[r.URL.Path], span.SpanID())
+	l.mu.Unlock()
+	return l.next.RoundTrip(r)
+}
+
+// The shared discovery belongs to the trace of the login that started it and outlives that login;
+// the code exchange and UserInfo belong to their own login; the key set, which serves every login,
+// to none, so it is never tied to the first one's span or cancellation.
+func TestRequestsBelongToTheTraceOfTheirLogin(t *testing.T) {
+	spans := &spanLog{}
+	r := newRig(t, func(c *infra.OIDCConfig) { c.Wrap = spans.wrap })
+	r.idp.SetClaims(oidctest.Claims{Sub: "u1", Groups: strs("g"), Where: oidctest.InUserInfo})
+	rec := tracetest.New()
+	in := app.OIDCAuthorizationInput{State: kernel.NewSecret("s"), CodeChallenge: "c", Nonce: kernel.NewSecret("n")}
+
+	r.idp.SetFault(oidctest.Discovery, oidctest.FaultGate)
+	first, firstSpan := rec.StartRoot(context.Background(), "first", kernel.SpanServer, kernel.TraceContext{})
+	first, cancel := context.WithCancel(first)
+	defer cancel()
+	gaveUp := make(chan error, 1)
+	go func() {
+		_, err := r.prov.AuthorizationURL(first, in)
+		gaveUp <- err
+	}()
+	if !r.idp.WaitFor(oidctest.Discovery, 10*time.Second) {
+		t.Fatal("no discovery")
+	}
+	cancel()
+	wantUnavailable(t, <-gaveUp)
+	r.idp.ReleaseGate()
+
+	second, secondSpan := rec.StartRoot(context.Background(), "second", kernel.SpanServer, kernel.TraceContext{})
+	iss := r.idp.Issuer
+	if _, err := r.prov.Exchange(second, app.OIDCExchangeInput{Code: kernel.NewSecret(r.code()), CodeVerifier: kernel.NewSecret(verifier), Nonce: kernel.NewSecret(nonce), Iss: &iss}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.idp.Requests(oidctest.Discovery); n != 1 {
+		t.Errorf("%d discovery requests, want the one of the first caller", n)
+	}
+	spans.mu.Lock()
+	defer spans.mu.Unlock()
+	want := map[string][]string{
+		"/.well-known/openid-configuration": {firstSpan.Context().SpanID()},
+		"/token":                            {secondSpan.Context().SpanID()},
+		"/userinfo":                         {secondSpan.Context().SpanID()},
+		"/jwks":                             {""},
+	}
+	if !reflect.DeepEqual(spans.seen, want) {
+		t.Errorf("spans by path %v, want %v", spans.seen, want)
 	}
 }
 

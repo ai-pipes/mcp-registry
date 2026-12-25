@@ -25,6 +25,8 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 ## Outbox, audit, retention
 
 - Events of one key (`Module.EventKey`: a server, an artifact) are delivered in id order; different keys run in parallel. After 10 failed attempts a periodic sweep takes over.
+- An event written inside a span carries its trace context in the payload under `_trace`, so the delivery continues the trace of the change. A key and no column: a migration would end the cheap rollback. Handlers must ignore payload keys they do not know, since a replica of the previous release sees it.
+- A long-lived context (a job that runs until the stop, an open stream) must hold no span: everything started from it would hang under one that ended long ago. `scheduler.Job.OwnSpans` is for such jobs and for those that mostly poll; their failure is logged after its span has ended, so the work calls `kernel.KeepFailedSpan`. A job that logs its own failure and returns nil calls `kernel.FailJobRun`, or its span stays green.
 - `auditlog.Append` writes records on the caller's `pgx.Tx`. Never call `AuditLog.Record` under a row lock: it takes a second connection and can deadlock the pool.
 - The request context of a record (address, request id, `via`) comes from `kernel.WithAuditContext`, set by the path (HTTP, CLI, scheduler, system), not by the use case.
 - Retention deletes run in batches (`kernel.InBatches`), so `DB_STATEMENT_TIMEOUT_MS` never meets one huge delete.
@@ -63,5 +65,6 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 ## Other packages
 
 - `metrics`: names, labels and `limiter` values are stable surface. No label carries a person, token, argument, tool name or a server name an agent made up. The registry exists only with `METRICS_PORT`; `/metrics` has no authentication.
+- `tracing`: a child span needs an active one, so polling, probes and the lease stay silent without a list of exceptions; only a unit of work opens a root. No global OpenTelemetry provider is set, or libraries such as the MCP SDK would add spans that nobody has checked for private values. Why the exporter is our own: the package comment.
 - `netguard` (`UPSTREAM_DENY_PRIVATE`) checks the address each connection is really opened to, so DNS rebinding is caught; IPv6 forms that embed an IPv4 address are denied outright. It covers the upstream client and the connections' OAuth client, not the OIDC provider or the embedder. The compat suite cannot judge it (the fakes are on a private network): Go tests only.
 - No outbound client of the server uses proxy variables; those that carry a credential to an upstream or an OAuth or OIDC provider do not follow redirects.

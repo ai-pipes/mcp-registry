@@ -271,7 +271,7 @@ In a folder that requires review, `import` and `update` submit the version for r
 - Call log (who, which tool, outcome, duration; never arguments or results), audit log of admin actions.
 - Strict CSP web UI (`default-src 'self'`, no inline scripts or styles).
 - Both eras of MCP: the classic revisions and the stateless `2026-07-28`, towards agents and towards upstream servers, detected per server ([MCP.md](MCP.md)).
-- Several replicas on one database, `/readyz` and `/livez` probes, Prometheus metrics, a Helm chart ([OPERATIONS.md](OPERATIONS.md)).
+- Several replicas on one database, `/readyz` and `/livez` probes, Prometheus metrics, OpenTelemetry traces, a Helm chart ([OPERATIONS.md](OPERATIONS.md)).
 - Signed multi-architecture images (cosign, SBOM, build provenance) and a written list of what stays stable within 3.x ([UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x)).
 - Enterprise image: SCIM provisioning from Entra ID or Okta and a tamper-evident audit export to a webhook, syslog or stdout ([ee/README.md](ee/README.md)).
 
@@ -327,7 +327,7 @@ If you add mounts of your own to the app (for example a file to read with `creat
 | Where                                                      | What                                                                                                                                                     |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [CONFIGURATION.md](CONFIGURATION.md)                       | Every environment variable, OIDC setup, adding upstream servers (Gitea, YouTrack, a shared key)                                                          |
-| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, the CLI, keys and the audit log              |
+| [OPERATIONS.md](OPERATIONS.md)                             | People and access (first admin, tokens, service accounts, local groups), several replicas, probes, metrics, tracing, the CLI, keys and the audit log     |
 | [MCP.md](MCP.md)                                           | Sign-in from MCP clients through OAuth, MCP protocol versions towards agents and upstream servers, skills at `/mcp` (tools and the MCP Skills Extension) |
 | [UPGRADING.md](UPGRADING.md)                               | What stays stable within 3.x, image tags, verifying the image, upgrading and going back                                                                  |
 | [Helm chart](deploy/helm/mcp-registry/README.md)           | Kubernetes: installation, the Secret, values                                                                                                             |

@@ -55,6 +55,8 @@ type OIDCConfig struct {
 	// HTTPClient is optional (tests); its Transport and Jar are used (never its redirect policy), and a
 	// request timeout of requestTimeout is applied when it has none.
 	HTTPClient *http.Client
+	// Wrap is optional: it goes around the finished transport (tracing).
+	Wrap func(http.RoundTripper) http.RoundTripper `json:"-"` // a function has no JSON form
 }
 
 // OIDCProvider is any OIDC provider through go-oidc and x/oauth2: Authorization Code + PKCE,
@@ -105,8 +107,12 @@ func NewOIDCProvider(cfg OIDCConfig) *OIDCProvider {
 	if timeout == 0 {
 		timeout = requestTimeout
 	}
+	rt = &watchTransport{next: rt, outages: &p.outages, jwksURL: &p.jwksURL}
+	if cfg.Wrap != nil {
+		rt = cfg.Wrap(rt)
+	}
 	p.client = &http.Client{
-		Transport: &watchTransport{next: rt, outages: &p.outages, jwksURL: &p.jwksURL},
+		Transport: rt,
 		// A redirect is never followed, whatever the injected client says: a 307 would re-send the
 		// request body (client secret, code, verifier) to wherever Location points.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -151,8 +157,9 @@ func (p *OIDCProvider) discovery(ctx context.Context) (*discovered, error) {
 	if f == nil {
 		f = &discoveryFlight{done: make(chan struct{})}
 		p.flight = f
-		// The flight outlives the caller that started it: other callers wait on it too.
-		go p.discover(f) //nolint:gosec // G118: the shared flight must outlive the caller that started it; discover bounds itself with discoveryTimeout
+		// The flight outlives the caller that started it: other callers wait on it too. It keeps
+		// that caller's trace; discover bounds it with discoveryTimeout.
+		go p.discover(context.WithoutCancel(ctx), f)
 	}
 	p.mu.Unlock()
 	select {
@@ -166,8 +173,8 @@ func (p *OIDCProvider) discovery(ctx context.Context) (*discovered, error) {
 	return f.res, nil
 }
 
-func (p *OIDCProvider) discover(f *discoveryFlight) {
-	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout)
+func (p *OIDCProvider) discover(ctx context.Context, f *discoveryFlight) {
+	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	d, err := p.fetchDiscovery(ctx)
 	p.mu.Lock()
@@ -178,7 +185,7 @@ func (p *OIDCProvider) discover(f *discoveryFlight) {
 	p.mu.Unlock()
 	if err != nil {
 		// Logged before the callers are released, so a caller that has its answer sees the record.
-		p.log.Warn("oidc discovery failed", logging.ErrAttr(err))
+		p.log.WarnContext(ctx, "oidc discovery failed", logging.ErrAttr(err))
 	}
 	f.res, f.err = d, err
 	close(f.done)
@@ -225,6 +232,9 @@ func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*discovered, error) 
 			RedirectURL: p.cfg.RedirectURI, Scopes: strings.Fields(p.cfg.Scopes),
 		},
 		// Provider.Verifier takes the signing algorithms from id_token_signing_alg_values_supported.
+		// Its key set lives as long as the provider and asks for the keys under a context of its own
+		// (go-oidc allows no other), so that request is in no login's trace. VerifierContext would
+		// tie every later one to the login that started the discovery.
 		verifier: prov.Verifier(&oidc.Config{ClientID: p.cfg.ClientID}),
 		issuer:   issuer,
 		issParam: meta.IssParam,
@@ -289,7 +299,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	cancel()
 	if err != nil {
 		if p.outages.Load() > before && ctx.Err() == nil {
-			p.log.Warn("oidc key set unavailable", logging.ErrAttr(err))
+			p.log.WarnContext(ctx, "oidc key set unavailable", logging.ErrAttr(err))
 			return domain.OIDCClaims{}, errUnavailable()
 		}
 		return domain.OIDCClaims{}, fmt.Errorf("oidc: ID token rejected: %w", err)
@@ -331,12 +341,12 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 		if err != nil {
 			// No usable UserInfo: the person simply has no groups, so the policy refuses them.
 			// Logged so that a provider outage is not mistaken for a missing group.
-			p.log.Warn("oidc userinfo failed; treating the person as having no groups",
+			p.log.WarnContext(ctx, "oidc userinfo failed; treating the person as having no groups",
 				slog.String("sub", idt.Subject), logging.ErrAttr(err))
 		} else {
 			profile = info
 			if groups, ok = groupsOf(info[claim]); !ok {
-				p.log.Warn("oidc userinfo has no usable groups claim; treating the person as having no groups",
+				p.log.WarnContext(ctx, "oidc userinfo has no usable groups claim; treating the person as having no groups",
 					slog.String("sub", idt.Subject))
 			}
 		}
@@ -392,14 +402,14 @@ func (p *OIDCProvider) tokenError(ctx context.Context, err error) error {
 			status = re.Response.StatusCode
 		}
 		if status >= http.StatusInternalServerError {
-			p.log.Warn("oidc token endpoint unavailable", logging.ErrAttr(err))
+			p.log.WarnContext(ctx, "oidc token endpoint unavailable", logging.ErrAttr(err))
 			return errUnavailable()
 		}
 		return fmt.Errorf("oidc: the token endpoint refused the code (HTTP %d, %q)", status, re.ErrorCode)
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) && !errors.Is(ctx.Err(), context.Canceled) {
-		p.log.Warn("oidc token endpoint unavailable", logging.ErrAttr(err))
+		p.log.WarnContext(ctx, "oidc token endpoint unavailable", logging.ErrAttr(err))
 		return errUnavailable()
 	}
 	return errors.New("oidc: the token response is unusable")

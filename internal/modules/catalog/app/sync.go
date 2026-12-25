@@ -70,12 +70,49 @@ func SyncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, er
 	return counts, nil
 }
 
-// syncServer separates what is expected (a refusal: the answer to the caller) from what is not.
+// The error.type of a span whose work ended in neither a failure of the domain nor an error.
+const (
+	// failureCancelled is a synchronisation whose caller closed the request.
+	failureCancelled = "cancelled"
+	failurePanic     = "panic"
+)
+
+// syncServer is runSync in the span catalog.sync, a child of what started it: a REST route, the
+// scheduler's job, the watcher's watch.sync. error.type is the recorded domain.SyncFailure, the code
+// of a refusal that is not recorded, or the label of an unexpected error. The stop or the end of the
+// lead fails no run of the scheduler or the watcher; a person's closed request does.
 func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *kernel.DomainError, error) {
+	sctx, span := kernel.TracerOr(deps.Tracer).Start(ctx, "catalog.sync", kernel.SpanInternal)
+	defer span.End()
+	failure := failurePanic
+	defer func() {
+		if failure != "" {
+			span.Fail(failure)
+		}
+	}()
+	counts, refusal, err := runSync(sctx, deps, cmd, span)
+	failure = ""
+	switch {
+	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		if cmd.Principal != nil {
+			failure = failureCancelled
+		}
+	case err != nil:
+		failure = kernel.ErrorLabel(err)
+	case refusal == nil:
+		span.Set(kernel.AttrInt("mcp_registry.sync.added", int64(counts.Added)), kernel.AttrInt("mcp_registry.sync.changed", int64(counts.Changed)),
+			kernel.AttrInt("mcp_registry.sync.removed", int64(counts.Removed)))
+	}
+	return counts, refusal, err
+}
+
+// runSync separates what is expected (a refusal: the answer to the caller) from what is not. It
+// puts the server and the reason of a refusal on span.
+func runSync(ctx context.Context, deps Deps, cmd SyncCommand, span kernel.Span) (SyncCounts, *kernel.DomainError, error) {
 	startedAt := deps.Clock.Now()
 	if cmd.Principal != nil {
 		if err := requireAdmin(*cmd.Principal); err != nil {
-			return refused(err)
+			return refused(span, err)
 		}
 	}
 	server, err := deps.Servers.FindBySlug(ctx, cmd.Slug)
@@ -83,8 +120,9 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return SyncCounts{}, nil, err
 	}
 	if server == nil || server.Status() != domain.StatusActive {
-		return refused(kernel.NewDomainError(domain.CodeNotFound, `active server "`+cmd.Slug+`" not found`))
+		return refused(span, kernel.NewDomainError(domain.CodeNotFound, `active server "`+cmd.Slug+`" not found`))
 	}
+	span.Set(kernel.AttrString("mcp_registry.server", server.Slug()))
 	var startedBy *string
 	if cmd.Principal != nil {
 		id := cmd.Principal.UserID
@@ -107,7 +145,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		}
 		// Nobody is waiting for a scheduled run: its result stands without the record, whose miss
 		// is logged (by label, never the error text).
-		logError(deps, "scheduled sync audit not written", "server", server.Slug(), "err", kernel.ErrorLabel(err))
+		logError(ctx, deps, "scheduled sync audit not written", "server", server.Slug(), "err", kernel.ErrorLabel(err))
 		return deps.Servers.SaveSyncState(ctx, server.Slug(), rec, nil)
 	}
 	previousError := server.LastSyncError()
@@ -125,6 +163,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		if problem.Failure == domain.FailureNeedsConnection {
 			code = domain.CodeNeedsConnection
 		}
+		span.Fail(string(problem.Failure))
 		return SyncCounts{}, kernel.NewDomainError(code, problem.Text()), nil
 	}
 
@@ -162,7 +201,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	// a stored live version stays, a new one is not added.
 	skipped = domain.MergeSkipped(skipped, listed.Dropped)
 	for _, d := range listed.Dropped {
-		logWarn(deps, "upstream tool dropped: invalid x-mcp-header", "server", server.Slug(), "tool", d.Name, "reason", d.Reason)
+		logWarn(ctx, deps, "upstream tool dropped: invalid x-mcp-header", "server", server.Slug(), "tool", d.Name, "reason", d.Reason)
 	}
 	protocolChanged := domain.ProtocolChanged(storedProtocol, listed.Protocol)
 	if len(skipped) > 0 {
@@ -200,7 +239,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	}
 	if len(flagged) > 0 {
 		meta["flagged"] = flagged[:min(len(flagged), domain.SyncAuditNameLimit)]
-		logWarn(deps, "content checks found something in upstream tools", "server", server.Slug(), "tools", len(flagged))
+		logWarn(ctx, deps, "content checks found something in upstream tools", "server", server.Slug(), "tools", len(flagged))
 	}
 	if protocolChanged {
 		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": listed.Protocol}
@@ -209,7 +248,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return SyncCounts{}, nil, err
 	}
 	if protocolChanged && deps.Logger != nil {
-		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
+		deps.Logger.InfoContext(ctx, "upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
 	}
 	if scheduler && deps.Logger != nil {
 		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
@@ -219,7 +258,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		if cmd.Via != "" {
 			args = append(args, "via", cmd.Via)
 		}
-		deps.Logger.Info("catalog sync", args...)
+		deps.Logger.InfoContext(ctx, "catalog sync", args...)
 	}
 	return counts, nil, nil
 }
@@ -291,8 +330,9 @@ func withoutRefs(refs, drop []string) []string {
 	return out
 }
 
-func refused(err error) (SyncCounts, *kernel.DomainError, error) {
+func refused(span kernel.Span, err error) (SyncCounts, *kernel.DomainError, error) {
 	if de, ok := kernel.AsDomainError(err); ok {
+		span.Fail(de.Code)
 		return SyncCounts{}, de, nil
 	}
 	return SyncCounts{}, nil, err
@@ -354,9 +394,9 @@ func SyncServerRecordingFailure(ctx context.Context, deps Deps, cmd SyncCommand)
 	if ctx.Err() != nil {
 		return SyncCounts{}, err
 	}
-	logError(deps, "catalog sync failed", "server", cmd.Slug, "err", kernel.ErrorLabel(err))
+	logError(ctx, deps, "catalog sync failed", "server", cmd.Slug, "err", kernel.ErrorLabel(err))
 	if stateErr := deps.Servers.SaveSyncState(ctx, cmd.Slug, domain.SyncFailureRecord(domain.Problem(domain.FailureInternal), startedAt), nil); stateErr != nil {
-		logError(deps, "sync state not saved", "server", cmd.Slug, "err", kernel.ErrorLabel(stateErr))
+		logError(ctx, deps, "sync state not saved", "server", cmd.Slug, "err", kernel.ErrorLabel(stateErr))
 	}
 	return SyncCounts{}, kernel.NewDomainError(CodeInternal, domain.SyncFailureText(domain.FailureInternal))
 }
@@ -379,15 +419,15 @@ func guardedSync(ctx context.Context, deps Deps, cmd SyncCommand) (counts SyncCo
 	return syncServer(ctx, deps, cmd)
 }
 
-func logWarn(deps Deps, msg string, args ...any) {
+func logWarn(ctx context.Context, deps Deps, msg string, args ...any) {
 	if deps.Logger != nil {
-		deps.Logger.Warn(msg, args...)
+		deps.Logger.WarnContext(ctx, msg, args...)
 	}
 }
 
-func logError(deps Deps, msg string, args ...any) {
+func logError(ctx context.Context, deps Deps, msg string, args ...any) {
 	if deps.Logger != nil {
-		deps.Logger.Error(msg, args...)
+		deps.Logger.ErrorContext(ctx, msg, args...)
 	}
 }
 

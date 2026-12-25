@@ -58,10 +58,19 @@ func newDefaultClient() *http.Client {
 }
 
 // NewOpenAIEmbedder builds the adapter for EMBEDDER_URL and EMBEDDER_MODEL. client may be nil
-// (see newDefaultClient); the 20 s timeout is applied per request whatever client is given.
-func NewOpenAIEmbedder(url, model string, client *http.Client) *OpenAIEmbedder {
+// (see newDefaultClient); the 20 s timeout is applied per request whatever client is given. wrap is
+// optional: it goes around the client's transport (tracing).
+func NewOpenAIEmbedder(url, model string, client *http.Client, wrap func(http.RoundTripper) http.RoundTripper) *OpenAIEmbedder {
 	if client == nil {
 		client = newDefaultClient()
+	}
+	if wrap != nil {
+		wrapped := *client
+		if wrapped.Transport == nil {
+			wrapped.Transport = http.DefaultTransport
+		}
+		wrapped.Transport = wrap(wrapped.Transport)
+		client = &wrapped
 	}
 	return &OpenAIEmbedder{
 		endpoint: strings.TrimRight(url, "/") + "/embeddings",

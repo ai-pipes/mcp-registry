@@ -152,6 +152,9 @@ type Runtime struct {
 	// Metrics is what the modules count for `/metrics` (METRICS_PORT); kernel.NoMetrics when the
 	// port is not set and for the CLI.
 	Metrics kernel.Metrics
+	// Tracer is what the modules open spans through; kernel.NoTracer when tracing is off and for
+	// the CLI.
+	Tracer kernel.Tracer
 	// CallsContext is cancelled when the server starts to shut down: the gateway's calls in
 	// flight end then (and write their `transport_error` row, which needs the pool, so the pool
 	// is closed only after the requests have drained). Nil for the CLI, which runs no calls.
@@ -175,6 +178,7 @@ func newRuntime(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, vers
 	return Runtime{
 		Config: cfg, Pool: pool, Logger: logger, Clock: kernel.SystemClock{},
 		Audit: audit.NewPgAuditLog(pool), Box: box, Version: version, Metrics: kernel.NoMetrics,
+		Tracer: kernel.NoTracer,
 	}, nil
 }
 
@@ -310,8 +314,9 @@ func platformJobs(rt Runtime) []scheduler.Job {
 	return jobs
 }
 
-// pruneJob logs the number of deleted rows, or the failure without its text; a failure does not
-// stop the schedule (one caused by the shutdown is left to the scheduler, which does not log it).
+// pruneJob logs the number of deleted rows, or the failure without its text; a failure fails the
+// run's span but does not stop the schedule (one caused by the shutdown is left to the scheduler,
+// which does not log it).
 func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.Time) (int64, error)) func(context.Context) error {
 	return func(ctx context.Context) error {
 		n, err := prune(ctx, rt.Clock.Now())
@@ -319,10 +324,11 @@ func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.
 			if ctx.Err() != nil {
 				return err
 			}
-			rt.Logger.Error(what+": run failed", logging.ErrAttr(err))
+			rt.Logger.ErrorContext(ctx, what+": run failed", logging.ErrAttr(err))
+			kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 			return nil
 		}
-		rt.Logger.Info(what+": done", "deleted", n)
+		rt.Logger.InfoContext(ctx, what+": done", "deleted", n)
 		return nil
 	}
 }

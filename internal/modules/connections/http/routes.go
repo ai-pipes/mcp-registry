@@ -280,7 +280,7 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		page = "/admin/service-accounts/" + encodeURIComponent(res.Account)
 	}
 	if res.Refusal != nil {
-		h.log.Warn("connections: the OAuth provider refused the code exchange", "reqId", httpx.RequestIDOf(r),
+		h.log.WarnContext(r.Context(), "connections: the OAuth provider refused the code exchange", "reqId", httpx.RequestIDOf(r),
 			"server", res.Refusal.Server, "status", res.Refusal.Status, "reason", res.Refusal.Reason)
 	}
 	if err != nil {
@@ -305,7 +305,7 @@ const connectionsPage = "/connections"
 // internal answers a failure nobody planned for with a page, not a JSON 500, and logs it without
 // its message (it may quote a value).
 func (h *handlers) internal(w http.ResponseWriter, r *http.Request, page string, err error) {
-	h.log.Error("connections: connect callback failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+	h.log.ErrorContext(r.Context(), "connections: connect callback failed", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 	toPage(w, page, "error="+errInternal)
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -217,6 +218,10 @@ var archFixtures = []struct{ rule, fixture, component, badImport string }{
 	// holds the composition to it too, TestDepguardKeepsPrometheusInMetrics).
 	{"prometheus-outside-metrics", "prometheus-outside-metrics", "gateway-infra", "github.com/prometheus/client_golang/prometheus"},
 	{"prometheus-outside-metrics (infra imports the metrics package)", "infra-imports-metrics", "catalog-infra", modPath + "platform/metrics"},
+	// otel-outside-tracing: OpenTelemetry is internal/platform/tracing's alone (depguard holds the
+	// composition to it too, TestDepguardKeepsOTelInTracing).
+	{"otel-outside-tracing", "otel-outside-tracing", "gateway-infra", "go.opentelemetry.io/otel/trace"},
+	{"otel-outside-tracing (infra imports the tracing package)", "infra-imports-tracing", "catalog-infra", modPath + "platform/tracing"},
 	// layer-self-dependency: a layer may import itself, nothing else follows from it.
 	{"layer-self-dependency (domain still may not import its own app)", "domain-imports-own-app", "catalog-domain", modPath + "modules/catalog/app"},
 	{"layer-self-dependency (an external test package is still checked)", "external-test-imports-app", "catalog-domain", modPath + "modules/catalog/app"},
@@ -380,6 +385,20 @@ func TestDepguardKeepsPrometheusInMetrics(t *testing.T) {
 	})
 }
 
+// TestDepguardKeepsOTelInTracing is the second line of otel-outside-tracing, and the only one for
+// the composition, the enterprise edition's composition and the binaries: each of them and a
+// module's infra importing OpenTelemetry are refused, internal/platform/tracing is not.
+func TestDepguardKeepsOTelInTracing(t *testing.T) {
+	for _, fixture := range []string{"otel-outside-tracing", "otel-in-composition", "otel-in-ee-platform", "otel-in-cmd"} {
+		t.Run(fixture, func(t *testing.T) { depguardDenies(t, fixture, "go.opentelemetry.io/otel/trace") })
+	}
+	t.Run("otel-in-tracing", func(t *testing.T) {
+		if issues := depguardIssues(t, "otel-in-tracing"); len(issues) != 0 {
+			t.Fatalf("internal/platform/tracing may import OpenTelemetry, got %+v", issues)
+		}
+	})
+}
+
 // TestDepguardKeepsCryptoOutOfEE: no layer of an enterprise module imports crypto/* (a port
 // implemented by the core, as for the core's modules), and the licence check of ee/platform/license
 // uses crypto/ed25519 alone (its signature check).
@@ -393,6 +412,27 @@ func TestDepguardKeepsCryptoOutOfEE(t *testing.T) {
 	})
 }
 
+// TestSloglintDemandsTheContext: a log call that has a context (or a request) in scope and does not
+// pass it is refused in the core, the enterprise edition and the binaries, since its record would
+// lose the trace and span ids; one that passes it, or has none, is not.
+func TestSloglintDemandsTheContext(t *testing.T) {
+	var got []string
+	for _, i := range linterIssues(t, "sloglint", "log-without-context") {
+		if i.FromLinter != "sloglint" || !strings.Contains(i.Text, "Context should be used instead") {
+			t.Errorf("unexpected issue %+v", i)
+		}
+		got = append(got, filepath.ToSlash(i.Pos.Filename))
+	}
+	slices.Sort(got)
+	want := []string{"cmd/mcp-registry/bad.go", "ee/platform/eeapp/bad.go", "internal/modules/gateway/http/bad.go"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("issues in %v, want %v; a rule without a failing fixture does not count", got, want)
+	}
+	if issues := linterIssues(t, "sloglint", "log-with-context"); len(issues) != 0 {
+		t.Fatalf("these calls are allowed, got %+v", issues)
+	}
+}
+
 // depguardDenies runs the repository's .golangci.yml (depguard only) on a fixture and wants exactly
 // one issue, about the import pkg.
 func depguardDenies(t *testing.T, fixture, pkg string) {
@@ -403,18 +443,28 @@ func depguardDenies(t *testing.T, fixture, pkg string) {
 	}
 }
 
-type lintIssue struct{ FromLinter, Text string }
+type lintIssue struct {
+	FromLinter, Text string
+	Pos              struct{ Filename string }
+}
 
 // depguardIssues runs the repository's .golangci.yml (depguard only) on a fixture and returns what
 // it reports.
 func depguardIssues(t *testing.T, fixture string) []lintIssue {
+	t.Helper()
+	return linterIssues(t, "depguard", fixture)
+}
+
+// linterIssues runs one linter of the repository's .golangci.yml on a fixture and returns what it
+// reports.
+func linterIssues(t *testing.T, linter, fixture string) []lintIssue {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), readFile(t, filepath.Join(repoRoot, "go.mod")))
 	writeFile(t, filepath.Join(dir, ".golangci.yml"), readFile(t, filepath.Join(repoRoot, ".golangci.yml")))
 	copyTree(t, filepath.Join("testdata", fixture), dir)
 
-	cmd := exec.Command("go", "run", pinnedTool(t, "print-golangci-lint"), "run", "--enable-only", "depguard",
+	cmd := exec.Command("go", "run", pinnedTool(t, "print-golangci-lint"), "run", "--enable-only", linter,
 		"--output.json.path=stdout", "--output.text.path=", "--show-stats=false")
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer

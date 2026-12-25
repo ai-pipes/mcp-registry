@@ -107,7 +107,7 @@ func (h *handlers) writeOAuthError(w http.ResponseWriter, r *http.Request, err e
 		return
 	}
 	if !ok {
-		h.o.Logger.Error("unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+		h.o.Logger.ErrorContext(r.Context(), "unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 		writeJSON(w, http.StatusInternalServerError, oauthErrorBody{Error: codeServerError, Description: "Internal error"})
 		return
 	}
@@ -215,7 +215,7 @@ func (h *handlers) authorize(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &ae):
 			errorPage(w, ae.Code)
 		default:
-			h.o.Logger.Error("unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
+			h.o.Logger.ErrorContext(r.Context(), "unhandled error", "reqId", httpx.RequestIDOf(r), logging.ErrAttr(err))
 			errorPage(w, codeServerError)
 		}
 		return

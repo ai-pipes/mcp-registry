@@ -88,7 +88,7 @@ func (w *watcher) reconcile() {
 	listing, err := w.deps.Servers.List(w.ctx)
 	if err != nil {
 		if w.ctx.Err() == nil && !w.listFailing {
-			logWarn(w.deps, "upstream watch: servers not read", "err", kernel.ErrorLabel(err))
+			logWarn(w.ctx, w.deps, "upstream watch: servers not read", "err", kernel.ErrorLabel(err))
 		}
 		w.listFailing = w.ctx.Err() == nil
 		return
@@ -173,12 +173,15 @@ func (w *watcher) start(s *domain.Server, key domain.WatchKey, synced time.Time)
 				if w.deps.PanicFrames != nil {
 					frames = w.deps.PanicFrames()
 				}
-				w.logPanic(frames)
+				w.logPanic(ctx, frames)
 			}
 		}()
 		w.listen(ctx, l, s)
 	}()
 }
+
+// reasonNoStream names an upstream that offers no change stream.
+const reasonNoStream = "no_stream"
 
 // listen opens the server's stream again and again until it is parked or its context ends.
 func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
@@ -190,20 +193,20 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 	failures, logged, wasUp := 0, false, false
 	for {
 		var establishedAt atomic.Int64 // unix nanoseconds; 0 = never established
-		failure, err := w.attempt(ctx, s, protocol, &establishedAt, wasUp)
+		report, failure, err := w.attempt(ctx, s, protocol, &establishedAt, wasUp)
 		if ctx.Err() != nil {
 			return
 		}
 		if failure != "" {
-			w.park(l, slug, string(failure))
+			w.park(report, l, slug, string(failure))
 			return
 		}
 		if errors.Is(err, kernel.ErrNoUpstreamStream) {
-			w.park(l, slug, "no_stream")
+			w.park(report, l, slug, reasonNoStream)
 			return
 		}
 		if ue, ok := kernel.AsUpstreamError(err); ok && ue.Kind == kernel.UpstreamUnauthorized {
-			w.park(l, slug, string(ue.Kind))
+			w.park(report, l, slug, string(ue.Kind))
 			return
 		}
 		at := establishedAt.Load()
@@ -218,7 +221,7 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 			continue
 		}
 		if !logged {
-			logWarn(w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
+			logWarn(report, w.deps, "upstream watch: stream failed", "server", slug, "err", watchErrLabel(err))
 			logged = true
 		}
 		select {
@@ -233,31 +236,51 @@ func (w *watcher) listen(ctx context.Context, l *listener, s *domain.Server) {
 // controls reach the SDK there): it counts as a failed stream and goes into back-off.
 var errListenerPanicked = errors.New("listener panicked")
 
-// attempt reads the credential and follows one stream; resync signals the server's debouncer once
+// attempt reads the credential and follows one stream. The span watch.connect, a trace of its own,
+// covers it until the stream is established or the attempt has failed, never the open stream. report
+// is the context of the records about how the attempt ended, and of nothing else: in watch.connect
+// when no stream came of it, else in no span. resync signals the server's debouncer once
 // the stream is established (a stream of this listener had been up before). A panic in either is
 // logged as "upstream watch: listener panicked" (frames only) and returned as errListenerPanicked.
-func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64, resync bool) (failure domain.SyncFailure, err error) {
+func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string, establishedAt *atomic.Int64, resync bool) (report context.Context, failure domain.SyncFailure, err error) {
+	slug := s.Slug()
+	connect, span := kernel.TracerOr(w.deps.Tracer).StartRoot(ctx, "watch.connect", kernel.SpanInternal, kernel.TraceContext{}, kernel.AttrString("mcp_registry.server", slug))
+	defer func() {
+		if establishedAt.Load() != 0 {
+			report = ctx
+			return // ended by Established
+		}
+		report = connect
+		if reason := connectFailure(failure, err); reason != "" && ctx.Err() == nil {
+			span.Fail(reason)
+		}
+		span.End()
+	}()
 	defer func() {
 		if recover() != nil {
 			var frames []string
 			if w.deps.PanicFrames != nil {
 				frames = w.deps.PanicFrames()
 			}
-			w.logPanic(frames)
+			logCtx := connect
+			if establishedAt.Load() != 0 {
+				logCtx = ctx
+			}
+			w.logPanic(logCtx, frames)
 			failure, err = "", errListenerPanicked
 		}
 	}()
-	headers, failure, err := headersFor(ctx, w.deps, s, nil)
+	headers, failure, err := headersFor(connect, w.deps, s, nil)
 	if failure != "" || err != nil || ctx.Err() != nil {
-		return failure, err
+		return connect, failure, err
 	}
-	slug := s.Slug()
-	return "", w.deps.Watcher.WatchTools(ctx, kernel.UpstreamTarget{
+	return ctx, "", w.deps.Watcher.WatchTools(connect, kernel.UpstreamTarget{
 		URL: s.URL(), Headers: headers, Timeout: time.Duration(s.TimeoutMs()) * time.Millisecond,
 		MaxResponseBytes: w.deps.MaxResponseBytes, Protocol: protocol,
 	}, kernel.UpstreamWatchHandlers{
 		Established: func() {
 			establishedAt.Store(w.deps.Clock.Now().UnixNano())
+			span.End()
 			if resync {
 				w.debouncer(slug).signal() // changes made while no stream was open were never announced
 			}
@@ -266,16 +289,31 @@ func (w *watcher) attempt(ctx context.Context, s *domain.Server, protocol string
 	})
 }
 
-// logPanic records a recovered panic of the watcher's own goroutines: the call frames only, never
-// the value. Deps.PanicFrames is called by the deferred function itself (it skips its caller's frame).
-func (w *watcher) logPanic(frames []string) {
-	logError(w.deps, "upstream watch: listener panicked", "stack", frames)
+// connectFailure is the error.type of an attempt that brought no stream; "" when it was none.
+func connectFailure(failure domain.SyncFailure, err error) string {
+	switch {
+	case failure != "":
+		return string(failure)
+	case err == nil:
+		return ""
+	case errors.Is(err, errListenerPanicked):
+		return failurePanic
+	case errors.Is(err, kernel.ErrNoUpstreamStream):
+		return reasonNoStream
+	}
+	return watchErrLabel(err)
 }
 
-func (w *watcher) park(l *listener, slug, reason string) {
+// logPanic records a recovered panic of the watcher's own goroutines: the call frames only, never
+// the value. Deps.PanicFrames is called by the deferred function itself (it skips its caller's frame).
+func (w *watcher) logPanic(ctx context.Context, frames []string) {
+	logError(ctx, w.deps, "upstream watch: listener panicked", "stack", frames)
+}
+
+func (w *watcher) park(ctx context.Context, l *listener, slug, reason string) {
 	l.parked.Store(true)
 	if w.deps.Logger != nil {
-		w.deps.Logger.Info("upstream watch: no stream", "server", slug, "reason", reason)
+		w.deps.Logger.InfoContext(ctx, "upstream watch: no stream", "server", slug, "reason", reason)
 	}
 }
 
@@ -341,18 +379,24 @@ func (w *watcher) debounce(slug string, d *debouncer) {
 	}
 }
 
-// syncChanged runs the watcher's synchronisation of slug; a panic is logged as the listener's and
-// the debouncer goes on waiting for the next signal.
+// syncChanged runs the watcher's synchronisation of slug, in a trace of its own; a panic is logged as
+// the listener's and the debouncer goes on waiting for the next signal.
 func (w *watcher) syncChanged(slug string) {
+	ctx, span := kernel.TracerOr(w.deps.Tracer).StartRoot(w.ctx, "watch.sync", kernel.SpanInternal, kernel.TraceContext{}, kernel.AttrString("mcp_registry.server", slug))
+	defer span.End()
 	defer func() {
 		if recover() != nil {
 			var frames []string
 			if w.deps.PanicFrames != nil {
 				frames = w.deps.PanicFrames()
 			}
-			w.logPanic(frames)
+			span.Fail(failurePanic)
+			w.logPanic(ctx, frames)
 		}
 	}()
 	// Recorded as the scheduler's run; refusals (a disabled or removed server) change nothing.
-	_, _ = SyncServerRecordingFailure(w.ctx, w.deps, SyncCommand{Slug: slug, Via: ViaListChanged})
+	_, err := SyncServerRecordingFailure(ctx, w.deps, SyncCommand{Slug: slug, Via: ViaListChanged})
+	if de, ok := kernel.AsDomainError(err); ok { // anything else is the end of the lead
+		span.Fail(de.Code)
+	}
 }

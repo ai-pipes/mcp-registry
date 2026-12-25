@@ -15,7 +15,17 @@ linters:
     - revive
     - gosec
     - depguard
+    - sloglint
   settings:
+    # log-without-context: a call of *slog.Logger in a function that has a context passes one, or the
+    # record would lose the trace and span ids (internal/platform/logging, WithTrace). Only a
+    # parameter counts, a context or a request: one held in a struct field (an exchange of
+    # gateway/http) is not seen, so review looks there. The modules' Logger ports have only the
+    # methods that take a context. Of sloglint's other checks one is on, since it has no switch:
+    # slog.DiscardHandler instead of a handler over io.Discard.
+    sloglint:
+      context: scope
+      no-mixed-args: false
     depguard:
       # deps-only-in-infra: infrastructure packages are imported only by infra and platform
       # (platform is outside every glob below); the MCP SDK is also allowed in http. The
@@ -93,6 +103,20 @@ linters:
           deny:
             - pkg: github.com/prometheus
               desc: prometheus-outside-metrics, report through kernel.Metrics (internal/platform/metrics)
+        # otel-outside-tracing: OpenTelemetry only in internal/platform/tracing, which the modules
+        # reach through kernel.Tracer. go-arch-lint holds the module layers to it; this rule also
+        # covers the compositions (internal/platform, ee/platform) and the binaries, which may use
+        # any other vendor.
+        otel-only-in-tracing:
+          list-mode: lax
+          files:
+            - '**/internal/**'
+            - '**/cmd/**'
+            - '**/ee/**'
+            - '!**/internal/platform/tracing/**'
+          deny:
+            - pkg: go.opentelemetry.io
+              desc: otel-outside-tracing, open spans through kernel.Tracer (internal/platform/tracing)
   exclusions:
     rules:
       # internal/archtest runs the pinned linters and writes fixtures into temp directories.

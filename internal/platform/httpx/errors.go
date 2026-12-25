@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -91,8 +92,9 @@ func WriteDomainError(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, "invalid_request", UnstorableText)
 		return
 	}
-	logger, id := slog.Default(), ""
+	ctx, logger, id := context.Background(), slog.Default(), ""
 	if r != nil {
+		ctx = r.Context()
 		if s := stateOf(r); s != nil {
 			if s.logger != nil {
 				logger = s.logger
@@ -100,7 +102,7 @@ func WriteDomainError(w http.ResponseWriter, r *http.Request, err error) {
 			id = s.id
 		}
 	}
-	logger.Error("unhandled error", "reqId", id, logging.ErrAttr(err))
+	logger.ErrorContext(ctx, "unhandled error", "reqId", id, logging.ErrAttr(err))
 	WriteError(w, "internal", "Internal error")
 }
 

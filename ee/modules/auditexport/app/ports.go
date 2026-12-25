@@ -169,6 +169,8 @@ type Deps struct {
 	ExportFromStart bool
 	Streaks         *SinkStreaks
 	Logger          *slog.Logger
+	// Tracer opens a span per batch sent and per sealing; nil: none.
+	Tracer kernel.Tracer
 	// Status is what audit-export-status reads.
 	Status StatusSource
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // auditExportFeature is the licence feature audit export needs.
@@ -369,10 +370,10 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 				return m
 			}
 			retention := s.retention
-			m.BeforeServing = func(context.Context) {
-				logger.Warn(msgAuditNotLicensed)
+			m.BeforeServing = func(ctx context.Context) {
+				logger.WarnContext(ctx, msgAuditNotLicensed)
 				if retention {
-					logger.Warn(msgAuditRetentionIgnored)
+					logger.WarnContext(ctx, msgAuditRetentionIgnored)
 				}
 			}
 			return m
@@ -382,11 +383,11 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Verify: auditinfra.NewPgVerify(rt.Pool), Audit: rt.Audit,
 			Rules: s.rules, RestDays: rt.Config.AuditRetentionDays,
 			Sinks: auditinfra.NewPgSinks(rt.Pool), ExportFromStart: s.fromStart,
-			Streaks: auditapp.NewSinkStreaks(), Logger: logger,
+			Streaks: auditapp.NewSinkStreaks(), Logger: logger, Tracer: rt.Tracer,
 		}
 		var senders []auditapp.Sender
 		if s.webhookURL != "" {
-			senders = append(senders, webhookSender(s, clock))
+			senders = append(senders, webhookSender(s, clock, rt.Tracer))
 		}
 		var closers []func(context.Context) error
 		if s.syslogAddress != "" {
@@ -413,22 +414,24 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			Commands: commands,
 			Closers:  closers,
 			Jobs: []scheduler.Job{
-				{Name: jobAuditSeal, Every: auditSealEvery, Run: gate.run(func(ctx context.Context) error {
-					return head.judge(sealRun(ctx, d))
+				{Name: jobAuditSeal, Every: auditSealEvery, OwnSpans: true, Run: gate.run(func(ctx context.Context) error {
+					return head.judge(ctx, sealRun(ctx, d))
 				})},
 				{Name: jobAuditCatchUp, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.CatchUp(ctx, d)
-					return head.judge(err)
+					return head.judge(ctx, err)
 				})},
 				{Name: jobAuditChainPrune, Every: auditDailyEvery, Run: gate.run(func(ctx context.Context) error {
 					_, err := auditapp.ChainPrune(ctx, d)
 					var stopped auditapp.PruneStoppedError
 					switch {
 					case errors.Is(err, auditapp.ErrChainDoesNotVerify):
-						logger.Error(msgAuditChainUnverified)
+						logger.ErrorContext(ctx, msgAuditChainUnverified)
+						kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 						return nil
 					case errors.As(err, &stopped):
-						logger.Warn(stopped.Error())
+						logger.WarnContext(ctx, stopped.Error())
+						kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 						return nil
 					}
 					return err
@@ -437,7 +440,7 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			AuditRetention: &app.AuditRetentionPolicy{
 				Rules: retentionRules(s.rules),
 				Hold: func(ctx context.Context) (int64, error) {
-					if !gate.allows() {
+					if !gate.allows(ctx) {
 						return math.MaxInt64, nil
 					}
 					return auditapp.HoldBound(ctx, d)
@@ -448,13 +451,13 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 			},
 		}
 		for _, snd := range senders {
-			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, Run: gate.run(func(ctx context.Context) error {
+			m.Jobs = append(m.Jobs, scheduler.Job{Name: "audit-export-" + snd.Name(), Every: auditExportEvery, OwnSpans: true, Run: gate.run(func(ctx context.Context) error {
 				_, err := auditapp.Deliver(ctx, d, snd)
 				return err
 			})})
 		}
 		if d.MAC == nil {
-			m.BeforeServing = func(context.Context) { logger.Warn(msgAuditNoKey) }
+			m.BeforeServing = func(ctx context.Context) { logger.WarnContext(ctx, msgAuditNoKey) }
 		}
 		return m
 	}
@@ -476,10 +479,12 @@ func lapsedRetention(s auditSettings, rt app.Runtime) *app.AuditRetentionPolicy 
 	}}
 }
 
-// webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET.
-func webhookSender(s auditSettings, clock kernel.Clock) auditapp.Sender {
+// webhookSender is the webhook sink of s, signing with AUDIT_WEBHOOK_SECRET; its requests are
+// spans of tracer.
+func webhookSender(s auditSettings, clock kernel.Clock, tracer kernel.Tracer) auditapp.Sender {
 	return auditinfra.NewWebhookSink(auditinfra.WebhookConfig{
 		URL: s.webhookURL, Authorization: s.webhookAuthorization, Signer: eecrypto.NewWebhookSigner(s.webhookSecret), Clock: clock,
+		Wrap: tracing.Transport(tracer, "audit_webhook"),
 	})
 }
 
@@ -517,7 +522,8 @@ func sealRun(ctx context.Context, d auditapp.Deps) error {
 // headAlarm turns the sealer's refusal of a head it cannot trust into one error record per failing
 // streak (the seal and catch-up jobs share it; a refusal for another reason starts a new streak); a
 // run that seals again ends the streak. keyless: AUDIT_CHAIN_KEY is not set, so a keyed head asks
-// for the key to be restored (a key cannot be dropped once a chain was sealed with it).
+// for the key to be restored (a key cannot be dropped once a chain was sealed with it). The record
+// names the span of the refused sealing; a run without a record still fails its own span.
 type headAlarm struct {
 	logger  *slog.Logger
 	keyless bool
@@ -525,7 +531,7 @@ type headAlarm struct {
 	on      string // the message of the current streak, "" outside one
 }
 
-func (a *headAlarm) judge(err error) error {
+func (a *headAlarm) judge(ctx context.Context, err error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	msg := ""
@@ -544,8 +550,9 @@ func (a *headAlarm) judge(err error) error {
 	}
 	if a.on != msg {
 		a.on = msg
-		a.logger.Error(msg)
+		a.logger.ErrorContext(kernel.LogContext(ctx), msg)
 	}
+	kernel.FailJobRun(ctx, auditapp.FailureLabel(err))
 	return nil
 }
 
@@ -557,17 +564,17 @@ type auditGate struct {
 	once   sync.Once
 }
 
-func (g *auditGate) allows() bool {
+func (g *auditGate) allows(ctx context.Context) bool {
 	if g.lic.Allows(auditExportFeature, g.clock.Now()) {
 		return true
 	}
-	g.once.Do(func() { g.logger.Warn(msgAuditLapsed) })
+	g.once.Do(func() { g.logger.WarnContext(ctx, msgAuditLapsed) })
 	return false
 }
 
 func (g *auditGate) run(job func(context.Context) error) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if !g.allows() {
+		if !g.allows(ctx) {
 			return nil
 		}
 		return job(ctx)

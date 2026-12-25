@@ -39,6 +39,7 @@ What the chart sets up:
 - **Probes:** a `startupProbe` on `/livez` that allows 180 s (the port opens only after the migrations and the model load), then a `livenessProbe` on `/livez` and a `readinessProbe` on `/readyz` (see [Probes](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#probes)). Before the server gets `SIGTERM` the pod waits 5 s (`preStop`), so the Service has taken it out of its endpoints when the server closes its port; `terminationGracePeriodSeconds` is 20.
 - **Hardening:** uid and gid 1000, `runAsNonRoot`, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, every capability dropped, no service account token mounted.
 - **Metrics** (`metrics.enabled`): `METRICS_PORT=9464` on the Service's port `metrics`, never routed by the Ingress; `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. The chart refuses metrics on a `NodePort` or `LoadBalancer` Service, since `/metrics` has no authentication.
+- **Tracing**: the `OTEL_*` variables go in `env`, the credential of the receiver in the Secret ([below](#tracing)).
 
 Check the chart's signature before installing (keyless cosign, as for [the image](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#verifying-the-image)):
 
@@ -71,8 +72,36 @@ The chart's version is the gateway's, and the image tag defaults to it.
 | `oidc-client-secret`                                                                                                    | the OIDC client secret; read only with `oidc.enabled`                                                                           |
 | `license-key`                                                                                                           | the enterprise licence key; read only with `license.enabled`                                                                    |
 | `audit-chain-key`, `audit-chain-key-previous`, `audit-webhook-secret`, `audit-webhook-authorization`, `audit-syslog-ca` | the enterprise image's audit export secrets and the syslog receiver's CA bundle; each read only with its `auditExport.*` switch |
+| `otlp-headers`                                                                                                          | the headers of the trace export, e.g. `Authorization=Bearer%20<token>`; read only with `tracing.headers`                        |
 
-It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) and read through `SECRETS_KEY_FILE`, `SECRETS_KEY_OLD_FILE`, `PGPASSWORD_FILE`, `OIDC_CLIENT_SECRET_FILE`, `LICENSE_KEY_FILE` and the `AUDIT_*_FILE` variables. No secret is put into the environment.
+It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) and read through `SECRETS_KEY_FILE`, `SECRETS_KEY_OLD_FILE`, `PGPASSWORD_FILE`, `OIDC_CLIENT_SECRET_FILE`, `LICENSE_KEY_FILE`, `OTEL_EXPORTER_OTLP_HEADERS_FILE` and the `AUDIT_*_FILE` variables. No secret is put into the environment.
+
+## Tracing
+
+The gateway sends OpenTelemetry traces to a Collector over HTTP, port 4318 ([OPERATIONS.md](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#tracing)). Its variables go in `env`; with the chart's NetworkPolicy the port has to be let out as well, since only DNS, 443 and the database are:
+
+```yaml
+env:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability.svc:4318
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
+networkPolicy:
+  enabled: true
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 4318
+          protocol: TCP
+```
+
+**A receiver that needs a credential.** Put the headers into `existingSecret` under the key `otlp-headers`, as a list `name=value` with percent-encoded values (a space is `%20`), and set `tracing.headers: true`. The gateway reads them from a file, so the credential is neither in the Deployment nor in the release's values, where `env` would show it in plain text; the schema refuses it there. Use an `https` endpoint then. The file is read at the start: after a change of the Secret run `kubectl rollout restart`.
+
+```sh
+kubectl -n mcp patch secret mcp-registry-secrets --type merge \
+  -p '{"stringData":{"otlp-headers":"Authorization=Bearer%20<token>"}}'
+```
 
 ## Values
 
@@ -93,6 +122,7 @@ It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) a
 | `oidc.issuer`, `oidc.clientId`                                                                      | `''`                                                | required with `oidc.enabled`                                                                                                                                                                                                                                                                                                                                                                             |
 | `license.enabled`                                                                                   | `false`                                             | the enterprise image's licence key (`edition: ee`): sets `LICENSE_KEY_FILE` to the Secret's key `license-key`; the core image ignores it                                                                                                                                                                                                                                                                 |
 | `auditExport.chainKey`, `.chainKeyPrevious`, `.webhookSecret`, `.webhookAuthorization`, `.syslogCA` | `false`                                             | the enterprise image's audit export (README, "Audit export"): each sets `AUDIT_CHAIN_KEY_FILE`, `AUDIT_CHAIN_KEY_PREVIOUS_FILE`, `AUDIT_WEBHOOK_SECRET_FILE`, `AUDIT_WEBHOOK_AUTHORIZATION_FILE` or `AUDIT_SYSLOG_CA_FILE` to the Secret's key of the same name (`audit-chain-key`, ...); `AUDIT_WEBHOOK_URL`, `AUDIT_SYSLOG_URL`, `AUDIT_STDOUT`, `AUDIT_RETENTION` and `AUDIT_EXPORT_FROM` go in `env` |
+| `tracing.headers`                                                                                   | `false`                                             | the credential of the trace receiver: sets `OTEL_EXPORTER_OTLP_HEADERS_FILE` to the Secret's key `otlp-headers` ([Tracing](#tracing))                                                                                                                                                                                                                                                                    |
 | `env`                                                                                               | `{}`                                                | every other setting by its variable name (README, "Configuration"), e.g. `TRUST_PROXY: 'true'`; the secrets and the variables the chart sets are refused                                                                                                                                                                                                                                                 |
 | `service.type`                                                                                      | `ClusterIP`                                         | `ClusterIP`, `NodePort` or `LoadBalancer`                                                                                                                                                                                                                                                                                                                                                                |
 | `service.port`                                                                                      | `3000`                                              | the Service's `http` port (the container listens on 3000)                                                                                                                                                                                                                                                                                                                                                |

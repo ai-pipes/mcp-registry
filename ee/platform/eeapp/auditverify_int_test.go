@@ -520,8 +520,12 @@ func TestTheJobsRefuseToAuthenticateAnEditedChain(t *testing.T) {
 		exec(s, `delete from platform.audit_log where id in ($1, $2)`, a, b)
 		exec(s, `update ee_auditexport.chain set at = at - interval '3650 days' where audit_id in ($1, $2)`, a, b)
 		for range 2 {
-			if err := m.Jobs[2].Run(ctx); err != nil {
+			runCtx, told := kernel.WithJobRun(ctx)
+			if err := m.Jobs[2].Run(runCtx); err != nil {
 				t.Fatal(err)
+			}
+			if told.Failure() == "" {
+				t.Fatal("the refusal did not fail the run")
 			}
 		}
 		if n := count(s, `select count(*) from ee_auditexport.anchor where seq is not null`); n != 0 {

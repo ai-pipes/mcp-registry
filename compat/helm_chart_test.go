@@ -229,12 +229,15 @@ var fileVariables = map[string]string{ //nolint:gosec // G101: variable names an
 	"AUDIT_WEBHOOK_SECRET_FILE":        "audit-webhook-secret",
 	"AUDIT_WEBHOOK_AUTHORIZATION_FILE": "audit-webhook-authorization",
 	"AUDIT_SYSLOG_CA_FILE":             "audit-syslog-ca",
+	// The credential of the trace receiver (tracing.headers).
+	"OTEL_EXPORTER_OTLP_HEADERS_FILE": "otlp-headers",
 }
 
 // secretVariables never appear in the environment the chart builds, nor in the values' `env`.
 var secretVariables = []string{
 	"SECRETS_KEY", "SECRETS_KEY_OLD", "PGPASSWORD", "OIDC_CLIENT_SECRET", "LICENSE_KEY",
 	"AUDIT_CHAIN_KEY", "AUDIT_CHAIN_KEY_PREVIOUS", "AUDIT_WEBHOOK_SECRET", "AUDIT_WEBHOOK_AUTHORIZATION",
+	"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
 }
 
 // secretFileProblems: the secrets reach the app only as files of the mounted existingSecret.

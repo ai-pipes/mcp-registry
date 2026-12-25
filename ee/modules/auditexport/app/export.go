@@ -102,8 +102,9 @@ func Deliver(ctx context.Context, d Deps, s Sender) (int, error) {
 // sent. A sink is delivered at least once: a batch sent whose advance failed is sent again. While
 // a failing sink's back-off runs it sends nothing; a failure starts or continues its streak (the
 // first failure of a streak writes audit.sink_failing, the first in this process one warn), a
-// success after a streak writes audit.sink_recovered and one info.
-func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
+// success after a streak writes audit.sink_recovered and one info. A batch, with what is recorded of
+// its outcome, is a trace of its own; a pass with nothing to send is none.
+func DeliverPass(ctx context.Context, d Deps, s Sender) (sent int, err error) {
 	name := s.Name()
 	now := d.Clock.Now()
 	if !d.Streaks.due(name, now) {
@@ -117,15 +118,22 @@ func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
 	if err != nil || len(items) == 0 {
 		return 0, err
 	}
+	ctx, span := kernel.TracerOr(d.Tracer).StartRoot(ctx, "audit_export.batch", kernel.SpanInternal, kernel.TraceContext{},
+		kernel.AttrString("mcp_registry.sink", name), kernel.AttrInt("mcp_registry.records", int64(len(items))))
+	failure := failurePanic
+	defer func() { endSpan(ctx, span, failure, err) }()
 	batch := make([][]byte, len(items))
 	for i, it := range items {
 		batch[i] = domain.ExportRecord(it.Seq, it.Record, it.Hash, it.AuditID)
 	}
-	if err := s.Send(ctx, batch); err != nil {
+	err = s.Send(ctx, batch)
+	failure = ""
+	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		return 0, d.sinkFailed(ctx, name, reasonOf(err), now)
+		failure = reasonOf(err)
+		return 0, d.sinkFailed(ctx, name, failure, now)
 	}
 	recovered, err := d.Sinks.Advance(ctx, name, pos, items[len(items)-1].Seq, now)
 	if err != nil {
@@ -136,7 +144,7 @@ func DeliverPass(ctx context.Context, d Deps, s Sender) (int, error) {
 		if err := d.Audit.Record(ctx, kernel.AuditEntry{Action: ActionSinkRecovered, Meta: map[string]any{"sink": name}}); err != nil {
 			return len(items), err
 		}
-		d.Logger.Info("audit export: " + name + " recovered")
+		d.Logger.InfoContext(ctx, "audit export: "+name+" recovered")
 	}
 	return len(items), nil
 }
@@ -153,7 +161,7 @@ func (d Deps) sinkFailed(ctx context.Context, name, reason string, now time.Time
 		}
 	}
 	if failures == 1 {
-		d.Logger.Warn("audit export: "+name+" failing", "reason", reason)
+		d.Logger.WarnContext(ctx, "audit export: "+name+" failing", "reason", reason)
 	}
 	return nil
 }

@@ -237,6 +237,174 @@ Set `METRICS_PORT` (for example `9464`) and the gateway opens a second listener 
 
 Plus the standard `go_*` and `process_*` series. `server` is the slug of a server found in the catalog, empty when the tool asked for does not exist (so made-up names never add series); no label ever carries a person, a token, an argument or a tool name. The counters are per process and start at zero on every start.
 
+## Tracing
+
+A metric says that calls to one server got slower. A trace shows one call and where its time went: the gateway's own checks, the database, a token renewal, the search index or the upstream. The gateway sends its traces to an OpenTelemetry Collector, or to any other receiver that speaks OTLP over HTTP. It is off until you give it an address; without one the gateway works and logs as it did before.
+
+### Connecting a Collector
+
+Set one variable and restart:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+```
+
+- **The port is 4318, not 4317.** The gateway speaks `http/protobuf` only; 4317 is gRPC. `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` stops the start.
+- `/v1/traces` is appended to the address. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is used as it is, so it must be the full URL.
+- A receiver that wants a credential gets it from `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Bearer%20<token>`; a space is `%20`) or, from a file, `OTEL_EXPORTER_OTLP_HEADERS_FILE`. Use an `https` address then.
+- The other variables are in [CONFIGURATION.md](CONFIGURATION.md#tracing). A bad value stops the start with a message that names the variable, but only while an endpoint is set.
+
+The log confirms it with one record, `tracing enabled` (`endpointHost`, `sampler`). The receiving side of a Collector:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318 # the default is localhost, which other containers cannot reach
+exporters:
+  otlp_http: # `otlphttp` before Collector 0.144
+    endpoint: http://jaeger:4318 # your trace store
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http]
+```
+
+**To try it with the quick start**, save its compose file and, with the stack running, start Jaeger (it receives OTLP itself) in the same network, give the gateway its address, make a call and open <http://localhost:16686>. The spans appear after about 5 seconds:
+
+```sh
+docker run -d --name jaeger --network mcp-registry_default -p 127.0.0.1:16686:16686 jaegertracing/jaeger:2.23.0
+OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose -f quickstart.compose.yml up -d
+```
+
+`localhost` in the address would be the gateway's own container. The quick start does not remember settings: a later `up -d` without the variable turns tracing off again, so keep it in the file you pass with `--env-file`.
+
+**When the receiver is away** the gateway works on: calls never wait for it. Ended spans are sent every 5 seconds from a queue of 2048; a batch that meets a passing failure is tried up to three times, and what does not fit into the queue meanwhile is dropped without a record. The log has at most one warning a minute, `tracing: spans not exported`, with a `code`:
+
+| `code`        | Look at                                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `network`     | the connection was refused or broke off: the host name, the certificate, nothing listening there, or port 4317         |
+| `timeout`     | no connection or no answer within 10 s: a firewall or network policy that drops the packets, or an overloaded receiver |
+| `http_404`    | the path: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` without `/v1/traces`                                                    |
+| `http_401`, … | any other answer of the receiver by its status; 401 and 403 are the credential header                                  |
+
+At a stop the spans still queued get 2 seconds. A process that is killed loses its last few seconds of spans. The export uses no proxy variable and follows no redirect; for a private CA see `SSL_CERT_FILE` under [Probes](#probes).
+
+### What a trace looks like
+
+One `call_tool` whose OAuth token had to be renewed first, as Jaeger showed it (the waits for a pooled connection, `db.acquire`, and some of the SQL left out):
+
+```
+POST /mcp                                      102 ms  mcp_registry.request_id=d119…
+├─ SELECT identity.tokens                        4 ms  the sk_ token
+└─ tools/call call_tool                         86 ms  the agent's MCP message
+   └─ call_tool                                 85 ms  mcp_registry.server=tracker .tool=create_issue .outcome=ok
+      ├─ SELECT catalog.tools                    1 ms
+      ├─ call_tool.validate                      7 ms  the arguments against the tool's schema
+      ├─ call_tool.credentials                  13 ms
+      │  └─ credentials.renewal                 12 ms  mcp_registry.shared=false
+      │     ├─ oauth.refresh                     8 ms
+      │     │  └─ HTTP POST                      7 ms  mcp_registry.service=oauth server.address=…
+      │     └─ INSERT connections.connections    1 ms
+      ├─ tools/call create_issue                48 ms  the upstream; it receives this span's traceparent
+      │  ├─ upstream.request                     5 ms  mcp.method.name=initialize
+      │  └─ upstream.request                    42 ms  mcp.method.name=tools/call
+      └─ INSERT gateway.calls                    6 ms  the call log
+```
+
+A server with a daily limit adds `call_tool.quota` before the upstream.
+
+| What happens                                                     | Root of the trace                                   | Inside                                                                                                                                                                       |
+| ---------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An agent's request to `/mcp`, a refused token included           | `POST /mcp`                                         | a span for each MCP request it serves, then the call as above; a notification, or a request refused before it is served, has only the root                                   |
+| `search_tools`, `search_skills`                                  | `POST /mcp`                                         | `search.fts`; `search.embed` with `search.embed.wait` (local model) or `HTTP POST` (remote embedder); `search.vector`                                                        |
+| The web UI, the client CLI, sign-in, OAuth for MCP clients, SCIM | method and route, e.g. `POST /api/servers`          | SQL and requests to the provider (`mcp_registry.service`: `oidc`, `oauth`, `client_metadata`)                                                                                |
+| An upload of a skill or subagent; a look at its content checks   | method and route, e.g. `POST /api/artifacts/{kind}` | `artifact.checks`: the wait for the content checks and their run, or, with `mcp_registry.shared=true`, for the run of another request; no span when the result is remembered |
+| What a change causes later: indexing, for example                | the trace of the request or job that changed it     | `outbox.deliver <event>` for every attempt (`mcp_registry.attempt`), often after the root has ended                                                                          |
+| A scheduled job; the search for missing embeddings               | `job <name>`; `outbox.sweep`                        | `job catalog-sync` has a `catalog.sync` per server                                                                                                                           |
+| A synchronisation from the UI                                    | `POST /api/servers/{slug}/sync`                     | `catalog.sync` with what it `added`, `changed` and `removed`; `tools/list`                                                                                                   |
+| An upstream reports a changed tool list ([MCP.md](MCP.md))       | `watch.connect`, later `watch.sync`                 | opening the stream; the synchronisation about 10 s after the report                                                                                                          |
+| Audit export (enterprise edition)                                | `audit_export.seal`, `audit_export.batch`           | sealing; one batch to one sink, with `HTTP POST` for the webhook                                                                                                             |
+
+Deliberately without spans: the probes, `/metrics`, the web UI's files and paths no module owns (an unknown path under an API prefix is named after the prefix, `GET /api/servers/*`); the constant polling for outbox events and for audit records to seal or export, as long as there are none; the leader lease; the start and the migrations; the operator CLI; an open change stream (only opening it is traced); the request for the OIDC provider's signing keys. Scheduled work is traced even when it finds nothing, so a gateway nobody uses still sends a small trace every minute (`job rate-limit-retention`) and every 5 minutes (`outbox.sweep`).
+
+`service.instance.id` is the process, the `instance` of its `starting` log record, so replicas can be told apart.
+
+**Names of spans and attributes may change in any release**, unlike the metrics. Build alerts on [metrics](#metrics), not on span names.
+
+### How many traces
+
+With the default sampler, `parentbased_always_on`, an agent that sends a `traceparent` decides by its sampled flag whether its request is recorded; everything else is recorded, including the refusals of requests without a valid token. For a limit of your own:
+
+```sh
+OTEL_TRACES_SAMPLER=traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1 # one trace in ten, whatever the agent asks for
+```
+
+`parentbased_traceidratio` applies the share only to traces that start in the gateway. Neither is a defence against a hostile client: the ratio is computed from the trace id, which a client that sends a `traceparent` chooses, in a header or inside the MCP message, where a proxy does not remove it. Set that limit in the Collector.
+
+### From a log record to its trace and back
+
+With tracing on, every log record written inside a span carries `traceId` and `spanId`.
+
+| From                                          | To                                   | By                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a log record                                  | its trace                            | `traceId`; `spanId` is the very span. The access record (`request`) names the HTTP root, a record made while a message was served that message's span or one below it |
+| a trace                                       | its log records                      | the same `traceId`                                                                                                                                                    |
+| a trace                                       | the access record, the audit records | `mcp_registry.request_id` of the HTTP root: the `X-Request-Id` of the answer, `reqId` in the access log, `requestId` in the [audit log](#audit-log)                   |
+| an audit record with a `requestId`, an answer | its trace                            | a search for that attribute: in Jaeger the tag `mcp_registry.request_id=<id>`, in Tempo `{ span.mcp_registry.request_id = "<id>" }`                                   |
+| a call log entry                              | its trace                            | the call log does not show the request id: search for `mcp_registry.server`, `mcp_registry.tool` and `mcp_registry.outcome` around the entry's time                   |
+
+Neither a person nor a token is on a span: the access record of the same `traceId` has `userId` and `tokenId`.
+
+In Grafana, with the logs in Loki and the traces in Tempo, two settings make both directions a click (data source provisioning; replace the addresses, the `uid`s and the selector `{container="mcp-registry"}`, label and value, with what your logs carry):
+
+```yaml
+datasources:
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: trace
+          matcherRegex: '"traceId":"([0-9a-f]{32})"'
+          url: '$${__value.raw}'
+          datasourceUid: tempo
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        customQuery: true
+        query: '{container="mcp-registry"} | json | traceId="$${__trace.traceId}"'
+```
+
+**Agents and upstreams that trace too.** A `traceparent` header puts the whole request into the agent's trace. An agent that sends it only in the `_meta` of its MCP message gets two traces: the message continues the agent's trace, and `POST /mcp` with the token check is one of its own, joined to the message by a link. The upstream receives the `traceparent` of the gateway's span ([MCP.md](MCP.md), "Trace context"), so its spans hang under `tools/call <tool>`. OAuth and OIDC providers, a remote embedder and the audit webhook receive none.
+
+### Not a fault
+
+- **A failed `server/discover` inside a good `tools/list` or `tools/call`** (`error.type` is `rejected`, or `transport` when the server refused with an HTTP status alone): the gateway asked a server of a classic MCP revision whether it speaks the new one. The requests after it count.
+- **A failed `call_tool` under a green `POST /mcp`:** a tool error is an ordinary answer in MCP, with HTTP 200. Look for `mcp_registry.outcome`, which has the call log's values.
+- **`oauth.refresh` with `error.type=http_200`:** the provider refused the refresh but sent HTTP 200, as GitHub does.
+- **A `catalog.sync` that fails with `needs_connection`** when an OAuth server is created: no administrator has connected an account yet.
+- **`credentials.renewal` with `mcp_registry.shared=true` and nothing below it:** another call was already renewing the same token; the request to the provider is in that call's trace.
+- **A gap in the first sign-in**, and in the first one after the OIDC provider changed its keys: the request for the keys has no span.
+- **Several failed `watch.connect` and one log record:** the log names the first failure of a streak, every attempt has its span.
+- **A `traceId` in the log and no such trace:** it was not sampled, or it was lost on the way (above).
+
+### What the traces contain
+
+Never: arguments, results, search texts, tokens, secrets, user ids, token ids, e-mail addresses, client addresses, SQL text, whole URLs, error texts. A failure is a short code in `error.type`.
+
+They do contain the host names and ports of your upstream servers and of the providers, the slugs of the servers, the names of catalog tools, table names, the gateway's version, and the trace context an agent sent. [SECURITY.md](SECURITY.md#threat-model) says what that means for the receiver.
+
 ## CLI
 
 Inside the container: `mcp-registry <command>` (on the `PATH`, same environment as the server; `docker compose exec app mcp-registry <command>`). Exit codes: 0 success, 1 operation failed, 2 bad invocation.

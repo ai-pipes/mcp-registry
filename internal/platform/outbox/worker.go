@@ -54,6 +54,8 @@ type WorkerOptions struct {
 	// different keys may be delivered at once, events of one key never are. Events whose key is ""
 	// share one key. Nil gives every event the same key, so a batch is delivered in id order.
 	Key func(typ string, payload map[string]any) string
+	// Tracer opens a span per delivery and per sweep; nil: none.
+	Tracer kernel.Tracer
 }
 
 // clock holds the time seams of the worker; tests replace them. A zero outcomeTimeout means
@@ -94,6 +96,7 @@ func startWorker(o WorkerOptions, clk clock) func(ctx context.Context) error {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	o.Tracer = kernel.TracerOr(o.Tracer)
 	if o.Interval <= 0 {
 		o.Interval = defaultInterval
 	}
@@ -158,7 +161,7 @@ func (w *worker) tick(ctx context.Context) bool {
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
-			w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+			w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 		}
 		return false
 	}
@@ -233,7 +236,7 @@ func (w *worker) release(ctx context.Context, rows ...row) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
 	if err := release(octx, w.o.Pool, rows); err != nil {
-		w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+		w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 	}
 }
 
@@ -243,54 +246,78 @@ func (w *worker) outcomeCtx(ctx context.Context) (context.Context, context.Cance
 	return context.WithTimeout(context.WithoutCancel(ctx), w.clk.outcomeTimeout)
 }
 
-func (w *worker) markProcessed(ctx context.Context, id int64) {
+func (w *worker) markProcessed(ctx context.Context, span kernel.Span, id int64) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
-	w.bookkeep(markProcessed(octx, w.o.Pool, id))
+	err := markProcessed(octx, w.o.Pool, id)
+	if err != nil {
+		span.Fail(kernel.ErrorLabel(err)) // the event will be delivered again
+	}
+	w.bookkeep(ctx, err)
 }
 
 func (w *worker) markFailed(ctx context.Context, id int64, err error) {
 	octx, cancel := w.outcomeCtx(ctx)
 	defer cancel()
-	w.bookkeep(markFailed(octx, w.o.Pool, id, err))
+	w.bookkeep(ctx, markFailed(octx, w.o.Pool, id, err))
 }
 
+// typeOther stands in a span for an event type nobody handles.
+const typeOther = "_OTHER"
+
+// failurePanic is the error.type of a delivery or a sweep that panicked.
+const failurePanic = "panic"
+
+// deliver is one attempt, its outcome's write included, in a span of its own that continues the
+// trace of the change. An attempt the stop interrupted did not fail.
 func (w *worker) deliver(ctx context.Context, r row) {
 	id := strconv.FormatInt(r.id, 10)
 	h, ok := w.o.Handlers[r.typ]
+	typ := r.typ
 	if !ok {
-		w.o.Logger.Warn("outbox: no handler, skipping", "outboxId", id, "type", r.typ)
-		w.markProcessed(ctx, r.id)
+		typ = typeOther
+	}
+	ctx, span := w.o.Tracer.StartRoot(ctx, "outbox.deliver "+typ, kernel.SpanConsumer, r.trace,
+		kernel.AttrString("mcp_registry.event.type", typ), kernel.AttrInt("mcp_registry.outbox.id", r.id), kernel.AttrInt("mcp_registry.attempt", int64(r.attempts)))
+	defer span.End()
+	if !ok {
+		w.o.Logger.WarnContext(ctx, "outbox: no handler, skipping", "outboxId", id, "type", r.typ)
+		w.markProcessed(ctx, span, r.id)
 		return
 	}
 	err := w.call(ctx, h, r)
 	if err == nil {
-		w.markProcessed(ctx, r.id)
+		w.markProcessed(ctx, span, r.id)
 		return
 	}
 	// A panic is logged whether or not the worker is being stopped: it is a defect either way.
 	// Neither the log nor the row's last_error gets the message: it can quote values.
 	var hp handlerPanic
-	if errors.As(err, &hp) {
-		w.o.Logger.Error("outbox: handler panicked", "outboxId", id, "type", r.typ, "stack", hp.frames)
+	panicked := errors.As(err, &hp)
+	if panicked {
+		span.Fail(failurePanic)
+		w.o.Logger.ErrorContext(ctx, "outbox: handler panicked", "outboxId", id, "type", r.typ, "stack", hp.frames)
 	}
 	if ctx.Err() != nil {
 		// The worker was stopped while the handler ran: not a failed attempt.
 		w.release(ctx, r)
 		return
 	}
+	if !panicked {
+		span.Fail(kernel.ErrorLabel(err))
+	}
 	attrs := []any{"outboxId", id, "type", r.typ, "attempts", r.attempts, logging.ErrAttr(err)}
 	if r.attempts >= MaxAttempts {
-		w.o.Logger.Error("outbox: handler failed, giving up", attrs...)
+		w.o.Logger.ErrorContext(ctx, "outbox: handler failed, giving up", attrs...)
 	} else {
-		w.o.Logger.Warn("outbox: handler failed, will retry", attrs...)
+		w.o.Logger.WarnContext(ctx, "outbox: handler failed, will retry", attrs...)
 	}
 	w.markFailed(ctx, r.id, err)
 }
 
-func (w *worker) bookkeep(err error) {
+func (w *worker) bookkeep(ctx context.Context, err error) {
 	if err != nil {
-		w.o.Logger.Error("outbox: tick failed", logging.ErrAttr(err))
+		w.o.Logger.ErrorContext(ctx, "outbox: tick failed", logging.ErrAttr(err))
 	}
 }
 
@@ -318,12 +345,16 @@ func (w *worker) maybeSweep(ctx context.Context) {
 		return
 	}
 	w.swept, w.lastSweep = true, now
+	ctx, span := w.o.Tracer.StartRoot(ctx, "outbox.sweep", kernel.SpanInternal, kernel.TraceContext{})
+	defer span.End()
 	if err := w.runSweep(ctx, s); err != nil && !errors.Is(err, context.Canceled) {
+		span.Fail(kernel.ErrorLabel(err))
 		var hp handlerPanic
 		if errors.As(err, &hp) {
-			w.o.Logger.Error("outbox: sweep panicked", "stack", hp.frames)
+			span.Fail(failurePanic)
+			w.o.Logger.ErrorContext(ctx, "outbox: sweep panicked", "stack", hp.frames)
 		}
-		w.o.Logger.Warn("outbox: sweep failed", logging.ErrAttr(err))
+		w.o.Logger.WarnContext(ctx, "outbox: sweep failed", logging.ErrAttr(err))
 	}
 }
 

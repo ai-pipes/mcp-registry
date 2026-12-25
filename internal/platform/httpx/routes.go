@@ -45,9 +45,10 @@ func PathParam(r *http.Request, name string) string {
 	return p[name]
 }
 
-// entry is the handler of a route and whether it skips the prefix middleware.
+// entry is the handler of a route, its registered path and whether it skips the prefix middleware.
 type entry struct {
 	h         http.Handler
+	path      string
 	unguarded bool
 }
 
@@ -68,7 +69,8 @@ func moreSpecific(a, b *pattern) bool {
 	return false
 }
 
-type router struct {
+// Router is what NewRouter builds.
+type Router struct {
 	exact    map[string]map[string]entry // path -> method -> handler
 	params   []*pattern                  // most specific first
 	prefixes []Prefix
@@ -100,8 +102,8 @@ type router struct {
 // whole segment or has no name, the same name twice in one path, a missing method or handler,
 // the same method and shape twice, one shape under two sets of names) is a programming error
 // and panics.
-func NewRouter(routes []Route, prefixes []Prefix, notFound http.Handler) http.Handler {
-	rt := &router{exact: map[string]map[string]entry{}, prefixes: prefixes, notFound: notFound}
+func NewRouter(routes []Route, prefixes []Prefix, notFound http.Handler) *Router {
+	rt := &Router{exact: map[string]map[string]entry{}, prefixes: prefixes, notFound: notFound}
 	for _, p := range prefixes {
 		if !isClean(p.Path) || p.Path == "/" || strings.ContainsAny(p.Path, "{}") {
 			panic(fmt.Sprintf("httpx: invalid prefix %q: a prefix is an absolute, clean path below the root without parameters", p.Path))
@@ -115,7 +117,7 @@ func NewRouter(routes []Route, prefixes []Prefix, notFound http.Handler) http.Ha
 
 func isClean(p string) bool { return strings.HasPrefix(p, "/") && path.Clean(p) == p }
 
-func (rt *router) add(r Route) {
+func (rt *Router) add(r Route) {
 	if r.Method == "" || r.Handler == nil || !isClean(r.Path) {
 		panic(fmt.Sprintf("httpx: invalid route %s %q", r.Method, r.Path))
 	}
@@ -153,7 +155,7 @@ func (rt *router) add(r Route) {
 		if _, dup := byMethod[r.Method]; dup {
 			panic(fmt.Sprintf("httpx: route %s %q registered twice", r.Method, r.Path))
 		}
-		byMethod[r.Method] = entry{r.Handler, r.Unguarded}
+		byMethod[r.Method] = entry{r.Handler, r.Path, r.Unguarded}
 		return
 	}
 	var pat *pattern
@@ -181,19 +183,20 @@ func (rt *router) add(r Route) {
 	if _, dup := pat.handlers[r.Method]; dup {
 		panic(fmt.Sprintf("httpx: route %s %q registered twice", r.Method, r.Path))
 	}
-	pat.handlers[r.Method] = entry{r.Handler, r.Unguarded}
+	pat.handlers[r.Method] = entry{r.Handler, r.Path, r.Unguarded}
 }
 
 func underPrefix(p, prefix string) bool {
 	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
-func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h, req, unguarded := rt.lookup(r)
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	e, req := rt.lookup(r)
+	h := e.h
 	if h == nil {
 		h = rt.notFound
 	}
-	if unguarded {
+	if e.unguarded {
 		h.ServeHTTP(w, req)
 		return
 	}
@@ -208,15 +211,34 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	Chain(h, guards...).ServeHTTP(w, req)
 }
 
-// lookup finds the handler for r and the request to hand it (carrying the path parameter); nil
-// when no route matches.
-func (rt *router) lookup(r *http.Request) (h http.Handler, req *http.Request, unguarded bool) {
+// Pattern is the registered path of the route that answers r ("/api/servers/{slug}"). Where no
+// route does but the guards of a prefix run, it is the innermost such prefix followed by "/*";
+// "" where the router serves nothing of its own.
+func (rt *Router) Pattern(r *http.Request) string {
+	if e, _ := rt.lookup(r); e.h != nil {
+		return e.path
+	}
+	raw, innermost := r.URL.EscapedPath(), ""
+	for _, p := range rt.prefixes {
+		if underPrefix(raw, p.Path) && len(p.Path) > len(innermost) {
+			innermost = p.Path
+		}
+	}
+	if innermost == "" {
+		return ""
+	}
+	return innermost + "/*"
+}
+
+// lookup finds the route for r and the request to hand it (carrying the path parameter); the
+// entry has no handler when no route matches.
+func (rt *Router) lookup(r *http.Request) (entry, *http.Request) {
 	raw := r.URL.EscapedPath()
 	if !isClean(raw) {
-		return nil, r, false
+		return entry{}, r
 	}
 	if e, ok := entryFor(rt.exact[raw], r.Method); ok {
-		return e.h, r, e.unguarded
+		return e, r
 	}
 	segs := strings.Split(raw[1:], "/")
 	for _, p := range rt.params {
@@ -232,9 +254,9 @@ func (rt *router) lookup(r *http.Request) (h http.Handler, req *http.Request, un
 			continue
 		}
 		ctx := context.WithValue(r.Context(), paramKey{}, values)
-		return e.h, r.WithContext(ctx), e.unguarded
+		return e, r.WithContext(ctx)
 	}
-	return nil, r, false
+	return entry{}, r
 }
 
 // match returns the parameter values of segs (escaped, same length as the pattern) or false: a

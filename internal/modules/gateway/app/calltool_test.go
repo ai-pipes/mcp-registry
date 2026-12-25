@@ -704,6 +704,19 @@ func TestAFailedLogWriteNamesTheTraceID(t *testing.T) {
 	}
 }
 
+// The failure record belongs to the call's span.
+func TestAFailedLogWriteKeepsTheCallsSpan(t *testing.T) {
+	h := newHarness()
+	h.log.err = errors.New("db down")
+	span := kernel.TraceContext{Traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	if _, err := h.call(kernel.WithActiveSpan(context.Background(), span), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if h.lg.span != span {
+		t.Fatalf("span %+v", h.lg.span)
+	}
+}
+
 func TestAFailedLogWriteDoesNotHideTheOriginalError(t *testing.T) {
 	h := newHarness()
 	boom := errors.New("bug")

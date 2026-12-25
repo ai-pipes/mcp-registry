@@ -69,7 +69,7 @@ func skipUnreadable(ctx context.Context, d Deps, id string, err error) error {
 		return rerr
 	}
 	if d.Logger != nil {
-		d.Logger.Warn(MsgArtifactSkipped, "artifact", id, "err", kernel.ErrorLabel(err))
+		d.Logger.WarnContext(ctx, MsgArtifactSkipped, "artifact", id, "err", kernel.ErrorLabel(err))
 	}
 	return nil
 }

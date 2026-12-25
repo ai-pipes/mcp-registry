@@ -69,9 +69,13 @@ func failed(outcome domain.CallOutcome, text string) ended {
 // row, no quota and no upstream call. Every round is otherwise a call of its own (one row, one
 // unit of quota); a round the upstream answers by asking for input is an InputRequired answer.
 func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, error) {
+	// Opened before detach and ended after record: the parent of everything the call does.
+	ctx, span := kernel.TracerOr(d.Tracer).Start(ctx, "call_tool", kernel.SpanInternal)
+	defer span.End()
 	now := d.Clock.Now()
 	x, err := openExchange(d, c, argsOrEmpty(c.Arguments), now)
 	if err != nil {
+		span.Fail("invalid_request_state")
 		return CallToolAnswer{}, err
 	}
 	startedAt := now.Truncate(time.Millisecond)
@@ -83,13 +87,14 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 		server, tool = s, t
 	}
 	outcome := domain.OutcomeTransportError
-	// reached is the slug of the catalog server the call got to: the metrics' server label is never
-	// a name the agent typed (an unknown server would add a series per name).
-	var reached string
-	res, err := guarded(call, d, c, x, &reached)
+	// The metrics' server label is never a name the agent typed (an unknown server would add a
+	// series per name).
+	var to reached
+	res, err := guarded(call, d, c, x, &to)
 	if err == nil {
 		outcome = res.outcome
 	}
+	describeCall(span, to, outcome)
 	elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
 	entry := CallLogEntry{
 		UserID:     c.Principal.UserID,
@@ -101,7 +106,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 		Outcome:    outcome,
 		RequestID:  kernel.AuditContextOf(ctx).RequestID,
 	}
-	kernel.MetricsOr(d.Metrics).CallFinished(reached, string(outcome), elapsed)
+	kernel.MetricsOr(d.Metrics).CallFinished(to.server, string(outcome), elapsed)
 	record(call, d, entry)
 	if err != nil {
 		return CallToolAnswer{}, err
@@ -151,7 +156,7 @@ func record(call context.Context, d Deps, e CallLogEntry) {
 		if tc, ok := kernel.TraceContextOf(call); ok {
 			args = append(args, "traceId", tc.TraceID())
 		}
-		d.Logger.Error("gateway: call log record failed", args...)
+		d.Logger.ErrorContext(call, "gateway: call log record failed", args...)
 	}
 }
 
@@ -163,17 +168,17 @@ func (errCallPanicked) Error() string { return "gateway: call_tool panicked" }
 
 // guarded is run with a panic turned into errCallPanicked, so that the row is written as the
 // reference's finally writes it (transport_error) and the caller answers Internal error.
-func guarded(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (res ended, err error) {
+func guarded(ctx context.Context, d Deps, c CallToolCommand, x exchange, to *reached) (res ended, err error) {
 	defer func() {
 		if recover() != nil {
 			res, err = ended{}, errCallPanicked{}
 		}
 	}()
-	return run(ctx, d, c, x, reached)
+	return run(ctx, d, c, x, to)
 }
 
-// run sets *reached to the slug of the catalog server once the tool and its server are found.
-func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (ended, error) {
+// run sets *to once the tool and its server are found.
+func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, to *reached) (ended, error) {
 	tool, ok, err := d.Catalog.ToolFor(ctx, c.Principal, c.Ref)
 	if err != nil {
 		return ended{}, err
@@ -189,9 +194,16 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 	if server == nil {
 		return failed(domain.OutcomeDeniedNotFound, domain.TextNotFound(c.Ref)), nil
 	}
-	*reached = server.Slug
+	*to = reached{server: server.Slug, tool: tool.Name}
 	args := argsOrEmpty(c.Arguments)
-	if check := d.Validator.Validate(c.Ref, tool.InputSchema, args); !check.OK {
+	var check ArgsCheck
+	step(ctx, d, "call_tool.validate", func(ctx context.Context) string {
+		if check = d.Validator.Validate(ctx, c.Ref, tool.InputSchema, args); !check.OK {
+			return "invalid_arguments"
+		}
+		return ""
+	})
+	if !check.OK {
 		return failed(domain.OutcomeDeniedInvalidArgs, domain.TextInvalidArguments(c.Ref, check.Path, check.Message)), nil
 	}
 	// The cap on calls in flight comes before credentials and the daily limit: a refused call
@@ -211,7 +223,18 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 	}
 	if server.DailyLimit != nil {
 		day, resetAt := domain.QuotaDayOf(d.Clock.Now())
-		fits, err := d.Quota.TryConsume(ctx, QuotaRequest{UserID: c.Principal.UserID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
+		var fits bool
+		var err error
+		step(ctx, d, "call_tool.quota", func(ctx context.Context) string {
+			fits, err = d.Quota.TryConsume(ctx, QuotaRequest{UserID: c.Principal.UserID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
+			switch {
+			case err != nil:
+				return kernel.ErrorLabel(err)
+			case !fits:
+				return string(domain.OutcomeDeniedQuota)
+			}
+			return ""
+		})
 		if err != nil {
 			return ended{}, err
 		}
@@ -264,7 +287,22 @@ func deniedOr(e *ended) ended {
 // secretFor is the secret to send to the server: none for a server without authentication, the
 // server's own for shared_secret, the person's for oauth_user and pat_user. A refusal is an
 // answer (denied); the error is for unexpected failures.
-func secretFor(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, forceRefresh bool) (kernel.Secret, *ended, error) {
+func secretFor(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, forceRefresh bool) (secret kernel.Secret, denied *ended, err error) {
+	step(ctx, d, "call_tool.credentials", func(ctx context.Context) string {
+		secret, denied, err = lookUpSecret(ctx, d, server, userID, forceRefresh)
+		switch {
+		case err != nil:
+			return kernel.ErrorLabel(err)
+		case denied != nil:
+			return string(denied.outcome)
+		}
+		return ""
+	}, kernel.AttrBool("mcp_registry.forced", forceRefresh))
+	return secret, denied, err
+}
+
+// lookUpSecret is secretFor without its span.
+func lookUpSecret(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, forceRefresh bool) (kernel.Secret, *ended, error) {
 	switch server.Auth.CredentialSource() {
 	case catalog.SourceNone:
 		return kernel.Secret{}, nil, nil

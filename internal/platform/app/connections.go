@@ -10,6 +10,7 @@ import (
 	coninfra "github.com/ai-pipes/mcp-registry/internal/modules/connections/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 )
 
 // oauthTimeout is the limit of one request to an OAuth provider (the reference's 10 s).
@@ -42,13 +43,14 @@ func connectionsWiringOver(rt Runtime, id identityWiring, cat catalogWiring, sto
 		Connections: store,
 		Pending:     pending,
 		Servers:     coninfra.NewServerDirectory(cat.service),
-		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout, rt.Config.UpstreamDenyPrivate),
+		OAuth:       coninfra.NewOAuthClient(rt.Clock, oauthTimeout, rt.Config.UpstreamDenyPrivate, tracing.Transport(rt.Tracer, "oauth")),
 		Pkce:        coninfra.NewPkce(),
 		Box:         rt.Box,
 		Clock:       rt.Clock,
 		Secrets:     coninfra.ConstantTimeSecrets{},
 		People:      id.service,
 		Accounts:    serviceAccounts{id.service},
+		Tracer:      rt.Tracer,
 		// `new URL('/api/connections/callback', PUBLIC_URL).toString()`: the provider compares the
 		// redirect URI exactly.
 		RedirectURI: resolveURL(rt.Config.PublicURL, "/api/connections/callback"),
