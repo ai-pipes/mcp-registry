@@ -91,6 +91,32 @@ describe('EcosystemPage', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('keeps the "already linked" refusal in sight when the form gives way to the link', async () => {
+    serveStatus(none);
+    server.use(
+      http.post('/api/ecosystem/link', () => {
+        serveStatus(linked);
+        return errorResponse(409, 'already_linked');
+      }),
+    );
+    const { user } = renderWithApp(<EcosystemPage />);
+    await user.type(await field(), 'the-link-string');
+    await user.click(screen.getByRole('button', { name: t.link }));
+    expect(await screen.findByText(t.states.linked)).toBeTruthy();
+    expect(screen.queryByLabelText(t.ecosystemLinkLabel)).toBeNull();
+    expect(screen.getAllByText(strings.errors.codes['already_linked']!).length).toBeGreaterThan(0);
+  });
+
+  it('shows hidden characters of what the registry says as code points', async () => {
+    serveStatus({ ...linked, resourceName: 'm\u202Ecp', issuer: 'https://agents\u200B.example' });
+    renderWithApp(<EcosystemPage />);
+    const marks = await screen.findAllByTitle(strings.checks.hiddenCharacter);
+    expect(marks.map((m) => m.textContent)).toEqual([
+      expect.stringContaining('202E'),
+      expect.stringContaining('200B'),
+    ]);
+  });
+
   it('does not send an empty string', async () => {
     serveStatus(none);
     const { user } = renderWithApp(<EcosystemPage />);

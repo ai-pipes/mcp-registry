@@ -5,11 +5,12 @@ import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -26,6 +27,8 @@ function useEcosystemStatus() {
     refetchInterval: (query) => (query.state.data?.source ? REFRESH_MS : false),
   });
 }
+
+const isConflict = (error: unknown) => isApiError(error) && error.status === 409;
 
 /** The link string field. The string holds a one-time code: it is dropped as soon as it is sent. */
 function LinkForm() {
@@ -47,8 +50,12 @@ function LinkForm() {
       notify.success(t.linkedToast);
       client.setQueryData(queryKeys.ecosystem, status);
     },
-    // A refusal may mean someone else linked meanwhile.
-    onError: () => client.invalidateQueries({ queryKey: queryKeys.ecosystem }),
+    // A refusal may mean someone else linked meanwhile. Then this form goes away: a 409 is
+    // told in a toast, which stays.
+    onError: (error) => {
+      if (isConflict(error)) notify.error(describeError(error));
+      return client.invalidateQueries({ queryKey: queryKeys.ecosystem });
+    },
   });
   const refused = isApiError(link.error) && link.error.status === 422 ? link.error.message : '';
   const message = missing ? t.linkRequired : refused;
@@ -85,7 +92,9 @@ function LinkForm() {
           </p>
         )}
       </div>
-      {link.isError && refused === '' && <ErrorAlert error={link.error} />}
+      {link.isError && refused === '' && !isConflict(link.error) && (
+        <ErrorAlert error={link.error} />
+      )}
       <Button type="submit" className="self-start" disabled={link.isPending}>
         {link.isPending ? t.linking : t.link}
       </Button>
@@ -129,13 +138,17 @@ function LinkDetails({ status, state }: { status: Status; state: NonNullable<Sta
       {status.resourceName !== null && (
         <>
           <dt className="text-muted-foreground">{t.resource}</dt>
-          <dd className="break-all">{status.resourceName}</dd>
+          <dd className="break-all">
+            <VisibleText text={status.resourceName} />
+          </dd>
         </>
       )}
       {status.issuer !== null && (
         <>
           <dt className="text-muted-foreground">{t.registry}</dt>
-          <dd className="break-all">{status.issuer}</dd>
+          <dd className="break-all">
+            <VisibleText text={status.issuer} />
+          </dd>
         </>
       )}
       <dt className="text-muted-foreground">{t.lastFeedSuccess}</dt>

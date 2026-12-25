@@ -9,6 +9,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/httpx/schematest"
 )
 
 const (
@@ -102,6 +103,7 @@ func TestEcosystemRoutes(t *testing.T) {
 		if got := bodyOf(t, r); r.StatusCode != 200 || got != want {
 			t.Fatalf("%s %s: %d %s, want %s", method, path, r.StatusCode, got, want)
 		}
+		schematest.Valid(t, "EcosystemStatus", want)
 	}
 	status := func(state, enabled string) string {
 		return `{"source":"link","state":"` + state + `","issuer":"https://reg.example","resourceId":"` + httpEcoRID +
