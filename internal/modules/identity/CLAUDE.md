@@ -38,6 +38,8 @@ Owner decisions (2026-12-24, spec 17.1.7 and 17.1.10):
 - The first **valid** token creates the account; a hand-made `svc-agent-<id>` is adopted, not duplicated. A local disable beats anything the registry says.
 - `ar:*` groups come only from the token and only for managed accounts. The stored copy is for display and group pickers; a request takes its groups from the token.
 
+How it works:
+
 - **What is trusted** is read per request as `app.EcosystemSnapshot` (cached per replica): the link row, or the `CALL_TOKEN_*` variables with the state and threshold of their row. A failed read keeps the last snapshot; with none, 503, or the `sk_` path when nothing says call tokens are configured.
 - A call token is then judged against the link and the feed (`domain.JudgeEcosystemToken`), before any account is made: a suspended or retired agent or a link that is not linked is the generic refusal, a token older than a threshold is answered as an expired one.
 - **The feed** is read by the leader (`app.PollEcosystemFeed`). A refused resource is lifted only after a poll that reached the end of the backlog. Its log records never carry an event's values.
@@ -57,7 +59,7 @@ Link and feed decisions (2026-12-25; flows in OPERATIONS.md):
 - Agent state is a table by agent UUID, not columns of the account: an event about an unseen agent counts. Unlinking disables no account, so relinking needs no manual re-enable.
 - **Fail closed where revocations could be missed**: refused resource, unreadable key, a row the variables did not store. An unreachable feed keeps the last state.
 - A refused or missing cursor is a **resync** (head, link threshold floor(now)+2): missed polls cannot be told from a new link. Link, unlink and reset raise the threshold too, as does an event without a usable `not_before`.
-- Link attempts and feed writes compare-and-set the **generation** (a sequence, never reused). `retired` is terminal. Thresholds are capped against the future; the sweep forgets `active` agents 121 min past theirs.
+- Link attempts and feed writes compare-and-set the **generation** (a sequence, never reused). `retired` is terminal. Thresholds are capped a few minutes ahead; the sweep forgets `active` agents 121 min past theirs.
 
 ## Groups and access
 
