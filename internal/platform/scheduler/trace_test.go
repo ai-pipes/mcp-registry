@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,84 @@ func TestJobsWithoutASpanOfTheScheduler(t *testing.T) {
 			stopJobs(t, stop)
 			if spans := r.Spans(); len(spans) != 0 {
 				t.Fatalf("spans %+v", spans)
+			}
+		})
+	}
+}
+
+// A job that has logged its own failure and returns nil fails its span; the log gets nothing more.
+func TestAJobThatLoggedItsOwnFailureFailsItsSpan(t *testing.T) {
+	r, timers := tracetest.New(), newFakeTimers()
+	var buf bytes.Buffer
+	runs := 0
+	stop := start(tracedLogger(&buf), r, []Job{{Name: "j", Every: time.Hour, Run: func(ctx context.Context) error {
+		if runs++; runs == 1 {
+			kernel.FailJobRun(ctx, "timeout")
+		}
+		return nil
+	}}}, timers.newTimer)
+	timers.next(t).fire <- time.Time{}
+	timers.next(t)
+	stopJobs(t, stop)
+	if spans := r.Spans(); len(spans) != 2 || spans[0].ErrorType != "timeout" || spans[1].ErrorType != "" {
+		t.Errorf("spans %+v, want a failed and a good one", spans)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("log %s", buf.String())
+	}
+}
+
+// ownWork is what a job with OwnSpans does: a root span that has ended when the failure is logged.
+func ownWork(tracer kernel.Tracer, fail func() error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		ctx, span := tracer.StartRoot(ctx, "work", kernel.SpanInternal, kernel.TraceContext{})
+		defer span.End()
+		defer kernel.KeepFailedSpan(ctx)
+		return fail()
+	}
+}
+
+func TestTheRecordOfAFailedRunNamesTheSpanOfItsWork(t *testing.T) {
+	for name, c := range map[string]struct {
+		fail    func() error
+		records int
+	}{
+		"error": {func() error { return errors.New("password=hunter2") }, 1},
+		"panic": {func() error { panic("password=hunter2") }, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := func(tracer kernel.Tracer) []map[string]any {
+				timers := newFakeTimers()
+				var buf bytes.Buffer
+				stop := start(tracedLogger(&buf), tracer, []Job{{Name: "j", Every: time.Hour, OwnSpans: true, Run: ownWork(tracer, c.fail)}}, timers.newTimer)
+				timers.next(t)
+				stopJobs(t, stop)
+				var out []map[string]any
+				for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+					var rec map[string]any
+					if err := json.Unmarshal([]byte(line), &rec); err != nil {
+						t.Fatal(err)
+					}
+					delete(rec, "time")
+					out = append(out, rec)
+				}
+				return out
+			}
+			r := tracetest.New()
+			traced, plain := log(r), log(kernel.NoTracer)
+			spans := r.Spans()
+			if len(spans) != 1 || len(traced) != c.records {
+				t.Fatalf("spans %+v, records %v", spans, traced)
+			}
+			for _, rec := range traced {
+				if rec["traceId"] != spans[0].TraceID || rec["spanId"] != spans[0].SpanID {
+					t.Errorf("record %v, span %+v", rec, spans[0])
+				}
+				delete(rec, "traceId")
+				delete(rec, "spanId")
+			}
+			if !reflect.DeepEqual(traced, plain) {
+				t.Errorf("without the ids %v, without tracing %v", traced, plain)
 			}
 		})
 	}

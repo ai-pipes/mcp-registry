@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	auditapp "github.com/ai-pipes/mcp-registry/ee/modules/auditexport/app"
 	"github.com/ai-pipes/mcp-registry/ee/modules/auditexport/domain"
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
@@ -298,5 +300,23 @@ func TestStdoutNeedsALogLevelThatWritesInfo(t *testing.T) {
 	// With the sink off the level does not matter.
 	if _, err := auditExportSettingsOf(map[string]string{"AUDIT_STDOUT": "off", "LOG_LEVEL": "silent"}); err != nil {
 		t.Error(err)
+	}
+}
+
+// A run of a job in a span of the scheduler (the daily catch-up) that is refused by the chain's head
+// fails that span each time, while the log has one record of the streak.
+func TestARefusedHeadFailsEveryRunAndIsLoggedOnce(t *testing.T) {
+	for want, refusal := range map[string]error{"head_unverified": auditapp.ErrHeadUnverified, "head_key_not_held": auditapp.ErrHeadKeyNotHeld} {
+		var logs bytes.Buffer
+		a := &headAlarm{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+		for range 2 {
+			ctx, told := kernel.WithJobRun(context.Background())
+			if err := a.judge(ctx, fmt.Errorf("wrapped: %w", refusal)); err != nil || told.Failure() != want {
+				t.Errorf("%v, failure %q, want %q", err, told.Failure(), want)
+			}
+		}
+		if n := strings.Count(logs.String(), "\n"); n != 1 {
+			t.Errorf("%d records: %s", n, logs.String())
+		}
 	}
 }

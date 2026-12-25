@@ -26,7 +26,7 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 
 - Events of one key (`Module.EventKey`: a server, an artifact) are delivered in id order; different keys run in parallel. After 10 failed attempts a periodic sweep takes over.
 - An event written inside a span carries its trace context in the payload under `_trace`, so the delivery continues the trace of the change. A key and no column: a migration would end the cheap rollback. Handlers must ignore payload keys they do not know, since a replica of the previous release sees it.
-- A long-lived context (a job that runs until the stop, an open stream) must hold no span: everything started from it would hang under one that ended long ago. `scheduler.Job.OwnSpans` is for such jobs and for those that mostly poll.
+- A long-lived context (a job that runs until the stop, an open stream) must hold no span: everything started from it would hang under one that ended long ago. `scheduler.Job.OwnSpans` is for such jobs and for those that mostly poll; their failure is logged after its span has ended, so the work calls `kernel.KeepFailedSpan`. A job that logs its own failure and returns nil calls `kernel.FailJobRun`, or its span stays green.
 - `auditlog.Append` writes records on the caller's `pgx.Tx`. Never call `AuditLog.Record` under a row lock: it takes a second connection and can deadlock the pool.
 - The request context of a record (address, request id, `via`) comes from `kernel.WithAuditContext`, set by the path (HTTP, CLI, scheduler, system), not by the use case.
 - Retention deletes run in batches (`kernel.InBatches`), so `DB_STATEMENT_TIMEOUT_MS` never meets one huge delete.

@@ -1,7 +1,7 @@
 // Package scheduler runs periodic jobs in the background.
 //
-// A job either logs its own failure and returns nil, or returns the error and relies on the
-// "scheduler: job failed" record, never both. The composition root closes the pool only after
+// A job either logs its own failure, calls kernel.FailJobRun and returns nil, or returns the error
+// and relies on the "scheduler: job failed" record, never both. The composition root closes the pool only after
 // the stop function has returned.
 package scheduler
 
@@ -23,7 +23,8 @@ type Job struct {
 	Every time.Duration
 	Run   func(ctx context.Context) error
 	// OwnSpans is set for a job that opens the spans of its work itself: one that runs until the
-	// stop, whose span would never end, or one that mostly polls and finds nothing to do.
+	// stop, whose span would never end, or one that mostly polls and finds nothing to do. Work whose
+	// error ends the run calls kernel.KeepFailedSpan, so that the record of it names the work's span.
 	OwnSpans bool
 }
 
@@ -101,10 +102,15 @@ func runOnce(ctx context.Context, logger *slog.Logger, tracer kernel.Tracer, j J
 	}
 	ctx, span := tracer.StartRoot(ctx, "job "+j.Name, kernel.SpanInternal, kernel.TraceContext{})
 	defer span.End()
+	ctx, told := kernel.WithJobRun(ctx)
 	err := run(ctx, j)
 	if err == nil {
+		if failure := told.Failure(); failure != "" && ctx.Err() == nil {
+			span.Fail(failure)
+		}
 		return
 	}
+	ctx = kernel.LogContext(ctx)
 	// A panic is logged also while stopping: it is a defect either way. An error is not,
 	// a job interrupted by the stop fails for that reason.
 	var jp jobPanic

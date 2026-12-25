@@ -427,9 +427,11 @@ func auditExportExtension(s auditSettings, lic *license.License) app.Extension {
 					switch {
 					case errors.Is(err, auditapp.ErrChainDoesNotVerify):
 						logger.ErrorContext(ctx, msgAuditChainUnverified)
+						kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 						return nil
 					case errors.As(err, &stopped):
 						logger.WarnContext(ctx, stopped.Error())
+						kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 						return nil
 					}
 					return err
@@ -520,7 +522,8 @@ func sealRun(ctx context.Context, d auditapp.Deps) error {
 // headAlarm turns the sealer's refusal of a head it cannot trust into one error record per failing
 // streak (the seal and catch-up jobs share it; a refusal for another reason starts a new streak); a
 // run that seals again ends the streak. keyless: AUDIT_CHAIN_KEY is not set, so a keyed head asks
-// for the key to be restored (a key cannot be dropped once a chain was sealed with it).
+// for the key to be restored (a key cannot be dropped once a chain was sealed with it). The record
+// names the span of the refused sealing; a run without a record still fails its own span.
 type headAlarm struct {
 	logger  *slog.Logger
 	keyless bool
@@ -547,8 +550,9 @@ func (a *headAlarm) judge(ctx context.Context, err error) error {
 	}
 	if a.on != msg {
 		a.on = msg
-		a.logger.ErrorContext(ctx, msg)
+		a.logger.ErrorContext(kernel.LogContext(ctx), msg)
 	}
+	kernel.FailJobRun(ctx, auditapp.FailureLabel(err))
 	return nil
 }
 

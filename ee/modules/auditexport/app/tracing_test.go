@@ -59,12 +59,13 @@ func TestAFailedBatchFailsItsSpan(t *testing.T) {
 		send  func(context.Context) error
 		store string // the store call that fails
 		want  string
+		kept  bool // the failure is returned, so the job's runner logs it, in the batch's span
 	}{
-		"refused":      {func(context.Context) error { return SendError{Reason: "status_503"} }, "", "status_503"},
-		"other":        {func(context.Context) error { return errors.New("private-text") }, "", reasonError},
-		"not advanced": {func(context.Context) error { return nil }, "advance", kernel.ErrorLabel(errStore)},
-		"not recorded": {func(context.Context) error { return SendError{Reason: "timeout"} }, "failing", "timeout"},
-		"stopped":      {func(ctx context.Context) error { return ctx.Err() }, "", ""},
+		"refused":      {func(context.Context) error { return SendError{Reason: "status_503"} }, "", "status_503", false},
+		"other":        {func(context.Context) error { return errors.New("private-text") }, "", reasonError, false},
+		"not advanced": {func(context.Context) error { return nil }, "advance", kernel.ErrorLabel(errStore), true},
+		"not recorded": {func(context.Context) error { return SendError{Reason: "timeout"} }, "failing", "timeout", true},
+		"stopped":      {func(ctx context.Context) error { return ctx.Err() }, "", "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, f, r := tracedExport(t)
@@ -74,9 +75,13 @@ func TestAFailedBatchFailsItsSpan(t *testing.T) {
 			if name == "stopped" {
 				cancel()
 			}
+			ctx, _ = kernel.WithJobRun(ctx)
 			_, _ = DeliverPass(ctx, d, sendFunc(c.send))
 			if got := r.Spans(); len(got) != 1 || got[0].ErrorType != c.want {
 				t.Fatalf("spans %+v, want error.type %q", got, c.want)
+			}
+			if kept, ok := kernel.ActiveSpanOf(kernel.LogContext(ctx)); ok != c.kept || (ok && kept.SpanID() != r.Spans()[0].SpanID) {
+				t.Errorf("the failure is logged in %+v", kept)
 			}
 		})
 	}
@@ -84,16 +89,20 @@ func TestAFailedBatchFailsItsSpan(t *testing.T) {
 
 func TestAPanickingSinkFailsItsSpan(t *testing.T) {
 	d, _, r := tracedExport(t)
+	ctx, _ := kernel.WithJobRun(context.Background())
 	func() {
 		defer func() {
 			if recover() == nil {
 				t.Error("the panic was swallowed")
 			}
 		}()
-		_, _ = DeliverPass(context.Background(), d, sendFunc(func(context.Context) error { panic("private-text") }))
+		_, _ = DeliverPass(ctx, d, sendFunc(func(context.Context) error { panic("private-text") }))
 	}()
 	if got := r.Spans(); len(got) != 1 || got[0].ErrorType != "panic" {
 		t.Fatalf("spans %+v", got)
+	}
+	if kept, _ := kernel.ActiveSpanOf(kernel.LogContext(ctx)); kept.SpanID() != r.Spans()[0].SpanID {
+		t.Errorf("the panic is logged in %+v", kept)
 	}
 }
 
@@ -132,13 +141,16 @@ func TestAFailedSealFailsItsSpan(t *testing.T) {
 		do   func(ctx context.Context) (int, error)
 		want string
 	}{
-		"unverified head": {func(context.Context) (int, error) { return 0, ErrHeadUnverified }, kernel.ErrorLabel(ErrHeadUnverified)},
+		"unverified head": {func(context.Context) (int, error) { return 0, ErrHeadUnverified }, "head_unverified"},
+		"key not held":    {func(context.Context) (int, error) { return 0, ErrHeadKeyNotHeld }, "head_key_not_held"},
+		"store":           {func(context.Context) (int, error) { return 0, errStore }, kernel.ErrorLabel(errStore)},
 		"panic":           {func(context.Context) (int, error) { panic("private-text") }, "panic"},
 		"stopped":         {nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			ctx, _ = kernel.WithJobRun(ctx)
 			f, r := &fakeLog{}, tracetest.New()
 			f.add(1)
 			d := depsOver(f, true, "fp")
@@ -158,6 +170,9 @@ func TestAFailedSealFailsItsSpan(t *testing.T) {
 			}()
 			if got := r.Spans(); len(got) != 1 || got[0].ErrorType != c.want || got[0].SpanID != inside.SpanID() {
 				t.Fatalf("spans %+v, want error.type %q; sealed in %+v", got, c.want, inside)
+			}
+			if kept, _ := kernel.ActiveSpanOf(kernel.LogContext(ctx)); (kept == inside) != (c.want != "") {
+				t.Errorf("the failure is logged in %+v, the span was %+v", kept, inside)
 			}
 		})
 	}

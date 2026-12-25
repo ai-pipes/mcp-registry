@@ -5,6 +5,7 @@
 package eeapp
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -57,12 +58,24 @@ func TestEveryEnterpriseCaseIsTraceable(t *testing.T) {
 		err := s.db.QueryRow(t.Context(), `select count(*) from platform.audit_log a where not exists (select from ee_auditexport.chain c where c.audit_id = a.id)`).Scan(&unsealed)
 		return err == nil && unsealed == 0
 	}, func() string { return "records left unsealed" })
+	// Two failures that are logged by those who ran the work, after its root span has ended: a batch
+	// that was sent and cannot be marked as sent, and a chain whose head does not verify.
+	batchFailed := `"job":"audit-export-webhook"` // only the scheduler's record of a failed run names a job
+	s.exec(`create function test_refuse() returns trigger language plpgsql as $$ begin raise exception 'store-internal-detail'; end $$`)
+	s.exec(`create trigger test_refuse before update on ee_auditexport.sinks for each row execute function test_refuse()`)
+	insertAudit(t, s.db, "test.not_advanced")
+	waitFor(t, 60*time.Second, func() bool { return strings.Contains(s.logs.String(), batchFailed) }, func() string { return "no failed batch" })
+	s.exec(`drop trigger test_refuse on ee_auditexport.sinks`)
+	s.exec(`update ee_auditexport.state set head_mac = '\x00'`)
+	insertAudit(t, s.db, "test.unverified_head")
+	waitFor(t, 60*time.Second, func() bool { return strings.Contains(s.logs.String(), msgAuditHeadUnverified) }, func() string { return "no refused sealing" })
 	stop()
 
 	spans := collector.Spans()
 	spans.Connected(t)
-	// The process's own records are the core test's business; here each of a request or of the export counts.
-	spans.CheckLog(t, linesOf(s.logs.String(), `"msg":"request"`, `"msg":"audit export: webhook`), func(r map[string]any) bool { return r["path"] == "/healthz" })
+	spans.CheckLog(t, s.logs.String(), outsideSpans)
+	s.failedIn(spans, batchFailed, "audit_export.batch", "pgconn.PgError: P0001")
+	s.failedIn(spans, `"msg":"`+msgAuditHeadUnverified+`"`, "audit_export.seal", "head_unverified")
 
 	for _, c := range []struct{ id, name, inside string }{
 		{created, "POST /scim/v2/Users", "INSERT identity.users"},
@@ -96,7 +109,8 @@ func TestEveryEnterpriseCaseIsTraceable(t *testing.T) {
 	slices.SortFunc(batches, func(a, b tracingtest.Span) int { return a.Start.Compare(b.Start) })
 	for i, b := range batches {
 		spans.Expect(t, b, "HTTP POST [audit_webhook]")
-		if b.Failed != (i == 0) {
+		refused, unmarked := i == 0, b.Attrs["error.type"] == "pgconn.PgError: P0001"
+		if b.Failed != (refused || unmarked) {
 			t.Errorf("batch %d: failed %v %v", i, b.Failed, b.Attrs)
 		}
 	}
@@ -105,19 +119,52 @@ func TestEveryEnterpriseCaseIsTraceable(t *testing.T) {
 		"subject": "SUB-MARKER", "user name": "user-marker@example.test", "display name": "NAME-MARKER", "email": "email-marker@example.test",
 		"person id": userID, "SCIM token": token, "unknown token": "unknown-marker", "chain key": chainKey, "licence": env["LICENSE_KEY"],
 		"webhook path": "hook-path-marker", "webhook query": "hook-query-marker", "webhook secret": testWebhookSecret,
-		"webhook authorization": testWebhookAuthorization, "receiver's error text": "receiver-internal-detail",
+		"webhook authorization": testWebhookAuthorization, "receiver's error text": "receiver-internal-detail", "database's error text": "store-internal-detail",
 	}); len(leaks) != 0 {
 		t.Errorf("the export carries: %s", strings.Join(leaks, ", "))
 	}
 }
 
-// linesOf are the lines of a log that contain one of the texts.
-func linesOf(log string, texts ...string) string {
-	var out []string
-	for _, line := range strings.Split(log, "\n") {
-		if slices.ContainsFunc(texts, func(x string) bool { return strings.Contains(line, x) }) {
-			out = append(out, line)
+// outsideSpans says that a record is one of the process itself or of a probe, and so of no span.
+func outsideSpans(r map[string]any) bool {
+	switch r["msg"] {
+	case "starting", "tracing enabled", "migrations applied", "listening", "shutting down", "stopped", "licence valid",
+		"secrets key check created: SECRETS_KEY is now verified at every start",
+		"first start: open this one-time link within 15 minutes to sign in as admin",
+		"search: local embedder unavailable, search is text-only until it loads",
+		"leader: lease acquired", "leader: lease released":
+		return true
+	}
+	return r["msg"] == "request" && r["path"] == "/healthz"
+}
+
+func (s *eeStack) exec(sql string) {
+	s.t.Helper()
+	if _, err := s.db.Exec(s.t.Context(), sql); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// failedIn checks that every record with that text names a span of that name which failed with
+// errorType; there must be one at least.
+func (s *eeStack) failedIn(spans tracingtest.Spans, text, span, errorType string) {
+	s.t.Helper()
+	found := 0
+	for _, line := range strings.Split(s.logs.String(), "\n") {
+		if !strings.Contains(line, text) {
+			continue
+		}
+		found++
+		var r struct{ TraceID, SpanID string }
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			s.t.Fatal(err)
+		}
+		if in := spans.Trace(r.TraceID).Where(func(x tracingtest.Span) bool { return x.SpanID == r.SpanID }); len(in) != 1 ||
+			in[0].Name != span || !in[0].Failed || in[0].Attrs["error.type"] != errorType {
+			s.t.Errorf("the record %s names %+v, want a failed %s (%s)", text, in, span, errorType)
 		}
 	}
-	return strings.Join(out, "\n")
+	if found == 0 {
+		s.t.Errorf("no record %s", text)
+	}
 }
