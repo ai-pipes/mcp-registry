@@ -39,6 +39,7 @@ What the chart sets up:
 - **Probes:** a `startupProbe` on `/livez` that allows 180 s (the port opens only after the migrations and the model load), then a `livenessProbe` on `/livez` and a `readinessProbe` on `/readyz` (see [Probes](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#probes)). Before the server gets `SIGTERM` the pod waits 5 s (`preStop`), so the Service has taken it out of its endpoints when the server closes its port; `terminationGracePeriodSeconds` is 20.
 - **Hardening:** uid and gid 1000, `runAsNonRoot`, seccomp `RuntimeDefault`, read-only root filesystem, no privilege escalation, every capability dropped, no service account token mounted.
 - **Metrics** (`metrics.enabled`): `METRICS_PORT=9464` on the Service's port `metrics`, never routed by the Ingress; `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. The chart refuses metrics on a `NodePort` or `LoadBalancer` Service, since `/metrics` has no authentication.
+- **Tracing**: no value of its own; the `OTEL_*` variables go in `env` ([below](#tracing)).
 
 Check the chart's signature before installing (keyless cosign, as for [the image](https://github.com/ai-pipes/mcp-registry/blob/main/UPGRADING.md#verifying-the-image)):
 
@@ -73,6 +74,28 @@ The chart's version is the gateway's, and the image tag defaults to it.
 | `audit-chain-key`, `audit-chain-key-previous`, `audit-webhook-secret`, `audit-webhook-authorization`, `audit-syslog-ca` | the enterprise image's audit export secrets and the syslog receiver's CA bundle; each read only with its `auditExport.*` switch |
 
 It is mounted read-only at `/run/secrets/mcp-registry` (mode 0440, group 1000) and read through `SECRETS_KEY_FILE`, `SECRETS_KEY_OLD_FILE`, `PGPASSWORD_FILE`, `OIDC_CLIENT_SECRET_FILE`, `LICENSE_KEY_FILE` and the `AUDIT_*_FILE` variables. No secret is put into the environment.
+
+## Tracing
+
+The gateway sends OpenTelemetry traces to a Collector over HTTP, port 4318 ([OPERATIONS.md](https://github.com/ai-pipes/mcp-registry/blob/main/OPERATIONS.md#tracing)). Its variables go in `env`; with the chart's NetworkPolicy the port has to be let out as well, since only DNS, 443 and the database are:
+
+```yaml
+env:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability.svc:4318
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
+networkPolicy:
+  enabled: true
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 4318
+          protocol: TCP
+```
+
+**A receiver that needs a credential.** The chart cannot yet take the export headers from `existingSecret`: it mounts only the keys above, so `OTEL_EXPORTER_OTLP_HEADERS_FILE` has no file to point at. `OTEL_EXPORTER_OTLP_HEADERS` in `env` works, but puts the credential in plain text into the Deployment and the release's values. Prefer a Collector in the cluster that needs none and adds the credential on its way out.
 
 ## Values
 

@@ -25,7 +25,7 @@
 #   docker compose --env-file my.env -f quickstart.compose.yml up -d
 # Settings: MCP_REGISTRY_IMAGE, PORT, BIND_ADDRESS, PUBLIC_URL, SECRETS_KEY_OLD (key rotation, see
 # OPERATIONS.md) and the variables listed under the app's `environment:` (OIDC login, proxy, cookie,
-# limits, search, logging; see .env.example). An empty value counts as unset. SECRETS_KEY,
+# limits, search, logging, tracing; see .env.example). An empty value counts as unset. SECRETS_KEY,
 # DATABASE_URL and PGPASSWORD are owned by this file.
 name: mcp-registry
 
@@ -184,6 +184,23 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-}
       # Not published by this file: Prometheus scrapes it inside a network of its own (OPERATIONS.md, "Metrics").
       METRICS_PORT: ${METRICS_PORT:-}
+      # Trace export to your OpenTelemetry Collector, off without an endpoint (OPERATIONS.md, "Tracing").
+      # The _FILE forms name files inside the container. These are the standard names: if your shell
+      # exports them for another program, they apply here too.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      OTEL_EXPORTER_OTLP_HEADERS_FILE: ${OTEL_EXPORTER_OTLP_HEADERS_FILE:-}
+      OTEL_EXPORTER_OTLP_TRACES_HEADERS: ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-}
+      OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE: ${OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE:-}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-}
+      OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: ${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-}
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
+      OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
+      OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-}
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-}
     volumes:
       - secrets:/secrets:ro
     ports:

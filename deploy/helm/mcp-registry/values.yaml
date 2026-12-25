@@ -100,7 +100,8 @@ auditExport:
 
 # Other settings of the gateway, by their environment variable names (CONFIGURATION.md),
 # e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart
-# sets itself and the secrets are refused here (values.schema.json).
+# sets itself and the secrets are refused here (values.schema.json). A credential in
+# OTEL_EXPORTER_OTLP_HEADERS would be plain text in the Deployment (README.md, "Tracing").
 env: {}
 
 service:
@@ -159,5 +160,6 @@ networkPolicy:
   ingress: []
   # Who may reach the metrics port: the same.
   metricsIngress: []
-  # More egress rules: MCP servers, a sign-in or audit receiver on another port.
+  # More egress rules: MCP servers, a sign-in or audit receiver on another port, an OpenTelemetry
+  # Collector (4318).
   egress: []

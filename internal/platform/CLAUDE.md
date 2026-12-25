@@ -65,5 +65,6 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 ## Other packages
 
 - `metrics`: names, labels and `limiter` values are stable surface. No label carries a person, token, argument, tool name or a server name an agent made up. The registry exists only with `METRICS_PORT`; `/metrics` has no authentication.
+- `tracing`: a child span needs an active one, so polling, probes and the lease stay silent without a list of exceptions; only a unit of work opens a root. No global OpenTelemetry provider is set, or libraries such as the MCP SDK would add spans that nobody has checked for private values. Why the exporter is our own: the package comment.
 - `netguard` (`UPSTREAM_DENY_PRIVATE`) checks the address each connection is really opened to, so DNS rebinding is caught; IPv6 forms that embed an IPv4 address are denied outright. It covers the upstream client and the connections' OAuth client, not the OIDC provider or the embedder. The compat suite cannot judge it (the fakes are on a private network): Go tests only.
 - No outbound client of the server uses proxy variables; those that carry a credential to an upstream or an OAuth or OIDC provider do not follow redirects.
