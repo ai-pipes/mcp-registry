@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -30,6 +31,8 @@ import (
 const (
 	// maxSections is the most sections the registry takes for one resource.
 	maxSections = 256
+	// sectionsBodyMax is the largest body the registry takes.
+	sectionsBodyMax = 64 << 10
 	// assertionLifetime is exp - iat of a client assertion; the registry takes at most 300 s.
 	assertionLifetime = time.Minute
 	// resourceAnswerMax bounds an answer of the registry.
@@ -46,11 +49,39 @@ type ResourceClientConfig struct {
 	// ResourceID is the resource's UUID (the client id); ResourceName the name a call token's
 	// scope uses for it.
 	ResourceID, ResourceName string
-	Key                      crypto.Signer // Ed25519 or ECDSA P-256
-	Logger                   *slog.Logger  // nil: discard
+	Key                      ResourceKey
+	Logger                   *slog.Logger // nil: discard
 	// HTTPClient is optional (tests), used as CallTokenConfig.HTTPClient is.
 	HTTPClient *http.Client
 	Clock      kernel.Clock // nil: the system clock
+}
+
+// ResourceKey holds the resource's private key so that it cannot be printed: an Ed25519 key is a
+// []byte, which fmt would write out. It prints as kernel.SecretRedacted, and like kernel.Secret
+// holds the value two unexported pointers deep, for the holders whose methods fmt does not call.
+type ResourceKey struct{ box *resourceKeyBox }
+
+type resourceKeyBox struct{ p *crypto.Signer }
+
+// NewResourceKey wraps an Ed25519 or ECDSA P-256 private key.
+func NewResourceKey(key crypto.Signer) ResourceKey {
+	return ResourceKey{box: &resourceKeyBox{p: &key}}
+}
+
+func (k ResourceKey) signer() crypto.Signer { return *k.box.p }
+
+// Format implements fmt.Formatter for every verb.
+func (k ResourceKey) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, kernel.SecretRedacted) }
+
+// String implements fmt.Stringer.
+func (k ResourceKey) String() string { return kernel.SecretRedacted }
+
+// LogValue implements slog.LogValuer.
+func (k ResourceKey) LogValue() slog.Value { return slog.StringValue(kernel.SecretRedacted) }
+
+// MarshalJSON implements json.Marshaler.
+func (k ResourceKey) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + kernel.SecretRedacted + `"`), nil
 }
 
 // ResourceClient publishes the resource's sections to the agents registry. It authenticates with
@@ -90,7 +121,7 @@ type sectionDocument struct {
 }
 
 // PublishSections implements app.SectionPublisher: the whole list, ordered by name and cut to
-// maxSections. The error names only a neutral reason, which is also logged.
+// maxSections and to a body of sectionsBodyMax. The error names only a neutral reason, which is also logged.
 func (c *ResourceClient) PublishSections(ctx context.Context, sections []app.Section) error {
 	sorted := slices.Clone(sections)
 	slices.SortStableFunc(sorted, func(a, b app.Section) int { return cmp.Compare(a.Name, b.Name) })
@@ -99,7 +130,20 @@ func (c *ResourceClient) PublishSections(ctx context.Context, sections []app.Sec
 		sorted = sorted[:maxSections]
 	}
 	doc := sectionsDocument{Sections: make([]sectionDocument, 0, len(sorted))}
+	size := len(`{"sections":[]}`)
 	for _, s := range sorted {
+		b, err := json.Marshal(sectionDocument(s))
+		if err != nil {
+			return errors.New("ecosystem sections not published: encoding_failed")
+		}
+		if len(doc.Sections) > 0 {
+			size++ // the comma
+		}
+		if size += len(b); size > sectionsBodyMax {
+			c.log.WarnContext(ctx, "ecosystem sections over the limit", slog.Int("count", len(sorted)),
+				slog.Int("sent", len(doc.Sections)), slog.Int("limit_bytes", sectionsBodyMax))
+			break
+		}
 		doc.Sections = append(doc.Sections, sectionDocument(s))
 	}
 	name, reason := c.publish(ctx, doc)
@@ -109,8 +153,9 @@ func (c *ResourceClient) PublishSections(ctx context.Context, sections []app.Sec
 	}
 	c.log.InfoContext(ctx, "ecosystem sections published", slog.Int("count", len(doc.Sections)))
 	if name != c.cfg.ResourceName {
+		// The registry's own name is its text, so only a fixed label is logged.
 		c.log.WarnContext(ctx, "ecosystem resource name differs",
-			slog.String("configured", c.cfg.ResourceName), slog.String("registry", name))
+			slog.String("configured", c.cfg.ResourceName), slog.String("registry", "another_name"))
 	}
 	return nil
 }
@@ -192,12 +237,12 @@ func (c *ResourceClient) send(ctx context.Context, method, path, contentType str
 
 // assertion is a new one-time client assertion, a compact JWS signed with the resource's key.
 func (c *ResourceClient) assertion() (string, error) {
-	_, kid, err := PublicJWK(c.cfg.Key)
+	_, kid, err := PublicJWK(c.cfg.Key.signer())
 	if err != nil {
 		return "", err
 	}
 	alg := "EdDSA"
-	if _, ok := c.cfg.Key.Public().(*ecdsa.PublicKey); ok {
+	if _, ok := c.cfg.Key.signer().Public().(*ecdsa.PublicKey); ok {
 		alg = "ES256"
 	}
 	header, err := json.Marshal(map[string]string{"alg": alg, "kid": kid})
@@ -213,7 +258,7 @@ func (c *ResourceClient) assertion() (string, error) {
 		return "", err
 	}
 	signed := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(claims)
-	signature, err := sign(c.cfg.Key, []byte(signed))
+	signature, err := sign(c.cfg.Key.signer(), []byte(signed))
 	if err != nil {
 		return "", err
 	}

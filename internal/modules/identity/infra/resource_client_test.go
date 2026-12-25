@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel/secrettest"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
 )
@@ -96,7 +97,7 @@ func (l *rcLog) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.S
 func rcClient(t *testing.T, reg *rcRegistry, key crypto.Signer, log *rcLog) *infra.ResourceClient {
 	t.Helper()
 	return infra.NewResourceClient(infra.ResourceClientConfig{
-		Issuer: rcIssuer, RegistryURL: reg.URL, ResourceID: rcResource, ResourceName: "mcp", Key: key,
+		Issuer: rcIssuer, RegistryURL: reg.URL, ResourceID: rcResource, ResourceName: "mcp", Key: infra.NewResourceKey(key),
 		Logger: slog.New(slog.NewTextHandler(log, nil)), Clock: &ctClock{t: ctStart},
 	})
 }
@@ -289,7 +290,7 @@ func TestResourceClientTimesOut(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	log := &rcLog{}
 	c := infra.NewResourceClient(infra.ResourceClientConfig{
-		Issuer: rcIssuer, RegistryURL: srv.URL, ResourceID: rcResource, ResourceName: "mcp", Key: rcEdKey(t),
+		Issuer: rcIssuer, RegistryURL: srv.URL, ResourceID: rcResource, ResourceName: "mcp", Key: infra.NewResourceKey(rcEdKey(t)),
 		Logger: slog.New(slog.NewTextHandler(log, nil)), HTTPClient: &http.Client{Timeout: 50 * time.Millisecond},
 	})
 	if err := c.PublishSections(context.Background(), gitSection); err == nil || !strings.Contains(log.String(), "reason=unreachable") {
@@ -322,13 +323,57 @@ func TestResourceClientCutsAt256(t *testing.T) {
 	}
 }
 
+// The registry takes a body of at most 64 KiB, which long titles reach before the 256 sections.
+func TestResourceClientCutsTheBodyAt64KiB(t *testing.T) {
+	const limit = 64 << 10
+	reg, log := newRCRegistry(t), &rcLog{}
+	var sections []app.Section
+	for i := range 100 {
+		sections = append(sections, app.Section{Name: fmt.Sprintf("s%03d", i), Title: strings.Repeat("Ж", 500)})
+	}
+	if err := rcClient(t, reg, rcEdKey(t), log).PublishSections(context.Background(), sections); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Sections []struct{ Name, Title string }
+	}
+	if err := json.Unmarshal([]byte(reg.documents[0]), &doc); err != nil {
+		t.Fatal(err)
+	}
+	n := len(doc.Sections)
+	if n == 0 || n >= len(sections) || doc.Sections[0].Name != "s000" || doc.Sections[n-1].Name != fmt.Sprintf("s%03d", n-1) {
+		t.Fatalf("%d sections sent", n)
+	}
+	one, err := json.Marshal(map[string]string{"name": "s000", "title": sections[0].Title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := len(reg.documents[0]); size > limit || size+len(",")+len(one) <= limit {
+		t.Fatalf("body of %d bytes with %d sections", size, n)
+	}
+	want := fmt.Sprintf(`level=WARN msg="ecosystem sections over the limit" count=100 sent=%d limit_bytes=65536`, n)
+	if !strings.Contains(log.String(), want) || !strings.Contains(log.String(), fmt.Sprintf(`msg="ecosystem sections published" count=%d`, n)) {
+		t.Fatalf("log: %s", log.String())
+	}
+}
+
+// Neither the configuration nor the client prints the resource's private key, however it is held.
+func TestResourceClientNeverPrintsItsKey(t *testing.T) {
+	key := rcEdKey(t)
+	forbidden := secrettest.Forbidden(t, key.Seed(), []byte(key))
+	cfg := infra.ResourceClientConfig{Issuer: rcIssuer, ResourceID: rcResource, ResourceName: "mcp", Key: infra.NewResourceKey(key)}
+	secrettest.AssertUnprintable(t, "ResourceClientConfig", cfg, forbidden)
+	secrettest.AssertUnprintable(t, "ResourceClient", infra.NewResourceClient(cfg), forbidden)
+}
+
 func TestResourceClientWarnsOnAnotherName(t *testing.T) {
 	reg, log := newRCRegistry(t), &rcLog{}
 	reg.publishBody = `{"name":"tools"}`
 	if err := rcClient(t, reg, rcEdKey(t), log).PublishSections(context.Background(), gitSection); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), `level=WARN msg="ecosystem resource name differs" configured=mcp registry=tools`) {
+	if !strings.Contains(log.String(), `level=WARN msg="ecosystem resource name differs" configured=mcp registry=another_name`) ||
+		strings.Contains(log.String(), "tools") {
 		t.Fatalf("log: %s", log.String())
 	}
 }
