@@ -142,7 +142,8 @@ func (w catalogWiring) jobs() []scheduler.Job {
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every
 // SYNC_INTERVAL_HOURS (after the run ends). A failure is logged here and does not stop the
 // schedule; one caused by the shutdown is left to the scheduler, which does not log it (and a
-// run in flight is cancelled through ctx, with its upstream calls).
+// run in flight is cancelled through ctx, with its upstream calls). A server that failed does not
+// fail the run: its catalog.sync span and the record's list name it.
 func (w catalogWiring) syncAll(ctx context.Context) error {
 	outcomes, err := w.service.SyncAllServers(ctx)
 	if err != nil {
@@ -150,6 +151,7 @@ func (w catalogWiring) syncAll(ctx context.Context) error {
 			return err
 		}
 		w.rt.Logger.ErrorContext(ctx, msgCatalogSyncFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
 	failed := []failedSync{}

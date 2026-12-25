@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
@@ -212,6 +213,7 @@ func (w identityWiring) pruneSessions(ctx context.Context) error {
 			return err
 		}
 		w.rt.Logger.ErrorContext(ctx, msgSessionRetentionFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
 	w.rt.Logger.InfoContext(ctx, msgSessionRetentionDone, "sessions", n)
@@ -228,6 +230,7 @@ func (w identityWiring) pruneRateLimits(ctx context.Context) error {
 			return err
 		}
 		w.rt.Logger.ErrorContext(ctx, msgRateLimitFail, logging.ErrAttr(err))
+		kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 		return nil
 	}
 	if n > 0 {

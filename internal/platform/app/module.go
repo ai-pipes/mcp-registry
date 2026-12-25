@@ -314,8 +314,9 @@ func platformJobs(rt Runtime) []scheduler.Job {
 	return jobs
 }
 
-// pruneJob logs the number of deleted rows, or the failure without its text; a failure does not
-// stop the schedule (one caused by the shutdown is left to the scheduler, which does not log it).
+// pruneJob logs the number of deleted rows, or the failure without its text; a failure fails the
+// run's span but does not stop the schedule (one caused by the shutdown is left to the scheduler,
+// which does not log it).
 func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.Time) (int64, error)) func(context.Context) error {
 	return func(ctx context.Context) error {
 		n, err := prune(ctx, rt.Clock.Now())
@@ -324,6 +325,7 @@ func pruneJob(rt Runtime, what string, prune func(ctx context.Context, now time.
 				return err
 			}
 			rt.Logger.ErrorContext(ctx, what+": run failed", logging.ErrAttr(err))
+			kernel.FailJobRun(ctx, kernel.ErrorLabel(err))
 			return nil
 		}
 		rt.Logger.InfoContext(ctx, what+": done", "deleted", n)
