@@ -263,7 +263,7 @@ In a folder that requires review, `import` and `update` submit the version for r
 - UI login through any OIDC provider that can put the person's groups or roles into a claim of the ID token or UserInfo, or, with no provider, through one-time sign-in links; no passwords stored.
 - Personal API tokens (`sk_...`) for `/mcp`; the UI shows a ready-to-paste `claude mcp add` command.
 - MCP clients can also sign in without a token: the gateway is the OAuth 2.1 authorization server of its own `/mcp` (dynamic client registration, PKCE, a consent page, rotating refresh tokens).
-- Agents registered in an agents registry can call `/mcp` with its short-lived call tokens instead of an `sk_` token ([CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens)).
+- Agents registered in an agents registry can call `/mcp` with its short-lived call tokens instead of an `sk_` token, and use the servers you open to them ([CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens)).
 - Server catalog: add upstream MCP servers, restrict them to groups and people, narrow or hide individual tools (one or many at once), set per-call timeouts and per-person daily limits.
 - Per-user credentials: OAuth 2.0 (Authorization Code + PKCE, automatic refresh) or personal access tokens; or one shared secret per server.
 - Secrets encrypted at rest with AES-256-GCM; key rotation without downtime.

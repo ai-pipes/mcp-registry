@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	// callTokenMaxLen bounds what is parsed. It matches the server's limit on request headers,
-	// which refuses a longer token anyway. The contract's worst case (256 sections and 100 long
-	// groups) does not fit: an agent asks for the sections it needs.
+	// callTokenMaxLen bounds what is parsed. It is about the server's limit on request headers.
+	// The contract's worst case (256 sections and 100 long groups) does not fit: an agent asks for
+	// the sections it needs.
 	callTokenMaxLen = 16 << 10
 	// jwksBodyMax bounds the key set document.
 	jwksBodyMax = 1 << 20

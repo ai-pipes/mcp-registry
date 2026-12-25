@@ -60,51 +60,55 @@ docker compose exec app mcp-registry create-service-account --name "CI Bot" --gr
 docker compose exec app mcp-registry create-token svc-ci-bot --name ci
 ```
 
-The sub is `svc-` plus the name in lower case with every other character turned into `-` (at most 50 characters after `svc-`), so a script can predict it; renaming the bot later keeps the old sub. A second account of the same name is refused (`service_account_exists`). A service account is a member with exactly the groups you give (`--group` may repeat; no login group is added), so it sees the servers open to all and those open to its groups. It never signs in: `login-link` refuses it, an OIDC sign-in with its sub is refused, and `create-user` does not take its sub over. Because it never signs in, `OIDC_MAX_LOGIN_AGE_DAYS` and the suspension after a refused sign-in do not apply to its tokens; they still expire (`API_TOKEN_MAX_DAYS`), and disabling it on the Users page revokes them.
+The sub is `svc-` plus the name in lower case with every other character turned into `-` (at most 50 characters after `svc-`), so a script can predict it; renaming the bot later keeps the old sub. A second account of the same name is refused (`service_account_exists`). A service account is a member with exactly the groups you give (`--group` may repeat; no login group is added), so it sees the servers open to all and those open to its groups. It never signs in: `login-link` refuses it, an OIDC sign-in with its sub is refused, and `create-user` does not take its sub over. Because it never signs in, `OIDC_MAX_LOGIN_AGE_DAYS` and the suspension after a refused sign-in do not apply to its tokens; they still expire (`API_TOKEN_MAX_DAYS`), and disabling it on the Users page revokes them. Group names starting with `local:` or `ar:` are reserved: `create-service-account` drops them and the web API refuses them.
 
 An administrator can do the same in the web UI: the Users page lists service accounts below the people and has a "New service account" button (a name of 1 to 100 characters, groups separated by commas). The account's page edits its groups, creates a token (shown once, like on the Tokens page), lists and revokes its tokens, and disables it. An account created there records the administrator as its owner, for information only: disabling that administrator leaves the account working.
 
 ### Agents from an agents registry
 
-An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens).
+An agent registered in an agents registry can call `/mcp` with a short-lived call token of that registry instead of an `sk_` token. The gateway is a **resource** of the registry, each server opened to agents is a **section** of it, and the registry's administrators decide which agents get which sections. The variables, the rules a token has to meet and how the gateway keeps the registry's keys are in [CONFIGURATION.md](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens). The registry's token service must be on (`TOKEN_SIGNING_KEY_FILE`).
 
-1. **In the agents registry, make this gateway an audience for tokens.** Its token service must be on (`TOKEN_SIGNING_KEY_FILE`). Today the only way is to register mcp-registry as an agent. That takes a key pair, a signed registration assertion and a hosted Agent Card with a skill such as `mcp`; mcp-registry has no tooling for this, see the section "Connecting an agent with a key pair" of the agents registry's README. Give the agent allowed hosts that cover both the host of its `url`, which serves the Agent Card, and the host of every interface URL in the card: registration is refused otherwise. Create the agent, register it and approve it. Then put it into an access group as the supplier of that skill, with the calling agents as consumers, and declare the skill in the dependency manifest in each calling agent's Agent Card. The id of this agent gives the audience, `urn:uuid:<id>`. A native audience for external resources is a planned follow-up of the agents registry.
-2. **Configure the gateway and restart it.** Set `CALL_TOKEN_ISSUER` (the agents registry's `PUBLIC_BASE_URL` without a trailing slash, the registry's `iss` claim) and `CALL_TOKEN_AUDIENCE=urn:uuid:<id>`, and `CALL_TOKEN_JWKS_URL` only if the gateway reaches the registry's keys at another address. The start log then has (at `LOG_LEVEL` `info` or `debug`) the line `call tokens: accepting tokens of <issuer> for audience <audience>`.
-3. **Create a service account for each calling agent**, named after the agent's id in the registry, with the groups it needs:
+1. **Make the resource's key** and give the file to the gateway as `CALL_TOKEN_RESOURCE_KEY_FILE`; it must be readable by the image's uid 1000, and by no one who does not need it (with `quickstart.compose.yml`, the commented lines of the `app` service mount it). Then print its public key, a JWK. The command needs no database and no other setting:
 
    ```sh
-   docker compose exec app mcp-registry create-service-account --name "agent-<agent id>" --group <group>
-   # prints its sub: svc-agent-<agent id>
+   openssl genpkey -algorithm ed25519 -out resource.pem
+   docker compose exec -T app mcp-registry resource-public-key --key-file /dev/stdin < resource.pem
    ```
 
-4. **The agent asks the registry for a token** and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)). It signs a client assertion (`private_key_jwt`), a JWT signed with its private key, `EdDSA` for an Ed25519 key or `ES256` for a P-256 key. `<registry>` is the registry's `PUBLIC_BASE_URL` without a trailing slash:
+2. **Create the resource in the agents registry.** An administrator of the registry sends `POST /api/v1/admin/resources` with `{"name": "mcp", "public_jwk": <the JWK>}`. The answer's `audience` is `urn:uuid:<resource id>`.
+3. **Configure the gateway and restart it:**
+   - `CALL_TOKEN_ISSUER`: the registry's `PUBLIC_BASE_URL` without a trailing slash (its `iss` claim);
+   - `CALL_TOKEN_AUDIENCE=urn:uuid:<resource id>`;
+   - `CALL_TOKEN_RESOURCE_NAME`: the resource's name in the registry, if it is not `mcp`;
+   - `CALL_TOKEN_RESOURCE_KEY_FILE` (step 1);
+   - `CALL_TOKEN_REGISTRY_URL` and `CALL_TOKEN_JWKS_URL`, only if the gateway reaches the registry's API or keys at another address than the issuer.
 
-   ```jsonc
-   // header: kid is the RFC 7638 thumbprint of the agent's public key
-   { "alg": "EdDSA", "kid": "<thumbprint>" }
-   // claims: iat and exp in seconds, at most 300 apart; jti is used once
-   {
-     "iss": "<agent id>",
-     "sub": "<agent id>",
-     "aud": "<registry>/oauth/token",
-     "jti": "<new random value>",
-     "iat": 1767225600,
-     "exp": 1767225660
-   }
-   ```
+   At `LOG_LEVEL` `info` or `debug` the start log then has `call tokens: accepting tokens of <issuer> for audience <audience>` and `call tokens: publishing sections to <issuer> as resource <resource id>`.
 
-   The request is a `POST` to `<registry>/oauth/token` with an `application/x-www-form-urlencoded` body; `<gateway agent id>` is the agent of step 1, so `resource` equals `CALL_TOKEN_AUDIENCE`:
+4. **Open servers to agents.** On a server's page tick **Open to the agents ecosystem** (`openToEcosystem`; off by default, audited as `server.ecosystem`). The server becomes a section named by its slug. A server with personal credentials (a token or OAuth per person) cannot be opened. In the agents registry an administrator then approves each new section and gives the resource's sections to access groups; an agent declares the sections it needs in its Agent Card.
+5. **The agent asks the registry for a token** and calls `/mcp` with `Authorization: Bearer <token>` ([MCP.md](MCP.md#agents-from-an-agents-registry)). It is a `POST` to `<registry>/oauth/token` (`<registry>` is the registry's `PUBLIC_BASE_URL`) with an `application/x-www-form-urlencoded` body:
 
    ```text
    grant_type=client_credentials
    client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
    client_assertion=<jwt>
-   resource=urn:uuid:<gateway agent id>
+   resource=urn:uuid:<resource id>
+   scope=mcp:git mcp:jira
    ```
 
-   The agent id is in lower case. The agents registry's SDKs build both.
+   The assertion is a JWT signed with the agent's own key, or the ServiceAccount token of an agent from a trusted Kubernetes cluster; the registry's documentation and SDKs describe both. `scope` is optional: without it the agent gets every section it is granted. The first valid token creates the service account `svc-agent-<agent id>` here; on the Users page it is marked **Managed by the agents registry**. There is nothing to create by hand, and an account you made under that name earlier is taken over with its groups and tokens.
 
-**A registry behind a private CA.** The gateway fetches the registry's keys over `https` and trusts only the image's CA store, so add a private CA with `SSL_CERT_FILE` (the outbound TLS paragraph under [Probes](#probes)). `quickstart.compose.yml` does not pass that variable: add an override file that mounts the CA and sets it, for example `ca.compose.yml`, and start with `docker compose -f quickstart.compose.yml -f ca.compose.yml up -d`:
+**What an agent may use.** A server opens to an agent only when the token's `scope` names its slug (`mcp:<slug>`) **and** the server is open to the agents ecosystem **and** it is active. The server's access does not apply to agents, "open to all" included, and an agent is never an administrator, whatever role its account has. [Access rules of single tools](CONFIGURATION.md#adding-upstream-servers) apply on top: a rule admits the agent through a group (its account's own and local groups, or `ar:<name>` from the token) or by naming its account. Skills and subagents are not sections: the agent sees them by the rules of their folders, like any member. An `sk_` token created for a managed account works by the ordinary rules of that account (servers by their access, no `ar:` groups), not by these.
+
+**Stopping an agent.**
+
+- Disabling its service account on the Users page stops it at once. Nothing the registry says enables it again.
+- Clearing **Open to the agents ecosystem** closes the server to every agent at once.
+- Suspending the agent or withdrawing its access in the registry does not reach tokens already issued: it takes effect when they expire (60 seconds by default, the registry's `TOKEN_TTL`).
+
+**Publishing the sections.** One replica publishes the whole list of open servers (disabled ones included) after a server is opened, closed or renamed, at start and every 10 minutes. The publications are not serialised, so a newly opened server may be missing from the registry until the next successful one (at most 10 minutes); the gateway enforces access at once either way. A success logs `ecosystem sections published`, a failure `ecosystem sections not published` with a `reason` label, and the next run tries again. The registry takes at most 256 sections: beyond that the first 256 by name are sent (`ecosystem sections over the limit`).
+
+**A registry behind a private CA.** The gateway reaches the registry over `https` and trusts only the image's CA store, so add a private CA with `SSL_CERT_FILE` (the outbound TLS paragraph under [Probes](#probes)). `quickstart.compose.yml` does not pass that variable: add an override file that mounts the CA and sets it, for example `ca.compose.yml`, and start with `docker compose -f quickstart.compose.yml -f ca.compose.yml up -d`:
 
 ```yaml
 services:
@@ -115,14 +119,15 @@ services:
       - ./ca.pem:/etc/mcp-registry/ca.pem:ro
 ```
 
-**Revoking.** Disabling the service account on the Users page stops the agent at once. A change in the agents registry (the agent's key, its access) does not reach tokens already issued: they work until they expire, up to the registry's `TOKEN_TTL`.
+**Limits.** A call token may be at most 16 KiB, the server's limit on request headers (all headers together have a little more room). A token with all 256 sections and 100 long group names does not fit: an agent asks for the sections it needs with `scope`. An agent without a key pair is identified by its token's `jti`, so an input request answered after the token has expired (60 seconds by default) is refused: the agent repeats the call.
 
-**Tracing a call.** A call made with a call token has no `token_id` in the call log. Its row names the service account and, in the database (`gateway.calls.request_id`; the Calls API does not return it), the request. The access log record with that `reqId` has in `tokenId` the thumbprint of the agent's key, which the agents registry's issuance log records too. Without database access, find the access log record by the account's `userId` and the time of the call.
+**Tracing a call.** A call made with a call token has no `token_id` in the call log. Its row names the service account and, in the database (`gateway.calls.request_id`; the Calls API does not return it), the request. The access log record with that `reqId` has in `tokenId` the thumbprint of the agent's key, or the token's `jti` for an agent without one (from a cluster); the registry's issuance log records them. It also has the `traceId` of a [trace context](MCP.md#protocol-versions-towards-upstream-servers) the agent sent. Without database access, find the access log record by the account's `userId` and the time of the call.
 
-**Troubleshooting.** First check that the start log has the `call tokens:` line (at `LOG_LEVEL` `info` or `debug`): without it call tokens are off and each is refused.
+**Troubleshooting.** First check that the start log has the `call tokens:` lines (at `LOG_LEVEL` `info` or `debug`): without the first, call tokens are off and each is refused.
 
 - **401 `token expired`** (in `error_description`): the agent needs a new token. A fresh token answered so means the clocks differ.
-- **401 `invalid_token`** without that text: the service account is missing or disabled, the audience or the issuer does not match, a claim is outside the rules (for example a lifetime over 60 minutes, or a `sub` that is not a canonical lower-case UUID), or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
+- **401 `invalid_token`** without that text: the service account is disabled, the audience or the issuer does not match, a claim is outside the rules (for example a lifetime over 60 minutes, or a `sub` that is not a canonical lower-case UUID), or a clock is off. With `LOG_LEVEL=debug` the record `call token refused` names the `reason` for a token that did not verify; it is not written for a refusal over the account or the claims.
+- **The agent signs in but sees no server:** the token's `scope` and the open servers do not meet. Check the server's flag, the section's approval and the access group in the registry, and that the log has no `ecosystem resource name differs`.
 - **429 `rate_limited`**: repeated refusals from one address end here. A token that does not verify (a wrong issuer or audience included) or breaks the claim rules counts against the limit of 30 failed attempts a minute; fix the cause and wait for `Retry-After`.
 - **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. A token naming a key id the gateway does not hold, sent within 10 s of the last fetch, also gets 503, without a `warn` record. Right after the registry changes its key, a retry 10 seconds later is enough.
 
@@ -134,7 +139,7 @@ Without an identity provider, or for a team the provider has no group for, keep 
 docker compose exec app mcp-registry create-user --sub jane --name "Jane" --group local:ops
 ```
 
-`--group` may repeat; it only adds (the person stays in their other local groups), and a repeat changes nothing. Admins manage the groups through the web API: `GET /api/groups` (each group with its members), `POST /api/groups` `{"name": "local:ops"}`, `PUT /api/groups/<id>/members` `{"userIds": [...]}` (the members, replaced whole), `DELETE /api/groups/<id>` and `GET /api/groups/known` (the local groups and the groups people and service accounts have, for picking a server's access). Each change is audited (`group.create`, `group.delete`, `group.members` with the ids added and removed). A local group is the gateway's alone: a `local:` name in the identity provider's group claim is dropped at sign-in, and one among a service account's groups is dropped by `create-service-account` and refused by the web API, so nobody becomes a member outside the gateway. An OIDC sign-in leaves local memberships alone, and disabling a person keeps them (enabling restores the access as it was). With the enterprise edition's [SCIM provisioning](ee/README.md#scim-provisioning-enterprise-edition) serving, a person the identity provider manages gets server access from the provider's groups alone: a local membership stays but grants nothing while the provider manages them (it counts again once they are unlinked or SCIM is off), so the provider is the one source of their access. Service accounts and people the provider does not manage keep their local groups.
+`--group` may repeat; it only adds (the person stays in their other local groups), and a repeat changes nothing. Admins manage the groups through the web API: `GET /api/groups` (each group with its members), `POST /api/groups` `{"name": "local:ops"}`, `PUT /api/groups/<id>/members` `{"userIds": [...]}` (the members, replaced whole), `DELETE /api/groups/<id>` and `GET /api/groups/known` (the local groups and the groups people and service accounts have, for picking a server's access). Each change is audited (`group.create`, `group.delete`, `group.members` with the ids added and removed). A local group is the gateway's alone: a `local:` name in the identity provider's group claim is dropped at sign-in, and one among a service account's groups is dropped by `create-service-account` and refused by the web API, so nobody becomes a member outside the gateway. The prefix `ar:` is reserved the same way for the groups of an [agents registry](#agents-from-an-agents-registry), which only a call token gives: such a name from a claim, from SCIM or among a service account's groups grants nothing, and SCIM and the web API refuse a new one. An OIDC sign-in leaves local memberships alone, and disabling a person keeps them (enabling restores the access as it was). With the enterprise edition's [SCIM provisioning](ee/README.md#scim-provisioning-enterprise-edition) serving, a person the identity provider manages gets server access from the provider's groups alone: a local membership stays but grants nothing while the provider manages them (it counts again once they are unlinked or SCIM is off), so the provider is the one source of their access. Service accounts and people the provider does not manage keep their local groups.
 
 ### Rotating an agent's token
 

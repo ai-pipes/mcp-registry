@@ -4,9 +4,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Upgrade notes
+
+1. **The migrations `0031_identity_ecosystem.sql` and `0032_catalog_ecosystem.sql` end the cheap rollback.** They add the accounts managed by an agents registry and the "open to the agents ecosystem" flag of servers; once this version has started on a database, 3.1.0 refuses it. Take a dump before upgrading and restore it to go back.
+2. **The group prefix `ar:` is now reserved.** A group of that name stored on a service account or coming from the identity provider (claim or SCIM) no longer grants anything: rename such a group, and the server access lists, tool rules and folder policies that name it, before upgrading.
+3. **With several replicas, open servers to agents after every replica runs this version.** A 3.1.0 replica does not accept call tokens.
+
 ### Added
 
-- **Agents from an agents registry can call `/mcp` with their call tokens.** Set `CALL_TOKEN_ISSUER` and `CALL_TOKEN_AUDIENCE` (and, if the keys are at another address, `CALL_TOKEN_JWKS_URL`); an agent then acts as the service account `svc-agent-<id>`, which an administrator creates and gives its groups. Call tokens work only at `/mcp`. Off unless configured; no migration. See CONFIGURATION.md, ["Agents from an agents registry"](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens), and OPERATIONS.md, ["Agents from an agents registry"](OPERATIONS.md#agents-from-an-agents-registry).
+- **Agents from an agents registry can call `/mcp` with its short-lived call tokens** instead of an `sk_` token. Set `CALL_TOKEN_ISSUER` and `CALL_TOKEN_AUDIENCE` (`urn:uuid:<id>` of the gateway's resource in the registry; `CALL_TOKEN_JWKS_URL` if the keys are at another address). Off unless configured. Call tokens work only at `/mcp`. See CONFIGURATION.md, ["Agents from an agents registry"](CONFIGURATION.md#agents-from-an-agents-registry-call-tokens), and OPERATIONS.md, ["Agents from an agents registry"](OPERATIONS.md#agents-from-an-agents-registry).
+- **An agent's first valid token creates its service account** `svc-agent-<id>`, marked "Managed by the agents registry"; an account made by hand under that name is taken over. The token's groups apply as `ar:<name>`. Disabling the account stops the agent at once.
+- **"Open to the agents ecosystem", a setting of a server** (`openToEcosystem`, off by default, audited as `server.ecosystem`; not for a server with personal credentials). An agent uses a server only when it is open and the token's `scope` names it (`<CALL_TOKEN_RESOURCE_NAME>:<slug>`, default `mcp`); the server's access, "open to all" included, does not apply to agents, and an agent is never an administrator. Access rules of tools apply.
+- **The gateway publishes the open servers as its resource's sections** when `CALL_TOKEN_RESOURCE_KEY_FILE` is set (`CALL_TOKEN_REGISTRY_URL` for another address), and `mcp-registry resource-public-key` prints the key's public half.
 - `/mcp` reads the W3C trace context of a classic (2025) request from its `params._meta` (`traceparent` and `tracestate`), as it does for a 2026-07-28 request: before the HTTP headers, which it still reads when `_meta` has no valid `traceparent`.
 
 ## [3.1.0] - 2026-12-24

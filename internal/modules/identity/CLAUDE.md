@@ -8,8 +8,8 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 - **Service account**: a row of the same table with `kind = service`, for bots. It never signs in and acts only through `sk_` tokens and, if named after an agent, call tokens. Its sub is derived from the name on purpose (`svc-ci-bot`).
 - **Login link** (`ll_`): a one-time sign-in code, 15 minutes, for installs without OIDC and as break-glass access with it.
 - **API token** (`sk_`), **OAuth access / refresh token** (`oat_` / `ort_`), **authorization code** (`oac_`). Only SHA-256 is stored.
-- **Call token**: a short-lived EdDSA `at+jwt` of the configured agents registry; accepted at `/mcp` only; its agent acts as the service account `svc-agent-<agent id>`, which an admin creates.
-- **Local group**: a group the gateway keeps itself, always named `local:...`. The prefix is reserved: such names coming from a provider's claim are dropped.
+- **Call token**: a short-lived EdDSA `at+jwt` of the configured agents registry; accepted at `/mcp` only; its agent acts as the service account `svc-agent-<agent id>`, **managed** by the registry from its first token.
+- **Local group**: a group the gateway keeps itself, always named `local:...`. **Ecosystem group**: a group of the agents registry, `ar:...`. Both prefixes are reserved: such names from a provider or the directory give no access.
 - **Principal**: who acts, with effective groups and `Via` (`session`, `token`, `oauth`, `call_token`).
 
 ## Sign-in
@@ -33,19 +33,23 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 
 ## Call tokens
 
-Owner decisions (2026-12-24): no account is provisioned automatically, groups come from the service account and never from the token; until the agents registry has a native audience for external resources (planned there), the gateway is registered in it as an agent to get one.
+Owner decisions (2026-12-24, spec 17.1.7 and 17.1.10):
+
+- The first **valid** token creates the account; a hand-made `svc-agent-<id>` is adopted, not duplicated. A local disable beats anything the registry says.
+- `ar:*` groups come only from the token and only for managed accounts. The stored copy is for display and group pickers; a request takes its groups from the token.
+- A SCIM write is refused only when it introduces an `ar:` name, and the directory path drops such names instead of failing: a legacy one must never block a revocation.
 
 - **What the IP limiter counts**: failures before or at the claim rules (a value that does not verify, an `iss` or `aud` mismatch from a misconfiguration included, claims outside the rules, and any value while call tokens are off). Outage, expiry and account refusals are not counted. They are not the presenter's guesswork, and counting them would lock out a legitimate agent's address. The account refusal is the generic invalid token, so it does not tell which accounts exist.
-- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`), not the `jti`: the access log traces the agent, and a `requestState` envelope bound to the token survives a renewal.
+- `TokenID` is the thumbprint of the agent's key (`cnf.jkt`): the access log traces the agent, and a `requestState` envelope bound to it survives a renewal. An agent without `cnf` has only the `jti`, so an input round that outlives its token is refused (accepted: the agent calls again).
 - The audit `via` is `token` on purpose: a new value would need a migration.
 - The key set is our own, not go-oidc's `RemoteKeySet`, which fetches on every bad signature. Every fetch waits its turn. An unknown `kid` while the throttle is closed is **unavailable (503), not invalid**: nothing was learnt about the token, and a key rotation must not get agents counted.
 - A cached set has a maximum age, so a removed key stops verifying, and a hard staleness limit while fetches fail, so an outage does not keep a revoked key alive. An explicit empty `keys` array revokes every key; a document that is not a JWKS replaces nothing.
-- Accepted: **revocation in the registry is not seen here**; an issued token works until it expires. Disabling the service account is the immediate stop.
+- Accepted: **revocation in the registry is not seen here**; an issued token works until it expires (60 s by default). Disabling the account is the immediate stop.
 - Accepted: **an unknown `kid` makes the gateway fetch the JWKS**, anonymously; bounded by the adapter's one-fetch-per-10 s throttle (failures still counted by the IP limiter).
 
 ## Groups and access
 
-- `EffectiveGroups` = stored provider groups + local groups. **Exception (owner decision):** a person the directory owns (linked and directory mode on) gets no local group and no grant by name. The identity provider is the one source of their access; the memberships are kept for when they are unlinked.
+- `EffectiveGroups` = stored provider groups + local groups (+ the token's `ar:` groups under a call token). **Exception (owner decision):** a person the directory owns (linked and directory mode on) gets no local group and no grant by name. The identity provider is the one source of their access; the memberships are kept for when they are unlinked.
 
 ## Directory calls (SCIM's seam)
 

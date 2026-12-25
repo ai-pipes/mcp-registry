@@ -135,6 +135,8 @@ With the quick start, add `-p mcp-registry` and your `--env-file`, and download 
 
 **Several replicas and access rules of tools.** The migration `0030_tool_access.sql` only adds columns, so replicas of 3.0.x that are still running keep working while you replace them one by one. They do not know the rules, though: a 3.0.x replica shows and calls a restricted tool like any other, and its synchronisation stores new tools as visible on a server that hides them. Set the first rule, and turn on "Hide new tools", only after the last old replica has stopped.
 
+**Agents of an agents registry and the next release after 3.1.0.** The migrations `0031_identity_ecosystem.sql` and `0032_catalog_ecosystem.sql` only add columns, so 3.1.0 replicas keep running during a rolling update, but 3.1.0 does not start on a database that has them: going back means restoring the dump. A 3.1.0 replica refuses call tokens, so open servers to agents after the last one has stopped. The group prefix `ar:` becomes reserved: rename groups of that name before upgrading.
+
 ## From skills-registry's TypeScript CLI
 
 From 3.0.0 the client CLI is `skills-registry`, a single static binary attached to each GitHub Release (README, section "Client CLI"). It replaces skills-registry's TypeScript CLI (built from that repository with `pnpm build:cli`; it was never published to npm): remove the `skills-registry` command you made from it (for example the link or wrapper on your `PATH`), then install the binary under the same name with one command, which takes the newest 3.x release, checks it against the release's `SHA256SUMS` and puts it on your `PATH`:

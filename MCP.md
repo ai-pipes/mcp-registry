@@ -39,14 +39,14 @@ The metadata documents, `/oauth/register`, `/oauth/token` and `/oauth/revoke` an
 
 ## Agents from an agents registry
 
-An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `grant_type=client_credentials`, a `private_key_jwt` client assertion signed with its key and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request), and sends that call token as the bearer of every request to `/mcp`:
+An A2A agent registered in an agents registry needs no `sk_` token here once an administrator has set this up ([OPERATIONS.md](OPERATIONS.md#agents-from-an-agents-registry)). It asks the registry's token service for a token with `grant_type=client_credentials`, its client assertion (signed with its key, or its Kubernetes ServiceAccount token) and `resource=<CALL_TOKEN_AUDIENCE>` (the agents registry's documentation and SDKs describe the request). The token's `scope` must name each server the agent uses as `mcp:<slug>` (`mcp` is `CALL_TOKEN_RESOURCE_NAME`). The agent then sends that call token as the bearer of every request to `/mcp`:
 
 ```http
 POST /mcp HTTP/1.1
 Authorization: Bearer <call token>
 ```
 
-The token is short-lived: the agent gets a new one when it expires. It works only at `/mcp` (elsewhere 401), and the agent sees the servers and skills of its service account here.
+The token is short-lived: the agent gets a new one when it expires. It works only at `/mcp` (elsewhere 401). The agent sees the servers that are both in its `scope` and open to the agents ecosystem, and the skills its account may see. A W3C `traceparent` may go as an HTTP header or in `params._meta` of a request of either era ([Trace context](#protocol-versions-towards-upstream-servers)).
 
 ## Protocol versions at `/mcp`
 
