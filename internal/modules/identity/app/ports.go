@@ -679,10 +679,14 @@ type EcosystemSnapshot struct {
 	Link         domain.LinkView
 	// Resource is nil without a resource key: no feed, no publication.
 	Resource *ResourceCredentials
+	// KeyUnreadable is that the link's stored key cannot be opened. Such a link is not usable
+	// (no Verifier): without the key the feed cannot be read, and revocations would go unseen.
+	KeyUnreadable bool
 }
 
 // EcosystemTrust tells what the gateway trusts (adapter: infra.EcosystemTrust). An error means that
-// it cannot be told.
+// it cannot be told; the snapshot beside it says only whether call tokens are known to be
+// configured.
 type EcosystemTrust interface {
 	Current(ctx context.Context) (EcosystemSnapshot, error)
 }

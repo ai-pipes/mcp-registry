@@ -75,7 +75,8 @@ type EcosystemTrustConfig struct {
 }
 
 // EcosystemTrust implements app.EcosystemTrust: the link row, or the variables with the state of
-// their row, read at most once per EcosystemTrustTTL. A read that fails keeps the last snapshot.
+// their row, read at most once per EcosystemTrustTTL. A read that fails keeps the last snapshot;
+// with none it is an error, whose snapshot only says Configured when the variables are set.
 type EcosystemTrust struct {
 	cfg EcosystemTrustConfig
 
@@ -88,6 +89,8 @@ type EcosystemTrust struct {
 	envVerifier  app.CallTokenVerifier
 	linkVerifier app.CallTokenVerifier
 	generation   int64
+	// keyUnreadable is that the current episode of a key that cannot be opened has been logged.
+	keyUnreadable bool
 }
 
 var _ app.EcosystemTrust = (*EcosystemTrust)(nil)
@@ -113,7 +116,7 @@ func (t *EcosystemTrust) Current(ctx context.Context) (app.EcosystemSnapshot, er
 		t.read = now
 	}
 	if t.cached == nil {
-		return app.EcosystemSnapshot{}, t.err
+		return app.EcosystemSnapshot{Configured: t.cfg.Env != nil}, t.err
 	}
 	return *t.cached, nil
 }
@@ -138,6 +141,10 @@ func (t *EcosystemTrust) refresh(ctx context.Context) {
 	// A row of the variables, with them unset, is no configuration.
 	case row != nil && row.Source == app.EcosystemSourceLink:
 		s = t.fromLink(ctx, row)
+	}
+	// The episode ends once the key opens, or there is no key to open.
+	if !s.KeyUnreadable {
+		t.keyUnreadable = false
 	}
 	t.cached, t.err = &s, nil
 }
@@ -181,16 +188,21 @@ func (t *EcosystemTrust) fromLink(ctx context.Context, row *app.EcosystemLink) a
 	if row.State != domain.LinkLinked && row.State != domain.LinkRefused {
 		return s
 	}
+	key, ok := t.openKey(row.KeySealed)
+	if !ok {
+		// Fail closed: a link whose feed cannot be read trusts nothing.
+		s.KeyUnreadable = true
+		if !t.keyUnreadable {
+			t.keyUnreadable = true
+			t.cfg.Logger.ErrorContext(ctx, "ecosystem resource key cannot be opened: call tokens are refused until it can or the gateway is linked again")
+		}
+		return s
+	}
 	if row.State == domain.LinkLinked {
 		if t.linkVerifier == nil || t.generation != row.Generation {
 			t.linkVerifier, t.generation = t.cfg.Verifiers(row.Issuer, row.Audience, row.Endpoints.JWKS), row.Generation
 		}
 		s.Verifier = t.linkVerifier
-	}
-	key, ok := t.openKey(row.KeySealed)
-	if !ok {
-		t.cfg.Logger.WarnContext(ctx, "ecosystem resource key cannot be used: no feed and no publication")
-		return s
 	}
 	s.Resource = &app.ResourceCredentials{
 		ID: row.ResourceID, Name: row.ResourceName, Issuer: row.Issuer, Endpoints: row.Endpoints, Key: NewResourceKey(key),

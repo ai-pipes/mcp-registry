@@ -862,8 +862,9 @@ func TestCallTokenIssuerOutageIs503AndNotCounted(t *testing.T) {
 	}
 }
 
-// A trust that was never configured answers as a gateway without call tokens; one that cannot be
-// read answers 503 to a JWT-shaped value and leaves the others alone.
+// A trust that was never configured answers as a gateway without call tokens, also while it cannot
+// be read; a configured one that cannot be read answers 503 to a JWT-shaped value and leaves the
+// others alone.
 func TestCallTokenTrustStates(t *testing.T) {
 	s := newSetup()
 	withCallTokens(s, &callVerifier{})
@@ -875,6 +876,12 @@ func TestCallTokenTrustStates(t *testing.T) {
 		t.Errorf("never configured: %d %s, want %d %s", off.StatusCode, a, plain.StatusCode, b)
 	}
 	trust.err = errors.New("database down")
+	out := serve(bearerHandler(s), request(auth("Bearer "+jwtBearer)))
+	if a, b := body(out), `{"error":{"code":"invalid_token","message":"invalid token"}}`; out.StatusCode != 401 ||
+		strings.Contains(a, "call_token_issuer_unavailable") {
+		t.Errorf("never configured and unreadable: %d %s, want as off (%s)", out.StatusCode, a, b)
+	}
+	trust.snap = app.EcosystemSnapshot{Configured: true}
 	r := serve(bearerHandler(s), request(auth("Bearer "+jwtBearer)))
 	if got := body(r); r.StatusCode != 503 || !strings.Contains(got, "call_token_issuer_unavailable") {
 		t.Errorf("unreadable: %d %s", r.StatusCode, got)

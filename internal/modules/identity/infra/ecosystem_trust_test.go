@@ -233,18 +233,6 @@ func TestTrustFromLink(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a key that cannot be opened: verification stays, no resource", func(t *testing.T) {
-		f := newTrust(nil)
-		f.links.row = linkRow(t, domain.LinkLinked, 3)
-		f.links.row.KeySealed = kernel.NewSecretBytes([]byte("SECRET-other-box"))
-		s := f.current(t)
-		if s.Verifier == nil || s.Resource != nil {
-			t.Fatalf("snapshot = %+v", s)
-		}
-		if got := f.log.String(); !strings.Contains(got, "level=WARN") || strings.Contains(got, "SECRET-") {
-			t.Fatalf("log: %s", got)
-		}
-	})
 	t.Run("never configured: no row, or an env row without the variables", func(t *testing.T) {
 		for _, row := range []*app.EcosystemLink{nil, {Source: app.EcosystemSourceEnv, State: domain.LinkLinked, Generation: 2}} {
 			f := newTrust(nil)
@@ -341,5 +329,56 @@ func TestResourcePublisherPublishesAs(t *testing.T) {
 	}
 	if err := p.PublishSections(context.Background(), *r, gitSection); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Without the key the feed cannot be read, so a link that looks usable trusts nothing: one error
+// record for each such episode, not one for each read.
+func TestTrustUnreadableKey(t *testing.T) {
+	for _, state := range []domain.LinkState{domain.LinkLinked, domain.LinkRefused} {
+		t.Run(string(state), func(t *testing.T) {
+			f := newTrust(nil)
+			f.links.row = linkRow(t, state, 3)
+			f.links.row.KeySealed = kernel.NewSecretBytes([]byte("SECRET-other-box"))
+			read := func() app.EcosystemSnapshot {
+				s := f.current(t)
+				f.clock.Advance(infra.EcosystemTrustTTL)
+				return s
+			}
+			errorsLogged := func() int { return strings.Count(f.log.String(), "level=ERROR") }
+			for range 3 {
+				s := read()
+				if !s.Configured || s.Verifier != nil || s.Resource != nil || !s.KeyUnreadable || s.Link.State != state {
+					t.Fatalf("snapshot = %+v", s)
+				}
+			}
+			if errorsLogged() != 1 || strings.Contains(f.log.String(), "SECRET-") {
+				t.Fatalf("log: %s", f.log.String())
+			}
+			f.links.row.KeySealed = sealedKey(t)
+			if s := read(); s.KeyUnreadable || s.Resource == nil || (s.Verifier == nil) != (state != domain.LinkLinked) {
+				t.Fatalf("readable again: snapshot = %+v", s)
+			}
+			f.links.row.KeySealed = kernel.SecretBytes{}
+			read()
+			read()
+			if errorsLogged() != 2 {
+				t.Fatalf("a second episode: log: %s", f.log.String())
+			}
+		})
+	}
+}
+
+// An error says whether call tokens are known to be configured, which the variables alone tell.
+func TestTrustReadErrorConfigured(t *testing.T) {
+	for _, env := range []*infra.EnvTrust{nil, envTrust()} {
+		f := newTrust(env)
+		f.links.err = errors.New("down")
+		for range 2 {
+			s, err := f.trust.Current(context.Background())
+			if err == nil || s.Configured != (env != nil) || s.Verifier != nil || s.Resource != nil {
+				t.Fatalf("env %v: snapshot = %+v, err = %v", env != nil, s, err)
+			}
+		}
 	}
 }

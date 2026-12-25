@@ -295,7 +295,7 @@ func sortedCopy(in []string) []string {
 func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 	e := newWiringEnvWith(t, func(c *config.Config) { c.UpstreamWatch = true }, "")
 	jobs := e.c.module().Jobs
-	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute {
+	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute || jobs[2].Name != "ecosystem-sections" {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}

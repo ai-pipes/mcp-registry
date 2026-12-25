@@ -103,13 +103,15 @@ func (s *Service) PublishesSections(ctx context.Context) (bool, error) {
 }
 
 // callTokensOn is whether a JWT-shaped value is judged as a call token: call tokens are or were
-// configured. A trust that cannot be read is judged as one too, to answer that it is unavailable.
+// configured. A trust that cannot be read says so only when it is known to be configured (the
+// value then gets the answer that it is unavailable); otherwise the value goes the way of a
+// gateway without call tokens.
 func (s *Service) callTokensOn(ctx context.Context) bool {
 	if s.d.Trust == nil {
 		return false
 	}
-	snap, err := s.d.Trust.Current(ctx)
-	return err != nil || snap.Configured
+	snap, _ := s.d.Trust.Current(ctx) // the error is AuthenticateCallToken's to answer
+	return snap.Configured
 }
 
 // PublishSections replaces the resource's sections in the agents registry with exactly these; it
