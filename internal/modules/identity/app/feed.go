@@ -61,10 +61,10 @@ type feedRun struct {
 }
 
 // PollEcosystemFeed reads what the agents registry's events feed holds after the stored cursor and
-// applies it. It does nothing without a standing link and a resource key (but see feedWithoutKey). A feed that cannot be
-// read leaves the last known state; a refused resource refuses every call token until a poll
-// succeeds again. A write another replica or a new link has overtaken ends the poll. The error is
-// of the gateway's own store only.
+// applies it. It reads nothing without a standing link and a resource key; feedWithoutKey tells when
+// a missing key leaves a feed unread. A feed that cannot be read leaves the last known state; a
+// refused resource refuses every call token until a poll succeeds again. A write another replica or
+// a new link has overtaken ends the poll. The error is of the gateway's own store only.
 func PollEcosystemFeed(ctx context.Context, deps Deps) error {
 	if deps.Trust == nil || deps.Links == nil || deps.Registry == nil {
 		return nil
@@ -254,17 +254,17 @@ func feedMismatch(deps Deps, watch *FeedWatch) {
 }
 
 // feedWithoutKey is a poll of a process that has the CALL_TOKEN_* variables and no resource key.
-// Silent unless the feed of their row has been read: then another replica has the key, and while
-// this one leads, nobody reads the feed.
+// Silent unless the feed of their row has been read or refused: then another replica has the key,
+// and while this one leads, nobody reads the feed (nor lifts the refusal).
 func feedWithoutKey(ctx context.Context, deps Deps, watch *FeedWatch) error {
 	if !deps.EnvTrust {
 		return nil
 	}
 	row, err := deps.Links.Get(ctx)
 	if err != nil {
-		return err
+		return feedStoreFailed(ctx, deps, watch, nil, err)
 	}
-	if row == nil || row.Source != EcosystemSourceEnv || row.FeedOKAt == nil {
+	if row == nil || row.Source != EcosystemSourceEnv || row.FeedOKAt == nil && row.State != domain.LinkRefused {
 		return nil
 	}
 	if deps.FeedMetrics != nil {

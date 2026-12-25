@@ -432,7 +432,7 @@ func TestSetStateAndResyncEcosystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := getLink(t, r)
-	if l.FeedCursor == nil || *l.FeedCursor != "head" {
+	if l.FeedCursor == nil || *l.FeedCursor != "head" || l.FeedOKAt == nil {
 		t.Fatalf("cursor = %+v", l)
 	}
 	dbThreshold(t, pool, l.NotBefore)
@@ -523,8 +523,9 @@ func TestSyncEnvConflictsWithALink(t *testing.T) {
 	}
 }
 
-// Without a resource key there is no feed, so nothing would ever lift a refusal.
-func TestSyncEnvWithoutAKeyLiftsARefusal(t *testing.T) {
+// A replica without the resource key cannot tell whether revocations were missed: it keeps a refusal
+// and its last success. A linked row forgets the success, so that only a keyed replica stores it.
+func TestSyncEnvWithoutAKey(t *testing.T) {
 	ctx := context.Background()
 	_, a := setup(t)
 	r := a.EcosystemLinks
@@ -534,20 +535,19 @@ func TestSyncEnvWithoutAKeyLiftsARefusal(t *testing.T) {
 	must(r.SetState(ctx, generationOf(t, r), domain.LinkRefused, nil))
 	before := getLink(t, r)
 
-	if conflict := must(r.SyncEnv(ctx, env, true)); conflict || getLink(t, r).State != domain.LinkRefused {
-		t.Fatalf("with a key the refusal was lifted: %+v", getLink(t, r))
-	}
 	if conflict := must(r.SyncEnv(ctx, env, false)); conflict {
 		t.Fatal("conflict with itself")
 	}
 	l := getLink(t, r)
-	if l.State != domain.LinkLinked || l.Generation != before.Generation || !l.NotBefore.Equal(before.NotBefore) ||
-		l.FeedCursor == nil || *l.FeedCursor != "c1" {
-		t.Fatalf("without a key = %+v", l)
+	if l.State != domain.LinkRefused || l.Generation != before.Generation || !l.NotBefore.Equal(before.NotBefore) ||
+		l.FeedCursor == nil || *l.FeedCursor != "c1" || l.FeedOKAt == nil || !l.FeedOKAt.Equal(*before.FeedOKAt) {
+		t.Fatalf("refused, without a key = %+v", l)
 	}
-	// The last success is forgotten: a replica that still has the key stores it again.
-	if l.FeedOKAt != nil {
-		t.Fatalf("feed_ok_at = %v", l.FeedOKAt)
+
+	must(r.SetState(ctx, generationOf(t, r), domain.LinkLinked, nil))
+	must(r.SyncEnv(ctx, env, false))
+	if l = getLink(t, r); l.State != domain.LinkLinked || l.FeedOKAt != nil {
+		t.Fatalf("linked, without a key = %+v", l)
 	}
 }
 

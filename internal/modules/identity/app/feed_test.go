@@ -404,6 +404,20 @@ func TestPollAlarmsWhenTheLinkCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestPollWithoutTheKeyAlarmsWhenTheLinkCannotBeRead(t *testing.T) {
+	e := newFeedEnv("v1.1.1")
+	e.deps.EnvTrust = true
+	e.trust.snap.Resource = nil
+	e.links.err = errBoom
+	e.clock.Advance(app.FeedStaleAfter)
+	if err := app.PollEcosystemFeed(context.Background(), e.deps); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v", err)
+	}
+	if e.log.count("error ecosystem feed stale") != 1 || !slices.Equal(e.metrics.polls, []string{"unavailable"}) {
+		t.Fatalf("%v %v", e.log.lines, e.metrics.polls)
+	}
+}
+
 func TestPollFailsClosedWhenRefused(t *testing.T) {
 	e := newFeedEnv("v1.1.1")
 	e.reg.answers = []feedAnswer{failed(app.ErrFeedRefused), failed(app.ErrFeedRefused)}
@@ -506,6 +520,27 @@ func TestPollWithoutTheKeyOfAFeedThatWasRead(t *testing.T) {
 	}
 	if e.log.count("warn ecosystem feed unavailable reasonno_resource_key") != 2 || e.log.count("error ecosystem feed stale") != 1 {
 		t.Fatalf("%q", e.log.lines)
+	}
+}
+
+// Only a replica with the key can lift a refusal, so a leader without it says so, read feed or not.
+func TestPollWithoutTheKeyOfARefusedRow(t *testing.T) {
+	for name, read := range map[string]bool{"read before": true, "never read": false} {
+		e := newFeedEnv("")
+		e.deps.EnvTrust = true
+		e.trust.snap.Resource = nil
+		e.links.row.Source, e.links.row.State = app.EcosystemSourceEnv, domain.LinkRefused
+		if read {
+			ok := e.clock.t
+			e.links.row.FeedOKAt = &ok
+		}
+		e.clock.Advance(app.FeedStaleAfter)
+		e.poll(t)
+		if len(e.reg.asked) != 0 || !slices.Equal(e.metrics.polls, []string{"unavailable"}) ||
+			e.log.count("warn ecosystem feed unavailable reasonno_resource_key") != 1 ||
+			e.log.count("error ecosystem feed stale") != 1 || e.links.row.State != domain.LinkRefused {
+			t.Errorf("%s: %v %v %q", name, e.reg.asked, e.metrics.polls, e.log.lines)
+		}
 	}
 }
 

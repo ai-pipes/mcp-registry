@@ -192,9 +192,9 @@ func (r *pgEcosystemLinkRepository) Unlink(ctx context.Context, audit []kernel.A
 	return err
 }
 
-// SyncEnv keeps a refusal of the same registry and resource: only a successful poll lifts it.
-// Without feed (no resource key) no poll can, so the row is linked, and the last success of the
-// feed is forgotten: a replica that still has the key stores it again at its next poll. A
+// SyncEnv keeps a refusal of the same registry and resource: only a successful poll lifts it, even
+// when this replica has no resource key to poll with. Without feed (no key) a row that is not refused
+// forgets the last success of the feed: a replica that has the key stores it again at its next poll. A
 // link row that is unlinked or abandoned in linking is replaced; its cursor is gone already. The
 // threshold is raised whenever the row becomes another link.
 func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.EcosystemLink, feed bool) (bool, error) {
@@ -235,14 +235,14 @@ func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.Ecosystem
         source = $1, issuer = $2, registry_url = $3, endpoints = $4::jsonb,
         resource_id = nullif($5, '')::uuid, resource_name = nullif($6, ''), audience = nullif($7, ''),
         key_sealed = $8,
-        state = case when source = 'env' and state = 'refused' and not $9 and $11 then state else 'linked' end,
+        state = case when source = 'env' and state = 'refused' and not $9 then state else 'linked' end,
         generation = case when $9
           or (source, issuer, registry_url, endpoints) is distinct from ($1, $2, $3, $4::jsonb)
           or (resource_id, resource_name, audience)
              is distinct from (nullif($5, '')::uuid, nullif($6, ''), nullif($7, ''))
           or state in ('linking', 'unlinked') then `+nextGeneration+` else generation end,
         feed_cursor = case when $9 then null else feed_cursor end,
-        feed_ok_at = case when $9 or not $11 then null else feed_ok_at end,
+        feed_ok_at = case when $9 or not $11 and state <> 'refused' then null else feed_ok_at end,
         not_before = case when $10 then `+raisedThreshold+` else not_before end,
         updated_at = now()
       where id = 1`, append(args, reset, relinked, feed)...)
