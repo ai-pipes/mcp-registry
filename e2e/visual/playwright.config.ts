@@ -14,7 +14,8 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   expect: {
-    toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixels: 0 },
+    // threshold: the default (0.2) lets a clearly different theme colour pass.
+    toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixels: 0, threshold: 0 },
   },
   use: {
     ...devices['Desktop Chrome'],
