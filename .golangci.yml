@@ -17,9 +17,12 @@ linters:
     - depguard
     - sloglint
   settings:
-    # log-without-context: a call of *slog.Logger where a context is in scope passes one, or the
-    # record would lose the trace and span ids (internal/platform/logging, WithTrace). The modules'
-    # Logger ports have only the methods that take a context. Nothing else of sloglint is asked for.
+    # log-without-context: a call of *slog.Logger in a function that has a context passes one, or the
+    # record would lose the trace and span ids (internal/platform/logging, WithTrace). Only a
+    # parameter counts, a context or a request: one held in a struct field (an exchange of
+    # gateway/http) is not seen, so review looks there. The modules' Logger ports have only the
+    # methods that take a context. Of sloglint's other checks one is on, since it has no switch:
+    # slog.DiscardHandler instead of a handler over io.Discard.
     sloglint:
       context: scope
       no-mixed-args: false

@@ -142,7 +142,8 @@ vendors:
   prometheus:
     in: github.com/prometheus/**
   # OpenTelemetry, with the logger interface it is silenced through and the protobuf runtime that
-  # encodes an export: platform-tracing only. depguard holds the composition to it as well.
+  # encodes an export: platform-tracing only. In the composition (platform has anyVendorDeps)
+  # depguard refuses go.opentelemetry.io alone, not the other two.
   otel:
     in:
       - go.opentelemetry.io/**
