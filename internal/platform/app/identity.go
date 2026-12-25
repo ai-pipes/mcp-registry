@@ -155,6 +155,7 @@ func resourceClient(rt Runtime, t *config.CallTokenTrust) idapp.SectionPublisher
 	return idinfra.NewResourceClient(idinfra.ResourceClientConfig{
 		Issuer: t.Issuer, RegistryURL: t.RegistryURL, ResourceID: id, ResourceName: t.ResourceName,
 		Key: idinfra.NewResourceKey(key), Logger: rt.Logger, Clock: rt.Clock,
+		Tokens: idinfra.NewResourceTokens(),
 	})
 }
 

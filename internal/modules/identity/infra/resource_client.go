@@ -18,7 +18,6 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
 
 const (
@@ -54,6 +54,11 @@ type ResourceClientConfig struct {
 	// HTTPClient is optional (tests), used as CallTokenConfig.HTTPClient is.
 	HTTPClient *http.Client
 	Clock      kernel.Clock // nil: the system clock
+	// Endpoints are the registry's addresses of a linked gateway; only Token and Sections are used.
+	// Zero: the fixed paths under RegistryURL.
+	Endpoints domain.RegistryEndpoints
+	// Tokens is the cache shared with the RegistryClient; nil: a new token for every publication.
+	Tokens *ResourceTokens
 }
 
 // ResourceKey holds the resource's private key so that it cannot be printed: an Ed25519 key is a
@@ -70,6 +75,18 @@ func NewResourceKey(key crypto.Signer) ResourceKey {
 
 func (k ResourceKey) signer() crypto.Signer { return *k.box.p }
 
+// IsResourceKey implements app.ResourceKey.
+func (k ResourceKey) IsResourceKey() {}
+
+// signerOf is the private key of credentials made with NewResourceKey.
+func signerOf(k app.ResourceKey) (crypto.Signer, bool) {
+	key, ok := k.(ResourceKey)
+	if !ok || key.box == nil {
+		return nil, false
+	}
+	return key.signer(), true
+}
+
 // Format implements fmt.Formatter for every verb.
 func (k ResourceKey) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, kernel.SecretRedacted) }
 
@@ -85,13 +102,12 @@ func (k ResourceKey) MarshalJSON() ([]byte, error) {
 }
 
 // ResourceClient publishes the resource's sections to the agents registry. It authenticates with
-// the resource's own key (client_credentials with private_key_jwt) and asks for a new token at
-// every publication: publications are rare. No token, assertion or key reaches a log or an error.
+// the resource's own key (client_credentials with private_key_jwt); with a shared cache it uses the
+// feed's token. No token, assertion or key reaches a log or an error.
 type ResourceClient struct {
-	cfg    ResourceClientConfig
-	log    *slog.Logger
-	clock  kernel.Clock
-	client *http.Client
+	cfg  ResourceClientConfig
+	log  *slog.Logger
+	conn resourceConn
 }
 
 var _ app.SectionPublisher = (*ResourceClient)(nil)
@@ -106,8 +122,13 @@ func NewResourceClient(cfg ResourceClientConfig) *ResourceClient {
 	if clock == nil {
 		clock = kernel.SystemClock{}
 	}
-	cfg.RegistryURL = strings.TrimRight(cfg.RegistryURL, "/")
-	return &ResourceClient{cfg: cfg, log: log, clock: clock, client: registryClient(cfg.HTTPClient)}
+	if cfg.Endpoints == (domain.RegistryEndpoints{}) {
+		base := strings.TrimRight(cfg.RegistryURL, "/")
+		cfg.Endpoints = domain.RegistryEndpoints{
+			Issuer: cfg.Issuer, Token: base + "/oauth/token", Sections: base + "/api/v1/resource/sections",
+		}
+	}
+	return &ResourceClient{cfg: cfg, log: log, conn: resourceConn{client: registryClient(cfg.HTTPClient), clock: clock, tokens: cfg.Tokens}}
 }
 
 // The wire form of PUT /api/v1/resource/sections.
@@ -162,103 +183,57 @@ func (c *ResourceClient) PublishSections(ctx context.Context, sections []app.Sec
 
 // publish returns the resource's name in the registry, or why nothing was published.
 func (c *ResourceClient) publish(ctx context.Context, doc sectionsDocument) (name, reason string) {
-	assertion, err := c.assertion()
-	if err != nil {
-		return "", "signing_failed"
-	}
-	form := url.Values{
-		"grant_type":            {"client_credentials"},
-		"client_assertion_type": {jwtBearerAssertion},
-		"client_assertion":      {assertion},
-		"resource":              {c.cfg.Issuer},
-	}
-	// Decoded into a map: the token goes into a kernel.Secret, never into a plain field.
-	var answer map[string]any
-	status, err := c.send(ctx, http.MethodPost, "/oauth/token", "application/x-www-form-urlencoded", kernel.Secret{}, form.Encode(), &answer)
-	value, _ := answer["access_token"].(string)
-	access := kernel.NewSecret(value)
-	tokenType, _ := answer["token_type"].(string)
-	switch {
-	case status != 0 && status != http.StatusOK:
-		return "", "token_status_" + strconv.Itoa(status)
-	case status == 0:
-		return "", "unreachable"
-	case err != nil || access.Reveal() == "" || !strings.EqualFold(tokenType, "Bearer"):
-		return "", "malformed_answer"
-	}
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return "", "malformed_answer"
 	}
+	credentials := app.ResourceCredentials{
+		ID: c.cfg.ResourceID, Name: c.cfg.ResourceName, Issuer: c.cfg.Issuer,
+		Endpoints: c.cfg.Endpoints, Key: c.cfg.Key,
+	}
+	a, failure := c.conn.authorized(ctx, credentials, http.MethodPut, c.cfg.Endpoints.Sections, "application/json", string(body))
+	switch {
+	case failure != nil && failure.reason == reasonSigning:
+		return "", reasonSigning
+	case failure != nil && failure.status == 0:
+		return "", "unreachable"
+	case failure != nil && failure.status != http.StatusOK:
+		return "", "token_status_" + strconv.Itoa(failure.status)
+	case failure != nil:
+		return "", "malformed_answer"
+	case a.status == 0:
+		return "", "unreachable"
+	case a.status != http.StatusOK:
+		return "", "publish_status_" + strconv.Itoa(a.status)
+	}
 	var resource struct {
 		Name string `json:"name"`
 	}
-	status, err = c.send(ctx, http.MethodPut, "/api/v1/resource/sections", "application/json", access, string(body), &resource)
-	switch {
-	case status != 0 && status != http.StatusOK:
-		return "", "publish_status_" + strconv.Itoa(status)
-	case status == 0:
-		return "", "unreachable"
-	case err != nil || resource.Name == "":
+	if a.reason != "" || json.Unmarshal(a.body, &resource) != nil || resource.Name == "" {
 		return "", "malformed_answer"
 	}
 	return resource.Name, ""
 }
 
-// send makes one request and reads a 200 answer's JSON into out. status is 0 when no answer came.
-// The error must not be logged: it may quote the address or the answer.
-func (c *ResourceClient) send(ctx context.Context, method, path, contentType string, bearer kernel.Secret, body string, out any) (status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.cfg.RegistryURL+path, strings.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Accept", "application/json")
-	if bearer.IsSet() {
-		req.Header.Set("Authorization", "Bearer "+bearer.Reveal())
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, nil
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, resourceAnswerMax+1))
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	if len(b) > resourceAnswerMax {
-		return resp.StatusCode, errors.New("the answer is too large")
-	}
-	return resp.StatusCode, json.Unmarshal(b, out)
-}
-
-// assertion is a new one-time client assertion, a compact JWS signed with the resource's key.
-func (c *ResourceClient) assertion() (string, error) {
-	_, kid, err := PublicJWK(c.cfg.Key.signer())
-	if err != nil {
-		return "", err
-	}
+// clientAssertion is a new one-time client assertion, a compact JWS signed with the resource's key.
+func clientAssertion(r app.ResourceCredentials, key crypto.Signer, kid string, now time.Time) (string, error) {
 	alg := "EdDSA"
-	if _, ok := c.cfg.Key.signer().Public().(*ecdsa.PublicKey); ok {
+	if _, ok := key.Public().(*ecdsa.PublicKey); ok {
 		alg = "ES256"
 	}
 	header, err := json.Marshal(map[string]string{"alg": alg, "kid": kid})
 	if err != nil {
 		return "", err
 	}
-	now := c.clock.Now()
 	claims, err := json.Marshal(map[string]any{
-		"iss": c.cfg.ResourceID, "sub": c.cfg.ResourceID, "aud": c.cfg.Issuer + "/oauth/token",
+		"iss": r.ID, "sub": r.ID, "aud": r.Issuer + "/oauth/token",
 		"iat": now.Unix(), "exp": now.Add(assertionLifetime).Unix(), "jti": rand.Text(),
 	})
 	if err != nil {
 		return "", err
 	}
 	signed := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(claims)
-	signature, err := sign(c.cfg.Key.signer(), []byte(signed))
+	signature, err := sign(key, []byte(signed))
 	if err != nil {
 		return "", err
 	}

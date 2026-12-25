@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -827,4 +828,66 @@ type EcosystemAgents interface {
 	// Sweep forgets active agents whose threshold is unset or older than
 	// domain.EcosystemThresholdRetention: every token it refused has expired.
 	Sweep(ctx context.Context) (int, error)
+}
+
+// ResourceKey is the resource's private key, opaque here: the adapter that makes one
+// (infra.ResourceKey) is the one that signs with it. It prints and marshals as redacted.
+type ResourceKey interface {
+	fmt.Formatter
+	IsResourceKey()
+}
+
+// ResourceCredentials is what the gateway needs to act as its resource in the agents registry.
+type ResourceCredentials struct {
+	ID, Name, Issuer string
+	Endpoints        domain.RegistryEndpoints
+	Key              ResourceKey
+}
+
+// LinkedResource is the registry's answer to an exchanged link code.
+type LinkedResource struct{ ResourceID, Name, Audience, Issuer string }
+
+// FeedPage is one answer of the events feed: continue from Cursor, at once when More.
+type FeedPage struct {
+	Events []domain.FeedEvent
+	Cursor string
+	More   bool
+}
+
+// The failures of Registry. Each comes as a *RegistryError.
+var (
+	// ErrRegistryUnreachable is no usable answer: nothing was learnt.
+	ErrRegistryUnreachable = errors.New("the agents registry cannot be reached")
+	// ErrFeedUnavailable is ErrRegistryUnreachable as the feed's reader names it.
+	ErrFeedUnavailable = ErrRegistryUnreachable
+	// ErrLinkCodeRefused is that the registry does not take the link code.
+	ErrLinkCodeRefused = errors.New("the link code was refused")
+	// ErrFeedRefused is that the registry does not take the resource's credentials.
+	ErrFeedRefused = errors.New("the agents registry refused the resource")
+	// ErrFeedCursor is that the registry cannot continue from the cursor: start again from its head.
+	ErrFeedCursor = errors.New("the agents registry refused the feed cursor")
+)
+
+// RegistryError is a failure of Registry: one of the errors above with a reason from a small fixed
+// set, safe to log. Nothing the registry said is in it.
+type RegistryError struct {
+	Err    error
+	Reason string
+}
+
+func (e *RegistryError) Error() string { return e.Err.Error() + ": " + e.Reason }
+
+// Unwrap implements errors.Unwrap.
+func (e *RegistryError) Unwrap() error { return e.Err }
+
+// Registry talks to the agents registry the gateway is linked to (adapter: infra.RegistryClient).
+type Registry interface {
+	// Discover reads the discovery document; domain.EcosystemEndpointsOf judges it.
+	Discover(ctx context.Context, discoveryURL string) (domain.RegistryMetadata, error)
+	// Consume trades a link code for a resource whose key is publicJWK.
+	Consume(ctx context.Context, e domain.RegistryEndpoints, code kernel.Secret, publicJWK []byte) (LinkedResource, error)
+	// UnlinkSelf tells the registry that the resource unlinks itself.
+	UnlinkSelf(ctx context.Context, c ResourceCredentials) error
+	// Events reads one page of the events feed after the cursor; a nil cursor asks for the head.
+	Events(ctx context.Context, c ResourceCredentials, after *string) (FeedPage, error)
 }
