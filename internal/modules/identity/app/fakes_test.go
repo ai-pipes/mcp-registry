@@ -82,6 +82,26 @@ func (v *fakeCallTokens) Verify(_ context.Context, raw string) (domain.CallToken
 	return v.Claims, v.Err
 }
 
+// fakeTrust answers every read with Snap and Err.
+type fakeTrust struct {
+	Snap app.EcosystemSnapshot
+	Err  error
+}
+
+func (t *fakeTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return t.Snap, t.Err }
+
+// fakeAgents is what the feed has said, by agent id.
+type fakeAgents struct {
+	byID map[string]*domain.EcosystemAgent
+	err  error
+}
+
+func (a *fakeAgents) Get(_ context.Context, id string) (*domain.EcosystemAgent, error) {
+	return a.byID[id], a.err
+}
+
+func (a *fakeAgents) Sweep(context.Context) (int, error) { return 0, nil }
+
 type fakeHasher struct{}
 
 func (fakeHasher) Hex(s string) string       { return "h:" + s }

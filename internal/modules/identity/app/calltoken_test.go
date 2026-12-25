@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,9 +33,16 @@ func callFixture() (*fixture, *fakeCallTokens) {
 		Subject: agentID, ClientID: agentID, JTI: "jti-1", KeyThumbprint: jkt,
 		IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute),
 	}}
-	f.Deps.CallTokens = v
+	f.Deps.Trust = &fakeTrust{Snap: app.EcosystemSnapshot{
+		Configured: true, Verifier: v, Link: domain.LinkView{State: domain.LinkLinked},
+	}}
+	f.Deps.EcosystemAgents = &fakeAgents{byID: map[string]*domain.EcosystemAgent{}}
 	return f, v
 }
+
+func trustOf(f *fixture) *fakeTrust { return f.Deps.Trust.(*fakeTrust) } //nolint:forcetypeassert // set by callFixture
+
+func agentsOf(f *fixture) *fakeAgents { return f.Deps.EcosystemAgents.(*fakeAgents) } //nolint:forcetypeassert // set by callFixture
 
 func agentAccount(id string) *domain.User {
 	return &domain.User{
@@ -159,7 +167,7 @@ func TestCallTokenBadClaimsAreCounted(t *testing.T) {
 func scopedCall() (*fixture, *fakeCallTokens) {
 	f, v := callFixture()
 	v.Claims.Scope, v.Claims.Groups = "mcp:git", []string{"ops"}
-	f.Deps.CallTokenResource = "mcp"
+	trustOf(f).Snap.ResourceName = "mcp"
 	return f, v
 }
 
@@ -495,5 +503,126 @@ func TestCallTokenUnchangedWriteStillBuildsThePrincipal(t *testing.T) {
 	}
 	if got := writeOps(f); len(got) != 0 {
 		t.Fatalf("writes = %v, want none", got)
+	}
+}
+
+func TestCallTokenRefusedByFeedState(t *testing.T) {
+	for _, state := range []domain.AgentState{domain.AgentSuspended, domain.AgentRetired} {
+		t.Run(string(state), func(t *testing.T) {
+			f, _ := scopedCall()
+			agentsOf(f).byID[agentID] = &domain.EcosystemAgent{AgentID: agentID, State: state}
+			if len(f.Store.users) != 0 {
+				t.Fatal("an account before the call")
+			}
+
+			_, err := authenticateCall(f)
+			if got := wantGenericInvalid(t, err); got != "invalid token" {
+				t.Fatalf("message = %q", got)
+			}
+			if len(f.Store.users) != 0 || len(writeOps(f)) != 0 {
+				t.Fatalf("accounts = %d, writes = %v, want none", len(f.Store.users), writeOps(f))
+			}
+			wantAddressHits(t, f, 0)
+		})
+	}
+}
+
+func TestCallTokenRenewedAfterNotBefore(t *testing.T) {
+	// The answer to an expired token, which a renewed one must be answered like.
+	expired := func() (*domain.Error, string) {
+		f, _ := scopedCall()
+		f.Clock.Advance(5*time.Minute + domain.CallTokenLeeway + time.Second)
+		_, err := authenticateCall(f)
+		e := wantCode(t, err, domain.CodeInvalidToken)
+		return e, e.Challenge
+	}
+	want, challenge := expired()
+	for _, c := range []struct {
+		name string
+		set  func(f *fixture, notBefore time.Time)
+	}{
+		{"the agent's", func(f *fixture, nb time.Time) {
+			agentsOf(f).byID[agentID] = &domain.EcosystemAgent{AgentID: agentID, State: domain.AgentActive, NotBefore: nb}
+		}},
+		{"the link's", func(f *fixture, nb time.Time) { trustOf(f).Snap.Link.NotBefore = nb }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, v := scopedCall()
+			c.set(f, v.Claims.IssuedAt.Add(time.Second))
+			_, err := authenticateCall(f)
+			e := wantCode(t, err, domain.CodeInvalidToken)
+			if e.Challenge != challenge || e.Error() != want.Error() || challenge == "" {
+				t.Fatalf("answer = %q %q, want as expired %q %q", e.Error(), e.Challenge, want.Error(), challenge)
+			}
+			if len(f.Store.users) != 0 {
+				t.Fatal("an account for a refused token")
+			}
+			wantAddressHits(t, f, 0)
+
+			c.set(f, v.Claims.IssuedAt)
+			if _, err := authenticateCall(f); err != nil {
+				t.Fatalf("a token issued at not_before: %v", err)
+			}
+		})
+	}
+}
+
+func TestCallTokenLinkNotUsable(t *testing.T) {
+	for _, c := range []struct {
+		state    domain.LinkState
+		verifier bool
+	}{
+		{domain.LinkRefused, true},
+		{domain.LinkRefused, false},
+		{domain.LinkUnlinked, false},
+		{domain.LinkLinking, false},
+	} {
+		t.Run(fmt.Sprintf("%s verifier=%v", c.state, c.verifier), func(t *testing.T) {
+			f, v := scopedCall()
+			trustOf(f).Snap.Link.State = c.state
+			if !c.verifier {
+				trustOf(f).Snap.Verifier = nil
+			}
+			v.Err = app.ErrCallTokenInvalid
+
+			_, err := authenticateCall(f)
+			if got := wantGenericInvalid(t, err); got != "invalid token" {
+				t.Fatalf("message = %q", got)
+			}
+			wantAddressHits(t, f, 0)
+			if len(f.Store.users) != 0 {
+				t.Fatal("an account for a refused token")
+			}
+		})
+	}
+}
+
+func TestCallTokenOffIsCounted(t *testing.T) {
+	f, _ := scopedCall()
+	trustOf(f).Snap = app.EcosystemSnapshot{}
+
+	_, err := authenticateCall(f)
+	wantGenericInvalid(t, err)
+	wantAddressHits(t, f, 1)
+}
+
+func TestCallTokenNoTrustIs503(t *testing.T) {
+	f, _ := scopedCall()
+	trustOf(f).Err = errBoom
+
+	_, err := authenticateCall(f)
+	_ = wantCode(t, err, domain.CodeCallTokenIssuerUnavailable)
+	wantAddressHits(t, f, 0)
+}
+
+func TestCallTokenAgentReadFails(t *testing.T) {
+	f, _ := scopedCall()
+	agentsOf(f).err = errBoom
+
+	if _, err := authenticateCall(f); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the store's", err)
+	}
+	if len(f.Store.users) != 0 {
+		t.Fatal("an account without the agent's state")
 	}
 }

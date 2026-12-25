@@ -47,7 +47,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	if p := paths(got[2]); !slices.Contains(p, "GET /api/catalog") || !slices.Contains(p, "POST /api/servers/{slug}/sync") {
 		t.Errorf("catalog routes: %v", p)
 	}
-	if len(got[2].Jobs) != 1 || got[2].Jobs[0].Name != "catalog-sync" {
+	if len(got[2].Jobs) != 2 || got[2].Jobs[0].Name != "catalog-sync" || got[2].Jobs[1].Name != "ecosystem-sections" {
 		t.Errorf("catalog job: %+v", got[2].Jobs)
 	}
 	// The catalog owns the process's one upstream client and closes its pooled connections last.

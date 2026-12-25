@@ -110,8 +110,6 @@ type ResourceClient struct {
 	conn resourceConn
 }
 
-var _ app.SectionPublisher = (*ResourceClient)(nil)
-
 // NewResourceClient builds the adapter; it makes no request.
 func NewResourceClient(cfg ResourceClientConfig) *ResourceClient {
 	log := cfg.Logger
@@ -129,6 +127,43 @@ func NewResourceClient(cfg ResourceClientConfig) *ResourceClient {
 		}
 	}
 	return &ResourceClient{cfg: cfg, log: log, conn: resourceConn{client: registryClient(cfg.HTTPClient), clock: clock, tokens: cfg.Tokens}}
+}
+
+// ResourcePublisherConfig is what ResourcePublisher needs; the resource comes with each call.
+type ResourcePublisherConfig struct {
+	Logger *slog.Logger // nil: discard
+	// HTTPClient is optional (tests), used as CallTokenConfig.HTTPClient is.
+	HTTPClient *http.Client
+	Clock      kernel.Clock // nil: the system clock
+	// Tokens is the cache shared with the RegistryClient; nil: a new token for every publication.
+	Tokens *ResourceTokens
+}
+
+// ResourcePublisher is app.SectionPublisher: a ResourceClient for the resource of each call, over
+// one HTTP client.
+type ResourcePublisher struct {
+	log  *slog.Logger
+	conn resourceConn
+}
+
+var _ app.SectionPublisher = (*ResourcePublisher)(nil)
+
+// NewResourcePublisher builds the adapter; it makes no request.
+func NewResourcePublisher(cfg ResourcePublisherConfig) *ResourcePublisher {
+	c := NewResourceClient(ResourceClientConfig{Logger: cfg.Logger, HTTPClient: cfg.HTTPClient, Clock: cfg.Clock, Tokens: cfg.Tokens})
+	return &ResourcePublisher{log: c.log, conn: c.conn}
+}
+
+// PublishSections implements app.SectionPublisher, as ResourceClient.PublishSections does.
+func (p *ResourcePublisher) PublishSections(ctx context.Context, r app.ResourceCredentials, sections []app.Section) error {
+	key, ok := r.Key.(ResourceKey)
+	if !ok {
+		return errors.New("ecosystem sections not published: " + reasonSigning)
+	}
+	c := &ResourceClient{log: p.log, conn: p.conn, cfg: ResourceClientConfig{
+		Issuer: r.Issuer, ResourceID: r.ID, ResourceName: r.Name, Endpoints: r.Endpoints, Key: key,
+	}}
+	return c.PublishSections(ctx, sections)
 }
 
 // The wire form of PUT /api/v1/resource/sections.

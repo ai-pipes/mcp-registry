@@ -70,9 +70,8 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		deps.Watcher = wt
 		deps.PanicFrames = logging.PanicFrames
 	}
-	if id.service.PublishesSections() {
-		deps.Ecosystem = catalogEcosystem{id.service}
-	}
+	// Whether anything is published is told at each publication: a link may come at any time.
+	deps.Ecosystem = catalogEcosystem{id.service}
 	return catalogWiring{
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
@@ -134,7 +133,7 @@ func (w catalogWiring) module() Module {
 		Emits:    catalog.EventTypes(),
 		Handlers: map[string]outbox.Handler{
 			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
-				return w.service.PublishEcosystemSections(ctx)
+				return w.publishSections(ctx)
 			},
 		},
 		Commands: w.commands(),
@@ -154,8 +153,18 @@ const watchRestart = time.Minute
 // ecosystemEvery is how often the list of open servers is published anew.
 const ecosystemEvery = 10 * time.Minute
 
-// jobs are the synchronisation, with UPSTREAM_WATCH=on the watcher, and with a resource key the
-// publication of the open servers: leader-only like every job, so one replica holds the change
+// publishSections publishes the open servers to the agents registry; without a resource key there
+// it does nothing and reads nothing of the catalog.
+func (w catalogWiring) publishSections(ctx context.Context) error {
+	on, err := w.id.service.PublishesSections(ctx)
+	if err != nil || !on {
+		return err
+	}
+	return w.service.PublishEcosystemSections(ctx)
+}
+
+// jobs are the synchronisation, with UPSTREAM_WATCH=on the watcher, and the publication of the
+// open servers: leader-only like every job, so one replica holds the change
 // streams and the end of the lead closes them. The publication also runs at start: it is what
 // makes good a change whose event was lost (a replica of an older release marks it processed).
 func (w catalogWiring) jobs() []scheduler.Job {
@@ -163,10 +172,7 @@ func (w catalogWiring) jobs() []scheduler.Job {
 	if w.rt.Config.UpstreamWatch {
 		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
 	}
-	if w.id.service.PublishesSections() {
-		jobs = append(jobs, scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.service.PublishEcosystemSections})
-	}
-	return jobs
+	return append(jobs, scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.publishSections})
 }
 
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every

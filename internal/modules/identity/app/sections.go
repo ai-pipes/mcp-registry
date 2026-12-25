@@ -7,10 +7,22 @@ import "context"
 type Section struct{ Name, Title string }
 
 // PublishSections replaces the resource's sections in the agents registry with exactly these; it
-// does nothing while publishing is off (Deps.Sections nil).
+// does nothing while publishing is off: no publisher, or no resource key in the trust snapshot.
 func PublishSections(ctx context.Context, d Deps, sections []Section) error {
 	if d.Sections == nil {
 		return nil
 	}
-	return d.Sections.PublishSections(ctx, sections)
+	snap, err := currentTrust(ctx, d)
+	if err != nil || snap.Resource == nil {
+		return err
+	}
+	return d.Sections.PublishSections(ctx, *snap.Resource, sections)
+}
+
+// currentTrust is the trust snapshot; the zero one, nothing configured, without Deps.Trust.
+func currentTrust(ctx context.Context, d Deps) (EcosystemSnapshot, error) {
+	if d.Trust == nil {
+		return EcosystemSnapshot{}, nil
+	}
+	return d.Trust.Current(ctx)
 }

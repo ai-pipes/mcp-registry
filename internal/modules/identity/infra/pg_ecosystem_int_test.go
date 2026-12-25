@@ -887,3 +887,72 @@ func TestResealKeyEcosystem(t *testing.T) {
 		t.Fatalf("no key: %+v", out)
 	}
 }
+
+func TestSetStateOnlyLinkedOrRefused(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	linked(t, r, []byte("sealed"))
+	before := getLink(t, r)
+	for _, s := range []domain.LinkState{domain.LinkLinking, domain.LinkUnlinked, "", "other"} {
+		changed, err := r.SetState(ctx, before.Generation, s, []kernel.AuditEntry{{Action: "ecosystem.link_refused"}})
+		if err == nil || changed {
+			t.Fatalf("SetState(%q) = %v, %v, want an error", s, changed, err)
+		}
+	}
+	if l := getLink(t, r); l.State != domain.LinkLinked {
+		t.Fatalf("state = %s", l.State)
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log`); n != 0 {
+		t.Fatalf("audit records: %d", n)
+	}
+}
+
+func TestBeginLinkEcosystemSource(t *testing.T) {
+	_, a := setup(t)
+	r := a.EcosystemLinks
+	l := ecoLink(app.EcosystemSourceEnv)
+	gen, ok := begin(t, r, l)
+	if !ok {
+		t.Fatal("BeginLink lost")
+	}
+	if got := getLink(t, r).Source; got != app.EcosystemSourceLink {
+		t.Fatalf("source = %q, want link", got)
+	}
+	l.Generation = gen
+	if err := r.CompleteLink(context.Background(), l, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := getLink(t, r).Source; got != app.EcosystemSourceLink {
+		t.Fatalf("source after CompleteLink = %q, want link", got)
+	}
+}
+
+// The rows are locked in agent id order, as other writers of many of them should, whatever order the
+// page has.
+func TestApplyFeedEcosystemOrder(t *testing.T) {
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	linked(t, r, []byte("sealed"))
+	exec(t, pool, `create table identity.test_order (n serial, agent_id uuid)`)
+	exec(t, pool, `create function identity.test_order() returns trigger language plpgsql as
+    $$ begin insert into identity.test_order (agent_id) values (new.agent_id); return new; end $$`)
+	exec(t, pool, `create trigger test_order before insert on identity.ecosystem_agents
+    for each row execute function identity.test_order()`)
+
+	ch := domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentC}, {AgentID: agentA}, {AgentID: agentB}}}
+	if !apply(t, r, nil, "c1", ch) {
+		t.Fatal("ApplyFeed lost")
+	}
+	var got string
+	if err := pool.QueryRow(context.Background(),
+		`select string_agg(agent_id::text, ',' order by n) from identity.test_order`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := agentA + "," + agentB + "," + agentC; got != want {
+		t.Fatalf("order = %s, want %s", got, want)
+	}
+	if ch.Agents[0].AgentID != agentC {
+		t.Fatal("the caller's changes were reordered")
+	}
+}

@@ -92,9 +92,25 @@ type Service struct {
 // Section is one section of this gateway's resource in the agents registry.
 type Section = app.Section
 
-// PublishesSections is whether the gateway publishes its sections to the agents registry
-// (CALL_TOKEN_RESOURCE_KEY_FILE set).
-func (s *Service) PublishesSections() bool { return s.d.Sections != nil }
+// PublishesSections is whether the gateway publishes its sections to the agents registry now: it
+// has a resource key there (a link, or CALL_TOKEN_RESOURCE_KEY_FILE).
+func (s *Service) PublishesSections(ctx context.Context) (bool, error) {
+	if s.d.Sections == nil || s.d.Trust == nil {
+		return false, nil
+	}
+	snap, err := s.d.Trust.Current(ctx)
+	return err == nil && snap.Resource != nil, err
+}
+
+// callTokensOn is whether a JWT-shaped value is judged as a call token: call tokens are or were
+// configured. A trust that cannot be read is judged as one too, to answer that it is unavailable.
+func (s *Service) callTokensOn(ctx context.Context) bool {
+	if s.d.Trust == nil {
+		return false
+	}
+	snap, err := s.d.Trust.Current(ctx)
+	return err != nil || snap.Configured
+}
 
 // PublishSections replaces the resource's sections in the agents registry with exactly these; it
 // does nothing while publishing is off.
@@ -259,8 +275,8 @@ func equalFoldASCII(a, b string) bool {
 
 // RequireBearerToken is the guard of /mcp: "Authorization: Bearer <token>" is the only credential,
 // the cookie is ignored. An oat_ value is an OAuth access token (app.AuthenticateOAuthAccess), a
-// JWT-shaped one (looksLikeJWT) an agents registry call token while those are on
-// (app.AuthenticateCallToken), anything else an sk_ token (app.AuthenticateToken); all refuse
+// JWT-shaped one (looksLikeJWT) an agents registry call token once those are configured, by the
+// variables or a link (app.AuthenticateCallToken), anything else an sk_ token (app.AuthenticateToken); all refuse
 // through the one failed-attempts limiter. An unreachable registry is 503
 // call_token_issuer_unavailable, without WWW-Authenticate: the token was not judged. A missing or
 // malformed header is 401 unauthenticated and is not counted by the limiter; a bad token is 401
@@ -330,7 +346,7 @@ func (s *Service) authenticateBearer(w http.ResponseWriter, r *http.Request, mcp
 			return Principal{}, false
 		}
 		authenticate = app.AuthenticateOAuthAccess
-	case s.d.CallTokens != nil && looksLikeJWT(token):
+	case looksLikeJWT(token) && s.callTokensOn(r.Context()):
 		if !mcpOnly {
 			s.refuseOutsideMCP(w, callTokenOnlyAtMCP)
 			return Principal{}, false

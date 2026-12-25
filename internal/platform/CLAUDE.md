@@ -12,7 +12,7 @@ Composition and cross-cutting infrastructure. `app` wires every module (one file
 
 ## Lifecycle
 
-Start: downgrade guard -> migrations -> key check -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
+Start: downgrade guard -> migrations -> key check -> `BeforeServingCheck` (a module may refuse the start; every replica) -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
 
 - **Leader lease** (`leader`): a row with an expiry judged by the database's clock, no advisory lock and no held connection, so a transaction-mode pooler works. A holder trusts its lease for less time than it lasts, so a replica cut off from the database steps down before another can take over. The leader alone runs the jobs, the sweeps and `FirstStart`; every lead starts the schedule afresh, at-start runs included.
 - `FirstStart` runs once per process, on its first lead, which may come after the listener opened: a killed holder's lease must lapse first (about 20 s). Tests that read first-start records after a restart must poll.

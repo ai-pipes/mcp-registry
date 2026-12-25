@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -85,8 +87,9 @@ func linkArgs(l app.EcosystemLink) ([]any, error) {
 // BeginLink replaces what an earlier link left: in the same transaction every token issued before
 // now is refused and the agents are forgotten. Only a first row has no threshold, so a returned one
 // tells a replace from an insert. An env row is replaced in any state: the caller refuses first
-// while the variables that made it are set.
+// while the variables that made it are set. The stored source is link, whatever l says.
 func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.EcosystemLink) (int64, bool, error) {
+	l.Source = app.EcosystemSourceLink
 	args, err := linkArgs(l)
 	if err != nil {
 		return 0, false, err
@@ -129,6 +132,7 @@ func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.Ecosyst
 }
 
 func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.EcosystemLink, audit []kernel.AuditEntry, events []kernel.Event) error {
+	l.Source = app.EcosystemSourceLink // as BeginLink stored it
 	args, err := linkArgs(l)
 	if err != nil {
 		return err
@@ -253,7 +257,9 @@ func (r *pgEcosystemLinkRepository) SyncEnv(ctx context.Context, l app.Ecosystem
 }
 
 // ApplyFeed takes the row first: a second writer with the same cursor waits for it and then finds
-// the cursor moved. The generation tells a link from a later one with the same cursor. greatest ignores nulls, so a zero threshold (null) leaves the stored one.
+// the cursor moved. The generation tells a link from a later one with the same cursor. greatest
+// ignores nulls, so a zero threshold (null) leaves the stored one. The agents are written in id
+// order, so that writers of many rows lock them in one order.
 func (r *pgEcosystemLinkRepository) ApplyFeed(ctx context.Context, generation int64, oldCursor *string, newCursor string, ch domain.FeedChanges, audit []kernel.AuditEntry) (bool, error) {
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		tag, err := tx.Exec(ctx, `
@@ -265,7 +271,8 @@ func (r *pgEcosystemLinkRepository) ApplyFeed(ctx context.Context, generation in
 			return tag, err
 		}
 		batch := &pgx.Batch{}
-		for _, a := range ch.Agents {
+		byID := func(a, b domain.AgentChange) int { return strings.Compare(a.AgentID, b.AgentID) }
+		for _, a := range slices.SortedStableFunc(slices.Values(ch.Agents), byID) {
 			// $2 is "" when the page leaves the state; a new agent is then active. Retired is final.
 			batch.Queue(`
         insert into identity.ecosystem_agents as e (agent_id, state, not_before)
@@ -289,6 +296,9 @@ func threshold(t time.Time) *time.Time {
 }
 
 func (r *pgEcosystemLinkRepository) SetState(ctx context.Context, generation int64, s domain.LinkState, audit []kernel.AuditEntry) (bool, error) {
+	if s != domain.LinkLinked && s != domain.LinkRefused {
+		return false, errors.New("ecosystem link: a standing link is linked or refused")
+	}
 	return changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
 		return tx.Exec(ctx, `update identity.ecosystem_link set state = $1, updated_at = now()
       where id = 1 and `+standing+` and generation = $2 and state <> $1`, string(s), generation)

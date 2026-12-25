@@ -660,9 +660,31 @@ var (
 	ErrCallTokenUnavailable = errors.New("call token keys unavailable")
 )
 
-// SectionPublisher replaces the sections of this gateway's resource in the agents registry.
+// SectionPublisher replaces the sections of this gateway's resource in the agents registry, as that
+// resource (adapter: infra.ResourcePublisher).
 type SectionPublisher interface {
-	PublishSections(ctx context.Context, sections []Section) error
+	PublishSections(ctx context.Context, c ResourceCredentials, sections []Section) error
+}
+
+// EcosystemSnapshot is what the gateway trusts at the moment: the link to the agents registry or
+// the CALL_TOKEN_* variables.
+type EcosystemSnapshot struct {
+	// Configured is false when call tokens were never configured: a value is refused and counted.
+	Configured bool
+	// Verifier is nil when !Configured or the link is not usable.
+	Verifier CallTokenVerifier
+	// ResourceName is the name of this gateway's resource in the registry: a call token's scope
+	// names its sections under it.
+	ResourceName string
+	Link         domain.LinkView
+	// Resource is nil without a resource key: no feed, no publication.
+	Resource *ResourceCredentials
+}
+
+// EcosystemTrust tells what the gateway trusts (adapter: infra.EcosystemTrust). An error means that
+// it cannot be told.
+type EcosystemTrust interface {
+	Current(ctx context.Context) (EcosystemSnapshot, error)
 }
 
 // Deps is everything the identity use cases need.
@@ -679,14 +701,13 @@ type Deps struct {
 	Sessions      SessionRepository
 	PendingLogins PendingLoginRepository
 	LoginLinks    LoginLinkRepository
-	// CallTokens verifies agents registry call tokens; nil: call tokens are off
-	// (CALL_TOKEN_ISSUER unset).
-	CallTokens CallTokenVerifier
-	// CallTokenResource is the name of this gateway's resource in the agents registry
-	// (CALL_TOKEN_RESOURCE_NAME): a call token's scope names its sections under it.
-	CallTokenResource string
-	// Sections publishes this gateway's sections to the agents registry; nil: publishing is off
-	// (CALL_TOKEN_RESOURCE_KEY_FILE unset).
+	// Trust is what call tokens are judged against and what the gateway publishes as; nil: call
+	// tokens are off.
+	Trust EcosystemTrust
+	// EcosystemAgents is what the feed has said about agents; needed with Trust.
+	EcosystemAgents EcosystemAgents
+	// Sections publishes this gateway's sections to the agents registry, with the key of Trust's
+	// snapshot; nil: publishing is off.
 	Sections SectionPublisher
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore

@@ -32,6 +32,9 @@ const (
 	msgRateLimitFail         = "rate limit retention: run failed"
 )
 
+// errEnvBesideLink stops a start with the CALL_TOKEN_* variables and a link made with a link string.
+var errEnvBesideLink = errors.New("CALL_TOKEN_ISSUER is set but the gateway is linked to an agents registry: unset CALL_TOKEN_* or run mcp-registry ecosystem unlink")
+
 // sessionRetentionEvery is the period of the pruning job (DAY_MS in v1.0.1:apps/server/src/platform/scheduler.ts).
 const sessionRetentionEvery = 24 * time.Hour
 
@@ -41,9 +44,14 @@ const rateLimitRetentionEvery = time.Minute
 
 // identityWiring is the identity module built from the runtime. Building it makes no request.
 type identityWiring struct {
-	rt      Runtime
-	deps    idapp.Deps
-	service *identity.Service // built once; identity's routes and the platform's routes share it
+	rt   Runtime
+	deps idapp.Deps
+	// env is the agents registry of the CALL_TOKEN_* variables; nil while they are unset.
+	env   *idinfra.EnvTrust
+	links idapp.EcosystemLinkRepository
+	// resourceTokens are the resource's access tokens, one cache for every client of the registry.
+	resourceTokens *idinfra.ResourceTokens
+	service        *identity.Service // built once; identity's routes and the platform's routes share it
 }
 
 // unconfiguredOIDC is the provider of a server without OIDC_*: both methods fail with a plain
@@ -121,42 +129,59 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 	if rt.Logger != nil {
 		deps.Logger = rt.Logger
 	}
-	// Off unless configured, and then nothing is logged: the start log stays as it was.
-	if t := cfg.CallTokens; t != nil {
-		deps.CallTokens = idinfra.NewCallTokenVerifier(idinfra.CallTokenConfig{
-			Issuer: t.Issuer, Audience: t.Audience, JWKSURL: t.JWKSURL, Logger: rt.Logger, Clock: rt.Clock,
-		})
-		deps.CallTokenResource = t.ResourceName
-		if rt.Logger != nil {
-			rt.Logger.Info(fmt.Sprintf("call tokens: accepting tokens of %s for audience %s", t.Issuer, t.Audience))
-		}
-		if t.ResourceKey.IsSet() {
-			deps.Sections = resourceClient(rt, t)
-		}
+	// Trust is the CALL_TOKEN_* variables or a link; both at once stop the start (checkEcosystem).
+	// Without the variables nothing is logged: the start log stays as it was.
+	env := envTrustOf(rt)
+	tokens := idinfra.NewResourceTokens()
+	deps.EcosystemAgents = pg.EcosystemAgents
+	deps.Trust = idinfra.NewEcosystemTrust(idinfra.EcosystemTrustConfig{
+		Env: env, Links: pg.EcosystemLinks, Box: rt.Box, Clock: rt.Clock, Logger: rt.Logger,
+		Verifiers: func(issuer, audience, jwks string) idapp.CallTokenVerifier {
+			return idinfra.NewCallTokenVerifier(idinfra.CallTokenConfig{
+				Issuer: issuer, Audience: audience, JWKSURL: jwks, Logger: rt.Logger, Clock: rt.Clock,
+			})
+		},
+	})
+	deps.Sections = idinfra.NewResourcePublisher(idinfra.ResourcePublisherConfig{
+		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
+	})
+	return identityWiring{
+		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, resourceTokens: tokens,
+		service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure}),
 	}
-	return identityWiring{rt: rt, deps: deps, service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure})}
 }
 
-// resourceClient is the publisher of the gateway's sections: the resource is the audience's UUID.
-// Load has checked the key, so a failure to parse it cannot happen; publishing would then stay off,
-// with a warning.
-func resourceClient(rt Runtime, t *config.CallTokenTrust) idapp.SectionPublisher {
+// envTrustOf is the agents registry of the CALL_TOKEN_* variables, nil while they are unset. The
+// resource is the audience's UUID. Load has checked the key, so a failure to parse it cannot
+// happen; publishing would then stay off, with a warning.
+func envTrustOf(rt Runtime) *idinfra.EnvTrust {
+	t := rt.Config.CallTokens
+	if t == nil {
+		return nil
+	}
+	env := &idinfra.EnvTrust{
+		Issuer: t.Issuer, Audience: t.Audience, JWKSURL: t.JWKSURL, ResourceName: t.ResourceName,
+		RegistryURL: t.RegistryURL,
+	}
+	if rt.Logger != nil {
+		rt.Logger.Info(fmt.Sprintf("call tokens: accepting tokens of %s for audience %s", t.Issuer, t.Audience))
+	}
+	if !t.ResourceKey.IsSet() {
+		return env
+	}
 	key, err := config.ParseResourceKey(t.ResourceKey)
 	if err != nil {
 		if rt.Logger != nil {
 			rt.Logger.Warn("call tokens: not publishing sections: the resource key cannot be used")
 		}
-		return nil
+		return env
 	}
-	id := strings.TrimPrefix(t.Audience, "urn:uuid:")
+	env.Key = idinfra.NewResourceKey(key)
 	if rt.Logger != nil {
-		rt.Logger.Info(fmt.Sprintf("call tokens: publishing sections to %s as resource %s", t.Issuer, id))
+		rt.Logger.Info(fmt.Sprintf("call tokens: publishing sections to %s as resource %s",
+			t.Issuer, strings.TrimPrefix(t.Audience, "urn:uuid:")))
 	}
-	return idinfra.NewResourceClient(idinfra.ResourceClientConfig{
-		Issuer: t.Issuer, RegistryURL: t.RegistryURL, ResourceID: id, ResourceName: t.ResourceName,
-		Key: idinfra.NewResourceKey(key), Logger: rt.Logger, Clock: rt.Clock,
-		Tokens: idinfra.NewResourceTokens(),
-	})
+	return env
 }
 
 // oauthEnabled is MCP_OAUTH=auto (config.Load's default; the zero configuration of a test is off).
@@ -198,11 +223,29 @@ func (w identityWiring) module() Module {
 		}, {
 			Name: "rate-limit-retention", Every: rateLimitRetentionEvery, Run: w.pruneRateLimits,
 		}},
-		FirstStart: w.firstStart,
-		Commands:   w.commands(),
+		FirstStart:         w.firstStart,
+		BeforeServingCheck: w.checkEcosystem,
+		Commands:           w.commands(),
 		// Disabling a person writes identity.user_disabled in its transaction (connections handles it).
 		Emits: identity.EventTypes(),
 	}
+}
+
+// checkEcosystem stores what the CALL_TOKEN_* variables configure as the link's row, so that the
+// feed has somewhere to keep what it learns, and refuses the start beside a link made with a link
+// string. Without the variables it does nothing.
+func (w identityWiring) checkEcosystem(ctx context.Context) error {
+	if w.env == nil {
+		return nil
+	}
+	conflict, err := w.links.SyncEnv(ctx, w.env.Link())
+	if err != nil {
+		return &startError{text: "cannot store the agents registry configuration", cause: err}
+	}
+	if conflict {
+		return errEnvBesideLink
+	}
+	return nil
 }
 
 // firstStart is announceFirstStart (v1.0.1:apps/server/src/platform/bootstrap.ts): without OIDC,

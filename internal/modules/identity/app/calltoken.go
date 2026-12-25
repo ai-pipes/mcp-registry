@@ -12,33 +12,71 @@ import (
 // acts as the agent's service account, which the agent's first token creates (managedAgent), with
 // the groups and sections of the token (domain.CallTokenPrincipal); TokenID is domain.CallTokenID.
 //
+// The token is judged against the trust snapshot (Deps.Trust) and what the registry's feed said
+// about the link and the agent (domain.JudgeEcosystemToken): a refused agent or link is the generic
+// invalid token, a token older than a threshold is answered as an expired one.
+//
 // Only what a working registry never sends is counted per ip (rejectBearer): a value while call
 // tokens are off, a token that does not verify and claims the registry never issues. An
-// unreachable registry, an expired token and a refused account are not the presenter's guesswork
-// and are not counted. An account refusal is the generic invalid token, whatever its reason, so it
-// does not tell which accounts exist.
+// unreachable registry, an expired token, a refusal by the link or the feed and a refused account
+// are not the presenter's guesswork and are not counted. An account refusal is the generic invalid
+// token, whatever its reason, so it does not tell which accounts exist.
 func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
 	reject := func() (domain.Principal, error) {
 		return domain.Principal{}, rejectBearer(ctx, deps, ip, "")
 	}
 
-	if deps.CallTokens == nil {
+	unavailable := func() (domain.Principal, error) {
+		return domain.Principal{}, domain.Err(domain.CodeCallTokenIssuerUnavailable, "the agents registry cannot be reached")
+	}
+
+	snap, err := currentTrust(ctx, deps)
+	if err != nil {
+		return unavailable()
+	}
+	if !snap.Configured {
 		return reject()
 	}
-	claims, err := deps.CallTokens.Verify(ctx, token)
+	// A link that is not usable says nothing about the presented value: not counted.
+	invalid := func() (domain.Principal, error) {
+		return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
+	}
+	if snap.Verifier == nil || snap.Link.State != domain.LinkLinked {
+		return invalid()
+	}
+	claims, err := snap.Verifier.Verify(ctx, token)
 	if errors.Is(err, ErrCallTokenUnavailable) {
-		return domain.Principal{}, domain.Err(domain.CodeCallTokenIssuerUnavailable, "the agents registry cannot be reached")
+		return unavailable()
 	}
 	if err != nil {
 		return reject()
 	}
 	now := deps.Clock.Now()
-	if domain.CallTokenExpired(claims, now) {
+	// renew answers an expired token and one issued before a threshold of the feed alike, so that
+	// an agent fetches a new one.
+	renew := func() (domain.Principal, error) {
 		return domain.Principal{}, domain.ErrTokenRefused(domain.RejectText(domain.RejectExpired, deps.TokensURL))
+	}
+	if domain.CallTokenExpired(claims, now) {
+		return renew()
 	}
 	sub, ok := domain.CallTokenSub(claims, now)
 	if !ok {
 		return reject()
+	}
+	// Before the account: a refused agent gets none.
+	agent, err := deps.EcosystemAgents.Get(ctx, claims.Subject)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	switch domain.JudgeEcosystemToken(claims.IssuedAt, snap.Link, agent) {
+	case domain.VerdictAccept:
+	case domain.VerdictRenew:
+		return renew()
+	case domain.VerdictRefuse:
+		return invalid()
+	default:
+		return invalid()
 	}
 	groups := domain.CallTokenEcosystemGroups(claims.Groups)
 	user, err := managedAgent(ctx, deps, sub, claims.Subject, groups)
@@ -46,9 +84,9 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 		return domain.Principal{}, err
 	}
 	if user == nil {
-		return domain.Principal{}, domain.Err(domain.CodeInvalidToken, "invalid token")
+		return invalid()
 	}
-	sections := domain.CallTokenSections(claims.Scope, deps.CallTokenResource)
+	sections := domain.CallTokenSections(claims.Scope, snap.ResourceName)
 	return domain.CallTokenPrincipal(*user, groups, sections, domain.CallTokenID(claims)), nil
 }
 

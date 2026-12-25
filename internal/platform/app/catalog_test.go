@@ -175,7 +175,7 @@ func TestCatalogWiringFacts(t *testing.T) {
 		t.Errorf("interval = %v, want SYNC_INTERVAL_HOURS", e.c.interval)
 	}
 	jobs := e.c.module().Jobs
-	if len(jobs) != 1 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour {
+	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour || jobs[1].Name != "ecosystem-sections" {
 		t.Errorf("jobs = %+v", jobs)
 	}
 	if d.Watcher != nil {
@@ -295,7 +295,7 @@ func sortedCopy(in []string) []string {
 func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 	e := newWiringEnvWith(t, func(c *config.Config) { c.UpstreamWatch = true }, "")
 	jobs := e.c.module().Jobs
-	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute {
+	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}
@@ -366,7 +366,7 @@ func TestEcosystemPublicationIsWiredByTheResourceKey(t *testing.T) {
 			t.Error("the job hid a failed publication")
 		}
 	})
-	t.Run("without a key: the handler does nothing and there is no job", func(t *testing.T) {
+	t.Run("without a key: the handler and the job do nothing", func(t *testing.T) {
 		e := newWiringEnv(t)
 		w := catalogWiringOver(e.c.rt, e.w, catinfraRepos(failingServers{}), noUpstream{})
 		m := w.module()
@@ -377,8 +377,13 @@ func TestEcosystemPublicationIsWiredByTheResourceKey(t *testing.T) {
 		if err := handle(context.Background(), map[string]any{"server": "gitea"}); err != nil {
 			t.Fatal(err)
 		}
-		if ecosystemJob(m) != nil {
+		job := ecosystemJob(m)
+		if job == nil {
 			t.Fatalf("jobs = %+v", m.Jobs)
+		}
+		// failingServers: nothing of the catalog is read.
+		if err := job.Run(context.Background()); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

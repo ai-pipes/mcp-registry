@@ -745,9 +745,25 @@ func (v *callVerifier) Verify(_ context.Context, raw string) (domain.CallTokenCl
 	}, nil
 }
 
+// linkTrust answers every read with snap and err.
+type linkTrust struct {
+	snap app.EcosystemSnapshot
+	err  error
+}
+
+func (l *linkTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return l.snap, l.err }
+
+// noAgents: the feed has said nothing.
+type noAgents struct{ app.EcosystemAgents }
+
+func (noAgents) Get(context.Context, string) (*domain.EcosystemAgent, error) { return nil, nil }
+
 // withCallTokens turns call tokens on with v and stores the agent's service account.
 func withCallTokens(s *setup, v *callVerifier) {
-	s.deps.CallTokens = v
+	s.deps.Trust = &linkTrust{snap: app.EcosystemSnapshot{
+		Configured: true, Verifier: v, Link: domain.LinkView{State: domain.LinkLinked},
+	}}
+	s.deps.EcosystemAgents = noAgents{}
 	s.deps.Users.(users)[agentUserID] = &domain.User{
 		ID: agentUserID, OIDCSub: domain.CallTokenSubPrefix + agentID, Name: "agent", Role: domain.RoleMember, Kind: domain.KindService,
 		EcosystemManaged: true,
@@ -843,6 +859,28 @@ func TestCallTokenIssuerOutageIs503AndNotCounted(t *testing.T) {
 	}
 	if r := serve(h, request(auth("Bearer sk_good"))); r.StatusCode != 200 {
 		t.Errorf("sk_ during the outage: %d", r.StatusCode)
+	}
+}
+
+// A trust that was never configured answers as a gateway without call tokens; one that cannot be
+// read answers 503 to a JWT-shaped value and leaves the others alone.
+func TestCallTokenTrustStates(t *testing.T) {
+	s := newSetup()
+	withCallTokens(s, &callVerifier{})
+	trust := s.deps.Trust.(*linkTrust) //nolint:forcetypeassert // set by withCallTokens
+	plain := serve(bearerHandler(newSetup()), request(auth("Bearer "+jwtBearer)))
+	trust.snap = app.EcosystemSnapshot{}
+	off := serve(bearerHandler(s), request(auth("Bearer "+jwtBearer)))
+	if a, b := body(off), body(plain); off.StatusCode != plain.StatusCode || a != b {
+		t.Errorf("never configured: %d %s, want %d %s", off.StatusCode, a, plain.StatusCode, b)
+	}
+	trust.err = errors.New("database down")
+	r := serve(bearerHandler(s), request(auth("Bearer "+jwtBearer)))
+	if got := body(r); r.StatusCode != 503 || !strings.Contains(got, "call_token_issuer_unavailable") {
+		t.Errorf("unreadable: %d %s", r.StatusCode, got)
+	}
+	if r := serve(bearerHandler(s), request(auth("Bearer sk_good"))); r.StatusCode != 200 {
+		t.Errorf("sk_: %d", r.StatusCode)
 	}
 }
 
