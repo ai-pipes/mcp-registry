@@ -14,6 +14,7 @@ import (
 	scimdomain "github.com/ai-pipes/mcp-registry/ee/modules/scim/domain"
 	scimhttp "github.com/ai-pipes/mcp-registry/ee/modules/scim/http"
 	"github.com/ai-pipes/mcp-registry/ee/platform/license"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
@@ -80,7 +81,7 @@ func scimSettingsOf(env map[string]string) (scimSettings, error) {
 // server and in the CLI.
 func scimExtension(s scimSettings, lic *license.License) app.Extension {
 	return func(rt app.Runtime, core app.Core) app.Module {
-		pool := newSCIMPool(rt.Config)
+		pool := newSCIMPool(rt.Config, kernel.TracerOr(rt.Tracer))
 		d := scimDeps(rt, pool)
 		d.People = core.Identity
 		d.GroupName = s.groupName

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -52,7 +53,7 @@ func TestNewSCIMPoolOpensTheConfiguredDatabase(t *testing.T) {
 		DatabaseURL:      config.NewSecret("postgres://u@127.0.0.1:1/db?sslmode=disable&connect_timeout=1"),
 		DatabasePassword: config.NewSecret("pw"),
 	}
-	p := newSCIMPool(cfg)
+	p := newSCIMPool(cfg, kernel.NoTracer)
 	defer func() { _ = p.Close(context.Background()) }()
 	_, err := p.Exec(context.Background(), "select 1")
 	if err == nil {

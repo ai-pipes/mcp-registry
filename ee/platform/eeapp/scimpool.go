@@ -9,8 +9,10 @@ import (
 	"time"
 
 	sciminfra "github.com/ai-pipes/mcp-registry/ee/modules/scim/infra"
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
+	"github.com/ai-pipes/mcp-registry/internal/platform/tracing"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,8 +53,13 @@ type scimPool struct {
 
 var _ sciminfra.DB = (*scimPool)(nil)
 
-// newSCIMPool is the pool of cfg's database, not opened yet.
-func newSCIMPool(cfg config.Config) *scimPool {
+// newSCIMPool is the pool of cfg's database, not opened yet. Its statements are traced by tracer, as
+// the core pool's are; kernel.NoTracer traces nothing.
+func newSCIMPool(cfg config.Config, tracer kernel.Tracer) *scimPool {
+	var queries pgx.QueryTracer
+	if tracer != kernel.NoTracer {
+		queries = tracing.PgxTracer(tracer)
+	}
 	return &scimPool{open: func(ctx context.Context) (*pgxpool.Pool, error) {
 		var password *string
 		if cfg.DatabasePassword.IsSet() {
@@ -64,6 +71,7 @@ func newSCIMPool(cfg config.Config) *scimPool {
 		return db.Open(octx, cfg.DatabaseURL.Reveal(), password, db.Options{
 			MaxConns:         scimPoolMax,
 			StatementTimeout: time.Duration(cfg.DBStatementTimeoutMS) * time.Millisecond,
+			Tracer:           queries,
 		})
 	}}
 }
