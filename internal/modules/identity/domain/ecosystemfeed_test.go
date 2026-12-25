@@ -93,13 +93,10 @@ func TestPlanFeedChanges(t *testing.T) {
 
 func TestPlanFeedChangesBounds(t *testing.T) {
 	for name, e := range map[string]domain.FeedEvent{
-		"short id":                   ev("agent.suspended", "x", 100),
-		"upper case id":              ev("agent.suspended", "2B6F1C2A-4D5E-4F60-8A7B-9C0D1E2F3A4B", 100),
-		"no id":                      ev("agent.resumed", "", 0),
-		"suspended without nb":       ev("agent.suspended", feedAgentA, 0),
-		"retired with negative nb":   ev("agent.retired", feedAgentA, -1),
-		"access changed without nb":  ev("agent.access_changed", feedAgentA, 0),
-		"resource change without nb": ev("resource.access_changed", "", 0),
+		"short id":            ev("agent.suspended", "x", 100),
+		"upper case id":       ev("agent.suspended", "2B6F1C2A-4D5E-4F60-8A7B-9C0D1E2F3A4B", 100),
+		"no id":               ev("agent.resumed", "", 0),
+		"bad id and bad time": ev("agent.retired", "x", 0),
 	} {
 		got := domain.PlanFeedChanges([]domain.FeedEvent{e}, feedNow)
 		if want := (domain.FeedChanges{Skipped: 1}); !reflect.DeepEqual(got, want) {
@@ -159,6 +156,32 @@ func TestJudgeEcosystemToken(t *testing.T) {
 	} {
 		if got := domain.JudgeEcosystemToken(iat, tc.link, tc.agent); got != tc.want {
 			t.Errorf("%s: verdict %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A revocation with an unusable not_before still applies, from the gateway's own clock.
+func TestPlanFeedChangesFailsClosed(t *testing.T) {
+	now := feedNow.Add(700 * time.Millisecond)
+	fallback := time.Unix(feedNow.Unix()+2, 0)
+	of := func(state domain.AgentState) domain.FeedChanges {
+		return domain.FeedChanges{
+			Agents:    []domain.AgentChange{{AgentID: feedAgentA, State: state, NotBefore: fallback}},
+			Anomalies: 1,
+		}
+	}
+	for name, tc := range map[string]struct {
+		event domain.FeedEvent
+		want  domain.FeedChanges
+	}{
+		"suspended without":       {ev("agent.suspended", feedAgentA, 0), of(domain.AgentSuspended)},
+		"retired with a negative": {ev("agent.retired", feedAgentA, -1), of(domain.AgentRetired)},
+		"access changed without":  {ev("agent.access_changed", feedAgentA, 0), of("")},
+		"resource change without": {ev("resource.access_changed", "", 0), domain.FeedChanges{LinkNotBefore: fallback, Anomalies: 1}},
+		"resumed carries none":    {ev("agent.resumed", feedAgentA, -1), domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: feedAgentA, State: domain.AgentActive}}}},
+	} {
+		if got := domain.PlanFeedChanges([]domain.FeedEvent{tc.event}, now); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

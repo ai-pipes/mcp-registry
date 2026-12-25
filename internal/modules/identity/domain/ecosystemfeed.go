@@ -58,12 +58,17 @@ type AgentChange struct {
 type FeedChanges struct {
 	Agents        []AgentChange // one per agent, in order of first appearance
 	LinkNotBefore time.Time     // zero leaves the link's threshold
-	Skipped       int           // events of a known type that could not be used
+	Skipped       int           // events dropped: their agent id is not usable
+	Anomalies     int           // events applied with a local threshold: theirs was missing or not positive
 }
 
 // MaxNotBeforeAhead caps how far ahead of the gateway's clock a threshold may lie, so that a wrong
 // one cannot lock agents out for longer.
 const MaxNotBeforeAhead = 5 * time.Minute
+
+// notBeforeMargin is in seconds: the registry's not_before is floor(occurred_at) + 2, and a
+// threshold made here has the same form.
+const notBeforeMargin = 2
 
 // The event types of the feed.
 const (
@@ -74,9 +79,11 @@ const (
 	feedResourceAccessChanged = "resource.access_changed"
 )
 
-// PlanFeedChanges folds a page of events, in the feed's order: the last state of an agent wins,
-// except that retired is final, and so does its largest threshold. An event of an unknown type is ignored; one of a known type with an agent
-// id that is not a canonical UUID, or without the threshold its type carries, is skipped and counted.
+// PlanFeedChanges folds a page of events, in the feed's order: of an agent's states the last one
+// wins, except that retired is final; of the thresholds the largest one wins. An event of an unknown type is
+// ignored; one of a known type with an agent id that is not a canonical UUID is skipped and counted.
+// It fails closed on a missing or non-positive not_before: the event applies with a local threshold
+// and is counted as an anomaly.
 func PlanFeedChanges(events []FeedEvent, now time.Time) FeedChanges {
 	var out FeedChanges
 	index := map[string]int{}
@@ -96,13 +103,18 @@ func PlanFeedChanges(events []FeedEvent, now time.Time) FeedChanges {
 		default:
 			continue
 		}
-		if ofAgent && !isCanonicalUUID(e.AgentID) || hasThreshold && e.NotBefore <= 0 {
+		if ofAgent && !isCanonicalUUID(e.AgentID) {
 			out.Skipped++
 			continue
 		}
 		var notBefore time.Time
 		if hasThreshold {
-			notBefore = feedThreshold(e.NotBefore, now)
+			seconds := e.NotBefore
+			if seconds <= 0 {
+				seconds = now.Unix() + notBeforeMargin
+				out.Anomalies++
+			}
+			notBefore = feedThreshold(seconds, now)
 		}
 		if !ofAgent {
 			out.LinkNotBefore = later(out.LinkNotBefore, notBefore)
@@ -154,6 +166,8 @@ const (
 
 // JudgeEcosystemToken judges a call token issued at iat; agent is nil when the feed has said nothing
 // about its agent. It fails closed: only a linked link and an active agent let a token through.
+// A token issued exactly at a threshold passes: not_before is floor(occurred_at) + 2 (contract S6),
+// so such a token was issued at least 1 s after the event.
 func JudgeEcosystemToken(iat time.Time, link LinkView, agent *EcosystemAgent) TokenVerdict {
 	if link.State != LinkLinked || agent != nil && agent.State != AgentActive {
 		return VerdictRefuse
