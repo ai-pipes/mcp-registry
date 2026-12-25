@@ -38,9 +38,10 @@ database:
 #   audit-chain-key, audit-chain-key-previous, audit-webhook-secret,
 #   audit-webhook-authorization, audit-syslog-ca
 #                       only with the matching auditExport.* switch
+#   otlp-headers        only with tracing.headers
 # It is mounted read-only at /run/secrets/mcp-registry; the app reads the files through
-# SECRETS_KEY_FILE, SECRETS_KEY_OLD_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE
-# and the AUDIT_*_FILE variables. The files are read at the start: after a change of the Secret alone
+# SECRETS_KEY_FILE, SECRETS_KEY_OLD_FILE, PGPASSWORD_FILE, OIDC_CLIENT_SECRET_FILE, LICENSE_KEY_FILE,
+# OTEL_EXPORTER_OTLP_HEADERS_FILE and the AUDIT_*_FILE variables. The files are read at the start: after a change of the Secret alone
 # run `kubectl rollout restart`. Required.
 existingSecret: ''
 
@@ -98,10 +99,15 @@ auditExport:
   webhookAuthorization: false
   syslogCA: false
 
+# Tracing itself is turned on in env, with OTEL_EXPORTER_OTLP_ENDPOINT (README.md, "Tracing").
+tracing:
+  # The receiver wants a credential: the existingSecret's key otlp-headers, a list like
+  # Authorization=Bearer%20<token>, read through OTEL_EXPORTER_OTLP_HEADERS_FILE.
+  headers: false
+
 # Other settings of the gateway, by their environment variable names (CONFIGURATION.md),
 # e.g. TRUST_PROXY: 'true', OIDC_ADMIN_GROUP: mcp-admins, LOG_LEVEL: debug. The variables the chart
-# sets itself and the secrets are refused here (values.schema.json). A credential in
-# OTEL_EXPORTER_OTLP_HEADERS would be plain text in the Deployment (README.md, "Tracing").
+# sets itself and the secrets are refused here (values.schema.json).
 env: {}
 
 service:

@@ -222,6 +222,16 @@
       },
       "additionalProperties": false
     },
+    "tracing": {
+      "description": "Tracing is turned on in env (OTEL_EXPORTER_OTLP_ENDPOINT); headers mounts the existingSecret's key otlp-headers, read through OTEL_EXPORTER_OTLP_HEADERS_FILE.",
+      "type": "object",
+      "properties": {
+        "headers": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "env": {
       "description": "Other settings by their environment variable names; the ones the chart sets and the secrets are refused.",
       "type": "object",
@@ -250,6 +260,10 @@
             "AUDIT_WEBHOOK_AUTHORIZATION",
             "AUDIT_WEBHOOK_AUTHORIZATION_FILE",
             "AUDIT_SYSLOG_CA_FILE",
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "OTEL_EXPORTER_OTLP_HEADERS_FILE",
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE",
             "PUBLIC_URL",
             "DATABASE_URL",
             "DATABASE_MIGRATION_URL",

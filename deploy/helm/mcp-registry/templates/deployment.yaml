@@ -143,6 +143,11 @@ spec:
             - name: AUDIT_SYSLOG_CA_FILE
               value: /run/secrets/mcp-registry/audit-syslog-ca
             {{- end }}
+            {{- /* In parentheses: with --reuse-values from an older release there is no tracing. */}}
+            {{- if (.Values.tracing).headers }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS_FILE
+              value: /run/secrets/mcp-registry/otlp-headers
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: METRICS_PORT
               value: {{ include "mcp-registry.metricsPort" . | quote }}
@@ -230,6 +235,10 @@ spec:
               {{- if .Values.auditExport.syslogCA }}
               - key: audit-syslog-ca
                 path: audit-syslog-ca
+              {{- end }}
+              {{- if (.Values.tracing).headers }}
+              - key: otlp-headers
+                path: otlp-headers
               {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - **OpenTelemetry tracing.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the address of your Collector (OTLP over HTTP, port 4318) and each request, tool call, search, token renewal, synchronisation, scheduled job and audit export becomes a trace that shows where its time went. What a change causes later, such as indexing, is in the trace of that change. Log records then carry `traceId` and `spanId`, and the root span of a request carries its `X-Request-Id`, so logs, audit records and traces lead to each other. Traces hold no arguments, results, search texts, people, tokens or SQL text; they do name your upstream hosts, servers and tools. Off by default; a Collector that is down costs traces, never a call. No migration. See OPERATIONS.md, ["Tracing"](OPERATIONS.md#tracing), and CONFIGURATION.md, ["Tracing"](CONFIGURATION.md#tracing).
+- **Chart value** `tracing.headers`: the credential of the trace receiver comes from the Secret's key `otlp-headers`; the chart refuses it in `env`.
 
 ### Changed
 

@@ -278,7 +278,7 @@ lint() {
   helm lint --strict "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true --set oidc.issuer=https://id.example.com \
     --set oidc.clientId=mcp --set ingress.enabled=true --set 'ingress.hosts[0]=mcp.example.com' \
     --set metrics.serviceMonitor.enabled=true --set license.enabled=true --set image.digest="sha256:$(printf '0%.0s' {1..64})" \
-    --set auditExport.chainKey=true --set auditExport.chainKeyPrevious=true --set auditExport.webhookSecret=true --set auditExport.webhookAuthorization=true --set auditExport.syslogCA=true
+    --set auditExport.chainKey=true --set auditExport.chainKeyPrevious=true --set auditExport.webhookSecret=true --set auditExport.webhookAuthorization=true --set auditExport.syslogCA=true --set tracing.headers=true
 
   step "the values schema and the templates refuse what they must"
   refused publicUrl
@@ -297,6 +297,10 @@ lint() {
     refused "['\"]${v}_FILE['\"]" -f "$SMOKE_VALUES" --set "env.${v}_FILE=/x"
   done
   refused "['\"]AUDIT_SYSLOG_CA_FILE['\"]" -f "$SMOKE_VALUES" --set env.AUDIT_SYSLOG_CA_FILE=/x
+  for v in OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_TRACES_HEADERS; do
+    refused "['\"]${v}['\"]" -f "$SMOKE_VALUES" --set "env.${v}=x"
+    refused "['\"]${v}_FILE['\"]" -f "$SMOKE_VALUES" --set "env.${v}_FILE=/x"
+  done
   refused "['\"]PUBLIC_URL['\"]" -f "$SMOKE_VALUES" --set env.PUBLIC_URL=http://other
   refused oidc -f "$SMOKE_VALUES" --set oidc.enabled=true
   refused "['\"]SECRETS_KEY_OLD_FILE['\"]" -f "$SMOKE_VALUES" --set env.SECRETS_KEY_OLD_FILE=/x
@@ -312,17 +316,22 @@ lint() {
   local rendered
   rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set oidc.enabled=true \
     --set oidc.issuer=https://id.example.com --set oidc.clientId=mcp --set license.enabled=true \
-    --set auditExport.chainKey=true --set auditExport.chainKeyPrevious=true --set auditExport.webhookSecret=true --set auditExport.webhookAuthorization=true --set auditExport.syslogCA=true)"
+    --set auditExport.chainKey=true --set auditExport.chainKeyPrevious=true --set auditExport.webhookSecret=true --set auditExport.webhookAuthorization=true --set auditExport.syslogCA=true --set tracing.headers=true)"
   grep -q 'secretKeyRef' <<<"$rendered" && fail "the rendered chart takes a value from a Secret into the environment"
   for v in SECRETS_KEY_FILE PGPASSWORD_FILE OIDC_CLIENT_SECRET_FILE LICENSE_KEY_FILE AUDIT_CHAIN_KEY_FILE \
-    AUDIT_CHAIN_KEY_PREVIOUS_FILE AUDIT_WEBHOOK_SECRET_FILE AUDIT_WEBHOOK_AUTHORIZATION_FILE AUDIT_SYSLOG_CA_FILE; do
+    AUDIT_CHAIN_KEY_PREVIOUS_FILE AUDIT_WEBHOOK_SECRET_FILE AUDIT_WEBHOOK_AUTHORIZATION_FILE AUDIT_SYSLOG_CA_FILE \
+    OTEL_EXPORTER_OTLP_HEADERS_FILE; do
     grep -qE "^ +- name: ${v}$" <<<"$rendered" || fail "the rendered chart does not set ${v}"
   done
   grep -qE '^ +- key: license-key$' <<<"$rendered" || fail "license.enabled does not mount the Secret's key license-key"
   for k in audit-chain-key audit-chain-key-previous audit-webhook-secret audit-webhook-authorization audit-syslog-ca; do
     grep -qE "^ +- key: ${k}$" <<<"$rendered" || fail "the auditExport switches do not mount the Secret's key ${k}"
   done
+  grep -qE '^ +- key: otlp-headers$' <<<"$rendered" || fail "tracing.headers does not mount the Secret's key otlp-headers"
+  # --reuse-values from a release without the value.
+  helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES" --set tracing=null >/dev/null || fail "the chart does not render without tracing"
   rendered="$(helm template "$RELEASE" "$CHART" -f "$SMOKE_VALUES")"
+  grep -q 'OTEL_\|otlp-headers' <<<"$rendered" && fail "the chart sets a tracing variable without tracing.headers"
   grep -q 'LICENSE_KEY_FILE\|license-key' <<<"$rendered" && fail "the chart sets LICENSE_KEY_FILE without license.enabled"
   grep -q 'AUDIT_\|audit-' <<<"$rendered" && fail "the chart sets an audit export variable without its auditExport switch"
   echo "lint: ok; schema refusals: ok; secrets only as files"
