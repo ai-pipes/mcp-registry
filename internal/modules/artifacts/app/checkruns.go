@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
 
@@ -57,8 +58,10 @@ func NewCheckRuns() *CheckRuns {
 
 // do is the report of the content the key identifies: a remembered one, the one of a run in
 // progress, or a new run's. The run has its own context, with ctx's values: it ends early only when
-// every caller has gone. A failed run is not remembered.
-func (c *CheckRuns) do(ctx context.Context, key string, check func(context.Context) (domain.CheckReport, error)) (domain.CheckReport, error) {
+// every caller has gone. A failed run is not remembered. Every caller that waits has a span in its own
+// trace, around the wait for a slot and the run; what the run reads is in the trace of the caller that
+// started it.
+func (c *CheckRuns) do(ctx context.Context, tracer kernel.Tracer, key string, check func(context.Context) (domain.CheckReport, error)) (report domain.CheckReport, err error) {
 	if err := ctx.Err(); err != nil {
 		return domain.CheckReport{}, err
 	}
@@ -70,6 +73,13 @@ func (c *CheckRuns) do(ctx context.Context, key string, check func(context.Conte
 		return ownReport(report), nil
 	}
 	run := c.running[key]
+	ctx, span := kernel.TracerOr(tracer).Start(ctx, "artifact.checks", kernel.SpanInternal, kernel.AttrBool("mcp_registry.shared", run != nil))
+	defer func() {
+		if err != nil {
+			span.Fail(kernel.ErrorLabel(err))
+		}
+		span.End()
+	}()
 	if run == nil {
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run = &checkRun{cancel: cancel, done: make(chan struct{})}

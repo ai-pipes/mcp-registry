@@ -72,7 +72,7 @@ func checkContent(ctx context.Context, deps Deps, kind domain.Kind, parsed domai
 		return domain.CheckReport{}, err
 	}
 	entries := m.Entries()
-	return deps.Checks.do(ctx, contentKey(deps.Hasher, kind, entries), func(ctx context.Context) (domain.CheckReport, error) {
+	return deps.Checks.do(ctx, deps.Tracer, contentKey(deps.Hasher, kind, entries), func(ctx context.Context) (domain.CheckReport, error) {
 		c := domain.NewContentChecker()
 		for _, e := range entries {
 			if err := ctx.Err(); err != nil {

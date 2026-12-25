@@ -92,7 +92,7 @@ func traceSearches(t *testing.T) {
 	admin, tok := s.adminOf("alice")
 	s.register(admin, "files", newMCPFake(t, "echo"), noAuth, "", 0)
 	body, form := skillUpload(t, "deploy", "ships containers", "run the script")
-	s.expect(201, "POST", "/api/artifacts/skill", admin.cookie, body, "Content-Type", form)
+	uploaded, _ := s.expect(201, "POST", "/api/artifacts/skill", admin.cookie, body, "Content-Type", form)
 	waitCount(t, s.url, 1, artifactVectorsOf, "skill")
 	waitCount(t, s.url, 0, unprocessed)
 	tools := s.mcp(tok, "search_tools", `{"query":"echo"}`)
@@ -106,6 +106,7 @@ func traceSearches(t *testing.T) {
 		s.request(spans, id, "POST /mcp",
 			in+" > search.fts > WITH search.documents", in+" > search.embed > HTTP POST [embedder]", in+" > search.vector > SELECT search.documents")
 	}
+	s.request(spans, uploaded, "POST /api/artifacts/{kind}", "artifact.checks", "INSERT artifacts.artifacts")
 	s.request(spans, skill, "POST /mcp", "tools/call get_skill > SELECT artifacts.artifacts")
 	s.request(spans, folders, "POST /mcp", "tools/call list_folders > SELECT artifacts.folders")
 }

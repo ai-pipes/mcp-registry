@@ -38,6 +38,7 @@ func artifactsWiringOver(rt Runtime, id identityWiring, repos artinfra.Repos) ar
 		Hasher: artinfra.SHA256Hasher{}, Decoder: artinfra.YAMLDecoder{}, IDs: artinfra.NewUUIDs(), Clock: rt.Clock,
 		People: artifactsPeople{id.service}, Search: late, Imports: repos.Imports,
 		ContentChecks: artifacts.CheckMode(rt.Config.ArtifactContentChecks),
+		Tracer:        rt.Tracer,
 	}
 	return artifactsWiring{rt: rt, id: id.service, deps: deps, service: artifacts.New(deps), search: late}
 }
