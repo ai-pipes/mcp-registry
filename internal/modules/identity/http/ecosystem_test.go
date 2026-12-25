@@ -38,14 +38,20 @@ func (l *httpEcoLinks) Unlink(context.Context, []kernel.AuditEntry) error {
 	return nil
 }
 
-type httpEcoRegistry struct{ app.Registry }
+type httpEcoRegistry struct {
+	app.Registry
+	noEcosystem bool
+}
 
-func (httpEcoRegistry) Discover(context.Context, string) (domain.RegistryMetadata, error) {
+func (r httpEcoRegistry) Discover(context.Context, string) (domain.RegistryMetadata, error) {
 	const base = "https://reg.example"
 	var m domain.RegistryMetadata
 	err := json.Unmarshal([]byte(`{"issuer":"`+base+`","token_endpoint":"`+base+`/t","jwks_uri":"`+base+`/j",
 	  "ecosystem":{"contract_version":"1","resource_link_endpoint":"`+base+`/l","resource_sections_endpoint":"`+base+`/s",
 	  "resource_events_endpoint":"`+base+`/e","resource_link_self_endpoint":"`+base+`/u"}}`), &m)
+	if r.noEcosystem {
+		m.Ecosystem = nil
+	}
 	return m, err
 }
 
@@ -132,4 +138,13 @@ func TestEcosystemRoutesRefuse(t *testing.T) {
 	if r.StatusCode != 422 || !strings.Contains(body, "link: ") || strings.Contains(body+e.logs.String(), httpEcoCode) {
 		t.Fatalf("%d %s", r.StatusCode, body)
 	}
+}
+
+func TestEcosystemLinkToARegistryThatCannotLink(t *testing.T) {
+	e, _ := ecoHTTPEnv(t)
+	e.f.Deps.Registry = httpEcoRegistry{noEcosystem: true}
+	e.rebuild(false, true)
+	admin, _ := e.signIn("root", true)
+	wantError(t, e.do("POST", "/api/ecosystem/link", `{"link":"`+httpEcoLink+`"}`, withCookie(admin)),
+		502, "registry_unreachable", "the agents registry cannot be reached")
 }

@@ -33,6 +33,7 @@ type ecoLinks struct {
 	audit       []kernel.AuditEntry
 	events      []kernel.Event
 	completeErr error
+	beforeAbort func()
 }
 
 func (l *ecoLinks) Get(context.Context) (*app.EcosystemLink, error) {
@@ -49,7 +50,7 @@ func (l *ecoLinks) BeginLink(_ context.Context, r app.EcosystemLink) (int64, boo
 	}
 	l.begun = append(l.begun, r)
 	l.generation++
-	r.Generation, r.State = l.generation, domain.LinkState("linking")
+	r.Generation, r.State = l.generation, domain.LinkLinking
 	l.row = &r
 	return l.generation, true, nil
 }
@@ -61,6 +62,9 @@ func (l *ecoLinks) CompleteLink(ctx context.Context, r app.EcosystemLink, audit 
 	if l.completeErr != nil {
 		return l.completeErr
 	}
+	if l.row == nil || l.row.State != domain.LinkLinking || l.row.Generation != r.Generation {
+		return app.ErrLinkAttemptLost
+	}
 	r.State = domain.LinkLinked
 	l.row = &r
 	l.audit, l.events = append(l.audit, audit...), append(l.events, events...)
@@ -71,8 +75,11 @@ func (l *ecoLinks) AbortLink(ctx context.Context, generation int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if l.beforeAbort != nil {
+		l.beforeAbort()
+	}
 	l.aborted = append(l.aborted, generation)
-	if l.row != nil && l.row.Generation == generation && l.row.State == "linking" {
+	if l.row != nil && l.row.Generation == generation && l.row.State == domain.LinkLinking {
 		l.row = nil
 	}
 	return nil
@@ -94,6 +101,7 @@ type ecoRegistry struct {
 	code                                   kernel.Secret
 	jwk                                    []byte
 	during                                 func()
+	noEcosystem                            bool
 }
 
 func (r *ecoRegistry) Discover(_ context.Context, url string) (domain.RegistryMetadata, error) {
@@ -108,6 +116,9 @@ func (r *ecoRegistry) Discover(_ context.Context, url string) (domain.RegistryMe
 	  "resource_sections_endpoint":"`+ecoIssuer+`/api/v1/resource/sections",
 	  "resource_events_endpoint":"`+ecoIssuer+`/api/v1/resource/events",
 	  "resource_link_self_endpoint":"`+ecoIssuer+`/api/v1/resource/link"}}`), &m)
+	if r.noEcosystem {
+		m.Ecosystem = nil
+	}
 	return m, err
 }
 
@@ -290,6 +301,7 @@ func TestLinkEcosystemRefusals(t *testing.T) {
 			e.links.row = &app.EcosystemLink{Source: "link", State: domain.LinkLinked}
 		}, "already_linked", "already linked", 1, 0},
 		{"unreachable at discovery", func(e *ecoEnv) { e.reg.discoverErr = unreachable("network") }, "registry_unreachable", noRegistry, 1, 0},
+		{"a registry that cannot link", func(e *ecoEnv) { e.reg.noEcosystem = true }, "registry_unreachable", noRegistry, 1, 0},
 		{"code refused", func(e *ecoEnv) {
 			e.reg.consumeErr = &app.RegistryError{Err: app.ErrLinkCodeRefused, Reason: "status_4xx"}
 		}, "link_code_refused", refusedCode, 2, 1},
@@ -303,7 +315,10 @@ func TestLinkEcosystemRefusals(t *testing.T) {
 		{"another key", func(e *ecoEnv) {
 			e.reg.answer = func(a *app.LinkedResource) { a.CredentialThumbprint = "other" }
 		}, "registry_unreachable", noRegistry, 2, 1},
-		{"a newer attempt", func(e *ecoEnv) { e.links.completeErr = app.ErrLinkAttemptLost }, "already_linked", "already linked", 2, 0},
+		// The row is another attempt's now; the resource this one made is given back.
+		{"a newer attempt", func(e *ecoEnv) {
+			e.reg.during = func() { e.links.row.Generation = 99 }
+		}, "already_linked", "already linked", 3, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEcoEnv()
@@ -330,6 +345,57 @@ func TestLinkEcosystemAgainAfterARefusal(t *testing.T) {
 	e.reg.consumeErr = nil
 	s, err := e.link(context.Background())
 	if err != nil || s.State != domain.LinkLinked {
+		t.Fatalf("%+v, %v", s, err)
+	}
+}
+
+func TestUnlinkEcosystemWhileAnAttemptIsInFlight(t *testing.T) {
+	e := newEcoEnv()
+	e.reg.during = func() {
+		s, err := app.UnlinkEcosystem(context.Background(), e.f.Deps, nil)
+		if err != nil || s.State != "" || s.RemoteFailed {
+			t.Errorf("unlink: %+v, %v", s, err)
+		}
+	}
+	_, err := e.link(context.Background())
+	wantRefusal(t, err, "registry_unreachable", "the agents registry cannot be reached")
+	if !reflect.DeepEqual(e.links.aborted, []int64{1}) || e.links.row != nil {
+		t.Errorf("aborted %v, row %+v", e.links.aborted, e.links.row)
+	}
+	// The registry made a resource for the attempt: it is told to drop it.
+	if last := e.reg.calls[len(e.reg.calls)-1]; last != "unlink-self "+ecoRID {
+		t.Errorf("calls %v", e.reg.calls)
+	}
+	if len(e.links.audit) != 0 || len(e.links.events) != 0 {
+		t.Errorf("audit %v events %v", e.links.audit, e.links.events)
+	}
+	e.noSecrets(t, err)
+}
+
+// The attempt completes between the unlink's read and its abort: the link is then unlinked.
+func TestUnlinkEcosystemOverAnAttemptThatCompletes(t *testing.T) {
+	e := newEcoEnv()
+	e.links.row = linkedRow()
+	e.links.row.State = domain.LinkLinking
+	e.links.beforeAbort = func() { e.links.row = linkedRow(); e.links.row.Generation = 8 }
+	s, err := app.UnlinkEcosystem(context.Background(), e.f.Deps, nil)
+	if err != nil || s.State != domain.LinkUnlinked {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if len(e.links.audit) != 1 || e.links.audit[0].Meta["resourceId"] != ecoRID {
+		t.Errorf("audit %+v", e.links.audit)
+	}
+}
+
+func TestEcosystemWithoutATrust(t *testing.T) {
+	e := newEcoEnv()
+	e.links.row, e.f.Deps.Trust = linkedRow(), nil
+	s, err := app.GetEcosystemStatus(context.Background(), e.f.Deps)
+	if err != nil || s.State != domain.LinkLinked || s.FeedEnabled {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	s, err = app.UnlinkEcosystem(context.Background(), e.f.Deps, nil)
+	if err != nil || s.State != domain.LinkUnlinked || !s.RemoteFailed {
 		t.Fatalf("%+v, %v", s, err)
 	}
 }
@@ -466,6 +532,9 @@ func TestGetEcosystemStatus(t *testing.T) {
 		}
 		if !reflect.DeepEqual(c.want, got) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		if e.trust.invalidated != 0 {
+			t.Errorf("%s: reading the status invalidates the trust snapshot", c.name)
 		}
 	}
 }

@@ -52,7 +52,9 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 	}
 	endpoints, derr := domain.EcosystemEndpointsOf(metadata, link.Base)
 	if derr != nil {
-		return none, derr
+		// The link string is right, the registry is not: 422 is for the string only.
+		warnEcosystem(deps, "discovery_refused")
+		return none, errRegistryNoAnswer
 	}
 	sealed, key, err := newSealedKey(deps)
 	if err != nil {
@@ -79,7 +81,7 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 			// A standing attempt is taken over after five minutes.
 			warnEcosystem(deps, "abort_failed")
 		}
-		deps.Trust.Invalidate()
+		invalidateTrust(deps)
 		return none, refusal
 	}
 	if errors.Is(err, ErrLinkCodeRefused) {
@@ -100,15 +102,47 @@ func LinkEcosystem(ctx context.Context, deps Deps, raw kernel.Secret, actor *str
 		[]kernel.AuditEntry{{Action: fact.Action, ActorID: actor, Meta: fact.Meta}},
 		[]kernel.Event{domain.EcosystemLinkedEvent(attempt.ResourceID)})
 	if errors.Is(err, ErrLinkAttemptLost) {
-		return none, errAlreadyLinked // a newer attempt replaced this one
+		return none, lostAttempt(wctx, deps, attempt)
 	}
 	if err != nil {
 		return abort(err)
 	}
+	invalidateTrust(deps)
 	return GetEcosystemStatus(wctx, deps)
 }
 
+// lostAttempt ends an attempt whose row is no longer its own: the registry has made a resource for
+// it, which is given back as far as the registry answers. Under another attempt's row the gateway
+// is already linked; after an unlink there is no link to speak of, and nothing was linked.
+func lostAttempt(ctx context.Context, deps Deps, attempt EcosystemLink) error {
+	invalidateTrust(deps)
+	row, err := deps.Links.Get(ctx)
+	if err != nil {
+		return err
+	}
+	replaced := row != nil && row.State != domain.LinkUnlinked
+	// A newer link of the same resource must not be unlinked with it.
+	if deps.Trust != nil && (!replaced || row.ResourceID != attempt.ResourceID) {
+		if c, ok := deps.Trust.CredentialsOf(attempt); ok {
+			_ = deps.Registry.UnlinkSelf(ctx, c) // the adapter logs why not
+		}
+	}
+	if replaced {
+		return errAlreadyLinked
+	}
+	warnEcosystem(deps, "attempt_unlinked")
+	return errRegistryNoAnswer
+}
+
+func invalidateTrust(deps Deps) {
+	if deps.Trust != nil {
+		deps.Trust.Invalidate()
+	}
+}
+
 // newSealedKey makes the resource's key and seals its private half, whose plain bytes are wiped.
+// kernel.SecretBox takes a string, so Seal gets a copy of the PEM that cannot be wiped: it lives
+// until the garbage collector reuses it.
 func newSealedKey(deps Deps) (kernel.SecretBytes, NewResourceKey, error) {
 	key, err := deps.NewResourceKey()
 	if err != nil {
@@ -132,7 +166,8 @@ func warnEcosystem(deps Deps, reason string) {
 // UnlinkEcosystem breaks the link: the registry is told, as far as it answers, and the gateway
 // forgets the link whatever came of that. A link of the CALL_TOKEN_* variables is refused: unset
 // them. A link made with a link string is unlinked also while they are set, or the start they stop
-// could not be repaired. Without a link it does nothing.
+// could not be repaired. Without a link it does nothing. An attempt still in flight is aborted,
+// with no audit record: there is no resource to name yet.
 func UnlinkEcosystem(ctx context.Context, deps Deps, actor *string) (EcosystemStatus, error) {
 	var none EcosystemStatus
 	row, err := deps.Links.Get(ctx)
@@ -145,9 +180,24 @@ func UnlinkEcosystem(ctx context.Context, deps Deps, actor *string) (EcosystemSt
 	if row == nil || row.State == domain.LinkUnlinked {
 		return GetEcosystemStatus(ctx, deps)
 	}
+	if row.State == domain.LinkLinking {
+		if err := deps.Links.AbortLink(ctx, row.Generation); err != nil {
+			return none, err
+		}
+		invalidateTrust(deps)
+		// The attempt may have completed meanwhile: that link is then unlinked.
+		if row, err = deps.Links.Get(ctx); err != nil {
+			return none, err
+		}
+		if row == nil || row.State == domain.LinkUnlinked {
+			return GetEcosystemStatus(ctx, deps)
+		}
+	}
 	told := false
-	if c, ok := deps.Trust.CredentialsOf(*row); ok {
-		told = deps.Registry.UnlinkSelf(ctx, c) == nil // the adapter logs why not
+	if deps.Trust != nil {
+		if c, ok := deps.Trust.CredentialsOf(*row); ok {
+			told = deps.Registry.UnlinkSelf(ctx, c) == nil // the adapter logs why not
+		}
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
 	defer cancel()
@@ -155,6 +205,7 @@ func UnlinkEcosystem(ctx context.Context, deps Deps, actor *string) (EcosystemSt
 	if err := deps.Links.Unlink(wctx, []kernel.AuditEntry{{Action: fact.Action, ActorID: actor, Meta: fact.Meta}}); err != nil {
 		return none, err
 	}
+	invalidateTrust(deps)
 	status, err := GetEcosystemStatus(wctx, deps)
 	status.RemoteFailed = !told
 	return status, err
@@ -167,13 +218,12 @@ func GetEcosystemStatus(ctx context.Context, deps Deps) (EcosystemStatus, error)
 	if err != nil {
 		return EcosystemStatus{}, err
 	}
-	// This process may just have changed the link: read it, not the cache.
-	deps.Trust.Invalidate()
 	// A row of the variables, with them unset, is no configuration.
 	if row == nil || row.Source == EcosystemSourceEnv && !deps.EnvTrust {
 		return EcosystemStatus{}, nil
 	}
-	snap, err := deps.Trust.Current(ctx)
+	// Without a trust nothing is read of the feed.
+	snap, err := currentTrust(ctx, deps)
 	if err != nil {
 		return EcosystemStatus{}, err
 	}
