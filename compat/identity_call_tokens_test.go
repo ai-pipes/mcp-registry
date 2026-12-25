@@ -196,6 +196,13 @@ func TestIdentityCallTokens(t *testing.T) {
 		return
 	}
 
+	// The first poll of the events feed is a resync: it refuses the tokens issued before it, up to
+	// floor(now)+2. No token is issued until it is over.
+	harness.EventuallyWithin(t, "the first poll of the events feed", elWait, func() bool {
+		return elStatusOf(t, admin.Do(t, "GET", "/api/ecosystem", nil)).Feed.LastSuccessAt != ""
+	})
+	time.Sleep(time.Until(time.Unix(time.Now().Unix()+2, 0)))
+
 	// Neither a call token nor the resource's key may reach an answer of /mcp or the log.
 	led := newMCPLedger(t, s)
 	led.note(strings.Split(string(iss.ResourceKeyPEM()), "\n")[1])
