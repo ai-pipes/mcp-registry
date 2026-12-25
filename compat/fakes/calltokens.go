@@ -14,10 +14,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +33,11 @@ import (
 // /api/v1/resource/sections). It speaks https, as the gateway asks of an
 // issuer that is not on loopback, with a certificate of its own authority (CAPEM): the app
 // container trusts it through SSL_CERT_FILE, as an installation with an internal CA does.
+//
+// It is also the registry's side of the link made with a link string: the discovery document, the
+// exchange of the code for a resource (POST /api/v1/resource-links), the events feed (GET
+// /api/v1/resource/events) and the resource's own unlink (DELETE /api/v1/resource/link). The
+// exchange replaces the resource's key with the one the gateway sent.
 type CallTokenIssuer struct {
 	key   ed25519.PrivateKey
 	kid   string
@@ -38,10 +46,16 @@ type CallTokenIssuer struct {
 
 	resourceID     string // the client id of the gateway's resource
 	resourceName   string
-	resourcePublic ed25519.PublicKey
 	resourceKeyPEM []byte
 
-	mu         sync.Mutex
+	mu             sync.Mutex
+	resourcePublic ed25519.PublicKey // of the variables' key, or of the last exchanged link code
+	linkCode       string            // the pending link code, "" = none or used
+	linkedJWK      map[string]any    // the public key of the last exchange
+	events         []feedEvent       // the feed; the sequence number of events[i] is i+1
+	refusing       bool              // the resource's credentials are not taken
+	unlinked       bool              // the resource gave its link back; a new exchange clears it
+
 	assertions map[string]bool   // jti of the accepted assertions
 	tokens     map[string]string // access token -> client id
 	published  [][]map[string]string
@@ -59,6 +73,7 @@ type CallTokenClaimsInput struct {
 	Groups   []string      // nil = no groups claim
 	NoCnf    bool          // an agent without a key pair: no cnf claim
 	JTI      string        // "" = a random one
+	IssuedAt time.Time     // zero = now; TTL counts from it
 }
 
 // resourceName is the name of the gateway's resource in the fake registry (the default of
@@ -103,6 +118,10 @@ func StartCallTokenIssuer(t *testing.T, resourceID string) *CallTokenIssuer {
 	})
 	mux.HandleFunc("POST /oauth/token", i.token)
 	mux.HandleFunc("PUT /api/v1/resource/sections", i.putSections)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", i.discovery)
+	mux.HandleFunc("POST /api/v1/resource-links", i.exchangeLinkCode)
+	mux.HandleFunc("GET /api/v1/resource/events", i.feed)
+	mux.HandleFunc("DELETE /api/v1/resource/link", i.unlinkSelf)
 	port := serveTLS(t, mux,
 		&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		&tls.Config{RootCAs: roots, ServerName: containerHost, MinVersion: tls.VersionTLS12})
@@ -163,6 +182,11 @@ func (i *CallTokenIssuer) token(w http.ResponseWriter, r *http.Request) {
 	}
 	access := randomToken("resource-")
 	i.mu.Lock()
+	if i.refusing || i.unlinked {
+		i.mu.Unlock()
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
+		return
+	}
 	i.tokens[access] = clientID
 	i.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 60})
@@ -186,10 +210,12 @@ func (i *CallTokenIssuer) assertionClient(assertion string) (string, bool) {
 	if err != nil || !decodeSegment(parts[0], &header) || !decodeSegment(parts[1], &claims) {
 		return "", false
 	}
-	thumbprint := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + b64(i.resourcePublic) + `"}`))
+	i.mu.Lock()
+	public := i.resourcePublic
+	i.mu.Unlock()
 	now := time.Now().Unix()
-	if header.Alg != "EdDSA" || header.Kid != b64(thumbprint[:]) ||
-		!ed25519.Verify(i.resourcePublic, []byte(parts[0]+"."+parts[1]), signature) ||
+	if header.Alg != "EdDSA" || header.Kid != thumbprintOf(public) ||
+		!ed25519.Verify(public, []byte(parts[0]+"."+parts[1]), signature) ||
 		claims.Iss != i.resourceID || claims.Sub != claims.Iss || claims.Aud != i.url+"/oauth/token" || claims.JTI == "" ||
 		claims.Exp <= now || claims.Exp-claims.Iat > 300 {
 		return "", false
@@ -240,6 +266,9 @@ func (i *CallTokenIssuer) Token(t *testing.T, c CallTokenClaimsInput) string {
 		typ = "at+jwt"
 	}
 	now := time.Now()
+	if !c.IssuedAt.IsZero() {
+		now = c.IssuedAt
+	}
 	exp := now.Add(c.TTL)
 	iat := now
 	if c.TTL <= 0 {
@@ -274,6 +303,190 @@ func b64JSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return b64(raw)
+}
+
+// thumbprintOf is the RFC 7638 thumbprint of an Ed25519 public key.
+func thumbprintOf(public ed25519.PublicKey) string {
+	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + b64(public) + `"}`))
+	return b64(sum[:])
+}
+
+// feedEvent is one event of the feed, as the registry writes it (contract S5).
+type feedEvent struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	AgentID    string `json:"agent_id,omitempty"`
+	OccurredAt string `json:"occurred_at"`
+	NotBefore  int64  `json:"not_before,omitempty"`
+}
+
+var feedCursor = regexp.MustCompile(`^v1\.(0|[1-9][0-9]{0,18})\.(0|[1-9][0-9]{0,18})$`)
+
+// cursorAt is the cursor right after the event of that sequence number.
+func cursorAt(sequence int) string { return "v1.1." + strconv.Itoa(sequence) }
+
+// LinkString issues a one-time link code and returns the link string an administrator pastes into
+// the gateway. A new code revokes the one before.
+func (i *CallTokenIssuer) LinkString() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // the system random source failing is not recoverable
+	}
+	code := "rlc_" + b64(b)
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.linkCode = code
+	return i.url + "/.well-known/oauth-authorization-server#" + code
+}
+
+// LinkedJWK is the public_jwk of the last exchanged link code, nil before one.
+func (i *CallTokenIssuer) LinkedJWK() map[string]any {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return maps.Clone(i.linkedJWK)
+}
+
+// PushEvent appends an event to the feed. agentID is "" for resource.access_changed; a notBefore
+// of 0 is left out, as agent.resumed has none.
+func (i *CallTokenIssuer) PushEvent(eventType, agentID string, notBefore int64) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.events = append(i.events, feedEvent{
+		ID: cursorAt(len(i.events) + 1), Type: eventType, AgentID: agentID, NotBefore: notBefore,
+		OccurredAt: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"),
+	})
+}
+
+// RefuseResource makes the registry stop taking the resource's credentials (or take them again):
+// invalid_client for its assertions and invalid-resource-token for the tokens it holds.
+func (i *CallTokenIssuer) RefuseResource(refuse bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.refusing = refuse
+	if refuse {
+		clear(i.tokens)
+	}
+}
+
+// Unlinked reports whether the resource unlinked itself (DELETE /api/v1/resource/link).
+func (i *CallTokenIssuer) Unlinked() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.unlinked
+}
+
+// writeProblem is an RFC 9457 error of the registry's API.
+func writeProblem(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "/problems/" + code, "title": code, "status": status})
+}
+
+// discovery is the registry's authorization server metadata with its ecosystem member (S1).
+func (i *CallTokenIssuer) discovery(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"issuer": i.url, "token_endpoint": i.url + "/oauth/token", "jwks_uri": i.url + "/.well-known/jwks.json",
+		"ecosystem": map[string]any{
+			"contract_version":            "1",
+			"resource_link_endpoint":      i.url + "/api/v1/resource-links",
+			"resource_sections_endpoint":  i.url + "/api/v1/resource/sections",
+			"resource_events_endpoint":    i.url + "/api/v1/resource/events",
+			"resource_link_self_endpoint": i.url + "/api/v1/resource/link",
+			"agent_assertion_profiles":    []string{"private_key_jwt", "kubernetes_service_account"},
+			"call_token_ttl_seconds":      60,
+		},
+	})
+}
+
+// exchangeLinkCode trades the pending link code for the resource (S2).
+func (i *CallTokenIssuer) exchangeLinkCode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string         `json:"code"`
+		JWK  map[string]any `json:"public_jwk"`
+	}
+	if r.Header.Get("Content-Type") != "application/json" || json.Unmarshal([]byte(readBody(r)), &body) != nil {
+		writeProblem(w, http.StatusBadRequest, "validation-error")
+		return
+	}
+	x, _ := body.JWK["x"].(string)
+	public, err := base64.RawURLEncoding.DecodeString(x)
+	_, private := body.JWK["d"]
+	if body.JWK["kty"] != "OKP" || body.JWK["crv"] != "Ed25519" || err != nil || len(public) != ed25519.PublicKeySize || private {
+		writeProblem(w, http.StatusBadRequest, "validation-error")
+		return
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.linkCode == "" || body.Code != i.linkCode {
+		writeProblem(w, http.StatusBadRequest, "invalid-link-code")
+		return
+	}
+	i.linkCode, i.unlinked, i.resourcePublic, i.linkedJWK = "", false, public, body.JWK
+	clear(i.tokens)
+	writeJSON(w, http.StatusCreated, map[string]string{
+		"resource_id": i.resourceID, "name": i.resourceName, "audience": "urn:uuid:" + i.resourceID,
+		"issuer": i.url, "credential_thumbprint": thumbprintOf(public),
+	})
+}
+
+// resourceToken reports whether the request carries a resource token the registry still takes.
+// The caller holds i.mu.
+func (i *CallTokenIssuer) resourceToken(r *http.Request) bool {
+	bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, known := i.tokens[bearer]
+	return known
+}
+
+// feed is the events feed (S5). Without after it answers no events and the head.
+func (i *CallTokenIssuer) feed(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.resourceToken(r) {
+		writeProblem(w, http.StatusUnauthorized, "invalid-resource-token")
+		return
+	}
+	query := r.URL.Query()
+	limit := 100
+	if query.Has("limit") {
+		n, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || n < 1 || n > 500 {
+			writeProblem(w, http.StatusBadRequest, "validation-error")
+			return
+		}
+		limit = n
+	}
+	from := len(i.events)
+	if query.Has("after") {
+		parts := feedCursor.FindStringSubmatch(query.Get("after"))
+		if parts == nil {
+			writeProblem(w, http.StatusBadRequest, "invalid-cursor")
+			return
+		}
+		sequence, err := strconv.Atoi(parts[2])
+		if err != nil || parts[1] != "1" || sequence > len(i.events) {
+			writeProblem(w, http.StatusBadRequest, "invalid-cursor")
+			return
+		}
+		from = sequence
+	}
+	to := min(from+limit, len(i.events))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": append([]feedEvent{}, i.events[from:to]...), "cursor": cursorAt(to), "more": to < len(i.events),
+	})
+}
+
+// unlinkSelf is the resource giving its link back (S4).
+func (i *CallTokenIssuer) unlinkSelf(w http.ResponseWriter, r *http.Request) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.resourceToken(r) {
+		writeProblem(w, http.StatusUnauthorized, "invalid-resource-token")
+		return
+	}
+	i.unlinked = true
+	clear(i.tokens)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // selfSigned is a certificate for containerHost that is its own authority.

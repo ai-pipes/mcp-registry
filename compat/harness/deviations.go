@@ -96,6 +96,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevEcosystem,
 		Description: "openToEcosystem of a server: the reference drops the field of POST and PUT /api/servers and answers no such member -> the image under test stores and returns openToEcosystem (false unless set), refuses a value that is no boolean and refuses it for a server with personal credentials",
 	},
+	{
+		ID:          DevEcosystemLink,
+		Description: "the link to an agents registry: the reference has no /api/ecosystem (404) and no `ecosystem` command -> the image under test links to an agents registry with a link string (/api/ecosystem, `mcp-registry ecosystem`), polls its events feed and refuses call tokens of suspended agents and tokens issued before a feed event's not_before; while the registry refuses the resource and after an unlink it refuses every call token, and CALL_TOKEN_* beside a link made with a link string stop the start",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -154,6 +158,10 @@ const (
 	// DevEcosystem: owner task of 2026-12-24 (agents registry, slice 0): an administrator opens a
 	// server to the agents of the agents registry. Judged by TestCatalogEcosystemFlag.
 	DevEcosystem Deviation = "ecosystem"
+	// DevEcosystemLink: owner task of 2026-12-25 (agents ecosystem, stage 1): the gateway links to
+	// an agents registry with one string and applies the registry's events feed to call tokens.
+	// Judged by TestEcosystemLink.
+	DevEcosystemLink Deviation = "ecosystem-link"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
