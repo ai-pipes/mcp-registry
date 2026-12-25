@@ -27,6 +27,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.evaluate(async () => {
         await document.fonts.ready;
       });
+      // Before the picture too: a broken page is reported by its cause and never becomes a baseline.
+      expect(problems).toEqual([]);
       await expect(page).toHaveScreenshot(`gallery-${colorScheme}-${width}.png`, {
         fullPage: true,
       });

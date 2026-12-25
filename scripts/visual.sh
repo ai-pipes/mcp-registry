@@ -39,11 +39,14 @@ WEB_PID=""
 cleanup() {
   local code=$?
   trap - EXIT
-  if [ -n "$WEB_PID" ]; then
-    kill -- "-$WEB_PID" 2>/dev/null || true
-    wait "$WEB_PID" 2>/dev/null || true
-  fi
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  # A second Ctrl-C must not leave the container behind. Ignoring it here is not enough: the docker
+  # CLI handles SIGINT itself, so it runs in a process group the terminal does not signal.
+  trap '' INT TERM
+  if [ -n "$WEB_PID" ]; then kill -- "-$WEB_PID" 2>/dev/null || true; fi
+  set -m
+  docker rm -f "$CONTAINER" </dev/null >/dev/null 2>&1 &
+  wait "$!" || true
+  if [ -n "$WEB_PID" ]; then wait "$WEB_PID" 2>/dev/null || true; fi
   rm -f "$WEB_LOG"
   exit "$code"
 }
@@ -54,9 +57,10 @@ trap 'exit 143' TERM
 VP="$PWD/node_modules/.bin/vp"
 (cd apps/web && "$VP" build -c visual/vite.config.ts)
 # In a process group of its own (set -m): vp serves from a child process, and cleanup stops both.
+# No stdin: a background group that reads the terminal (vp's keyboard shortcuts) is stopped by it.
 set -m
 (cd apps/web && exec "$VP" preview -c visual/vite.config.ts --host 127.0.0.1 --port "$WEB_PORT" --strictPort) \
-  >"$WEB_LOG" 2>&1 &
+  </dev/null >"$WEB_LOG" 2>&1 &
 WEB_PID=$!
 set +m
 
@@ -64,15 +68,26 @@ docker run -d --name "$CONTAINER" --platform linux/amd64 --init --ipc=host \
   -p "127.0.0.1:${BROWSER_PORT}:${BROWSER_PORT}" -v "${PW_CORE}:/pw:ro" \
   "$IMAGE" node /pw/cli.js run-server --port "$BROWSER_PORT" --host 0.0.0.0 >/dev/null
 
+fail_start() {
+  echo "FAIL: $1" >&2
+  echo "--- web server" >&2
+  cat "$WEB_LOG" >&2
+  echo "--- browser container" >&2
+  docker logs --tail 40 "$CONTAINER" >&2 || true
+  exit 1
+}
+
+web_ready() { grep -q "127.0.0.1" "$WEB_LOG"; } # its own log: another program may hold the port
+browser_ready() { curl -fsS -o /dev/null "http://127.0.0.1:${BROWSER_PORT}/" 2>/dev/null; }
+
 deadline=$((SECONDS + START_TIMEOUT))
-# The server's own log, not its port: another program may hold the port.
-until grep -q "127.0.0.1" "$WEB_LOG" &&
-  curl -fsS -o /dev/null "http://127.0.0.1:${BROWSER_PORT}/" 2>/dev/null; do
-  if ! kill -0 "$WEB_PID" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
-    echo "FAIL: the web server or the browser container did not start" >&2
-    cat "$WEB_LOG" >&2
-    docker logs --tail 40 "$CONTAINER" >&2 || true
-    exit 1
+until web_ready && browser_ready; do
+  kill -0 "$WEB_PID" 2>/dev/null || fail_start "the web server exited"
+  [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] ||
+    fail_start "the browser container exited"
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    web_ready || fail_start "the web server did not start in ${START_TIMEOUT}s"
+    fail_start "the browser container did not answer in ${START_TIMEOUT}s"
   fi
   sleep 1
 done
