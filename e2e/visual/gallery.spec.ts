@@ -24,8 +24,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await page.goto('/gallery');
       await expect(page.locator('[data-visual-gallery]')).toBeVisible();
+      // The open popups, each in its own frame (visual/OpenPopup.tsx).
+      const popups = page.locator('iframe');
+      await expect(popups).toHaveCount(7);
+      await Promise.all(
+        (await popups.all()).map((frame) =>
+          expect(frame.contentFrame().locator('[data-slot$="-content"]')).toBeVisible(),
+        ),
+      );
+      // A popup takes the focus when it opens, and the last frame to load would win: give it back.
       await page.evaluate(async () => {
         await document.fonts.ready;
+        window.focus();
       });
       // Before the picture too: a broken page is reported by its cause and never becomes a baseline.
       expect(problems).toEqual([]);

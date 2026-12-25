@@ -114,7 +114,8 @@ export function TokenTable({
 }) {
   const at = now ?? new Date();
   return (
-    <Table>
+    // Seven columns do not fit the page with the wide cells of the new design: Revoke was cut off.
+    <Table className="[&_td]:px-2 [&_th]:px-2">
       <TableHeader>
         <TableRow>
           <TableHead>{t.columns.name}</TableHead>

@@ -1,3 +1,6 @@
 /* The product's stylesheet plus the classes only this entry uses. */
 @import '../src/styles/global.css';
 @source '.';
+
+/* `data-show-focus` draws an element as if it had keyboard focus: a page has only one real focus. */
+@custom-variant focus-visible (&:is(:focus-visible, [data-show-focus]));

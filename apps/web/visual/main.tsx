@@ -10,6 +10,7 @@ import { createBrowserRouter, Outlet, RouterProvider } from 'react-router';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { Toaster } from '@/components/Toaster.tsx';
 import { Gallery } from './Gallery.tsx';
+import { OpenPopup } from './OpenPopup.tsx';
 import './visual.css';
 
 const root = document.getElementById('root');
@@ -30,6 +31,8 @@ const router = createBrowserRouter([
     ),
     children: [{ path: '/gallery', element: <Gallery /> }],
   },
+  // Framed by the gallery: one open popup in a window of its own.
+  { path: '/gallery/open/:name', element: <OpenPopup /> },
 ]);
 
 const queryClient = createQueryClient();

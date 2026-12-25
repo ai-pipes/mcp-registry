@@ -15,6 +15,7 @@ React 19 SPA on Vite+, served by the Go server. UI kit: **shadcn/ui on Base UI; 
 
 - `pnpm visual` compares `visual/` (its own Vite entry, never in a product build) with `e2e/visual/__screenshots__` in a pinned browser image; `pnpm visual:update` rewrites the pictures. A changed picture is reviewed like code: never update one to get green, never raise `threshold` or `maxDiffPixels` or add retries.
 - A page is added in `visual/main.tsx` under its real path, without `Layout`. Any request the spec does not stub fails it.
+- The gallery shows a component in every state. `data-show-focus` draws keyboard focus (a page has one real focus); an open popup is an example in `visual/OpenPopup.tsx`, shown in a frame of its own.
 - `global.css` limits Tailwind to `src`, so classes used only in `visual/` or `test/` never reach the product; `visual/visual.css` adds its own.
 
 ## CSP
