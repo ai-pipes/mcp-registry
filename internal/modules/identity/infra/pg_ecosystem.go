@@ -36,9 +36,6 @@ const (
 	standing = `state in ('linked', 'refused')`
 )
 
-// errNoLinkInProgress: the linking row was aborted, unlinked or completed by someone else.
-var errNoLinkInProgress = errors.New("no ecosystem link is in progress")
-
 type pgEcosystemLinkRepository struct{ pool *pgxpool.Pool }
 
 func (r *pgEcosystemLinkRepository) Get(ctx context.Context) (*app.EcosystemLink, error) {
@@ -85,28 +82,50 @@ func linkArgs(l app.EcosystemLink) ([]any, error) {
 	}, nil
 }
 
-// BeginLink keeps the replaced row's threshold: it never moves back. An env row is replaced in any
-// state: the caller refuses first while the variables that made it are set.
-func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.EcosystemLink) (bool, error) {
+// BeginLink replaces what an earlier link left: in the same transaction every token issued before
+// now is refused and the agents are forgotten. Only a first row has no threshold, so a returned one
+// tells a replace from an insert. An env row is replaced in any state: the caller refuses first
+// while the variables that made it are set.
+func (r *pgEcosystemLinkRepository) BeginLink(ctx context.Context, l app.EcosystemLink) (int64, bool, error) {
 	args, err := linkArgs(l)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	tag, err := r.pool.Exec(ctx, `
-    insert into identity.ecosystem_link
-      (source, state, issuer, registry_url, endpoints, resource_id, resource_name, audience, key_sealed)
-    values ($1, 'linking', $2, $3, $4::jsonb, nullif($5, '')::uuid, nullif($6, ''), nullif($7, ''), $8)
-    on conflict (id) do update set
-      source = excluded.source, state = excluded.state, issuer = excluded.issuer,
-      registry_url = excluded.registry_url, endpoints = excluded.endpoints,
-      resource_id = excluded.resource_id, resource_name = excluded.resource_name,
-      audience = excluded.audience, key_sealed = excluded.key_sealed,
-      generation = excluded.generation, feed_cursor = null, feed_ok_at = null, updated_at = now()
-    where ecosystem_link.source = 'env' or ecosystem_link.state = 'unlinked' or `+abandonedLinking, args...)
-	if err != nil {
-		return false, err
+	var generation int64
+	won := false
+	err = db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		won = false
+		var replaced bool
+		err := tx.QueryRow(ctx, `
+      insert into identity.ecosystem_link
+        (source, state, issuer, registry_url, endpoints, resource_id, resource_name, audience, key_sealed)
+      values ($1, 'linking', $2, $3, $4::jsonb, nullif($5, '')::uuid, nullif($6, ''), nullif($7, ''), $8)
+      on conflict (id) do update set
+        source = excluded.source, state = excluded.state, issuer = excluded.issuer,
+        registry_url = excluded.registry_url, endpoints = excluded.endpoints,
+        resource_id = excluded.resource_id, resource_name = excluded.resource_name,
+        audience = excluded.audience, key_sealed = excluded.key_sealed,
+        generation = excluded.generation, feed_cursor = null, feed_ok_at = null,
+        not_before = greatest(ecosystem_link.not_before, `+thresholdNow+`), updated_at = now()
+      where ecosystem_link.source = 'env' or ecosystem_link.state = 'unlinked' or `+abandonedLinking+`
+      returning generation, not_before is not null`, args...).Scan(&generation, &replaced)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		won = true
+		if !replaced {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `delete from identity.ecosystem_agents`)
+		return err
+	})
+	if err != nil || !won {
+		return 0, false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	return generation, true, nil
 }
 
 func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.EcosystemLink, audit []kernel.AuditEntry, events []kernel.Event) error {
@@ -121,12 +140,12 @@ func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.Ecos
         resource_id = nullif($5, '')::uuid, resource_name = nullif($6, ''), audience = nullif($7, ''),
         key_sealed = $8, generation = `+nextGeneration+`, feed_cursor = null, feed_ok_at = null,
         not_before = `+raisedThreshold+`, updated_at = now()
-      where id = 1 and state = 'linking'`, args...)
+      where id = 1 and state = 'linking' and generation = $9`, append(args, l.Generation)...)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNoLinkInProgress
+			return app.ErrLinkAttemptLost
 		}
 		if err := outbox.Append(ctx, tx, events); err != nil {
 			return err
@@ -137,16 +156,18 @@ func (r *pgEcosystemLinkRepository) CompleteLink(ctx context.Context, l app.Ecos
 
 // AbortLink deletes a linking row that carries no threshold. One that does stays as unlinked: an
 // abandoned attempt must not forget which tokens are refused.
-func (r *pgEcosystemLinkRepository) AbortLink(ctx context.Context) error {
+func (r *pgEcosystemLinkRepository) AbortLink(ctx context.Context, generation int64) error {
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
       update identity.ecosystem_link set state = 'unlinked', key_sealed = null,
         generation = `+nextGeneration+`, feed_cursor = null, feed_ok_at = null, updated_at = now()
-      where id = 1 and state = 'linking' and not_before is not null`)
+      where id = 1 and state = 'linking' and generation = $1 and not_before is not null`, generation)
 		if err != nil || tag.RowsAffected() > 0 {
 			return err
 		}
-		_, err = tx.Exec(ctx, `delete from identity.ecosystem_link where id = 1 and state = 'linking' and not_before is null`)
+		_, err = tx.Exec(ctx, `
+      delete from identity.ecosystem_link
+      where id = 1 and state = 'linking' and generation = $1 and not_before is null`, generation)
 		return err
 	})
 }

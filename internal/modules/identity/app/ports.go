@@ -782,17 +782,23 @@ type EcosystemLink struct {
 	NotBefore  time.Time // zero refuses none
 }
 
+// ErrLinkAttemptLost means that the link attempt was aborted, unlinked, completed or replaced by a newer one.
+var ErrLinkAttemptLost = errors.New("the ecosystem link attempt is no longer in progress")
+
 // EcosystemLinkRepository stores the one link. Its times are the database's.
 type EcosystemLinkRepository interface {
 	// Get returns nil when there is no row.
 	Get(ctx context.Context) (*EcosystemLink, error)
 	// BeginLink stores l in state linking. It replaces an unlinked row, or a linking one older than
-	// 5 minutes, or an env one; false otherwise.
-	BeginLink(ctx context.Context, l EcosystemLink) (bool, error)
-	// CompleteLink turns the linking row into l, linked. It fails when no link is in progress.
+	// 5 minutes, or an env one; ok is false otherwise. generation identifies this attempt.
+	// Replacing a row refuses every token issued before now and forgets the agents.
+	BeginLink(ctx context.Context, l EcosystemLink) (generation int64, ok bool, err error)
+	// CompleteLink turns the linking row of the attempt l.Generation into l, linked.
+	// ErrLinkAttemptLost: there is none, and nothing is written.
 	CompleteLink(ctx context.Context, l EcosystemLink, audit []kernel.AuditEntry, events []kernel.Event) error
-	// AbortLink drops a linking row. One with a threshold stays, as unlinked, to keep it.
-	AbortLink(ctx context.Context) error
+	// AbortLink drops the linking row of the attempt; without one it does nothing. A row with a
+	// threshold stays, as unlinked, to keep it.
+	AbortLink(ctx context.Context, generation int64) error
 	// Unlink keeps the row as unlinked, wipes its key, forgets the agents and refuses every token
 	// issued before now (as CompleteLink does). Nothing is written when there is no link.
 	Unlink(ctx context.Context, audit []kernel.AuditEntry) error

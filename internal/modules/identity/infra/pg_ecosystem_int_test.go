@@ -41,9 +41,11 @@ func ecoLink(source string) app.EcosystemLink {
 func linked(t *testing.T, r app.EcosystemLinkRepository, key []byte) {
 	t.Helper()
 	l := ecoLink(app.EcosystemSourceLink)
-	if ok, err := r.BeginLink(context.Background(), l); err != nil || !ok {
+	gen, ok, err := r.BeginLink(context.Background(), l)
+	if err != nil || !ok {
 		t.Fatalf("BeginLink = %v, %v", ok, err)
 	}
+	l.Generation = gen
 	l.KeySealed = kernel.NewSecretBytes(key)
 	if err := r.CompleteLink(context.Background(), l, nil, nil); err != nil {
 		t.Fatal(err)
@@ -66,6 +68,36 @@ func getAgent(t *testing.T, a app.EcosystemAgents, id string) *domain.EcosystemA
 		t.Fatal(err)
 	}
 	return v
+}
+
+// begin starts a link attempt and reports whether it won.
+func begin(t *testing.T, r app.EcosystemLinkRepository, l app.EcosystemLink) (int64, bool) {
+	t.Helper()
+	gen, ok, err := r.BeginLink(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gen, ok
+}
+
+// abort drops the attempt the row holds now.
+func abort(t *testing.T, r app.EcosystemLinkRepository) {
+	t.Helper()
+	var gen int64
+	if l := must(r.Get(context.Background())); l != nil {
+		gen = l.Generation
+	}
+	if err := r.AbortLink(context.Background(), gen); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// current is the link of the attempt the row holds now.
+func current(t *testing.T, r app.EcosystemLinkRepository) app.EcosystemLink {
+	t.Helper()
+	l := ecoLink(app.EcosystemSourceLink)
+	l.Generation = generationOf(t, r)
+	return l
 }
 
 func generationOf(t *testing.T, r app.EcosystemLinkRepository) int64 {
@@ -123,7 +155,7 @@ func TestBeginLinkOnce(t *testing.T) {
 	won := make([]bool, 2)
 	errs := make([]error, 2)
 	for i := range won {
-		wg.Go(func() { won[i], errs[i] = r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)) })
+		wg.Go(func() { _, won[i], errs[i] = r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)) })
 	}
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil || won[0] == won[1] {
@@ -134,31 +166,28 @@ func TestBeginLinkOnce(t *testing.T) {
 	}
 
 	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '1 minute'`)
-	if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); ok {
+	if _, ok := begin(t, r, ecoLink(app.EcosystemSourceLink)); ok {
 		t.Fatal("a fresh linking row was replaced")
 	}
 	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
 	other := ecoLink(app.EcosystemSourceLink)
 	other.Issuer = "https://other.example"
-	if ok := must(r.BeginLink(ctx, other)); !ok {
+	if _, ok := begin(t, r, other); !ok {
 		t.Fatal("a stale linking row was kept")
 	}
 	if l := getLink(t, r); l.Issuer != "https://other.example" || l.State != domain.LinkLinking {
 		t.Fatalf("after replacing = %+v", l)
 	}
 
-	if err := r.AbortLink(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if l := must(r.Get(ctx)); l != nil {
+	// It replaced a row, so what it keeps outlives the abort.
+	abort(t, r)
+	if l := getLink(t, r); l.State != domain.LinkUnlinked || l.NotBefore.IsZero() {
 		t.Fatalf("after abort = %+v", l)
 	}
 	linked(t, r, []byte("sealed"))
-	if err := r.AbortLink(ctx); err != nil {
-		t.Fatal(err)
-	}
+	abort(t, r)
 	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
-	if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); ok {
+	if _, ok := begin(t, r, ecoLink(app.EcosystemSourceLink)); ok {
 		t.Fatal("a standing link was replaced")
 	}
 }
@@ -177,8 +206,11 @@ func TestCompleteAndUnlink(t *testing.T) {
 		t.Fatalf("%d audit records of a refused write", n)
 	}
 
-	must(r.BeginLink(ctx, l))
+	l.Generation, _ = begin(t, r, l)
 	before := getLink(t, r).Generation
+	if l.Generation != before {
+		t.Fatalf("BeginLink returned generation %d, stored %d", l.Generation, before)
+	}
 	// A failing event insert takes the whole write with it.
 	bad := []kernel.Event{{Type: "test.event", Payload: map[string]any{"x": make(chan int)}}}
 	if err := r.CompleteLink(ctx, l, []kernel.AuditEntry{{Action: "ecosystem.linked"}}, bad); err == nil {
@@ -504,7 +536,7 @@ func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
 		t.Fatalf("first env = %+v", l)
 	}
 	exec(t, pool, `delete from identity.ecosystem_link`)
-	must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)))
+	begin(t, r, ecoLink(app.EcosystemSourceLink))
 	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
 	if conflict := must(r.SyncEnv(ctx, env)); conflict {
 		t.Fatal("conflict with an abandoned linking row")
@@ -564,7 +596,7 @@ func TestBeginLinkReplacesAnEnvRow(t *testing.T) {
 	for _, state := range []string{"linked", "refused", "unlinked"} {
 		exec(t, pool, `update identity.ecosystem_link set source = 'env', state = $1, updated_at = now()`, state)
 		before := getLink(t, r)
-		if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); !ok {
+		if _, ok := begin(t, r, ecoLink(app.EcosystemSourceLink)); !ok {
 			t.Fatalf("a %s env row was kept", state)
 		}
 		l := getLink(t, r)
@@ -587,21 +619,15 @@ func TestGenerationIsNeverReused(t *testing.T) {
 		}
 		highest = g
 	}
-	begin := func() {
+	start := func() {
 		t.Helper()
-		if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); !ok {
+		if _, ok := begin(t, r, ecoLink(app.EcosystemSourceLink)); !ok {
 			t.Fatal("BeginLink refused")
 		}
 	}
-	abort := func() {
-		t.Helper()
-		if err := r.AbortLink(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	begin()
+	start()
 	grew("begin")
-	if err := r.CompleteLink(ctx, ecoLink(app.EcosystemSourceLink), nil, nil); err != nil {
+	if err := r.CompleteLink(ctx, current(t, r), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	grew("complete")
@@ -609,18 +635,18 @@ func TestGenerationIsNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	grew("unlink")
-	begin()
+	start()
 	grew("begin again")
-	abort()
-	begin()
+	abort(t, r)
+	start()
 	grew("begin after abort")
 	// ... also when the abort deletes the row.
 	exec(t, pool, `update identity.ecosystem_link set not_before = null`)
-	abort()
+	abort(t, r)
 	if l := must(r.Get(ctx)); l != nil {
 		t.Fatalf("after abort = %+v", l)
 	}
-	begin()
+	start()
 	grew("begin after a deleted row")
 }
 
@@ -636,12 +662,10 @@ func TestAbortLinkKeepsTheThreshold(t *testing.T) {
 	threshold := getLink(t, r).NotBefore
 	l := ecoLink(app.EcosystemSourceLink)
 	l.KeySealed = kernel.NewSecretBytes([]byte("attempt"))
-	must(r.BeginLink(ctx, l))
+	begin(t, r, l)
 	exec(t, pool, `update identity.ecosystem_link set feed_cursor = 'c', feed_ok_at = now()`)
 	before := getLink(t, r)
-	if err := r.AbortLink(ctx); err != nil {
-		t.Fatal(err)
-	}
+	abort(t, r)
 	after := getLink(t, r)
 	if after.State != domain.LinkUnlinked || after.KeySealed.IsSet() || after.FeedCursor != nil || after.FeedOKAt != nil ||
 		threshold.IsZero() || !after.NotBefore.Equal(threshold) || after.Generation <= before.Generation {
@@ -650,10 +674,8 @@ func TestAbortLinkKeepsTheThreshold(t *testing.T) {
 
 	// Nothing to keep: the fresh row goes.
 	exec(t, pool, `delete from identity.ecosystem_link`)
-	must(r.BeginLink(ctx, l))
-	if err := r.AbortLink(ctx); err != nil {
-		t.Fatal(err)
-	}
+	begin(t, r, l)
+	abort(t, r)
 	if l := must(r.Get(ctx)); l != nil {
 		t.Fatalf("after aborting a fresh attempt = %+v", l)
 	}
@@ -699,6 +721,122 @@ func TestStaleGenerationWritesNothing(t *testing.T) {
 	}
 	if !must(r.Resync(ctx, before.Generation, "head", audit)) {
 		t.Fatal("Resync with the current generation did not change")
+	}
+}
+
+// An attempt that took over 5 min and was replaced can neither complete nor abort the newer one.
+func TestReplacedLinkAttemptIsLost(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	slow := ecoLink(app.EcosystemSourceLink)
+	slow.KeySealed = kernel.NewSecretBytes([]byte("slow"))
+	slow.Generation, _ = begin(t, r, slow)
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+	newer := ecoLink(app.EcosystemSourceLink)
+	newer.Issuer, newer.KeySealed = "https://newer.example", kernel.NewSecretBytes([]byte("newer"))
+	gen, ok := begin(t, r, newer)
+	if !ok || gen <= slow.Generation {
+		t.Fatalf("the newer attempt = %d, %v", gen, ok)
+	}
+	newer.Generation = gen
+	before := getLink(t, r)
+
+	err := r.CompleteLink(ctx, slow, []kernel.AuditEntry{{Action: "ecosystem.linked"}},
+		[]kernel.Event{{Type: "test.event", Payload: map[string]any{"x": 1}}})
+	if !errors.Is(err, app.ErrLinkAttemptLost) {
+		t.Fatalf("CompleteLink of a replaced attempt = %v", err)
+	}
+	if err := r.AbortLink(ctx, slow.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if after := getLink(t, r); !reflect.DeepEqual(before, after) {
+		t.Fatalf("the newer attempt was touched: %+v", after)
+	}
+	if n := count(t, pool, `select (select count(*) from platform.audit_log) + (select count(*) from platform.outbox)`); n != 0 {
+		t.Fatalf("%d records of a lost attempt", n)
+	}
+	if err := r.CompleteLink(ctx, newer, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if l := getLink(t, r); l.State != domain.LinkLinked || l.Issuer != newer.Issuer || string(l.KeySealed.Reveal()) != "newer" {
+		t.Fatalf("the newer link = %+v", l)
+	}
+}
+
+// Attempts racing to replace an abandoned one: one wins, and the abandoned one can do nothing.
+func TestConcurrentBeginLinkReplaces(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	stale := ecoLink(app.EcosystemSourceLink)
+	stale.Generation, _ = begin(t, r, stale)
+	if l := getLink(t, r); !l.NotBefore.IsZero() {
+		t.Fatalf("a first attempt has a threshold: %v", l.NotBefore)
+	}
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+
+	var wg sync.WaitGroup
+	gens := make([]int64, 2)
+	won := make([]bool, 2)
+	errs := make([]error, 2)
+	for i := range won {
+		wg.Go(func() { gens[i], won[i], errs[i] = r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)) })
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || won[0] == won[1] {
+		t.Fatalf("BeginLink twice at once = %v %v", won, errs)
+	}
+	before := getLink(t, r)
+	if before.Generation != max(gens[0], gens[1]) {
+		t.Fatalf("generations %v, stored %d", gens, before.Generation)
+	}
+	dbThreshold(t, pool, before.NotBefore)
+	if err := r.CompleteLink(ctx, stale, nil, nil); !errors.Is(err, app.ErrLinkAttemptLost) {
+		t.Fatalf("stale CompleteLink = %v", err)
+	}
+	if err := r.AbortLink(ctx, stale.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if after := getLink(t, r); !reflect.DeepEqual(before, after) {
+		t.Fatalf("the winner was touched: %+v", after)
+	}
+}
+
+// Replacing a link refuses the tokens issued under it, even when the new attempt is aborted.
+func TestReplacingALinkKeepsRefusing(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r, agents := a.EcosystemLinks, a.EcosystemAgents
+	for _, row := range []string{
+		`source = 'env', state = 'linked'`,
+		`source = 'env', state = 'refused'`,
+		`source = 'link', state = 'unlinked'`,
+		`source = 'link', state = 'linking', updated_at = now() - interval '6 minutes'`,
+	} {
+		exec(t, pool, `delete from identity.ecosystem_link`)
+		must(r.SyncEnv(ctx, ecoLink(app.EcosystemSourceEnv)))
+		apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
+		exec(t, pool, `update identity.ecosystem_link set not_before = null, `+row)
+
+		var replacedAt time.Time
+		if err := pool.QueryRow(ctx, `select now()`).Scan(&replacedAt); err != nil {
+			t.Fatal(err)
+		}
+		gen, ok := begin(t, r, ecoLink(app.EcosystemSourceLink))
+		if !ok {
+			t.Fatalf("%s: not replaced", row)
+		}
+		if getAgent(t, agents, agentA) != nil {
+			t.Fatalf("%s: the agents were kept", row)
+		}
+		if err := r.AbortLink(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		l := getLink(t, r)
+		if l.State != domain.LinkUnlinked || l.NotBefore.Before(replacedAt) {
+			t.Fatalf("%s: after abort = %+v, replaced at %v", row, l, replacedAt)
+		}
 	}
 }
 
