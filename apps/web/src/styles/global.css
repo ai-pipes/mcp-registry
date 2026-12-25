@@ -288,3 +288,38 @@
     unicode-bidi: isolate;
   }
 }
+
+/*
+ * A <Table className="table-stacked"> becomes a list of cards on a phone: no heading row, and each
+ * cell names its column with `data-label`. The roles are set in components/ui/table.tsx, because
+ * `display` takes a table's own ones away. A utility, not a component class: the cells' own
+ * utilities would win over a class in the components layer.
+ */
+@utility table-stacked {
+  @variant max-md {
+    &,
+    & tbody {
+      display: block;
+    }
+    & thead {
+      display: none;
+    }
+    & tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.25rem;
+      padding: 0.8125rem 1.125rem;
+    }
+    & td {
+      padding: 0;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    & td[data-label]::before {
+      content: attr(data-label) ' ';
+      color: var(--muted-foreground);
+      font-size: 0.8125rem;
+    }
+  }
+}

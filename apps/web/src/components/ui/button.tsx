@@ -4,9 +4,10 @@ import { cn } from "cn"
 
 // changed: the look of the design: round, 40px (sm 34px, on a phone 44px and 38px); focus is in global.css.
 // The phone changes --control-height, not the height class, so a caller's own h-* or size-* always wins.
+// data-disabled: with focusableWhenDisabled the button is off without the `disabled` attribute.
 // The border colour is in the variants: a link styled with buttonVariants() has no cn() to merge it
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-4xl border text-[0.9375rem] font-medium tracking-[-0.01em] whitespace-nowrap transition-[color,background-color,border-color,opacity,translate] select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-55 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-4xl border text-[0.9375rem] font-medium tracking-[-0.01em] whitespace-nowrap transition-[color,background-color,border-color,opacity,translate] select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-55 data-disabled:pointer-events-none data-disabled:opacity-55 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5",
   {
     variants: {
       variant: {

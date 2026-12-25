@@ -68,7 +68,8 @@ const ACCESS = [
 function OpenSelect() {
   return (
     <Select items={ACCESS} defaultValue="any" open>
-      <SelectTrigger aria-label="Access">
+      {/* Wider than its longest choice, so the list takes the width of the field. */}
+      <SelectTrigger aria-label="Access" className="w-64">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

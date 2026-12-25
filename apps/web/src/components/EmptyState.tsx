@@ -11,18 +11,18 @@ export interface EmptyStateProps {
   className?: string;
 }
 
-/** Centered placeholder for an empty list, a missing page or a section that is not ready. */
+/** Centered card in place of an empty list, a missing page or a section that is not ready. */
 export function EmptyState({ title, description, icon: Icon, action, className }: EmptyStateProps) {
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center gap-2 px-4 py-16 text-center',
+        'flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-card px-6 py-9 text-center',
         className,
       )}
     >
       {Icon && <Icon aria-hidden className="size-8 text-muted-foreground" />}
-      <h2 className="text-lg font-medium">{title}</h2>
-      {description && <p className="max-w-md text-sm text-muted-foreground">{description}</p>}
+      <h2 className="text-lg leading-[1.3] font-semibold tracking-[-0.02em]">{title}</h2>
+      {description && <p className="max-w-md text-muted-foreground">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

@@ -12,8 +12,13 @@ export default defineConfig({
   updateSnapshots: 'none',
   forbidOnly: !!process.env['CI'],
   retries: 0,
+  // On an ARM Mac the browser is emulated: under load a screenshot takes longer than the default 5 s,
+  // and more pages at a time only make each of them slower.
+  workers: 2,
+  timeout: 300_000,
   reporter: 'list',
   expect: {
+    timeout: 120_000,
     // threshold: the default (0.2) lets a clearly different theme colour pass.
     toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixels: 0, threshold: 0 },
   },

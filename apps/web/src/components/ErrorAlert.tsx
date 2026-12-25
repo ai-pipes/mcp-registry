@@ -1,7 +1,8 @@
-import { CircleAlertIcon } from 'lucide-react';
+import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { isApiError } from '@/api/errors.ts';
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -32,20 +33,44 @@ export interface ErrorAlertProps {
   error?: unknown;
   message?: ReactNode;
   title?: string;
+  /** Adds a "Try again" button. */
+  onRetry?: () => void;
+  /** An attempt is running: the button is off until it ends. */
+  retrying?: boolean;
   className?: string;
 }
 
 /** Page-level error (form errors go under the field, success into a toast). */
-export function ErrorAlert({ error, message, title, className }: ErrorAlertProps) {
+export function ErrorAlert({
+  error,
+  message,
+  title,
+  onRetry,
+  retrying = false,
+  className,
+}: ErrorAlertProps) {
   return (
-    <Card role="alert" className={cn('border-destructive/50', className)}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-destructive">
-          <CircleAlertIcon aria-hidden className="size-4" />
-          {title ?? strings.errors.title}
-        </CardTitle>
-        <CardDescription>{message ?? describeError(error)}</CardDescription>
-      </CardHeader>
-    </Card>
+    <Alert
+      variant="destructive"
+      className={cn(onRetry && 'md:has-[>svg]:grid-cols-[auto_1fr_auto]', className)}
+    >
+      <TriangleAlertIcon aria-hidden />
+      <AlertTitle>{title ?? strings.errors.title}</AlertTitle>
+      <AlertDescription>{message ?? describeError(error)}</AlertDescription>
+      {onRetry && (
+        <Button
+          variant="outline"
+          size="sm"
+          // Beside the text; on a phone under it.
+          className="col-start-2 mt-2 justify-self-start md:col-start-3 md:row-span-2 md:row-start-1 md:mt-0 md:self-center"
+          disabled={retrying}
+          focusableWhenDisabled
+          onClick={onRetry}
+        >
+          <RefreshCwIcon aria-hidden />
+          {strings.common.tryAgain}
+        </Button>
+      )}
+    </Alert>
   );
 }

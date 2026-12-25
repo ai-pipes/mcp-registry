@@ -1,5 +1,19 @@
-import { CheckIcon, CircleAlertIcon, InfoIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  InfoIcon,
+  PlusIcon,
+  SearchIcon,
+  ServerIcon,
+  XIcon,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
+import { EmptyState } from '@/components/EmptyState.tsx';
+import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { StatusLabel } from '@/components/StatusLabel.tsx';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -38,6 +52,7 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { paginate } from '@/lib/listState.ts';
 
 const VARIANTS = ['default', 'outline', 'secondary', 'ghost', 'destructive', 'link'] as const;
 const SIZES = ['xs', 'sm', 'default', 'lg'] as const;
@@ -381,6 +396,145 @@ function Surfaces() {
   );
 }
 
+const ignore = () => {};
+const SERVERS = Array.from({ length: 34 });
+const servers = (n: number) => (n === 1 ? 'server' : 'servers');
+
+/** The filters of a list of servers, with nothing chosen or with a search and one filter. */
+function Filters({ active }: { active: boolean }) {
+  return (
+    <ListFilters
+      search={{ label: 'Find a server', value: active ? 'git' : '', onChange: ignore }}
+      filters={[
+        {
+          name: 'state',
+          label: 'State',
+          any: 'Any state',
+          value: active ? 'failed' : '',
+          options: [{ value: 'failed', label: 'Tool update failed' }],
+          onChange: ignore,
+        },
+        {
+          name: 'access',
+          label: 'Who can use it',
+          any: 'Any access',
+          value: active ? 'long' : '',
+          options: [{ value: 'long', label: 'engineering-platform-infrastructure-and-tools' }],
+          onChange: ignore,
+        },
+        {
+          name: 'auth',
+          label: 'Sign-in',
+          any: 'Any sign-in',
+          value: '',
+          options: [],
+          onChange: ignore,
+        },
+      ]}
+      active={active}
+      onClear={ignore}
+    />
+  );
+}
+
+function Pager({ total, page }: { total: number; page: number }) {
+  const { rows: _, ...paged } = paginate(SERVERS.slice(0, total), page);
+  return <ListPager {...paged} noun={servers} onPage={ignore} />;
+}
+
+function ListParts() {
+  return (
+    <>
+      <Section title="Page header">
+        <PageHeader
+          title="Servers"
+          description="MCP servers behind the gateway. Each brings its tools."
+          actions={
+            <Button>
+              <PlusIcon />
+              Add a server
+            </Button>
+          }
+        />
+        <PageHeader title="A long name of a skill wraps and stays readable in every width" />
+      </Section>
+      <Section title="Status label">
+        <Row>
+          <StatusLabel tone="success">Working</StatusLabel>
+          <StatusLabel tone="warning">Needs an admin&apos;s sign-in</StatusLabel>
+          <StatusLabel tone="destructive">Tool update failed</StatusLabel>
+          <StatusLabel tone="muted">Turned off</StatusLabel>
+        </Row>
+      </Section>
+      <Section title="List filters">
+        <Filters active={false} />
+        <Filters active />
+      </Section>
+      <Section title="List pager">
+        <Pager total={6} page={1} />
+        <Pager total={34} page={1} />
+        <Pager total={34} page={2} />
+      </Section>
+      <Section title="Table, cards on a phone">
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table className="table-stacked">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Server</TableHead>
+                <TableHead>State</TableHead>
+                <TableHead>Who can use it</TableHead>
+                <TableHead className="text-right">Tools</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell className="font-semibold">GitLab</TableCell>
+                <TableCell>
+                  <StatusLabel tone="success">Working</StatusLabel>
+                </TableCell>
+                <TableCell data-label="Open to">developers</TableCell>
+                <TableCell data-label="Tools" className="text-right">
+                  48
+                </TableCell>
+              </TableRow>
+              <TableRow>
+                <TableCell className="font-semibold">Jira</TableCell>
+                <TableCell>
+                  <StatusLabel tone="destructive">Tool update failed</StatusLabel>
+                </TableCell>
+                <TableCell data-label="Open to">
+                  analytics, developers, engineering-platform, local:ops
+                </TableCell>
+                <TableCell data-label="Tools" className="text-right">
+                  5
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+      </Section>
+      <Section title="Empty state">
+        <EmptyState
+          title="Nothing found"
+          description="Nothing matches the search and filters."
+          action={<Button variant="outline">Clear filters</Button>}
+        />
+        <EmptyState icon={ServerIcon} title="No servers yet" />
+      </Section>
+      <Section title="Error alert">
+        <ErrorAlert message="The server returned an unexpected response." />
+        <ErrorAlert message="The server returned an unexpected response." onRetry={ignore} />
+        <ErrorAlert
+          title="The servers did not load"
+          message="Cannot reach the server. Check your connection and try again."
+          onRetry={ignore}
+          retrying
+        />
+      </Section>
+    </>
+  );
+}
+
 function Popups() {
   return (
     <>
@@ -413,6 +567,7 @@ export function Gallery() {
       <Buttons />
       <Fields />
       <Surfaces />
+      <ListParts />
       <Popups />
     </div>
   );

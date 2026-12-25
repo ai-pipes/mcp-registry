@@ -18,6 +18,16 @@ export const strings = {
     no: 'No',
     never: 'never',
     empty: '—',
+    tryAgain: 'Try again',
+  },
+  /** Filters and pages of every list. */
+  list: {
+    clear: 'Clear',
+    pages: 'Pages',
+    range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
+    count: (n: number, noun: string) => `${n} ${noun}`,
+    previous: 'Previous',
+    next: 'Next',
   },
   theme: {
     label: 'Theme',
