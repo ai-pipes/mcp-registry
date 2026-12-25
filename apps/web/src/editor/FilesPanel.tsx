@@ -97,15 +97,20 @@ export function FilesPanel({
                 )}
               >
                 <FileIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{f.path}</span>
-                <Badge variant="secondary" className="ml-auto shrink-0">
-                  {badge(f)}
-                </Badge>
+                {/* The whole path: two files may differ only at its end. The badge gives way. */}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                  <span title={f.path} className="wrap-anywhere">
+                    {f.path}
+                  </span>
+                  <Badge variant="secondary" className="ml-auto">
+                    {badge(f)}
+                  </Badge>
+                </span>
               </button>
               {f.path !== entry && (
                 <Button
                   variant="ghost"
-                  size="icon"
+                  size="icon-sm"
                   aria-label={t.remove(f.path)}
                   title={t.removeLabel}
                   onClick={() => onRemove(f.path)}
@@ -120,9 +125,10 @@ export function FilesPanel({
 
       <form className="flex flex-col gap-2" onSubmit={add} noValidate>
         <Label htmlFor="new-file-path">{t.newFilePath}</Label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Input
             id="new-file-path"
+            className="flex-1 basis-48"
             value={newPath}
             placeholder={t.newFilePlaceholder}
             spellCheck={false}

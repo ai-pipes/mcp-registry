@@ -150,7 +150,8 @@ function AuditFilters({
         <Label htmlFor={`${id}-action`}>{t.filterAction}</Label>
         <Input
           id={`${id}-action`}
-          className="h-9.5 w-48"
+          size="sm"
+          className="w-48"
           value={action}
           placeholder={t.actionPlaceholder}
           onChange={(e) => setAction(e.target.value)}
@@ -163,7 +164,8 @@ function AuditFilters({
         <Input
           id={`${id}-from`}
           type="datetime-local"
-          className="h-9.5 w-auto"
+          size="sm"
+          className="w-auto"
           value={from}
           onChange={(e) => setFrom(e.target.value)}
           {...invalid('from')}
@@ -175,7 +177,8 @@ function AuditFilters({
         <Input
           id={`${id}-to`}
           type="datetime-local"
-          className="h-9.5 w-auto"
+          size="sm"
+          className="w-auto"
           value={to}
           onChange={(e) => setTo(e.target.value)}
           {...invalid('to')}

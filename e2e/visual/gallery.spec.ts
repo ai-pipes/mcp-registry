@@ -32,6 +32,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
           expect(frame.contentFrame().locator('[data-slot$="-content"]')).toBeVisible(),
         ),
       );
+      // The list follows its field at once: a transition would leave a random width in the picture.
+      const combobox = page.locator('iframe[src$="/combobox"]').contentFrame();
+      const list = combobox.locator('[data-slot="combobox-content"]');
+      await expect(list).toHaveCSS('transition-property', 'none');
+      const field = await combobox.locator('[data-slot="combobox-chips"]').boundingBox();
+      await expect.poll(async () => (await list.boundingBox())?.width).toBe(field?.width);
       // A popup takes the focus when it opens, and the last frame to load would win: give it back.
       await page.evaluate(async () => {
         await document.fonts.ready;
@@ -45,4 +51,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(problems).toEqual([]);
     });
   }
+}
+
+// The gallery draws focus with `data-show-focus`; here the inner input has the real one, and the
+// product's own rule must show it on the whole field.
+for (const slot of ['input-group', 'combobox-chips']) {
+  test(`${slot}: focus is drawn around the field`, async ({ page }) => {
+    await page.goto('/gallery');
+    const field = page.locator(`[data-slot="${slot}"]`).first();
+    await expect(field).toHaveCSS('outline-style', 'none');
+    const input = field.locator('input').first();
+    await input.focus();
+    await expect(input).toHaveCSS('outline-style', 'none');
+    await expect(field).toHaveCSS('outline', 'rgb(79, 70, 229) solid 2px');
+    await expect(field).toHaveCSS('outline-offset', '2px');
+  });
 }

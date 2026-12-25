@@ -60,6 +60,16 @@ const TOKENS: [names: string[], light: string, dark: string][] = [
   ],
 ];
 
+const RADII: Record<string, string> = {
+  sm: 'min(var(--radius), 9px)',
+  md: 'min(var(--radius), 14px)',
+  lg: 'min(var(--radius), 16px)',
+  xl: 'var(--radius)',
+  '2xl': 'var(--radius)',
+  '3xl': 'var(--radius)',
+  '4xl': 'var(--radius-control)',
+};
+
 const TEXT_PAIRS: [text: string, on: string][] = [
   ['foreground', 'background'],
   ['muted-foreground', 'background'],
@@ -77,15 +87,56 @@ const TEXT_PAIRS: [text: string, on: string][] = [
   ['success', 'success-muted'],
   ['warning', 'warning-muted'],
   ['destructive', 'destructive-muted'],
+  ['brand-text', 'brand-muted'],
 ];
+
+const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const toGamma = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+const multiply = (m: number[][], v: number[]) =>
+  m.map((row) => row.reduce((sum, k, i) => sum + k * (v[i] ?? 0), 0));
+
+// https://bottosson.github.io/posts/oklab/
+const RGB_TO_LMS = [
+  [0.4122214708, 0.5363325363, 0.0514459929],
+  [0.2119034982, 0.6806995451, 0.1073969566],
+  [0.0883024619, 0.2817188376, 0.6299787005],
+];
+const LMS_TO_RGB = [
+  [4.0767416621, -3.3077115913, 0.2309699292],
+  [-1.2684380046, 2.6097574011, -0.3413193965],
+  [-0.0041960863, -0.7034186147, 1.707614701],
+];
+
+/** `color-mix(in oklab, a share, b)`. Mixing in LMS' is the same: Lab is a linear map of it. */
+function mix(a: string, share: number, b: string): string {
+  const lms = (hex: string) =>
+    multiply(
+      RGB_TO_LMS,
+      channels(hex).map((v) => toLinear(v / 255)),
+    ).map(Math.cbrt);
+  const [x, y] = [lms(a), lms(b)];
+  const mixed = x.map((v, i) => (v * share + (y[i] ?? 0) * (1 - share)) ** 3);
+  const rgb = multiply(LMS_TO_RGB, mixed).map((v) =>
+    Math.round(Math.min(1, Math.max(0, toGamma(v))) * 255),
+  );
+  return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The `#rrggbb` a token's value stands for; a mix of a token with a plain colour is computed. */
+function colour(theme: Theme, name: string): string {
+  const value = themes[theme].get(`--${name}`) ?? 'missing';
+  const parts = /^color-mix\(in oklab, var\(--([\w-]+)\) (\d+)%, (#[\da-f]+)\)$/.exec(value);
+  if (!parts) return value;
+  const [, token = '', share = '', other = ''] = parts;
+  const full = other.length === 4 ? other.replace(/[\da-f]/g, '$&$&') : other;
+  return mix(colour(theme, token), Number(share) / 100, full);
+}
 
 /** WCAG relative luminance of a `#rrggbb` colour. */
 function luminance(hex: string): number {
   if (!/^#[\da-f]{6}$/.test(hex)) throw new Error(`not a #rrggbb colour: ${hex}`);
-  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
-    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
+  const [r = 0, g = 0, b = 0] = channels(hex).map((v) => toLinear(v / 255));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -93,6 +144,33 @@ function contrast(a: string, b: string): number {
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
+
+/** Every value a variable gets anywhere in the file. */
+const valuesOf = (name: string) =>
+  [...css.matchAll(new RegExp(`(?<![\\w-])--${name}:\\s*([^;]+);`, 'g'))].map((m) => m[1]);
+
+describe('the theme as a whole', () => {
+  const tailwind = declarations('@theme inline');
+
+  it('each colour class shows the variable of its own name', () => {
+    const colours = [...tailwind].filter(([name]) => name.startsWith('--color-'));
+    const names = colours.map(([name]) => name.slice('--color-'.length));
+    expect(names).toEqual(expect.arrayContaining(TOKENS.flatMap(([tokens]) => tokens)));
+    expect(colours).toEqual(names.map((name) => [`--color-${name}`, `var(--${name})`]));
+  });
+
+  it.each(TOKENS.flatMap(([names]) => names))('--%s is set once in each theme', (name) => {
+    expect(valuesOf(name)).toEqual([themes.light.get(`--${name}`), themes.dark.get(`--${name}`)]);
+  });
+
+  it('the radii are those of the design', () => {
+    expect(valuesOf('radius')).toEqual(['1.375rem']);
+    expect(valuesOf('radius-control')).toEqual(['999px']);
+    for (const [size, radius] of Object.entries(RADII)) {
+      expect(valuesOf(`radius-${size}`)).toEqual([radius]);
+    }
+  });
+});
 
 describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
   const value = (name: string) => themes[theme].get(`--${name}`) ?? 'missing';
@@ -106,11 +184,11 @@ describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
   });
 
   it.each(TEXT_PAIRS)('%s is readable on %s', (text, on) => {
-    expect(contrast(value(text), value(on))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(colour(theme, text), colour(theme, on))).toBeGreaterThanOrEqual(4.5);
   });
 
   it('the border of a field is visible on the page', () => {
-    expect(contrast(value('input'), value('background'))).toBeGreaterThanOrEqual(3);
+    expect(contrast(colour(theme, 'input'), colour(theme, 'background'))).toBeGreaterThanOrEqual(3);
   });
 
   it('native controls follow the theme', () => {

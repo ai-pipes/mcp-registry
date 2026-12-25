@@ -3,6 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 // changed: the look of the design: round, 40px (sm 34px, on a phone 44px and 38px); focus is in global.css.
+// The phone changes --control-height, not the height class, so a caller's own h-* or size-* always wins.
 // The border colour is in the variants: a link styled with buttonVariants() has no cn() to merge it
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-4xl border text-[0.9375rem] font-medium tracking-[-0.01em] whitespace-nowrap transition-[color,background-color,border-color,opacity,translate] select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-55 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5",
@@ -21,13 +22,13 @@ const buttonVariants = cva(
         link: "border-transparent text-brand-text underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-10 gap-[7px] px-4.5 max-md:h-11",
+        default: "h-(--control-height) gap-[7px] px-4.5 [--control-height:--spacing(11)] md:[--control-height:--spacing(10)]",
         xs: "h-6 gap-1 px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8.5 gap-[7px] px-3.5 max-md:h-9.5",
+        sm: "h-(--control-height) gap-[7px] px-3.5 [--control-height:--spacing(9.5)] md:[--control-height:--spacing(8.5)]",
         lg: "h-11 gap-[7px] px-5",
-        icon: "size-10 max-md:size-11",
+        icon: "size-(--control-height) [--control-height:--spacing(11)] md:[--control-height:--spacing(10)]",
         "icon-xs": "size-6 [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8.5 max-md:size-9.5",
+        "icon-sm": "size-(--control-height) [--control-height:--spacing(9.5)] md:[--control-height:--spacing(8.5)]",
         "icon-lg": "size-11",
       },
     },

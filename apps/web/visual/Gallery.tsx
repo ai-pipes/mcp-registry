@@ -364,7 +364,9 @@ function Surfaces() {
       </Section>
       <Section title="Scroll area">
         <ScrollArea className="h-24 rounded-md border">
-          <ul className="space-y-1 p-3">
+          {/* 188px in a 94px window: the thumb is a whole 46px. Its own layer rounds a fractional
+              height either way, so the picture differed by a pixel from run to run. */}
+          <ul className="h-47 space-y-1 p-3">
             {['read', 'write', 'issues', 'pipelines', 'packages', 'wiki'].map((scope) => (
               <li key={scope}>{scope}</li>
             ))}

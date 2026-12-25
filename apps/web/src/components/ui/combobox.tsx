@@ -49,19 +49,22 @@ function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
   )
 }
 
+// changed: the size of the field, as in input.tsx
 function ComboboxInput({
   className,
   children,
   disabled = false,
   showTrigger = true,
   showClear = false,
+  size = "default",
   ...props
-}: ComboboxPrimitive.Input.Props & {
+}: Omit<ComboboxPrimitive.Input.Props, "size"> & {
+  size?: "sm" | "default"
   showTrigger?: boolean
   showClear?: boolean
 }) {
   return (
-    <InputGroup className={cn("w-auto", className)}>
+    <InputGroup size={size} className={cn("w-auto", className)}>
       <ComboboxPrimitive.Input
         render={<InputGroupInput disabled={disabled} />}
         {...props}
@@ -84,7 +87,8 @@ function ComboboxInput({
   )
 }
 
-// changed: the look of the design, as in select.tsx
+// changed: the look of the design, as in select.tsx. `duration-100` is for the opening animation; without
+// `transition-none` it also animates the width, so the list lagged behind a resized field
 function ComboboxContent({
   className,
   side = "bottom",
@@ -111,7 +115,7 @@ function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           data-chips={!!anchor}
-          className={cn("group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg duration-100 data-[chips=true]:min-w-(--anchor-width) data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-9.5 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className )}
+          className={cn("group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg transition-none duration-100 data-[chips=true]:min-w-(--anchor-width) data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 md:*:data-[slot=input-group]:[--control-height:--spacing(9.5)] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className )}
           {...props}
         />
       </ComboboxPrimitive.Positioner>
@@ -218,14 +222,16 @@ function ComboboxSeparator({
 // changed: the look of the design, as in input.tsx
 function ComboboxChips({
   className,
+  size = "default",
   ...props
 }: React.ComponentPropsWithRef<typeof ComboboxPrimitive.Chips> &
-  ComboboxPrimitive.Chips.Props) {
+  ComboboxPrimitive.Chips.Props & { size?: "sm" | "default" }) {
   return (
     <ComboboxPrimitive.Chips
       data-slot="combobox-chips"
+      data-size={size}
       className={cn(
-        "flex min-h-10.5 flex-wrap items-center gap-1.5 rounded-md border border-input bg-card bg-clip-padding px-3 py-1.5 text-base transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring has-aria-invalid:border-destructive has-data-[slot=combobox-chip]:px-2 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 max-md:min-h-11 md:text-[0.9375rem]",
+        "flex min-h-(--control-height) [--control-height:--spacing(11)] md:[--control-height:--spacing(10.5)] md:data-[size=sm]:[--control-height:--spacing(9.5)] flex-wrap items-center gap-1.5 rounded-md border border-input bg-card bg-clip-padding px-3 py-1.5 text-base transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring has-aria-invalid:border-destructive has-data-[slot=combobox-chip]:px-2 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 md:text-[0.9375rem]",
         className
       )}
       {...props}
