@@ -263,7 +263,7 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318 # the default is localhost, which other containers cannot reach
 exporters:
-  otlp_http: # `otlphttp` in older versions of the Collector
+  otlp_http: # `otlphttp` before Collector 0.144
     endpoint: http://jaeger:4318 # your trace store
 service:
   pipelines:
@@ -272,23 +272,23 @@ service:
       exporters: [otlp_http]
 ```
 
-**To try it with the quick start**, save its compose file and, with the stack running, start Jaeger (it receives OTLP itself) in the same network, give the gateway its address, make a call and open <http://localhost:16686>:
+**To try it with the quick start**, save its compose file and, with the stack running, start Jaeger (it receives OTLP itself) in the same network, give the gateway its address, make a call and open <http://localhost:16686>. The spans appear after about 5 seconds:
 
 ```sh
-docker run -d --name jaeger --network mcp-registry_default -p 127.0.0.1:16686:16686 jaegertracing/all-in-one:1.76.0
+docker run -d --name jaeger --network mcp-registry_default -p 127.0.0.1:16686:16686 jaegertracing/jaeger:2.23.0
 OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose -f quickstart.compose.yml up -d
 ```
 
-`localhost` in the address would be the gateway's own container.
+`localhost` in the address would be the gateway's own container. The quick start does not remember settings: a later `up -d` without the variable turns tracing off again, so keep it in the file you pass with `--env-file`.
 
 **When the receiver is away** the gateway works on: calls never wait for it. Ended spans are sent every 5 seconds from a queue of 2048; a batch that meets a passing failure is tried up to three times, and what does not fit into the queue meanwhile is dropped without a record. The log has at most one warning a minute, `tracing: spans not exported`, with a `code`:
 
-| `code`        | Look at                                                                               |
-| ------------- | ------------------------------------------------------------------------------------- |
-| `network`     | the host name, the firewall or network policy, the certificate, or port 4317          |
-| `timeout`     | the receiver took the connection and did not answer within 10 s                       |
-| `http_404`    | the path: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` without `/v1/traces`                   |
-| `http_401`, … | any other answer of the receiver by its status; 401 and 403 are the credential header |
+| `code`        | Look at                                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `network`     | the connection was refused or broke off: the host name, the certificate, nothing listening there, or port 4317         |
+| `timeout`     | no connection or no answer within 10 s: a firewall or network policy that drops the packets, or an overloaded receiver |
+| `http_404`    | the path: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` without `/v1/traces`                                                    |
+| `http_401`, … | any other answer of the receiver by its status; 401 and 403 are the credential header                                  |
 
 At a stop the spans still queued get 2 seconds. A process that is killed loses its last few seconds of spans. The export uses no proxy variable and follows no redirect; for a private CA see `SSL_CERT_FILE` under [Probes](#probes).
 
@@ -316,18 +316,18 @@ POST /mcp                                      102 ms  mcp_registry.request_id=d
 
 A server with a daily limit adds `call_tool.quota` before the upstream.
 
-| What happens                                                     | Root of the trace                               | Inside                                                                                                                |
-| ---------------------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| An agent's request to `/mcp`, a refused token included           | `POST /mcp`                                     | one span per MCP message, then the call as above                                                                      |
-| `search_tools`, `search_skills`                                  | `POST /mcp`                                     | `search.fts`; `search.embed` with `search.embed.wait` (local model) or `HTTP POST` (remote embedder); `search.vector` |
-| The web UI, the client CLI, sign-in, OAuth for MCP clients, SCIM | method and route, e.g. `POST /api/servers`      | SQL and requests to the provider (`mcp_registry.service`: `oidc`, `oauth`, `client_metadata`)                         |
-| What a change causes later: indexing, for example                | the trace of the request or job that changed it | `outbox.deliver <event>` for every attempt (`mcp_registry.attempt`), often after the root has ended                   |
-| A scheduled job; the search for missing embeddings               | `job <name>`; `outbox.sweep`                    | `job catalog-sync` has a `catalog.sync` per server                                                                    |
-| A synchronisation from the UI                                    | `POST /api/servers/{slug}/sync`                 | `catalog.sync` with what it `added`, `changed` and `removed`; `tools/list`                                            |
-| An upstream reports a changed tool list ([MCP.md](MCP.md))       | `watch.connect`, later `watch.sync`             | opening the stream; the synchronisation about 10 s after the report                                                   |
-| Audit export (enterprise edition)                                | `audit_export.seal`, `audit_export.batch`       | sealing; one batch to one sink, with `HTTP POST` for the webhook                                                      |
+| What happens                                                     | Root of the trace                               | Inside                                                                                                                                     |
+| ---------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| An agent's request to `/mcp`, a refused token included           | `POST /mcp`                                     | a span for each MCP request it serves, then the call as above; a notification, or a request refused before it is served, has only the root |
+| `search_tools`, `search_skills`                                  | `POST /mcp`                                     | `search.fts`; `search.embed` with `search.embed.wait` (local model) or `HTTP POST` (remote embedder); `search.vector`                      |
+| The web UI, the client CLI, sign-in, OAuth for MCP clients, SCIM | method and route, e.g. `POST /api/servers`      | SQL and requests to the provider (`mcp_registry.service`: `oidc`, `oauth`, `client_metadata`)                                              |
+| What a change causes later: indexing, for example                | the trace of the request or job that changed it | `outbox.deliver <event>` for every attempt (`mcp_registry.attempt`), often after the root has ended                                        |
+| A scheduled job; the search for missing embeddings               | `job <name>`; `outbox.sweep`                    | `job catalog-sync` has a `catalog.sync` per server                                                                                         |
+| A synchronisation from the UI                                    | `POST /api/servers/{slug}/sync`                 | `catalog.sync` with what it `added`, `changed` and `removed`; `tools/list`                                                                 |
+| An upstream reports a changed tool list ([MCP.md](MCP.md))       | `watch.connect`, later `watch.sync`             | opening the stream; the synchronisation about 10 s after the report                                                                        |
+| Audit export (enterprise edition)                                | `audit_export.seal`, `audit_export.batch`       | sealing; one batch to one sink, with `HTTP POST` for the webhook                                                                           |
 
-Deliberately without spans: the probes, `/metrics`, the web UI's files and paths no module owns (an unknown path under an API prefix is named after the prefix, `GET /api/servers/*`); polling that finds nothing to do; the leader lease; the start and the migrations; the operator CLI; an open change stream (only opening it is traced); the request for the OIDC provider's signing keys. A gateway nobody uses still sends about one small trace a minute, from `job rate-limit-retention`.
+Deliberately without spans: the probes, `/metrics`, the web UI's files and paths no module owns (an unknown path under an API prefix is named after the prefix, `GET /api/servers/*`); the constant polling for outbox events and for audit records to seal or export, as long as there are none; the leader lease; the start and the migrations; the operator CLI; an open change stream (only opening it is traced); the request for the OIDC provider's signing keys. Scheduled work is traced even when it finds nothing, so a gateway nobody uses still sends a small trace every minute (`job rate-limit-retention`) and every 5 minutes (`outbox.sweep`).
 
 `service.instance.id` is the process, the `instance` of its `starting` log record, so replicas can be told apart.
 
@@ -342,7 +342,7 @@ OTEL_TRACES_SAMPLER=traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1 # one trace in ten, whatever the agent asks for
 ```
 
-`parentbased_traceidratio` applies the share only to traces that start in the gateway. A client chooses the trace id it sends, and the ratio is computed from that id, so against a hostile client set the limit in the Collector, or remove `traceparent` at the proxy.
+`parentbased_traceidratio` applies the share only to traces that start in the gateway. Neither is a defence against a hostile client: the ratio is computed from the trace id, which a client that sends a `traceparent` chooses, in a header or inside the MCP message, where a proxy does not remove it. Set that limit in the Collector.
 
 ### From a log record to its trace and back
 
@@ -358,7 +358,7 @@ With tracing on, every log record written inside a span carries `traceId` and `s
 
 Neither a person nor a token is on a span: the access record of the same `traceId` has `userId` and `tokenId`.
 
-In Grafana, with the logs in Loki and the traces in Tempo, two settings make both directions a click (data source provisioning; replace the `uid`s and the label `container` with yours):
+In Grafana, with the logs in Loki and the traces in Tempo, two settings make both directions a click (data source provisioning; replace the addresses, the `uid`s and the selector `{container="mcp-registry"}`, label and value, with what your logs carry):
 
 ```yaml
 datasources:
@@ -389,7 +389,7 @@ datasources:
 
 ### Not a fault
 
-- **A failed `server/discover` inside a good `tools/list` or `tools/call`** (`error.type=rejected`): the gateway asked a server of a classic MCP revision whether it speaks the new one. The requests after it count.
+- **A failed `server/discover` inside a good `tools/list` or `tools/call`** (`error.type` is `rejected`, or `transport` when the server refused with an HTTP status alone): the gateway asked a server of a classic MCP revision whether it speaks the new one. The requests after it count.
 - **A failed `call_tool` under a green `POST /mcp`:** a tool error is an ordinary answer in MCP, with HTTP 200. Look for `mcp_registry.outcome`, which has the call log's values.
 - **`oauth.refresh` with `error.type=http_200`:** the provider refused the refresh but sent HTTP 200, as GitHub does.
 - **A `catalog.sync` that fails with `needs_connection`** when an OAuth server is created: no administrator has connected an account yet.
