@@ -137,3 +137,11 @@ func TestCallTokenPrincipalAddsEcosystemGroupsAndSections(t *testing.T) {
 		t.Fatalf("Sections = %v for a principal that is not of a call token", other.Sections)
 	}
 }
+
+func TestCallTokenPrincipalIsNeverAdmin(t *testing.T) {
+	u := domain.User{ID: "u1", Kind: domain.KindService, Role: domain.RoleAdmin}
+	p := domain.CallTokenPrincipal(u, nil, []string{}, "jti-1")
+	if p.Role != domain.RoleMember || domain.IsAdmin(p) {
+		t.Fatalf("Role = %q, want %q", p.Role, domain.RoleMember)
+	}
+}

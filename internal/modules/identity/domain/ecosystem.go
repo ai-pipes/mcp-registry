@@ -92,9 +92,11 @@ func ManagedAgentName(agentID string) string { return "agent-" + agentID }
 
 // CallTokenPrincipal is the principal of an agent's account u under its call token: the account's
 // own groups and local groups, then the token's groups (already "ar:..." and sorted), and the
-// sections the token names. The stored EcosystemGroups give no access.
+// sections the token names. The stored EcosystemGroups give no access. An agent is always a member,
+// whatever the account's role, so no admin check anywhere can pass under a call token.
 func CallTokenPrincipal(u User, groups, sections []string, tokenID string) Principal {
 	p := PrincipalOf(u, ViaCallToken, tokenID)
+	p.Role = RoleMember
 	p.Groups = append(p.Groups, groups...)
 	p.Sections = sections
 	return p
