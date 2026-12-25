@@ -91,7 +91,7 @@ type feedRegistry struct {
 	app.Registry
 	answers []feedAnswer
 	asked   []string // the cursor of each call, "-": none
-	as      []string // the resource id of each call
+	as      []string // the key each call was made with, by the credentials' name
 }
 
 func (r *feedRegistry) Events(_ context.Context, c app.ResourceCredentials, after *string) (app.FeedPage, error) {
@@ -99,7 +99,7 @@ func (r *feedRegistry) Events(_ context.Context, c app.ResourceCredentials, afte
 	if after != nil {
 		a = *after
 	}
-	r.asked, r.as = append(r.asked, a), append(r.as, c.ID)
+	r.asked, r.as = append(r.asked, a), append(r.as, c.Name)
 	if len(r.answers) == 0 {
 		return app.FeedPage{}, errors.New("unexpected call")
 	}
@@ -117,7 +117,7 @@ type feedTrust struct {
 func (t *feedTrust) Current(context.Context) (app.EcosystemSnapshot, error) { return t.snap, nil }
 func (t *feedTrust) Invalidate()                                            { t.invalidated++ }
 func (t *feedTrust) CredentialsOf(l app.EcosystemLink) (app.ResourceCredentials, bool) {
-	return app.ResourceCredentials{ID: l.ResourceID}, true
+	return app.ResourceCredentials{ID: l.ResourceID, Name: "row", Issuer: l.Issuer, Endpoints: l.Endpoints}, true
 }
 
 type feedLogger struct{ lines []string }
@@ -160,13 +160,16 @@ func newFeedEnv(cursor string) *feedEnv {
 	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
 	row := &app.EcosystemLink{
 		Source: app.EcosystemSourceLink, State: domain.LinkLinked, Generation: 7, Issuer: ecoIssuer, ResourceID: ecoRID,
+		Endpoints: domain.RegistryEndpoints{Events: ecoIssuer + "/events"},
 	}
 	if cursor != "" {
 		row.FeedCursor = &cursor
 	}
 	e := &feedEnv{
 		links: &feedLinks{row: row}, reg: &feedRegistry{}, log: &feedLogger{}, metrics: &feedMetrics{}, clock: clock,
-		trust: &feedTrust{snap: app.EcosystemSnapshot{Configured: true, Resource: &app.ResourceCredentials{ID: "snapshot"}}},
+		trust: &feedTrust{snap: app.EcosystemSnapshot{Configured: true, Resource: &app.ResourceCredentials{
+			ID: ecoRID, Name: "snapshot", Issuer: ecoIssuer, Endpoints: row.Endpoints,
+		}}},
 	}
 	e.deps = app.Deps{
 		Links: e.links, Registry: e.reg, Trust: e.trust, Clock: clock,
@@ -190,19 +193,82 @@ func failed(sentinel error) feedAnswer {
 	return feedAnswer{err: &app.RegistryError{Err: sentinel, Reason: "status"}}
 }
 
+// Without a cursor what lies before the head is unknown: the head is stored as a resync, which
+// refuses the tokens issued before now.
 func TestPollStartsAtHead(t *testing.T) {
 	e := newFeedEnv("")
-	e.reg.answers = []feedAnswer{page("v1.9.9", false)}
+	// The polls before the first answer failed: a suspension may have happened meanwhile.
+	e.reg.answers = []feedAnswer{failed(app.ErrRegistryUnreachable), failed(app.ErrRegistryUnreachable), page("v1.9.9", false)}
 	e.poll(t)
-	if !slices.Equal(e.reg.asked, []string{"-"}) || len(e.links.applied) != 1 {
+	e.poll(t)
+	e.poll(t)
+	if !slices.Equal(e.reg.asked, []string{"-", "-", "-"}) || len(e.links.applied) != 0 || *e.links.row.FeedCursor != "v1.9.9" {
 		t.Fatalf("asked %v, applied %+v", e.reg.asked, e.links.applied)
 	}
-	a := e.links.applied[0]
-	if a.generation != 7 || a.old != "-" || a.new != "v1.9.9" || len(a.changes.Agents) != 0 || !a.changes.LinkNotBefore.IsZero() {
-		t.Fatalf("applied %+v", a)
+	if !slices.Equal(e.links.actions(), []string{"ecosystem.feed_resynced"}) || e.trust.invalidated != 1 {
+		t.Fatalf("audit %v, invalidated %d", e.links.actions(), e.trust.invalidated)
 	}
-	if !slices.Equal(e.metrics.polls, []string{"ok"}) || !slices.Equal(e.metrics.successes, []time.Time{e.clock.t}) {
+	if !slices.Equal(e.metrics.polls, []string{"unavailable", "unavailable", "resynced"}) ||
+		!slices.Equal(e.metrics.successes, []time.Time{e.clock.t}) {
 		t.Fatalf("metrics %+v", e.metrics)
+	}
+}
+
+func TestPollStartsAtHeadWhileRefused(t *testing.T) {
+	e := newFeedEnv("")
+	e.links.row.State = domain.LinkRefused
+	e.reg.answers = []feedAnswer{page("v1.9.9", false)}
+	e.poll(t)
+	if e.links.row.State != domain.LinkRefused || !slices.Equal(e.links.actions(), []string{"ecosystem.feed_resynced"}) {
+		t.Fatalf("state %s audit %v", e.links.row.State, e.links.actions())
+	}
+	e.reg.answers = []feedAnswer{page("v1.9.9", false)}
+	e.poll(t)
+	if e.links.row.State != domain.LinkLinked ||
+		!slices.Equal(e.links.actions(), []string{"ecosystem.feed_resynced", "ecosystem.link_restored"}) {
+		t.Fatalf("state %s audit %v", e.links.row.State, e.links.actions())
+	}
+}
+
+func TestPollResyncWhileRefusedStaysRefused(t *testing.T) {
+	e := newFeedEnv("v1.1.1")
+	e.links.row.State = domain.LinkRefused
+	e.reg.answers = []feedAnswer{failed(app.ErrFeedCursor), page("v1.9.9", false)}
+	e.poll(t)
+	if e.links.row.State != domain.LinkRefused || !slices.Equal(e.links.actions(), []string{"ecosystem.feed_resynced"}) {
+		t.Fatalf("state %s audit %v", e.links.row.State, e.links.actions())
+	}
+}
+
+func TestPollRefusedAfterAppliedPages(t *testing.T) {
+	e := newFeedEnv("v1.1.1")
+	e.reg.answers = []feedAnswer{page("v1.2.2", true), failed(app.ErrFeedRefused)}
+	e.poll(t)
+	if len(e.links.applied) != 1 || *e.links.row.FeedCursor != "v1.2.2" || e.links.row.State != domain.LinkRefused ||
+		!slices.Equal(e.links.actions(), []string{"ecosystem.link_refused"}) {
+		t.Fatalf("applied %+v state %s audit %v", e.links.applied, e.links.row.State, e.links.actions())
+	}
+	if !slices.Equal(e.metrics.polls, []string{"refused"}) || len(e.metrics.successes) != 1 {
+		t.Fatalf("metrics %+v", e.metrics)
+	}
+}
+
+// A replica whose configuration is not the stored link's must not write that link's feed state.
+func TestPollSkipsARowOfAnotherConfiguration(t *testing.T) {
+	for _, source := range []string{app.EcosystemSourceEnv, app.EcosystemSourceLink} {
+		for name, change := range map[string]func(*app.ResourceCredentials){
+			"issuer":   func(c *app.ResourceCredentials) { c.Issuer = "https://other.example" },
+			"resource": func(c *app.ResourceCredentials) { c.ID = "other" },
+			"feed":     func(c *app.ResourceCredentials) { c.Endpoints.Events = "https://other.example/events" },
+		} {
+			e := newFeedEnv("v1.1.1")
+			e.links.row.Source = source
+			change(e.trust.snap.Resource)
+			e.poll(t)
+			if len(e.reg.asked) != 0 || e.metrics.polls != nil || e.links.audit != nil || len(e.links.applied) != 0 {
+				t.Errorf("%s %s: asked %v polls %v", source, name, e.reg.asked, e.metrics.polls)
+			}
+		}
 	}
 }
 
@@ -224,7 +290,7 @@ func TestPollAppliesPages(t *testing.T) {
 	if e.trust.invalidated == 0 {
 		t.Fatal("the snapshot was not dropped")
 	}
-	if !slices.Equal(e.reg.as, []string{ecoRID, ecoRID}) {
+	if !slices.Equal(e.reg.as, []string{"row", "row"}) {
 		t.Fatalf("a link is read with its own key: %v", e.reg.as)
 	}
 }

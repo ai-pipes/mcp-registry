@@ -1383,9 +1383,11 @@ func TestFeedSuspendRefusesWithinAPoll(t *testing.T) {
 			"Authorization", "Bearer "+tok, "Accept", "application/json, text/event-stream")
 		return answer{status, h.Get("WWW-Authenticate"), string(raw)}
 	}
+	poll() // the first poll takes the head as a resync: tokens issued before it must be renewed
+	// Past that threshold, and past the server's cached snapshot of the link.
+	time.Sleep(3 * time.Second)
 	now := time.Now()
-	old := issuer.tokenAt(t, agent, "mcp:git", now.Add(-20*time.Second))
-	poll() // the cursor: the feed is read from here
+	old := issuer.tokenAt(t, agent, "mcp:git", now)
 	if got := ask(old); got.status != 200 {
 		t.Fatalf("before: %+v", got)
 	}
@@ -1395,7 +1397,8 @@ func TestFeedSuspendRefusesWithinAPoll(t *testing.T) {
 		t.Fatalf("the two refusals: %+v %+v", generic, expired)
 	}
 
-	registry.emit("agent.suspended", agent, now.Add(-10*time.Second))
+	threshold := time.Unix(now.Unix()+1, 0) // after old was issued
+	registry.emit("agent.suspended", agent, threshold)
 	poll()
 	if got := ask(old); got != generic {
 		t.Fatalf("suspended: %+v, want %+v", got, generic)
@@ -1403,6 +1406,7 @@ func TestFeedSuspendRefusesWithinAPoll(t *testing.T) {
 
 	registry.emit("agent.resumed", agent, time.Time{})
 	poll()
+	time.Sleep(time.Until(threshold)) // a new token is issued at or after the threshold
 	if got := ask(issuer.token(t, agent, "mcp:git")); got.status != 200 {
 		t.Fatalf("resumed: %+v", got)
 	}

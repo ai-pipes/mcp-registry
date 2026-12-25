@@ -87,6 +87,13 @@ func PollEcosystemFeed(ctx context.Context, deps Deps) error {
 	if row == nil || row.State != domain.LinkLinked && row.State != domain.LinkRefused {
 		return nil
 	}
+	// What is read with these credentials is written to this row: a process whose configuration
+	// names another registry or resource (stale CALL_TOKEN_* variables, a snapshot from before a
+	// new link) must not write it.
+	if row.Issuer != snap.Resource.Issuer || row.ResourceID != snap.Resource.ID ||
+		row.Endpoints.Events != snap.Resource.Endpoints.Events {
+		return nil
+	}
 	run := feedRun{deps: deps, watch: watch, link: *row, as: *snap.Resource}
 	// The snapshot may be a moment older than the row: a link is read with the row's own key.
 	if row.Source == EcosystemSourceLink {
@@ -104,14 +111,21 @@ func PollEcosystemFeed(ctx context.Context, deps Deps) error {
 
 func (r *feedRun) pages(ctx context.Context) error {
 	cursor := r.link.FeedCursor
+	// Without a cursor nothing says what happened before the head (polls may have failed for
+	// long): taking the head is a resync. A refused link stays refused until a later poll.
+	if cursor == nil {
+		return r.resync(ctx)
+	}
 	applied, caughtUp := false, false
 	for range FeedPagesPerRun {
 		page, err := r.deps.Registry.Events(ctx, r.as, cursor)
 		if err != nil {
+			// Pages applied before the failure were read and stored, so they count as a success of
+			// the feed: it is not stale, though this poll is counted by its failure.
 			if applied {
 				r.succeeded()
 			}
-			if errors.Is(err, ErrFeedCursor) && cursor != nil {
+			if errors.Is(err, ErrFeedCursor) {
 				return r.resync(ctx)
 			}
 			return r.failed(ctx, err)
@@ -132,8 +146,7 @@ func (r *feedRun) pages(ctx context.Context) error {
 		if !changes.LinkNotBefore.IsZero() {
 			r.deps.Trust.Invalidate()
 		}
-		// Without a cursor the answer is the head: there is nothing before it to read.
-		if cursor == nil || !page.More {
+		if !page.More {
 			caughtUp = true
 			break
 		}
