@@ -8,7 +8,7 @@ Servers and the snapshots of their tools. Schema `catalog.*`.
 - **Tool**: a snapshot of an upstream tool with an admin's `hidden` flag, which survives syncs. A hidden tool is neither found nor callable.
 - **ToolRef**: `<server>.<tool>`, split at the **first** dot: upstream names may contain dots.
 - **Auth mode**: `none`, `shared_secret`, `pat_user`, `oauth_user`. The outgoing header is built only by `catalog.HeaderFor`.
-- **Access / CanUse**: everyone, or groups and named people. Admins may use any active server; nobody a disabled one. A person the directory owns is matched by groups only.
+- **Access / CanUse**: everyone, or groups and named people. Admins may use any active server; nobody a disabled one. A person the directory owns is matched by groups only. This is the rule for people and service accounts; `Server.CanBeUsedBy` picks it or the agent rule (`EcosystemAllows`, see "Rules that surprise").
 - **Tool access rule**: narrows one tool to groups and people, never opens a server. It belongs to the tool's name, so a tool the upstream renames has none; only `newTools: hide` covers that.
 
 ## Rules that surprise

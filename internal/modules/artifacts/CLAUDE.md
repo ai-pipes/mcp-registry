@@ -17,6 +17,7 @@ Skills and subagents, folders with policies, reviews, skill sets. Schema `artifa
 - Folder policies are shown to admins only: group names and user ids are administrative information.
 - Explain access only through `Reasons` / `CanSee`, so the explanation cannot differ from the decision. `audience` (everyone or restricted, no names) goes only to those who may publish in the folder.
 - A person the directory owns is matched by groups only, as for servers.
+- An agent of the agents registry (call token) is never an admin, whatever its account's role; folder rules for members apply to it. Ask `isAdmin`, not `Role`.
 
 ## Writes
 

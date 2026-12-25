@@ -71,8 +71,9 @@ func allows(access Access, actor Actor) bool {
 }
 
 // ToolRuleAllows reports whether a tool's own rule lets the actor through: no rule (nil) means the
-// server's access is enough. It judges the rule alone: a tool is usable only when its server is too
-// (CanUse), so a rule narrows the server's access and never widens it.
+// server is enough. It judges the rule alone: a tool is usable only when its server is too
+// (Server.CanBeUsedBy: CanUse for a person or service account, EcosystemAllows for an agent), so a
+// rule narrows that and never widens it.
 func ToolRuleAllows(rule *Access, actor Actor) bool { return rule == nil || allows(*rule, actor) }
 
 // ParseToolRule validates a tool's rule like a server's access. Open to all is no rule (nil).

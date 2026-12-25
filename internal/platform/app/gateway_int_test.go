@@ -1263,7 +1263,8 @@ func TestACallTokenReachesOnlyItsScopeOnOpenServers(t *testing.T) {
 		t.Fatalf("search_tools: %s", r.Raw)
 	}
 	for _, slug := range []string{"wiki", "other"} {
-		if r, _ := searched(tok(), slug); !r.IsError {
+		// Hidden reads exactly like missing.
+		if r, _ := searched(tok(), slug); !r.IsError || r.Text != gwdomain.TextUnknownServer(slug) {
 			t.Fatalf("search_tools in %s: %s", slug, r.Raw)
 		}
 		if r := metaTool(t, g.rs.base, tok(), "describe_tool", map[string]any{"tool": slug + ".echo"}); !r.IsError {
