@@ -1,0 +1,566 @@
+//go:build integration
+
+package infra
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	agentA = "11111111-1111-4111-8111-111111111111"
+	agentB = "22222222-2222-4222-8222-222222222222"
+	agentC = "33333333-3333-4333-8333-333333333333"
+	resID  = "44444444-4444-4444-8444-444444444444"
+)
+
+func ecoLink(source string) app.EcosystemLink {
+	return app.EcosystemLink{
+		Source: source, State: domain.LinkLinked,
+		Issuer: "https://reg.example", RegistryURL: "https://reg.internal",
+		Endpoints: domain.RegistryEndpoints{ //nolint:gosec // G101: addresses of a fake registry, not credentials
+			Issuer: "https://reg.example", Token: "https://reg.internal/token", JWKS: "https://reg.internal/jwks",
+			Link: "https://reg.internal/link", Sections: "https://reg.internal/sections",
+			Events: "https://reg.internal/events", Self: "https://reg.internal/self",
+		},
+		ResourceID: resID, ResourceName: "gateway", Audience: "https://mcp.example/mcp",
+	}
+}
+
+// linked makes a standing link with a link string's key.
+func linked(t *testing.T, r app.EcosystemLinkRepository, key []byte) {
+	t.Helper()
+	l := ecoLink(app.EcosystemSourceLink)
+	if ok, err := r.BeginLink(context.Background(), l); err != nil || !ok {
+		t.Fatalf("BeginLink = %v, %v", ok, err)
+	}
+	l.KeySealed = kernel.NewSecretBytes(key)
+	if err := r.CompleteLink(context.Background(), l, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func getLink(t *testing.T, r app.EcosystemLinkRepository) app.EcosystemLink {
+	t.Helper()
+	l, err := r.Get(context.Background())
+	if err != nil || l == nil {
+		t.Fatalf("Get = %v, %v", l, err)
+	}
+	return *l
+}
+
+func getAgent(t *testing.T, a app.EcosystemAgents, id string) *domain.EcosystemAgent {
+	t.Helper()
+	v, err := a.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func count(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func apply(t *testing.T, r app.EcosystemLinkRepository, old *string, next string, ch domain.FeedChanges) bool {
+	t.Helper()
+	ok, err := r.ApplyFeed(context.Background(), old, next, ch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+// dbThreshold reports whether nb has the form floor(now)+2 of the database's clock, allowing for
+// the time the test took.
+func dbThreshold(t *testing.T, pool *pgxpool.Pool, nb time.Time) {
+	t.Helper()
+	var now time.Time
+	if err := pool.QueryRow(context.Background(), `select now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	if nb.Nanosecond() != 0 || nb.Before(now.Add(-10*time.Second)) || nb.After(now.Add(2*time.Second)) {
+		t.Fatalf("not_before = %v, database now = %v", nb, now)
+	}
+}
+
+func TestBeginLinkOnce(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+
+	if l, err := r.Get(ctx); l != nil || err != nil {
+		t.Fatalf("Get of nothing = %v, %v", l, err)
+	}
+	var wg sync.WaitGroup
+	won := make([]bool, 2)
+	errs := make([]error, 2)
+	for i := range won {
+		wg.Go(func() { won[i], errs[i] = r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)) })
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || won[0] == won[1] {
+		t.Fatalf("BeginLink twice at once = %v %v", won, errs)
+	}
+	if l := getLink(t, r); l.State != domain.LinkLinking {
+		t.Fatalf("state = %q", l.State)
+	}
+
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '1 minute'`)
+	if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); ok {
+		t.Fatal("a fresh linking row was replaced")
+	}
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+	other := ecoLink(app.EcosystemSourceLink)
+	other.Issuer = "https://other.example"
+	if ok := must(r.BeginLink(ctx, other)); !ok {
+		t.Fatal("a stale linking row was kept")
+	}
+	if l := getLink(t, r); l.Issuer != "https://other.example" || l.State != domain.LinkLinking {
+		t.Fatalf("after replacing = %+v", l)
+	}
+
+	if err := r.AbortLink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l := must(r.Get(ctx)); l != nil {
+		t.Fatalf("after abort = %+v", l)
+	}
+	linked(t, r, []byte("sealed"))
+	if err := r.AbortLink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+	if ok := must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink))); ok {
+		t.Fatal("a standing link was replaced")
+	}
+}
+
+func TestCompleteAndUnlink(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+
+	l := ecoLink(app.EcosystemSourceLink)
+	l.KeySealed = kernel.NewSecretBytes([]byte("sealed"))
+	if err := r.CompleteLink(ctx, l, []kernel.AuditEntry{{Action: "ecosystem.linked"}}, nil); err == nil {
+		t.Fatal("CompleteLink without a link in progress succeeded")
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log`); n != 0 {
+		t.Fatalf("%d audit records of a refused write", n)
+	}
+
+	must(r.BeginLink(ctx, l))
+	before := getLink(t, r).Generation
+	// A failing event insert takes the whole write with it.
+	bad := []kernel.Event{{Type: "test.event", Payload: map[string]any{"x": make(chan int)}}}
+	if err := r.CompleteLink(ctx, l, []kernel.AuditEntry{{Action: "ecosystem.linked"}}, bad); err == nil {
+		t.Fatal("CompleteLink with a bad event succeeded")
+	}
+	if got := getLink(t, r); got.State != domain.LinkLinking || count(t, pool, `select count(*) from platform.audit_log`) != 0 {
+		t.Fatalf("a failed CompleteLink wrote: %+v", got)
+	}
+
+	if err := r.CompleteLink(ctx, l, []kernel.AuditEntry{{Action: "ecosystem.linked"}},
+		[]kernel.Event{{Type: "test.event", Payload: map[string]any{"x": 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	got := getLink(t, r)
+	if got.Generation <= before {
+		t.Fatalf("generation %d -> %d", before, got.Generation)
+	}
+	want := l
+	want.Generation = got.Generation
+	if string(got.KeySealed.Reveal()) != "sealed" {
+		t.Fatal("the key is not stored")
+	}
+	want.KeySealed, got.KeySealed = kernel.SecretBytes{}, kernel.SecretBytes{}
+	if !reflect.DeepEqual(want, got) {
+		t.Fatalf("stored link = %+v, want %+v", got, want)
+	}
+	got.Generation = want.Generation
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.linked'`); n != 1 {
+		t.Fatalf("audit records: %d", n)
+	}
+	if n := count(t, pool, `select count(*) from platform.outbox where type = 'test.event'`); n != 1 {
+		t.Fatalf("outbox events: %d", n)
+	}
+
+	apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
+	unlinked := []kernel.AuditEntry{{Action: "ecosystem.unlinked"}}
+	if err := r.Unlink(ctx, unlinked); err != nil {
+		t.Fatal(err)
+	}
+	after := getLink(t, r)
+	if after.State != domain.LinkUnlinked || after.KeySealed.IsSet() || after.Generation != got.Generation+1 ||
+		after.FeedCursor != nil || after.FeedOKAt != nil {
+		t.Fatalf("after unlink = %+v", after)
+	}
+	if n := count(t, pool, `select count(*) from identity.ecosystem_link where key_sealed is null`); n != 1 {
+		t.Fatal("the key is still stored")
+	}
+	if n := count(t, pool, `select count(*) from identity.ecosystem_agents`); n != 0 {
+		t.Fatalf("%d agents after unlink", n)
+	}
+	if err := r.Unlink(ctx, unlinked); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.unlinked'`); n != 1 {
+		t.Fatalf("unlink audit records: %d", n)
+	}
+
+	// Nothing of the feed reaches an unlinked row, and it cannot be moved back.
+	if apply(t, r, nil, "late", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA}}}) {
+		t.Fatal("ApplyFeed wrote to an unlinked row")
+	}
+	if changed := must(r.SetState(ctx, domain.LinkLinked, nil)); changed {
+		t.Fatal("SetState revived an unlinked row")
+	}
+	if err := r.Resync(ctx, "head", []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := getLink(t, r); l.FeedCursor != nil || count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.feed_resynced'`) != 0 {
+		t.Fatalf("Resync wrote to an unlinked row: %+v", l)
+	}
+	linked(t, r, []byte("sealed again"))
+}
+
+func TestApplyFeedIsCompareAndSet(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r, agents := a.EcosystemLinks, a.EcosystemAgents
+	linked(t, r, []byte("sealed"))
+
+	nb := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	ch := domain.FeedChanges{
+		Agents: []domain.AgentChange{
+			{AgentID: agentA, State: domain.AgentSuspended, NotBefore: nb},
+			{AgentID: agentB, NotBefore: nb}, // no state: a new agent is active
+		},
+		LinkNotBefore: nb,
+	}
+	var wg sync.WaitGroup
+	won := make([]bool, 2)
+	errs := make([]error, 2)
+	for i := range won {
+		wg.Go(func() {
+			won[i], errs[i] = r.ApplyFeed(ctx, nil, "c1", ch, []kernel.AuditEntry{{Action: "ecosystem.link_restored"}})
+		})
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || won[0] == won[1] {
+		t.Fatalf("ApplyFeed twice at once = %v %v", won, errs)
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.link_restored'`); n != 1 {
+		t.Fatalf("changes applied %d times", n)
+	}
+	l := getLink(t, r)
+	if l.FeedCursor == nil || *l.FeedCursor != "c1" || l.FeedOKAt == nil || !l.NotBefore.Equal(nb) {
+		t.Fatalf("link = %+v", l)
+	}
+	for id, state := range map[string]domain.AgentState{agentA: domain.AgentSuspended, agentB: domain.AgentActive} {
+		v := getAgent(t, agents, id)
+		if v == nil || v.AgentID != id || v.State != state || !v.NotBefore.Equal(nb) {
+			t.Fatalf("agent %s = %+v", id, v)
+		}
+	}
+	if v := getAgent(t, agents, agentC); v != nil {
+		t.Fatalf("unknown agent = %+v", v)
+	}
+	if v := getAgent(t, agents, "not-a-uuid"); v != nil {
+		t.Fatalf("malformed id = %+v", v)
+	}
+
+	c0, c1 := "c0", "c1"
+	if apply(t, r, &c0, "c9", ch) || apply(t, r, nil, "c9", ch) {
+		t.Fatal("a stale cursor won")
+	}
+
+	// Thresholds only grow; a state is overwritten, "" keeps it.
+	earlier, later := nb.Add(-time.Hour), nb.Add(time.Minute)
+	if !apply(t, r, &c1, "c2", domain.FeedChanges{
+		Agents: []domain.AgentChange{
+			{AgentID: agentA, State: domain.AgentActive, NotBefore: earlier},
+			{AgentID: agentB, NotBefore: later},
+			{AgentID: agentC, State: domain.AgentRetired},
+		},
+		LinkNotBefore: earlier,
+	}) {
+		t.Fatal("ApplyFeed with the current cursor lost")
+	}
+	if l := getLink(t, r); !l.NotBefore.Equal(nb) || *l.FeedCursor != "c2" {
+		t.Fatalf("link = %+v", l)
+	}
+	if v := getAgent(t, agents, agentA); v.State != domain.AgentActive || !v.NotBefore.Equal(nb) {
+		t.Fatalf("A = %+v", v)
+	}
+	if v := getAgent(t, agents, agentB); v.State != domain.AgentActive || !v.NotBefore.Equal(later) {
+		t.Fatalf("B = %+v", v)
+	}
+	if v := getAgent(t, agents, agentC); v.State != domain.AgentRetired || !v.NotBefore.IsZero() {
+		t.Fatalf("C = %+v", v)
+	}
+
+	// Retired is forever; its threshold may still grow. A page without thresholds keeps the link's.
+	c2 := "c2"
+	for i, state := range []domain.AgentState{domain.AgentActive, domain.AgentSuspended, ""} {
+		c3 := "c3-" + string(rune('a'+i))
+		if !apply(t, r, &c2, c3, domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentC, State: state, NotBefore: nb}}}) {
+			t.Fatal("ApplyFeed lost")
+		}
+		c2 = c3
+		if v := getAgent(t, agents, agentC); v.State != domain.AgentRetired || !v.NotBefore.Equal(nb) {
+			t.Fatalf("after %q: %+v", state, v)
+		}
+	}
+	if !apply(t, r, &c2, "c4", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA}}}) {
+		t.Fatal("ApplyFeed lost")
+	}
+	if v := getAgent(t, agents, agentA); v.State != domain.AgentActive || !v.NotBefore.Equal(nb) {
+		t.Fatalf("A after an empty change = %+v", v)
+	}
+	if l := getLink(t, r); !l.NotBefore.Equal(nb) {
+		t.Fatalf("link threshold = %v", l.NotBefore)
+	}
+}
+
+func TestSetStateAndResyncEcosystem(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	audit := []kernel.AuditEntry{{Action: "ecosystem.link_refused"}}
+
+	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); changed {
+		t.Fatal("SetState without a row changed")
+	}
+	linked(t, r, []byte("sealed"))
+	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); !changed {
+		t.Fatal("linked -> refused did not change")
+	}
+	if changed := must(r.SetState(ctx, domain.LinkRefused, audit)); changed {
+		t.Fatal("refused -> refused changed")
+	}
+	if n := count(t, pool, `select count(*) from platform.audit_log`); n != 1 {
+		t.Fatalf("audit records: %d", n)
+	}
+	// A refused link still reads the feed.
+	if !apply(t, r, nil, "c1", domain.FeedChanges{}) {
+		t.Fatal("ApplyFeed on a refused link lost")
+	}
+
+	resynced := []kernel.AuditEntry{{Action: "ecosystem.feed_resynced"}}
+	if err := r.Resync(ctx, "head", resynced); err != nil {
+		t.Fatal(err)
+	}
+	l := getLink(t, r)
+	if l.FeedCursor == nil || *l.FeedCursor != "head" {
+		t.Fatalf("cursor = %+v", l)
+	}
+	dbThreshold(t, pool, l.NotBefore)
+	if n := count(t, pool, `select count(*) from platform.audit_log where action = 'ecosystem.feed_resynced'`); n != 1 {
+		t.Fatalf("resync audit records: %d", n)
+	}
+	// ... and never moves a later threshold back.
+	exec(t, pool, `update identity.ecosystem_link set not_before = date_trunc('second', now()) + interval '1 hour'`)
+	ahead := getLink(t, r).NotBefore
+	if err := r.Resync(ctx, "head2", resynced); err != nil {
+		t.Fatal(err)
+	}
+	if l := getLink(t, r); !l.NotBefore.Equal(ahead) || *l.FeedCursor != "head2" {
+		t.Fatalf("after the second resync = %+v", l)
+	}
+}
+
+func TestSyncEnvConflictsWithALink(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r, agents := a.EcosystemLinks, a.EcosystemAgents
+	env := ecoLink(app.EcosystemSourceEnv)
+	env.ResourceID, env.ResourceName = "", ""
+
+	linked(t, r, []byte("sealed"))
+	for _, state := range []string{"linked", "refused", "linking"} {
+		exec(t, pool, `update identity.ecosystem_link set state = $1`, state)
+		if conflict := must(r.SyncEnv(ctx, env)); !conflict {
+			t.Fatalf("no conflict with a %s link", state)
+		}
+		if l := getLink(t, r); l.Source != app.EcosystemSourceLink || string(l.KeySealed.Reveal()) != "sealed" {
+			t.Fatalf("a conflict wrote: %+v", l)
+		}
+	}
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+		t.Fatal("conflict with an unlinked row")
+	}
+	l := getLink(t, r)
+	if l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked || l.KeySealed.IsSet() ||
+		l.ResourceID != "" || l.Issuer != env.Issuer || l.Audience != env.Audience {
+		t.Fatalf("env over unlinked = %+v", l)
+	}
+
+	// The same configuration again keeps the cursor, the agents and a refusal.
+	apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
+	must(r.SetState(ctx, domain.LinkRefused, nil))
+	before := getLink(t, r)
+	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+		t.Fatal("conflict with itself")
+	}
+	l = getLink(t, r)
+	if l.State != domain.LinkRefused || l.FeedCursor == nil || *l.FeedCursor != "c1" || l.Generation != before.Generation ||
+		getAgent(t, agents, agentA) == nil {
+		t.Fatalf("after the same env = %+v", l)
+	}
+	moved := env
+	moved.Endpoints.Events, moved.RegistryURL = "https://reg2.internal/events", "https://reg2.internal"
+	must(r.SyncEnv(ctx, moved))
+	if l = getLink(t, r); l.Endpoints != moved.Endpoints || l.Generation != before.Generation+1 || l.FeedCursor == nil {
+		t.Fatalf("after new addresses = %+v", l)
+	}
+
+	for i, change := range []func(*app.EcosystemLink){
+		func(l *app.EcosystemLink) { l.Issuer = "https://new.example" },
+		func(l *app.EcosystemLink) { l.Audience = "https://new.example/mcp" },
+	} {
+		change(&env)
+		before = getLink(t, r)
+		if conflict := must(r.SyncEnv(ctx, env)); conflict {
+			t.Fatal("conflict")
+		}
+		l = getLink(t, r)
+		if l.State != domain.LinkLinked || l.FeedCursor != nil || l.FeedOKAt != nil || l.Generation != before.Generation+1 {
+			t.Fatalf("change %d: %+v", i, l)
+		}
+		if getAgent(t, agents, agentA) != nil {
+			t.Fatalf("change %d: the agents were kept", i)
+		}
+		dbThreshold(t, pool, l.NotBefore)
+		apply(t, r, nil, "c1", domain.FeedChanges{Agents: []domain.AgentChange{{AgentID: agentA, State: domain.AgentRetired}}})
+	}
+}
+
+func TestSyncEnvFirstStartAndStaleLinking(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	r := a.EcosystemLinks
+	env := ecoLink(app.EcosystemSourceEnv)
+
+	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+		t.Fatal("conflict with nothing")
+	}
+	l := getLink(t, r)
+	if l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked || !l.NotBefore.IsZero() || l.FeedCursor != nil {
+		t.Fatalf("first env = %+v", l)
+	}
+	exec(t, pool, `delete from identity.ecosystem_link`)
+	must(r.BeginLink(ctx, ecoLink(app.EcosystemSourceLink)))
+	exec(t, pool, `update identity.ecosystem_link set updated_at = now() - interval '6 minutes'`)
+	if conflict := must(r.SyncEnv(ctx, env)); conflict {
+		t.Fatal("conflict with an abandoned linking row")
+	}
+	if l := getLink(t, r); l.Source != app.EcosystemSourceEnv || l.State != domain.LinkLinked {
+		t.Fatalf("env over abandoned = %+v", l)
+	}
+}
+
+func TestSweepKeepsRetired(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	rows := []struct {
+		id, state, notBefore string
+		keep                 bool
+	}{
+		{"a0000000-0000-4000-8000-000000000001", "active", "now() - interval '61 minutes'", false},
+		{"a0000000-0000-4000-8000-000000000002", "active", "null", false},
+		{"a0000000-0000-4000-8000-000000000003", "active", "now() - interval '59 minutes'", true},
+		{"a0000000-0000-4000-8000-000000000004", "suspended", "now() - interval '2 days'", true},
+		{"a0000000-0000-4000-8000-000000000005", "suspended", "null", true},
+		{"a0000000-0000-4000-8000-000000000006", "retired", "now() - interval '2 days'", true},
+		{"a0000000-0000-4000-8000-000000000007", "retired", "null", true},
+	}
+	for _, row := range rows {
+		exec(t, pool, `insert into identity.ecosystem_agents (agent_id, state, not_before) values ($1, $2, `+row.notBefore+`)`, row.id, row.state)
+	}
+	// One row per statement: the sweep goes on until nothing is left.
+	a.EcosystemAgents.(*pgEcosystemAgents).batch = 1
+	n, err := a.EcosystemAgents.Sweep(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("Sweep = %d, %v", n, err)
+	}
+	for _, row := range rows {
+		if got := getAgent(t, a.EcosystemAgents, row.id) != nil; got != row.keep {
+			t.Errorf("%s %s %s: kept = %v", row.id, row.state, row.notBefore, got)
+		}
+	}
+}
+
+// fakeBox "seals" by prefixing the name of its key: only that box opens the result.
+type fakeBox string
+
+func (b fakeBox) Seal(plain string) ([]byte, error) { return []byte(string(b) + plain), nil }
+
+func (b fakeBox) Open(sealed []byte) (string, error) {
+	plain, ok := strings.CutPrefix(string(sealed), string(b))
+	if !ok {
+		return "", errors.New("sealed with another key")
+	}
+	return plain, nil
+}
+
+func TestResealKeyEcosystem(t *testing.T) {
+	ctx := context.Background()
+	_, a := setup(t)
+	r := a.EcosystemLinks
+	old, cur, third := fakeBox("k1:"), fakeBox("k2:"), fakeBox("k3:")
+
+	if out := must(r.ResealKey(ctx, old, cur)); out.Kind != "" {
+		t.Fatalf("no row: %+v", out)
+	}
+	linked(t, r, must(old.Seal("the resource key")))
+	before := getLink(t, r)
+	if out := must(r.ResealKey(ctx, old, cur)); out.Kind != kernel.ResealResealed {
+		t.Fatalf("first run: %+v", out)
+	}
+	after := getLink(t, r)
+	if plain, err := cur.Open(after.KeySealed.Reveal()); err != nil || plain != "the resource key" {
+		t.Fatalf("after reseal: %v", err)
+	}
+	if after.Generation != before.Generation {
+		t.Fatal("a re-seal is not a change of the link")
+	}
+	if out := must(r.ResealKey(ctx, old, cur)); out.Kind != kernel.ResealCurrent {
+		t.Fatalf("second run: %+v", out)
+	}
+	if out := must(r.ResealKey(ctx, old, third)); out.Kind != kernel.ResealUnreadable {
+		t.Fatalf("neither key opens: %+v", out)
+	}
+	if err := r.Unlink(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out := must(r.ResealKey(ctx, old, cur)); out.Kind != "" {
+		t.Fatalf("no key: %+v", out)
+	}
+}
